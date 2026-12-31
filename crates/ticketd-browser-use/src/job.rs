@@ -1,0 +1,1246 @@
+//! One browser of one agent, from its folder to its end. A single task does everything that takes time, one
+//! step after the other. Taking access away waits for nothing: it closes both ways on the caller's thread.
+
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use serde_json::json;
+use ticketd_core::browser_use::{BrowserAction, Reference};
+use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot, watch};
+use uuid::Uuid;
+
+use crate::{
+    browser::Browser,
+    contract::{Contract, read_contract},
+    driver::{AgentBrowser, Driver, DriverError, Step, StepReply},
+    gate::Gate,
+    holding::{GivenBack, Holder, Holding},
+    jobs::{Allowed, BrowserView, Ended, Inner, PageQuestion, Permit, Refused, Stage, Told, Who},
+    line::Line,
+    outline::{Changes, Named, Outline},
+    page::{Answers, Input, Page, Picture, Seen},
+    programs::Programs,
+    proxy::{Proxy, Writes},
+    secrets::hide_in_addresses,
+    site::{NoServer, Server, Site, Still},
+};
+
+/// How long a third browser waits for a place.
+const QUEUE: Duration = Duration::from_secs(30);
+
+/// Loading a page, and any other step.
+const LOADING: Duration = Duration::from_secs(25);
+const STEP: Duration = Duration::from_secs(10);
+
+/// How often a watched browser is asked whether it still answers, and how long it may take.
+const ASK_AGAIN: Duration = Duration::from_secs(2);
+const NO_ANSWER: Duration = Duration::from_secs(4);
+
+/// How often ticketd looks whether Windows is locked.
+const LOCK_AGAIN: Duration = Duration::from_secs(1);
+
+/// A pane that is only drawn anew is back sooner than this.
+const PANE_GONE: Duration = Duration::from_secs(2);
+
+/// More than an agent with a few helpers asks at once.
+const WAITING: usize = 8;
+
+/// What an answer aims for, and what it never passes. The rest of the text needs a few hundred bytes.
+const SHORT: usize = 4 * 1024;
+const LONG: usize = 15 * 1024;
+
+/// What was asked for with `open`.
+#[derive(Clone, Debug)]
+pub(crate) struct Task {
+    pub site: Site,
+    pub throwaway: bool,
+    pub address: String,
+    pub purpose: String,
+    pub record: Option<String>,
+    pub confirm: bool,
+}
+
+impl Task {
+    pub(crate) fn again(&self) -> BrowserAction {
+        BrowserAction::Open {
+            address: self.address.clone(),
+            purpose: self.purpose.clone(),
+            record: self.record.clone(),
+            confirm: self.confirm,
+        }
+    }
+}
+
+pub(crate) struct Job {
+    pub(crate) id: Uuid,
+    /// The Turn in here is the one that opened it. See [`State::permit`].
+    pub(crate) who: Who,
+    site: Site,
+    throwaway: bool,
+    record: Option<String>,
+    inner: Arc<Inner>,
+    state: Mutex<State>,
+    now: watch::Sender<Now>,
+    requests: mpsc::Sender<Request>,
+    pictures: watch::Sender<Option<Arc<Picture>>>,
+    /// Whether all of it is gone, once that is known.
+    gone: watch::Sender<Option<bool>>,
+}
+
+/// Never take the registry's lock before this one.
+struct State {
+    /// Of the Turn that has the browser now.
+    permit: Permit,
+    holding: Holding,
+    view: BrowserView,
+    /// The ways to the page and from it. Gone as soon as the browser has lost its access.
+    ways: Option<Ways>,
+}
+
+struct Ways {
+    page: Arc<Page>,
+    proxy: Arc<Proxy>,
+    /// What this browser may change, whoever acts.
+    writes: Writes,
+    /// Only while an agent may act.
+    gate: Option<Arc<Gate>>,
+}
+
+impl Ways {
+    /// Opens and closes what belongs to the holder. What the last one had is gone when this returns.
+    fn serve(&mut self, holder: Holder) {
+        if holder != Holder::Agent
+            && let Some(gate) = self.gate.take()
+        {
+            gate.close();
+        }
+        self.proxy.allow(match holder {
+            Holder::Nobody => Writes::Nothing,
+            Holder::Agent | Holder::Person => self.writes.clone(),
+        });
+        self.page.answer_with(match holder {
+            Holder::Person => Answers::Person,
+            Holder::Agent | Holder::Nobody => Answers::No,
+        });
+    }
+}
+
+/// What interrupts a step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Now {
+    ended: Option<Ended>,
+    holder: Holder,
+}
+
+struct Request {
+    permit: Permit,
+    action: BrowserAction,
+    told: oneshot::Sender<Told>,
+}
+
+/// What the task of a browser owns. Nobody else may end or start any of it.
+struct Room {
+    programs: Programs,
+    server: Server,
+    contract: Option<Contract>,
+    proxy: Arc<Proxy>,
+    page: Arc<Page>,
+    browser: Browser,
+    driver: Option<(Arc<Gate>, AgentBrowser)>,
+    /// The latest look. Only its references may be used.
+    look: Outline,
+    /// How many were told to the agent.
+    looks: u32,
+    /// Added to the driver's numbers, so that none comes back with another meaning.
+    first: u32,
+    /// Every secret seen so far, because a page can repeat one elsewhere.
+    secrets: BTreeSet<String>,
+    /// How many blocked requests the agent has heard of.
+    blocked: usize,
+    _place: OwnedSemaphorePermit,
+}
+
+impl Job {
+    pub(crate) fn start(inner: Arc<Inner>, permit: Permit, task: Task) -> Arc<Self> {
+        let (requests, waiting) = mpsc::channel(WAITING);
+        let holding = Holding::new(Instant::now());
+        let who = permit.who.clone();
+        let job = Arc::new(Self {
+            id: Uuid::new_v4(),
+            site: task.site.clone(),
+            throwaway: task.throwaway,
+            record: task.record.clone(),
+            now: watch::Sender::new(Now {
+                ended: None,
+                holder: holding.holder(),
+            }),
+            requests,
+            pictures: watch::Sender::default(),
+            gone: watch::Sender::default(),
+            state: Mutex::new(State {
+                permit: permit.clone(),
+                view: BrowserView {
+                    id: Uuid::nil(),
+                    chat: who.chat.clone(),
+                    agent: who.agent.clone(),
+                    stage: Stage::Queued,
+                    address: hide_in_addresses(&task.address),
+                    title: String::new(),
+                    build: None,
+                    purpose: task.purpose.clone(),
+                    record: task.record.clone(),
+                    doing: None,
+                    holder: holding.holder(),
+                    number: holding.number(),
+                    closes_at: None,
+                    question: None,
+                    live: false,
+                },
+                holding,
+                ways: None,
+            }),
+            who,
+            inner,
+        });
+        job.change(|state| state.view.id = job.id);
+        job.watch_turn(permit);
+        job.watch_lock();
+        tokio::spawn(Arc::clone(&job).run(task, waiting));
+        job
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Changes something and shows it. After the end nothing changes any more.
+    fn change(&self, change: impl FnOnce(&mut State)) {
+        let mut state = self.state();
+        if !self.is_over() {
+            change(&mut state);
+            self.show(&mut state);
+        }
+    }
+
+    fn show(&self, state: &mut State) {
+        let State { holding, view, .. } = state;
+        view.holder = holding.holder();
+        view.number = holding.number();
+        view.closes_at = (view.holder != Holder::Agent)
+            .then(|| in_milliseconds(holding.closes_at()))
+            .flatten();
+        self.now.send_if_modified(|now| {
+            std::mem::replace(&mut now.holder, holding.holder()) != holding.holder()
+        });
+        self.inner.show(view.clone());
+    }
+
+    pub(crate) fn view(&self) -> BrowserView {
+        self.state().view.clone()
+    }
+
+    pub(crate) fn is_over(&self) -> bool {
+        self.now.borrow().ended.is_some()
+    }
+
+    fn why(&self) -> Ended {
+        self.now.borrow().ended.unwrap_or(Ended::Failed)
+    }
+
+    /// Whether this browser can do another task without starting again.
+    pub(crate) fn takes(&self, task: &Task) -> bool {
+        self.site == task.site && self.record == task.record
+    }
+
+    /// Whether the person still allows what this browser does.
+    pub(crate) fn is_covered_by(&self, allowed: &Allowed) -> bool {
+        allowed.on
+            && allowed
+                .rule(&self.site)
+                .is_some_and(|rule| rule.throwaway || !self.throwaway)
+    }
+
+    /// Whether this Turn may use the browser. A later one may only after a hand back that it read.
+    pub(crate) fn belongs_to(self: &Arc<Self>, permit: &Permit) -> Result<(), Refused> {
+        let mut state = self.state();
+        if state.permit.who.turn == permit.who.turn {
+            return Ok(());
+        }
+        let message = permit.who.message;
+        if !message.is_some_and(|message| state.holding.take_up(message, Instant::now())) {
+            return Err(Refused::new(
+                "held",
+                "The person still holds the page of an earlier Turn. You get it back when they press Hand back.",
+            ));
+        }
+        state.permit = permit.clone();
+        self.hand_over(&mut state);
+        drop(state);
+        self.watch_turn(permit.clone());
+        Ok(())
+    }
+
+    fn watch_turn(self: &Arc<Self>, permit: Permit) {
+        let job = Arc::downgrade(self);
+        let mut now = self.now.subscribe();
+        tokio::spawn(async move {
+            tokio::select! {
+                () = permit.ended() => {}
+                _ = now.wait_for(|now| now.ended.is_some()) => return,
+            }
+            let Some(job) = job.upgrade() else { return };
+            let mut state = job.state();
+            // A later Turn may have it by now.
+            if state.permit.who.turn == permit.who.turn {
+                if state.holding.turn_ended() {
+                    job.show(&mut state);
+                } else {
+                    job.cut_with(&mut state, Ended::TurnOver);
+                }
+            }
+        });
+    }
+
+    /// Nobody can watch while Windows is locked.
+    fn watch_lock(self: &Arc<Self>) {
+        let job = Arc::downgrade(self);
+        tokio::spawn(async move {
+            while let Some(job) = job.upgrade().filter(|job| !job.is_over()) {
+                let inner = Arc::clone(&job.inner);
+                let locked = tokio::task::spawn_blocking(move || inner.is_locked()).await;
+                if locked.unwrap_or(true) {
+                    job.cut(Ended::Locked);
+                }
+                drop(job);
+                tokio::time::sleep(LOCK_AGAIN).await;
+            }
+        });
+    }
+
+    /// Lets the new holder in and the last one out, and shows it.
+    fn hand_over(&self, state: &mut State) {
+        let holder = state.holding.holder();
+        if let Some(ways) = &mut state.ways {
+            ways.serve(holder);
+        }
+        self.show(state);
+    }
+
+    /// Takes the page from the agent, for a pause or for the person. When this returns, nothing that the agent
+    /// asked for reaches the page any more.
+    pub(crate) fn hold(&self, holder: Holder) -> Result<(), Refused> {
+        let mut state = self.state();
+        if self.is_over() {
+            return Err(self.why().told());
+        }
+        state.holding.hold(holder, Instant::now());
+        self.hand_over(&mut state);
+        Ok(())
+    }
+
+    /// Gives the page back to its agent. If the agent's Turn is over, only the Turn that a message with the
+    /// returned ID starts will get it.
+    pub(crate) fn give_back(&self) -> Result<Option<Uuid>, Refused> {
+        let mut state = self.state();
+        if self.is_over() {
+            return Err(self.why().told());
+        }
+        // The Turn may have ended a moment ago.
+        if state.permit.run(|| ()).is_err() {
+            state.holding.turn_ended();
+        }
+        let given = state.holding.give_back(Instant::now());
+        self.hand_over(&mut state);
+        Ok(match given {
+            GivenBack::ToAgent => None,
+            GivenBack::AfterMessage(message) => Some(message),
+        })
+    }
+
+    /// Passes on what the person does. The number says at which turn at the page it happened, so nothing that
+    /// comes late counts.
+    pub(crate) fn input(&self, number: u64, input: &Input) -> Result<(), Refused> {
+        let mut state = self.state();
+        if !state.holding.accepts_input(number, Instant::now()) {
+            return Err(Refused::new(
+                "not_yours",
+                "You don't have control of this page.",
+            ));
+        }
+        let ways = state.ways.as_ref().ok_or_else(|| self.why().told())?;
+        ways.page.input(input).map_err(|_| Ended::Failed.told())
+    }
+
+    /// Answers a question of the page for the person who has control.
+    pub(crate) fn answer_page(&self, yes: bool) -> Result<(), Refused> {
+        let state = self.state();
+        match &state.ways {
+            Some(ways) if state.holding.holder() == Holder::Person => {
+                ways.page.answer(yes);
+                Ok(())
+            }
+            _ => Err(Refused::new(
+                "not_yours",
+                "You don't have control of this page.",
+            )),
+        }
+    }
+
+    /// Takes all access away and waits for nothing. The programs and files go right after.
+    pub(crate) fn cut(&self, why: Ended) {
+        self.cut_with(&mut self.state(), why);
+    }
+
+    fn cut_with(&self, state: &mut State, why: Ended) {
+        if self.is_over() {
+            return;
+        }
+        if let Some(ways) = state.ways.take() {
+            if let Some(gate) = &ways.gate {
+                gate.close();
+            }
+            ways.proxy.cut();
+        }
+        self.now.send_modify(|now| now.ended = Some(why));
+        self.pictures.send_replace(None);
+        let view = &mut state.view;
+        view.stage = Stage::Ended(why);
+        view.doing = None;
+        view.question = None;
+        view.closes_at = None;
+        view.live = false;
+        self.inner.show(view.clone());
+        self.inner.ended(&state.permit.who, why);
+    }
+
+    /// Returns when the programs and files are gone, and whether all of them are.
+    pub(crate) async fn gone(&self) -> bool {
+        let mut gone = self.gone.subscribe();
+        match gone.wait_for(Option::is_some).await {
+            Ok(all) => all.unwrap_or(false),
+            Err(_) => false,
+        }
+    }
+
+    pub(crate) fn pictures(&self) -> watch::Receiver<Option<Arc<Picture>>> {
+        self.pictures.subscribe()
+    }
+
+    pub(crate) fn viewers_changed(self: &Arc<Self>) {
+        let state = self.state();
+        let watched = self.pictures.receiver_count() > 0;
+        if let Some(ways) = &state.ways {
+            ways.page.take_pictures(watched);
+        }
+        if !watched && state.holding.holder() == Holder::Person {
+            drop(state);
+            let job = Arc::clone(self);
+            tokio::spawn(async move {
+                tokio::time::sleep(PANE_GONE).await;
+                let mut state = job.state();
+                // Nobody can act on a page they don't see, and it never falls back to the agent.
+                if job.pictures.receiver_count() == 0 && !job.is_over() {
+                    state.holding.window_gone(Instant::now());
+                    job.hand_over(&mut state);
+                }
+            });
+        }
+    }
+
+    /// Finishes when the browser has lost its access.
+    pub(crate) async fn over(&self) {
+        let _ = self
+            .now
+            .subscribe()
+            .wait_for(|now| now.ended.is_some())
+            .await;
+    }
+
+    /// Finishes when the agent may not go on with what it does.
+    async fn interrupted(&self) {
+        let _ = self
+            .now
+            .subscribe()
+            .wait_for(|now| now.ended.is_some() || now.holder != Holder::Agent)
+            .await;
+    }
+
+    pub(crate) async fn ask(&self, permit: Permit, action: BrowserAction) -> Told {
+        let (told, answer) = oneshot::channel();
+        let request = Request {
+            permit,
+            action,
+            told,
+        };
+        if let Err(mpsc::error::TrySendError::Full(_)) = self.requests.try_send(request) {
+            return Refused::new(
+                "busy",
+                "Too many requests wait for this browser. Do one thing at a time.",
+            )
+            .into();
+        }
+        // Without an answer, the browser ended first.
+        answer.await.unwrap_or_else(|_| self.why().told().into())
+    }
+
+    async fn run(self: Arc<Self>, task: Task, mut requests: mpsc::Receiver<Request>) {
+        let all_gone = match self.open(&task).await {
+            Ok(mut room) => {
+                self.serve(&mut room, &mut requests).await;
+                room.end().await
+            }
+            Err(refused) => {
+                self.cut(Ended::NotOpened);
+                if let Ok(first) = requests.try_recv() {
+                    let _ = first.told.send(refused.into());
+                }
+                true
+            }
+        };
+        self.gone.send_replace(Some(all_gone));
+        self.inner.gone(&self);
+    }
+
+    /// Everything up to an empty browser that can reach the site and nothing else.
+    async fn open(self: &Arc<Self>, task: &Task) -> Result<Room, Refused> {
+        let place = tokio::select! {
+            biased;
+            () = self.over() => return Err(self.why().told()),
+            place = tokio::time::timeout(QUEUE, Arc::clone(&self.inner.places).acquire_owned()) => place,
+        };
+        let Ok(Ok(place)) = place else {
+            return Err(Refused::new(
+                "no_place",
+                "Two agent browsers are already open, and none closed within 30 seconds. Go on with something else and try again later.",
+            ));
+        };
+        self.change(|state| state.view.stage = Stage::Opening);
+        let setup = &self.inner.setup;
+        let folder = setup.programs.clone().unwrap_or_default();
+        let programs = blocking(move || Programs::in_folder(&folder))
+            .await?
+            .map_err(|error| {
+                tracing::warn!(%error, "no browser for agents");
+                Refused::new(
+                    "no_programs",
+                    format!("Nothing was opened: {error}. ticketd uses no other browser instead."),
+                )
+            })?;
+        let site = task.site.clone();
+        let server = blocking(move || site.find_server())
+            .await?
+            .map_err(|error| no_server(&task.site, error))?;
+        if setup.never == Some(server.process()) {
+            return Err(Refused::new(
+                "not_allowed",
+                "This address belongs to ticketd itself. No agent may open it.",
+            ));
+        }
+        let contract = read_contract(&server).await.map_err(|error| {
+            Refused::new(
+                "site_unclear",
+                format!("Nothing was opened. The site has a ticketd file, but it can't be used: {error}."),
+            )
+        })?;
+        let writes = writes(task, contract.as_ref())?;
+        let failed = |what: &'static str| {
+            move |error: &dyn std::fmt::Display| {
+                tracing::warn!(%error, what, "could not open a browser for an agent");
+                Refused::new("browser_failed", format!("Nothing was opened: {what}."))
+            }
+        };
+        let proxy = Proxy::start(server.clone())
+            .await
+            .map_err(|error| failed("its way to the site could not be set up")(&error))?;
+        let browser = Browser::start(
+            &programs,
+            &setup.launcher,
+            &setup.folder,
+            proxy.address().port(),
+        )
+        .await
+        .map_err(|error| failed("the browser did not start")(&error))?;
+        let page = match Page::watch(browser.line(), self.pictures.clone()).await {
+            Ok(page) => page,
+            Err(error) => {
+                browser.end().await;
+                return Err(failed("the browser did not answer")(&error));
+            }
+        };
+        let room = Room {
+            programs,
+            server,
+            contract,
+            proxy: Arc::new(proxy),
+            page: Arc::new(page),
+            browser,
+            driver: None,
+            look: Outline::default(),
+            looks: 0,
+            first: 0,
+            secrets: BTreeSet::new(),
+            blocked: 0,
+            _place: place,
+        };
+        let open = {
+            let mut state = self.state();
+            let open = !self.is_over();
+            if open {
+                state.ways = Some(Ways {
+                    page: Arc::clone(&room.page),
+                    proxy: Arc::clone(&room.proxy),
+                    writes,
+                    gate: None,
+                });
+                state.view.build = room.contract.as_ref().map(|it| it.build.clone());
+                state.view.live = true;
+                room.page.take_pictures(self.pictures.receiver_count() > 0);
+                // Somebody may have paused it already.
+                self.hand_over(&mut state);
+            }
+            open
+        };
+        if !open {
+            room.end().await;
+            return Err(self.why().told());
+        }
+        self.follow_page(&room);
+        self.follow_feed(room.browser.line().clone());
+        Ok(room)
+    }
+
+    /// Keeps what the person sees up to date, also in the middle of a step.
+    fn follow_page(self: &Arc<Self>, room: &Room) {
+        let job = Arc::downgrade(self);
+        let mut seen = room.page.seen();
+        let mut report = room.proxy.report();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    changed = seen.changed() => if changed.is_err() { return },
+                    changed = report.changed() => if changed.is_err() { return },
+                }
+                let Some(job) = job.upgrade() else { return };
+                let Seen {
+                    address,
+                    title,
+                    question,
+                    crashed,
+                } = seen.borrow_and_update().clone();
+                let server = report.borrow_and_update().server;
+                if crashed {
+                    job.cut(Ended::Failed);
+                } else if server != Still::Same {
+                    job.cut(Ended::SiteChanged);
+                }
+                job.change(|state| {
+                    let view = &mut state.view;
+                    if address.starts_with("http") {
+                        view.address = hide_in_addresses(&address);
+                        view.title = title;
+                    }
+                    view.question = question.map(|question| PageQuestion {
+                        kind: question.kind,
+                        words: question.words,
+                    });
+                });
+            }
+        });
+    }
+
+    /// A picture of a page that doesn't change stays true for hours. One of a browser that no longer answers
+    /// doesn't, so it is taken away until the browser is back.
+    fn follow_feed(self: &Arc<Self>, line: Line) {
+        let job = Arc::downgrade(self);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(ASK_AGAIN).await;
+                let Some(job) = job.upgrade() else { return };
+                if job.is_over() {
+                    return;
+                }
+                let watched = job.pictures.receiver_count() > 0;
+                let asked = line.call(None, "Browser.getVersion", json!({}));
+                let live =
+                    !watched || matches!(tokio::time::timeout(NO_ANSWER, asked).await, Ok(Ok(_)));
+                let was = job.state().view.live;
+                if live != was {
+                    job.change(|state| state.view.live = live);
+                    if let Some(ways) = &job.state().ways {
+                        // Off takes the last picture away, on brings a fresh one.
+                        ways.page.take_pictures(false);
+                        ways.page.take_pictures(live);
+                    }
+                }
+            }
+        });
+    }
+
+    async fn serve(&self, room: &mut Room, requests: &mut mpsc::Receiver<Request>) {
+        let mut now = self.now.subscribe();
+        loop {
+            let Now { ended, holder } = *now.borrow_and_update();
+            if ended.is_some() {
+                return;
+            }
+            if holder != Holder::Agent {
+                self.end_driver(room).await;
+            }
+            let closes_at = self.state().holding.closes_at().into();
+            let request = tokio::select! {
+                biased;
+                _ = now.changed() => continue,
+                () = room.browser.line().gone() => {
+                    self.cut(Ended::Failed);
+                    return;
+                }
+                request = requests.recv() => match request {
+                    Some(request) => request,
+                    None => return,
+                },
+                () = tokio::time::sleep_until(closes_at) => {
+                    let mut state = self.state();
+                    // Somebody may have touched the page just now.
+                    if state.holding.closes_at() <= Instant::now() {
+                        self.cut_with(&mut state, Ended::Unused);
+                    }
+                    continue;
+                }
+            };
+            let told = self.handle(room, &request.permit, request.action).await;
+            let _ = request.told.send(told);
+        }
+    }
+
+    async fn handle(&self, room: &mut Room, permit: &Permit, action: BrowserAction) -> Told {
+        if let Err(refused) = self.wait_for_the_page(&action).await {
+            return refused.into();
+        }
+        self.change(|state| {
+            state.view.stage = Stage::Open;
+            state.view.doing = Some(doing(&action, &room.look));
+            state.holding.touch(Instant::now());
+        });
+        let told = tokio::select! {
+            biased;
+            () = self.interrupted() => None,
+            told = room.perform(self, permit, action) => Some(told),
+        };
+        let told = match told {
+            Some(told) => told.unwrap_or_else(Told::from),
+            // The step stopped where it was. Its driver knows nothing useful any more.
+            None => {
+                self.end_driver(room).await;
+                match self.now.borrow().ended {
+                    Some(why) => why.told().into(),
+                    None => held(self.now.borrow().holder).into(),
+                }
+            }
+        };
+        self.change(|state| {
+            state.view.doing = None;
+            state.holding.touch(Instant::now());
+        });
+        told
+    }
+
+    /// While a person holds the page, `wait` waits for it and everything else is refused.
+    async fn wait_for_the_page(&self, action: &BrowserAction) -> Result<(), Refused> {
+        let mut now = self.now.subscribe();
+        let held_by = now.borrow().holder;
+        if held_by == Holder::Agent {
+            return Ok(());
+        }
+        if let BrowserAction::Wait { seconds, .. } = action {
+            let back = now.wait_for(|now| now.ended.is_some() || now.holder == Holder::Agent);
+            let _ = tokio::time::timeout(Duration::from_secs((*seconds).into()), back).await;
+        }
+        let Now { ended, holder } = *self.now.borrow();
+        match (ended, holder) {
+            (Some(why), _) => Err(why.told()),
+            (None, Holder::Agent) => Ok(()),
+            (None, holder) => Err(held(holder)),
+        }
+    }
+
+    async fn end_driver(&self, room: &mut Room) {
+        if let Some((gate, mut driver)) = room.driver.take() {
+            gate.close();
+            driver.end().await;
+            if let Some(ways) = &mut self.state().ways {
+                ways.gate = None;
+            }
+            // The next driver counts from one again.
+            room.first = room.look.last_number(room.first).max(room.first);
+            room.look = Outline::default();
+        }
+    }
+}
+
+/// Time as the window knows it.
+fn in_milliseconds(at: Instant) -> Option<i64> {
+    let at = SystemTime::now() + at.saturating_duration_since(Instant::now());
+    let since = at.duration_since(UNIX_EPOCH).ok()?;
+    since.as_millis().try_into().ok()
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, Refused> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|_| Ended::Quitting.told())
+}
+
+fn held(holder: Holder) -> Refused {
+    match holder {
+        Holder::Person => Refused::new(
+            "taken_over",
+            "The person has taken over the page. You see nothing of it until they hand it back. `ticketd browser wait --seconds 15` waits for that. Then look again, old references don't count any more.",
+        ),
+        _ => Refused::new(
+            "paused",
+            "The person has paused your browser. `ticketd browser wait --seconds 15` waits until they let you go on. Then look again, old references don't count any more.",
+        ),
+    }
+}
+
+fn no_server(site: &Site, why: NoServer) -> Refused {
+    let site = site.authority();
+    Refused::new(
+        "no_site",
+        match why {
+            NoServer::Nothing => format!(
+                "Nothing answers at http://{site}. Start the project's own server first, then open the page again."
+            ),
+            NoServer::TwoPrograms => format!(
+                "Two different programs answer at http://{site}, so ticketd can't tell which one is meant. Stop one of them, or use 127.0.0.1 or [::1] instead of localhost."
+            ),
+            NoServer::Unknown => {
+                format!(
+                    "Nothing was opened: ticketd can't see which program answers at http://{site}."
+                )
+            }
+        },
+    )
+}
+
+/// What this browser may change on the site.
+fn writes(task: &Task, contract: Option<&Contract>) -> Result<Writes, Refused> {
+    match (&task.record, contract) {
+        _ if task.throwaway => Ok(Writes::Anything),
+        (None, None) => Ok(Writes::Nothing),
+        (None, Some(_)) => Ok(Writes::ReadOnly),
+        (Some(id), contract) => {
+            let path = contract.and_then(|contract| contract.record_path(id));
+            let path = path.ok_or_else(|| {
+                Refused::new(
+                    "read_only",
+                    "Nothing was opened. This site doesn't tell ticketd how to limit a save to one record, so you can only read it. Leave --record out to read. The person can call the site throwaway in ticketd's Settings.",
+                )
+            })?;
+            Ok(Writes::Record {
+                id: id.clone(),
+                path,
+            })
+        }
+    }
+}
+
+/// What the person reads beside the picture while a step runs.
+fn doing(action: &BrowserAction, _look: &Outline) -> String {
+    match action {
+        BrowserAction::Open { .. } => "Opening the page",
+        BrowserAction::Wait { .. } => "Waiting for the page",
+        BrowserAction::Screenshot { .. } => "Taking a picture",
+        _ => "Reading the page",
+    }
+    .to_owned()
+}
+
+/// A look at the whole page.
+struct Look {
+    address: String,
+    title: String,
+    /// Some part of it could not be checked for secrets.
+    held_back: bool,
+}
+
+impl Room {
+    async fn end(mut self) -> bool {
+        if let Some((gate, mut driver)) = self.driver.take() {
+            gate.close();
+            driver.end().await;
+        }
+        self.proxy.cut();
+        self.browser.end().await
+    }
+
+    async fn perform(
+        &mut self,
+        job: &Job,
+        permit: &Permit,
+        action: BrowserAction,
+    ) -> Result<Told, Refused> {
+        self.same_site(job).await?;
+        match action {
+            BrowserAction::Open {
+                address,
+                purpose,
+                confirm,
+                ..
+            } => self.go(job, permit, &address, purpose, confirm).await,
+            BrowserAction::Snapshot { part, find } => {
+                let look = self.look(job, permit).await?;
+                self.show_part(&look, part, find.as_deref())
+            }
+            BrowserAction::Wait { expect, seconds } => {
+                self.wait(job, permit, expect.as_deref(), seconds).await
+            }
+            BrowserAction::Act { .. } => Err(Refused::new(
+                "not_yet",
+                "Nothing was done. This version of ticketd only lets an agent read pages.",
+            )),
+            BrowserAction::Screenshot { .. } => Err(Refused::new(
+                "not_yet",
+                "This version of ticketd doesn't give pictures to an agent. Read the page with `ticketd browser snapshot`.",
+            )),
+            // Answered before they get here.
+            BrowserAction::Status | BrowserAction::Result { .. } | BrowserAction::Close => {
+                Err(Refused::new("invalid_request", "Nothing was done."))
+            }
+        }
+    }
+
+    /// Another program on the port, a restarted one or another build is a different site.
+    async fn same_site(&self, job: &Job) -> Result<(), Refused> {
+        let server = self.server.clone();
+        let mut same = blocking(move || server.check()).await? == Still::Same;
+        if same && let Some(contract) = &self.contract {
+            same = read_contract(&self.server)
+                .await
+                .is_ok_and(|now| now.as_ref() == Some(contract));
+        }
+        if !same {
+            job.cut(Ended::SiteChanged);
+            return Err(Ended::SiteChanged.told());
+        }
+        Ok(())
+    }
+
+    /// Runs steps of the driver. The gate is open only meanwhile, and only for someone who may still act.
+    async fn drive(
+        &mut self,
+        job: &Job,
+        permit: &Permit,
+        steps: &[Step],
+        limit: Duration,
+    ) -> Result<Vec<StepReply>, Refused> {
+        let failed = |error: &dyn std::fmt::Display| {
+            tracing::warn!(%error, "an agent's browser failed");
+            job.cut(Ended::Failed);
+            Ended::Failed.told()
+        };
+        if self.driver.is_none() {
+            let gate = Gate::new(self.browser.line())
+                .await
+                .map_err(|error| failed(&error))?;
+            let gate = Arc::new(gate);
+            let driver = AgentBrowser::new(&self.programs, self.browser.folder(), gate.url())
+                .map_err(|error| failed(&error))?;
+            match &mut job.state().ways {
+                Some(ways) => ways.gate = Some(Arc::clone(&gate)),
+                None => return Err(job.why().told()),
+            }
+            self.driver = Some((gate, driver));
+        }
+        let Some((gate, driver)) = &mut self.driver else {
+            return Err(Ended::Failed.told());
+        };
+        // Under the same lock as everything that takes the access away, so that none of it slips in between.
+        let open = permit.run(|| {
+            let state = job.state();
+            let mine = state.ways.is_some() && state.holding.holder() == Holder::Agent;
+            mine.then(|| gate.open())
+        })?;
+        let Some(open) = open else {
+            return Err(job.why().told());
+        };
+        let replies = driver.run(steps, tokio::time::Instant::now() + limit).await;
+        drop(open);
+        replies.map_err(|error| match error {
+            // The step may have reached the page, so what it did is unknown.
+            DriverError::TimedOut => {
+                job.cut(Ended::Failed);
+                Refused::new(
+                    "unclear",
+                    "The page didn't answer in time, so ticketd closed the browser. Open it again and check what was saved before you go on.",
+                )
+            }
+            error => failed(&error),
+        })
+    }
+
+    async fn go(
+        &mut self,
+        job: &Job,
+        permit: &Permit,
+        address: &str,
+        purpose: String,
+        confirm: bool,
+    ) -> Result<Told, Refused> {
+        job.change(|state| state.view.purpose = purpose);
+        self.page
+            .answer_with(if confirm { Answers::Yes } else { Answers::No });
+        let step = vec!["open".to_owned(), address.to_owned()];
+        let replies = self.drive(job, permit, &[step], LOADING).await;
+        self.page.answer_with(Answers::No);
+        let replies = replies?;
+        let reply = replies.first().ok_or_else(|| Ended::Failed.told())?;
+        if let Some(target) = reply.result["targetId"].as_str() {
+            self.page.follow(target);
+        }
+        if !reply.success {
+            let mut told = Told::from(Refused::new(
+                "not_loaded",
+                "The page did not load. Its error is below.",
+            ));
+            let error = reply.error.as_deref().unwrap_or("no reason given");
+            told.page = Some(short(&hide_in_addresses(error), 300));
+            return Ok(told);
+        }
+        self.page.settle().await;
+        let look = self.look(job, permit).await?;
+        let build = self.contract.as_ref().map_or_else(
+            || "The site doesn't name its build".to_owned(),
+            |contract| format!("Build {}", contract.build),
+        );
+        let limits = match (&job.record, job.throwaway) {
+            (_, true) => "you may change anything",
+            (Some(_), _) => "saving is limited to your one record",
+            _ => "you can only read",
+        };
+        let said = format!(
+            "Open: {build}, {limits}. Chromium {}, fresh and without sign-ins.",
+            Programs::BROWSER_VERSION
+        );
+        let shown = self.look.show(SHORT);
+        Ok(self.tell(said, &look, shown))
+    }
+
+    async fn wait(
+        &mut self,
+        job: &Job,
+        permit: &Permit,
+        expect: Option<&str>,
+        seconds: u8,
+    ) -> Result<Told, Refused> {
+        let until = Instant::now() + Duration::from_secs(seconds.into());
+        // What the agent knows. The looks in between are not told.
+        let before = self.look.clone();
+        loop {
+            self.page.settle().await;
+            let look = self.look(job, permit).await?;
+            let found = expect.is_some_and(|words| self.look.says(words));
+            let changes = self.look.changes_since(&before);
+            let changed = !changes.new.is_empty() || !changes.gone.is_empty();
+            let over = Instant::now() >= until;
+            if found || over || (expect.is_none() && changed) {
+                let said = match expect {
+                    Some(words) if found => format!("{words:?} is on the page."),
+                    Some(words) => {
+                        format!("{words:?} did not appear within {seconds} seconds.")
+                    }
+                    None if changed => "The page changed.".to_owned(),
+                    None => format!("Nothing changed within {seconds} seconds."),
+                };
+                let mut told = self.tell_changes(said, &look, &changes);
+                if expect.is_some() && !found {
+                    told.code = Some("not_there");
+                }
+                return Ok(told);
+            }
+        }
+    }
+
+    /// Reads the whole page, without what nobody may read.
+    async fn look(&mut self, job: &Job, permit: &Permit) -> Result<Look, Refused> {
+        // Before and after: a code can be typed, sent and cleared while the driver reads.
+        let earlier = self.page.protected().await;
+        let step = vec!["snapshot".to_owned()];
+        let replies = self.drive(job, permit, &[step], STEP).await?;
+        let later = self.page.protected().await;
+        let reply = replies.first().filter(|reply| reply.success);
+        let result = reply.map(|reply| &reply.result);
+        let read = result.and_then(|result| {
+            let named: HashMap<String, Named> =
+                serde_json::from_value(result["refs"].clone()).ok()?;
+            Some(Outline::read(
+                result["snapshot"].as_str()?,
+                &named,
+                self.first,
+            ))
+        });
+        let Some(mut outline) = read else {
+            return Err(Refused::new(
+                "not_read",
+                "The page could not be read just now. Wait a moment and look again.",
+            ));
+        };
+        let mut held_back = false;
+        let mut fields = Vec::new();
+        for protected in [earlier, later] {
+            match protected {
+                Ok(protected) => {
+                    fields.extend(protected.fields);
+                    self.secrets.extend(protected.secrets);
+                }
+                Err(error) => {
+                    tracing::info!(%error, "a page could not be checked for secrets");
+                    held_back = true;
+                }
+            }
+        }
+        outline.hide(&fields, &self.secrets);
+        self.page.refresh().await;
+        let Seen { address, title, .. } = self.page.seen().borrow().clone();
+        // Its references must not work when nobody could see them.
+        self.look = if held_back {
+            Outline::default()
+        } else {
+            outline
+        };
+        Ok(Look {
+            address: hide_in_addresses(&address),
+            title,
+            held_back,
+        })
+    }
+
+    fn show_part(
+        &mut self,
+        look: &Look,
+        part: Option<Reference>,
+        find: Option<&str>,
+    ) -> Result<Told, Refused> {
+        let mut shown = match part {
+            None => self.look.clone(),
+            Some(part) => self.look.around(part).ok_or_else(|| {
+                Refused::new(
+                    "old_reference",
+                    format!("{part} isn't on the page any more. Look at the whole page again."),
+                )
+            })?,
+        };
+        let mut said = "This is the page now.".to_owned();
+        if let Some(words) = find {
+            shown = shown.find(words);
+            said = format!("These lines hold {words:?}.");
+        }
+        Ok(self.tell(said, look, shown.show(LONG)))
+    }
+
+    /// ticketd's words, and below them the page's. A line of the page always starts with a role, so no page
+    /// can write a line that looks like ticketd's.
+    fn tell(&mut self, mut said: String, look: &Look, shown: crate::outline::Shown) -> Told {
+        self.add_events(&mut said);
+        if look.held_back {
+            said.push_str("\nticketd could not check every part of this page for passwords, so it shows nothing of it. Look again in a moment. If it stays like this, tell the person.");
+            return Told {
+                code: Some("held_back"),
+                said,
+                page: None,
+            };
+        }
+        self.looks += 1;
+        let mut page = format!(
+            "Look {} at {} {:?}:",
+            self.looks,
+            look.address,
+            short(&look.title, 120)
+        );
+        if shown.text.is_empty() {
+            page.push_str("\n(nothing)");
+        } else {
+            page.push('\n');
+            page.push_str(&shown.text);
+        }
+        if shown.left_out > 0 {
+            page.push_str(&format!(
+                "\n({} lines left out. Ask for one part with `ticketd browser snapshot e12`, or for some words with `--find \"Save\"`.)",
+                shown.left_out
+            ));
+        }
+        Told {
+            code: None,
+            said,
+            page: Some(page),
+        }
+    }
+
+    fn tell_changes(&mut self, said: String, look: &Look, changes: &Changes) -> Told {
+        let mut lines = Vec::new();
+        let mut left_out = 0;
+        let mut size = 0;
+        let signed = |sign: char| move |line: &String| format!("{sign} {line}");
+        for line in
+            (changes.new.iter().map(signed('+'))).chain(changes.gone.iter().map(signed('-')))
+        {
+            size += line.len() + 1;
+            if size <= SHORT {
+                lines.push(line);
+            } else {
+                left_out += 1;
+            }
+        }
+        let text = if lines.is_empty() {
+            "(nothing changed since your last look)".to_owned()
+        } else {
+            lines.join("\n")
+        };
+        self.tell(said, look, crate::outline::Shown { text, left_out })
+    }
+
+    /// What the page asked and what ticketd kept from it since the last answer.
+    fn add_events(&mut self, said: &mut String) {
+        for (question, yes) in self.page.answered() {
+            let words = short(&question.words, 200);
+            said.push_str(&match (question.kind.as_str(), yes) {
+                ("alert", _) => format!("\nThe page showed a message: {words:?}."),
+                ("beforeunload", false) => {
+                    "\nThe page asked whether to leave it, and ticketd answered no. Repeat with --confirm to leave."
+                        .to_owned()
+                }
+                (_, false) => format!(
+                    "\nThe page asked {words:?}, and ticketd answered no. Repeat with --confirm to answer yes."
+                ),
+                (_, true) => format!("\nThe page asked {words:?}, and ticketd answered yes."),
+            });
+        }
+        let blocked: Vec<String> = {
+            let report = self.proxy.report();
+            let report = report.borrow();
+            let new = report.refused.iter().skip(self.blocked);
+            new.map(|(_, host)| short(host, 80)).collect()
+        };
+        self.blocked += blocked.len();
+        if !blocked.is_empty() {
+            said.push_str("\nticketd blocked what the page wanted from other addresses: ");
+            said.push_str(&blocked.join(", "));
+            said.push('.');
+        }
+    }
+}
+
+/// One line of at most `limit` bytes.
+fn short(text: &str, limit: usize) -> String {
+    let mut text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.len() > limit {
+        text.truncate(text.floor_char_boundary(limit));
+        text.push('…');
+    }
+    text
+}

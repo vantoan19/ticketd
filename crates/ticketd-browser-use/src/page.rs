@@ -1,0 +1,695 @@
+//! ticketd's own look at the page, beside the driver's: where it is, its picture, the questions it asks,
+//! and what on it nobody may read.
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::sync::watch;
+
+use crate::{
+    line::{Line, LineError},
+    secrets::names_a_secret,
+};
+
+/// A page counts as settled when nothing on it changed for this long, or after the longer time.
+const QUIET: Duration = Duration::from_millis(200);
+const LONGEST: Duration = Duration::from_millis(1500);
+
+/// What a hung page may cost beyond that.
+const HUNG: Duration = Duration::from_secs(4);
+
+/// Shorter secrets are hidden only in their own field: taking every "7" out of a page helps nobody.
+const SHORTEST_SECRET: usize = 4;
+
+/// One picture of the page, as Chromium sent it.
+#[derive(Debug)]
+pub struct Picture {
+    /// Goes up with every picture.
+    pub number: u64,
+    /// A JPEG in base64.
+    pub jpeg: String,
+}
+
+/// "Are you sure?", "Leave this page?" and the like.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Question {
+    pub kind: String,
+    pub words: String,
+}
+
+/// One thing that a person does on the page. Places are parts of the picture: 0 is its left or upper edge,
+/// 1 the opposite one. `modifiers` adds up 1 for Alt, 2 for Ctrl, 4 for Meta and 8 for Shift.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Input {
+    Mouse {
+        action: MouseAction,
+        x: f64,
+        y: f64,
+        button: MouseButton,
+        /// The buttons that are down, as the browser of the pane counts them.
+        buttons: u8,
+        clicks: u8,
+        modifiers: u8,
+    },
+    Wheel {
+        x: f64,
+        y: f64,
+        across: f64,
+        down: f64,
+        modifiers: u8,
+    },
+    Key {
+        down: bool,
+        key: String,
+        code: String,
+        /// What the key writes, if anything.
+        text: Option<String>,
+        /// The number of the key on Windows.
+        number: u16,
+        repeats: bool,
+        modifiers: u8,
+    },
+    /// From an input method, or pasted.
+    Text { text: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MouseAction {
+    Down,
+    Up,
+    Move,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MouseButton {
+    None,
+    Left,
+    Middle,
+    Right,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Seen {
+    pub address: String,
+    pub title: String,
+    /// The page waits for an answer to this.
+    pub question: Option<Question>,
+    pub crashed: bool,
+}
+
+/// Who answers when the page asks something.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Answers {
+    #[default]
+    No,
+    Yes,
+    /// A person looks at the page.
+    Person,
+}
+
+#[derive(Debug)]
+pub(crate) struct Protected {
+    /// Values to hide wherever they stand.
+    pub secrets: Vec<String>,
+    /// Role and name of the fields that hold something secret.
+    pub fields: Vec<(String, String)>,
+}
+
+pub(crate) struct Page {
+    shared: Arc<Shared>,
+    listener: u64,
+}
+
+struct Shared {
+    line: Line,
+    state: Mutex<State>,
+    seen: watch::Sender<Seen>,
+    pictures: watch::Sender<Option<Arc<Picture>>>,
+}
+
+#[derive(Default)]
+struct State {
+    /// ticketd's session for each open page, by its target.
+    pages: HashMap<String, String>,
+    /// Frames that Chromium runs apart, each with the session of its page.
+    frames: HashMap<String, String>,
+    current: Option<String>,
+    answers: Answers,
+    answered: Vec<(Question, bool)>,
+    watched: bool,
+    number: u64,
+    /// Width and height of the page behind the latest picture.
+    size: (f64, f64),
+}
+
+impl Page {
+    /// Watches every page of this browser. Call it before the first one is opened, or a page that asks
+    /// something right away hangs.
+    pub(crate) async fn watch(
+        line: &Line,
+        pictures: watch::Sender<Option<Arc<Picture>>>,
+    ) -> Result<Self, LineError> {
+        let shared = Arc::new(Shared {
+            line: line.clone(),
+            state: Mutex::default(),
+            seen: watch::Sender::default(),
+            pictures,
+        });
+        let events = Arc::clone(&shared);
+        let page = Self {
+            listener: line.listen(move |event| events.event(event)),
+            shared,
+        };
+        let only_pages = json!([{"type": "page"}]);
+        line.call(
+            None,
+            "Target.setDiscoverTargets",
+            json!({"discover": true, "filter": only_pages}),
+        )
+        .await?;
+        line.call(
+            None,
+            "Target.setAutoAttach",
+            json!({"autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true, "filter": only_pages}),
+        )
+        .await?;
+        Ok(page)
+    }
+
+    pub(crate) fn seen(&self) -> watch::Receiver<Seen> {
+        self.shared.seen.subscribe()
+    }
+
+    /// The driver names the page it works on.
+    pub(crate) fn follow(&self, target: &str) {
+        let mut state = self.shared.state();
+        if state.current.as_deref() != Some(target) {
+            let watched = state.watched;
+            self.shared.cast(&mut state, false);
+            state.current = Some(target.to_owned());
+            if watched {
+                self.shared.cast(&mut state, true);
+            }
+        }
+    }
+
+    /// Pictures are taken only while somebody watches. The newest one replaces the last.
+    pub(crate) fn take_pictures(&self, take: bool) {
+        let mut state = self.shared.state();
+        if state.watched != take {
+            self.shared.cast(&mut state, take);
+        }
+    }
+
+    /// Who answers from now on. A question that waits for a person is answered by the change.
+    pub(crate) fn answer_with(&self, answers: Answers) {
+        let mut state = self.shared.state();
+        state.answers = answers;
+        if answers != Answers::Person && self.shared.seen.borrow().question.is_some() {
+            self.shared.answer(&mut state, answers == Answers::Yes);
+        }
+    }
+
+    pub(crate) fn answer(&self, yes: bool) {
+        let mut state = self.shared.state();
+        if self.shared.seen.borrow().question.is_some() {
+            self.shared.answer(&mut state, yes);
+        }
+    }
+
+    /// The questions that were answered since the last call, and how.
+    pub(crate) fn answered(&self) -> Vec<(Question, bool)> {
+        std::mem::take(&mut self.shared.state().answered)
+    }
+
+    fn session(&self) -> Result<String, LineError> {
+        let state = self.shared.state();
+        state.session().map(str::to_owned).ok_or(LineError::Gone)
+    }
+
+    async fn call(&self, session: &str, method: &str, params: Value) -> Result<Value, LineError> {
+        self.shared.line.call(Some(session), method, params).await
+    }
+
+    /// Passes on what a person does, without waiting and in the order of the calls. A place outside the page
+    /// goes nowhere.
+    pub(crate) fn input(&self, input: &Input) -> Result<(), LineError> {
+        let state = self.shared.state();
+        let session = state.session().ok_or(LineError::Gone)?;
+        let Some((method, params)) = input.command(state.size) else {
+            return Ok(());
+        };
+        self.shared.line.send(Some(session), method, params, |_| {})
+    }
+
+    /// Asks for the page's address and title. Chromium doesn't tell every change of a title by itself.
+    pub(crate) async fn refresh(&self) {
+        let target = self.shared.state().current.clone();
+        let asked =
+            self.shared
+                .line
+                .call(None, "Target.getTargetInfo", json!({"targetId": target}));
+        if let Ok(Ok(answer)) = tokio::time::timeout(HUNG, asked).await {
+            self.shared.name(&answer["targetInfo"]);
+        }
+    }
+
+    /// Returns when the page has been quiet for a moment. A page that never rests is not waited for.
+    pub(crate) async fn settle(&self) {
+        let quiet = async {
+            let session = self.session()?;
+            let tree = self.call(&session, "Page.getFrameTree", json!({})).await?;
+            let world = self
+                .call(
+                    &session,
+                    "Page.createIsolatedWorld",
+                    json!({"frameId": tree["frameTree"]["frame"]["id"], "worldName": "ticketd"}),
+                )
+                .await?;
+            let script = format!(
+                "new Promise((done) => {{
+                    let quiet;
+                    const watcher = new MutationObserver(() => again());
+                    const end = () => {{ watcher.disconnect(); clearTimeout(quiet); done(); }};
+                    const again = () => {{ clearTimeout(quiet); quiet = setTimeout(end, {}); }};
+                    watcher.observe(document, {{subtree: true, childList: true, attributes: true, characterData: true}});
+                    setTimeout(end, {});
+                    again();
+                }})",
+                QUIET.as_millis(),
+                LONGEST.as_millis(),
+            );
+            self.call(
+                &session,
+                "Runtime.evaluate",
+                json!({"contextId": world["executionContextId"], "expression": script, "awaitPromise": true}),
+            )
+            .await
+        };
+        // A page that was replaced meanwhile ends the wait too, and the look that follows shows it.
+        let _ = tokio::time::timeout(LONGEST + HUNG, quiet).await;
+    }
+
+    /// Every secret on the page now. An error means that some part could not be looked at.
+    pub(crate) async fn protected(&self) -> Result<Protected, LineError> {
+        let sessions = {
+            let state = self.shared.state();
+            let page = state.session().ok_or(LineError::Gone)?;
+            let mut sessions = vec![page.to_owned()];
+            sessions.extend(
+                state
+                    .frames
+                    .iter()
+                    .filter(|(_, of)| of.as_str() == page)
+                    .map(|(frame, _)| frame.clone()),
+            );
+            sessions
+        };
+        let mut protected = Protected {
+            secrets: Vec::new(),
+            fields: Vec::new(),
+        };
+        let look = async {
+            for session in sessions {
+                let snapshot = self
+                    .call(
+                        &session,
+                        "DOMSnapshot.captureSnapshot",
+                        json!({"computedStyles": []}),
+                    )
+                    .await?;
+                for (node, value) in secret_fields(&snapshot) {
+                    let field = self
+                        .call(
+                            &session,
+                            "Accessibility.getPartialAXTree",
+                            json!({"backendNodeId": node, "fetchRelatives": false}),
+                        )
+                        .await?;
+                    let word = |of: &str| {
+                        let word = field["nodes"][0][of]["value"].as_str();
+                        word.unwrap_or_default().trim().to_owned()
+                    };
+                    protected.fields.push((word("role"), word("name")));
+                    if value.chars().count() >= SHORTEST_SECRET {
+                        protected.secrets.push(value);
+                    }
+                }
+            }
+            Ok(())
+        };
+        tokio::time::timeout(HUNG, look)
+            .await
+            .unwrap_or_else(|_| Err(LineError::Refused("no answer in time".to_owned())))
+            .map(|()| protected)
+    }
+}
+
+impl Drop for Page {
+    fn drop(&mut self) {
+        self.shared.line.forget(self.listener);
+        self.shared.pictures.send_replace(None);
+    }
+}
+
+impl State {
+    fn session(&self) -> Option<&str> {
+        self.pages.get(self.current.as_deref()?).map(String::as_str)
+    }
+}
+
+impl Shared {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Fails only when the browser is gone, and its end is noticed elsewhere.
+    fn tell(&self, session: &str, method: &str, params: Value) {
+        let _ = self.line.send(Some(session), method, params, |_| {});
+    }
+
+    fn cast(&self, state: &mut State, on: bool) {
+        state.watched = on;
+        if let Some(session) = state.session() {
+            if on {
+                let size = json!({"format": "jpeg", "quality": 80});
+                self.tell(session, "Page.startScreencast", size);
+            } else {
+                self.tell(session, "Page.stopScreencast", json!({}));
+            }
+        }
+        if !on {
+            self.pictures.send_replace(None);
+        }
+    }
+
+    /// Keeps the address and title of the page.
+    fn name(&self, info: &Value) {
+        let text = |of: &str| info[of].as_str().unwrap_or_default();
+        self.seen.send_if_modified(|seen| {
+            let changed = seen.address != text("url") || seen.title != text("title");
+            text("url").clone_into(&mut seen.address);
+            text("title").clone_into(&mut seen.title);
+            changed
+        });
+    }
+
+    fn answer(&self, state: &mut State, yes: bool) {
+        let Some(session) = state.session() else {
+            return;
+        };
+        self.tell(
+            session,
+            "Page.handleJavaScriptDialog",
+            json!({"accept": yes}),
+        );
+        self.seen.send_modify(|seen| {
+            if let Some(question) = seen.question.take() {
+                state.answered.push((question, yes));
+            }
+        });
+    }
+
+    fn event(&self, event: &Value) {
+        let params = &event["params"];
+        let method = event["method"].as_str().unwrap_or_default();
+        let session = event["sessionId"].as_str();
+        let mut state = self.state();
+        match (method, session) {
+            ("Target.attachedToTarget", _) => {
+                let Some(new) = params["sessionId"].as_str() else {
+                    return;
+                };
+                match session {
+                    None => {
+                        let target = params["targetInfo"]["targetId"].as_str();
+                        let target = target.unwrap_or_default().to_owned();
+                        state.pages.insert(target.clone(), new.to_owned());
+                        // Until the driver says which one it uses.
+                        state.current.get_or_insert(target);
+                        if state.watched {
+                            self.cast(&mut state, true);
+                        }
+                    }
+                    Some(page) if state.pages.values().any(|it| it == page) => {
+                        state.frames.insert(new.to_owned(), page.to_owned());
+                    }
+                    Some(_) => return,
+                }
+                self.tell(new, "Page.enable", json!({}));
+                self.tell(
+                    new,
+                    "Target.setAutoAttach",
+                    json!({"autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true, "filter": [{"type": "iframe"}]}),
+                );
+            }
+            ("Target.detachedFromTarget", _) => {
+                let gone = params["sessionId"].as_str().unwrap_or_default();
+                state.pages.retain(|_, page| page != gone);
+                state.frames.retain(|frame, of| frame != gone && of != gone);
+            }
+            ("Target.targetInfoChanged" | "Target.targetCrashed", None) => {
+                let info = &params["targetInfo"];
+                let crashed = method == "Target.targetCrashed";
+                let target = if crashed { params } else { info };
+                if state.current.as_deref() != target["targetId"].as_str() {
+                    return;
+                }
+                if crashed {
+                    self.seen.send_modify(|seen| seen.crashed = true);
+                } else {
+                    self.name(info);
+                }
+            }
+            (_, Some(session)) if state.session() == Some(session) => match method {
+                "Page.screencastFrame" => {
+                    self.tell(
+                        session,
+                        "Page.screencastFrameAck",
+                        json!({"sessionId": params["sessionId"]}),
+                    );
+                    let size = |of: &str| params["metadata"][of].as_f64().unwrap_or_default();
+                    state.size = (size("deviceWidth"), size("deviceHeight"));
+                    if state.watched
+                        && let Some(jpeg) = params["data"].as_str()
+                    {
+                        state.number += 1;
+                        self.pictures.send_replace(Some(Arc::new(Picture {
+                            number: state.number,
+                            jpeg: jpeg.to_owned(),
+                        })));
+                    }
+                }
+                "Page.javascriptDialogOpening" => {
+                    let text = |of: &str| params[of].as_str().unwrap_or_default().to_owned();
+                    let question = Question {
+                        kind: text("type"),
+                        words: text("message"),
+                    };
+                    // An alert only wants to be read.
+                    let only_tells = question.kind == "alert";
+                    self.seen.send_modify(|seen| seen.question = Some(question));
+                    match state.answers {
+                        Answers::Person => {}
+                        answers => {
+                            self.answer(&mut state, only_tells || answers == Answers::Yes);
+                        }
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+}
+
+impl Input {
+    /// Chromium's command for it, on a page of this size. A press outside the page is none. Letting go there
+    /// counts at the edge, or the button would stay down.
+    fn command(&self, (width, height): (f64, f64)) -> Option<(&'static str, Value)> {
+        let place = |x: f64, y: f64, any: bool| {
+            let inside = (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y);
+            (any || inside).then(|| (x.clamp(0.0, 1.0) * width, y.clamp(0.0, 1.0) * height))
+        };
+        Some(match self {
+            Self::Mouse {
+                action,
+                x,
+                y,
+                button,
+                buttons,
+                clicks,
+                modifiers,
+            } => {
+                let (x, y) = place(*x, *y, *action != MouseAction::Down)?;
+                let kind = match action {
+                    MouseAction::Down => "mousePressed",
+                    MouseAction::Up => "mouseReleased",
+                    MouseAction::Move => "mouseMoved",
+                };
+                let button = match button {
+                    MouseButton::None => "none",
+                    MouseButton::Left => "left",
+                    MouseButton::Middle => "middle",
+                    MouseButton::Right => "right",
+                };
+                (
+                    "Input.dispatchMouseEvent",
+                    json!({
+                        "type": kind, "x": x, "y": y, "button": button, "buttons": buttons,
+                        "clickCount": clicks, "modifiers": modifiers,
+                    }),
+                )
+            }
+            Self::Wheel {
+                x,
+                y,
+                across,
+                down,
+                modifiers,
+            } => {
+                let (x, y) = place(*x, *y, false)?;
+                (
+                    "Input.dispatchMouseEvent",
+                    json!({
+                        "type": "mouseWheel", "x": x, "y": y, "deltaX": across, "deltaY": down,
+                        "modifiers": modifiers,
+                    }),
+                )
+            }
+            Self::Key {
+                down,
+                key,
+                code,
+                text,
+                number,
+                repeats,
+                modifiers,
+            } => {
+                let kind = match (down, text) {
+                    (true, Some(_)) => "keyDown",
+                    (true, None) => "rawKeyDown",
+                    (false, _) => "keyUp",
+                };
+                let mut params = json!({
+                    "type": kind, "key": key, "code": code, "windowsVirtualKeyCode": number,
+                    "autoRepeat": repeats, "modifiers": modifiers,
+                });
+                if let (true, Some(text)) = (down, text) {
+                    params["text"] = text.as_str().into();
+                }
+                ("Input.dispatchKeyEvent", params)
+            }
+            Self::Text { text } => ("Input.insertText", json!({"text": text})),
+        })
+    }
+}
+
+/// Node and value of each field that holds something secret, in every document of the snapshot.
+fn secret_fields(snapshot: &Value) -> Vec<(i64, String)> {
+    let word = |index: &Value| -> &str {
+        index
+            .as_u64()
+            .and_then(|index| snapshot["strings"][usize::try_from(index).ok()?].as_str())
+            .unwrap_or_default()
+    };
+    let mut fields = Vec::new();
+    for document in snapshot["documents"].as_array().into_iter().flatten() {
+        let nodes = &document["nodes"];
+        for values in [&nodes["inputValue"], &nodes["textValue"]] {
+            let indexes = values["index"].as_array().into_iter().flatten();
+            for (index, value) in indexes.zip(values["value"].as_array().into_iter().flatten()) {
+                let value = word(value);
+                let Some(index) = index.as_u64().and_then(|index| usize::try_from(index).ok())
+                else {
+                    continue;
+                };
+                let attributes = nodes["attributes"][index].as_array();
+                let pairs: Vec<(&str, &str)> = attributes
+                    .map(Vec::as_slice)
+                    .unwrap_or_default()
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|[name, value]| (word(name), word(value)))
+                    .collect();
+                if !value.is_empty()
+                    && is_secret(&pairs)
+                    && let Some(node) = nodes["backendNodeId"][index].as_i64()
+                {
+                    fields.push((node, value.to_owned()));
+                }
+            }
+        }
+    }
+    fields
+}
+
+fn is_secret(attributes: &[(&str, &str)]) -> bool {
+    let of = |wanted: &str| {
+        attributes
+            .iter()
+            .find(|(name, _)| *name == wanted)
+            .map_or("", |(_, value)| *value)
+    };
+    // Their values are words on the page, not something a person typed.
+    let holds_text = !["button", "checkbox", "image", "radio", "reset", "submit"]
+        .iter()
+        .any(|kind| of("type").eq_ignore_ascii_case(kind));
+    let card = |word: &str| {
+        matches!(
+            word,
+            "cc-number" | "cc-exp" | "cc-exp-month" | "cc-exp-year"
+        )
+    };
+    holds_text
+        && (of("type").eq_ignore_ascii_case("password")
+            || of("autocomplete").split_whitespace().any(card)
+            || ["autocomplete", "name", "id"]
+                .iter()
+                .any(|name| names_a_secret(of(name))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn secret_fields_are_found_by_what_they_are() {
+        // Three inputs of one document, as Chromium flattens them.
+        let words = [
+            "type",
+            "password",
+            "hunter2",
+            "name",
+            "title",
+            "Oak",
+            "autocomplete",
+            "one-time-code",
+            "491823",
+            "submit",
+            "token-button",
+        ];
+        let snapshot = json!({
+            "strings": words,
+            "documents": [{"nodes": {
+                "backendNodeId": [10, 11, 12, 13],
+                "attributes": [[0, 1], [3, 4], [6, 7], [0, 9, 3, 10]],
+                "inputValue": {"index": [0, 1, 2, 3], "value": [2, 5, 8, 10]},
+                "textValue": {"index": [], "value": []},
+            }}],
+        });
+        assert_eq!(
+            secret_fields(&snapshot),
+            [(10, "hunter2".to_owned()), (12, "491823".to_owned())]
+        );
+    }
+}

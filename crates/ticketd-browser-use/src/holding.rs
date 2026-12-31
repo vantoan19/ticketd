@@ -3,6 +3,7 @@
 
 use std::time::{Duration, Instant};
 
+use serde::Serialize;
 use uuid::Uuid;
 
 /// A browser that its agent leaves alone closes after this time.
@@ -11,7 +12,8 @@ const IDLE: Duration = Duration::from_secs(2 * 60);
 /// A page that a person holds closes this long after they last touched it.
 const HELD: Duration = Duration::from_secs(15 * 60);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Holder {
     Agent,
     /// Paused: the page is live, and nobody acts on it.

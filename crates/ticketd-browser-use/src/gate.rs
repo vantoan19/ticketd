@@ -1,0 +1,453 @@
+//! The only way from the driver to the browser: a WebSocket on this computer that takes one
+//! connection, ever, and passes commands on only while ticketd holds it open.
+
+use std::{
+    collections::HashSet,
+    io,
+    net::{Ipv4Addr, SocketAddr},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
+
+use bytes::Bytes;
+use futures_util::{SinkExt, StreamExt};
+use http_body_util::Empty;
+use hyper::{
+    Method, Request, Response, StatusCode, body::Incoming, header, server::conn::http1,
+    service::service_fn,
+};
+use hyper_util::rt::TokioIo;
+use serde_json::{Value, json};
+use tokio::{
+    net::TcpListener,
+    sync::mpsc,
+    task::{AbortHandle, JoinSet},
+};
+use tokio_tungstenite::{
+    WebSocketStream,
+    tungstenite::{Message, handshake::server::create_response, protocol::Role},
+};
+
+use crate::line::{Line, LineError};
+
+/// Held answers beyond this are lost. A driver has a handful of commands under way.
+const HELD: usize = 256;
+
+/// What agent-browser asks for while it opens, reads, waits, clicks, fills, selects, presses and
+/// scrolls. Everything else is refused: closing the browser, new contexts, downloads, cookies,
+/// interception, and `Target.sendMessageToTarget`, which would carry any of them past this list.
+const ALLOWED: &[&str] = &[
+    "Accessibility.enable",
+    "Accessibility.getFullAXTree",
+    "Browser.getVersion",
+    "DOM.describeNode",
+    "DOM.enable",
+    "DOM.focus",
+    "DOM.getBoxModel",
+    "DOM.getContentQuads",
+    "DOM.getDocument",
+    "DOM.getNodeForLocation",
+    "DOM.querySelector",
+    "DOM.resolveNode",
+    "DOM.scrollIntoViewIfNeeded",
+    "Emulation.setFocusEmulationEnabled",
+    "Input.dispatchKeyEvent",
+    "Input.dispatchMouseEvent",
+    "Input.insertText",
+    "Network.enable",
+    "Page.addScriptToEvaluateOnNewDocument",
+    "Page.createIsolatedWorld",
+    "Page.enable",
+    "Page.getFrameTree",
+    "Page.getLayoutMetrics",
+    "Page.navigate",
+    "Page.setLifecycleEventsEnabled",
+    "Runtime.callFunctionOn",
+    "Runtime.enable",
+    "Runtime.evaluate",
+    "Runtime.releaseObject",
+    "Runtime.releaseObjectGroup",
+    "Runtime.runIfWaitingForDebugger",
+    "Target.attachToTarget",
+    "Target.createTarget",
+    "Target.getTargets",
+    "Target.setAutoAttach",
+    "Target.setDiscoverTargets",
+];
+
+pub struct Gate {
+    shared: Arc<Shared>,
+    address: SocketAddr,
+    path: String,
+    listener: u64,
+    server: AbortHandle,
+}
+
+struct Shared {
+    line: Line,
+    /// ticketd attaches a browser session of its own for the driver, so that nothing the driver
+    /// does mixes with what ticketd does.
+    root: String,
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
+    open: bool,
+    /// The sessions that belong to the driver.
+    sessions: HashSet<String>,
+    /// Answers that came while the gate was closed.
+    held: Vec<Value>,
+    driver: Option<mpsc::UnboundedSender<Value>>,
+    taken: bool,
+}
+
+/// The gate is open for as long as this lives.
+pub struct Open(Arc<Shared>);
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.0.state().open = false;
+    }
+}
+
+impl Gate {
+    pub async fn new(line: &Line) -> Result<Self, GateError> {
+        let attached = line
+            .call(None, "Target.attachToBrowserTarget", json!({}))
+            .await
+            .map_err(GateError::Line)?;
+        let root = attached["sessionId"]
+            .as_str()
+            .ok_or(GateError::Line(LineError::Gone))?
+            .to_owned();
+        let tcp = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .map_err(GateError::Io)?;
+        let address = tcp.local_addr().map_err(GateError::Io)?;
+        let mut secret = [0; 32];
+        getrandom::fill(&mut secret).map_err(|error| GateError::Io(io::Error::other(error)))?;
+        let path: String = std::iter::once("/".to_owned())
+            .chain(secret.iter().map(|byte| format!("{byte:02x}")))
+            .collect();
+
+        let shared = Arc::new(Shared {
+            line: line.clone(),
+            state: Mutex::new(State {
+                sessions: HashSet::from([root.clone()]),
+                ..State::default()
+            }),
+            root,
+        });
+        let events = shared.clone();
+        let listener = line.listen(move |event| events.event(event));
+        let server = tokio::spawn(serve(tcp, shared.clone(), path.clone())).abort_handle();
+        Ok(Self {
+            shared,
+            address,
+            path,
+            listener,
+            server,
+        })
+    }
+
+    /// The driver's address. It contains the secret, so it goes nowhere but to the driver.
+    pub fn url(&self) -> String {
+        format!("ws://{}{}", self.address, self.path)
+    }
+
+    pub fn open(&self) -> Open {
+        let mut state = self.shared.state();
+        state.open = true;
+        for answer in std::mem::take(&mut state.held) {
+            state.deliver(answer);
+        }
+        Open(self.shared.clone())
+    }
+
+    /// Never waits: Stop calls this. Once it returns, no further command reaches the browser.
+    pub fn close(&self) {
+        self.shared.state().open = false;
+    }
+}
+
+impl Drop for Gate {
+    fn drop(&mut self) {
+        self.close();
+        // Ends the connections with it.
+        self.server.abort();
+        self.shared.line.forget(self.listener);
+        let session = json!({"sessionId": self.shared.root});
+        let _ = self
+            .shared
+            .line
+            .send(None, "Target.detachFromTarget", session, |_| {});
+    }
+}
+
+#[derive(Debug)]
+pub enum GateError {
+    Io(io::Error),
+    Line(LineError),
+}
+
+impl std::fmt::Display for GateError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the way to the browser could not be set up")
+    }
+}
+
+impl std::error::Error for GateError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io(error) => Some(error),
+            Self::Line(error) => Some(error),
+        }
+    }
+}
+
+impl State {
+    fn deliver(&self, message: Value) {
+        if let Some(driver) = &self.driver {
+            let _ = driver.send(message);
+        }
+    }
+}
+
+impl Shared {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn event(&self, event: &Value) {
+        let Some(session) = event["sessionId"].as_str() else {
+            return;
+        };
+        let mut state = self.state();
+        if !state.sessions.contains(session) {
+            return;
+        }
+        // Kept up to date while closed too.
+        if let Some(child) = event["params"]["sessionId"].as_str() {
+            match event["method"].as_str() {
+                Some("Target.attachedToTarget") => {
+                    state.sessions.insert(child.to_owned());
+                }
+                Some("Target.detachedFromTarget") => {
+                    state.sessions.remove(child);
+                }
+                _ => {}
+            }
+        }
+        if state.open {
+            let mut event = event.clone();
+            if session == self.root
+                && let Some(object) = event.as_object_mut()
+            {
+                object.remove("sessionId");
+            }
+            state.deliver(event);
+        }
+    }
+
+    /// Passes one command of the driver on, or answers it with why not.
+    async fn command(self: &Arc<Self>, command: Value) {
+        let id = command["id"].clone();
+        let session = command["sessionId"].as_str().map(str::to_owned);
+        let method = command["method"].as_str().unwrap_or_default();
+        let params = command.get("params").cloned().unwrap_or_else(|| json!({}));
+
+        let allowed = match self.allowed(method, &params, session.as_deref()) {
+            Ok(()) => self.last_look(method, &params, session.as_deref()).await,
+            refused => refused,
+        };
+
+        let state = self.state();
+        // Checked and sent under one lock: a Stop during the last look still counts.
+        let passed = allowed.and_then(|()| {
+            if !state.open {
+                return Err("the gate is closed");
+            }
+            let shared = Arc::downgrade(self);
+            let (id, session) = (id.clone(), session.clone());
+            let target = session.clone().unwrap_or_else(|| self.root.clone());
+            self.line
+                .send(Some(&target), method, params, move |answer| {
+                    let Some(shared) = shared.upgrade() else {
+                        return;
+                    };
+                    let mut answer = answer.unwrap_or_else(|| refusal("the browser is gone"));
+                    answer["id"] = id;
+                    if let Some(object) = answer.as_object_mut() {
+                        object.remove("sessionId");
+                    }
+                    if let Some(session) = session {
+                        answer["sessionId"] = session.into();
+                    }
+                    let mut state = shared.state();
+                    if state.open {
+                        state.deliver(answer);
+                    } else if state.held.len() < HELD {
+                        state.held.push(answer);
+                    }
+                })
+                .map_err(|_| "the browser is gone")
+        });
+        if let Err(why) = passed {
+            tracing::debug!(method, why, "the gate refused a command");
+            let mut answer = refusal(why);
+            answer["id"] = id;
+            if let Some(session) = session {
+                answer["sessionId"] = session.into();
+            }
+            state.deliver(answer);
+        }
+    }
+
+    fn allowed(
+        &self,
+        method: &str,
+        params: &Value,
+        session: Option<&str>,
+    ) -> Result<(), &'static str> {
+        let state = self.state();
+        if !state.open {
+            return Err("the gate is closed");
+        }
+        if session.is_some_and(|session| !state.sessions.contains(session)) {
+            return Err("this session belongs to somebody else");
+        }
+        if !ALLOWED.contains(&method) {
+            return Err("this command is not allowed");
+        }
+        // An address can name a file of this computer.
+        if matches!(method, "Page.navigate" | "Target.createTarget") {
+            let url = params["url"].as_str().unwrap_or_default();
+            let web = url == "about:blank"
+                || url::Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "http" | "https"));
+            if !web {
+                return Err("only web pages can be opened");
+            }
+        }
+        Ok(())
+    }
+
+    /// The last look at a command before it is passed on. A check of what a press or a key is
+    /// about to hit (`Input.dispatchMouseEvent` with `mousePressed`, `Input.dispatchKeyEvent`,
+    /// `Input.insertText`) belongs here: it may ask the browser over `self.line` first.
+    async fn last_look(
+        &self,
+        _method: &str,
+        _params: &Value,
+        _session: Option<&str>,
+    ) -> Result<(), &'static str> {
+        Ok(())
+    }
+}
+
+fn refusal(why: &str) -> Value {
+    json!({"error": {"code": -32000, "message": format!("ticketd refused: {why}")}})
+}
+
+async fn serve(tcp: TcpListener, shared: Arc<Shared>, path: String) {
+    let mut connections = JoinSet::new();
+    loop {
+        let stream = tokio::select! {
+            accepted = tcp.accept() => match accepted {
+                Ok((stream, _)) => stream,
+                Err(error) => {
+                    tracing::warn!(%error, "the gate stopped taking connections");
+                    break;
+                }
+            },
+            Some(_) = connections.join_next() => continue,
+        };
+        let shared = shared.clone();
+        let path = path.clone();
+        connections.spawn(async move {
+            let driver = Mutex::new(None);
+            let service = service_fn(|request| {
+                let answer = admit(&shared, &path, request, &driver);
+                async move { Ok::<_, std::convert::Infallible>(answer) }
+            });
+            let served = http1::Builder::new()
+                .serve_connection(TokioIo::new(stream), service)
+                .with_upgrades()
+                .await;
+            // Only an admitted connection has something to do after its one request.
+            if served.is_ok()
+                && let Some(upgrade) = driver.into_inner().unwrap_or_else(PoisonError::into_inner)
+                && let Ok(upgraded) = upgrade.await
+            {
+                let socket =
+                    WebSocketStream::from_raw_socket(TokioIo::new(upgraded), Role::Server, None)
+                        .await;
+                talk(&shared, socket).await;
+            }
+        });
+    }
+}
+
+/// The right path, no web page behind it, and nobody before.
+fn admit(
+    shared: &Shared,
+    path: &str,
+    mut request: Request<Incoming>,
+    driver: &Mutex<Option<hyper::upgrade::OnUpgrade>>,
+) -> Response<Empty<Bytes>> {
+    let mut refused = Response::new(Empty::new());
+    *refused.status_mut() = StatusCode::FORBIDDEN;
+    if request.method() != Method::GET
+        || request.uri() != path
+        || request.headers().contains_key(header::ORIGIN)
+    {
+        return refused;
+    }
+    let mut handshake = Request::new(());
+    *handshake.version_mut() = request.version();
+    *handshake.headers_mut() = request.headers().clone();
+    let Ok(response) = create_response(&handshake) else {
+        return refused;
+    };
+    if std::mem::replace(&mut shared.state().taken, true) {
+        return refused;
+    }
+    *driver.lock().unwrap_or_else(PoisonError::into_inner) = Some(hyper::upgrade::on(&mut request));
+    response.map(|()| Empty::new())
+}
+
+async fn talk<S>(shared: &Arc<Shared>, socket: WebSocketStream<S>)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let (mut to_driver, mut from_driver) = socket.split();
+    let (driver, mut messages) = mpsc::unbounded_channel::<Value>();
+    shared.state().driver = Some(driver);
+    let write = async {
+        while let Some(message) = messages.recv().await {
+            if to_driver
+                .send(Message::text(message.to_string()))
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+    };
+    let read = async {
+        while let Some(Ok(message)) = from_driver.next().await {
+            if let Message::Text(text) = message {
+                let Ok(command) = serde_json::from_str(&text) else {
+                    break;
+                };
+                shared.command(command).await;
+            }
+        }
+    };
+    // Whichever ends first ends the connection. A lost browser does too.
+    tokio::select! {
+        () = write => {}
+        () = read => {}
+        () = shared.line.gone() => {}
+    }
+    shared.state().driver = None;
+}

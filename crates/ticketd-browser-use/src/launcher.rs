@@ -4,7 +4,6 @@
 //! its version always fits, and nothing more has to ship.
 
 /// The first argument that turns this program into the launcher. The browser and its arguments follow.
-#[cfg(windows)]
 pub(crate) const WORD: &str = "--ticketd-browser-launcher";
 
 /// Call this first in `main`. In a process that was started as the launcher it never returns.
