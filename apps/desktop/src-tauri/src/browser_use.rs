@@ -1,10 +1,14 @@
 //! Joins the browsers of agents to the Chats that ask for them and to the window that shows them.
 //! These are not the person's Browser tabs, see `browser`.
 
+#[cfg(test)]
+mod program_tests;
 mod sites;
 
 use std::{
     collections::HashMap,
+    io,
+    path::Path,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -14,8 +18,8 @@ use std::{
 
 use tauri::{AppHandle, Emitter, Manager, State, ipc::Channel};
 use ticketd_browser_use::{
-    Allowed, Asker, BrowserJobs, BrowserView, Control, Ended, Input, May, Refused, Setup, Verdict,
-    Which, Who,
+    Allowed, Asker, BROWSER_VERSION, BrowserJobs, BrowserView, Control, Ended, Input, InstallState,
+    May, Refused, Setup, Source, Verdict, Which, Who, download_size,
 };
 use ticketd_chat_host::{CallerAdmission, HostError, PersonTurn, SiteAnswer};
 use ticketd_connectors::reads::ReadError;
@@ -32,7 +36,7 @@ use crate::{BridgeFailure, app_channel::AppPart, chat_commands::ChatBridge, chat
 const CHANGED: &str = "agent-browsers-changed";
 const SETTINGS_CHANGED: &str = "agent-browser-settings-changed";
 
-/// Whether a Chat's context tells its agent about the browser: there is one here, and it is on.
+/// Whether a Chat's context tells its agent about the browser: it is on, and its programs are ready.
 static OFFERED: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn is_offered() -> bool {
@@ -57,6 +61,10 @@ pub(crate) struct AgentBrowsers {
     /// The messages of hand backs in the Chats, each with the one that its browser waits for. Locked while one
     /// is sent, because its Turn may ask for the page before we know the message's ID.
     handed_back: tokio::sync::Mutex<HashMap<String, Uuid>>,
+    /// Where the pinned programs come from. `None` when there is no browser for agents here.
+    programs: Option<Source>,
+    /// One turn of the switch at a time, so that a download follows the last one.
+    turning: Mutex<()>,
 }
 
 /// An agent in the Turn that a person started.
@@ -181,11 +189,14 @@ pub(crate) fn start(app: &AppHandle) -> Result<Arc<AgentBrowsers>, tauri::Error>
     let _runtime = runtime.enter();
     let launcher = std::env::current_exe()?;
     let folder = app.path().app_cache_dir()?.join("agent-browsers");
-    let sites = Sites::load(&app.path().app_local_data_dir()?);
-    follow_settings(app, sites.subscribe());
+    let data = app.path().app_local_data_dir()?;
+    let sites = Sites::load(&data);
+    let programs = programs(&data);
+    follow_settings(app, sites.subscribe(), programs.clone());
+    follow_switch(programs.as_ref(), sites.now().on);
     let browsers = Arc::new(AgentBrowsers {
         jobs: BrowserJobs::start(Setup {
-            programs: programs(),
+            programs: programs.clone(),
             launcher,
             folder,
             allowed: sites.subscribe(),
@@ -195,6 +206,8 @@ pub(crate) fn start(app: &AppHandle) -> Result<Arc<AgentBrowsers>, tauri::Error>
         sites,
         viewers: Mutex::default(),
         handed_back: tokio::sync::Mutex::default(),
+        programs,
+        turning: Mutex::default(),
     });
     let mut views = browsers.jobs.browsers();
     let window = app.clone();
@@ -209,16 +222,39 @@ pub(crate) fn start(app: &AppHandle) -> Result<Arc<AgentBrowsers>, tauri::Error>
     Ok(browsers)
 }
 
-/// No release carries the programs yet, and nobody can turn Browser Use on. A development build takes both
-/// from its environment.
+/// No release offers the programs yet, so nobody can turn Browser Use on there. A development build takes
+/// them from the folder that its environment names, and with `fetch` downloads them as a release will.
 #[cfg(debug_assertions)]
-fn programs() -> Option<std::path::PathBuf> {
-    std::env::var_os("TICKETD_BROWSER_USE_PROGRAMS").map(Into::into)
+fn programs(data: &Path) -> Option<Source> {
+    let named = std::env::var_os("TICKETD_BROWSER_USE_PROGRAMS")?;
+    Some(if named == "fetch" {
+        let root = data.join("agent-browser-program");
+        Source::Install(ticketd_browser_use::Install::new(&root))
+    } else {
+        Source::Folder(named.into())
+    })
 }
 
 #[cfg(not(debug_assertions))]
-fn programs() -> Option<std::path::PathBuf> {
+fn programs(_data: &Path) -> Option<Source> {
     None
+}
+
+/// Fetches what is missing while Browser Use is on, and stops a download when it is off. This is the
+/// only way to a download: nothing that an agent asks starts one.
+fn follow_switch(programs: Option<&Source>, on: bool) {
+    if let Some(Source::Install(install)) = programs {
+        if on {
+            install.fetch();
+        } else {
+            install.cancel();
+        }
+    }
+}
+
+/// Whether agents hear of the browser.
+fn offered(allowed: &Allowed, programs: Option<&Source>) -> bool {
+    allowed.on && programs.is_some_and(|programs| programs.state() == InstallState::Ready)
 }
 
 /// A development build may run where nobody watches, for its own checks.
@@ -229,15 +265,28 @@ fn is_locked() -> impl Fn() -> bool + Send + Sync + 'static {
     move || watched && locked()
 }
 
-/// Tells the window and the running Chats what the person allows now.
-fn follow_settings(app: &AppHandle, mut allowed: watch::Receiver<Allowed>) {
-    let available = programs().is_some();
-    OFFERED.store(available && allowed.borrow().on, Ordering::Relaxed);
+/// Tells the window and the running Chats what the person allows now, and how far the programs are.
+fn follow_settings(
+    app: &AppHandle,
+    mut allowed: watch::Receiver<Allowed>,
+    programs: Option<Source>,
+) {
+    let mut download = match &programs {
+        Some(Source::Install(install)) => Some(install.state()),
+        _ => None,
+    };
+    let first = offered(&allowed.borrow(), programs.as_ref());
+    OFFERED.store(first, Ordering::Relaxed);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        while allowed.changed().await.is_ok() {
-            let settings = AgentBrowserSettings::new(available, &allowed.borrow_and_update());
-            let offered = settings.available && settings.on;
+        loop {
+            tokio::select! {
+                changed = allowed.changed() => if changed.is_err() { break },
+                () = next(&mut download) => {}
+            }
+            let now = allowed.borrow_and_update().clone();
+            let settings = AgentBrowserSettings::new(programs.as_ref(), &now);
+            let offered = offered(&now, programs.as_ref());
             let changed = OFFERED.swap(offered, Ordering::Relaxed) != offered;
             if let Err(error) = app.emit_to("main", SETTINGS_CHANGED, settings) {
                 tracing::warn!(%error, "could not show the agent browser settings");
@@ -257,6 +306,16 @@ fn follow_settings(app: &AppHandle, mut allowed: watch::Receiver<Allowed>) {
     });
 }
 
+/// The next change of the download. Waits for ever where nothing is downloaded.
+async fn next(download: &mut Option<watch::Receiver<InstallState>>) {
+    if let Some(download) = download
+        && download.changed().await.is_ok()
+    {
+        return;
+    }
+    std::future::pending().await
+}
+
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct AgentBrowserSettings {
@@ -264,6 +323,18 @@ pub struct AgentBrowserSettings {
     available: bool,
     on: bool,
     sites: Vec<AgentBrowserSite>,
+    program: AgentBrowserProgram,
+}
+
+/// The browser that ticketd runs for agents.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct AgentBrowserProgram {
+    version: &'static str,
+    /// The bytes of the whole download.
+    #[cfg_attr(test, ts(type = "number"))]
+    size: u64,
+    state: InstallState,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -274,9 +345,14 @@ pub struct AgentBrowserSite {
 }
 
 impl AgentBrowserSettings {
-    fn new(available: bool, allowed: &Allowed) -> Self {
+    fn new(programs: Option<&Source>, allowed: &Allowed) -> Self {
         Self {
-            available,
+            available: programs.is_some(),
+            program: AgentBrowserProgram {
+                version: BROWSER_VERSION,
+                size: download_size(),
+                state: programs.map_or(InstallState::Missing, Source::state),
+            },
             on: allowed.on,
             sites: allowed
                 .sites
@@ -371,13 +447,13 @@ fn agent_browser_settings(browsers: State<'_, Arc<AgentBrowsers>>) -> AgentBrows
     browsers.settings()
 }
 
-/// Turns Browser Use on or off on this computer.
+/// Turns Browser Use on or off on this computer. Turning it on again retries a download that failed.
 #[tauri::command]
 fn agent_browser_turn(
     browsers: State<'_, Arc<AgentBrowsers>>,
     on: bool,
 ) -> Result<AgentBrowserSettings, BridgeFailure> {
-    browsers.sites.turn(on).map_err(|error| {
+    browsers.turn(on).map_err(|error| {
         tracing::warn!(%error, "could not save the agent browser settings");
         BridgeFailure::coded(
             "not_saved",
@@ -536,7 +612,14 @@ command_family![
 
 impl AgentBrowsers {
     fn settings(&self) -> AgentBrowserSettings {
-        AgentBrowserSettings::new(programs().is_some(), &self.sites.now())
+        AgentBrowserSettings::new(self.programs.as_ref(), &self.sites.now())
+    }
+
+    fn turn(&self, on: bool) -> io::Result<()> {
+        let _turning = self.turning.lock().unwrap_or_else(PoisonError::into_inner);
+        let saved = self.sites.turn(on);
+        follow_switch(self.programs.as_ref(), self.sites.now().on);
+        saved
     }
 
     fn viewers(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, watch::Sender<u64>>> {

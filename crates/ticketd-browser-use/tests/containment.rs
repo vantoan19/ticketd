@@ -14,7 +14,7 @@ use std::{
 
 use ticketd_browser_use::{
     Allowed, AllowedSite, Answer, Asker, BrowserJobs, Control, Ended, Holder, Input, May,
-    MouseAction, MouseButton, Refused, Setup, Verdict, Which, Who,
+    MouseAction, MouseButton, Refused, Setup, Source, Verdict, Which, Who,
 };
 use ticketd_core::browser_use::BrowserAction;
 use tokio::{
@@ -137,7 +137,7 @@ impl Desk {
         });
         let folder = tempfile::tempdir().unwrap();
         let jobs = BrowserJobs::start(Setup {
-            programs: Some(programs),
+            programs: Some(Source::Folder(programs)),
             launcher: env!("CARGO_BIN_EXE_ticketd-browser-launcher").into(),
             folder: folder.path().to_owned(),
             allowed: allowed.subscribe(),

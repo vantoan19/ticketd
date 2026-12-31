@@ -14,7 +14,8 @@ use std::{
 
 use ticketd_browser_use::{
     Allowed, AllowedSite, Answer, Asker, BrowserJobs, BrowserView, Control, Ended, Holder, Input,
-    May, MouseAction, MouseButton, Refused, Setup, Stage, Verdict, Which, Who,
+    Install, InstallState, May, MouseAction, MouseButton, Refused, Setup, Source, Stage, Verdict,
+    Which, Who,
 };
 use ticketd_core::browser_use::BrowserAction;
 use tokio::{
@@ -217,10 +218,10 @@ fn programs() -> Option<PathBuf> {
 impl Desk {
     async fn new(programs: Option<PathBuf>) -> Self {
         let launcher = env!("CARGO_BIN_EXE_ticketd-browser-launcher").into();
-        Self::launching(programs, launcher).await
+        Self::launching(programs.map(Source::Folder), launcher).await
     }
 
-    async fn launching(programs: Option<PathBuf>, launcher: PathBuf) -> Self {
+    async fn launching(programs: Option<Source>, launcher: PathBuf) -> Self {
         let site = Site::start().await;
         let allowed = watch::Sender::new(Allowed {
             on: true,
@@ -684,6 +685,39 @@ async fn what_the_person_did_not_allow_opens_nothing() {
     assert_eq!(desk.left(), 0);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn while_the_browser_is_not_there_nobody_is_asked_and_nothing_opens() {
+    // Nothing can be written below a file, so this fetch fails before it asks anybody for anything.
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let install = Install::new(&file.path().join("browser"));
+    let launcher = env!("CARGO_BIN_EXE_ticketd-browser-launcher").into();
+    let desk = Desk::launching(Some(Source::Install(install.clone())), launcher).await;
+    let agent = Agent::new("chat", 1).will_hear(Verdict::Always);
+    let elsewhere = BrowserAction::Open {
+        address: "http://localhost:1/".to_owned(),
+        purpose: "Look".to_owned(),
+        record: None,
+        confirm: false,
+    };
+    let mut state = install.state();
+
+    for said in ["hasn't fetched its browser", "no working browser"] {
+        for action in [desk.open("/issues/42"), elsewhere.clone()] {
+            let answer = desk.ask(&agent, action).await;
+            assert_eq!(answer.code, Some("no_programs"));
+            assert!(answer.text.contains(said), "{}", answer.text);
+        }
+        let status = desk.ask(&agent, BrowserAction::Status).await;
+        assert!(status.text.contains(said), "{}", status.text);
+        install.fetch();
+        let failed = |state: &InstallState| matches!(state, InstallState::Failed { .. });
+        state.wait_for(failed).await.unwrap();
+    }
+    assert_eq!(agent.questions(), 0);
+    assert!(desk.jobs.browsers().borrow().is_empty());
+    assert_eq!(desk.left(), 0);
+}
+
 /// Files where the programs belong. Enough for everything that starts no browser.
 fn no_browser() -> tempfile::TempDir {
     let folder = tempfile::tempdir().unwrap();
@@ -923,7 +957,7 @@ async fn a_pause_that_is_taken_back_at_once_still_stops_the_step() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stop_before_the_browser_runs_starts_none() {
     let Some(programs) = programs() else { return };
-    let desk = Desk::launching(Some(programs), "no-launcher-here".into()).await;
+    let desk = Desk::launching(Some(Source::Folder(programs)), "no-launcher-here".into()).await;
     desk.site.slow.store(true, Ordering::Relaxed);
     let agent = Agent::new("chat", 1);
     let stop = async {

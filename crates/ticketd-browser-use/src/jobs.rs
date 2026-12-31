@@ -19,8 +19,8 @@ use uuid::Uuid;
 
 use crate::{
     folder::sweep,
+    install::Source,
     job::{Job, LOCK_AGAIN, Task, held, no_server},
-    programs::Programs,
     site::Site,
 };
 pub use crate::{
@@ -40,8 +40,9 @@ const KEPT_VIEWS: usize = 8;
 const LONGEST_ANSWER: Duration = Duration::from_secs(90);
 
 pub struct Setup {
-    /// The folder with the pinned programs. `None` when this build or system has none.
-    pub programs: Option<PathBuf>,
+    /// Where the pinned programs come from. `None` when this build or system has none. Starting a
+    /// download is the caller's part.
+    pub programs: Option<Source>,
     /// A program that calls [`crate::launch_if_asked`] before anything else. The desktop passes itself.
     pub launcher: PathBuf,
     /// Each browser gets a folder of its own in here.
@@ -809,9 +810,24 @@ impl Inner {
         }
     }
 
+    /// Where the pinned programs are, once they are there.
+    pub(crate) fn programs(&self) -> Result<Source, Refused> {
+        let missing = |why| Refused::new("no_programs", format!("Nothing was opened: {why}"));
+        let Some(source) = &self.setup.programs else {
+            return Err(missing("this build has no browser for agents.".to_owned()));
+        };
+        match source.waits() {
+            None => Ok(source.clone()),
+            Some(why) => Err(missing(why)),
+        }
+    }
+
     fn status(&self, who: &Who) -> String {
         if let Some(why) = self.unavailable() {
             return why.to_owned();
+        }
+        if let Err(refused) = self.programs() {
+            return refused.why;
         }
         let allowed = self.setup.allowed.borrow().clone();
         let mut said = String::from(match allowed.sites.len() {
@@ -999,12 +1015,7 @@ impl Inner {
         permit.run(|| ())?;
         self.registry().refuses(&owner, permit.who.turn)?;
         self.unlocked(permit).await?;
-        if !self.setup.programs.as_deref().is_some_and(Programs::are_in) {
-            return Err(Refused::new(
-                "no_programs",
-                "Nothing was opened: a program of the agent browser is missing. ticketd uses no other browser instead.",
-            ));
-        }
+        self.programs()?;
         let listening = site.clone();
         let server = tokio::task::spawn_blocking(move || listening.find_server())
             .await
@@ -1068,6 +1079,8 @@ impl Inner {
         registry.refuses(&owner, permit.who.turn)?;
         // Again, now that nobody can take the site back unseen: that needs the registry to find the browser.
         self.address(&task.address)?;
+        // An allowed site is never asked about.
+        self.programs()?;
         if !task.for_task && self.setup.allowed.borrow().rule(&task.site).is_none() {
             return Err(Ended::NotAllowed.told());
         }

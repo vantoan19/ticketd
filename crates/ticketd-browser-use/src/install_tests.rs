@@ -360,6 +360,39 @@ fn a_damaged_pair_and_an_extra_library_are_fetched_again() {
 }
 
 #[test]
+fn a_removed_driver_is_noticed_and_fetched_again_without_a_restart() {
+    let (server, pair) = good();
+    let root = tempfile::tempdir().unwrap();
+    let install = started(root.path(), pair());
+    install.fetch();
+    assert_eq!(outcome(&install), InstallState::Ready);
+    let driver = install.folder().join("agent-browser/agent-browser.exe");
+    let source = Source::Install(install.clone());
+
+    fs::remove_file(&driver).unwrap();
+    assert!(matches!(source.state(), InstallState::Failed { .. }));
+    // Whoever follows the download hears it too.
+    assert!(matches!(
+        *install.state().borrow(),
+        InstallState::Failed { .. }
+    ));
+    install.fetch();
+    assert_eq!(outcome(&install), InstallState::Ready);
+
+    // Also when nobody noticed before.
+    fs::remove_file(&driver).unwrap();
+    install.fetch();
+    let began = Instant::now();
+    while server.asked.load(Ordering::SeqCst) < 6
+        || *install.state().borrow() != InstallState::Ready
+    {
+        assert!(began.elapsed() < Duration::from_secs(60));
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(driver.is_file());
+}
+
+#[test]
 fn what_an_earlier_run_left_and_older_pairs_go() {
     let (_server, pair) = good();
     let root = tempfile::tempdir().unwrap();

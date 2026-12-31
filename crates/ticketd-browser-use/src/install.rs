@@ -18,6 +18,7 @@ use std::{
 };
 
 use flate2::read::GzDecoder;
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
@@ -34,12 +35,20 @@ const CANCELLED: &str = "The download was cancelled.";
 const NO_WRITE: &str = "ticketd couldn't write the browser's files. Check that there is free space and that you may write to ticketd's folder.";
 const ANOTHER: &str = "Another ticketd is already fetching the browser.";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "desktop-bindings",
+    derive(ts_rs::TS),
+    ts(rename = "AgentBrowserProgramState")
+)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
 pub enum InstallState {
     Missing,
     /// Bytes, over both parts.
     Downloading {
+        #[cfg_attr(feature = "desktop-bindings", ts(type = "number"))]
         done: u64,
+        #[cfg_attr(feature = "desktop-bindings", ts(type = "number"))]
         total: u64,
     },
     Checking,
@@ -48,6 +57,98 @@ pub enum InstallState {
     Failed {
         why: String,
     },
+}
+
+/// Where the pinned pair comes from.
+#[derive(Clone)]
+pub enum Source {
+    /// A folder that holds it already. Nothing is ever fetched into it.
+    Folder(PathBuf),
+    Install(Install),
+}
+
+impl Source {
+    /// Whether the pair can be used now. Reads no file in full.
+    pub fn state(&self) -> InstallState {
+        let fetched = match self {
+            Self::Folder(_) => InstallState::Ready,
+            Self::Install(install) => install.inner.state.borrow().clone(),
+        };
+        if fetched == InstallState::Ready && !Programs::are_in(&self.folder()) {
+            return self.damaged("A program of the agent browser is missing.");
+        }
+        fetched
+    }
+
+    /// The pinned programs, checked. Reads every file after a change, so don't call this on a thread
+    /// that must not wait.
+    pub(crate) fn programs(&self) -> Result<Programs, ProgramsError> {
+        Programs::in_folder(&self.folder()).inspect_err(|error| match error {
+            ProgramsError::Changed => {
+                self.damaged("A file of the agent browser was changed.");
+            }
+            ProgramsError::Missing(cause) if cause.kind() == io::ErrorKind::NotFound => {
+                self.damaged("A program of the agent browser is missing.");
+            }
+            // Somebody may only hold a file for a moment.
+            ProgramsError::Missing(_) | ProgramsError::Unsupported => {}
+        })
+    }
+
+    /// Lets everybody who follows a finished download know that it isn't finished any more.
+    fn damaged(&self, why: &str) -> InstallState {
+        let failed = InstallState::Failed {
+            why: why.to_owned(),
+        };
+        if let Self::Install(install) = self {
+            install.inner.state.send_if_modified(|state| {
+                let ready = *state == InstallState::Ready;
+                if ready {
+                    state.clone_from(&failed);
+                }
+                ready
+            });
+        }
+        failed
+    }
+
+    /// What an agent reads about why it can't have a browser yet, if it can't.
+    pub(crate) fn waits(&self) -> Option<String> {
+        waiting(&self.state())
+    }
+
+    fn folder(&self) -> PathBuf {
+        match self {
+            Self::Folder(folder) => folder.clone(),
+            Self::Install(install) => install.folder(),
+        }
+    }
+}
+
+fn waiting(state: &InstallState) -> Option<String> {
+    const LATER: &str = "Go on with other work and try again later.";
+    let megabytes = |bytes: u64| bytes / 1_000_000;
+    Some(match state {
+        InstallState::Ready => return None,
+        InstallState::Downloading { done, total } => format!(
+            "ticketd is still fetching its browser for agents, {} of {} MB. {LATER}",
+            megabytes(*done),
+            megabytes(*total)
+        ),
+        InstallState::Checking => {
+            format!("ticketd is still checking its browser for agents. {LATER}")
+        }
+        InstallState::Missing => "ticketd hasn't fetched its browser for agents. The person can get it in ticketd's Settings → Browser. Go on with other work.".to_owned(),
+        InstallState::Failed { why } => format!(
+            "ticketd has no working browser for agents. {why} The person can try again in ticketd's Settings → Browser. Go on with other work."
+        ),
+    })
+}
+
+/// How many bytes a release fetches.
+pub fn download_size() -> u64 {
+    let pair = Pair::pinned();
+    pair.driver.size + pair.browser.size
 }
 
 struct Pair {
@@ -164,7 +265,8 @@ impl Install {
         self.inner.state.subscribe()
     }
 
-    /// Starts fetching, or joins what already runs. A complete pair is never fetched again.
+    /// Starts fetching, or joins what already runs. A complete pair is never fetched again. A pair
+    /// that was ready is looked at again, and fetched again if it isn't complete any more.
     pub fn fetch(&self) {
         let mut work = self.inner.work();
         let wanted = |cancel: &Option<Cancel>| {
@@ -172,10 +274,7 @@ impl Install {
                 .as_ref()
                 .is_some_and(|cancel| !cancel.load(Ordering::Relaxed))
         };
-        if *self.inner.state.borrow() == InstallState::Ready
-            || wanted(&work.pending)
-            || wanted(&work.active)
-        {
+        if wanted(&work.pending) || wanted(&work.active) {
             return;
         }
         work.pending = Some(Cancel::default());
@@ -200,8 +299,15 @@ impl Install {
             active.store(true, Ordering::Relaxed);
         }
         if work.pending.take().is_some() && work.active.is_none() {
-            self.inner.state.send_replace(InstallState::Failed {
-                why: CANCELLED.to_owned(),
+            self.inner.state.send_if_modified(|state| {
+                // Only a look at a finished pair was taken back.
+                let waiting = *state != InstallState::Ready;
+                if waiting {
+                    *state = InstallState::Failed {
+                        why: CANCELLED.to_owned(),
+                    };
+                }
+                waiting
             });
         }
     }
@@ -342,6 +448,10 @@ impl Inner {
     fn attempt(&self, cancel: &AtomicBool) -> Result<(), String> {
         if !cfg!(all(windows, target_arch = "x86_64")) {
             return Err("Agent browsers don't run on this system.".to_owned());
+        }
+        // A finished pair needs no lock, which another ticketd may hold.
+        if self.check().is_ok() {
+            return Ok(());
         }
         fs::create_dir_all(&self.root).map_err(|_| NO_WRITE)?;
         let _lock = self.lock()?;
@@ -572,6 +682,30 @@ fn download(
         Ok(())
     } else {
         Err(part.unexpected())
+    }
+}
+
+#[cfg(test)]
+mod words {
+    use super::*;
+
+    #[test]
+    fn an_agent_hears_how_far_the_browser_is() {
+        let heard = |state| waiting(&state).unwrap_or_default();
+        assert_eq!(waiting(&InstallState::Ready), None);
+        assert_eq!(
+            heard(InstallState::Downloading {
+                done: 62_900_000,
+                total: download_size()
+            }),
+            "ticketd is still fetching its browser for agents, 62 of 143 MB. Go on with other work and try again later."
+        );
+        assert!(heard(InstallState::Checking).contains("still checking"));
+        assert!(heard(InstallState::Missing).contains("Settings → Browser"));
+        let failed = heard(InstallState::Failed {
+            why: "npm refused the download. Try again later.".to_owned(),
+        });
+        assert!(failed.contains("npm refused the download. Try again later. The person can try again in ticketd's Settings → Browser."));
     }
 }
 

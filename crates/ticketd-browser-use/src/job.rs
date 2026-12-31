@@ -590,8 +590,8 @@ impl Job {
         };
         self.change(|state| state.view.stage = Stage::Opening);
         let setup = &self.inner.setup;
-        let folder = setup.programs.clone().unwrap_or_default();
-        let programs = blocking(move || Programs::in_folder(&folder))
+        let source = self.inner.programs()?;
+        let programs = blocking(move || source.programs())
             .await?
             .map_err(|error| {
                 tracing::warn!(%error, "no browser for agents");

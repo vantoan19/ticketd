@@ -6,6 +6,11 @@ import {
   SettingsList,
   SettingsRow,
 } from "@/features/settings/layout/SettingsList";
+import {
+  announcement,
+  switchDescription,
+} from "@/features/settings/pages/agent-browser-program";
+import { AgentBrowserProgramRow } from "@/features/settings/pages/AgentBrowserProgramRow";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import type {
   AgentBrowserSettings,
@@ -35,6 +40,8 @@ export function AgentBrowserSection({
   const list = useRef<HTMLDivElement>(null);
   /** The site whose Remove was pressed, and the one whose button takes the focus. */
   const removing = useRef<{ origin: string; next: string | undefined }>(null);
+  /** "Try again" was pressed, and its button goes when the download starts. */
+  const retrying = useRef(false);
 
   useEffect(() => {
     let live = true;
@@ -76,6 +83,14 @@ export function AgentBrowserSection({
     (next ?? rows?.querySelector<HTMLElement>("[role='switch']"))?.focus();
   }, [settings]);
 
+  useLayoutEffect(() => {
+    const state = settings?.program.state.state;
+    if (!retrying.current || state === "failed" || state === "missing") return;
+    retrying.current = false;
+    if (document.activeElement === document.body)
+      list.current?.querySelector<HTMLElement>("[role='switch']")?.focus();
+  }, [settings]);
+
   if (!settings?.available) return null;
 
   const change = (request: Promise<AgentBrowserSettings>, action: string) => {
@@ -95,7 +110,7 @@ export function AgentBrowserSection({
       <SettingsList ref={list}>
         <SettingsRow
           title={SWITCH_LABEL}
-          description="Only for sites you allow."
+          description={switchDescription(settings)}
           trailing={
             <Switch
               aria-label={SWITCH_LABEL}
@@ -135,7 +150,20 @@ export function AgentBrowserSection({
               }
             />
           ))}
+        {settings.on && (
+          <AgentBrowserProgramRow
+            program={settings.program}
+            onRetry={() => {
+              retrying.current = true;
+              change(client.turn(true), "download the browser for agents");
+            }}
+          />
+        )}
       </SettingsList>
+      {/* There before it has anything to say, so that the first change is heard. */}
+      <div role="status" className="sr-only">
+        {settings.on && announcement(settings.program)}
+      </div>
       {failure && (
         <FailureAlert size="compact" className="mt-3" failure={failure} />
       )}

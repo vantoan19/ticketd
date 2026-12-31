@@ -10,6 +10,21 @@ const settingsSchema = lazySchema(() =>
     available: z.boolean(),
     on: z.boolean(),
     sites: z.array(z.object({ origin: z.string(), may: z.enum(["look"]) })),
+    program: z.object({
+      version: z.string(),
+      size: z.number(),
+      state: z.discriminatedUnion("state", [
+        z.object({ state: z.literal("missing") }),
+        z.object({
+          state: z.literal("downloading"),
+          done: z.number(),
+          total: z.number(),
+        }),
+        z.object({ state: z.literal("checking") }),
+        z.object({ state: z.literal("ready") }),
+        z.object({ state: z.literal("failed"), why: z.string() }),
+      ]),
+    }),
   }),
 );
 

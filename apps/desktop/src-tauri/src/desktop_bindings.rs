@@ -370,6 +370,8 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         browser_use::AgentBrowserPicture,
         ticketd_browser_use::May,
         browser_use::AgentBrowserSite,
+        ticketd_browser_use::InstallState,
+        browser_use::AgentBrowserProgram,
         browser_use::AgentBrowserSettings,
     );
 

@@ -433,8 +433,18 @@ test("Site permissions: decisions are grouped by site and remove calls the comma
   );
 });
 
-function agentsWith(start: AgentBrowserSettings) {
-  let now = start;
+type Program = AgentBrowserSettings["program"];
+const program = (state: Program["state"] = { state: "ready" }): Program => ({
+  version: "160.0.8195.19",
+  size: 143_464_693,
+  state,
+});
+
+function agentsWith(
+  first: Omit<AgentBrowserSettings, "program"> & { program?: Program },
+) {
+  const start = { program: program(), ...first };
+  let now: AgentBrowserSettings = start;
   let tell: (settings: AgentBrowserSettings) => void = () => {};
   return {
     read: vi.fn(async () => now),
@@ -477,7 +487,12 @@ test("Agents follows a yes from a Chat, and Remove hands the focus on", async ()
   fireEvent.click(toggle);
   expect(await screen.findByText("localhost:1")).toBeTruthy();
 
-  agents.change({ available: true, on: true, sites: [site(1), site(2)] });
+  agents.change({
+    available: true,
+    on: true,
+    sites: [site(1), site(2)],
+    program: program(),
+  });
   expect(screen.getAllByText("Look only")).toHaveLength(2);
 
   const remove = (port: number) => {
@@ -519,4 +534,87 @@ test("a change of Agents that fails shows what counts now and says why", async (
   );
   expect(toggle.getAttribute("aria-checked")).toBe("false");
   expect(agents.read).toHaveBeenCalledTimes(2);
+});
+
+const DOWNLOADS =
+  "Only for sites you allow. Turning it on downloads a browser from Google (143 MB).";
+const downloading = (done: number) =>
+  program({ state: "downloading", done, total: 143_464_693 });
+const row = () =>
+  screen.getByText("Browser program").closest("div[data-variant]")!;
+const announced = () =>
+  screen
+    .getByRole("heading", { name: "Agents" })
+    .closest("section")!
+    .querySelector('[role="status"]')!.textContent;
+
+test("Agents says what turning on downloads, and how far the browser is", async () => {
+  const agents = agentsWith({
+    available: true,
+    on: false,
+    sites: [],
+    program: program({ state: "missing" }),
+  });
+  render(<BrowserPage client={clientWith()} agents={agents} />);
+
+  await agentsSwitch();
+  expect(screen.getByText(DOWNLOADS)).toBeTruthy();
+  expect(screen.queryByText("Browser program")).toBeNull();
+
+  const show = (next: Program) =>
+    agents.change({ available: true, on: true, sites: [], program: next });
+  show(downloading(62_900_000));
+  expect(screen.queryByText(DOWNLOADS)).toBeNull();
+  expect(row().textContent).toContain(
+    "Downloading Chromium 160 · 62 of 143 MB",
+  );
+  expect(
+    within(row() as HTMLElement)
+      .getByRole("progressbar", { name: "Download progress" })
+      .getAttribute("aria-valuenow"),
+  ).toBe("43");
+  expect(announced()).toBe("Downloading Chromium 160");
+  show(downloading(90_000_000));
+  expect(row().textContent).toContain("90 of 143 MB");
+  expect(announced()).toBe("Downloading Chromium 160");
+
+  show(program({ state: "checking" }));
+  expect(row().textContent).toContain("Checking Chromium 160…");
+  expect(announced()).toBe("Checking Chromium 160");
+  show(program());
+  expect(row().textContent).toContain("Chromium 160 · Ready");
+  expect(announced()).toBe("Chromium 160 is ready");
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+
+  agents.change({ available: true, on: false, sites: [], program: program() });
+  expect(screen.getByText("Only for sites you allow.")).toBeTruthy();
+  expect(screen.queryByText("Browser program")).toBeNull();
+});
+
+test("Try again turns on once more and hands the focus to the switch", async () => {
+  const why = "npm refused the download. Try again later.";
+  const agents = agentsWith({
+    available: true,
+    on: true,
+    sites: [],
+    program: program({ state: "failed", why }),
+  });
+  agents.turn.mockResolvedValueOnce({
+    available: true,
+    on: true,
+    sites: [],
+    program: downloading(0),
+  });
+  render(<BrowserPage client={clientWith()} agents={agents} />);
+
+  const toggle = await agentsSwitch();
+  expect(row().textContent).toContain(why);
+  expect(announced()).toBe(why);
+  const retry = screen.getByRole("button", { name: "Try again" });
+  retry.focus();
+  fireEvent.click(retry);
+
+  await waitFor(() => expect(document.activeElement).toBe(toggle));
+  expect(agents.turn).toHaveBeenCalledExactlyOnceWith(true);
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 });

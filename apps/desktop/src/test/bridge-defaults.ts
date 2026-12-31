@@ -292,7 +292,12 @@ export function bridgeDefault(
     case "agent_browsers":
       return [];
     case "agent_browser_settings":
-      return { available: false, on: false, sites: [] };
+      return {
+        available: false,
+        on: false,
+        sites: [],
+        program: { version: "", size: 0, state: { state: "missing" } },
+      };
     case "browser_is_supported":
       return true;
     case "preview_chat_workflow_guide":
