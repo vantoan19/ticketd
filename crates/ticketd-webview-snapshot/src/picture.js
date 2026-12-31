@@ -122,6 +122,8 @@
         // A box of a pixel holds text for screen readers only.
         if (box.clientWidth <= 1) continue;
         const edges = box.getBoundingClientRect();
+        // A miniature of a page is there to be seen, not read.
+        if (edges.width < box.offsetWidth / 2) continue;
         outside = rects.some(
           (rect) => crosses(rect, edges.left) || crosses(rect, edges.right),
         );

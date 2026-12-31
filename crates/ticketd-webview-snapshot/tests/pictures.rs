@@ -56,7 +56,11 @@ const GOOD: [(&str, &str); 4] = [
         "<!doctype html><style>body{margin:0;overflow-x:hidden}.track{display:flex;width:900px}\
          .track p{width:300px;flex:none;margin:0}</style><div style=width:300px;overflow:hidden>\
          <div class=track><p>First</p><p>Second</p><p>Third</p></div></div>\
-         <div style='position:fixed;top:0;left:0;width:200px;transform:translateX(420px)'>Menu</div>",
+         <div style='position:fixed;top:0;left:0;width:200px;transform:translateX(420px)'>Menu</div>\
+         <div style=width:200px;overflow:hidden><div style='width:600px;white-space:nowrap;transform:translateX(-30px)'>\
+         A label on a board that was moved into place</div></div>\
+         <div style=width:200px;overflow:hidden;white-space:nowrap;transform:scale(.1)>\
+         A miniature of a page holds more words than would ever fit in it</div>",
     ),
     (
         "color",
