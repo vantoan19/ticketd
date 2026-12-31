@@ -85,6 +85,8 @@ export type DesignBoardProps = {
   playHint?: string | undefined;
   /** What is said about this version, over the canvas. */
   strip?: ReactNode;
+  /** A panel stands over the canvas at the right, so screens keep out from under it. */
+  reserve?: boolean | undefined;
   /** The screen to open at; absent to see everything. */
   screen?: string | undefined;
   flow?: string | undefined;
@@ -119,6 +121,7 @@ export function DesignBoard({
   incomplete,
   playHint,
   strip,
+  reserve,
   screen,
   flow,
   onScreen,
@@ -168,7 +171,7 @@ export function DesignBoard({
     size,
     shownAt.target,
     // The entries of what was left out take the search's place and its room.
-    panel || entriesOpen ? PANEL_ROOM : 0,
+    panel || entriesOpen || reserve ? PANEL_ROOM : 0,
     laid.notes,
     page,
   );

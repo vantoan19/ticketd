@@ -205,6 +205,8 @@ pub struct ArtifactAttemptHtmlSession {
     workspace: String,
     workspace_generation: String,
     attempt_id: String,
+    /// Whether it shows the combined candidate rather than the work itself.
+    candidate: bool,
     members: Vec<ArtifactMember>,
     /// Members of the starting version that fill in what the attempt does not hold.
     base: Vec<ArtifactMember>,
@@ -216,7 +218,23 @@ impl Workspace {
         &self,
         attempt_id: &str,
     ) -> Result<(AttachmentHtmlBundle, ArtifactAttemptHtmlSession), Error> {
-        let (design, members) = self.attempt_files(attempt_id)?;
+        self.attempt_preview(attempt_id, false)
+    }
+
+    /// The same for what `combine_artifact_attempt` last made of it.
+    pub fn open_artifact_combined_html_preview(
+        &self,
+        attempt_id: &str,
+    ) -> Result<(AttachmentHtmlBundle, ArtifactAttemptHtmlSession), Error> {
+        self.attempt_preview(attempt_id, true)
+    }
+
+    fn attempt_preview(
+        &self,
+        attempt_id: &str,
+        candidate: bool,
+    ) -> Result<(AttachmentHtmlBundle, ArtifactAttemptHtmlSession), Error> {
+        let (design, members) = self.attempt_files(attempt_id, candidate)?;
         let pages: Vec<String> = members
             .iter()
             .filter(|member| is_html_name(&member.name))
@@ -234,6 +252,7 @@ impl Workspace {
             workspace: self.attachment_workspace_id()?,
             workspace_generation: crate::chats::journal::workspace_generation(&self.connection)?,
             attempt_id: attempt_id.to_owned(),
+            candidate,
             members,
             base: Vec::new(),
         };
@@ -253,7 +272,7 @@ impl Workspace {
         attempt_id: &str,
     ) -> Result<(AttachmentHtmlBundle, ArtifactAttemptHtmlSession), Error> {
         let detail = self.artifact_attempt(attempt_id)?.attempt;
-        let (_, held) = self.attempt_files(attempt_id)?;
+        let (_, held) = self.attempt_files(attempt_id, false)?;
         let base: Vec<ArtifactMember> = detail
             .artifact_id
             .as_deref()
@@ -284,6 +303,7 @@ impl Workspace {
             workspace: self.attachment_workspace_id()?,
             workspace_generation: crate::chats::journal::workspace_generation(&self.connection)?,
             attempt_id: attempt_id.to_owned(),
+            candidate: false,
             members,
             base,
         };
@@ -328,7 +348,9 @@ impl ArtifactAttemptHtmlSession {
         {
             return Err(Error::Attachment(CHANGED_VERSION.into()));
         }
-        workspace.attempt_files(&self.attempt_id).map(|_| ())
+        workspace
+            .attempt_files(&self.attempt_id, self.candidate)
+            .map(|_| ())
     }
 
     /// Serialize a nonblocking response write with Discard and with replaced screens.
@@ -372,7 +394,7 @@ impl ArtifactAttemptHtmlSession {
             .find(|member| member.name == path)
             .ok_or_else(no_entry)?;
         let (_, now) = workspace
-            .attempt_files(&self.attempt_id)
+            .attempt_files(&self.attempt_id, self.candidate)
             .map_err(|_| changed())?;
         if !now.contains(member) && !self.base.contains(member) {
             return Err(changed());

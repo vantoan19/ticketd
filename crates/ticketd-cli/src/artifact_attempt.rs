@@ -309,6 +309,7 @@ pub fn run(
                     title,
                     primary,
                     agent,
+                    combined: None,
                 },
             )?;
             report(workspace, &outcome, output).map_err(|error| {

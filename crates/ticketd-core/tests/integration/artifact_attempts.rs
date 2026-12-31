@@ -629,3 +629,83 @@ fn several_files_without_a_first_one_are_finished_by_naming_it() {
         .unwrap();
     assert_eq!(saved.artifact.version.primary, "report.txt");
 }
+
+#[test]
+fn unfinished_work_and_a_newer_version_are_combined_and_saved_as_seen() {
+    let (desk, mut workspace, artifact) = Desk::new();
+    let id = desk.start(&mut workspace, &artifact).id;
+    for screen in 1..=SCREENS {
+        desk.add(&mut workspace, &id, screen).unwrap();
+    }
+    let newer = desk.revise(&mut workspace, &artifact, "by the person");
+
+    // The work replaced the cover, and the newer version changed it: one choice.
+    let open = workspace
+        .combine_artifact_attempt(&id, &Default::default())
+        .unwrap();
+    assert_eq!(open.choices.len(), 1);
+    assert_eq!(
+        (open.current_number, open.starting_number),
+        (newer.version.number, 3)
+    );
+    let save = |candidate: &ticketd_core::ArtifactCombined, decisions| ArtifactAttemptFinish {
+        expected_version_id: Some(candidate.current_version_id.clone()),
+        combined: Some(ticketd_core::ArtifactCombinedSave {
+            candidate: candidate.candidate.clone(),
+            decisions,
+        }),
+        ..ArtifactAttemptFinish::default()
+    };
+    let refused = workspace.finish_artifact_attempt("early", &id, save(&open, Default::default()));
+    assert!(refused.unwrap_err().to_string().contains("choose one side"));
+
+    let decisions: std::collections::BTreeMap<_, _> = [(
+        open.choices[0].id.clone(),
+        ticketd_core::CombineSide::Theirs,
+    )]
+    .into();
+    let chosen = workspace.combine_artifact_attempt(&id, &decisions).unwrap();
+    let (_, preview) = workspace.open_artifact_combined_html_preview(&id).unwrap();
+    assert_eq!(
+        preview.read(&workspace, "cover.html").unwrap().bytes,
+        b"by the person"
+    );
+
+    // Current moves again: nothing is saved, and the decision still fits or reopens.
+    let newest = desk.revise(&mut workspace, &newer, "by the person again");
+    let stale = workspace
+        .finish_artifact_attempt("late", &id, save(&chosen, decisions))
+        .unwrap();
+    assert_eq!(stale.status, ArtifactSaveStatus::Conflict);
+    let reopened = workspace
+        .combine_artifact_attempt(&id, &Default::default())
+        .unwrap();
+    assert_eq!(reopened.current_version_id, newest.current_version_id);
+    assert_ne!(reopened.choices[0].id, open.choices[0].id);
+    let decisions: std::collections::BTreeMap<_, _> = [(
+        reopened.choices[0].id.clone(),
+        ticketd_core::CombineSide::Theirs,
+    )]
+    .into();
+    let seen = workspace.combine_artifact_attempt(&id, &decisions).unwrap();
+
+    let saved = workspace
+        .finish_artifact_attempt("save", &id, save(&seen, decisions.clone()))
+        .unwrap();
+    assert_eq!(saved.status, ArtifactSaveStatus::Saved);
+    assert_eq!(saved.artifact.version.members.len(), SCREENS + 2);
+    assert!(
+        saved
+            .artifact
+            .version
+            .members
+            .contains(&newest.version.members[0])
+    );
+    // A lost reply is answered again, without a second version.
+    let again = workspace
+        .finish_artifact_attempt("save", &id, save(&seen, decisions))
+        .unwrap();
+    assert_eq!(again, saved);
+    assert_eq!(workspace.artifact_history(&artifact.id).unwrap().len(), 6);
+    assert!(workspace.artifact_attempts(None).unwrap().is_empty());
+}

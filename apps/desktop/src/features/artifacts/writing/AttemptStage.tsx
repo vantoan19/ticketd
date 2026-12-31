@@ -17,6 +17,7 @@ import { DesignBoard } from "../design/canvas/DesignBoard";
 import type { FrameState } from "../design/design-model";
 import { DiscardDialog, NewerDialog } from "./AttemptDialogs";
 import { AttemptStrip } from "./AttemptStrip";
+import { NewerDesign } from "./NewerDesign";
 import { useAttemptPreview } from "./use-attempt-preview";
 import { artifactAttemptRead, useReadWhileWriting } from "./writing-reads";
 import "./writing.css";
@@ -52,8 +53,17 @@ export function AttemptStage({
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [discarding, setDiscarding] = useState(false);
   const [newer, setNewer] = useState<ArtifactView | null>(null);
+  // The person put the notice about a newer version aside.
+  const [later, setLater] = useState(false);
   useReadWhileWriting(attempt.state === "writing", detail.retry);
   const current = view ? view.current_number : null;
+  const design = detail.value?.design;
+  // A Design whose save met a newer version is combined with it screen by screen.
+  const overtaken =
+    attempt.reason === "save_failed" &&
+    !!design &&
+    !!view &&
+    view.current_version_id !== attempt.starting_version_id;
 
   async function act(change: () => Promise<unknown>, action: string) {
     setBusy(true);
@@ -91,7 +101,11 @@ export function AttemptStage({
         actions.onKeep();
         void act(() => artifactAttempts.stop(attempt.id), "stop the writing");
       }}
-      onSaveAgain={() => void act(saveAgain, `save v${attempt.number}`)}
+      onSaveAgain={() =>
+        overtaken
+          ? setLater(false)
+          : void act(saveAgain, `save v${attempt.number}`)
+      }
       onOpenChat={() =>
         detail.value?.chat && actions.onOpenChat(detail.value.chat.chat_id)
       }
@@ -101,7 +115,6 @@ export function AttemptStage({
   // An attempt ended for another reason says so above the whole viewer.
   const calm =
     attempt.state === "unfinished" && attempt.reason !== "save_failed";
-  const design = detail.value?.design;
 
   return (
     <div className="attempt-stage">
@@ -111,6 +124,14 @@ export function AttemptStage({
         <FailureState failure={detail.failure} onRetry={detail.retry} />
       ) : !detail.value ? (
         <PreviewLoading />
+      ) : overtaken && !later ? (
+        <NewerDesign
+          key={attempt.id}
+          detail={detail.value}
+          view={view}
+          onLater={() => setLater(true)}
+          onSaved={actions.onSaved}
+        />
       ) : design ? (
         <Places
           key={attempt.id}
