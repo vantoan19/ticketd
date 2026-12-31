@@ -7,6 +7,7 @@ import {
   type OwnerTabs,
   type TabTarget,
 } from "../../owner-tabs";
+import { pairSlots } from "./pair";
 import { isEnded, useAgentBrowsers } from "./store";
 
 /** The browsers whose tab was placed, so a tab that the person closed stays closed. */
@@ -33,7 +34,10 @@ export function placeAgentBrowsers(
     mayOpen,
     panelShown,
     openPanel,
+    all = browsers,
   }: {
+    /** Every Chat's browsers, for a tab that shows two. */
+    all?: readonly AgentBrowser[];
     harness: { id: string; name: string };
     /** False where the panel would take the Chat's place or cover a tab in front. */
     mayOpen: boolean;
@@ -57,6 +61,14 @@ export function placeAgentBrowsers(
     if (isEnded(browser) || browser.stage === "queued") continue;
     seen.add(browser.id);
     if (tabs.some((tab) => tab.key === key)) continue;
+    // A tab that shows two already shows it in the place of its ended one.
+    const shownByPair = tabs.some(
+      (tab) =>
+        tab.kind === "agent-browser" &&
+        tab.pair &&
+        pairSlots(tab.pair.slots, all).some((slot) => slot.id === browser.id),
+    );
+    if (shownByPair) continue;
     const ended = tabs.find(
       (tab) =>
         tab.kind === "agent-browser" &&
@@ -109,6 +121,7 @@ export function useAgentBrowserTabs({
         mayOpen: !ticketBeside && !onePane(),
         panelShown,
         openPanel,
+        all: browsers,
       },
     );
   });

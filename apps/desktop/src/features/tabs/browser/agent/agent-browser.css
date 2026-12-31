@@ -139,3 +139,72 @@
   overflow: hidden;
   pointer-events: none;
 }
+
+/* The tab: one pane, or two. Its own width decides how two are arranged. */
+.ab-set {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  container: ab-set / inline-size;
+}
+.ab-single {
+  display: contents;
+}
+.ab-pair {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: minmax(14rem, 1fr);
+}
+.ab-pair > * + * {
+  border-inline-start: 1px solid var(--header-boundary);
+}
+@container ab-set (max-width: 54rem) {
+  .ab-pair {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: repeat(2, minmax(14rem, 1fr));
+  }
+  .ab-pair > * + * {
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--header-boundary);
+  }
+}
+/* One enlarged, the other its two lines; each keeps its place. */
+.ab-pair[data-big] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.ab-pair[data-big="0"] {
+  grid-template-rows: minmax(14rem, 1fr) auto;
+}
+.ab-pair[data-big="1"] {
+  grid-template-rows: auto minmax(14rem, 1fr);
+}
+.ab-pair[data-big] > * + * {
+  border-inline-start: 0;
+  border-block-start: 1px solid var(--header-boundary);
+}
+.ab-pair > [data-folded] {
+  flex: none;
+}
+.ab-chat {
+  min-height: 28px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid var(--group-hairline);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  color: var(--muted-foreground);
+}
+.ab-chat button {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

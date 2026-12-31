@@ -57,6 +57,24 @@ export type AgentBrowserTabTarget = {
   /** The Personal Agent that drives it; null for the Chat's own agent. */
   agent: string | null;
   harness: { id: string; name: string };
+  /** Set while the tab shows two browsers side by side. */
+  pair?: AgentBrowserPair | undefined;
+};
+
+/** One of the two places. Its Chat says which later browser takes it over. */
+export type AgentBrowserSlot = {
+  id: string;
+  chat: string;
+  agent: string | null;
+};
+
+export type AgentBrowserPair = {
+  /** In the order in which the browsers were opened. */
+  slots: readonly AgentBrowserSlot[];
+  /** The place of this tab's own browser: where "Show one" goes back to. */
+  own: number;
+  /** "Show both" widened the Tabs, so "Show one" narrows them again. */
+  widened: boolean;
 };
 
 let nextFallbackTabId = 0;

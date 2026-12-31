@@ -1,7 +1,14 @@
-import { useContext, useRef, useState, type ReactNode } from "react";
+import {
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
+import { IconButton } from "@/components/ui/icon-button";
 import { Kbd } from "@/components/ui/kbd";
 import { Spinner } from "@/components/ui/spinner";
 import type { AgentBrowser } from "@/lib/api/agent-browsers";
@@ -12,6 +19,9 @@ import {
   CirclePause,
   CircleStop,
   Clock,
+  Columns2,
+  Maximize2,
+  Minimize2,
   TriangleAlert,
 } from "@/lib/icons";
 import { useVisible } from "@/lib/workspace-reads/visibility-context";
@@ -35,7 +45,52 @@ type Props = {
   /** The tab is in front. */
   active: boolean;
   onClose: () => void;
+} & Places;
+
+/** What a pane offers because there is a second browser. */
+type Places = {
+  /** Goes to both browsers, or back to one. */
+  both?: { label: string; run: () => void } | undefined;
+  /** Given while the pane is one of two. */
+  pair?:
+    | {
+        big: boolean;
+        /** The other one is enlarged: this one keeps only its two lines. */
+        folded: boolean;
+        toggle: () => void;
+        chat: ReactNode;
+      }
+    | undefined;
 };
+
+/**
+ * A button that goes away while it holds the focus hands it to the one that
+ * took its place, and never to Stop while there is another.
+ */
+function useKeptFocus(active: boolean) {
+  const section = useRef<HTMLElement>(null);
+  const held = useRef<{ element: Element; at: number } | null>(null);
+  const controls = () => [
+    ...section.current!.querySelectorAll<HTMLElement>("button, textarea"),
+  ];
+  useLayoutEffect(() => {
+    const last = held.current;
+    if (!last || last.element.isConnected || !active) return;
+    held.current = null;
+    if (document.activeElement !== document.body) return;
+    const all = controls();
+    let at = Math.min(last.at, all.length - 1);
+    if (all[at]?.hasAttribute("data-stop") && all.length > 1)
+      at += at > 0 ? -1 : 1;
+    all[at]?.focus();
+  });
+  return {
+    ref: section,
+    onFocus: ({ target }: { target: HTMLElement }) => {
+      held.current = { element: target, at: controls().indexOf(target) };
+    },
+  };
+}
 
 type Body = { icon: ReactNode; title: string; description: string };
 
@@ -137,13 +192,15 @@ function Pane({
   mark,
   active,
   onClose,
+  both,
+  pair,
 }: {
   browser: AgentBrowser;
   name: string;
   mark: ReactNode;
   active: boolean;
   onClose: () => void;
-}) {
+} & Places) {
   const given = useContext(AgentBrowserClientContext);
   const visible = useVisible();
   const [pending, setPending] = useState<AgentBrowserControl | null>(null);
@@ -152,6 +209,7 @@ function Pane({
   const [holder, setHolder] = useState(browser.holder);
   const [handedBack, setHandedBack] = useState(false);
   const takeFocus = useRef(false);
+  const keptFocus = useKeptFocus(active);
   const handBack = useRef<HTMLButtonElement>(null);
   const [queue] = useState(() =>
     createInputQueue(async (number, input) => {
@@ -309,8 +367,11 @@ function Pane({
   const label = `${name}’s browser`;
   return (
     <section
+      {...keptFocus}
       className="browser-tab agent-browser"
       data-state={state}
+      data-browser={browser.id}
+      data-folded={pair?.folded ? "" : undefined}
       aria-label={label}
     >
       <div className="ab-bar" role="toolbar" aria-label={label}>
@@ -320,6 +381,17 @@ function Pane({
         </span>
         {browser.build && (
           <span className="ab-build">Build {browser.build}</span>
+        )}
+        {both && (
+          <IconButton
+            type="button"
+            size="icon-compact"
+            label={both.label}
+            aria-pressed={Boolean(pair)}
+            onClick={both.run}
+          >
+            <Columns2 aria-hidden />
+          </IconButton>
         )}
         {!ended && (
           <>
@@ -354,6 +426,8 @@ function Pane({
                     busy={pending === "take_over"}
                     onClick={() => {
                       takeFocus.current = true;
+                      // Nobody holds a page that they can't see.
+                      if (pair?.folded) pair.toggle();
                       void control("take_over").then((done) => {
                         if (!done) takeFocus.current = false;
                       });
@@ -368,6 +442,7 @@ function Pane({
               type="button"
               variant="ghost-destructive"
               size="compact"
+              data-stop=""
               {...press("stop")}
             >
               Stop
@@ -392,7 +467,18 @@ function Pane({
             Live
           </span>
         )}
+        {pair && (
+          <IconButton
+            type="button"
+            size="icon-compact"
+            label={pair.big ? "Show both" : "Enlarge"}
+            onClick={pair.toggle}
+          >
+            {pair.big ? <Minimize2 aria-hidden /> : <Maximize2 aria-hidden />}
+          </IconButton>
+        )}
       </div>
+      {pair && !pair.folded && pair.chat}
       {failure && (
         <Alert tone="error" size="compact">
           <AlertDescription>{failure}</AlertDescription>
@@ -418,8 +504,11 @@ function Pane({
           )}
         </div>
       )}
-      <div className={body ? "browser-page blank" : "browser-page"}>
-        {!ended && !waiting && (
+      <div
+        className={body ? "browser-page blank" : "browser-page"}
+        hidden={pair?.folded}
+      >
+        {!ended && !waiting && !pair?.folded && (
           <div className="ab-stage" hidden={Boolean(body)}>
             <Picture
               key={retries}
@@ -438,7 +527,7 @@ function Pane({
             </Picture>
           </div>
         )}
-        {body && (
+        {body && !pair?.folded && (
           <EmptyState
             icon={body.icon}
             title={body.title}
@@ -457,6 +546,8 @@ export function AgentBrowserPane({
   harness,
   active,
   onClose,
+  both,
+  pair,
 }: Props) {
   const browsers = useAgentBrowsers();
   const found = browsers.find((one) => one.id === browserId);
@@ -476,6 +567,8 @@ export function AgentBrowserPane({
             mark={mark}
             active={active}
             onClose={onClose}
+            both={both}
+            pair={pair}
           />
         ) : (
           <section

@@ -12,6 +12,12 @@ import type {
 export const AgentBrowserClientContext =
   createContext<AgentBrowserClient | null>(null);
 
+/** The wide Tabs view of the panel that a tab is in; null where it has none to offer. */
+export const WideTabsContext = createContext<{
+  wide: boolean;
+  toggle: () => void;
+} | null>(null);
+
 const NONE: readonly AgentBrowser[] = [];
 const APP = {};
 
