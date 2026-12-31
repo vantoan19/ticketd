@@ -28,7 +28,8 @@ Harness settings:
   who excluded them, or a read-only Chat, is asked as usual. An Automation's
   sandbox excludes them, so the folder is added to its writable roots.
 - Antigravity gets the folder through `agy acp --add-dir`. Its default mode can
-  still ask, so ticketd answers requests that stay inside the folder.
+  still ask, so ticketd answers requests that stay inside the folder. The flag
+  is passed from agy 1.6.4 on, since an older one may exit on it.
 
 ## Consequences
 
