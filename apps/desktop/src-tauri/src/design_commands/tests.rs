@@ -21,7 +21,7 @@ use ticketd_core::{
 use ticketd_test_support::chat::FakeAdapter;
 use ticketd_test_support::workspace::temp_workspace;
 
-use ticketd_webview_snapshot::Looked;
+use ticketd_webview_snapshot::{Looked, Missed};
 
 use crate::app_channel::AppChannelServer;
 use crate::design_look::{Camera, Limits, Looker};
@@ -831,5 +831,34 @@ async fn a_computer_without_pictures_still_checks_the_list_and_does_not_fail() {
         looked.list.iter().any(|line| line.contains("gone.html")),
         "{:?}",
         looked.list
+    );
+}
+
+#[tokio::test]
+async fn a_window_that_draws_nothing_is_said_once_and_is_no_failure() {
+    let camera: Camera = Arc::new(|_| Box::pin(async { Err(Missed::NotDrawn("drawing")) }));
+    let desk = Desk::with(Looker::new(Some(camera))).await;
+
+    let looked = desk.look(&[], false).await;
+
+    assert!(looked.screens.is_empty());
+    assert!(
+        looked
+            .note
+            .unwrap()
+            .starts_with("Pictures are not available here")
+    );
+
+    // A page that never finishes is that page's own trouble.
+    let camera: Camera = Arc::new(|_| Box::pin(async { Err(Missed::NotDrawn("loading")) }));
+    let desk = Desk::with(Looker::new(Some(camera))).await;
+    let looked = desk.look(&[], false).await;
+    assert_eq!(ids(&looked), ["bag", "pay"]);
+    assert!(
+        looked.screens[1]
+            .not_drawn
+            .as_ref()
+            .unwrap()
+            .contains("loading")
     );
 }

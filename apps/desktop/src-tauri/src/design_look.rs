@@ -45,8 +45,8 @@ impl Default for Limits {
 /// The widest picture. An Agent has to read small text in it.
 const WIDEST: u32 = 1600;
 const LARGEST_VIEWPORT: u32 = 4096;
-/// This many screens in a row that are not drawn, and none before, mean the window
-/// does not draw at all.
+/// This many screens the window itself failed on, and none drawn before, mean it does
+/// not draw at all. A page that only takes too long is that page's own trouble.
 const GIVE_UP: usize = 2;
 
 const REMOVED: &str = "A File of the Design was removed while it was drawn, so there is no \
@@ -240,8 +240,8 @@ impl Looker {
                         }
                     }
                 }
-                (Err(error), _) => Err(Missed::Failed(error.to_string())),
-                (_, None) => Err(Missed::Failed("The page has no address.".to_owned())),
+                (Err(error), _) => Err(Missed::NotDrawn(unreadable(&error))),
+                (_, None) => Err(Missed::NotDrawn("the page has no address")),
             };
             let not_found = self.previews.take_missing(&preview.token);
             let one = match looked {
@@ -272,7 +272,10 @@ impl Looker {
                     }
                 }
                 Err(missed) => {
-                    undrawn += 1;
+                    undrawn += usize::from(matches!(
+                        missed,
+                        Missed::NotDrawn("drawing" | "hidden" | "no snapshot") | Missed::Failed(_)
+                    ));
                     if drawn == 0 && undrawn == GIVE_UP {
                         return Ok(DesignLooked::without_pictures(
                             plan,
@@ -300,6 +303,12 @@ impl Looker {
             note: plan.note,
         })
     }
+}
+
+/// Why a page could not be read, without passing on what names it.
+fn unreadable(error: &Error) -> &'static str {
+    tracing::debug!(error_kind = error.kind().code(), "could not read a page");
+    "the page could not be read"
 }
 
 /// No picture of a removed File stays behind, the ones drawn before it noticed included.
