@@ -8,40 +8,10 @@ import { designWaiting, type DesignWaiting } from "@/lib/api/design-waiting";
 import type { PlaceMark, PlaceMarks } from "../../preview-discussion";
 import { placeDestination, type DesignPlace } from "../design-comments";
 import { destinationsOf } from "../design-model";
-import type { BoxSide } from "./CommentBox";
 import type { CanvasComments, OpenBox } from "./context";
 import { isDesignPlace, partKey } from "./part";
 import { toSend, useSend } from "./use-send";
 import { useWaiting } from "./use-waiting";
-
-/** The room a box takes, on the glass. */
-const BOX = { width: 340, height: 180 };
-
-/** Which way the box has room to grow from this part, as the screen stands now. */
-function sideFor(place: DesignPlace): BoxSide {
-  const id = placeDestination(place);
-  const page = [...document.querySelectorAll<HTMLElement>("[data-screen]")]
-    .filter((screen) => screen.dataset.screen === id)
-    .flatMap((screen) => [...screen.querySelectorAll(".design-screen-page")])
-    .map((each) => ({
-      page: each.getBoundingClientRect(),
-      canvas: each.closest(".design-canvas")?.getBoundingClientRect(),
-    }))
-    .find(({ page }) => page.width > 0);
-  if (!page?.canvas) return { x: "right", y: "down" };
-  const left = page.page.left + (place.x / 10_000) * page.page.width;
-  const right = left + (place.width / 10_000) * page.page.width;
-  const top = page.page.top + (place.y / 10_000) * page.page.height;
-  const bottom = top + (place.height / 10_000) * page.page.height;
-  const x =
-    right + BOX.width <= page.canvas.right
-      ? "right"
-      : left - BOX.width >= page.canvas.left
-        ? "left"
-        : "under";
-  const from = x === "under" ? bottom : top;
-  return { x, y: from + BOX.height > page.canvas.bottom ? "up" : "down" };
-}
 
 /** The waiting comments as pins, together with the shared ones at the same part. */
 function pinsWith(
@@ -108,7 +78,6 @@ export function useCanvasComments({
         key: ++opening.current,
         destination,
         place,
-        side: sideFor(place),
         start,
       });
     },

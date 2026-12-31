@@ -2,7 +2,6 @@
 import { createContext } from "react";
 import type { DesignWaiting } from "@/lib/api/design-waiting";
 import type { Destination } from "../design-model";
-import type { BoxSide } from "./CommentBox";
 import type { DraftStart } from "./use-draft";
 import type { DesignPlace } from "../design-comments";
 import type { Send } from "./use-send";
@@ -12,7 +11,6 @@ export type OpenBox = {
   key: number;
   destination: Destination;
   place: DesignPlace;
-  side: BoxSide;
   start: DraftStart;
 };
 

@@ -21,6 +21,18 @@ export function boxOf(place: DesignPlace, { screen }: Destination): Box {
 export const isDesignPlace = (locator: FileLocator): locator is DesignPlace =>
   locator.kind === "design";
 
+/** The smallest box around both. */
+export function union(a: Box, b: Box): Box {
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  return {
+    x,
+    y,
+    width: Math.max(a.x + a.width, b.x + b.width) - x,
+    height: Math.max(a.y + a.height, b.y + b.height) - y,
+  };
+}
+
 /** A card or a box, as the page's script names it. */
 const BOX_NAME = /( card|^Box)$/;
 
