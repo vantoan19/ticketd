@@ -2,7 +2,7 @@
 
 An agent in a Chat can open a temporary, headless Chromium that the person watches in a tab beside the Chat. `crates/ticketd-browser-use` owns it from the first request to the last file. The crate knows neither the window nor the Chat. Read [ADR 0079](../adr/0079-agent-browsers-behind-a-gate-and-a-proxy.md), [ADR 0080](../adr/0080-agent-browsers-belong-to-a-persons-turn.md) and [ADR 0081](../adr/0081-fetch-one-pinned-browser-for-agents.md) before changing it.
 
-It runs on Windows only. Agents can open, read, wait and close; clicking and typing are the person's. A release build doesn't offer it yet.
+It runs on Windows only. Agents can open, read, wait, take pictures and close; clicking and typing are the person's. A release build doesn't offer it yet.
 
 ## From the command to the page
 
@@ -29,6 +29,7 @@ flowchart LR
 - **`gate.rs`** and **`proxy.rs`** are the only two ways in and out. Neither trusts the driver or the page.
 - **`page.rs`** is ticketd's own line to the page: address, title, pictures, dialogs, the person's input, and the values that nobody may read.
 - **`outline.rs`** and **`secrets.rs`** turn the driver's snapshot into the short answer an agent reads. A value that looks like a secret is hidden there, in the address and in the title.
+- **`picture.rs`** makes the picture an agent gets when the person allowed that. ticketd takes it, not the driver, and blacks out in the pixels what the reading would hide. When it can't tell where that is, there is no picture. Secrets inside an image or a canvas aren't recognized.
 - **`install.rs`** and **`programs.rs`** fetch and check the pinned pair.
 
 The desktop part (`apps/desktop/src-tauri/src/browser_use.rs`) joins the crate to the app channel, the window and Settings. The tab lives in `apps/desktop/src/features/tabs/browser/agent/`.
@@ -53,6 +54,6 @@ These cost time to find out. Check them again with each new pair.
 ## Trying it
 
 - `TICKETD_BROWSER_USE_PROGRAMS` offers the feature in a debug build. It names a folder that holds the pair, or is `fetch` to download it as a release will.
-- `cargo test -p ticketd-browser-use` needs the variable with a folder. Without it the tests that start a browser fail.
+- `cargo test -p ticketd-browser-use --test '*' -- --include-ignored` needs the variable with a folder. The tests that start a browser are ignored otherwise, also in CI, so run them before a change here is handed over. On a busy computer add `--test-threads=2`.
 - `TICKETD_BROWSER_USE_UNWATCHED=1` keeps browsers open while Windows is locked. Debug builds only.
 - `node tests/browser/practice-site.mjs --build 81` serves a site with every case that the tests use.

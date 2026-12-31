@@ -1,7 +1,7 @@
-//! What an agent gets as a picture of a page, with the real driver and the real browser. The tests run
-//! when `TICKETD_BROWSER_USE_PROGRAMS` names the folder with the programs. They compare pixels and print
-//! nothing of a page.
-#![allow(clippy::unwrap_used, clippy::panic)]
+//! What an agent gets as a picture of a page, with the real driver and the real browser. The tests are
+//! ignored: they need `TICKETD_BROWSER_USE_PROGRAMS`, the folder with the programs. They compare pixels
+//! and print nothing of a page.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::{
     path::{Path, PathBuf},
@@ -208,11 +208,9 @@ fn file(answer: &Answer) -> PathBuf {
 }
 
 impl Desk {
-    async fn new() -> Option<Self> {
-        let Some(programs) = std::env::var_os("TICKETD_BROWSER_USE_PROGRAMS") else {
-            eprintln!("skipped: TICKETD_BROWSER_USE_PROGRAMS is not set");
-            return None;
-        };
+    async fn new() -> Self {
+        let programs = std::env::var_os("TICKETD_BROWSER_USE_PROGRAMS")
+            .expect("TICKETD_BROWSER_USE_PROGRAMS names the folder with the programs");
         let origin = serve().await;
         let allowed = watch::Sender::new(Allowed {
             on: true,
@@ -232,13 +230,13 @@ impl Desk {
             never: None,
             is_locked: Box::new(|| false),
         });
-        Some(Self {
+        Self {
             jobs,
             allowed,
             folder,
             origin,
             agent: Agent(Verdict::No),
-        })
+        }
     }
 
     async fn ask(&self, action: BrowserAction) -> Answer {
@@ -292,10 +290,9 @@ fn reference(open: &Answer, line: &str) -> Reference {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn secrets_are_black_and_the_rest_is_as_drawn() {
-    let Some(desk) = Desk::new().await else {
-        return;
-    };
+    let desk = Desk::new().await;
     for (path, left, top) in [
         ("/rows", 0, 0),
         ("/scrolled", 0, 0),
@@ -318,10 +315,9 @@ async fn secrets_are_black_and_the_rest_is_as_drawn() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn what_fields_and_lists_and_split_texts_show_is_black() {
-    let Some(desk) = Desk::new().await else {
-        return;
-    };
+    let desk = Desk::new().await;
     for (path, black) in [
         ("/drawn", [(24, 76), (30, 134), (24, 184)].as_slice()),
         // The value in the link's address, a text of its own, and the known secret in three.
@@ -340,10 +336,9 @@ async fn what_fields_and_lists_and_split_texts_show_is_black() {
 
 /// The driver measures a control in a frame from the frame's corner, and a moving one only once.
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_control_that_cannot_be_placed_is_not_pictured() {
-    let Some(desk) = Desk::new().await else {
-        return;
-    };
+    let desk = Desk::new().await;
     for (path, line) in [
         ("/framed", "textbox \"Title\""),
         ("/walking", "button \"Go\""),
@@ -358,10 +353,9 @@ async fn a_control_that_cannot_be_placed_is_not_pictured() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_field_that_keeps_moving_holds_the_picture_back() {
-    let Some(desk) = Desk::new().await else {
-        return;
-    };
+    let desk = Desk::new().await;
     desk.open("/moving").await;
     let answer = desk.ask(screenshot(None, 1)).await;
     assert_eq!(answer.code, Some("held_back"));
@@ -370,10 +364,9 @@ async fn a_field_that_keeps_moving_holds_the_picture_back() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn one_control_at_both_scales_and_neither_the_page_nor_the_person_notices() {
-    let Some(desk) = Desk::new().await else {
-        return;
-    };
+    let desk = Desk::new().await;
     let open = desk.open("/rows").await;
     let save = reference(&open, "button \"Save\"");
     let below = reference(&open, "button \"Below\"");
@@ -466,10 +459,9 @@ async fn frame(live: &mut ticketd_browser_use::Pictures) -> Option<image::RgbIma
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn the_permission_counts_when_the_picture_is_taken() {
-    let Some(desk) = Desk::new().await else {
-        return;
-    };
+    let desk = Desk::new().await;
     desk.pictures_allowed(false);
     let open = desk.open("/rows").await;
     let refused = desk.ask(screenshot(None, 1)).await;
@@ -493,11 +485,10 @@ async fn the_permission_counts_when_the_picture_is_taken() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_yes_for_the_task_covers_pictures_only_when_it_says_so() {
     for pictures in [true, false] {
-        let Some(mut desk) = Desk::new().await else {
-            return;
-        };
+        let mut desk = Desk::new().await;
         desk.allowed.send_modify(|allowed| allowed.sites.clear());
         desk.agent = Agent(Verdict::ThisTask { pictures });
         desk.open("/rows").await;
@@ -511,10 +502,9 @@ async fn a_yes_for_the_task_covers_pictures_only_when_it_says_so() {
 
 /// On one thread, so that the pause lands while the picture is being taken.
 #[tokio::test]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn nobody_gets_a_picture_of_a_page_that_a_person_took() {
-    let Some(desk) = Desk::new().await else {
-        return;
-    };
+    let desk = Desk::new().await;
     desk.open("/rows").await;
     let id = desk.jobs.browsers().borrow()[0].id;
     let mut views = desk.jobs.browsers();

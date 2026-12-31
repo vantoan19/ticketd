@@ -366,9 +366,10 @@ has the updater enabled, use it to confirm the new release appears in
 For a fix in agent-browser or Chromium, run
 `node scripts/pin-agent-browser.mjs <driver version> <browser version>`. Put the
 printed lines into `install.rs` and `programs.rs` of `ticketd-browser-use`, run
-`cargo test -p ticketd-browser-use` with `TICKETD_BROWSER_USE_PROGRAMS` naming a
-folder that holds the new pair, and publish a release. The app then replaces the
-old pair; ticketd never goes back to an older one (ADR 0019).
+`cargo test -p ticketd-browser-use -- --include-ignored` with
+`TICKETD_BROWSER_USE_PROGRAMS` naming a folder that holds the new pair, and publish
+a release. One of these tests fetches the pair as the app does. The app then replaces
+the old pair; ticketd never goes back to an older one (ADR 0019).
 
 ## Compatibility and maintenance
 

@@ -1,7 +1,7 @@
 //! Agents' browsers through the interface that the desktop uses, with the real driver and the real
-//! browser. The tests that start one run when `TICKETD_BROWSER_USE_PROGRAMS` names the folder with the
-//! programs, and say that they were skipped otherwise.
-#![allow(clippy::unwrap_used, clippy::panic)]
+//! browser. The tests that start one are ignored: they need `TICKETD_BROWSER_USE_PROGRAMS`, the folder
+//! with the programs.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::{
     path::{Path, PathBuf},
@@ -271,12 +271,10 @@ struct Desk {
     site: Site,
 }
 
-fn programs() -> Option<PathBuf> {
-    let programs = std::env::var_os("TICKETD_BROWSER_USE_PROGRAMS").map(PathBuf::from);
-    if programs.is_none() {
-        eprintln!("skipped: TICKETD_BROWSER_USE_PROGRAMS is not set");
-    }
-    programs
+fn programs() -> PathBuf {
+    std::env::var_os("TICKETD_BROWSER_USE_PROGRAMS")
+        .expect("TICKETD_BROWSER_USE_PROGRAMS names the folder with the programs")
+        .into()
 }
 
 impl Desk {
@@ -446,8 +444,9 @@ fn hang(folder: &std::path::Path) {
 
 #[cfg(windows)]
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_lost_picture_stays_lost_while_nobody_watches() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
     desk.ask(&agent, desk.open("/touch")).await;
@@ -475,8 +474,9 @@ fn snapshot(find: Option<&str>) -> BrowserAction {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn an_agent_opens_reads_waits_and_closes() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
 
@@ -532,8 +532,9 @@ async fn an_agent_opens_reads_waits_and_closes() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_page_that_asks_gets_no_unless_the_agent_said_yes() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
     let no = desk.ask(&agent, desk.open("/asking")).await;
@@ -568,8 +569,9 @@ async fn a_page_that_asks_gets_no_unless_the_agent_said_yes() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_page_that_never_finishes_loading_is_read_anyway() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
     let slow = desk.ask(&agent, desk.open("/unfinished")).await;
@@ -595,8 +597,9 @@ async fn a_page_that_never_finishes_loading_is_read_anyway() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_wait_finds_a_change_that_the_page_does_not_tell_of() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
     desk.ask(&agent, desk.open("/typed")).await;
@@ -669,8 +672,9 @@ async fn lose_answers(desk: &Desk, passed_on: bool, early: Option<Duration>) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_lost_answer_of_the_driver_hides_nothing_that_ticketd_can_see() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
     desk.ask(&agent, desk.open("/issues/42")).await;
@@ -693,8 +697,9 @@ async fn a_lost_answer_of_the_driver_hides_nothing_that_ticketd_can_see() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_lost_answer_to_open_does_not_report_a_half_loaded_page_as_open() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
     for (path, expected) in [("/later", "All here"), ("/unfinished", "still loading")] {
@@ -708,8 +713,9 @@ async fn a_lost_answer_to_open_does_not_report_a_half_loaded_page_as_open() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_new_driver_is_no_change_of_the_page() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
     desk.ask(&agent, desk.open("/issues/42")).await;
@@ -726,8 +732,9 @@ async fn a_new_driver_is_no_change_of_the_page() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_control_that_the_driver_cannot_measure_is_not_called_gone() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     desk.allowed
         .send_modify(|allowed| allowed.sites[0].pictures = true);
@@ -750,8 +757,9 @@ async fn a_control_that_the_driver_cannot_measure_is_not_called_gone() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_driver_that_dies_ends_its_browser_without_a_step() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
     desk.ask(&agent, desk.open("/issues/42")).await;
@@ -778,8 +786,9 @@ async fn a_driver_that_dies_ends_its_browser_without_a_step() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn what_the_page_told_a_person_is_not_told_to_the_agent() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
     desk.ask(&agent, desk.open("/private")).await;
@@ -801,8 +810,9 @@ async fn what_the_page_told_a_person_is_not_told_to_the_agent() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_new_title_is_shown_while_a_person_holds_the_page() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
     desk.ask(&agent, desk.open("/renamed")).await;
@@ -824,8 +834,9 @@ async fn a_new_title_is_shown_while_a_person_holds_the_page() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_title_made_of_an_address_keeps_its_secret() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
     let open = desk
@@ -839,8 +850,9 @@ async fn a_title_made_of_an_address_keeps_its_secret() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_browser_ends_with_its_turn_and_its_text_with_it() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
     let id = Uuid::new_v4();
@@ -873,8 +885,9 @@ async fn a_browser_ends_with_its_turn_and_its_text_with_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_person_takes_over_and_only_their_hand_back_lets_the_agent_in() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
     desk.ask(&agent, desk.open("/touch")).await;
@@ -949,8 +962,9 @@ async fn a_person_takes_over_and_only_their_hand_back_lets_the_agent_in() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn taking_a_site_back_closes_its_browser() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
     desk.ask(&agent, desk.open("/issues/42")).await;
@@ -964,8 +978,9 @@ async fn taking_a_site_back_closes_its_browser() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_locked_computer_has_no_browser() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
     desk.ask(&agent, desk.open("/issues/42")).await;
@@ -1164,8 +1179,9 @@ async fn an_agent_that_waited_long_enough_hears_how_to_read_the_answer() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_yes_for_one_task_counts_for_its_turn_and_site_alone() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     desk.disallow();
     let agent = Agent::new("chat", 1).will_hear(Verdict::ThisTask { pictures: false });
@@ -1200,8 +1216,9 @@ async fn a_yes_for_one_task_counts_for_its_turn_and_site_alone() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn always_needs_the_site_among_the_allowed_and_off_closes_one_task() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     desk.disallow();
     // A yes for always that was not saved opens nothing.
@@ -1218,8 +1235,9 @@ async fn always_needs_the_site_among_the_allowed_and_off_closes_one_task() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_page_on_its_way_does_not_land_under_a_person() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
     desk.ask(&agent, desk.open("/touch")).await;
@@ -1242,8 +1260,9 @@ async fn a_page_on_its_way_does_not_land_under_a_person() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_worker_that_starts_between_two_steps_runs() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
     desk.ask(&agent, desk.open("/worker")).await;
@@ -1258,8 +1277,9 @@ async fn a_worker_that_starts_between_two_steps_runs() {
 
 /// On one thread, so that the step can't run between the pause and the resume.
 #[tokio::test]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_pause_that_is_taken_back_at_once_still_stops_the_step() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
     desk.ask(&agent, desk.open("/touch")).await;
@@ -1283,8 +1303,9 @@ async fn a_pause_that_is_taken_back_at_once_still_stops_the_step() {
 /// The launcher here is none, so starting a browser would be told as a failure. This shows that no start
 /// is tried after a Stop. A Stop during the start itself is covered by `engine.rs`.
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_stop_before_the_browser_runs_starts_none() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::launching(Some(Source::Folder(programs)), "no-launcher-here".into()).await;
     desk.site.slow.store(true, Ordering::Relaxed);
     let agent = Agent::new("chat", 1);
@@ -1299,8 +1320,9 @@ async fn a_stop_before_the_browser_runs_starts_none() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn what_a_person_holds_stays_theirs() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
     let first = Uuid::new_v4();
@@ -1350,8 +1372,9 @@ async fn what_a_person_holds_stays_theirs() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_stop_counts_for_the_turn_that_waited_for_the_page() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
     desk.ask(&agent, desk.open("/touch")).await;
@@ -1367,8 +1390,9 @@ async fn a_stop_counts_for_the_turn_that_waited_for_the_page() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_third_browser_waits_for_a_place_and_says_until_when() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let other = Site::start().await;
     desk.allow(&other.origin);
@@ -1455,8 +1479,9 @@ async fn a_third_browser_waits_for_a_place_and_says_until_when() {
 
 /// On one thread, so that the test hears of the step's end before the answer is stored.
 #[tokio::test]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn text_read_just_before_a_takeover_is_not_told() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Arc::new(Desk::new(Some(programs)).await);
     let agent = Agent::new("chat", 1);
     desk.ask(&agent, desk.open("/touch")).await;
@@ -1496,8 +1521,9 @@ async fn text_read_just_before_a_takeover_is_not_told() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_secret_in_the_address_is_hidden_like_one_on_the_page() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
     let open = desk
@@ -1518,8 +1544,9 @@ async fn a_secret_in_the_address_is_hidden_like_one_on_the_page() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_stop_counts_for_the_turn_that_only_asked_for_the_status() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
     desk.ask(&agent, desk.open("/touch")).await;
@@ -1589,8 +1616,9 @@ async fn a_question_ends_when_the_site_is_allowed_elsewhere() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_question_ends_when_the_person_stops_the_browser_opened_meanwhile() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let other = Site::start().await;
     let agent = Agent::new("chat", 1);
@@ -1638,8 +1666,9 @@ async fn a_yes_for_one_task_does_not_survive_off_and_on() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_page_that_keeps_asking_is_told_of_the_first_twenty() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
     let open = desk.ask(&agent, desk.open("/alerts")).await;
@@ -1669,21 +1698,19 @@ fn copy_pair(from: &Path, to: &Path) {
     }
 }
 
-fn copy_programs(to: &Path) -> Option<()> {
-    let from = programs()?;
+fn copy_programs(to: &Path) {
+    let from = programs();
     for part in ["agent-browser", "chrome-headless-shell-win64"] {
         copy_pair(&from.join(part), &to.join(part));
     }
-    Some(())
 }
 
 #[cfg(windows)]
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_pair_that_changes_under_an_open_browser_starts_nothing_more() {
     let copy = tempfile::tempdir().unwrap();
-    let Some(()) = copy_programs(copy.path()) else {
-        return;
-    };
+    copy_programs(copy.path());
     let desk = Desk::new(Some(copy.path().to_owned())).await;
     let agent = Agent::new("chat", 1);
     assert_eq!(desk.ask(&agent, desk.open("/touch")).await.code, None);
@@ -1709,15 +1736,14 @@ async fn a_pair_that_changes_under_an_open_browser_starts_nothing_more() {
 
 #[cfg(windows)]
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_damaged_pair_ends_every_browser_before_it_is_replaced() {
     // The name of the pair's folder, asked where nothing is looked for.
     let nowhere = tempfile::tempdir().unwrap();
     let folder = Install::new(&nowhere.path().join("none")).folder();
     let root = tempfile::tempdir().unwrap();
     let pair = root.path().join(folder.file_name().unwrap());
-    let Some(()) = copy_programs(&pair) else {
-        return;
-    };
+    copy_programs(&pair);
     let install = Install::new(root.path());
     let ready = |state: &InstallState| *state == InstallState::Ready;
     install.state().wait_for(ready).await.unwrap();
@@ -1741,8 +1767,9 @@ async fn a_damaged_pair_ends_every_browser_before_it_is_replaced() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn status_names_only_an_address_that_was_looked_at() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
     let never = desk.ask(&agent, desk.open("/never")).await;
@@ -1760,8 +1787,9 @@ async fn status_names_only_an_address_that_was_looked_at() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_reference_from_before_a_hand_back_is_refused_as_old() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
     let open = desk.ask(&agent, desk.open("/touch")).await;
@@ -1784,8 +1812,9 @@ async fn a_reference_from_before_a_hand_back_is_refused_as_old() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_site_taken_back_while_its_page_is_held_leaves_the_agent_nothing() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     for (chat, hold) in [("paused", Control::Pause), ("taken", Control::TakeOver)] {
         let agent = Agent::new(chat, 1);
@@ -1807,8 +1836,9 @@ async fn a_site_taken_back_while_its_page_is_held_leaves_the_agent_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_stop_while_the_page_does_not_answer_ends_the_command_and_takes_its_text() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
     let first = Uuid::new_v4();
@@ -1848,8 +1878,9 @@ async fn changes(pictures: &mut Pictures) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn one_browser_that_hangs_or_is_paused_leaves_the_other_alone() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let first = Agent::new("first", 1);
     let second = Agent::new("second", 1);
@@ -1890,8 +1921,9 @@ async fn one_browser_that_hangs_or_is_paused_leaves_the_other_alone() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn no_answer_passes_16_kib() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
     let words = "z".repeat(20_000);

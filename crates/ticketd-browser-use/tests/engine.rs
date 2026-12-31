@@ -1,6 +1,6 @@
-//! The engine with the real driver and the real browser. They run when
-//! `TICKETD_BROWSER_USE_PROGRAMS` names the folder with the programs, and say that they were
-//! skipped otherwise. `TICKETD_BROWSER_USE_JOBS` says where the job folders go.
+//! The engine with the real driver and the real browser. The tests are ignored: they need
+//! `TICKETD_BROWSER_USE_PROGRAMS`, the folder with the programs. `TICKETD_BROWSER_USE_JOBS` says where
+//! the job folders go.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 // The engine is private to the crate, and only a test in this folder gets the launcher. So it takes the
 // engine in by its files. What it doesn't use of them isn't dead.
@@ -100,24 +100,21 @@ struct Setup {
     site: Site,
 }
 
-/// `None` when there are no programs to test with.
-async fn setup() -> Option<Setup> {
-    let Some(folder) = std::env::var_os("TICKETD_BROWSER_USE_PROGRAMS") else {
-        eprintln!("skipped: TICKETD_BROWSER_USE_PROGRAMS is not set");
-        return None;
-    };
+async fn setup() -> Setup {
+    let folder = std::env::var_os("TICKETD_BROWSER_USE_PROGRAMS")
+        .expect("TICKETD_BROWSER_USE_PROGRAMS names the folder with the programs");
     let programs = Programs::in_folder(Path::new(&folder)).unwrap();
     let jobs =
         std::env::var_os("TICKETD_BROWSER_USE_JOBS").map_or_else(std::env::temp_dir, PathBuf::from);
     std::fs::create_dir_all(&jobs).unwrap();
-    Some(Setup {
+    Setup {
         programs,
         jobs: tempfile::Builder::new()
             .prefix("test-")
             .tempdir_in(jobs)
             .unwrap(),
         site: Site::start().await,
-    })
+    }
 }
 
 struct Job {
@@ -275,8 +272,9 @@ async fn end(mut job: Job) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_job_opens_a_page_and_leaves_nothing_behind() {
-    let Some(setup) = setup().await else { return };
+    let setup = setup().await;
     // Somebody else's program. It runs until its input ends, however long the job takes.
     let mut other = Command::new("sort")
         .stdin(Stdio::piped())
@@ -320,8 +318,9 @@ async fn a_job_opens_a_page_and_leaves_nothing_behind() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn every_step_an_agent_has_works_through_the_gate() {
-    let Some(setup) = setup().await else { return };
+    let setup = setup().await;
     let mut job = setup.job().await;
     let url = setup.site.url();
     let replies = run(&mut job, &[&["open", &url], &["snapshot", "-i"]]).await;
@@ -401,8 +400,9 @@ async fn knock(url: &str, origin: Option<&str>) -> Option<u16> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_gate_takes_one_connection_and_only_allowed_commands() {
-    let Some(setup) = setup().await else { return };
+    let setup = setup().await;
     let browser = setup.browser().await;
     let gate = Gate::new(browser.line()).await.unwrap();
     let url = gate.url();
@@ -487,8 +487,9 @@ async fn a_gate_takes_one_connection_and_only_allowed_commands() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn closing_the_gate_stops_the_page_load_that_replaced_another() {
-    let Some(setup) = setup().await else { return };
+    let setup = setup().await;
     let browser = setup.browser().await;
     let gate = Gate::new(browser.line()).await.unwrap();
     let url = gate.url();
@@ -562,8 +563,9 @@ async fn closing_the_gate_stops_the_page_load_that_replaced_another() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn with_the_gate_closed_the_driver_cannot_change_the_page() {
-    let Some(setup) = setup().await else { return };
+    let setup = setup().await;
     let mut job = setup.job().await;
     let url = setup.site.url();
     run(&mut job, &[&["open", &url]]).await;
@@ -617,8 +619,9 @@ fn failed(outcome: &Result<Vec<StepReply>, DriverError>) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_hung_driver_ends_at_the_deadline() {
-    let Some(setup) = setup().await else { return };
+    let setup = setup().await;
     let mut job = setup.job().await;
     let url = setup.site.url();
     run(&mut job, &[&["open", &url]]).await;
@@ -647,8 +650,9 @@ async fn a_hung_driver_ends_at_the_deadline() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn closing_the_gate_during_a_step_makes_it_fail() {
-    let Some(setup) = setup().await else { return };
+    let setup = setup().await;
     let mut job = setup.job().await;
     let url = setup.site.url();
     run(&mut job, &[&["open", &url]]).await;
@@ -668,8 +672,9 @@ async fn closing_the_gate_during_a_step_makes_it_fail() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_killed_browser_ends_the_step_and_the_job() {
-    let Some(setup) = setup().await else { return };
+    let setup = setup().await;
     let mut job = setup.job().await;
     let url = setup.site.url();
     run(&mut job, &[&["open", &url]]).await;
@@ -713,8 +718,9 @@ async fn a_killed_browser_ends_the_step_and_the_job() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn ending_the_driver_leaves_the_page_for_the_next_one() {
-    let Some(setup) = setup().await else { return };
+    let setup = setup().await;
     let mut job = setup.job().await;
     let url = setup.site.url();
     run(&mut job, &[&["open", &url], &["fill", "#t", "Birch"]]).await;
@@ -736,8 +742,9 @@ async fn ending_the_driver_leaves_the_page_for_the_next_one() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn two_browsers_share_no_cookies_and_no_storage() {
-    let Some(setup) = setup().await else { return };
+    let setup = setup().await;
     let mut first = setup.job().await;
     let mut second = setup.job().await;
     let url = setup.site.url();
@@ -758,8 +765,9 @@ async fn two_browsers_share_no_cookies_and_no_storage() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_browser_that_nobody_wants_any_more_leaves_nothing() {
-    let Some(setup) = setup().await else { return };
+    let setup = setup().await;
     let started = Browser::start(
         &setup.programs,
         Path::new(env!("CARGO_BIN_EXE_ticketd-browser-launcher")),

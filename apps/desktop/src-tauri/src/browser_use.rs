@@ -663,7 +663,7 @@ mod tests {
                 sent.set(sent.get() + 1);
                 match outcome {
                     Ok(message) => Ok(message.to_owned()),
-                    Err(why) => Err(BridgeFailure::coded("not_sent", why.to_owned())),
+                    Err(why) => Err(BridgeFailure::not_found(why)),
                 }
             };
             let pause = async { paused.set(paused.get() + 1) };

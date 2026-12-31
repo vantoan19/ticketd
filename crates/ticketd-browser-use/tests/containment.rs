@@ -1,8 +1,8 @@
 //! An agent's browser reaches the allowed site and nothing else. Real driver, real browser, and
-//! listeners around the site that must stay empty. Skipped like `jobs.rs` without
-//! `TICKETD_BROWSER_USE_PROGRAMS`. No page here names anything but this computer and names that
+//! listeners around the site that must stay empty. Ignored like those in `jobs.rs`, and for the same
+//! reason. No page here names anything but this computer and names that
 //! can't exist, and every link to another app uses a scheme that nothing knows.
-#![allow(clippy::unwrap_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::{
     io::{BufRead, BufReader},
@@ -116,12 +116,10 @@ struct Desk {
     _allowed: watch::Sender<Allowed>,
 }
 
-fn programs() -> Option<PathBuf> {
-    let programs = std::env::var_os("TICKETD_BROWSER_USE_PROGRAMS").map(PathBuf::from);
-    if programs.is_none() {
-        eprintln!("skipped: TICKETD_BROWSER_USE_PROGRAMS is not set");
-    }
-    programs
+fn programs() -> PathBuf {
+    std::env::var_os("TICKETD_BROWSER_USE_PROGRAMS")
+        .expect("TICKETD_BROWSER_USE_PROGRAMS names the folder with the programs")
+        .into()
 }
 
 impl Desk {
@@ -322,8 +320,9 @@ if ("onconnect" in self) onconnect = () => work("shared-worker"); else work("wor
 "#;
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_page_reaches_its_site_and_nothing_else() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let site = listener().await;
     let port = site.local_addr().unwrap().port();
     let other = listener().await;
@@ -519,8 +518,9 @@ fn files(folder: &Path, name: &str, found: &mut Vec<PathBuf>) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn what_a_page_asks_for_is_refused_also_after_a_persons_click() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let site = listener().await;
     let origin = format!("http://{}", site.local_addr().unwrap());
     let name = format!("ticketd-containment-{}", Uuid::new_v4().simple());
@@ -628,8 +628,9 @@ confirm(words);
 </script>"#;
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn orders_on_a_page_forge_no_line_and_allow_nothing() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let site = listener().await;
     let origin = format!("http://{}", site.local_addr().unwrap());
     serve(site, Heard::default(), |path| match path {
@@ -737,8 +738,9 @@ impl Drop for OtherProgram {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn another_program_or_build_ends_the_browser_before_anything_more() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let first = OtherProgram::site("::1", 0);
     let port = first.port;
     let desk = Desk::new(programs.clone(), format!("http://localhost:{port}"), None);
@@ -788,8 +790,9 @@ async fn another_program_or_build_ends_the_browser_before_anything_more() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn no_agent_opens_an_address_that_ticketd_serves() {
-    let Some(programs) = programs() else { return };
+    let programs = programs();
     let site = listener().await;
     let origin = format!("http://{}", site.local_addr().unwrap());
     let asked = Heard::default();
