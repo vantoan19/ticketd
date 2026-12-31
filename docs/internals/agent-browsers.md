@@ -1,0 +1,58 @@
+# Browsers that agents drive
+
+An agent in a Chat can open a temporary, headless Chromium that the person watches in a tab beside the Chat. `crates/ticketd-browser-use` owns it from the first request to the last file. The crate knows neither the window nor the Chat. Read [ADR 0079](../adr/0079-agent-browsers-behind-a-gate-and-a-proxy.md), [ADR 0080](../adr/0080-agent-browsers-belong-to-a-persons-turn.md) and [ADR 0081](../adr/0081-fetch-one-pinned-browser-for-agents.md) before changing it.
+
+It runs on Windows only. Agents can open, read, wait and close; clicking and typing are the person's. A release build doesn't offer it yet.
+
+## From the command to the page
+
+```mermaid
+flowchart LR
+    agent[Agent] -->|ticketd browser| channel[App channel]
+    channel -->|CallerAdmission| part[Desktop: browser_use.rs]
+    part --> jobs[jobs.rs: who may, how many, answers]
+    pane[Tab beside the Chat] <-->|pictures, control, input| part
+    jobs --> job[job.rs: one browser]
+    job -->|steps| driver[agent-browser]
+    driver -->|one WebSocket| gate[gate.rs]
+    job --> page[page.rs: ticketd's own look]
+    gate --> line[line.rs: pipe]
+    page --> line
+    line --> chromium[Chromium]
+    chromium -->|every request| proxy[proxy.rs]
+    proxy --> site[The allowed site]
+```
+
+- **`jobs.rs`** is the interface of the crate (`BrowserJobs`). It checks the right to act, asks the person about a site, lets two browsers run at once and queues a third for 30 seconds, and keeps the last answers for `ticketd browser result`.
+- **`job.rs`** is one browser. One task does all that takes time, step after step. Stop, a pause and a takeover don't wait for that task: they close the ways to the page on the caller's thread.
+- **`holding.rs`** says who holds the page. Each change gets a new number. Input and steps carry the number they were meant for, so a late one is refused.
+- **`gate.rs`** and **`proxy.rs`** are the only two ways in and out. Neither trusts the driver or the page.
+- **`page.rs`** is ticketd's own line to the page: address, title, pictures, dialogs, the person's input, and the values that nobody may read.
+- **`outline.rs`** and **`secrets.rs`** turn the driver's snapshot into the short answer an agent reads. A value that looks like a secret is hidden there, in the address and in the title.
+- **`install.rs`** and **`programs.rs`** fetch and check the pinned pair.
+
+The desktop part (`apps/desktop/src-tauri/src/browser_use.rs`) joins the crate to the app channel, the window and Settings. The tab lives in `apps/desktop/src/features/tabs/browser/agent/`.
+
+## Rules to keep
+
+- **Lock order:** the right to act (`Permit::run`), then the job's state, then the registry. Never ask for the right while holding the state.
+- **A page's words go with the browser.** An answer keeps ticketd's words and the page's apart, so that the page's can be dropped when the browser ends or the person takes over.
+- **Nothing is retried that may have changed something.** An unclear step is reported as unclear.
+- **A site is found by its program, not its name.** Before each step ticketd checks that the same process still answers on the port.
+- **Every profile is prepared first.** Chromium tests the Windows password with an empty one when a profile is new, and that can lock the person's account. `folder.rs` writes the values that stop it. Never start Chromium another way.
+
+## What Chromium and the driver do
+
+These cost time to find out. Check them again with each new pair.
+
+- While a page's next address hasn't answered, Chromium holds back every command to that page. Commands to the browser itself still work.
+- The headless shell has a clipboard of its own, ignores links that open another app, cancels file dialogs and never grants a permission.
+- Chromium sends a request again by itself when a kept-open connection closes without an answer. The proxy answers the page instead.
+- agent-browser's background program outlives the command that started it. It writes warnings to a pipe that nobody reads any more, and then loses the answer to the step it is running.
+
+## Trying it
+
+- `TICKETD_BROWSER_USE_PROGRAMS` offers the feature in a debug build. It names a folder that holds the pair, or is `fetch` to download it as a release will.
+- `cargo test -p ticketd-browser-use` needs the variable with a folder. Without it the tests that start a browser fail.
+- `TICKETD_BROWSER_USE_UNWATCHED=1` keeps browsers open while Windows is locked. Debug builds only.
+- `node tests/browser/practice-site.mjs --build 81` serves a site with every case that the tests use.
