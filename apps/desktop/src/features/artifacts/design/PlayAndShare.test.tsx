@@ -166,3 +166,21 @@ describe("Play", () => {
     expect(bar()).toMatch(/of 4$/);
   });
 });
+
+describe("arrows", () => {
+  const drawn = () =>
+    [...document.querySelectorAll("[data-arrow]")].map((each) =>
+      each.getAttribute("data-arrow"),
+    );
+
+  it("shows the long ones only for the screen under the pointer or in focus", async () => {
+    await open();
+    expect(drawn()).toEqual(["Bag>Payment"]);
+    fireEvent.pointerMove(screen.getByRole("button", { name: "Bag" }));
+    expect(drawn()).toEqual(["Bag>Payment", "Bag>Done"]);
+    fireEvent.pointerLeave(document.querySelector(".design-canvas")!);
+    expect(drawn()).toEqual(["Bag>Payment"]);
+    fireEvent.focusIn(screen.getByRole("button", { name: "Payment" }));
+    expect(drawn()).toEqual(["Bag>Payment", "Payment>Bag"]);
+  });
+});

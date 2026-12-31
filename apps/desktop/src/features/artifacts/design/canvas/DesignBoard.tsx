@@ -31,7 +31,8 @@ import {
   type FrameState,
 } from "../design-model";
 import { useElementSize } from "../use-design";
-import { arrange } from "./arrange";
+import { arrange, type PlacedScreen } from "./arrange";
+import { ArrowLayer } from "./ArrowLayer";
 import { PANEL_ROOM, visible } from "./camera";
 import {
   CanvasContext,
@@ -562,6 +563,16 @@ export function DesignBoard({
               onSpace={space}
               slots={{
                 ...slots,
+                between: [
+                  (screens: PlacedScreen[]) => (
+                    <ArrowLayer
+                      flows={design.flows}
+                      screens={screens}
+                      zoom={rest?.z ?? 1}
+                    />
+                  ),
+                  ...(slots.between ?? []),
+                ],
                 overRight: (
                   <>
                     {slots.overRight}
