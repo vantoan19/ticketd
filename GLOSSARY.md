@@ -248,6 +248,8 @@ A **tick** records completion of a to-do on a particular day.
 
 **Handover** is one pending change of who does the work in a **Chat**, to another Agent or another **Harness**. People read **Hand off** or **Switch Harness**. While one is pending the Chat is held: messages wait in the Queue and nothing new reaches the Harness. Once the new side accepts its first message it is responsible for the Chat: words that name nobody go to it, also after a guest answered in between.
 
+**Held message** is a message that waited in the **Queue** when a **Handover** was accepted, or one written for the new side that came back with an unsent opening. It keeps whom it was for and is never sent by itself: the person sends, edits or removes it. A queued message goes out by itself; a held one never does, and it is not part of the conversation.
+
 **Brief** is what the next **Agent** or **Harness** is told of a **Chat** at a **Handover**: quoted excerpts the person can read, edit or remove before anything is sent. It is background and grants no permission.
 
 **Chat file** means a private snapshot supplied with a draft, queued or sent message in one **Chat**. A deliberate save creates a separate **Workspace** copy.

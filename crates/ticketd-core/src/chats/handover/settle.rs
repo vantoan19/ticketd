@@ -3,8 +3,12 @@
 
 use rusqlite::{Connection, params};
 
-use super::{ChatHandover, HandoverPhase, open};
-use crate::chats::{background_tasks, log, name, queue_positions, sub_agents, trim};
+use super::{
+    ChatHandover, HandoverPhase,
+    held::{self, Holding},
+    open,
+};
+use crate::chats::{background_tasks, log, name, sub_agents, trim};
 use crate::{ContextSection, Error};
 
 /// What was just learned about a delivery, or about the program it went to.
@@ -155,9 +159,14 @@ fn accept(
         "UPDATE chats SET continue_at = NULL WHERE id = ?1",
         [chat_id],
     )?;
-    if queue_positions(connection, chat_id)?.is_empty() {
-        connection.execute("UPDATE chats SET queue_paused = 0 WHERE id = ?1", [chat_id])?;
-    }
+    // Everything older now waits for the person one by one, so the Queue runs again
+    // unless they pressed Stop meanwhile.
+    held::hold(connection, handover, Holding::ForSource)?;
+    connection.execute(
+        "UPDATE chats SET queue_paused = (SELECT stopped FROM chat_handovers WHERE id = ?2)
+         WHERE id = ?1",
+        params![chat_id, handover.id],
+    )?;
     if let Some(message) = message {
         log(connection, chat_id, "message", message)?;
     }

@@ -19,6 +19,7 @@ use crate::{Addressing, Error, Workspace};
 mod access;
 mod brief;
 mod claim;
+mod held;
 mod owner;
 mod review;
 mod settle;
@@ -30,6 +31,8 @@ pub use brief::{
 };
 pub(crate) use brief::{not_passed_on, since_handover};
 pub use claim::ContinueHandover;
+pub use held::{HeldChatMessage, HeldMessageKind};
+pub(crate) use held::{held_ids, saved_recipient};
 pub(crate) use owner::accepted_owner;
 pub use owner::{ChatResponsible, HandoverBlocker, HandoverBlockerCode, ResponsibleAgent};
 pub use review::{HandoverReview, HandoverSection, PartVersion};
@@ -81,6 +84,7 @@ pub(crate) const STORAGE: Storage = Storage {
                     sections TEXT,
                     claim_request_id TEXT,
                     left_out TEXT NOT NULL DEFAULT '[]',
+                    stopped INTEGER NOT NULL DEFAULT 0,
                     started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
                     settled_at TEXT
                 );
@@ -93,7 +97,16 @@ pub(crate) const STORAGE: Storage = Storage {
                     edits TEXT NOT NULL
                 );
                 CREATE INDEX chat_handover_briefs_chat ON chat_handover_briefs(chat_id);
-                CREATE INDEX chat_handovers_chat ON chat_handovers(chat_id);",
+                CREATE INDEX chat_handovers_chat ON chat_handovers(chat_id);
+                CREATE TABLE chat_held_messages (
+                    message_id TEXT NOT NULL PRIMARY KEY,
+                    chat_id TEXT NOT NULL,
+                    handover_id TEXT NOT NULL,
+                    agent_id TEXT,
+                    agent_name TEXT,
+                    harness TEXT NOT NULL
+                );
+                CREATE INDEX chat_held_messages_chat ON chat_held_messages(chat_id);",
             )?;
             Ok(())
         },
@@ -106,6 +119,11 @@ pub(crate) const STORAGE: Storage = Storage {
             Table::omitted(
                 "chat_handover_briefs",
                 "what the person changed in a pending change of who does a Chat's work",
+                Unchanged,
+            ),
+            Table::omitted(
+                "chat_held_messages",
+                "device-local: whom a waiting message was written for",
                 Unchanged,
             ),
             super::CHATS_WITH_BINDING_TABLE,
@@ -446,6 +464,22 @@ pub(super) fn drop_restart(connection: &Connection, chat_id: &str) -> Result<(),
     connection.execute(
         "UPDATE chat_handovers SET continue_at = NULL WHERE chat_id = ?1 AND settled_at IS NULL",
         [chat_id],
+    )?;
+    Ok(())
+}
+
+/// A pause after Continue is a Stop: the Queue then stays paused when the handover is
+/// accepted.
+pub(super) fn record_pause(
+    connection: &Connection,
+    chat_id: &str,
+    paused: bool,
+) -> Result<(), Error> {
+    connection.execute(
+        "UPDATE chat_handovers SET stopped = ?2
+         WHERE chat_id = ?1 AND settled_at IS NULL
+           AND phase IN ('starting', 'sending', 'unknown')",
+        params![chat_id, paused],
     )?;
     Ok(())
 }

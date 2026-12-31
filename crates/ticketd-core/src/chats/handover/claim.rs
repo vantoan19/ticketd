@@ -4,7 +4,9 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{
-    ChatHandover, HandoverPhase, read_one,
+    ChatHandover, HandoverPhase,
+    held::{self, Holding},
+    read_one,
     review::{PartVersion, pending},
 };
 use crate::chats::{
@@ -120,6 +122,8 @@ pub(super) fn give_back(connection: &Connection, handover: &ChatHandover) -> Res
         return Ok(());
     }
     write_binding(connection, handover, Binding::Source)?;
+    // What was written since Continue is for the destination, never for the source.
+    held::hold(connection, handover, Holding::ForDestination)?;
     if let Some(message) = &handover.message_id {
         let kept = connection.execute(
             "UPDATE chat_submission_attempts SET decision = 'discarded'
@@ -307,6 +311,7 @@ impl Workspace {
             }
             let chat_id = handover.chat_id.as_str();
             move_binding(connection, &handover, Binding::Source)?;
+            held::hold(connection, &handover, Holding::ForDestination)?;
             if let Some(message) = &handover.message_id {
                 delete_user_input(connection, message)?;
                 log(connection, chat_id, "chat", chat_id)?;

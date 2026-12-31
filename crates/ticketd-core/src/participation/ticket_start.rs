@@ -5,7 +5,7 @@
 use rusqlite::{OptionalExtension, params};
 
 use super::chat::Recipient;
-use crate::chats::{QUEUED_CHAT_INPUT, addressing::set_participant, journal::workspace_generation};
+use crate::chats::{UNSENT_CHAT_INPUT, addressing::set_participant, journal::workspace_generation};
 use crate::events::{self, Acting};
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 use crate::write_scope::request_outcome;
@@ -126,7 +126,7 @@ impl Workspace {
                            EXISTS (SELECT 1 FROM chat_messages m WHERE m.chat_id = s.chat_id
                              AND m.position = (SELECT MIN(position) FROM chat_messages
                                                WHERE chat_id = s.chat_id)
-                             AND {QUEUED_CHAT_INPUT}),
+                             AND {UNSENT_CHAT_INPUT}),
                            EXISTS (SELECT 1 FROM chat_turns t
                              WHERE t.chat_id = s.chat_id AND t.state = 'active')
                            OR EXISTS (SELECT 1 FROM chat_submission_attempts a

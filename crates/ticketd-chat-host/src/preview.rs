@@ -643,6 +643,7 @@ pub(crate) fn assistant_message(
         turn_id,
         owner,
         queued: false,
+        held: false,
         editing: false,
         requires_link_context: false,
         note: None,

@@ -4,7 +4,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use super::{HandoverTo, open};
-use crate::chats::{background_tasks, queue_positions, read_chat};
+use crate::chats::{background_tasks, read_chat};
 use crate::{Error, Workspace};
 
 /// Who the Chat shows as responsible. It is not always who is running right now: a
@@ -39,7 +39,6 @@ pub enum HandoverBlockerCode {
     OtherHarness,
     TurnRunning,
     BackgroundWork,
-    QueuedMessages,
     RestartScheduled,
 }
 
@@ -255,12 +254,6 @@ impl Workspace {
                 return blocked(
                     Code::BackgroundWork,
                     "Background work is still running. Wait for it to finish, or stop it.",
-                );
-            }
-            if !queue_positions(connection, chat_id)?.is_empty() {
-                return blocked(
-                    Code::QueuedMessages,
-                    "Messages wait in the Queue. Send or remove them first.",
                 );
             }
             if chat.continue_at.is_some() {

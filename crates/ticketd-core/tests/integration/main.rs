@@ -70,6 +70,7 @@ mod chat_handover;
 mod chat_handover_access;
 mod chat_handover_brief;
 mod chat_handover_continue;
+mod chat_handover_held;
 mod chat_turn_harness;
 mod chats;
 mod context_graph;

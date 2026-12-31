@@ -414,8 +414,8 @@ pub use chats::handover::{
     ChatHandover, ChatReleaseRecords, ChatResponsible, ContinueHandover, HandoverAccess,
     HandoverBlocker, HandoverBlockerCode, HandoverBrief, HandoverDivider, HandoverFolder,
     HandoverPhase, HandoverReview, HandoverSection, HandoverService, HandoverSide, HandoverSource,
-    HandoverTarget, HandoverTiming, HandoverTo, HandoverWorktree, LeftOut, PartVersion,
-    ResponsibleAgent,
+    HandoverTarget, HandoverTiming, HandoverTo, HandoverWorktree, HeldChatMessage, HeldMessageKind,
+    LeftOut, PartVersion, ResponsibleAgent,
 };
 pub use chats::journal::{
     ChatJournal, ChatJournalCutoff, JournaledChatBatch, SettledChatJournalCutoff,

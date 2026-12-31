@@ -21,6 +21,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
 pub(crate) mod chat;
+pub(crate) use chat::other_app;
 pub(crate) mod follow_up;
 pub(crate) mod ticket_start;
 mod work;
@@ -1874,6 +1875,28 @@ impl Workspace {
             }
             if let Some(addressing) = workspace.chat_guest_addressing(chat_id, message_id)? {
                 return Ok(addressing);
+            }
+            // A message a handover found waiting, or with its delivery unknown, still
+            // goes to the one it was written for.
+            if let Some(to) =
+                crate::chats::handover::saved_recipient(&workspace.connection, chat_id, message_id)?
+            {
+                if let Some(agent_id) = to.agent_id {
+                    let to = chat::Recipient {
+                        agent_id,
+                        agent_name: to.agent_name.unwrap_or_default(),
+                    };
+                    return workspace.guest_addressing(chat_id, message_id, to, None);
+                }
+                let harness = workspace.chat(chat_id)?.harness;
+                return Ok(if to.harness == harness {
+                    Addressing::Ordinary
+                } else {
+                    held(&format!(
+                        "this Chat runs on {harness}, and this message was written for {}",
+                        to.harness
+                    ))
+                });
             }
             // After a handover, words that name nobody go to its Agent.
             if let Some(last) =

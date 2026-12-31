@@ -1011,6 +1011,9 @@ pub struct ChatMessage {
     pub native_sub_agent_run_id: Option<String>,
     /// Main Chat input with no submission that may have reached the harness.
     pub queued: bool,
+    /// Waits for the person to send it: a handover left it unsent. Never with `queued`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
     /// Kept for draft recovery and excluded from dispatch while the edit is held.
     #[serde(default)]
     pub editing: bool,
@@ -2072,13 +2075,27 @@ fn chat_list_order(filter: ChatListFilter) -> String {
     }
 }
 
-/// Saved input that can be queued, including an original held for editing.
-pub(crate) const QUEUED_CHAT_INPUT: &str = "m.role = 'user' AND m.sub_agent_id IS NULL
+macro_rules! unsent_chat_input {
+    () => {
+        "m.role = 'user' AND m.sub_agent_id IS NULL
     AND NOT EXISTS (
         SELECT 1 FROM chat_submission_attempts a WHERE a.message_id = m.id
         AND (a.delivery IN ('possible', 'acknowledged', 'uncertain')
              OR a.turn_id IS NOT NULL OR a.decision = 'discarded')
-    )";
+    )"
+    };
+}
+
+/// Saved input that is not yet part of the conversation: nothing says it may have
+/// reached a Harness. It may be queued or held.
+pub(crate) const UNSENT_CHAT_INPUT: &str = unsent_chat_input!();
+
+/// Saved input that waits to be sent by itself, including an original being edited.
+/// Held input is not: only the person sends it.
+pub(crate) const QUEUED_CHAT_INPUT: &str = concat!(
+    unsent_chat_input!(),
+    " AND NOT EXISTS (SELECT 1 FROM chat_held_messages held WHERE held.message_id = m.id)"
+);
 
 fn queue_positions(connection: &Connection, chat_id: &str) -> Result<Vec<(String, i64)>, Error> {
     let mut statement = connection.prepare_cached(&format!(
@@ -2246,10 +2263,12 @@ fn read_message(connection: &Connection, id: &str) -> Result<Option<ChatMessage>
     message.attempts = statement
         .query_map([id], |row| attempt_from_row(row, 0))?
         .collect::<Result<_, _>>()?;
-    message.queued = message.role == ChatRole::User
+    let waiting = message.role == ChatRole::User
         && message.owner == ChatOwner::Main
         && message.standing() == ChatInputStanding::Queued
         && handover::pending_openings(connection, &[id])?.is_empty();
+    message.held = waiting && !handover::held_ids(connection, &[id])?.is_empty();
+    message.queued = waiting && !message.held;
     Ok(Some(message))
 }
 
@@ -2270,7 +2289,10 @@ fn tool_from_row(row: &Row<'_>) -> rusqlite::Result<ChatTool> {
 
 fn read_item(connection: &Connection, kind: &str, id: &str) -> Result<Option<ChatItem>, Error> {
     Ok(match kind {
-        "message" => read_message(connection, id)?.map(ChatItem::Message),
+        // A held message is not history, so it cannot be picked as something said.
+        "message" => read_message(connection, id)?
+            .filter(|message| !message.held)
+            .map(ChatItem::Message),
         "turn" => connection
             .query_row(&format!("{TURN} WHERE id = ?1"), [id], turn_from_row)
             .optional()?
@@ -2357,6 +2379,7 @@ fn message_from_row(row: &Row<'_>) -> rusqlite::Result<ChatMessage> {
         turn_id: row.get(5)?,
         created_at: row.get(6)?,
         queued: false,
+        held: false,
         editing: row.get(7)?,
         requires_link_context: row.get(8)?,
         owner: ChatOwner::from_column(row.get(9)?),
@@ -2403,8 +2426,12 @@ fn read_items(
             .query_map([&json], message_from_row)?
             .map(|row| row.map(|msg| (msg.id.clone(), msg)))
             .collect::<Result<_, _>>()?;
-        for pending in handover::pending_openings(connection, &ids)? {
-            messages.remove(&pending);
+        let hidden = [
+            handover::pending_openings(connection, &ids)?,
+            handover::held_ids(connection, &ids)?,
+        ];
+        for id in hidden.iter().flatten() {
+            messages.remove(id);
         }
         if !messages.is_empty() {
             let user_ids: Vec<&str> = messages
@@ -3228,6 +3255,10 @@ fn delete_user_input(connection: &Connection, message_id: &str) -> Result<(), Er
         [message_id],
     )?;
     connection.execute("DELETE FROM chat_messages WHERE id = ?1", [message_id])?;
+    connection.execute(
+        "DELETE FROM chat_held_messages WHERE message_id = ?1",
+        [message_id],
+    )?;
     Ok(())
 }
 
@@ -4346,6 +4377,7 @@ pub(crate) fn delete_where(
         "chat_changes",
         "chat_context_receipts",
         "chat_handover_briefs",
+        "chat_held_messages",
         "chat_handovers",
         "chat_agent_requests",
         "chat_input_notes",
@@ -4432,6 +4464,7 @@ fn set_queue_paused(connection: &Connection, id: &str, paused: bool) -> Result<(
     if paused {
         clear_continue_at(connection, id)?;
     }
+    handover::record_pause(connection, id, paused)?;
     Ok(())
 }
 
@@ -6270,7 +6303,7 @@ impl Workspace {
             let mut requires_link_context = !links.is_empty();
             for original in replaces {
                 let message = require_input(connection, chat_id, original)?;
-                if !message.queued || !message.editing {
+                if !(message.queued || message.held) || !message.editing {
                     return Err(invalid("the original message is no longer held for editing"));
                 }
                 requires_link_context |= message.requires_link_context;
@@ -6460,7 +6493,7 @@ impl Workspace {
             } else {
                 None
             };
-            let Some(message) = message.filter(|message| message.queued) else {
+            let Some(message) = message.filter(|message| message.queued || message.held) else {
                 return Err(invalid("this input is not in the queue"));
             };
             delete_user_input(connection, message_id)?;
@@ -6489,7 +6522,8 @@ impl Workspace {
             });
             let outcome = once(connection, Some(transfer_id), request, || {
                 let queued = owned(connection, "chat_messages", chat_id, message_id)?
-                    && read_message(connection, message_id)?.is_some_and(|message| message.queued);
+                    && read_message(connection, message_id)?
+                        .is_some_and(|message| message.queued || message.held);
                 if !queued {
                     return Ok(String::new());
                 }

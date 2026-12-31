@@ -11,12 +11,12 @@ use ticketd_core::{
     NewChat, RunsWith, Workspace,
 };
 
-struct Fixture {
-    dir: tempfile::TempDir,
-    workspace: Workspace,
-    chat: String,
-    reviewer: String,
-    security: String,
+pub(crate) struct Fixture {
+    pub(crate) dir: tempfile::TempDir,
+    pub(crate) workspace: Workspace,
+    pub(crate) chat: String,
+    pub(crate) reviewer: String,
+    pub(crate) security: String,
     turns: u32,
 }
 
@@ -36,7 +36,7 @@ fn agent(workspace: &mut Workspace, name: &str, instructions: &str) -> String {
         .id
 }
 
-fn fixture() -> Fixture {
+pub(crate) fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
     let chat = workspace
@@ -65,14 +65,14 @@ fn fixture() -> Fixture {
 }
 
 impl Fixture {
-    fn observe(&mut self, observations: Vec<ChatObservation>) {
+    pub(crate) fn observe(&mut self, observations: Vec<ChatObservation>) {
         self.workspace
             .record_chat_observations(&self.chat, observations)
             .unwrap();
     }
 
     /// A finished exchange with whoever the words are for, in a session of `session`.
-    fn said(&mut self, to: Option<&str>, question: &str, session: &str) {
+    pub(crate) fn said(&mut self, to: Option<&str>, question: &str, session: &str) {
         self.turns += 1;
         let (request, turn, attempt) = (
             format!("request-{}", self.turns),
@@ -115,7 +115,7 @@ impl Fixture {
         ]);
     }
 
-    fn begin(&mut self) -> String {
+    pub(crate) fn begin(&mut self) -> String {
         let id = self
             .workspace
             .begin_chat_handover(&BeginHandover {
@@ -134,7 +134,7 @@ impl Fixture {
     }
 
     /// The source's program is proven gone, which is the host's to find out.
-    fn released(&self, handover: &str) {
+    pub(crate) fn released(&self, handover: &str) {
         self.database()
             .execute(
                 "UPDATE chat_handovers SET released_at = '2027-01-01T00:00:00Z',
@@ -145,11 +145,16 @@ impl Fixture {
             .unwrap();
     }
 
-    fn database(&self) -> Connection {
+    pub(crate) fn database(&self) -> Connection {
         Connection::open(self.dir.path().join("workspace.sqlite3")).unwrap()
     }
 
-    fn request(&mut self, handover: &str, request: &str, text: &str) -> ContinueHandover {
+    pub(crate) fn request(
+        &mut self,
+        handover: &str,
+        request: &str,
+        text: &str,
+    ) -> ContinueHandover {
         self.workspace
             .save_chat_handover_draft(handover, text)
             .unwrap();
@@ -163,7 +168,7 @@ impl Fixture {
     }
 
     /// Claimed and recorded as possibly sent, under the attempt `opening`.
-    fn sent(&mut self) -> (String, String) {
+    pub(crate) fn sent(&mut self) -> (String, String) {
         let id = self.begin();
         let request = self.request(&id, "continue", "Check duplicate charges.");
         let claimed = self.workspace.claim_chat_handover(&request).unwrap();
@@ -180,11 +185,11 @@ impl Fixture {
         (id, message)
     }
 
-    fn phase(&self, handover: &str) -> HandoverPhase {
+    pub(crate) fn phase(&self, handover: &str) -> HandoverPhase {
         self.workspace.chat_handover(handover).unwrap().phase
     }
 
-    fn owner(&self) -> Option<String> {
+    pub(crate) fn owner(&self) -> Option<String> {
         self.workspace
             .chat_owner(&self.chat)
             .unwrap()
@@ -192,7 +197,7 @@ impl Fixture {
             .map(|agent| agent.name)
     }
 
-    fn addressed(&mut self, request: &str, text: &str) -> Option<AddressedInput> {
+    pub(crate) fn addressed(&mut self, request: &str, text: &str) -> Option<AddressedInput> {
         let chat = self.chat.clone();
         let message = self
             .workspace
@@ -209,7 +214,7 @@ impl Fixture {
         }
     }
 
-    fn history(&self) -> Vec<String> {
+    pub(crate) fn history(&self) -> Vec<String> {
         self.workspace
             .chat_snapshot(&self.chat, 100)
             .unwrap()
@@ -223,7 +228,7 @@ impl Fixture {
     }
 }
 
-fn identified(session: &str) -> ChatObservation {
+pub(crate) fn identified(session: &str) -> ChatObservation {
     ChatObservation::SessionIdentified {
         native_session_id: session.into(),
         origin: ChatSessionOrigin::New,
@@ -232,7 +237,7 @@ fn identified(session: &str) -> ChatObservation {
     }
 }
 
-fn started(turn: &str) -> ChatObservation {
+pub(crate) fn started(turn: &str) -> ChatObservation {
     ChatObservation::TurnStarted {
         turn_id: turn.into(),
         native_turn_id: None,
@@ -242,7 +247,7 @@ fn started(turn: &str) -> ChatObservation {
     }
 }
 
-fn ended(turn: &str) -> ChatObservation {
+pub(crate) fn ended(turn: &str) -> ChatObservation {
     ChatObservation::TurnEnded {
         turn_id: turn.into(),
         state: ChatTurnState::Completed,
@@ -253,7 +258,7 @@ fn ended(turn: &str) -> ChatObservation {
     }
 }
 
-fn acknowledged(attempt: &str) -> ChatObservation {
+pub(crate) fn acknowledged(attempt: &str) -> ChatObservation {
     ChatObservation::SubmissionAcknowledged {
         attempt_id: attempt.into(),
     }
@@ -576,25 +581,6 @@ fn both_agents_start_without_their_old_sessions_and_other_guests_keep_theirs() {
 }
 
 #[test]
-fn the_queue_stays_paused_only_while_something_waits_in_it() {
-    for waiting in [false, true] {
-        let mut f = fixture();
-        let chat = f.chat.clone();
-        if waiting {
-            f.workspace
-                .save_chat_input(Some("later"), &chat, "publish")
-                .unwrap();
-        }
-        let (id, _) = f.sent();
-
-        f.observe(vec![acknowledged("opening")]);
-
-        assert_eq!(f.phase(&id), HandoverPhase::Accepted);
-        assert_eq!(f.workspace.chat(&chat).unwrap().queue_paused, waiting);
-    }
-}
-
-#[test]
 fn trash_and_restore_give_a_claimed_chat_back_to_its_source() {
     for dispatched in [false, true] {
         let mut f = fixture();
@@ -659,7 +645,7 @@ fn a_handoff_is_blocked_while_something_is_still_open() {
         .workspace
         .save_chat_input(Some("later"), &chat, "publish")
         .unwrap();
-    assert_eq!(blocker(&f, &to), Some(HandoverBlockerCode::QueuedMessages));
+    assert_eq!(blocker(&f, &to), None, "a Queue can be handed over");
     f.workspace
         .record_chat_submission(&chat, &waiting.id, "a", ChatSubmissionIntent::NewTurn)
         .unwrap();
