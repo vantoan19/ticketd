@@ -116,6 +116,8 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::DocumentPatch,
         core::Attachment,
         core::ArtifactDesignStatus,
+        core::DesignVersionChanges,
+        core::DesignGoneScreen,
         crate::design_pictures::DesignPicture,
         core::TicketFile,
         core::PlanTicketFiles,
