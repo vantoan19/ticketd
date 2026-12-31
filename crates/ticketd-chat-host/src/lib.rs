@@ -34,6 +34,7 @@ mod recording;
 pub mod records;
 mod registry;
 mod runtime;
+mod scratchpad;
 #[cfg(test)]
 mod scripted;
 mod stdio;

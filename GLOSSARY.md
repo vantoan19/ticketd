@@ -248,6 +248,8 @@ A **tick** records completion of a to-do on a particular day.
 
 **Chat file** means a private snapshot supplied with a draft, queued or sent message in one **Chat**. A deliberate save creates a separate **Workspace** copy.
 
+**Agent's scratchpad** means the folder in the computer's temporary area where the Harness of one Chat may write without asking. It is not the project, holds nothing that lasts, and is not **Scratchpad**, the Whiteboard board.
+
 **Harness** means the installed program that owns sign-in, billing, settings and sessions. Some existing controls label the Harness “Agent”. Use Harness when distinguishing it from a saved profile.
 
 **Model** means the AI model the Harness reports. It can receive credit for ticket writes without identifying a saved Agent.

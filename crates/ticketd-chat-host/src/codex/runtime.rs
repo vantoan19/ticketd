@@ -396,7 +396,11 @@ impl AppServer {
             }
         };
         if let Some(unattended) = &request.unattended {
-            let (thread, turn) = super::unattended_params(unattended, &request.working_directory);
+            let (thread, turn) = super::unattended_params(
+                unattended,
+                &request.working_directory,
+                request.scratchpad.as_deref(),
+            );
             merge(&mut params, thread);
             let config = self.effective_config(&cwd).await;
             let mut overrides = super::personal_tools_off(config.as_ref());

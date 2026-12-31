@@ -519,6 +519,10 @@ impl Connection {
         if request.isolate_memory {
             open["isolate_memory"] = json!(true);
         }
+        if let Some(folder) = &request.scratchpad {
+            open["scratchpad"] = json!(folder.to_string_lossy());
+            self.state().session.scratchpad = Some(folder.clone());
+        }
         if let Some(unattended) = &request.unattended {
             open["unattended"] = super::unattended_options(unattended);
             self.state().session.mark_unattended();

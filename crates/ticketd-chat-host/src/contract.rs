@@ -317,6 +317,9 @@ pub struct OpenRequest {
     /// The session answers for a saved Agent: the Harness's own shared memory is turned
     /// off for it, so it neither reads nor keeps what that Agent is told.
     pub isolate_memory: bool,
+    /// The Agent's scratchpad, which exists: the harness is let write there without
+    /// asking, for this session only. `None` for an Automation that may not edit files.
+    pub scratchpad: Option<PathBuf>,
 }
 
 /// How a harness runs when nobody is there to approve: it never asks, and anything

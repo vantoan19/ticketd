@@ -1607,6 +1607,13 @@ impl Supervisor {
         self.read_context(scope, false);
     }
 
+    /// An Automation has a scratchpad only when its Agent may edit files.
+    fn may_use_scratchpad(&self) -> bool {
+        self.unattended
+            .as_ref()
+            .is_none_or(|run| run.settings.tools.edit_files)
+    }
+
     fn read_context(&mut self, scope: ContextRefreshScope, check_withdrawals: bool) {
         let Some(source) = self.context.clone() else {
             return;
@@ -1638,10 +1645,15 @@ impl Supervisor {
         } else {
             Vec::new()
         };
+        let may_use_scratchpad = self.may_use_scratchpad();
         tokio::spawn(async move {
             let (silent_link_seq, context, withdrawn) = tokio::task::spawn_blocking(move || {
+                let mut scratchpad = None;
                 let (silent_link_seq, withdrawn) = match open() {
                     Ok(core) => {
+                        if may_use_scratchpad {
+                            scratchpad = crate::scratchpad::ensure(&core, &chat_id);
+                        }
                         // Capture the causal sequence before asking the CLI for context.
                         let sequence = core.chat_silent_link_change_seq(&chat_id).ok();
                         let withdrawn = if !linked_inputs.is_empty()
@@ -1659,7 +1671,11 @@ impl Supervisor {
                     Err(_) => (None, Vec::new()),
                 };
                 drop(open);
-                (silent_link_seq, source(&chat_id), withdrawn)
+                (
+                    silent_link_seq,
+                    source(&chat_id, scratchpad.as_deref()),
+                    withdrawn,
+                )
             })
             .await
             .unwrap_or_else(|error| (None, Err(error.to_string()), Vec::new()));
@@ -3030,7 +3046,9 @@ impl Supervisor {
             ticketd_cli: None,
             taken_over: false,
             isolate_memory: false,
+            scratchpad: None,
         };
+        let may_use_scratchpad = self.may_use_scratchpad();
         let start_claimed = Arc::new(AtomicBool::new(false));
         let worker_start = start_claimed.clone();
         let (done, chat_id) = (self.done.clone(), chat.id.clone());
@@ -3094,6 +3112,10 @@ impl Supervisor {
                     let task_runs = workspace
                         .chat_background_task_runs(&admission_chat.id)
                         .unwrap_or_default();
+                    crate::scratchpad::sweep(&workspace);
+                    let scratchpad = may_use_scratchpad
+                        .then(|| crate::scratchpad::ensure(&workspace, &admission_chat.id))
+                        .flatten();
                     Ok((
                         folder,
                         worktree_use,
@@ -3104,6 +3126,7 @@ impl Supervisor {
                         participant,
                         saved_agent,
                         task_runs,
+                        scratchpad,
                     ))
                 });
                 let cli_fut = tokio::task::spawn_blocking(crate::cli::executable);
@@ -3121,6 +3144,7 @@ impl Supervisor {
                     participant,
                     saved_agent,
                     task_runs,
+                    scratchpad,
                 ) = match admission {
                     Ok(admission) => admission,
                     Err(message) => {
@@ -3147,10 +3171,13 @@ impl Supervisor {
                 };
                 // Reading the context runs the CLI and can take seconds: off the async threads,
                 // after admission locks in the execution folder and before claiming the harness start.
+                request.scratchpad = scratchpad.clone();
                 let context = match source {
-                    Some(source) => tokio::task::spawn_blocking(move || source(&chat_id))
-                        .await
-                        .unwrap_or_else(|error| Err(error.to_string())),
+                    Some(source) => {
+                        tokio::task::spawn_blocking(move || source(&chat_id, scratchpad.as_deref()))
+                            .await
+                            .unwrap_or_else(|error| Err(error.to_string()))
+                    }
                     None => Ok(None),
                 };
                 request.working_directory = folder;
@@ -4285,11 +4312,16 @@ impl Supervisor {
             .is_some_and(|adapter| adapter.harness().sub_agents.resume);
         #[cfg(test)]
         let before_note_write = self.journal.before_note_write.take();
+        let keeps_scratchpad = starts_turn && self.may_use_scratchpad();
         let recorded = self
             .write_input_off_task(Duration::ZERO, move |core| {
                 let chat = &prepare_chat;
                 let message_id = prepare_id.as_str();
                 let attempt = prepare_attempt.as_str();
+                // The system may have cleared it since the session opened.
+                if keeps_scratchpad {
+                    crate::scratchpad::ensure(core, chat);
+                }
                 core.require_review_handoff_runtime(
                     message_id,
                     native_session.as_ref().map(|id| id.0.as_str()),
@@ -8169,7 +8201,7 @@ mod tests {
             (t1, t2)
         };
         let generation = open(&mut supervisor, &chat).await;
-        supervisor.context = Some(Arc::new(|_| Ok(Some("linked: T-1".to_owned()))));
+        supervisor.context = Some(Arc::new(|_, _| Ok(Some("linked: T-1".to_owned()))));
         supervisor
             .runtime
             .as_mut()
@@ -8262,7 +8294,7 @@ mod tests {
             t1
         };
         let generation = open(&mut supervisor, &chat).await;
-        supervisor.context = Some(Arc::new(|_| Ok(None)));
+        supervisor.context = Some(Arc::new(|_, _| Ok(None)));
         supervisor
             .runtime
             .as_mut()
@@ -8325,7 +8357,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
         let generation = open(&mut supervisor, &chat).await;
-        supervisor.context = Some(Arc::new(|_| Ok(None)));
+        supervisor.context = Some(Arc::new(|_, _| Ok(None)));
         supervisor
             .runtime
             .as_mut()
@@ -8384,7 +8416,7 @@ mod tests {
         supervisor.adapter = Some(Arc::new(fake.clone()));
         let (entered, mut reading) = mpsc::unbounded_channel();
         let (released, mut finished) = mpsc::unbounded_channel();
-        supervisor.context = Some(Arc::new(move |_| {
+        supervisor.context = Some(Arc::new(move |_, _| {
             let (resume, held) = std::sync::mpsc::channel();
             if entered.send(resume).is_ok() {
                 let _ = held.recv();
