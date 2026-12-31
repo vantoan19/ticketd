@@ -58,12 +58,24 @@ fn canvas_zip(path: &Path) {
 <x-dc><img src="/_blob/abc123"><a href="Pay now.dc.html">Pay</a>
 <x-import component-from-global-scope="Shop.Icon" name="cart"></x-import></x-dc>"#;
     let entries: [(&str, Vec<u8>); 7] = [
-        ("canvas\\project\\canvas.json", canvas.to_string().into_bytes()),
+        (
+            "canvas\\project\\canvas.json",
+            canvas.to_string().into_bytes(),
+        ),
         ("canvas\\project\\Home.dc.html", home.into()),
-        ("canvas\\project\\Pay now.dc.html", b"<x-dc><p>Pay</p></x-dc>".to_vec()),
-        ("canvas\\project\\app.css", b"@font-face{src:url(fonts/a.woff2)}".to_vec()),
+        (
+            "canvas\\project\\Pay now.dc.html",
+            b"<x-dc><p>Pay</p></x-dc>".to_vec(),
+        ),
+        (
+            "canvas\\project\\app.css",
+            b"@font-face{src:url(fonts/a.woff2)}".to_vec(),
+        ),
         ("canvas\\project\\fonts\\a.woff2", b"font".to_vec()),
-        ("canvas\\assets.json", br#"{"abc123":"assets/logo.png"}"#.to_vec()),
+        (
+            "canvas\\assets.json",
+            br#"{"abc123":"assets/logo.png"}"#.to_vec(),
+        ),
         ("canvas\\assets\\logo.png", b"png".to_vec()),
     ];
     let mut zip = ZipWriter::new(fs::File::create(path).unwrap());
@@ -94,7 +106,13 @@ fn a_canvas_zip_names_what_it_lacks_and_becomes_an_ordinary_design_with_its_firs
     let saved = run(
         dir,
         &[
-            "artifact", "save", "--title", "Checkout", "--type", "design", "--member",
+            "artifact",
+            "save",
+            "--title",
+            "Checkout",
+            "--type",
+            "design",
+            "--member",
             "canvas=board.zip",
         ],
     );
@@ -107,7 +125,13 @@ fn a_canvas_zip_names_what_it_lacks_and_becomes_an_ordinary_design_with_its_firs
     // The board that leads out of the ZIP is named and not shown.
     let shown = run(dir, &["artifact", "show", id]);
     assert_eq!(shown["design_missing"], missing);
-    assert_eq!(run(dir, &["artifact", "history", id]).as_array().unwrap().len(), 1);
+    assert_eq!(
+        run(dir, &["artifact", "history", id])
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 
     let attempt = run(dir, &["artifact", "attempt", "start", "--artifact", id]);
     let folder = Path::new(attempt["copy"]["folder"].as_str().unwrap()).to_owned();

@@ -27,8 +27,8 @@ pub use design_commands::{
 };
 pub use design_faults::{DesignFault, DesignFaultKind, DrawnPage, design_faults};
 pub use design_look::{DesignLook, DesignLookPages, DesignLookScreen, DesignLooked, DesignSeen};
-pub use working_copy::{DesignCopy, DesignCopySkip, has_design_copy};
 pub(crate) use working_copy::replaced_zip;
+pub use working_copy::{DesignCopy, DesignCopySkip, has_design_copy};
 
 type VerifiedAttemptMembers = (Vec<Result<(), Error>>, HashMap<String, Attachment>);
 
@@ -1201,7 +1201,11 @@ impl Workspace {
         let staging = TempDir::new()?;
         let held = converted
             .map(|converted| {
-                let list = (ARTIFACT_DESIGN_MEMBER.to_owned(), DESIGN_ROLE, converted.list);
+                let list = (
+                    ARTIFACT_DESIGN_MEMBER.to_owned(),
+                    DESIGN_ROLE,
+                    converted.list,
+                );
                 let list = manifest.is_none().then_some(list);
                 let members = converted
                     .files

@@ -3,11 +3,11 @@ use std::{io::Write, path::PathBuf};
 use clap::{Args, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
 use ticketd_core::{
-    Artifact, ArtifactDesignStatus, DesignMissing, ArtifactEdit, ArtifactGroupingPlan, ArtifactLibraryQuery,
+    Artifact, ArtifactDesignStatus, ArtifactEdit, ArtifactGroupingPlan, ArtifactLibraryQuery,
     ArtifactLibraryView, ArtifactLookup, ArtifactPlanLink, ArtifactProject, ArtifactProposal,
     ArtifactReference, ArtifactReview, ArtifactRevision, ArtifactSave, ArtifactSaveStatus,
     ArtifactSource, ArtifactStart, ArtifactSuggestionScope, ArtifactTicketLink, ArtifactType,
-    GroupStatus, NewArtifact, NewArtifactMember, Workspace,
+    DesignMissing, GroupStatus, NewArtifact, NewArtifactMember, Workspace,
 };
 
 pub(crate) type Failure = Box<dyn std::error::Error>;

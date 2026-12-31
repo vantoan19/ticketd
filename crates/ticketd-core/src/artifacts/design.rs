@@ -281,12 +281,10 @@ impl Workspace {
         let pages: Vec<String> = canvas.boards().to_vec();
         match parse(&list, Some(&pages), &HashSet::new()) {
             Ok(mut design) => {
-                design.missing = missing(
-                    Some(canvas),
-                    &design,
-                    &|path| zip.has(path),
-                    &mut |path| zip.read(path),
-                );
+                design.missing =
+                    missing(Some(canvas), &design, &|path| zip.has(path), &mut |path| {
+                        zip.read(path)
+                    });
                 ArtifactDesignStatus::Ready { design }
             }
             Err(error) => ArtifactDesignStatus::Invalid {

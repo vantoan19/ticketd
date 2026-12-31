@@ -43,10 +43,9 @@ pub use attempts::{
     NewArtifactAttempt, design_faults, has_design_copy,
 };
 pub use design::{
-    DesignMissing,
     ARTIFACT_DESIGN_MEMBER, ArtifactDesign, ArtifactDesignStatus, DesignDestination, DesignFlow,
-    DesignList, DesignNote, DesignOmission, DesignPage, DesignPosition, DesignScreen,
-    DesignSection, DesignState,
+    DesignList, DesignMissing, DesignNote, DesignOmission, DesignPage, DesignPosition,
+    DesignScreen, DesignSection, DesignState,
 };
 pub use release::{
     ArtifactCleanup, ArtifactCleanupStatus, ArtifactKeptMember, ArtifactProtection,

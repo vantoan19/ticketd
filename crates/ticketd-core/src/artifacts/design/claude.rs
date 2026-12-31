@@ -236,7 +236,12 @@ impl Canvas {
                 let file = name_of(name.trim_end_matches('/'));
                 let stem = &file[..file.len().saturating_sub(SCREEN.len())];
                 let id = id_from(stem, &mut ids);
-                let title = line(board.get("title").and_then(Value::as_str).unwrap_or_default());
+                let title = line(
+                    board
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                );
                 let mut screen = json!({
                     "id": id,
                     "title": if title.is_empty() { id.clone() } else { title },
@@ -331,7 +336,9 @@ impl Canvas {
         if let Some(screens) = list["screens"].as_array_mut() {
             screens.retain_mut(|screen| {
                 let renamed = screen["file"].as_str().and_then(&file);
-                renamed.map(|renamed| screen["file"] = renamed.into()).is_some()
+                renamed
+                    .map(|renamed| screen["file"] = renamed.into())
+                    .is_some()
             });
         }
         serde_json::to_vec_pretty(&list).unwrap_or_default()
@@ -441,9 +448,8 @@ static TAGS: LazyLock<Option<Regex>> = LazyLock::new(|| {
 static ATTRIBUTES: LazyLock<Option<Regex>> = LazyLock::new(|| {
     pattern(r#"(?i)\s(?:src|href|poster|xlink:href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))"#)
 });
-static STYLES: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    pattern(r#"(?i)(?:url\(\s*|@import\s+)(?:"([^"]*)"|'([^']*)'|([^\s)"';]+))"#)
-});
+static STYLES: LazyLock<Option<Regex>> =
+    LazyLock::new(|| pattern(r#"(?i)(?:url\(\s*|@import\s+)(?:"([^"]*)"|'([^']*)'|([^\s)"';]+))"#));
 static COMPONENTS: LazyLock<Option<Regex>> =
     LazyLock::new(|| pattern(r#"(?i)\scomponent-from-global-scope\s*=\s*"([^"{}]+)""#));
 
@@ -496,11 +502,7 @@ enum Named<'a> {
     Outside,
 }
 
-fn named<'a>(
-    from: &str,
-    value: &'a str,
-    blobs: &BTreeMap<String, String>,
-) -> Named<'a> {
+fn named<'a>(from: &str, value: &'a str, blobs: &BTreeMap<String, String>) -> Named<'a> {
     let value = value.trim();
     let lower = value.to_ascii_lowercase();
     if value.is_empty()
@@ -623,15 +625,17 @@ pub(crate) fn convert(
     read: &mut Reader<'_>,
     list_name: &str,
 ) -> Converted {
-    let mut taken: HashSet<String> =
-        [RUNTIME_NAME.to_owned(), list_name.to_lowercase()].into();
+    let mut taken: HashSet<String> = [RUNTIME_NAME.to_owned(), list_name.to_lowercase()].into();
     // Every file that goes along, by its path, with its new name.
     let mut names: BTreeMap<String, String> = BTreeMap::new();
     let mut queue = Vec::new();
     for board in canvas.boards() {
         let file = name_of(board);
         let stem = &file[..file.len() - SCREEN.len()];
-        names.insert(board.clone(), free_name(&format!("{stem}.html"), &mut taken));
+        names.insert(
+            board.clone(),
+            free_name(&format!("{stem}.html"), &mut taken),
+        );
         queue.push(board.clone());
     }
     let mut texts: BTreeMap<String, String> = BTreeMap::new();
@@ -704,10 +708,18 @@ pub(crate) fn convert(
                 None if canvas.is_board(path) => canvas.placeholder(path),
                 None => read(path)?,
             };
-            let role = if canvas.is_board(path) { "page" } else { "asset" };
+            let role = if canvas.is_board(path) {
+                "page"
+            } else {
+                "asset"
+            };
             Some((name.clone(), role, bytes))
         })
-        .chain([(RUNTIME_NAME.to_owned(), "script", RUNTIME.as_bytes().to_vec())])
+        .chain([(
+            RUNTIME_NAME.to_owned(),
+            "script",
+            RUNTIME.as_bytes().to_vec(),
+        )])
         .collect();
     Converted {
         files,

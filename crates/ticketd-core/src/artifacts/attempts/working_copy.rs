@@ -316,11 +316,9 @@ fn saved_members<'a>(
     base: Option<&'a ArtifactVersion>,
     held: &'a [ArtifactMember],
 ) -> BTreeMap<&'a str, &'a ArtifactMember> {
-    base.map_or(&[][..], |version| {
-        version.members.as_slice()
-    })
-    .iter()
-    .filter(|member| !base.is_some_and(|base| replaced_zip(base, member, held)))
+    base.map_or(&[][..], |version| version.members.as_slice())
+        .iter()
+        .filter(|member| !base.is_some_and(|base| replaced_zip(base, member, held)))
         .chain(held)
         .map(|member| (member.name.as_str(), member))
         .collect()

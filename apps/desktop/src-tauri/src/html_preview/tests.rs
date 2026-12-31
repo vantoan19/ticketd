@@ -792,7 +792,10 @@ async fn a_claude_design_zip_gets_ticketds_script_and_its_uploads_by_path() {
     assert!(headers.contains("Content-Security-Policy: default-src 'self' data: blob:;"));
     assert!(page.contains(r#"<img src="../assets/logo.png">"#), "{page}");
     let (headers, script) = get("support.js").await;
-    assert!(headers.contains("Content-Type: text/javascript"), "{headers}");
+    assert!(
+        headers.contains("Content-Type: text/javascript"),
+        "{headers}"
+    );
     assert!(script.starts_with("// ticketd dc-runtime"), "{script}");
     let (headers, gone) = get("Gone.dc.html").await;
     assert!(headers.starts_with("HTTP/1.1 200"), "{headers}");
@@ -832,9 +835,7 @@ fn a_canvas_zip_with_a_path_that_leads_out_is_refused() {
             writer
                 .start_file(name, SimpleFileOptions::default())
                 .unwrap();
-            writer
-                .write_all(br#"{"boards":{"A.dc.html":{}}}"#)
-                .unwrap();
+            writer.write_all(br#"{"boards":{"A.dc.html":{}}}"#).unwrap();
         }
         let zip = dir.path().join(format!("{at}.zip"));
         std::fs::write(&zip, writer.finish().unwrap().into_inner()).unwrap();
@@ -846,10 +847,7 @@ fn a_canvas_zip_with_a_path_that_leads_out_is_refused() {
                 |_, _| true,
             )
             .unwrap();
-        let refused = workspace.open_attachment_html_preview(
-            &identity,
-            &attachment.id,
-        );
+        let refused = workspace.open_attachment_html_preview(&identity, &attachment.id);
         assert!(
             matches!(
                 refused,
