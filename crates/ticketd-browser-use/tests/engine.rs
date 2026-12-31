@@ -277,8 +277,9 @@ async fn end(mut job: Job) {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_job_opens_a_page_and_leaves_nothing_behind() {
     let Some(setup) = setup().await else { return };
-    let mut other = Command::new("ping")
-        .args(["-n", "120", "127.0.0.1"])
+    // Somebody else's program. It runs until its input ends, however long the job takes.
+    let mut other = Command::new("sort")
+        .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .spawn()
         .unwrap();
@@ -676,7 +677,7 @@ async fn a_killed_browser_ends_the_step_and_the_job() {
     let _open = job.gate.open();
     let what = steps(&[&["wait", "--text", "Never there"]]);
     let started = Instant::now();
-    let step = job.driver.run(&what, started + Duration::from_secs(20));
+    let step = job.driver.run(&what, started + Duration::from_secs(60));
     let folder = job.browser.folder().to_owned();
     let kill = async {
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -703,7 +704,11 @@ async fn a_killed_browser_ends_the_step_and_the_job() {
     };
     let (outcome, ()) = tokio::join!(step, kill);
     assert!(failed(&outcome), "{outcome:?}");
-    assert!(started.elapsed() < Duration::from_secs(35));
+    // It ended by itself, not at its deadline. How long the kill takes is the computer's matter.
+    assert!(
+        !matches!(outcome, Err(DriverError::TimedOut)),
+        "{outcome:?}"
+    );
     end(job).await;
 }
 

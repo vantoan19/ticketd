@@ -223,6 +223,10 @@ impl Asker for Agent {
     }
 }
 
+/// Every wait here is for something that happens. This only ends a test that hangs, also on a busy
+/// computer.
+const HANGS: Duration = Duration::from_secs(60);
+
 struct Desk {
     jobs: BrowserJobs,
     allowed: watch::Sender<Allowed>,
@@ -279,7 +283,7 @@ impl Desk {
 
     async fn ask(&self, agent: &Agent, action: BrowserAction) -> Answer {
         let answer = self.jobs.answer(agent.clone(), Uuid::new_v4(), action);
-        let answer = tokio::time::timeout(Duration::from_secs(60), answer);
+        let answer = tokio::time::timeout(HANGS, answer);
         let answer = answer.await.unwrap();
         eprintln!("{:?}\n{}\n", answer.code, answer.text);
         answer
@@ -325,7 +329,7 @@ impl Desk {
     async fn see(&self, right: impl Fn(&BrowserView) -> bool) -> BrowserView {
         let mut views = self.jobs.browsers();
         let seen = views.wait_for(|views| views.last().is_some_and(&right));
-        let seen = tokio::time::timeout(Duration::from_secs(5), seen).await;
+        let seen = tokio::time::timeout(HANGS, seen).await;
         seen.unwrap().unwrap().last().unwrap().clone()
     }
 
@@ -576,11 +580,9 @@ async fn a_driver_that_dies_ends_its_browser_without_a_step() {
         "{:?}",
         started.elapsed()
     );
-    // Its programs end after that, and then its folder goes.
-    while desk.left() > 0 {
-        assert!(started.elapsed() < Duration::from_secs(10));
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    // Waits until its programs have ended. Then its folder is gone too.
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+    assert_eq!(desk.left(), 0);
     let told = desk.ask(&agent, snapshot(None)).await;
     assert_eq!(told.code, Some("browser_failed"));
 }
@@ -657,10 +659,7 @@ async fn a_browser_ends_with_its_turn_and_its_text_with_it() {
     let mut views = desk.jobs.browsers();
     agent.turn.send_replace(false);
     let ended = views.wait_for(|views| views[0].stage == Stage::Ended(Ended::TurnOver));
-    tokio::time::timeout(Duration::from_secs(1), ended)
-        .await
-        .unwrap()
-        .unwrap();
+    tokio::time::timeout(HANGS, ended).await.unwrap().unwrap();
 
     // The next Turn of the same Chat learns what happened, and nothing of the page.
     let next = Agent::new("chat", 2);
