@@ -1,7 +1,7 @@
 use chrono::{Duration, SecondsFormat, Utc};
 use ticketd_core::{
-    BeginHandover, ChatDispatch, ChatSubmissionIntent, Error, HandoverPhase, HandoverTiming,
-    HandoverTo, NewChat, Workspace,
+    AgentChanges, AgentHarness, BeginHandover, ChatDispatch, ChatSubmissionIntent, Error,
+    HandoverPhase, HandoverTiming, HandoverTo, NewChat, RunsWith, Workspace,
 };
 
 #[allow(clippy::unwrap_used)]
@@ -233,5 +233,65 @@ fn a_restored_backup_has_no_pending_handoff() -> Result<(), Box<dyn std::error::
     assert_eq!(restored.open_chat_handovers()?, Vec::new());
     assert_eq!(restored.chat(&chat)?.continue_at, None);
     restored.begin_chat_handover(&to_codex("after restore", &chat))?;
+    Ok(())
+}
+
+#[test]
+fn a_stop_or_a_newer_message_drops_the_restart_kept_for_cancel()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    workspace.set_chat_continue_at(&chat, Some(&at(Duration::hours(2))))?;
+    let handover = workspace.begin_chat_handover(&to_codex("first", &chat))?;
+
+    workspace.save_chat_input(None, &chat, "don't publish yet")?;
+    let cancelled = workspace.cancel_chat_handover(&handover.id)?;
+
+    assert_eq!(cancelled.continue_at, None);
+    assert_eq!(workspace.chat(&chat)?.continue_at, None);
+    Ok(())
+}
+
+#[test]
+fn nothing_resumes_the_queue_while_a_handoff_is_pending() -> Result<(), Box<dyn std::error::Error>>
+{
+    let dir = tempfile::tempdir()?;
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    workspace.begin_chat_handover(&to_codex("first", &chat))?;
+
+    assert!(matches!(
+        workspace.resume_chat_queue_if(&chat, || true),
+        Err(Error::ChatHandoverPending(_))
+    ));
+    assert!(workspace.chat(&chat)?.queue_paused);
+    Ok(())
+}
+
+#[test]
+fn handing_off_to_an_agent_picks_the_harness_that_agent_runs_on()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    let reviewer = workspace
+        .create_agent(AgentChanges {
+            name: Some("Reviewer".into()),
+            runs_with: Some(RunsWith {
+                harness: AgentHarness::Codex,
+                model: None,
+            }),
+            ..AgentChanges::default()
+        })?
+        .agent;
+    let mut request = to_codex("first", &chat);
+    request.to = HandoverTo {
+        agent_id: Some(reviewer.id),
+        ..HandoverTo::default()
+    };
+
+    let handover = workspace.begin_chat_handover(&request)?;
+
+    assert_eq!(handover.to.harness, "codex");
+    assert_eq!(handover.to.agent_name.as_deref(), Some("Reviewer"));
+    assert_eq!(workspace.begin_chat_handover(&request)?, handover);
     Ok(())
 }

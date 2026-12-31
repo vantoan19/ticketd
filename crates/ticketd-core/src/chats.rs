@@ -4236,7 +4236,7 @@ fn clear_continue_at(connection: &Connection, id: &str) -> Result<(), Error> {
             "UPDATE chats SET continue_at = NULL WHERE id = ?1 AND continue_at IS NOT NULL",
         )?
         .execute([id])?;
-    Ok(())
+    handover::drop_restart(connection, id)
 }
 
 fn normalize_continue_at(raw: &str) -> Result<String, Error> {
@@ -5336,7 +5336,6 @@ impl Workspace {
                 )?;
             } else {
                 clear_continue_at(connection, id)?;
-                handover::drop_restart(connection, id)?;
             }
             Ok(())
         })
@@ -5625,6 +5624,7 @@ impl Workspace {
         still_current: impl FnOnce() -> bool,
     ) -> Result<(), Error> {
         self.update_chat_if(id, still_current, |connection| {
+            handover::require_unheld(connection, id)?;
             set_queue_paused(connection, id, false)
         })
         .map(|_| ())

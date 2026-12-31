@@ -47,6 +47,9 @@ pub(crate) const STORAGE: Storage = Storage {
                     message_id TEXT,
                     refusal TEXT,
                     accepted_turn_id TEXT,
+                    attempt_id TEXT,
+                    sessions_through INTEGER,
+                    position INTEGER,
                     started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
                     settled_at TEXT
                 );
@@ -222,7 +225,7 @@ pub(super) fn require_unheld(connection: &Connection, chat_id: &str) -> Result<(
     }
 }
 
-/// A Stop, or the person cancelling the restart, takes the kept one with it.
+/// A Stop, a newer message or the person cancelling the restart takes the kept one too.
 pub(super) fn drop_restart(connection: &Connection, chat_id: &str) -> Result<(), Error> {
     connection.execute(
         "UPDATE chat_handovers SET continue_at = NULL WHERE chat_id = ?1 AND settled_at IS NULL",
@@ -271,7 +274,10 @@ impl Workspace {
                 let same = saved.chat_id == request.chat_id
                     && saved.timing == request.timing
                     && saved.to.agent_id == to.agent_id
-                    && saved.to.harness == *to.harness.as_ref().unwrap_or(&saved.from.harness)
+                    && to
+                        .harness
+                        .as_ref()
+                        .is_none_or(|harness| *harness == saved.to.harness)
                     && saved.to.account_id == to.account_id
                     && saved.to.model == to.model
                     && saved.to.effort == to.effort
@@ -313,11 +319,19 @@ impl Workspace {
             if !changes_agent && !changes_harness {
                 return Err(invalid("Choose a different Agent or Harness to take over."));
             }
-            let to_name = to
+            let to_agent = to
                 .agent_id
                 .as_deref()
-                .map(|id| crate::agents::read_agent(connection, id).map(|agent| agent.name))
+                .map(|id| crate::agents::read_agent(connection, id))
                 .transpose()?;
+            // An Agent runs on its own Harness unless the person picked another.
+            let harness = to.harness.clone().unwrap_or_else(|| {
+                to_agent.as_ref().map_or_else(
+                    || chat.harness.clone(),
+                    |agent| agent.runs_with.harness.as_str().to_owned(),
+                )
+            });
+            let to_name = to_agent.map(|agent| agent.name);
             // A deleted Agent has no name left to keep.
             let from_name = from_agent
                 .as_deref()
@@ -355,7 +369,7 @@ impl Workspace {
                     chat.effective_settings,
                     to.agent_id,
                     to_name,
-                    to.harness.as_ref().unwrap_or(&chat.harness),
+                    harness,
                     to.account_id,
                     to.model,
                     to.effort,
