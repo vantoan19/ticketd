@@ -7,14 +7,14 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
 
 use ticketd_browser_use::{
     Allowed, AllowedSite, Answer, Asker, BrowserJobs, BrowserView, Control, Ended, Holder, Input,
-    MouseAction, MouseButton, Refused, Setup, Stage, Which, Who,
+    May, MouseAction, MouseButton, Refused, Setup, Stage, Verdict, Which, Who,
 };
 use ticketd_core::browser_use::BrowserAction;
 use tokio::{
@@ -92,6 +92,9 @@ impl Site {
 struct Agent {
     who: Who,
     turn: Arc<watch::Sender<bool>>,
+    /// What the person answers, one question after the other. Without one they don't answer.
+    answers: Arc<watch::Sender<Vec<Verdict>>>,
+    questions: Arc<AtomicUsize>,
 }
 
 impl Agent {
@@ -104,7 +107,18 @@ impl Agent {
                 message: None,
             },
             turn: Arc::new(watch::Sender::new(true)),
+            answers: Arc::default(),
+            questions: Arc::default(),
         }
+    }
+
+    fn will_hear(self, verdict: Verdict) -> Self {
+        self.answers.send_modify(|answers| answers.push(verdict));
+        self
+    }
+
+    fn questions(&self) -> usize {
+        self.questions.load(Ordering::Relaxed)
     }
 }
 
@@ -124,6 +138,16 @@ impl Asker for Agent {
 
     async fn ended(&self) {
         let _ = self.turn.subscribe().wait_for(|runs| !runs).await;
+    }
+
+    async fn may_use(&self, _: Uuid, _: &str, _: &str) -> Result<Verdict, Refused> {
+        self.questions.fetch_add(1, Ordering::Relaxed);
+        let mut answers = self.answers.subscribe();
+        let _ = answers.wait_for(|answers| !answers.is_empty()).await;
+        let mut verdict = Verdict::No;
+        self.answers
+            .send_modify(|answers| verdict = answers.remove(0));
+        Ok(verdict)
     }
 }
 
@@ -150,6 +174,7 @@ impl Desk {
             on: true,
             sites: vec![AllowedSite {
                 origin: site.origin.clone(),
+                may: May::Look,
                 throwaway: false,
             }],
         });
@@ -181,6 +206,11 @@ impl Desk {
         let answer = answer.await.unwrap();
         eprintln!("{:?}\n{}\n", answer.code, answer.text);
         answer
+    }
+
+    /// Nothing is allowed, so the person is asked.
+    fn disallow(&self) {
+        self.allowed.send_modify(|allowed| allowed.sites.clear());
     }
 
     fn open(&self, path: &str) -> BrowserAction {
@@ -497,15 +527,196 @@ async fn what_the_person_did_not_allow_opens_nothing() {
         record: None,
         confirm: false,
     };
-    for address in ["http://localhost:1/", "https://example.com/", "file:///C:/"] {
+    for address in ["https://example.com/", "file:///C:/", "http://192.168.0.1/"] {
         let answer = desk.ask(&agent, open(address)).await;
         assert_eq!(answer.code, Some("not_allowed"), "{address}");
     }
+    // Nobody is asked for what couldn't be opened anyway.
+    let answer = desk.ask(&agent, open("http://localhost:1/")).await;
+    assert_eq!(answer.code, Some("no_programs"));
+    assert_eq!(agent.questions(), 0);
     // Allowed, but the pinned programs aren't there. No other browser is used instead.
     let answer = desk.ask(&agent, desk.open("/issues/42")).await;
     assert_eq!(answer.code, Some("no_programs"));
     desk.allowed.send_modify(|allowed| allowed.on = false);
     let answer = desk.ask(&agent, desk.open("/issues/42")).await;
     assert_eq!(answer.code, Some("off"));
+    assert_eq!(desk.left(), 0);
+}
+
+/// Files where the programs belong. Enough for everything that starts no browser.
+fn no_browser() -> tempfile::TempDir {
+    let folder = tempfile::tempdir().unwrap();
+    for name in [
+        "agent-browser/agent-browser.exe",
+        "chrome-headless-shell-win64/chrome-headless-shell.exe",
+    ] {
+        let path = folder.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "").unwrap();
+    }
+    folder
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_what_could_be_opened_is_asked_about_and_a_no_holds_for_the_turn() {
+    let programs = no_browser();
+    let desk = Desk::new(Some(programs.path().to_owned())).await;
+    desk.disallow();
+    let agent = Agent::new("chat", 1).will_hear(Verdict::No);
+
+    let nothing = BrowserAction::Open {
+        address: "http://localhost:1/".to_owned(),
+        purpose: "Look".to_owned(),
+        record: None,
+        confirm: false,
+    };
+    assert_eq!(desk.ask(&agent, nothing).await.code, Some("no_site"));
+    desk.allowed.send_modify(|allowed| allowed.on = false);
+    let off = desk.ask(&agent, desk.open("/issues/42")).await;
+    assert_eq!(off.code, Some("off"));
+    desk.allowed.send_modify(|allowed| allowed.on = true);
+    assert_eq!(agent.questions(), 0);
+
+    for _ in 0..2 {
+        let no = desk.ask(&agent, desk.open("/issues/42")).await;
+        assert_eq!(no.code, Some("not_allowed"));
+        assert!(no.text.contains("said no"));
+    }
+    assert_eq!(agent.questions(), 1);
+
+    // Nor is anybody asked while the computer is locked.
+    desk.locked.store(true, Ordering::Relaxed);
+    let agent = Agent::new("chat", 2);
+    let locked = desk.ask(&agent, desk.open("/issues/42")).await;
+    assert_eq!((locked.code, agent.questions()), (Some("stopped"), 0));
+    assert_eq!(desk.left(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_question_is_asked_once_and_goes_away_with_the_right() {
+    let programs = no_browser();
+    let desk = Desk::new(Some(programs.path().to_owned())).await;
+    desk.disallow();
+    type End = fn(&Desk, &Agent);
+    let ends: [(&str, End); 3] = [
+        ("turn_over", |_, agent| {
+            agent.turn.send_replace(false);
+        }),
+        ("off", |desk, _| {
+            desk.allowed.send_modify(|allowed| allowed.on = false);
+        }),
+        // Last, because the computer stays locked.
+        ("stopped", |desk, _| {
+            desk.locked.store(true, Ordering::Relaxed)
+        }),
+    ];
+    for (turn, (code, end)) in (1..).zip(ends) {
+        desk.allowed.send_modify(|allowed| allowed.on = true);
+        let agent = Agent::new("chat", turn);
+        let (first, second, ()) = tokio::join!(
+            desk.ask(&agent, desk.open("/issues/42")),
+            desk.ask(&agent, desk.open("/touch")),
+            async {
+                while agent.questions() == 0 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                assert_eq!(agent.questions(), 1);
+                end(&desk, &agent);
+                // Too late.
+                agent
+                    .answers
+                    .send_modify(|answers| answers.push(Verdict::ThisTask));
+            }
+        );
+        assert_eq!([first.code, second.code], [Some(code); 2]);
+        assert_eq!(agent.questions(), 1);
+    }
+    assert_eq!(desk.left(), 0);
+    assert!(desk.views().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_that_waited_long_enough_hears_how_to_read_the_answer() {
+    let programs = no_browser();
+    let desk = Desk::new(Some(programs.path().to_owned())).await;
+    desk.disallow();
+    let agent = Agent::new("chat", 1);
+    let id = Uuid::new_v4();
+    let waited = desk
+        .jobs
+        .answer(agent.clone(), id, desk.open("/issues/42"))
+        .await;
+    assert_eq!(waited.code, Some("asked"));
+    assert!(
+        waited
+            .text
+            .contains(&format!("ticketd browser result {id}"))
+    );
+    agent
+        .answers
+        .send_modify(|answers| answers.push(Verdict::No));
+    let read = desk.ask(&agent, BrowserAction::Result { id }).await;
+    assert_eq!(read.code, Some("not_allowed"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_yes_for_one_task_counts_for_its_turn_and_site_alone() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    desk.disallow();
+    let agent = Agent::new("chat", 1).will_hear(Verdict::ThisTask);
+    let open = desk.ask(&agent, desk.open("/issues/42")).await;
+    assert_eq!(open.code, None);
+    // Somebody else's site doesn't close it.
+    desk.allowed.send_modify(|allowed| {
+        allowed.sites.push(AllowedSite {
+            origin: "http://localhost:1".to_owned(),
+            may: May::Look,
+            throwaway: false,
+        });
+    });
+    desk.ask(&agent, BrowserAction::Close).await;
+    assert_eq!(desk.ask(&agent, desk.open("/touch")).await.code, None);
+    assert_eq!(agent.questions(), 1);
+
+    // A hand back takes the open browser into the next Turn without a new question.
+    let id = desk.see(|view| view.title == "Touch").await.id;
+    desk.jobs.control(id, Control::Pause).await.unwrap();
+    agent.turn.send_replace(false);
+    let message = desk.jobs.control(id, Control::GiveBack).await.unwrap();
+    let mut next = Agent::new("chat", 2);
+    next.who.message = message;
+    assert_eq!(desk.ask(&next, desk.open("/touch")).await.code, None);
+    assert_eq!(next.questions(), 0);
+
+    // Another Turn is asked again.
+    next.turn.send_replace(false);
+    desk.see(|view| view.stage == Stage::Ended(Ended::TurnOver))
+        .await;
+    let later = Agent::new("chat", 3).will_hear(Verdict::No);
+    let refused = desk.ask(&later, desk.open("/touch")).await;
+    assert_eq!(refused.code, Some("not_allowed"));
+    assert_eq!(later.questions(), 1);
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+    assert_eq!(desk.left(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn always_needs_the_site_among_the_allowed_and_off_closes_one_task() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    desk.disallow();
+    // A yes for always that was not saved opens nothing.
+    let agent = Agent::new("chat", 1).will_hear(Verdict::Always);
+    let unsaved = desk.ask(&agent, desk.open("/issues/42")).await;
+    assert_eq!(unsaved.code, Some("not_allowed"));
+    let agent = Agent::new("chat", 2).will_hear(Verdict::ThisTask);
+    assert_eq!(desk.ask(&agent, desk.open("/issues/42")).await.code, None);
+    desk.allowed.send_modify(|allowed| allowed.on = false);
+    desk.see(|view| view.stage == Stage::Ended(Ended::NotAllowed))
+        .await;
+    desk.jobs.end(Which::All, Ended::Quitting).await;
     assert_eq!(desk.left(), 0);
 }

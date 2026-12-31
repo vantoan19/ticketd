@@ -21,7 +21,9 @@ use tokio::time::{Instant, sleep, timeout, timeout_at};
 use crate::AddressSource;
 use crate::StopReason;
 use crate::monitor::HarnessMonitor;
-use crate::supervisor::{Command, CommandSender, Reply, Sources, Supervisor, bounded_close};
+use crate::supervisor::{
+    Command, CommandSender, PartQuestion, Reply, Sources, Supervisor, bounded_close,
+};
 use crate::unattended::{UnattendedChat, set_aside_first_message};
 use crate::{
     ContextUsage, EventKind, HarnessAdapter, HarnessCommand, HarnessRuntime, HarnessSettings,
@@ -126,6 +128,14 @@ pub enum HostError {
     Restoring,
     #[error("Chat is turned off")]
     TurnedOff,
+}
+
+/// What the person said when asked whether an agent may use a site.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SiteAnswer {
+    ThisTask,
+    Always,
+    No,
 }
 
 /// Both publication and tool calls use the same one-shot Chat approval.
@@ -1670,10 +1680,38 @@ impl ChatHost {
         admission: crate::CallerAdmission,
         approval: ticketd_core::connector_calls::ConnectorApproval,
     ) -> Result<crate::ApprovalDecision, HostError> {
+        let question = PartQuestion::connector(&approval)?;
+        Ok(match self.ask_part(admission, question).await? {
+            "deny" => crate::ApprovalDecision::Deny,
+            _ => crate::ApprovalDecision::Allow,
+        })
+    }
+
+    /// Ask the person in the caller's Chat whether its agent may use a site in a browser, like
+    /// [`Self::ask_connector_approval`]. `request` names the question and is used once.
+    pub async fn ask_site(
+        &self,
+        admission: crate::CallerAdmission,
+        request: uuid::Uuid,
+        question: ticketd_core::browser_use::SiteQuestion,
+    ) -> Result<SiteAnswer, HostError> {
+        let question = PartQuestion::site(request, &question)?;
+        Ok(match self.ask_part(admission, question).await? {
+            "allow" => SiteAnswer::ThisTask,
+            "always_allow" => SiteAnswer::Always,
+            _ => SiteAnswer::No,
+        })
+    }
+
+    async fn ask_part(
+        &self,
+        admission: crate::CallerAdmission,
+        question: PartQuestion,
+    ) -> Result<&'static str, HostError> {
         let chat_id = admission.identity().chat_id.clone();
-        self.ask(&chat_id, |reply| Command::AskConnectorApproval {
+        self.ask(&chat_id, |reply| Command::AskPerson {
             admission,
-            approval: Box::new(approval),
+            question: Box::new(question),
             reply,
         })
         .await

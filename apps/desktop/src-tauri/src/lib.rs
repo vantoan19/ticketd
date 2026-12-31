@@ -1026,7 +1026,7 @@ pub fn run() -> Result<(), tauri::Error> {
                                 chat.chats(),
                             ),
                             advice_commands::part(terminal_registry.open_workspace_fn()),
-                            browser_use::part(agent_browsers),
+                            browser_use::part(agent_browsers, chat.chats()),
                         ],
                     ) {
                         Ok(server) => {

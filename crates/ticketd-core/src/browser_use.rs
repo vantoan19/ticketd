@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::app_channel::AppCommand;
+use crate::{ChatInteraction, ChatInteractionKind};
 
 pub const PART: &str = "browser";
 
@@ -202,6 +203,61 @@ impl BrowserAction {
     }
 }
 
+/// The agent's words above a question are one line this long at most.
+const LONGEST_PURPOSE: usize = 300;
+
+const SITE_QUESTION: &str = "browser-site:";
+
+/// Whether an agent may use a site in its browser, as the Chat asks the person.
+///
+/// It is stored as a plain approval with this as its reason, so that an older ticketd can still
+/// read the Chat, and it is recognised by its ID.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiteQuestion {
+    pub asker: String,
+    /// Such as `http://localhost:5173`.
+    pub origin: String,
+    /// What the agent says it checks.
+    pub purpose: String,
+}
+
+impl SiteQuestion {
+    pub fn new(asker: String, origin: String, purpose: &str) -> Self {
+        // The agent writes this: no line breaks, and nothing that reorders or hides letters.
+        let shown: String = purpose
+            .chars()
+            .filter(|&letter| {
+                !matches!(letter, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+            })
+            .map(|letter| if letter.is_control() { ' ' } else { letter })
+            .collect();
+        let words = shown.split_whitespace().collect::<Vec<_>>().join(" ");
+        Self {
+            asker,
+            origin,
+            purpose: words.chars().take(LONGEST_PURPOSE).collect(),
+        }
+    }
+
+    /// Host and port, as the person reads the site.
+    pub fn site(&self) -> &str {
+        self.origin.trim_start_matches("http://")
+    }
+
+    pub fn interaction_id(request: Uuid) -> String {
+        format!("{SITE_QUESTION}{request}")
+    }
+
+    pub fn stored(interaction: &ChatInteraction) -> Option<Self> {
+        if interaction.kind != ChatInteractionKind::Approval
+            || !interaction.id.starts_with(SITE_QUESTION)
+        {
+            return None;
+        }
+        serde_json::from_str(interaction.reason.as_deref()?).ok()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,6 +306,18 @@ mod tests {
                 "{invalid}"
             );
         }
+    }
+
+    #[test]
+    fn the_agents_words_above_a_question_are_one_short_line() {
+        let question = SiteQuestion::new(
+            "Codex".to_owned(),
+            "http://localhost:5173".to_owned(),
+            &format!("  Check\r\nthe\u{202e} save\t{}", "x".repeat(400)),
+        );
+        assert!(question.purpose.starts_with("Check the save x"));
+        assert_eq!(question.purpose.chars().count(), LONGEST_PURPOSE);
+        assert_eq!(question.site(), "localhost:5173");
     }
 
     #[test]

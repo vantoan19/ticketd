@@ -40,7 +40,7 @@ const ASK_AGAIN: Duration = Duration::from_secs(2);
 const NO_ANSWER: Duration = Duration::from_secs(4);
 
 /// How often ticketd looks whether Windows is locked.
-const LOCK_AGAIN: Duration = Duration::from_secs(1);
+pub(crate) const LOCK_AGAIN: Duration = Duration::from_secs(1);
 
 /// A pane that is only drawn anew is back sooner than this.
 const PANE_GONE: Duration = Duration::from_secs(2);
@@ -57,6 +57,8 @@ const LONG: usize = 15 * 1024;
 pub(crate) struct Task {
     pub site: Site,
     pub throwaway: bool,
+    /// The person allowed this site for one Turn only, so it isn't among the allowed ones.
+    pub for_task: bool,
     pub address: String,
     pub purpose: String,
     pub record: Option<String>,
@@ -80,6 +82,7 @@ pub(crate) struct Job {
     pub(crate) who: Who,
     site: Site,
     throwaway: bool,
+    for_task: bool,
     record: Option<String>,
     inner: Arc<Inner>,
     state: Mutex<State>,
@@ -172,6 +175,7 @@ impl Job {
             id: Uuid::new_v4(),
             site: task.site.clone(),
             throwaway: task.throwaway,
+            for_task: task.for_task,
             record: task.record.clone(),
             now: watch::Sender::new(Now {
                 ended: None,
@@ -248,21 +252,30 @@ impl Job {
         self.now.borrow().ended.is_some()
     }
 
-    fn why(&self) -> Ended {
+    pub(crate) fn why(&self) -> Ended {
         self.now.borrow().ended.unwrap_or(Ended::Failed)
     }
 
+    pub(crate) fn site(&self) -> &Site {
+        &self.site
+    }
+
+    pub(crate) fn holder(&self) -> Holder {
+        self.now.borrow().holder
+    }
+
     /// Whether this browser can do another task without starting again.
-    pub(crate) fn takes(&self, task: &Task) -> bool {
-        self.site == task.site && self.record == task.record
+    pub(crate) fn takes(&self, site: &Site, record: Option<&str>) -> bool {
+        self.site == *site && self.record.as_deref() == record
     }
 
     /// Whether the person still allows what this browser does.
     pub(crate) fn is_covered_by(&self, allowed: &Allowed) -> bool {
         allowed.on
-            && allowed
-                .rule(&self.site)
-                .is_some_and(|rule| rule.throwaway || !self.throwaway)
+            && (self.for_task
+                || allowed
+                    .rule(&self.site)
+                    .is_some_and(|rule| rule.throwaway || !self.throwaway))
     }
 
     /// Whether this Turn may use the browser. A later one may only after a hand back that it read.
@@ -798,7 +811,7 @@ async fn blocking<T: Send + 'static>(
         .map_err(|_| Ended::Quitting.told())
 }
 
-fn held(holder: Holder) -> Refused {
+pub(crate) fn held(holder: Holder) -> Refused {
     match holder {
         Holder::Person => Refused::new(
             "taken_over",
@@ -811,7 +824,7 @@ fn held(holder: Holder) -> Refused {
     }
 }
 
-fn no_server(site: &Site, why: NoServer) -> Refused {
+pub(crate) fn no_server(site: &Site, why: NoServer) -> Refused {
     let site = site.authority();
     Refused::new(
         "no_site",

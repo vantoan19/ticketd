@@ -1,22 +1,26 @@
-//! Every browser that agents have now: who may have one, how many run at once, what each is asked, and what
-//! was answered.
+//! Every browser that agents have now: who may have one, what the person was asked about it, how many run at
+//! once, what each is asked, and what was answered.
 
 use std::{
     collections::{HashMap, VecDeque},
     path::PathBuf,
     pin::Pin,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
 use ticketd_core::browser_use::BrowserAction;
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::{OnceCell, Semaphore, watch};
 use uuid::Uuid;
 
 use crate::{
     folder::sweep,
-    job::{Job, Task},
+    job::{Job, LOCK_AGAIN, Task, held, no_server},
+    programs::Programs,
     site::Site,
 };
 pub use crate::{
@@ -62,8 +66,33 @@ pub struct Allowed {
 pub struct AllowedSite {
     /// Such as `http://localhost:5173`.
     pub origin: String,
+    pub may: May,
     /// Nothing on it matters, so an agent may change anything.
     pub throwaway: bool,
+}
+
+/// What the person's yes covers. It is saved with each site, so that a later version that can do more
+/// doesn't widen an old yes by itself.
+#[cfg_attr(
+    feature = "desktop-bindings",
+    derive(ts_rs::TS),
+    ts(rename = "AgentBrowserMay")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum May {
+    /// Read pages. A record of a throwaway site aside, nothing is saved.
+    Look,
+}
+
+/// What the person answers when they are asked about a site.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// For this Agent in this Turn, this one site.
+    ThisTask,
+    /// The site is allowed on this computer from now on. It is in [`Setup::allowed`] by now.
+    Always,
+    No,
 }
 
 /// Who asks. One browser belongs to one Agent in one Chat.
@@ -102,7 +131,18 @@ pub trait Asker: Clone + Send + Sync + 'static {
 
     /// Finishes as soon as [`Asker::while_allowed`] would refuse.
     fn ended(&self) -> impl Future<Output = ()> + Send;
+
+    /// Asks the person whether this agent may use `site`, such as `http://localhost:5173`, for
+    /// `purpose`. `request` names the question. Dropping the future takes the question back.
+    fn may_use(
+        &self,
+        request: Uuid,
+        site: &str,
+        purpose: &str,
+    ) -> impl Future<Output = Result<Verdict, Refused>> + Send;
 }
+
+type Verdicts = Pin<Box<dyn Future<Output = Result<Verdict, Refused>> + Send>>;
 
 /// An asker of any type.
 #[derive(Clone)]
@@ -111,17 +151,24 @@ pub(crate) struct Permit {
     #[allow(clippy::type_complexity)]
     check: Arc<dyn Fn(&mut dyn FnMut()) -> Result<(), Refused> + Send + Sync>,
     ended: Arc<dyn Fn() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>,
+    #[allow(clippy::type_complexity)]
+    may_use: Arc<dyn Fn(Uuid, String, String) -> Verdicts + Send + Sync>,
 }
 
 impl Permit {
     fn new(asker: impl Asker) -> Self {
         let ending = asker.clone();
+        let asking = asker.clone();
         Self {
             who: asker.who(),
             check: Arc::new(move |effect| asker.while_allowed(effect)),
             ended: Arc::new(move || {
                 let asker = ending.clone();
                 Box::pin(async move { asker.ended().await })
+            }),
+            may_use: Arc::new(move |request, site, purpose| {
+                let asker = asking.clone();
+                Box::pin(async move { asker.may_use(request, &site, &purpose).await })
             }),
         }
     }
@@ -348,12 +395,29 @@ struct Registry {
     /// How the last browser of each ended, and in which Turn.
     ends: HashMap<Owner, (u64, Ended)>,
     answers: HashMap<Owner, VecDeque<Kept>>,
+    asked: HashMap<Owner, Asked>,
+}
+
+/// The sites that the person was asked about in one Turn of an agent. A site's cell stays empty while
+/// its question is open.
+#[derive(Default)]
+struct Asked {
+    turn: u64,
+    sites: Vec<(Site, Arc<OnceCell<Verdict>>)>,
 }
 
 struct Kept {
     id: Uuid,
     action: BrowserAction,
+    answer: Pending,
+}
+
+/// The answer to one request, also while it is being made.
+#[derive(Clone, Default)]
+struct Pending {
     told: watch::Sender<Option<Told>>,
+    /// The person has yet to answer a question that this request waits for.
+    asking: Arc<AtomicBool>,
 }
 
 enum Found {
@@ -391,10 +455,14 @@ impl BrowserJobs {
     pub async fn answer(&self, asker: impl Asker, id: Uuid, action: BrowserAction) -> Answer {
         let permit = Permit::new(asker);
         let owner = owner(&permit.who);
-        let told = match action {
+        let mut asked_as = id;
+        let pending = match action {
             BrowserAction::Status => return Told::done(self.inner.status(&owner)).into(),
             BrowserAction::Result { id } => match self.inner.registry().earlier(&owner, id) {
-                Some(told) => told,
+                Some(pending) => {
+                    asked_as = id;
+                    pending
+                }
                 None => {
                     return Answer::from(Told::from(Refused::new(
                         "unknown_request",
@@ -403,30 +471,39 @@ impl BrowserJobs {
                 }
             },
             action => {
-                let (told, is_new) = match self.inner.registry().keep(&owner, id, &action) {
+                let (pending, is_new) = match self.inner.registry().keep(&owner, id, &action) {
                     Ok(kept) => kept,
                     Err(refused) => return Told::from(refused).into(),
                 };
                 if is_new {
                     let inner = Arc::clone(&self.inner);
-                    let sender = told.clone();
+                    let answer = pending.clone();
                     let permit = permit.clone();
                     // A task of its own: the answer is kept even when the command stops waiting.
                     tokio::spawn(async move {
-                        let told = inner.perform(permit, action).await;
-                        sender.send_replace(Some(told));
+                        let told = inner.perform(permit, action, &answer.asking).await;
+                        answer.told.send_replace(Some(told));
                     });
                 }
-                told
+                pending
             }
         };
-        let mut told = told.subscribe();
+        let mut told = pending.told.subscribe();
         let told = match tokio::time::timeout(LONGEST_ANSWER, told.wait_for(Option::is_some)).await
         {
             Ok(Ok(told)) => told.clone(),
             _ => None,
         };
         let Some(told) = told else {
+            if pending.asking.load(Ordering::Relaxed) {
+                return Told::from(Refused::new(
+                    "asked",
+                    format!(
+                        "The person hasn't answered yet whether you may use this site. Go on with work that doesn't need the page. Read the answer later with `ticketd browser result {asked_as}`. The question ends with your Turn, and a yes after that opens nothing."
+                    ),
+                ))
+                .into();
+            }
             return Told::from(Refused::new(
                 "still_running",
                 "This request is still running. Read its answer later with `ticketd browser result` and its ID. Don't send it again.",
@@ -480,6 +557,8 @@ impl BrowserJobs {
             let mut registry = self.inner.registry();
             if why == Ended::Quitting {
                 registry.closed = true;
+                // Another Workspace can count its Turns from the start again.
+                registry.asked.clear();
             }
             registry
                 .jobs
@@ -578,9 +657,54 @@ fn owner(who: &Who) -> Owner {
 }
 
 impl Registry {
-    fn earlier(&self, owner: &Owner, id: Uuid) -> Option<watch::Sender<Option<Told>>> {
+    fn earlier(&self, owner: &Owner, id: Uuid) -> Option<Pending> {
         let kept = self.answers.get(owner)?.iter().find(|kept| kept.id == id)?;
-        Some(kept.told.clone())
+        Some(kept.answer.clone())
+    }
+
+    /// Where the person's answer about `site` in this Turn is, or will be.
+    fn question(
+        &mut self,
+        owner: &Owner,
+        turn: u64,
+        site: &Site,
+    ) -> Result<Arc<OnceCell<Verdict>>, Refused> {
+        let asked = self.asked.entry(owner.clone()).or_default();
+        if turn < asked.turn {
+            return Err(Ended::TurnOver.told());
+        }
+        if turn > asked.turn {
+            *asked = Asked {
+                turn,
+                sites: Vec::new(),
+            };
+        }
+        if let Some((_, cell)) = asked.sites.iter().find(|(known, _)| known == site) {
+            return Ok(Arc::clone(cell));
+        }
+        let cell = Arc::default();
+        asked.sites.push((site.clone(), Arc::clone(&cell)));
+        Ok(cell)
+    }
+
+    /// Takes back every yes for a site that `taken` names. A no stays.
+    fn forget_yes(&mut self, taken: impl Fn(&Site) -> bool) {
+        for asked in self.asked.values_mut() {
+            asked
+                .sites
+                .retain(|(site, cell)| matches!(cell.get(), Some(Verdict::No)) || !taken(site));
+        }
+    }
+
+    /// Whether this Turn may not have another browser, or none opens at all.
+    fn refuses(&self, owner: &Owner, turn: u64) -> Result<(), Refused> {
+        if self.closed {
+            return Err(Ended::Quitting.told());
+        }
+        match self.ends.get(owner) {
+            Some((ended, why)) if *ended == turn && why.is_final() => Err(why.told()),
+            _ => Ok(()),
+        }
     }
 
     /// The place for the answer, and whether the request is new.
@@ -590,11 +714,11 @@ impl Registry {
         owner: &Owner,
         id: Uuid,
         action: &BrowserAction,
-    ) -> Result<(watch::Sender<Option<Told>>, bool), Refused> {
+    ) -> Result<(Pending, bool), Refused> {
         let answers = self.answers.entry(owner.clone()).or_default();
         if let Some(kept) = answers.iter().find(|kept| kept.id == id) {
             return if kept.action == *action {
-                Ok((kept.told.clone(), false))
+                Ok((kept.answer.clone(), false))
             } else {
                 Err(Refused::new(
                     "other_request",
@@ -605,19 +729,19 @@ impl Registry {
         if answers.len() == KEPT_ANSWERS {
             answers.pop_front();
         }
-        let told = watch::Sender::new(None);
+        let answer = Pending::default();
         answers.push_back(Kept {
             id,
             action: action.clone(),
-            told: told.clone(),
+            answer: answer.clone(),
         });
-        Ok((told, true))
+        Ok((answer, true))
     }
 
     /// Text of a page doesn't outlive its browser.
     fn forget_pages(&mut self, owner: &Owner) {
         for kept in self.answers.get(owner).into_iter().flatten() {
-            kept.told.send_if_modified(|told| {
+            kept.answer.told.send_if_modified(|told| {
                 told.as_mut().is_some_and(|told| told.page.take().is_some())
             });
         }
@@ -641,16 +765,26 @@ impl Inner {
     fn follow_allowed(self: &Arc<Self>) {
         let inner = Arc::downgrade(self);
         let mut allowed = self.setup.allowed.clone();
+        let mut before = allowed.borrow().clone();
         tokio::spawn(async move {
             while allowed.changed().await.is_ok() {
                 let Some(inner) = inner.upgrade() else { return };
                 let now = allowed.borrow_and_update().clone();
-                let jobs: Vec<Arc<Job>> = inner.registry().jobs.values().cloned().collect();
+                let taken = |site: &Site| {
+                    !now.on || before.rule(site).is_some() && now.rule(site).is_none()
+                };
+                let jobs: Vec<Arc<Job>> = {
+                    let mut registry = inner.registry();
+                    registry.forget_yes(taken);
+                    registry.jobs.values().cloned().collect()
+                };
                 for job in jobs {
-                    if !job.is_covered_by(&now) {
+                    // A removed site closes also what was opened for one task.
+                    if taken(job.site()) || !job.is_covered_by(&now) {
                         job.cut(Ended::NotAllowed);
                     }
                 }
+                before = now.clone();
             }
         });
     }
@@ -673,9 +807,9 @@ impl Inner {
         let allowed = self.setup.allowed.borrow().clone();
         let mut said = String::from(match allowed.sites.len() {
             0 => {
-                "Browser Use is on, but no site is allowed yet. The person allows sites in ticketd's Settings."
+                "Browser Use is on, but no site is allowed yet. Open a page of a site on this computer, and the person is asked."
             }
-            _ => "Browser Use is on. You can open these sites:",
+            _ => "Browser Use is on. For another site the person is asked. You can open these:",
         });
         for site in &allowed.sites {
             said.push_str("\n- ");
@@ -699,7 +833,12 @@ impl Inner {
         said
     }
 
-    async fn perform(self: Arc<Self>, permit: Permit, action: BrowserAction) -> Told {
+    async fn perform(
+        self: Arc<Self>,
+        permit: Permit,
+        action: BrowserAction,
+        asking: &AtomicBool,
+    ) -> Told {
         let owner = owner(&permit.who);
         let found = match self.find(&permit) {
             Ok(found) => found,
@@ -726,25 +865,74 @@ impl Inner {
                 },
                 found,
             ) => {
-                let task = match self.site(&address) {
-                    Ok((site, throwaway)) => Task {
-                        site,
-                        throwaway,
-                        address,
-                        purpose,
-                        record,
-                        confirm,
-                    },
+                let site = match self.address(&address) {
+                    Ok(site) => site,
                     Err(refused) => return refused.into(),
                 };
-                if let Found::Job(job) = found {
-                    if job.takes(&task) {
-                        return job.ask(permit, task.again()).await;
-                    }
-                    job.cut(Ended::Closed);
-                    job.gone().await;
+                let allowed = self.setup.allowed.borrow().clone();
+                let rule = allowed.rule(&site).map(|rule| rule.throwaway);
+                if record.is_some() && rule != Some(true) {
+                    return Refused::new(
+                        "read_only",
+                        "Nothing was opened. You can only read this site. Leave --record out.",
+                    )
+                    .into();
                 }
-                match self.open(&permit, task) {
+                let job = match &found {
+                    Found::Job(job) => Some(job),
+                    Found::None => None,
+                };
+                if let Some(job) = job
+                    && !job.takes(&site, record.as_deref())
+                    && job.holder() != Holder::Agent
+                {
+                    return held(job.holder()).into();
+                }
+                let for_task = match rule {
+                    Some(_) => false,
+                    // The page that this agent's browser shows already.
+                    None if job
+                        .is_some_and(|job| job.site() == &site && job.is_covered_by(&allowed)) =>
+                    {
+                        true
+                    }
+                    None => match self.consent(&permit, &site, &purpose, job, asking).await {
+                        Ok(verdict) => verdict == Verdict::ThisTask,
+                        Err(refused) => return refused.into(),
+                    },
+                };
+                let task = Task {
+                    site,
+                    throwaway: rule == Some(true),
+                    for_task,
+                    address,
+                    purpose,
+                    record,
+                    confirm,
+                };
+                // Again: the person may have answered much later.
+                match self.find(&permit) {
+                    Ok(Found::Job(job)) => {
+                        if job.takes(&task.site, task.record.as_deref()) {
+                            return job.ask(permit, task.again()).await;
+                        }
+                        if job.holder() != Holder::Agent {
+                            return held(job.holder()).into();
+                        }
+                        job.cut(Ended::Closed);
+                        job.gone().await;
+                    }
+                    Ok(Found::None) => {}
+                    Err(refused) => return refused.into(),
+                }
+                if let Err(refused) = self.unlocked(&permit).await {
+                    return refused.into();
+                }
+                // With the right held, so that the Turn can't end between the check and the start.
+                match permit
+                    .run(|| self.open(&permit, task))
+                    .and_then(|opened| opened)
+                {
                     Ok((job, first)) => job.ask(permit, first).await,
                     Err(refused) => refused.into(),
                 }
@@ -766,23 +954,101 @@ impl Inner {
         }
     }
 
-    /// The allowed site of this address, and whether anything on it may be changed.
-    fn site(&self, address: &str) -> Result<(Site, bool), Refused> {
+    /// The site of this address, while anybody can have a browser.
+    fn address(&self, address: &str) -> Result<Site, Refused> {
         if let Some(why) = self.unavailable() {
             return Err(Refused::new("off", why));
         }
-        let allowed = self.setup.allowed.borrow().clone();
-        let site = Site::parse(address)
-            .map_err(|refused| Refused::new("not_allowed", format!("{refused}.")))?;
-        match allowed.rule(&site) {
-            Some(rule) => Ok((site, rule.throwaway)),
-            None => Err(Refused::new(
+        Site::parse(address).map_err(|refused| Refused::new("not_allowed", format!("{refused}.")))
+    }
+
+    /// Refuses while nobody can watch, and for the rest of a Turn in which that was so.
+    async fn unlocked(self: &Arc<Self>, permit: &Permit) -> Result<(), Refused> {
+        if !self.is_locked().await {
+            return Ok(());
+        }
+        let end = (permit.who.turn, Ended::Locked);
+        self.registry().ends.insert(owner(&permit.who), end);
+        Err(Ended::Locked.told())
+    }
+
+    async fn is_locked(self: &Arc<Self>) -> bool {
+        let inner = Arc::clone(self);
+        let locked = tokio::task::spawn_blocking(move || (inner.setup.is_locked)()).await;
+        locked.unwrap_or(true)
+    }
+
+    /// Asks the person whether this agent may use a site that isn't allowed, unless they answered that
+    /// in this Turn. Only a yes returns. `job` is the agent's open browser.
+    async fn consent(
+        self: &Arc<Self>,
+        permit: &Permit,
+        site: &Site,
+        purpose: &str,
+        job: Option<&Arc<Job>>,
+        asking: &AtomicBool,
+    ) -> Result<Verdict, Refused> {
+        // Nobody is asked for what couldn't be opened after a yes.
+        let owner = owner(&permit.who);
+        permit.run(|| ())?;
+        self.registry().refuses(&owner, permit.who.turn)?;
+        self.unlocked(permit).await?;
+        if !self.setup.programs.as_deref().is_some_and(Programs::are_in) {
+            return Err(Refused::new(
+                "no_programs",
+                "Nothing was opened: a program of the agent browser is missing. ticketd uses no other browser instead.",
+            ));
+        }
+        let listening = site.clone();
+        let server = tokio::task::spawn_blocking(move || listening.find_server())
+            .await
+            .map_err(|_| Ended::Failed.told())?
+            .map_err(|error| no_server(site, error))?;
+        if self.setup.never == Some(server.process()) {
+            return Err(Refused::new(
                 "not_allowed",
-                format!(
-                    "The person hasn't allowed http://{}. Ask them to allow it in ticketd's Settings. `ticketd browser status` lists what is allowed.",
-                    site.authority()
-                ),
+                "This address belongs to ticketd itself. No agent may open it.",
+            ));
+        }
+
+        let cell = self.registry().question(&owner, permit.who.turn, site)?;
+        let mut allowed = self.setup.allowed.clone();
+        let stopped = async {
+            if let Some(job) = job {
+                job.over().await;
+                if job.why().is_final() {
+                    return job.why();
+                }
+            }
+            std::future::pending().await
+        };
+        let locked = async {
+            while !self.is_locked().await {
+                tokio::time::sleep(LOCK_AGAIN).await;
+            }
+        };
+        asking.store(true, Ordering::Relaxed);
+        let verdict = tokio::select! {
+            biased;
+            () = permit.ended() => Err(Ended::TurnOver.told()),
+            _ = allowed.wait_for(|allowed| !allowed.on) => Err(Refused::new("off", "Browser Use was turned off. Nothing was opened.")),
+            why = stopped => Err(why.told()),
+            () = locked => {
+                let end = (permit.who.turn, Ended::Locked);
+                self.registry().ends.insert(owner.clone(), end);
+                Err(Ended::Locked.told())
+            }
+            verdict = cell.get_or_try_init(|| {
+                (permit.may_use)(Uuid::new_v4(), site.origin().to_owned(), purpose.to_owned())
+            }) => verdict.copied(),
+        };
+        asking.store(false, Ordering::Relaxed);
+        match verdict? {
+            Verdict::No => Err(Refused::new(
+                "not_allowed",
+                "The person said no to this site. Don't ask for it again and don't reach it another way. Tell them what you couldn't check.",
             )),
+            yes => Ok(yes),
         }
     }
 
@@ -793,22 +1059,17 @@ impl Inner {
     ) -> Result<(Arc<Job>, BrowserAction), Refused> {
         let owner = owner(&permit.who);
         let mut registry = self.registry();
-        if registry.closed {
-            return Err(Ended::Quitting.told());
-        }
+        registry.refuses(&owner, permit.who.turn)?;
         // Again, now that nobody can take the site back unseen: that needs the registry to find the browser.
-        self.site(&task.address)?;
-        if let Some((turn, why)) = registry.ends.get(&owner)
-            && *turn == permit.who.turn
-            && why.is_final()
-        {
-            return Err(why.told());
+        self.address(&task.address)?;
+        if !task.for_task && self.setup.allowed.borrow().rule(&task.site).is_none() {
+            return Err(Ended::NotAllowed.told());
         }
         // Somebody who shares the proof may have been faster.
         if let Some(job) = registry.jobs.get(&owner)
             && !job.is_over()
         {
-            return if job.takes(&task) {
+            return if job.takes(&task.site, task.record.as_deref()) {
                 Ok((Arc::clone(job), task.again()))
             } else {
                 Err(Refused::new(

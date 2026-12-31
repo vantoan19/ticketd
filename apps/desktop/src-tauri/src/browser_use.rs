@@ -1,6 +1,8 @@
 //! Joins the browsers of agents to the Chats that ask for them and to the window that shows them.
 //! These are not the person's Browser tabs, see `browser`.
 
+mod sites;
+
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, PoisonError},
@@ -9,19 +11,23 @@ use std::{
 
 use tauri::{AppHandle, Emitter, Manager, State, ipc::Channel};
 use ticketd_browser_use::{
-    Allowed, Asker, BrowserJobs, BrowserView, Control, Ended, Input, Refused, Setup, Which, Who,
+    Allowed, Asker, BrowserJobs, BrowserView, Control, Ended, Input, May, Refused, Setup, Verdict,
+    Which, Who,
 };
-use ticketd_chat_host::{CallerAdmission, PersonTurn};
+use ticketd_chat_host::{CallerAdmission, HostError, PersonTurn, SiteAnswer};
+use ticketd_connectors::reads::ReadError;
 use ticketd_core::{
     app_channel::AppReply,
-    browser_use::{BrowserAction, PART, Unreadable},
+    browser_use::{BrowserAction, PART, SiteQuestion, Unreadable},
 };
 use tokio::sync::watch;
 use uuid::Uuid;
 
-use crate::{BridgeFailure, app_channel::AppPart, chat_commands::ChatBridge};
+use self::sites::Sites;
+use crate::{BridgeFailure, app_channel::AppPart, chat_commands::ChatBridge, chats::Chats};
 
 const CHANGED: &str = "agent-browsers-changed";
+const SETTINGS_CHANGED: &str = "agent-browser-settings-changed";
 
 /// A viewer that draws nothing for this long is gone: the window was reloaded, or it hangs.
 const DRAWN: Duration = Duration::from_secs(5);
@@ -36,6 +42,7 @@ const HANDED_BACK: &str = "The browser page is yours again. Look at it before yo
 
 pub(crate) struct AgentBrowsers {
     jobs: BrowserJobs,
+    sites: Sites,
     viewers: Mutex<HashMap<Uuid, watch::Sender<u64>>>,
     /// The messages of hand backs in the Chats, each with the one that its browser waits for. Locked while one
     /// is sent, because its Turn may ask for the page before we know the message's ID.
@@ -49,6 +56,10 @@ struct InTurn {
     turn: PersonTurn,
     /// The hand back that started it.
     handed_back: Option<Uuid>,
+    /// The Step that asked, for the name above a question.
+    step: Option<String>,
+    browsers: Arc<AgentBrowsers>,
+    chats: Arc<Chats>,
 }
 
 impl Asker for InTurn {
@@ -71,6 +82,82 @@ impl Asker for InTurn {
     async fn ended(&self) {
         self.caller.ended().await;
     }
+
+    async fn may_use(&self, request: Uuid, site: &str, purpose: &str) -> Result<Verdict, Refused> {
+        let host = self
+            .chats
+            .started_host()
+            .ok_or_else(|| no_question(&ReadError::APPROVAL_UNAVAILABLE))?;
+        let question = SiteQuestion::new(self.name().await, site.to_owned(), purpose);
+        let answer = host
+            .ask_site(self.caller.clone(), request, question)
+            .await
+            .map_err(not_asked)?;
+        Ok(match answer {
+            SiteAnswer::ThisTask => Verdict::ThisTask,
+            SiteAnswer::No => Verdict::No,
+            SiteAnswer::Always => {
+                // A yes that comes after the Turn saves nothing.
+                self.while_allowed(|| ())?;
+                self.browsers.sites.allow(site).map_err(|error| {
+                    tracing::warn!(%error, "could not save an allowed site");
+                    Refused::new(
+                        "not_saved",
+                        "The person allowed the site, but ticketd could not save that, so nothing was opened. Tell them.",
+                    )
+                })?;
+                Verdict::Always
+            }
+        })
+    }
+}
+
+impl InTurn {
+    /// Who the question names. A sub-agent has its own title where ticketd knows which one asks.
+    async fn name(&self) -> String {
+        let caller = self.caller.caller();
+        let step = self.step.clone();
+        let name = tokio::task::spawn_blocking(move || {
+            let workspace = crate::open_workspace()?;
+            let name = workspace.connector_asker(&caller, step.as_deref())?;
+            // The Chat's own agent has no name of its own there: it is its agent app.
+            if name == UNNAMED && caller.participant_id.is_none() {
+                let harness = workspace.chat(&caller.chat_id)?.harness;
+                return Ok(crate::chat_view::harness_name(&harness).to_owned());
+            }
+            Ok::<_, ticketd_core::Error>(name)
+        })
+        .await;
+        match name {
+            Ok(Ok(name)) => name,
+            _ => UNNAMED.to_owned(),
+        }
+    }
+}
+
+/// What `connector_asker` says when it can't tell.
+const UNNAMED: &str = "An agent in this Chat";
+
+/// The words that a connector's question uses for the same troubles.
+fn no_question(error: &ReadError) -> Refused {
+    Refused::new(error.code, format!("{} {}", error.why, error.next))
+}
+
+fn not_asked(error: HostError) -> Refused {
+    match error {
+        HostError::QuestionQueueFull => Refused::new(
+            "question_queue_full",
+            "This Chat already has eight open questions. Wait for an open question to be answered before asking again.",
+        ),
+        HostError::ApprovalPromptNotSaved(_) | HostError::StorageFailed(_) => {
+            no_question(&ReadError::APPROVAL_NOT_SAVED)
+        }
+        HostError::InteractionExpired => Refused::new(
+            "question_over",
+            "The question ran out before the person answered it. Nothing was opened.",
+        ),
+        _ => no_question(&ReadError::APPROVAL_UNAVAILABLE),
+    }
 }
 
 impl From<Refused> for BridgeFailure {
@@ -84,17 +171,18 @@ pub(crate) fn start(app: &AppHandle) -> Result<Arc<AgentBrowsers>, tauri::Error>
     let _runtime = runtime.enter();
     let launcher = std::env::current_exe()?;
     let folder = app.path().app_cache_dir()?.join("agent-browsers");
-    // Nothing changes it while ticketd runs until a person can allow a site (T-AX802).
-    let (_, allowed) = watch::channel(allowed());
+    let sites = Sites::load(&app.path().app_local_data_dir()?);
+    follow_settings(app, sites.subscribe());
     let browsers = Arc::new(AgentBrowsers {
         jobs: BrowserJobs::start(Setup {
             programs: programs(),
             launcher,
             folder,
-            allowed,
+            allowed: sites.subscribe(),
             never: Some(std::process::id()),
             is_locked: Box::new(is_locked()),
         }),
+        sites,
         viewers: Mutex::default(),
         handed_back: tokio::sync::Mutex::default(),
     });
@@ -131,29 +219,57 @@ fn is_locked() -> impl Fn() -> bool + Send + Sync + 'static {
     move || watched && locked()
 }
 
-#[cfg(debug_assertions)]
-fn allowed() -> Allowed {
-    let site = std::env::var("TICKETD_BROWSER_USE_SITE").ok();
-    Allowed {
-        on: site.is_some(),
-        sites: site
-            .map(|origin| ticketd_browser_use::AllowedSite {
-                origin,
-                throwaway: false,
-            })
-            .into_iter()
-            .collect(),
+/// Tells the window what the person allows now.
+fn follow_settings(app: &AppHandle, mut allowed: watch::Receiver<Allowed>) {
+    let available = programs().is_some();
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        while allowed.changed().await.is_ok() {
+            let settings = AgentBrowserSettings::new(available, &allowed.borrow_and_update());
+            if let Err(error) = app.emit_to("main", SETTINGS_CHANGED, settings) {
+                tracing::warn!(%error, "could not show the agent browser settings");
+            }
+        }
+    });
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct AgentBrowserSettings {
+    /// False where ticketd has no browser for agents. The window shows nothing of this then.
+    available: bool,
+    on: bool,
+    sites: Vec<AgentBrowserSite>,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct AgentBrowserSite {
+    origin: String,
+    may: May,
+}
+
+impl AgentBrowserSettings {
+    fn new(available: bool, allowed: &Allowed) -> Self {
+        Self {
+            available,
+            on: allowed.on,
+            sites: allowed
+                .sites
+                .iter()
+                .map(|site| AgentBrowserSite {
+                    origin: site.origin.clone(),
+                    may: site.may,
+                })
+                .collect(),
+        }
     }
 }
 
-#[cfg(not(debug_assertions))]
-fn allowed() -> Allowed {
-    Allowed::default()
-}
-
-pub(crate) fn part(browsers: Arc<AgentBrowsers>) -> AppPart {
+pub(crate) fn part(browsers: Arc<AgentBrowsers>, chats: Arc<Chats>) -> AppPart {
     AppPart::new(PART, move |caller, command| {
         let browsers = Arc::clone(&browsers);
+        let chats = Arc::clone(&chats);
         async move {
             let action = match BrowserAction::from_command(&command) {
                 Ok(action) => action,
@@ -179,6 +295,9 @@ pub(crate) fn part(browsers: Arc<AgentBrowsers>) -> AppPart {
                 caller,
                 turn,
                 handed_back,
+                step: command.step.as_deref().map(str::to_owned),
+                browsers: Arc::clone(&browsers),
+                chats,
             };
             let answer = browsers.jobs.answer(asker, command.id, action).await;
             match answer.code {
@@ -221,6 +340,48 @@ pub struct AgentBrowserPicture {
     number: u64,
     /// A JPEG in base64. Absent when the last picture doesn't count any more.
     jpeg: Option<String>,
+}
+
+#[tauri::command]
+fn agent_browser_settings(browsers: State<'_, Arc<AgentBrowsers>>) -> AgentBrowserSettings {
+    browsers.settings()
+}
+
+/// Turns Browser Use on or off on this computer.
+#[tauri::command]
+fn agent_browser_turn(
+    browsers: State<'_, Arc<AgentBrowsers>>,
+    on: bool,
+) -> Result<AgentBrowserSettings, BridgeFailure> {
+    browsers.sites.turn(on).map_err(|error| {
+        tracing::warn!(%error, "could not save the agent browser settings");
+        BridgeFailure::coded(
+            "unavailable",
+            String::from(if on {
+                "Browser Use stays off, because ticketd could not save that."
+            } else {
+                "Browser Use is off now, but ticketd could not save that. It may be on again after a restart."
+            }),
+        )
+    })?;
+    Ok(browsers.settings())
+}
+
+/// Takes an allowed site back.
+#[tauri::command]
+fn agent_browser_forget(
+    browsers: State<'_, Arc<AgentBrowsers>>,
+    origin: String,
+) -> Result<AgentBrowserSettings, BridgeFailure> {
+    browsers.sites.forget(&origin).map_err(|error| {
+        tracing::warn!(%error, "could not save the agent browser settings");
+        BridgeFailure::coded(
+            "unavailable",
+            "The site is removed now, but ticketd could not save that. It may be allowed again after a restart."
+                .into(),
+        )
+    })?;
+    Ok(browsers.settings())
 }
 
 #[tauri::command]
@@ -338,6 +499,9 @@ fn agent_browser_input(
 }
 
 command_family![
+    agent_browser_settings,
+    agent_browser_turn: blocking,
+    agent_browser_forget: blocking,
     agent_browsers,
     agent_browser_watch,
     agent_browser_drawn,
@@ -347,6 +511,10 @@ command_family![
 ];
 
 impl AgentBrowsers {
+    fn settings(&self) -> AgentBrowserSettings {
+        AgentBrowserSettings::new(programs().is_some(), &self.sites.now())
+    }
+
     fn viewers(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, watch::Sender<u64>>> {
         self.viewers.lock().unwrap_or_else(PoisonError::into_inner)
     }

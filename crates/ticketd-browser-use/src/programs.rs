@@ -62,6 +62,13 @@ impl std::error::Error for ProgramsError {
 impl Programs {
     pub(crate) const BROWSER_VERSION: &str = "160.0.8195.19";
 
+    /// Whether both files are there. [`Programs::in_folder`] says whether they are the pinned builds.
+    pub(crate) fn are_in(folder: &Path) -> bool {
+        [DRIVER, BROWSER]
+            .iter()
+            .all(|(name, _)| folder.join(name).is_file())
+    }
+
     /// The programs under `folder`. They are read in full the first time, so don't call this on a
     /// thread that must not wait.
     pub fn in_folder(folder: &Path) -> Result<Self, ProgramsError> {

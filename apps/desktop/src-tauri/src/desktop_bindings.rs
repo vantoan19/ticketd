@@ -368,6 +368,9 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         ticketd_browser_use::Control,
         ticketd_browser_use::Input,
         browser_use::AgentBrowserPicture,
+        ticketd_browser_use::May,
+        browser_use::AgentBrowserSite,
+        browser_use::AgentBrowserSettings,
     );
 
     // Native capture, embedded Browser, terminal registry, and the typed Drive picker results.

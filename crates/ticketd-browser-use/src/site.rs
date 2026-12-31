@@ -74,6 +74,11 @@ impl Site {
         })
     }
 
+    /// Such as `http://localhost:5173`.
+    pub(crate) fn origin(&self) -> &str {
+        &self.origin
+    }
+
     /// The value of the `Host` header.
     pub(crate) fn authority(&self) -> &str {
         self.origin.trim_start_matches("http://")

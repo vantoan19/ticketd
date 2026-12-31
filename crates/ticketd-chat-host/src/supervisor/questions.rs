@@ -1,5 +1,5 @@
 use super::*;
-use ticketd_core::connector_calls::ConnectorApproval;
+use ticketd_core::{browser_use::SiteQuestion, connector_calls::ConnectorApproval};
 
 const MAX_OPEN_QUESTIONS: usize = 8;
 
@@ -10,8 +10,122 @@ pub(super) enum RequestSource {
     },
     Part {
         admission: crate::CallerAdmission,
-        reply: Reply<ApprovalDecision>,
+        /// The ID of the option that the person chose.
+        reply: Reply<&'static str>,
     },
+}
+
+/// A question that a part of ticketd asks the person in a caller's Chat.
+pub(crate) struct PartQuestion {
+    pub(crate) id: String,
+    pub(crate) kind: ChatInteractionKind,
+    pub(crate) prompt: String,
+    pub(crate) reason: String,
+    pub(crate) ask: InteractionKind,
+}
+
+fn choices(
+    description: String,
+    labels: [(&str, String, crate::ApprovalOptionKind); 3],
+) -> InteractionKind {
+    InteractionKind::NativeApproval {
+        description,
+        reason: None,
+        options: labels
+            .into_iter()
+            .map(|(id, label, kind)| crate::ApprovalOption {
+                kind: Some(kind),
+                id: id.into(),
+                label,
+                warning: None,
+            })
+            .collect(),
+    }
+}
+
+impl PartQuestion {
+    pub(crate) fn connector(approval: &ConnectorApproval) -> Result<Self, HostError> {
+        // The connector can correlate a Step for display. The question still
+        // belongs to the authenticated Chat and the person answers it there.
+        let prompt = format!(
+            "{} wants to {} in {}",
+            approval.asker, approval.action, approval.service
+        );
+        let reason =
+            serde_json::to_string(approval).map_err(|error| HostError::Core(error.into()))?;
+        let ask = if approval.always_allow {
+            choices(
+                approval.action.clone(),
+                [
+                    (
+                        "allow",
+                        "Allow once".into(),
+                        crate::ApprovalOptionKind::AllowOnce,
+                    ),
+                    (
+                        "always_allow",
+                        permanent_connector_option(approval),
+                        crate::ApprovalOptionKind::AllowAlways,
+                    ),
+                    (
+                        "deny",
+                        "Decline".into(),
+                        crate::ApprovalOptionKind::RejectOnce,
+                    ),
+                ],
+            )
+        } else {
+            InteractionKind::approval(
+                Some(&approval.action),
+                None,
+                "Connector change",
+                vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
+            )
+        };
+        Ok(Self {
+            id: approval.interaction_id(),
+            kind: ChatInteractionKind::ConnectorApproval,
+            prompt,
+            reason,
+            ask,
+        })
+    }
+
+    pub(crate) fn site(request: uuid::Uuid, question: &SiteQuestion) -> Result<Self, HostError> {
+        let prompt = format!(
+            "{} wants to use {} in a browser",
+            question.asker,
+            question.site()
+        );
+        Ok(Self {
+            id: SiteQuestion::interaction_id(request),
+            // A plain approval, which every version of ticketd can read.
+            kind: ChatInteractionKind::Approval,
+            reason: serde_json::to_string(question)
+                .map_err(|error| HostError::Core(error.into()))?,
+            ask: choices(
+                prompt.clone(),
+                [
+                    (
+                        "allow",
+                        "Allow for this task".into(),
+                        crate::ApprovalOptionKind::AllowOnce,
+                    ),
+                    (
+                        "always_allow",
+                        "Always allow here".into(),
+                        crate::ApprovalOptionKind::AllowAlways,
+                    ),
+                    (
+                        "deny",
+                        "Don't allow".into(),
+                        crate::ApprovalOptionKind::RejectOnce,
+                    ),
+                ],
+            ),
+            prompt,
+        })
+    }
 }
 
 impl RequestSource {
@@ -62,11 +176,11 @@ fn permanent_connector_option(approval: &ConnectorApproval) -> String {
 }
 
 impl Supervisor {
-    pub(super) async fn ask_connector_approval(
+    pub(super) async fn ask_part(
         &mut self,
         admission: crate::CallerAdmission,
-        approval: ConnectorApproval,
-        reply: Reply<ApprovalDecision>,
+        question: PartQuestion,
+        reply: Reply<&'static str>,
     ) {
         self.expire_stopped_questions();
         if reply.is_closed()
@@ -82,24 +196,17 @@ impl Supervisor {
             let _ = reply.send(Err(HostError::QuestionQueueFull));
             return;
         }
-        let id = approval.interaction_id();
+        let PartQuestion {
+            id,
+            kind,
+            prompt,
+            reason,
+            ask,
+        } = question;
         if self.interactions.contains_key(&id) {
             let _ = reply.send(Err(HostError::InteractionExpired));
             return;
         }
-        // The connector can correlate a Step for display. The question still
-        // belongs to the authenticated Chat and the person answers it there.
-        let prompt = format!(
-            "{} wants to {} in {}",
-            approval.asker, approval.action, approval.service
-        );
-        let reason = match serde_json::to_string(&approval) {
-            Ok(payload) => payload,
-            Err(error) => {
-                let _ = reply.send(Err(HostError::Core(error.into())));
-                return;
-            }
-        };
         let chat = self.chat_id.clone();
         let interaction_id = id.clone();
         let written = self
@@ -110,7 +217,7 @@ impl Supervisor {
                         interaction_id,
                         turn_id: None,
                         owner: ChatOwner::Main,
-                        kind: ChatInteractionKind::ConnectorApproval,
+                        kind,
                         native_request_id: None,
                         prompt,
                         reason: Some(reason),
@@ -129,44 +236,7 @@ impl Supervisor {
                 from: RequestSource::Part { admission, reply },
                 turn_id: None,
                 owner: ChatOwner::Main,
-                kind: if approval.always_allow {
-                    InteractionKind::NativeApproval {
-                        description: approval.action.clone(),
-                        reason: None,
-                        options: [
-                            (
-                                "allow",
-                                "Allow once".into(),
-                                crate::ApprovalOptionKind::AllowOnce,
-                            ),
-                            (
-                                "always_allow",
-                                permanent_connector_option(&approval),
-                                crate::ApprovalOptionKind::AllowAlways,
-                            ),
-                            (
-                                "deny",
-                                "Decline".into(),
-                                crate::ApprovalOptionKind::RejectOnce,
-                            ),
-                        ]
-                        .into_iter()
-                        .map(|(id, label, kind)| crate::ApprovalOption {
-                            kind: Some(kind),
-                            id: id.into(),
-                            label,
-                            warning: None,
-                        })
-                        .collect(),
-                    }
-                } else {
-                    InteractionKind::approval(
-                        Some(&approval.action),
-                        None,
-                        "Connector change",
-                        vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
-                    )
-                },
+                kind: ask,
                 answering: None,
             },
         );
@@ -188,11 +258,9 @@ impl Supervisor {
             let _ = reply.send(Err(HostError::InteractionExpired));
             return;
         };
-        let (decision, response) = match answer {
-            InteractionAnswer::Approval(ApprovalDecision::Allow) => {
-                (ApprovalDecision::Allow, "allow")
-            }
-            InteractionAnswer::Approval(ApprovalDecision::Deny) => (ApprovalDecision::Deny, "deny"),
+        let response = match answer {
+            InteractionAnswer::Approval(ApprovalDecision::Allow) => "allow",
+            InteractionAnswer::Approval(ApprovalDecision::Deny) => "deny",
             InteractionAnswer::NativeApproval(option)
                 if matches!(kind,
                     InteractionKind::NativeApproval { options, .. }
@@ -200,9 +268,9 @@ impl Supervisor {
                 ) =>
             {
                 match option.as_str() {
-                    "always_allow" => (ApprovalDecision::Allow, "always_allow"),
-                    "allow" => (ApprovalDecision::Allow, "allow"),
-                    _ => (ApprovalDecision::Deny, "deny"),
+                    "always_allow" => "always_allow",
+                    "allow" => "allow",
+                    _ => "deny",
                 }
             }
             _ => {
@@ -236,7 +304,7 @@ impl Supervisor {
                 ..
             }) = self.interactions.remove(&id)
             {
-                let _ = waiting.send(Ok(decision));
+                let _ = waiting.send(Ok(response));
             }
         } else if let Some(live) = self.interactions.get_mut(&id) {
             live.answering = None;
@@ -263,7 +331,7 @@ impl Supervisor {
 
     fn expire_questions_where(
         &mut self,
-        should_expire: impl Fn(&crate::CallerAdmission, &Reply<ApprovalDecision>) -> bool,
+        should_expire: impl Fn(&crate::CallerAdmission, &Reply<&'static str>) -> bool,
     ) {
         let mut expired = Vec::new();
         self.interactions.retain(|id, live| {
@@ -487,6 +555,131 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_site_question_is_saved_first_and_answered_only_by_a_person() {
+        use ticketd_core::browser_use::SiteQuestion;
+
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&path).unwrap();
+        let chat = workspace
+            .create_chat(
+                None,
+                ticketd_core::NewChat {
+                    title: None,
+                    harness: "claude-code".into(),
+                    execution_folder: folder.path().to_string_lossy().into_owned(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        workspace
+            .set_chat_effective_settings(&chat.id, r#"{"permission":"full"}"#)
+            .unwrap();
+        drop(workspace);
+        let fake = FakeAdapter::claude();
+        let host = crate::ChatHost::new(
+            crate::test_hooks::warm_opener(&path),
+            vec![Arc::new(fake.clone())],
+        )
+        .unwrap();
+        host.continue_after_limit(&chat.id).await.unwrap();
+        timeout(Duration::from_secs(5), fake.wait_for_submissions(1))
+            .await
+            .unwrap();
+        let admission = host
+            .admit_caller(
+                fake.opens()[0].secret,
+                &ticketd_core::app_channel::CallerClaims::default(),
+            )
+            .unwrap();
+        let question = SiteQuestion::new(
+            "Codex".into(),
+            "http://localhost:5173".into(),
+            "Check the save",
+        );
+        let ask = |request: uuid::Uuid| {
+            let (host, admission, question) = (host.clone(), admission.clone(), question.clone());
+            tokio::spawn(async move { host.ask_site(admission, request, question).await })
+        };
+
+        for (option, answer) in [
+            ("allow", crate::SiteAnswer::ThisTask),
+            ("always_allow", crate::SiteAnswer::Always),
+            ("deny", crate::SiteAnswer::No),
+        ] {
+            let request = uuid::Uuid::new_v4();
+            let id = SiteQuestion::interaction_id(request);
+            let waiting = ask(request);
+            shown(&host, &chat.id, &id).await;
+            // Saved before it is asked, as an approval that every version can read.
+            let pending = Workspace::open(&path)
+                .unwrap()
+                .chat_pending_interactions(&chat.id)
+                .unwrap();
+            let [ChatItem::Interaction(stored)] = pending.as_slice() else {
+                panic!("one question");
+            };
+            assert_eq!(stored.kind, ChatInteractionKind::Approval);
+            assert_eq!(
+                stored.prompt,
+                "Codex wants to use localhost:5173 in a browser"
+            );
+            assert_eq!(SiteQuestion::stored(stored), Some(question.clone()));
+            let InteractionKind::NativeApproval { options, .. } =
+                host.live()[&chat.id].interactions[0].kind.clone()
+            else {
+                panic!("three choices");
+            };
+            assert_eq!(
+                options
+                    .iter()
+                    .map(|option| option.label.as_str())
+                    .collect::<Vec<_>>(),
+                ["Allow for this task", "Always allow here", "Don't allow"]
+            );
+            // Full access answers nothing by itself.
+            assert!(!waiting.is_finished());
+            host.respond(
+                &chat.id,
+                &id,
+                InteractionAnswer::NativeApproval(option.into()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(waiting.await.unwrap().unwrap(), answer);
+        }
+
+        let request = uuid::Uuid::new_v4();
+        let id = SiteQuestion::interaction_id(request);
+        let waiting = ask(request);
+        shown(&host, &chat.id, &id).await;
+        waiting.abort();
+        timeout(Duration::from_secs(5), async {
+            while host
+                .live()
+                .get(&chat.id)
+                .is_some_and(|live| !live.interactions.is_empty())
+            {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(
+            host.respond(
+                &chat.id,
+                &id,
+                InteractionAnswer::NativeApproval("allow".into()),
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(fake.respond_calls(), 0);
+        assert!(host.quit().await.is_empty());
     }
 
     #[tokio::test]

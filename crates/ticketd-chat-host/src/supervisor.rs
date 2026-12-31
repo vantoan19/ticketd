@@ -21,6 +21,7 @@ use link_context::{ContextRefreshScope, LinkContext, SessionContext};
 use sub_agents::lost_work_note;
 
 mod questions;
+pub(crate) use questions::PartQuestion;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::{Future, pending};
@@ -174,10 +175,10 @@ pub(crate) enum Command {
         transfer_id: String,
         reply: Reply<bool>,
     },
-    AskConnectorApproval {
+    AskPerson {
         admission: crate::CallerAdmission,
-        approval: Box<ticketd_core::connector_calls::ConnectorApproval>,
-        reply: Reply<ApprovalDecision>,
+        question: Box<PartQuestion>,
+        reply: Reply<&'static str>,
     },
     Respond {
         interaction_id: String,
@@ -1289,7 +1290,7 @@ impl Supervisor {
                 let _ = reply.send(Err(superseded()));
                 None
             }
-            Command::AskConnectorApproval { reply, .. } => {
+            Command::AskPerson { reply, .. } => {
                 let _ = reply.send(Err(superseded()));
                 None
             }
@@ -1324,7 +1325,7 @@ impl Supervisor {
             | Command::Stop(_)
             | Command::StopOrdinary(_)
             | Command::StopInput { .. }
-            | Command::AskConnectorApproval { .. }
+            | Command::AskPerson { .. }
             | Command::StopSubAgent { .. }
             | Command::StopBackgroundTask { .. }
             | Command::SendSubAgent { .. }
@@ -1580,14 +1581,11 @@ impl Supervisor {
             } => {
                 let _ = reply.send(self.confirm_queue_edit(message_id, transfer_id).await);
             }
-            Command::AskConnectorApproval {
+            Command::AskPerson {
                 admission,
-                approval,
+                question,
                 reply,
-            } => {
-                self.ask_connector_approval(admission, *approval, reply)
-                    .await;
-            }
+            } => self.ask_part(admission, *question, reply).await,
             Command::Respond {
                 interaction_id,
                 answer,
