@@ -57,7 +57,7 @@ export function useCamera(
   size: Size,
   /** The screen a link names, which the canvas opens at. */
   start: string | null,
-  /** The room a panel at the right takes while everything is shown. */
+  /** The room a panel at the right takes, which the screens shown keep out of. */
   panel: number,
   notes: PlacedNote[] = [],
   /** A change of page starts the view anew. */
@@ -150,14 +150,14 @@ export function useCamera(
 
   const openScreen = useCallback(
     (id: string, glide = true) => {
-      const { screens, size } = scene.current;
+      const { screens, size, panel } = scene.current;
       const target = screens.find((each) => each.id === id);
       if (!target) return;
       const now = current.current?.view;
       if (now && now.z < openZoom(screens, size))
         from.current = fitted.current ? null : now;
       fitted.current = false;
-      fly(openView(target, size, screens), id, glide);
+      fly(openView(target, size, screens, panel), id, glide);
     },
     [fly],
   );

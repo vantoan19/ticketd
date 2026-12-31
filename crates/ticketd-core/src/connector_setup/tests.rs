@@ -1430,6 +1430,46 @@ async fn a_shared_linear_key_lives_until_both_connections_have_released_it() {
 }
 
 #[tokio::test]
+async fn publication_follows_linears_renamed_create_tool() {
+    let root = tempfile::tempdir().unwrap();
+    let keychain = Arc::new(MemoryKeychain::default());
+    let mut workspace = open(&root.path().join("workspace.sqlite3"), &keychain);
+    let registry = bundled_linear(root.path());
+    seed_linear_source(&workspace, "linear-1", "verified-person", PLANTED);
+    let mut info = sign_in("Riley Hart");
+    info.tools.push(ToolShape {
+        name: "CreateIssue".into(),
+        kind: ToolKind::Change,
+        input: serde_json::json!({"type":"object", "required":["title"], "properties":{
+            "title":{"type":"string"}, "description":{"type":["string", "null"]},
+            "team":{"anyOf":[
+                {"type":"object", "required":["id"], "properties":{"id":{"type":"string"}}},
+                {"type":"object", "required":["key"], "properties":{"key":{"type":"string"}}}
+            ]}
+        }}),
+        output: None,
+    });
+    let checked = workspace
+        .begin_linear_source_sign_in(&registry, "linear-1", "linear-1")
+        .unwrap()
+        .check(&info, |info, _| Box::pin(async { Ok(info.clone()) }))
+        .await
+        .unwrap();
+    workspace
+        .complete_linear_source_sign_in(&registry, checked)
+        .unwrap();
+
+    let publish = workspace
+        .linear_publication_tool(&registry, "linear-1")
+        .unwrap();
+    assert_eq!(publish.setting.key.tool, "CreateIssue");
+    assert_eq!(
+        publish.setting.choice,
+        crate::connector_calls::ToolChoice::Ask
+    );
+}
+
+#[tokio::test]
 async fn a_source_change_during_verification_cannot_grant_linear_access() {
     let root = tempfile::tempdir().unwrap();
     let keychain = Arc::new(MemoryKeychain::default());

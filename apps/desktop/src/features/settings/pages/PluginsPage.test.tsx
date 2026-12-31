@@ -956,6 +956,35 @@ test.each(["succeeds", "fails"])(
   },
 );
 
+test("choosing Notion as the Linear dialog finishes closing opens it then, not after a later dialog", async () => {
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "list_plugin_connectors" ? [linear, notion] : undefined,
+  );
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+  const connectNotion = await screen.findByRole("button", {
+    name: "Connect Notion",
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Connect Linear" }));
+
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await act(async () => {
+      // The exit finishes, and the click lands before React draws the page without the dialog.
+      vi.runOnlyPendingTimers();
+      connectNotion.click();
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+
+  const next = within(await screen.findByRole("dialog"));
+  expect(next.getByRole("heading", { name: "Connect Notion" })).toBeTruthy();
+  fireEvent.click(next.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
 test("opening connected Notion during Linear's exit keeps Notion details selected", async () => {
   const connectedNotion = {
     ...notion,
