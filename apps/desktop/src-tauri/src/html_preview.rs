@@ -49,13 +49,21 @@ const ATTACHMENT_DELIVERY_BURST_BYTES: usize = 1024 * 1024;
 const ATTEMPT_DELIVERY_BURST_BYTES: usize = 256 * 1024;
 
 type EntryReader = Arc<dyn Fn(&str) -> Result<CheckedEntry, Error> + Send + Sync>;
-type PreviewAuthorization = AttachmentHtmlPreview<(AttachmentHtmlBundle, EntryReader)>;
+type Availability = Arc<dyn Fn() -> Result<(), Error> + Send + Sync>;
+type PreviewAuthorization = AttachmentHtmlPreview<(AttachmentHtmlBundle, PreviewSource)>;
 type DeliveryGuard =
     dyn Fn(&mut dyn FnMut() -> io::Result<usize>) -> Result<io::Result<usize>, Error> + Send + Sync;
 
 struct Delivery {
     guard: Arc<DeliveryGuard>,
     max_burst_bytes: usize,
+}
+
+/// How a session reads its pages, and whether it still may.
+#[derive(Clone)]
+struct PreviewSource {
+    read: EntryReader,
+    available: Availability,
 }
 
 struct CheckedEntry {
@@ -138,7 +146,10 @@ impl PreviewHost {
                             default_entry: "index.html".into(),
                             pages: Vec::new(),
                         },
-                        read,
+                        PreviewSource {
+                            read,
+                            available: Arc::new(|| Ok(())),
+                        },
                     )))
                 },
                 "tauri://localhost".into(),
@@ -177,7 +188,7 @@ impl PreviewHost {
         .map_err(|_| BridgeFailure::plain("Could not check the HTML preview."))?
         .map_err(BridgeFailure::from)?;
 
-        let (manifest, read) = match preview {
+        let (manifest, source) = match preview {
             AttachmentHtmlPreview::Session(authorized) => authorized,
             AttachmentHtmlPreview::Archive {
                 archive_status,
@@ -217,7 +228,7 @@ impl PreviewHost {
             },
             pages: pages.clone(),
             lease: lease.clone(),
-            read: Mutex::new(Some(read)),
+            source: Mutex::new(Some(source)),
             connections: Arc::clone(&self.connections),
             reads: Arc::clone(&self.reads),
         });
@@ -290,6 +301,37 @@ impl PreviewHost {
         }
     }
 
+    /// Keep the preview a viewer still shows, unless it has ended or what it shows was
+    /// removed. `false` asks the viewer to open a new one.
+    async fn renew(&self, token: &str) -> bool {
+        let server = self.registry.lock().ok().and_then(|registry| {
+            registry
+                .listeners
+                .iter()
+                .find(|entry| entry.token == token)
+                .and_then(|entry| entry.server.upgrade())
+        });
+        let Some((server, source)) = server.and_then(|server| {
+            let source = server.source()?;
+            Some((server, source))
+        }) else {
+            return false;
+        };
+        let Ok(permit) = Arc::clone(&self.reads).acquire_owned().await else {
+            return false;
+        };
+        let checked = blocking(move || {
+            let _permit = permit;
+            (source.available)()
+        })
+        .await;
+        let served = matches!(checked, Ok(Ok(()))) && server.touch();
+        if !served {
+            self.close(token);
+        }
+        served
+    }
+
     fn authorize_external_link(&self, token: &str) -> Result<(), BridgeFailure> {
         let mut registry = self
             .registry
@@ -326,7 +368,11 @@ impl PreviewHost {
         for entry in &registry.listeners {
             entry.lease.send_replace(None);
             if let Some(server) = entry.server.upgrade() {
-                server.read.lock().unwrap_or_else(|e| e.into_inner()).take();
+                server
+                    .source
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
             }
         }
     }
@@ -393,7 +439,7 @@ struct Server {
     page_response: HtmlResponse,
     pages: Vec<String>,
     lease: watch::Sender<Option<Instant>>,
-    read: Mutex<Option<EntryReader>>,
+    source: Mutex<Option<PreviewSource>>,
     connections: Arc<Semaphore>,
     reads: Arc<Semaphore>,
 }
@@ -409,9 +455,9 @@ impl Server {
                 _ = activity.changed() => {
                     let last = *activity.borrow_and_update();
                     if last.is_none()
-                        && let Ok(mut read) = self.read.lock()
+                        && let Ok(mut source) = self.source.lock()
                     {
-                        read.take();
+                        source.take();
                     }
                     deadline = Self::deadline(last);
                 }
@@ -436,6 +482,22 @@ impl Server {
         }
     }
 
+    /// Restart the idle time of a preview that has not ended.
+    fn touch(&self) -> bool {
+        self.lease.send_if_modified(|activity| {
+            if activity.is_some_and(|last| Instant::now() < Self::deadline(Some(last))) {
+                *activity = Some(Instant::now());
+                true
+            } else {
+                false
+            }
+        })
+    }
+
+    fn source(&self) -> Option<PreviewSource> {
+        self.source.lock().ok().and_then(|source| source.clone())
+    }
+
     fn deadline(activity: Option<Instant>) -> Instant {
         match activity {
             Some(last) => last + SESSION_IDLE_TIMEOUT,
@@ -458,14 +520,7 @@ impl Server {
             Ok(request) => request,
             Err(status) => return response(&mut stream, status, ResponseBody::Empty, true).await,
         };
-        if !self.lease.send_if_modified(|activity| {
-            if activity.is_some_and(|last| Instant::now() < Self::deadline(Some(last))) {
-                *activity = Some(Instant::now());
-                true
-            } else {
-                false
-            }
-        }) {
+        if !self.touch() {
             return response(
                 &mut stream,
                 StatusCode::NOT_FOUND,
@@ -491,7 +546,7 @@ impl Server {
             let Ok(permit) = Arc::clone(&self.reads).acquire_owned().await else {
                 return Ok(());
             };
-            let Some(read) = self.read.lock().ok().and_then(|read| read.clone()) else {
+            let Some(PreviewSource { read, .. }) = self.source() else {
                 return Ok(());
             };
             let known_page = self.pages.contains(&request.path);
@@ -1015,17 +1070,23 @@ fn authorize_attachment<W: std::ops::Deref<Target = Workspace>>(
         let open = Arc::clone(&open);
         Arc::new(move |write| session.with_delivery(&*open()?, write))
     };
+    let available: Availability = {
+        let session = Arc::clone(&session);
+        let open = Arc::clone(&open);
+        Arc::new(move || session.ensure_available(&*open()?))
+    };
+    let read: EntryReader = Arc::new(move |path| {
+        Ok(CheckedEntry {
+            entry: session.read(&*open()?, path)?,
+            delivery: Some(Delivery {
+                guard: Arc::clone(&delivery),
+                max_burst_bytes: ATTACHMENT_DELIVERY_BURST_BYTES,
+            }),
+        })
+    });
     Ok(AttachmentHtmlPreview::Session((
         pages,
-        Arc::new(move |path| {
-            Ok(CheckedEntry {
-                entry: session.read(&*open()?, path)?,
-                delivery: Some(Delivery {
-                    guard: Arc::clone(&delivery),
-                    max_burst_bytes: ATTACHMENT_DELIVERY_BURST_BYTES,
-                }),
-            })
-        }),
+        PreviewSource { read, available },
     )))
 }
 
@@ -1036,25 +1097,28 @@ macro_rules! artifact_session {
         let (pages, session) = $started;
         let session = Arc::new(session);
         let open = Arc::new($open);
-        AttachmentHtmlPreview::Session((
-            pages,
-            Arc::new(move |path| {
-                let entry = session.read(&*open()?, path)?;
-                let delivery: Arc<DeliveryGuard> = {
-                    let session = Arc::clone(&session);
-                    let open = Arc::clone(&open);
-                    let path = path.to_owned();
-                    Arc::new(move |write| session.with_delivery(&*open()?, &path, write))
-                };
-                Ok(CheckedEntry {
-                    entry,
-                    delivery: Some(Delivery {
-                        guard: delivery,
-                        max_burst_bytes: $max_burst_bytes,
-                    }),
-                })
-            }),
-        ))
+        let available: Availability = {
+            let session = Arc::clone(&session);
+            let open = Arc::clone(&open);
+            Arc::new(move || session.ensure_available(&*open()?))
+        };
+        let read: EntryReader = Arc::new(move |path| {
+            let entry = session.read(&*open()?, path)?;
+            let delivery: Arc<DeliveryGuard> = {
+                let session = Arc::clone(&session);
+                let open = Arc::clone(&open);
+                let path = path.to_owned();
+                Arc::new(move |write| session.with_delivery(&*open()?, &path, write))
+            };
+            Ok(CheckedEntry {
+                entry,
+                delivery: Some(Delivery {
+                    guard: delivery,
+                    max_burst_bytes: $max_burst_bytes,
+                }),
+            })
+        });
+        AttachmentHtmlPreview::Session((pages, PreviewSource { read, available }))
     }};
 }
 
@@ -1166,6 +1230,15 @@ pub(crate) async fn open_html_preview(
     .await
 }
 
+/// Keep a preview whose viewer is still open.
+#[tauri::command]
+pub(crate) async fn renew_html_preview(
+    host: tauri::State<'_, PreviewHost>,
+    token: String,
+) -> Result<bool, BridgeFailure> {
+    Ok(host.renew(&token).await)
+}
+
 #[tauri::command]
 pub(crate) fn close_html_preview(host: tauri::State<'_, PreviewHost>, token: String) {
     host.close(&token);
@@ -1192,6 +1265,7 @@ mod tests;
 command_family![
     open_html_preview,
     close_html_preview,
+    renew_html_preview,
     open_html_preview_link: blocking,
     artifact_design,
     open_artifact_preview,

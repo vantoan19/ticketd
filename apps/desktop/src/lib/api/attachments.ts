@@ -276,6 +276,9 @@ const eagerAttachments: Pick<AttachmentsApi, EagerAttachmentMethodKey> = {
   async html(workspace: string, id: string) {
     return g.string().parse(await invoke("attachment_html", { workspace, id }));
   },
+  async renewHtmlPreview(token: string) {
+    return g.boolean().parse(await invoke("renew_html_preview", { token }));
+  },
   async closeHtmlPreview(token: string) {
     await invoke("close_html_preview", { token });
   },
