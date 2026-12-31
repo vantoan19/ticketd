@@ -266,7 +266,8 @@ describe("comments on a Design", () => {
         revision: 0,
       },
     });
-    screen.getByRole("button", {
+    // The pin stands once what waits is read again.
+    await screen.findByRole("button", {
       name: "Comment 1 on Pay $54.00 button. Waits for Send",
     });
     expect(at.sent("design_send")).toEqual([]);
