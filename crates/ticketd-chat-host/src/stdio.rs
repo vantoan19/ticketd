@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use ticketd_core::{ManagedWorktreeChild, ManagedWorktreeUse};
+use ticketd_core::{ChatProgramMarks, ManagedWorktreeChild, ManagedWorktreeUse, ProgramMark};
 use ticketd_process::{Frame, FrameBuffer, Overflow, OwnedChild};
 use tokio::io::{AsyncBufRead, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::process::Command;
@@ -32,6 +32,16 @@ tokio::task_local! {
 
 pub(crate) fn opening_worktree_use() -> Option<ManagedWorktreeUse> {
     OPENING_WORKTREE.try_with(Clone::clone).ok().flatten()
+}
+
+tokio::task_local! {
+    /// Where to mark the programs opened for a Chat's session. A probe, a version check
+    /// or a warm helper is opened outside it and leaves none.
+    pub(crate) static OPENING_CHAT_MARKS: ChatProgramMarks;
+}
+
+pub(crate) fn opening_chat_marks() -> Option<ChatProgramMarks> {
+    OPENING_CHAT_MARKS.try_with(Clone::clone).ok()
 }
 
 pub(crate) type Reader = Box<dyn AsyncRead + Send + Unpin>;
@@ -312,7 +322,11 @@ pub(crate) fn spawn_configured(
     if let Some(recording) = recording {
         command.current_dir(recording.work());
     }
-    let mut process = Process::spawn(command, opening_worktree_use().as_ref())?;
+    let mut process = Process::spawn(
+        command,
+        opening_worktree_use().as_ref(),
+        opening_chat_marks().as_ref(),
+    )?;
     let child = process.child()?;
     let missing = || io::Error::other("the process has no standard streams");
     let io = Io {
@@ -490,33 +504,69 @@ pub(crate) async fn read_probe_output(
 
 pub(crate) struct Process {
     child: Option<OwnedChild>,
+    evidence: Evidence,
+}
+
+/// What says a program may still run, removed once its exit is confirmed.
+#[derive(Default)]
+struct Evidence {
     worktree_child: Option<ManagedWorktreeChild>,
+    chat_mark: Option<ProgramMark>,
+}
+
+impl Evidence {
+    fn is_empty(&self) -> bool {
+        self.worktree_child.is_none() && self.chat_mark.is_none()
+    }
+
+    fn confirm_exit(&mut self) {
+        if let Some(marker) = self.worktree_child.take() {
+            marker.confirm_exit();
+        }
+        if let Some(mark) = self.chat_mark.take() {
+            mark.confirm_exit();
+        }
+    }
 }
 
 impl Process {
     pub(crate) fn spawn(
         command: Command,
         worktree: Option<&ManagedWorktreeUse>,
+        marks: Option<&ChatProgramMarks>,
     ) -> io::Result<Self> {
-        let worktree_child = worktree
-            .map(ManagedWorktreeUse::prepare_child)
+        let mut evidence = Evidence {
+            worktree_child: worktree
+                .map(ManagedWorktreeUse::prepare_child)
+                .transpose()
+                .map_err(io::Error::other)?,
+            chat_mark: None,
+        };
+        let spawned = marks
+            .map(ChatProgramMarks::reserve)
             .transpose()
-            .map_err(io::Error::other)?;
-        let child = match OwnedChild::spawn(command) {
+            .and_then(|mark| {
+                evidence.chat_mark = mark;
+                OwnedChild::spawn_recorded(command, |group| {
+                    evidence
+                        .chat_mark
+                        .as_ref()
+                        .map_or(Ok(()), |mark| mark.record_group(group))
+                })
+            });
+        let child = match spawned {
             Ok(child) => child,
             Err(cause) => {
-                if let Some(marker) = worktree_child {
-                    marker.confirm_exit();
-                }
+                evidence.confirm_exit();
                 return Err(cause);
             }
         };
         let id = child.id();
         let process = Self {
             child: Some(child),
-            worktree_child,
+            evidence,
         };
-        if let Some(marker) = &process.worktree_child {
+        if let Some(marker) = &process.evidence.worktree_child {
             marker
                 .record_pid(id.unwrap_or_default())
                 .map_err(io::Error::other)?;
@@ -532,9 +582,7 @@ impl Process {
 
     pub(crate) async fn exit_status(&mut self) -> io::Result<std::process::ExitStatus> {
         let status = self.child()?.wait().await?;
-        if let Some(marker) = self.worktree_child.take() {
-            marker.confirm_exit();
-        }
+        self.evidence.confirm_exit();
         Ok(status)
     }
 }
@@ -542,9 +590,13 @@ impl Process {
 impl Drop for Process {
     fn drop(&mut self) {
         // An adapter can lose contact or fail its open after spawning. Keep the
-        // shared claim in the reaper even if nobody still owns its protocol pipes.
-        let (Some(marker), Some(mut child)) = (self.worktree_child.take(), self.child.take())
-        else {
+        // shared claim and the mark in the reaper even if nobody still owns the
+        // protocol pipes.
+        if self.evidence.is_empty() {
+            return;
+        }
+        let mut evidence = std::mem::take(&mut self.evidence);
+        let Some(mut child) = self.child.take() else {
             return;
         };
         let _ = child.start_kill();
@@ -553,10 +605,10 @@ impl Drop for Process {
                 while child.wait().await.is_err() {
                     tokio::time::sleep(Duration::from_secs(1)).await;
                 }
-                marker.confirm_exit();
+                evidence.confirm_exit();
             });
         }
-        // A disappearing desktop leaves the durable marker for the next process.
+        // A disappearing desktop leaves the durable markers for the next process.
     }
 }
 
@@ -708,6 +760,25 @@ mod tests {
             ticketd_cli: None,
             secret: None,
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_chat_program_is_marked_until_its_group_is_seen_to_be_empty() {
+        let (dir, path) = ticketd_test_support::workspace::temp_workspace().unwrap();
+        let workspace = ticketd_core::Workspace::open(&path).unwrap();
+        let marks = workspace
+            .chat_program_marks("018f4d2c-0000-7000-8000-000000000001")
+            .unwrap();
+        let mut command = Command::new("/bin/sleep");
+        command.arg("30").current_dir(dir.path());
+
+        let mut process = Process::spawn(command, None, Some(&marks)).unwrap();
+        assert!(marks.may_be_live().unwrap());
+        process.kill().await;
+        process.exit_status().await.unwrap();
+
+        assert!(!marks.may_be_live().unwrap());
     }
 
     /// N2: a Chat's harness process carries the Chat's ID, so the ticketd CLI it runs

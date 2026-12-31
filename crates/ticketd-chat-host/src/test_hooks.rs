@@ -72,3 +72,9 @@ pub(crate) fn warm_opener(path: &std::path::Path) -> crate::WorkspaceOpener {
     let session = ticketd_core::WorkspaceSession::for_file(path).unwrap();
     Arc::new(move || session.workspace())
 }
+
+/// Stands in for the mark a real program leaves when an adapter spawns it: reserved
+/// during `open`, and to be confirmed once the fake's program has "exited".
+pub fn mark_opening_program() -> Option<ticketd_core::ProgramMark> {
+    crate::stdio::opening_chat_marks()?.reserve().ok()
+}

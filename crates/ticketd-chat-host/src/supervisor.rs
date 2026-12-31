@@ -3124,7 +3124,9 @@ impl Supervisor {
                     let task_runs = workspace
                         .chat_background_task_runs(&admission_chat.id)
                         .unwrap_or_default();
+                    let marks = workspace.chat_program_marks(&admission_chat.id)?;
                     Ok((
+                        marks,
                         folder,
                         worktree_use,
                         silent_link_seq,
@@ -3142,6 +3144,7 @@ impl Supervisor {
                     .map_err(|error| error.to_string())
                     .and_then(|result| result.map_err(|error| error.to_string()));
                 let (
+                    marks,
                     folder,
                     worker_use,
                     silent_link_seq,
@@ -3211,9 +3214,9 @@ impl Supervisor {
                     },
                 );
                 request.secret = session.as_ref().map(|session| session.secret);
-                let result = crate::stdio::OPENING_WORKTREE
-                    .scope(worker_use.clone(), adapter.open(request))
-                    .await;
+                let opening =
+                    crate::stdio::OPENING_WORKTREE.scope(worker_use.clone(), adapter.open(request));
+                let result = crate::stdio::OPENING_CHAT_MARKS.scope(marks, opening).await;
                 let session = if result.is_ok() { session } else { None };
                 let context = if result.is_ok() { context } else { Ok(None) };
                 let (accepted, received) = oneshot::channel();
@@ -3594,15 +3597,19 @@ impl Supervisor {
         }
         if let Some(runtime) = taken_runtime
             && !self.closing
-            && (self.unattended.is_some() || runtime.worktree_use.is_some())
         {
             // Losing the protocol does not prove the process has exited.
-            self.lifecycle.retire_runtime(
-                &self.chat_id,
-                runtime.handle,
-                true,
-                runtime.worktree_use,
-            );
+            if self.unattended.is_some() || runtime.worktree_use.is_some() {
+                self.lifecycle.retire_runtime(
+                    &self.chat_id,
+                    runtime.handle,
+                    true,
+                    runtime.worktree_use,
+                );
+            } else {
+                self.lifecycle
+                    .keep_lost_runtime(&self.chat_id, runtime.handle);
+            }
         }
         if self.closing {
             // `stop_runtime` settles what was open, with its own reason.
