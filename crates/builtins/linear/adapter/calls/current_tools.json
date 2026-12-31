@@ -1,0 +1,513 @@
+[
+  {
+    "name": "RetrieveEntities",
+    "inputSchema": {
+      "$defs": {
+        "EntitySelection": {
+          "additionalProperties": {
+            "$ref": "#/$defs/FieldSelection"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "FieldSelection": {
+          "anyOf": [
+            {
+              "const": true,
+              "type": "boolean"
+            },
+            {
+              "properties": {
+                "grep": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "properties": {
+                        "context": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "mode": {
+                          "enum": ["text", "rich"],
+                          "type": "string"
+                        },
+                        "pattern": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["pattern"],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "limit": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "offset": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "select": {
+                  "$ref": "#/$defs/EntitySelection"
+                }
+              },
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "entities": {
+          "items": {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "Issue",
+                  "IssueDraft",
+                  "Project",
+                  "ProjectDraft",
+                  "ProjectMilestone",
+                  "ProjectUpdate",
+                  "Initiative",
+                  "InitiativeUpdate",
+                  "CustomView",
+                  "Dashboard",
+                  "Document",
+                  "PullRequest",
+                  "Customer",
+                  "CustomerNeed",
+                  "User",
+                  "Team",
+                  "WorkflowState",
+                  "Template",
+                  "Release",
+                  "ReleaseNote",
+                  "ReleasePipeline",
+                  "Cycle",
+                  "Notification",
+                  "AiPrompt",
+                  "AiPromptMemory",
+                  "WorkflowDefinition",
+                  "LocalCodingWorker"
+                ],
+                "type": "string"
+              }
+            },
+            "required": ["type", "id"],
+            "type": "object"
+          },
+          "maxItems": 10,
+          "type": "array"
+        },
+        "selectByType": {
+          "additionalProperties": {
+            "$ref": "#/$defs/EntitySelection"
+          },
+          "propertyNames": {
+            "enum": [
+              "Issue",
+              "IssueDraft",
+              "Project",
+              "ProjectDraft",
+              "ProjectMilestone",
+              "ProjectUpdate",
+              "Initiative",
+              "InitiativeUpdate",
+              "CustomView",
+              "Dashboard",
+              "Document",
+              "PullRequest",
+              "Customer",
+              "CustomerNeed",
+              "User",
+              "Team",
+              "WorkflowState",
+              "Template",
+              "Release",
+              "ReleaseNote",
+              "ReleasePipeline",
+              "Cycle",
+              "Notification",
+              "AiPrompt",
+              "AiPromptMemory",
+              "WorkflowDefinition",
+              "LocalCodingWorker"
+            ],
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": ["entities"],
+      "type": "object"
+    },
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "CreateIssue",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": ["string", "null"]
+        },
+        "priority": {
+          "anyOf": [
+            {
+              "properties": {
+                "type": {
+                  "enum": ["No priority", "Urgent", "High", "Medium", "Low"],
+                  "type": "string"
+                }
+              },
+              "required": ["type"],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "value": {
+                  "type": "number"
+                }
+              },
+              "required": ["value"],
+              "type": "object"
+            },
+            {
+              "type": "number"
+            }
+          ]
+        },
+        "project": {
+          "properties": {
+            "id": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          },
+          "required": ["id"],
+          "type": "object"
+        },
+        "team": {
+          "anyOf": [
+            {
+              "properties": {
+                "id": {
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                  "type": "string"
+                }
+              },
+              "required": ["id"],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "key": {
+                  "maxLength": 7,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": ["key"],
+              "type": "object"
+            }
+          ]
+        },
+        "title": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["title"],
+      "type": "object"
+    },
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    }
+  },
+  {
+    "name": "UpdateIssue",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "patch",
+                        "type": "string"
+                      },
+                      "value": {
+                        "maxLength": 500000,
+                        "type": "string"
+                      }
+                    },
+                    "required": ["type", "value"],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "replace",
+                        "type": "string"
+                      },
+                      "value": {
+                        "maxLength": 500000,
+                        "type": "string"
+                      }
+                    },
+                    "required": ["type", "value"],
+                    "type": "object"
+                  }
+                ]
+              },
+              "maxItems": 100,
+              "minItems": 1,
+              "type": "array"
+            }
+          ]
+        },
+        "issue": {
+          "properties": {
+            "id": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          },
+          "required": ["id"],
+          "type": "object"
+        },
+        "priority": {
+          "anyOf": [
+            {
+              "properties": {
+                "type": {
+                  "enum": ["No priority", "Urgent", "High", "Medium", "Low"],
+                  "type": "string"
+                }
+              },
+              "required": ["type"],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "value": {
+                  "type": "number"
+                }
+              },
+              "required": ["value"],
+              "type": "object"
+            },
+            {
+              "type": "number"
+            }
+          ]
+        },
+        "project": {
+          "anyOf": [
+            {
+              "properties": {
+                "id": {
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                  "type": "string"
+                }
+              },
+              "required": ["id"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "anyOf": [
+            {
+              "properties": {
+                "id": {
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                  "type": "string"
+                }
+              },
+              "required": ["id"],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "type": {
+                  "enum": [
+                    "triage",
+                    "backlog",
+                    "unstarted",
+                    "started",
+                    "completed",
+                    "canceled",
+                    "duplicate"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": ["type"],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "name": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": ["name"],
+              "type": "object"
+            }
+          ]
+        },
+        "title": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["issue"],
+      "type": "object"
+    },
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    }
+  },
+  {
+    "name": "PostComment",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "maxLength": 100000,
+          "type": "string"
+        },
+        "target": {
+          "oneOf": [
+            {
+              "properties": {
+                "anchor": {
+                  "properties": {
+                    "after": {
+                      "maxLength": 10000,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "before": {
+                      "maxLength": 10000,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "text": {
+                      "maxLength": 10000,
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": ["text"],
+                  "type": "object"
+                },
+                "id": {
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                  "type": "string"
+                },
+                "type": {
+                  "enum": ["Document", "ProjectMilestone"],
+                  "type": "string"
+                }
+              },
+              "required": ["type", "id", "anchor"],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "anchor": {
+                  "properties": {
+                    "after": {
+                      "maxLength": 10000,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "before": {
+                      "maxLength": 10000,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "text": {
+                      "maxLength": 10000,
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": ["text"],
+                  "type": "object"
+                },
+                "id": {
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                  "type": "string"
+                },
+                "type": {
+                  "enum": ["Issue", "Project", "Initiative"],
+                  "type": "string"
+                }
+              },
+              "required": ["type", "id"],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "required": ["body", "target"],
+      "type": "object"
+    },
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false
+    }
+  }
+]

@@ -1370,6 +1370,8 @@ fn plugin_add_requests_review_without_reading_or_installing_the_folder() {
             Err(error) => panic!("{error}"),
         }
     };
+    // On macOS an accepted connection is nonblocking like its listener.
+    stream.set_nonblocking(false).unwrap();
     let mut line = String::new();
     BufReader::new(&stream).read_line(&mut line).unwrap();
     let request: PluginFolderIpcRequest = serde_json::from_str(&line).unwrap();

@@ -1,17 +1,29 @@
 //! The `design` part of the app channel. It names the caller from the live session, finds
-//! that caller's scratchpad and hands the command to core.
+//! that caller's scratchpad and hands the command to core. A look is also drawn here.
+
+use std::sync::Arc;
 
 use ticketd_chat_host::{CallerAdmission, caller_scratchpad};
 use ticketd_core::app_channel::{AppCommand, AppReply};
-use ticketd_core::{DesignCommand, Error};
+use ticketd_core::{DesignAnswer, DesignCommand, Error};
 
 use crate::app_channel::AppPart;
+use crate::design_look::Looker;
 use crate::terminal::registry::OpenWorkspaceFn;
 
-pub(crate) fn part(open_workspace: OpenWorkspaceFn) -> AppPart {
+pub(crate) fn part(open_workspace: OpenWorkspaceFn, looker: Looker) -> AppPart {
+    let looker = Arc::new(looker);
     AppPart::new("design", move |caller, command| {
         let open_workspace = open_workspace.clone();
+        let looker = Arc::clone(&looker);
         async move {
+            let parsed = DesignCommand::from_words(&command.words);
+            if let Ok(look @ DesignCommand::Look { .. }) = parsed {
+                let looked = looker.look(open_workspace, caller, look).await;
+                return reply(
+                    looked.and_then(|looked| Ok(serde_json::to_value(DesignAnswer::Look(looked))?)),
+                );
+            }
             match tokio::task::spawn_blocking(move || process(open_workspace, caller, command))
                 .await
             {
@@ -20,6 +32,13 @@ pub(crate) fn part(open_workspace: OpenWorkspaceFn) -> AppPart {
             }
         }
     })
+}
+
+fn reply(answer: Result<serde_json::Value, Error>) -> AppReply {
+    match answer {
+        Ok(output) => AppReply::Success { output },
+        Err(error) => AppReply::error(error.kind().code(), error.to_string()),
+    }
 }
 
 fn process(
@@ -42,10 +61,7 @@ fn process(
         let answer = workspace.design_command(command, &caller.caller(), &scratchpad, &check)?;
         Ok(serde_json::to_value(answer)?)
     };
-    match answered() {
-        Ok(output) => AppReply::Success { output },
-        Err(error) => AppReply::error(error.kind().code(), error.to_string()),
-    }
+    reply(answered())
 }
 
 #[cfg(test)]

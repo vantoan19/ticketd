@@ -4,8 +4,9 @@ use serde_json::{Value, json};
 use ticketd_core::{
     connector_calls::{ConnectorApprovalPreview, ConnectorChangePassage},
     connector_setup::{
-        ConnectorId, LINEAR_CHANGES, LINEAR_CREATE_ISSUE, LINEAR_MCP_ADDRESS, PluginConnectorId,
-        ToolKind, ToolShape, linear_change_tool,
+        ConnectorId, LINEAR_CHANGES, LINEAR_ISSUE_READS, LINEAR_MCP_ADDRESS, LINEAR_READ_COMMENTS,
+        LINEAR_READ_ISSUE, LINEAR_RETRIEVE, LinearAction, PluginConnectorId, ToolKind, ToolShape,
+        linear_change_tool, linear_issue_read,
     },
 };
 use url::Url;
@@ -21,12 +22,14 @@ use crate::reads::{
 };
 
 pub const CONNECTOR: &str = "linear";
-pub(in crate::builtins) const UPDATE: &str = "update_issue";
-const COMMENT: &str = "create_comment";
 const ISSUE: &str = "get_issue";
+const LIST_COMMENTS: &str = "list_comments";
 const LIST_ISSUES: &str = "ListIssues";
 const LIST_PROJECTS: &str = "ListProjects";
 const LIST_TEAMS: &str = "ListTeams";
+
+const ISSUE_INPUT: &str = "The issue's key, such as APP-12, or its UUID.";
+const ISSUE_UUID: &str = "The issue's UUID. Read the issue to get it.";
 
 struct KnownRead {
     name: &'static str,
@@ -51,7 +54,7 @@ const READS: &[KnownRead] = &[
         target: "an issue",
     },
     KnownRead {
-        name: "list_comments",
+        name: LIST_COMMENTS,
         description: "Read comments",
         target: "issue comments",
     },
@@ -76,6 +79,16 @@ const READS: &[KnownRead] = &[
         target: "a team",
     },
     KnownRead {
+        name: LINEAR_READ_ISSUE,
+        description: "Read an issue",
+        target: "an issue",
+    },
+    KnownRead {
+        name: LINEAR_READ_COMMENTS,
+        description: "Read comments",
+        target: "issue comments",
+    },
+    KnownRead {
         name: LIST_ISSUES,
         description: "List issues",
         target: "issues",
@@ -92,8 +105,15 @@ const READS: &[KnownRead] = &[
     },
 ];
 
+/// Whether Linear lists a tool that ticketd uses only to read.
 pub(super) fn is_reviewed_tool(name: &str) -> bool {
-    READS.iter().any(|tool| tool.name == name)
+    name == LINEAR_RETRIEVE
+        || (linear_issue_read(name).is_none() && READS.iter().any(|tool| tool.name == name))
+}
+
+/// Whether ticketd can offer at least one narrow read through this tool.
+pub(super) fn offers_issue_reads(input: &Value) -> bool {
+    LINEAR_ISSUE_READS.iter().any(|read| read.supports(input))
 }
 
 impl KnownRead {
@@ -111,6 +131,24 @@ impl KnownRead {
             LIST_TEAMS => json!({
                 "type": "object",
                 "properties": {"query": {"type": "string"}, "limit": {"type": "integer"}}
+            }),
+            LINEAR_READ_ISSUE => json!({
+                "type": "object",
+                "properties": {"id": {"type": "string", "description": ISSUE_INPUT}},
+                "required": ["id"],
+                "additionalProperties": false
+            }),
+            LINEAR_READ_COMMENTS => json!({
+                "type": "object",
+                "properties": {
+                    "issueId": {"type": "string", "description": ISSUE_INPUT},
+                    "offset": {
+                        "type": "integer", "minimum": 0,
+                        "description": "How many comments to skip. One read returns up to 50."
+                    }
+                },
+                "required": ["issueId"],
+                "additionalProperties": false
             }),
             _ => json!({
                 "type": "object",
@@ -172,15 +210,30 @@ impl RemoteConnector for LinearTools {
         LINEAR_CHANGES
             .iter()
             .map(|tool| {
-                let (fields, required): (&[&str], &[&str]) = match tool.name {
-                    LINEAR_CREATE_ISSUE => (&["team", "title", "description"], &["team", "title"]),
-                    UPDATE => (&["id", "title", "description", "state"], &["id"]),
-                    COMMENT => (&["issueId", "body"], &["issueId", "body"]),
-                    _ => (&[], &[]),
+                let (fields, required): (&[&str], &[&str]) = match tool.action {
+                    LinearAction::CreateIssue => {
+                        (&["team", "title", "description"], &["team", "title"])
+                    }
+                    LinearAction::UpdateIssue => {
+                        (&["id", "title", "description", "state"], &["id"])
+                    }
+                    LinearAction::Comment => (&["issueId", "body"], &["issueId", "body"]),
                 };
                 let properties: Input = fields
                     .iter()
-                    .map(|field| ((*field).into(), json!({"type": "string"})))
+                    .map(|field| {
+                        let guidance = match *field {
+                            "id" | "issueId" => ISSUE_UUID,
+                            "team" => "The team's key, such as APP, or its UUID.",
+                            "state" => "The name of the status, such as In Progress.",
+                            _ => "",
+                        };
+                        let mut property = json!({"type": "string"});
+                        if tool.nested() && !guidance.is_empty() {
+                            property["description"] = guidance.into();
+                        }
+                        ((*field).into(), property)
+                    })
                     .collect();
                 ReadTool {
                     connector: CONNECTOR.into(),
@@ -198,15 +251,22 @@ impl RemoteConnector for LinearTools {
     }
 
     fn wire_tool<'a>(&self, tool: &'a str) -> &'a str {
+        if linear_issue_read(tool).is_some() {
+            return LINEAR_RETRIEVE;
+        }
         linear_change_tool(tool).map_or(tool, |tool| tool.wire)
     }
 
     fn supports(&self, tool: &str, input: &Value) -> bool {
+        if let Some(read) = linear_issue_read(tool) {
+            return read.supports(input);
+        }
         linear_change_tool(tool).is_none_or(|tool| tool.supports(input))
     }
 
     fn discovered_tool(&self, mut tool: ReadTool, schema: &ToolShape) -> ReadTool {
-        if schema.kind == ToolKind::Read {
+        // The current service's own schema describes reads ticketd never sends.
+        if schema.kind == ToolKind::Read && linear_issue_read(&tool.tool).is_none() {
             tool.input = schema.input.clone();
         }
         tool
@@ -238,6 +298,18 @@ impl RemoteConnector for LinearTools {
             .iter()
             .find(|entry| entry.name == tool)
             .ok_or_else(changed)?;
+        if let Some(read) = linear_issue_read(tool.name) {
+            issue_id(&input, read.issue)?;
+            let known = |(name, value): (&String, &Value)| {
+                name == read.issue
+                    || (tool.name == LINEAR_READ_COMMENTS && name == "offset" && value.is_u64())
+            };
+            if !input.iter().all(known) {
+                return Err(ReadError::invalid(
+                    "Use only the fields shown for this Linear tool.",
+                ));
+            }
+        }
         let mut call = PreparedRead {
             tool: tool.name.into(),
             place: tool.target.into(),
@@ -255,6 +327,13 @@ impl RemoteConnector for LinearTools {
         Ok(call)
     }
 
+    fn read_arguments(&self, tool: &str, _: &Value, input: Input) -> Result<Input, ReadError> {
+        match linear_issue_read(tool) {
+            Some(read) => read.request(&input).ok_or_else(changed),
+            None => Ok(input),
+        }
+    }
+
     fn prepare_change(&self, tool: &str, input: Input) -> Result<PreparedChange, ReadError> {
         let tool = linear_change_tool(tool).ok_or_else(changed)?;
         let mut input = input;
@@ -265,8 +344,16 @@ impl RemoteConnector for LinearTools {
                 *value = Value::String(uuid.to_string());
             }
         }
-        let (target, place, comparison, preview) = match tool.name {
-            LINEAR_CREATE_ISSUE => {
+        let compare = |issue: &str, names_only| {
+            Ok::<_, ReadError>(ComparisonSource {
+                snapshot_fields: Vec::new(),
+                names_only,
+                tool: tool.comparison_read.ok_or_else(changed)?.into(),
+                input: tool.comparison_input(issue).ok_or_else(changed)?,
+            })
+        };
+        let (target, place, comparison, preview) = match tool.action {
+            LinearAction::CreateIssue => {
                 allowed(&input, &["team", "title", "description"])?;
                 let team = required(&input, "team")?;
                 let title = required(&input, "title")?;
@@ -276,7 +363,7 @@ impl RemoteConnector for LinearTools {
                     .unwrap_or_default();
                 (
                     named(title),
-                    team.into(),
+                    team.to_owned(),
                     None,
                     Some(ConnectorApprovalPreview::Page {
                         title: title.into(),
@@ -284,7 +371,7 @@ impl RemoteConnector for LinearTools {
                     }),
                 )
             }
-            UPDATE => {
+            LinearAction::UpdateIssue => {
                 allowed(&input, &["id", "title", "description", "state"])?;
                 let id = issue_id(&input, "id")?;
                 if input.len() <= 1 {
@@ -300,35 +387,31 @@ impl RemoteConnector for LinearTools {
                 }
                 (
                     issue_name(id),
-                    id.into(),
-                    Some(ComparisonSource {
-                        snapshot_fields: Vec::new(),
-                        tool: tool.comparison_read.ok_or_else(changed)?.into(),
-                        input: tool.comparison_input(id).ok_or_else(changed)?,
-                    }),
+                    id.to_owned(),
+                    Some(compare(id, false)?),
                     None,
                 )
             }
-            COMMENT => {
+            LinearAction::Comment => {
                 allowed(&input, &["issueId", "body"])?;
                 let issue = issue_id(&input, "issueId")?;
                 let body = required(&input, "body")?;
+                let comparison = tool.nested().then(|| compare(issue, true)).transpose()?;
                 (
                     issue_name(issue),
-                    issue.into(),
-                    None,
+                    issue.to_owned(),
+                    comparison,
                     Some(ConnectorApprovalPreview::Comment {
                         markdown: body.into(),
                     }),
                 )
             }
-            _ => return Err(changed()),
         };
         Ok(PreparedChange {
-            action: match tool.name {
-                LINEAR_CREATE_ISSUE => "create an issue",
-                COMMENT => "comment on an issue",
-                _ => "change an issue",
+            action: match tool.action {
+                LinearAction::CreateIssue => "create an issue",
+                LinearAction::UpdateIssue => "change an issue",
+                LinearAction::Comment => "comment on an issue",
             }
             .into(),
             comparison,
@@ -336,20 +419,30 @@ impl RemoteConnector for LinearTools {
             place,
             link: None,
             target,
-            input,
+            input: if tool.nested() {
+                nested(tool.action, input)?
+            } else {
+                input
+            },
         })
     }
 
     fn compared_item(&self, _: &PreparedChange, current: &ReadAnswer) -> Option<ItemName> {
         let observations: Vec<Value> = serde_json::from_str(&current.text).ok()?;
         let issue = observations.first()?;
+        // A request can name the issue by its UUID.
+        let key = issue
+            .get("identifier")
+            .and_then(Value::as_str)
+            .filter(|id| reference(id))
+            .map(str::to_owned);
         Some(ItemName {
-            // A request can name the issue by its UUID.
-            target: issue
-                .get("identifier")
+            target: key.clone(),
+            key,
+            link: issue
+                .get("url")
                 .and_then(Value::as_str)
-                .filter(|id| reference(id))
-                .map(str::to_owned),
+                .and_then(linear_link),
             ..ItemName::keyed(issue.get("title")?.as_str()?)?
         })
     }
@@ -362,6 +455,22 @@ impl RemoteConnector for LinearTools {
         let observations: Vec<Value> =
             serde_json::from_str(&current.text).map_err(|_| unexpected())?;
         let (first, others) = observations.split_first().ok_or_else(unexpected)?;
+        if change
+            .comparison
+            .as_ref()
+            .is_some_and(|source| source.names_only)
+        {
+            // A person approves the comment by this key and title.
+            let named = self
+                .compared_item(change, &current)
+                .is_some_and(|item| item.key.is_some());
+            let id = destination(&change.input).ok_or_else(unexpected)?;
+            return if named && matches_issue(first, id) {
+                Ok(Vec::new())
+            } else {
+                Err(unexpected())
+            };
+        }
         let passages = comparison_passages(change, first)?;
         for other in others {
             if first
@@ -385,6 +494,14 @@ impl RemoteConnector for LinearTools {
         call: &PreparedRead,
         result: Value,
     ) -> Result<ReadAnswer, ReadError> {
+        if linear_issue_read(&call.tool).is_some() {
+            let issue = retrieved_issue(call, &result)?;
+            return Ok(ReadAnswer {
+                text: json!([issue]).to_string(),
+                link: None,
+                target: issue_reference(call),
+            });
+        }
         // An ordinary read chooses a representation to display. Approval needs
         // evidence from every representation about the fields being changed.
         let text = text_content(&result);
@@ -403,6 +520,18 @@ impl RemoteConnector for LinearTools {
     }
 
     fn project_read(&self, call: &PreparedRead, result: Value) -> Result<ReadAnswer, ReadError> {
+        if linear_issue_read(&call.tool).is_some() {
+            let issue = retrieved_issue(call, &result)?;
+            let text_of = |field| issue.get(field).and_then(Value::as_str);
+            return Ok(ReadAnswer {
+                link: text_of("url").and_then(linear_link),
+                // Linear also finds an issue by a key it had before it moved.
+                target: text_of("identifier")
+                    .filter(|key| reference(key))
+                    .map(|key| read_target(call, key)),
+                text: issue.to_string(),
+            });
+        }
         let text = text_content(&result);
         let text = if text.is_empty() {
             result
@@ -429,6 +558,9 @@ impl RemoteConnector for LinearTools {
             return Err(unexpected());
         }
         let structured = result.get("structuredContent");
+        if is_nested(&call.input) {
+            return project_nested_change(&call.input, structured.ok_or_else(unexpected)?);
+        }
         let text = text_content(&result);
         let body: Value = if text.is_empty() {
             structured.cloned().ok_or_else(unexpected)?
@@ -511,14 +643,16 @@ fn comparison_passages(
     change: &PreparedChange,
     issue: &Value,
 ) -> Result<Vec<ConnectorChangePassage>, ReadError> {
-    let id = issue_id(&change.input, "id")?;
+    let id = destination(&change.input).ok_or_else(unexpected)?;
     if !matches_issue(issue, id) {
         return Err(unexpected());
     }
     ["title", "description", "state"]
         .into_iter()
         .filter_map(|field| {
-            let after = change.input.get(field)?.as_str()?;
+            let after = change.input.get(field)?;
+            // Linear's current service takes a status as an object.
+            let after = after.get("name").unwrap_or(after).as_str()?;
             let before = match field {
                 "description" if issue.get(field) == Some(&Value::Null) => Some(""),
                 "state" => {
@@ -643,17 +777,158 @@ fn linear_link(value: &str) -> Option<String> {
 // Only a credential-checked issue reference becomes a persisted Step label.
 fn issue_reference(call: &PreparedRead) -> Option<String> {
     let field = match call.tool.as_ref() {
-        ISSUE => "id",
-        "list_comments" => "issueId",
+        ISSUE | LINEAR_READ_ISSUE => "id",
+        LIST_COMMENTS | LINEAR_READ_COMMENTS => "issueId",
         _ => return None,
     };
     let id = call.input.get(field)?.as_str()?;
-    reference(id).then(|| {
-        if call.tool == "list_comments" {
-            format!("comments on {id}")
-        } else {
-            id.into()
+    reference(id).then(|| read_target(call, id))
+}
+
+fn read_target(call: &PreparedRead, key: &str) -> String {
+    if matches!(call.tool.as_ref(), LIST_COMMENTS | LINEAR_READ_COMMENTS) {
+        format!("comments on {key}")
+    } else {
+        key.into()
+    }
+}
+
+/// Build a request for Linear's current service from ticketd's flat inputs. Its
+/// changes accept only a UUID for an issue.
+fn nested(action: LinearAction, mut input: Input) -> Result<Input, ReadError> {
+    let mut take = |field: &str| input.remove(field).unwrap_or_default();
+    let (field, destination) = match action {
+        LinearAction::CreateIssue => {
+            let team = take("team");
+            let key = if is_uuid(&team) { "id" } else { "key" };
+            ("team", json!({key: team}))
         }
+        LinearAction::UpdateIssue => ("issue", json!({"id": take("id")})),
+        LinearAction::Comment => ("target", json!({"type": "Issue", "id": take("issueId")})),
+    };
+    if action != LinearAction::CreateIssue && !is_uuid(&destination["id"]) {
+        return Err(ReadError::invalid(
+            "Give the issue's UUID. Read the issue first to get it.",
+        ));
+    }
+    if let Some(state) = input.get_mut("state") {
+        if is_uuid(state) {
+            return Err(ReadError::invalid(
+                "Give the name of the status, such as In Progress.",
+            ));
+        }
+        *state = json!({"name": state.take()});
+    }
+    input.insert(field.into(), destination);
+    Ok(input)
+}
+
+fn is_uuid(value: &Value) -> bool {
+    value.as_str().is_some_and(|id| Uuid::parse_str(id).is_ok())
+}
+
+fn is_nested(input: &Input) -> bool {
+    ["team", "issue", "target"]
+        .into_iter()
+        .any(|field| input.get(field).is_some_and(Value::is_object))
+}
+
+/// The issue a change affects, in either form of request.
+fn destination(input: &Input) -> Option<&str> {
+    ["issue", "target"]
+        .into_iter()
+        .find_map(|field| input.get(field)?.get("id"))
+        .or_else(|| input.get("id"))
+        .or_else(|| input.get("issueId"))?
+        .as_str()
+}
+
+/// The one issue a narrow read asked for, with only the fields it asked for.
+fn retrieved_issue(call: &PreparedRead, result: &Value) -> Result<Value, ReadError> {
+    let read = linear_issue_read(&call.tool).ok_or_else(changed)?;
+    let id = issue_id(&call.input, read.issue)?;
+    let found = result
+        .pointer("/structuredContent/entities")
+        .and_then(Value::as_array)
+        .ok_or_else(unexpected)?;
+    let issue = match found.as_slice() {
+        [issue] => issue.as_object().ok_or_else(unexpected)?,
+        // Linear leaves out an issue it cannot show instead of refusing the read.
+        [] => {
+            return Err(ReadError {
+                code: "service_refused",
+                why: "Linear did not find this issue.".into(),
+                next: "Check the issue’s key and the signed-in account’s access to it.",
+            });
+        }
+        _ => return Err(unexpected()),
+    };
+    let same_id = Uuid::parse_str(id).is_err() || matches_issue(&Value::Object(issue.clone()), id);
+    if issue.get("type").and_then(Value::as_str) != Some("Issue") || !same_id {
+        return Err(unexpected());
+    }
+    Ok(issue
+        .iter()
+        .filter(|(field, _)| read.fields.contains(&field.as_str()))
+        .map(|(field, value)| (field.clone(), value.clone()))
+        .collect())
+}
+
+/// Linear's current service confirms a change with the item's identity alone.
+fn project_nested_change(input: &Input, body: &Value) -> Result<ReadAnswer, ReadError> {
+    let text_of = |item: &Value, field: &str| {
+        item.get(field)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(unexpected)
+    };
+    if contradictory_change(body) {
+        return Err(unexpected());
+    }
+    if input.contains_key("target") {
+        let comment = body.get("comment").ok_or_else(unexpected)?;
+        let parent = comment.get("parent").ok_or_else(unexpected)?;
+        let issue = destination(input).ok_or_else(unexpected)?;
+        if !is_uuid(&comment["id"])
+            || text_of(parent, "type")? != "Issue"
+            || !matches_issue(parent, issue)
+        {
+            return Err(unexpected());
+        }
+        return Ok(ReadAnswer {
+            text: json!({"id": comment["id"], "issueId": issue}).to_string(),
+            link: None,
+            target: None,
+        });
+    }
+    let issue = body.get("issue").ok_or_else(unexpected)?;
+    let identifier = text_of(issue, "identifier")?;
+    let same_place = match destination(input) {
+        Some(id) => matches_issue(issue, id),
+        // An issue's key starts with the key of its team.
+        None => input
+            .get("team")
+            .and_then(|team| team.get("key"))
+            .and_then(Value::as_str)
+            .is_none_or(|team| {
+                identifier
+                    .split_once('-')
+                    .is_some_and(|(prefix, _)| prefix.eq_ignore_ascii_case(team))
+            }),
+    };
+    // Linear trims a title and joins the spaces inside it.
+    let words = |title: &str| title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let same_title = match input.get("title").and_then(Value::as_str) {
+        Some(title) => words(&text_of(issue, "title")?) == words(title),
+        None => true,
+    };
+    if !is_uuid(&issue["id"]) || !reference(&identifier) || !same_place || !same_title {
+        return Err(unexpected());
+    }
+    Ok(ReadAnswer {
+        text: json!({"id": issue["id"], "identifier": identifier}).to_string(),
+        link: None,
+        target: Some(identifier),
     })
 }
 
@@ -671,4 +946,4 @@ fn reference(id: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::builtins) mod tests;
