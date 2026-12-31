@@ -283,3 +283,54 @@ test("Choosing an older version keeps the focus on it in the history", async () 
     screen.getByRole("button", { name: /^v1/ }),
   );
 });
+
+test("a Design whose File was removed says so on its page and leads back to Artifacts", async () => {
+  const view = {
+    ...artifactView,
+    artifact_type: "design",
+    title: "Checkout",
+    links: [],
+    files: [
+      {
+        name: "index.html",
+        role: "primary",
+        primary: true,
+        file_id: "file-1",
+        filename: "index.html",
+        size_bytes: 1,
+        locator: "file-1/index.html",
+        target: null,
+        missing: "its File was removed",
+        removed: true,
+      },
+    ],
+  };
+  mockIPC((command) => {
+    if (command === "artifact_open") return view;
+    if (command === "artifact_library") return { entries: [], total: 0 };
+    return undefined;
+  });
+  render(
+    <TestReads signal={fakeChangeSignal()}>
+      <ArtifactsPage
+        places={{
+          recall: <T,>() =>
+            ({
+              ...freshArtifactsPlace,
+              open: { id: view.id, version: null },
+            }) as T,
+          remember: () => {},
+        }}
+        onOpenChat={() => {}}
+        links={{ ticket: () => {}, plan: () => {}, document: () => {} }}
+      />
+    </TestReads>,
+  );
+  await screen.findByText("This File was removed");
+  screen.getByText("Checkout can no longer show its screens or pictures.");
+  expect(screen.queryByRole("button", { name: /Retry/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Back to Artifacts" }));
+  await waitFor(() =>
+    expect(screen.queryByText("This File was removed")).toBeNull(),
+  );
+});

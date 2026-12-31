@@ -372,7 +372,7 @@ async fn take(
     let readable = {
         let session = Arc::clone(session);
         let file = job.destination.file.clone();
-        blocking(move || session.read(&*open_workspace()?, &file).map(drop)).await
+        blocking(move || session.read(&file).map(drop)).await
     };
     if !matches!(readable, Ok(Ok(()))) {
         previews.close(&versions.remove(at).1.token);

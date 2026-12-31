@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { keepPreviewAlive } from "@/features/attachments/html-preview-session";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
 import {
@@ -9,6 +9,7 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
+import { useOnWorkspaceChange } from "@/lib/workspace-change";
 
 export type DesignPreview =
   | { state: "loading" }
@@ -28,14 +29,17 @@ export function useDesignPreview(artifactId: string, versionId: string) {
   const [attempt, setAttempt] = useState(0);
   const key = `${artifactId}/${versionId}/${attempt}`;
   const [loaded, setLoaded] = useState<{ key: string; value: DesignPreview }>();
+  const kept = useRef<ReturnType<typeof keepPreviewAlive>>(undefined);
+  // A removed File ends its preview, so ask as soon as anything changed.
+  useOnWorkspaceChange(() => kept.current?.check());
   useEffect(() => {
     let cancelled = false;
     let token: string | undefined;
-    let stopKeeping: (() => void) | undefined;
     const close = (opened: string) =>
       void artifactDesign.closePreview(opened).catch(() => {});
     const release = () => {
-      stopKeeping?.();
+      kept.current?.();
+      kept.current = undefined;
       if (token) close(token);
       token = undefined;
     };
@@ -54,7 +58,7 @@ export function useDesignPreview(artifactId: string, versionId: string) {
       const session = await artifactDesign.openPreview(artifactId, versionId);
       if (cancelled) return close(session.token);
       token = session.token;
-      stopKeeping = keepPreviewAlive(session.token, () => {
+      kept.current = keepPreviewAlive(session.token, () => {
         release();
         // The old screens stay up until the new session is there.
         open(status).catch((error: unknown) =>

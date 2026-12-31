@@ -2005,6 +2005,7 @@ impl Workspace {
                 missing: missing
                     .contains(member.name.as_str())
                     .then(|| "its stored bytes are unavailable".to_owned()),
+                removed: false,
             })
             .collect();
         let chat = record

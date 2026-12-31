@@ -11,7 +11,10 @@ use std::{
 
 use super::{
     AttachmentHtmlBundle, AttachmentHtmlEntry, HTML_PREVIEW_BYTES, HTML_UTF8_MESSAGE,
-    authorization, is_html_name, is_zip_name, open_snapshot, zip_bundle,
+    authorization::{self, Marker},
+    is_html_name, is_zip_name, open_snapshot,
+    snapshot_stamp::FileStamp,
+    zip_bundle,
     zip_bundle::{CHANGED_ZIP, LiveZipBundle},
 };
 use crate::{
@@ -33,15 +36,31 @@ fn named(member: &ArtifactMember, message: &str) -> Error {
     Error::Attachment(format!("'{}': {message}", member.filename))
 }
 
-/// A preview authorized for one Workspace and one Artifact version.
+/// A preview authorized for one Workspace and one Artifact version. The version's files
+/// are checked once, when it opens. A page is then read and sent from what was checked,
+/// against the removal markers, without the database: a long write elsewhere in ticketd
+/// holds up no page.
 pub struct ArtifactHtmlSession {
     workspace: String,
     workspace_generation: String,
     version_id: String,
+    /// The managed attachment directory, where the gate and markers are found.
+    root: PathBuf,
     bundle: Bundle,
-    /// The members the bundle reads, with the authorization of each one's File.
-    members: Vec<(ArtifactMember, authorization::Generation)>,
+    /// The members the bundle reads.
+    files: Vec<HeldFile>,
     revoked: AtomicBool,
+}
+
+/// One member of an open preview.
+struct HeldFile {
+    member: ArtifactMember,
+    /// Where its checked bytes are. None when they were missing as the preview opened.
+    checked: Option<(PathBuf, FileStamp)>,
+    /// The authorization of its File, which removing the File ends.
+    file: authorization::Generation,
+    /// The authorization of its bytes, which expiring their revision ends.
+    payload: authorization::Generation,
 }
 
 fn primary_archive(version: &ArtifactVersion) -> Option<&ArtifactMember> {
@@ -121,16 +140,36 @@ impl Workspace {
                 version.members.clone(),
             )
         };
-        let members = {
+        // Hashed before the writer lock is taken: a change in between turns a marker
+        // or fails the record check below.
+        let checked: Vec<_> = members
+            .into_iter()
+            .map(|member| {
+                let found = self.checked_member(&member).ok();
+                (member, found)
+            })
+            .collect();
+        let root = self.attachment_directory()?;
+        let files = {
             let _guard = crate::write_scope::begin_immediate(&self.connection)?;
-            members
+            artifacts::release::ensure_retained(&self.connection, &version.id)?;
+            checked
                 .into_iter()
-                .map(|member| {
+                .map(|(member, checked)| {
                     self.member_target(&member)?;
                     // A kept address: later saves of the File leave it, removal ends it.
-                    let generation =
-                        authorization::acquire(&self.connection, &member.file_id, true)?;
-                    Ok((member, generation))
+                    let file = authorization::acquire(&root, &member.file_id, Marker::Kept)?;
+                    let payload = authorization::acquire(
+                        &root,
+                        &member.file_id,
+                        Marker::Payload(&member.payload_id),
+                    )?;
+                    Ok(HeldFile {
+                        member,
+                        checked,
+                        file,
+                        payload,
+                    })
                 })
                 .collect::<Result<Vec<_>, Error>>()?
         };
@@ -138,11 +177,19 @@ impl Workspace {
             workspace: self.attachment_workspace_id()?,
             workspace_generation: crate::chats::journal::workspace_generation(&self.connection)?,
             version_id: version.id,
+            root,
             bundle,
-            members,
+            files,
             revoked: AtomicBool::new(false),
         };
         Ok((pages, session))
+    }
+
+    /// Where a member's bytes are, once they are seen to be complete.
+    fn checked_member(&self, member: &ArtifactMember) -> Result<(PathBuf, FileStamp), Error> {
+        self.member_target(member)?;
+        let (path, file) = self.open_member_at(member)?;
+        Ok((path, FileStamp::read(&file)?))
     }
 }
 
@@ -262,72 +309,74 @@ impl ArtifactAttemptHtmlSession {
 
 impl ArtifactHtmlSession {
     /// Read one page or asset of the version.
-    pub fn read(&self, workspace: &Workspace, path: &str) -> Result<AttachmentHtmlEntry, Error> {
-        self.check(workspace)?;
-        match &self.bundle {
-            Bundle::Zip(zip) => {
-                let (member, _) = self.members.first().ok_or_else(no_entry)?;
-                let (snapshot, file) = workspace.archive_snapshot(member)?;
-                zip.read(&snapshot, &file, path)
-            }
-            Bundle::Members => {
-                let (member, _) = self.member(path)?;
-                if member.size_bytes > HTML_PREVIEW_BYTES {
-                    return Err(Error::Attachment(
-                        "This file is larger than the 50 MiB preview limit.".into(),
-                    ));
-                }
-                workspace.member_target(member)?;
-                let mut bytes = Vec::new();
-                workspace
-                    .open_member(member)?
-                    .take(HTML_PREVIEW_BYTES)
-                    .read_to_end(&mut bytes)?;
-                if is_html_name(path) && std::str::from_utf8(&bytes).is_err() {
-                    return Err(Error::Attachment(HTML_UTF8_MESSAGE.into()));
-                }
-                Ok(AttachmentHtmlEntry {
-                    bytes,
-                    media_type: zip_bundle::media_type(path),
-                })
-            }
+    pub fn read(&self, path: &str) -> Result<AttachmentHtmlEntry, Error> {
+        let held = self.held(path)?;
+        drop(self.authorize(held)?);
+        let (snapshot, stamp) = held
+            .checked
+            .as_ref()
+            .ok_or_else(|| unavailable(&held.member))?;
+        let file = File::open(snapshot).map_err(|_| unavailable(&held.member))?;
+        if let Bundle::Zip(zip) = &self.bundle {
+            return zip.read(snapshot, &file, path);
         }
+        if FileStamp::read(&file)? != *stamp {
+            return Err(self.changed());
+        }
+        if held.member.size_bytes > HTML_PREVIEW_BYTES {
+            return Err(Error::Attachment(
+                "This file is larger than the 50 MiB preview limit.".into(),
+            ));
+        }
+        let mut bytes = Vec::new();
+        file.take(HTML_PREVIEW_BYTES).read_to_end(&mut bytes)?;
+        if is_html_name(path) && std::str::from_utf8(&bytes).is_err() {
+            return Err(Error::Attachment(HTML_UTF8_MESSAGE.into()));
+        }
+        Ok(AttachmentHtmlEntry {
+            bytes,
+            media_type: zip_bundle::media_type(path),
+        })
     }
 
-    /// Whether the preview can still serve its version: nothing it reads was removed.
+    /// Whether the preview can still serve its version: nothing it reads was removed,
+    /// the version is still held, and no file that was missing has arrived since.
     pub fn ensure_available(&self, workspace: &Workspace) -> Result<(), Error> {
-        self.check(workspace)?;
-        for (member, _) in &self.members {
-            workspace.member_target(member)?;
+        self.check_version(workspace)?;
+        for held in &self.files {
+            drop(self.authorize(held)?);
+            if held.checked.is_none() && workspace.checked_member(&held.member).is_ok() {
+                return Err(self.changed());
+            }
         }
         Ok(())
     }
 
+    /// The same Workspace, still holding the version.
+    fn check_version(&self, workspace: &Workspace) -> Result<(), Error> {
+        if self.revoked.load(Ordering::Acquire)
+            || crate::chats::journal::workspace_generation(&workspace.connection)?
+                != self.workspace_generation
+            || workspace.attachment_workspace_id()? != self.workspace
+        {
+            return Err(self.changed());
+        }
+        artifacts::release::ensure_retained(&workspace.connection, &self.version_id)
+    }
+
+    /// Whether the preview has seen that it may serve nothing more.
+    pub fn ended(&self) -> bool {
+        self.revoked.load(Ordering::Acquire)
+    }
+
     /// Serialize a nonblocking response write with File removal, as ADR 0052 does for a
-    /// single File. The caller keeps its Workspace guard until this returns.
+    /// single File, without the database: a change to a File waits for the write.
     pub fn with_delivery<T>(
         &self,
-        workspace: &Workspace,
         path: &str,
         write_ready: impl FnOnce() -> T,
     ) -> Result<T, Error> {
-        let gate = {
-            let _guard = crate::write_scope::begin_immediate(&workspace.connection)?;
-            self.check(workspace)?;
-            let gate = authorization::delivery_lock(&workspace.connection)?
-                .ok_or_else(|| self.changed())?;
-            let (member, generation) = match self.bundle {
-                Bundle::Zip(_) => self.members.first().ok_or_else(no_entry)?,
-                Bundle::Members => self.member(path)?,
-            };
-            let current =
-                authorization::current(&workspace.connection, &gate, &member.file_id, true)?;
-            if current != Some(*generation) {
-                return Err(self.changed());
-            }
-            workspace.member_target(member)?;
-            gate
-        };
+        let gate = self.authorize(self.held(path)?)?;
         let written = write_ready();
         drop(gate);
         Ok(written)
@@ -340,29 +389,50 @@ impl ArtifactHtmlSession {
     /// Whether every File this session reads is still as it was when it opened. The
     /// caller holds the writer lock that File removal takes.
     pub(super) fn ensure_unchanged(&self, workspace: &Workspace) -> Result<(), Error> {
-        self.check(workspace)?;
-        let gate =
-            authorization::delivery_lock(&workspace.connection)?.ok_or_else(|| self.changed())?;
-        for (member, generation) in &self.members {
-            let current =
-                authorization::current(&workspace.connection, &gate, &member.file_id, true)?;
-            if current != Some(*generation) {
-                return Err(self.changed());
-            }
-            workspace.member_target(member)?;
+        self.check_version(workspace)?;
+        for held in &self.files {
+            drop(self.authorize(held)?);
+            workspace.member_target(&held.member)?;
         }
         Ok(())
     }
 
-    fn member(&self, path: &str) -> Result<&(ArtifactMember, authorization::Generation), Error> {
-        self.members
-            .iter()
-            .find(|(member, _)| member.name == path)
-            .ok_or_else(no_entry)
+    /// The gate for one send, once the markers say this member may still go out.
+    fn authorize(&self, held: &HeldFile) -> Result<File, Error> {
+        if self.revoked.load(Ordering::Acquire) {
+            return Err(self.changed());
+        }
+        let gate = authorization::delivery_lock(&self.root)
+            .inspect_err(|_| self.revoke())?
+            .ok_or_else(|| self.changed())?;
+        let id = &held.member.file_id;
+        for (marker, acquired) in [
+            (Marker::Kept, held.file),
+            (Marker::Payload(&held.member.payload_id), held.payload),
+        ] {
+            let current = authorization::current(&self.root, &gate, id, marker)
+                .inspect_err(|_| self.revoke())?;
+            if current != Some(acquired) {
+                return Err(self.changed());
+            }
+        }
+        Ok(gate)
+    }
+
+    fn held(&self, path: &str) -> Result<&HeldFile, Error> {
+        match self.bundle {
+            Bundle::Zip(_) => self.files.first(),
+            Bundle::Members => self.files.iter().find(|held| held.member.name == path),
+        }
+        .ok_or_else(no_entry)
+    }
+
+    fn revoke(&self) {
+        self.revoked.store(true, Ordering::Release);
     }
 
     fn changed(&self) -> Error {
-        self.revoked.store(true, Ordering::Release);
+        self.revoke();
         Error::Attachment(
             match self.bundle {
                 Bundle::Members => CHANGED_VERSION,
@@ -371,17 +441,10 @@ impl ArtifactHtmlSession {
             .into(),
         )
     }
+}
 
-    fn check(&self, workspace: &Workspace) -> Result<(), Error> {
-        if self.revoked.load(Ordering::Acquire)
-            || crate::chats::journal::workspace_generation(&workspace.connection)?
-                != self.workspace_generation
-            || workspace.attachment_workspace_id()? != self.workspace
-        {
-            return Err(self.changed());
-        }
-        artifacts::release::ensure_retained(&workspace.connection, &self.version_id)
-    }
+fn unavailable(member: &ArtifactMember) -> Error {
+    Error::Artifact(format!("member '{}' is unavailable", member.known_as()))
 }
 
 fn no_entry() -> Error {

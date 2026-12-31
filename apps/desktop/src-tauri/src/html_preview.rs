@@ -50,6 +50,8 @@ const ATTEMPT_DELIVERY_BURST_BYTES: usize = 256 * 1024;
 
 type EntryReader = Arc<dyn Fn(&str) -> Result<CheckedEntry, Error> + Send + Sync>;
 type Availability = Arc<dyn Fn() -> Result<(), Error> + Send + Sync>;
+/// Whether a preview has seen that it may serve nothing more.
+type Ended = Arc<dyn Fn() -> bool + Send + Sync>;
 type PreviewAuthorization = AttachmentHtmlPreview<(AttachmentHtmlBundle, PreviewSource)>;
 type DeliveryGuard =
     dyn Fn(&mut dyn FnMut() -> io::Result<usize>) -> Result<io::Result<usize>, Error> + Send + Sync;
@@ -64,11 +66,14 @@ struct Delivery {
 struct PreviewSource {
     read: EntryReader,
     available: Availability,
+    ended: Ended,
 }
 
 struct CheckedEntry {
     entry: AttachmentHtmlEntry,
     delivery: Option<Delivery>,
+    /// The page shows a fixed version, so it may be used again while the preview is open.
+    reusable: bool,
 }
 
 /// What a preview's pages may load from beyond their own origin.
@@ -78,38 +83,6 @@ enum Network {
     Https,
     /// A Design is its version's files and nothing else (ADR 0066).
     None,
-}
-
-/// An Artifact's or an attempt's pages, each read and delivery checked against the
-/// Workspace again. A macro, because the two sessions are separate types.
-macro_rules! artifact_session {
-    ($open:ident, $started:expr, $max_burst_bytes:expr) => {{
-        let (pages, session) = $started;
-        let session = Arc::new(session);
-        let open = Arc::new($open);
-        let available: Availability = {
-            let session = Arc::clone(&session);
-            let open = Arc::clone(&open);
-            Arc::new(move || session.ensure_available(&*open()?))
-        };
-        let read: EntryReader = Arc::new(move |path| {
-            let entry = session.read(&*open()?, path)?;
-            let delivery: Arc<DeliveryGuard> = {
-                let session = Arc::clone(&session);
-                let open = Arc::clone(&open);
-                let path = path.to_owned();
-                Arc::new(move |write| session.with_delivery(&*open()?, &path, write))
-            };
-            Ok(CheckedEntry {
-                entry,
-                delivery: Some(Delivery {
-                    guard: delivery,
-                    max_burst_bytes: $max_burst_bytes,
-                }),
-            })
-        });
-        AttachmentHtmlPreview::Session((pages, PreviewSource { read, available }))
-    }};
 }
 
 #[derive(Serialize)]
@@ -193,11 +166,7 @@ impl PreviewHost {
             if let Ok(mut kept) = kept.lock() {
                 *kept = Some(Arc::clone(&session));
             }
-            Ok(artifact_session!(
-                open,
-                (pages, session),
-                ATTACHMENT_DELIVERY_BURST_BYTES
-            ))
+            Ok(version_source(pages, session, open))
         };
         let preview = self
             .open_with_network(authorize, "tauri://localhost".to_owned(), Network::None)
@@ -228,6 +197,7 @@ impl PreviewHost {
                         PreviewSource {
                             read,
                             available: Arc::new(|| Ok(())),
+                            ended: Arc::new(|| false),
                         },
                     )))
                 },
@@ -627,7 +597,7 @@ impl Server {
             let Ok(permit) = Arc::clone(&self.reads).acquire_owned().await else {
                 return Ok(());
             };
-            let Some(PreviewSource { read, .. }) = self.source() else {
+            let Some(PreviewSource { read, ended, .. }) = self.source() else {
                 return Ok(());
             };
             let known_page = self.pages.contains(&request.path);
@@ -640,6 +610,7 @@ impl Server {
                         request.range,
                         request.iframe_navigation,
                         request.head,
+                        checked.reusable,
                     );
                     response_with_lease(
                         stream,
@@ -659,7 +630,7 @@ impl Server {
                     };
                     response(&mut stream, StatusCode::OK, body, request.head).await
                 }
-            } else if known_page {
+            } else if known_page && !ended() {
                 response(
                     &mut stream,
                     StatusCode::UNPROCESSABLE_ENTITY,
@@ -846,12 +817,22 @@ fn format_headers(
     supports_range: bool,
     content_range: Option<&str>,
     csp: Option<&str>,
+    reusable: bool,
 ) -> String {
     let mut headers = format!(
         "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: {media_type}\r\n\
          X-Content-Type-Options: nosniff\r\n\
-         Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n",
+         Referrer-Policy: no-referrer\r\n",
     );
+    // A preview's origin is new each time, so nothing kept outlives its use.
+    if reusable && matches!(status, StatusCode::OK | StatusCode::PARTIAL_CONTENT) {
+        headers.push_str(&format!(
+            "Cache-Control: private, max-age={}\r\n",
+            SESSION_IDLE_TIMEOUT.as_secs()
+        ));
+    } else {
+        headers.push_str("Cache-Control: no-store\r\n");
+    }
     if status != StatusCode::NO_CONTENT {
         headers.push_str(&format!("Content-Length: {content_length}\r\n"));
     }
@@ -919,6 +900,7 @@ fn response_parts(
         supports_range,
         content_range.as_deref(),
         csp,
+        false,
     );
     if head || status == StatusCode::NO_CONTENT {
         parts = [&[], &[], &[]];
@@ -942,6 +924,7 @@ impl ResponseSegments {
         range: Option<&str>,
         iframe_navigation: bool,
         head: bool,
+        reusable: bool,
     ) -> Self {
         let mut status = StatusCode::OK;
         let media_type = entry.media_type;
@@ -981,6 +964,7 @@ impl ResponseSegments {
             supports_range,
             content_range.as_deref(),
             csp,
+            reusable,
         );
         if head || status == StatusCode::NO_CONTENT {
             Self {
@@ -1163,12 +1147,57 @@ fn authorize_attachment<W: std::ops::Deref<Target = Workspace>>(
                 guard: Arc::clone(&delivery),
                 max_burst_bytes: ATTACHMENT_DELIVERY_BURST_BYTES,
             }),
+            reusable: false,
         })
     });
     Ok(AttachmentHtmlPreview::Session((
         pages,
-        PreviewSource { read, available },
+        PreviewSource {
+            read,
+            available,
+            ended: Arc::new(|| false),
+        },
     )))
+}
+
+/// A version's pages come from what was checked when it opened, and reach no database.
+fn version_source<W: std::ops::Deref<Target = Workspace>>(
+    pages: AttachmentHtmlBundle,
+    session: Arc<ArtifactHtmlSession>,
+    open: impl Fn() -> Result<W, Error> + Send + Sync + 'static,
+) -> PreviewAuthorization {
+    let available: Availability = {
+        let session = Arc::clone(&session);
+        Arc::new(move || session.ensure_available(&*open()?))
+    };
+    let ended: Ended = {
+        let session = Arc::clone(&session);
+        Arc::new(move || session.ended())
+    };
+    let read: EntryReader = Arc::new(move |path| {
+        let entry = session.read(path)?;
+        let delivery: Arc<DeliveryGuard> = {
+            let session = Arc::clone(&session);
+            let path = path.to_owned();
+            Arc::new(move |write| session.with_delivery(&path, write))
+        };
+        Ok(CheckedEntry {
+            entry,
+            delivery: Some(Delivery {
+                guard: delivery,
+                max_burst_bytes: ATTACHMENT_DELIVERY_BURST_BYTES,
+            }),
+            reusable: true,
+        })
+    });
+    AttachmentHtmlPreview::Session((
+        pages,
+        PreviewSource {
+            read,
+            available,
+            ended,
+        },
+    ))
 }
 
 fn authorize_artifact<W: std::ops::Deref<Target = Workspace>>(
@@ -1176,24 +1205,49 @@ fn authorize_artifact<W: std::ops::Deref<Target = Workspace>>(
     artifact: &str,
     version: &str,
 ) -> Result<PreviewAuthorization, Error> {
-    let started = open()?.open_artifact_html_preview(artifact, version)?;
-    Ok(artifact_session!(
-        open,
-        started,
-        ATTACHMENT_DELIVERY_BURST_BYTES
-    ))
+    let (pages, session) = open()?.open_artifact_html_preview(artifact, version)?;
+    Ok(version_source(pages, Arc::new(session), open))
 }
 
+/// An attempt's screens change while they are written, so each read and delivery is
+/// checked against the Workspace again.
 fn authorize_artifact_attempt<W: std::ops::Deref<Target = Workspace>>(
     open: impl Fn() -> Result<W, Error> + Send + Sync + 'static,
     attempt: &str,
 ) -> Result<PreviewAuthorization, Error> {
-    let started = open()?.open_artifact_attempt_html_preview(attempt)?;
-    Ok(artifact_session!(
-        open,
-        started,
-        ATTEMPT_DELIVERY_BURST_BYTES
-    ))
+    let (pages, session) = open()?.open_artifact_attempt_html_preview(attempt)?;
+    let session = Arc::new(session);
+    let open = Arc::new(open);
+    let available: Availability = {
+        let session = Arc::clone(&session);
+        let open = Arc::clone(&open);
+        Arc::new(move || session.ensure_available(&*open()?))
+    };
+    let read: EntryReader = Arc::new(move |path| {
+        let entry = session.read(&*open()?, path)?;
+        let delivery: Arc<DeliveryGuard> = {
+            let session = Arc::clone(&session);
+            let open = Arc::clone(&open);
+            let path = path.to_owned();
+            Arc::new(move |write| session.with_delivery(&*open()?, &path, write))
+        };
+        Ok(CheckedEntry {
+            entry,
+            delivery: Some(Delivery {
+                guard: delivery,
+                max_burst_bytes: ATTEMPT_DELIVERY_BURST_BYTES,
+            }),
+            reusable: false,
+        })
+    });
+    Ok(AttachmentHtmlPreview::Session((
+        pages,
+        PreviewSource {
+            read,
+            available,
+            ended: Arc::new(|| false),
+        },
+    )))
 }
 
 fn parent_origin(webview: &tauri::WebviewWindow) -> Result<String, BridgeFailure> {

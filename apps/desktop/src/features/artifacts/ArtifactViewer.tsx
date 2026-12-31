@@ -236,7 +236,12 @@ export function ArtifactViewer({
               />
             ) : (
               <div className="artifact-stage">
-                <ArtifactStage view={view} expanded={expanded} entry={entry} />
+                <ArtifactStage
+                  view={view}
+                  expanded={expanded}
+                  entry={entry}
+                  onBack={onBack}
+                />
               </div>
             )}
           </CanvasHeaderContext.Provider>
