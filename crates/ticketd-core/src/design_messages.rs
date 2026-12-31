@@ -573,6 +573,13 @@ impl Workspace {
             return Err(Error::EmptyRequestId);
         }
         let comments = self.design_changes_comments(changes)?;
+        // A Send into a Chat goes to whoever that Chat talks to now.
+        let recipient = match &changes.agent_id {
+            Some(agent) => Some(agent.clone()),
+            None => self
+                .chat_participant(chat_id)?
+                .map(|participant| ParticipantKey::parse(&participant).agent_id.to_owned()),
+        };
         write_scope::run(&self.connection, |tx| {
             let known: Vec<(String, String, Option<String>, String)> = tx
                 .prepare_cached(
@@ -593,7 +600,7 @@ impl Workspace {
                     .collect::<Result<_, _>>()?;
                 let same = *artifact_id == changes.artifact_id
                     && *version_id == changes.version_id
-                    && *sent_to == changes.agent_id
+                    && (changes.agent_id.is_none() || *sent_to == changes.agent_id)
                     && chat == chat_id
                     && kept == changes.discussion_ids;
                 return if same {
@@ -613,7 +620,7 @@ impl Workspace {
                     chat_id,
                     changes.version_id,
                     DesignPurpose::Change.as_str(),
-                    changes.agent_id,
+                    recipient,
                     workspace_generation(tx)?,
                 ],
             )?;

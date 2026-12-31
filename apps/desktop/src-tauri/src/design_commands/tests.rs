@@ -959,6 +959,26 @@ async fn a_comment_on_its_way_is_not_sent_twice_and_a_send_taken_back_is_gone() 
 }
 
 #[tokio::test]
+async fn a_send_into_a_saved_agents_chat_is_that_agents_to_save() {
+    let desk = Desk::new().await;
+    desk.say_and_end("turn-1", "I would rather not.").await;
+    let changes = DesignChanges {
+        artifact_id: desk.artifact.clone(),
+        version_id: desk.v1.clone(),
+        discussion_ids: vec![desk.discussion.clone()],
+        agent_id: None,
+    };
+    desk.workspace()
+        .prepare_design_changes("send", &desk.chat, &changes)
+        .unwrap();
+    desk.send("send", "Make the total bigger").await;
+    desk.running().await;
+
+    let opened = desk.open().await;
+    assert!(opened.may_save, "{:?}", opened.why_not);
+}
+
+#[tokio::test]
 async fn a_send_that_meets_a_newer_version_waits_for_the_person() {
     let desk = Desk::sending(Sends::Comments).await;
     let opened = desk.open().await;
