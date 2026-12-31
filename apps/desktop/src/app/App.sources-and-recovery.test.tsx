@@ -406,12 +406,23 @@ test("setting up the source from a project pre-fills discovery and resumes backf
   ).toBe(false);
 
   archived = true;
-  await screen.findByRole("button", { name: "Reactivate" });
+  await screen.findByRole("button", { name: "All tickets", current: "page" });
   await waitFor(() =>
     expect(
       screen.queryByRole("dialog", { name: "Connect project to GitHub" }),
     ).toBeNull(),
   );
+  fireEvent.click(screen.getByRole("button", { name: "Projects" }));
+  fireEvent.click(await screen.findByRole("radio", { name: "Archived" }));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: `Open tickets of ${project.name}`,
+    }),
+  );
+  await within(
+    await screen.findByRole("region", { name: project.name }),
+  ).findByRole("button", { name: "Reactivate" });
+
   archived = false;
   await sidebar.findByRole("button", { name: "API repo" });
   expect(
