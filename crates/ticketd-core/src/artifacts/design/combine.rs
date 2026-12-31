@@ -213,7 +213,12 @@ fn read_screens(side: &Files<'_>, into: &mut Vec<Screen>) {
             .and_then(Value::as_str)
             .map(str::to_ascii_lowercase)
     };
-    let entries = |key: &str| list.get(key).and_then(Value::as_array).into_iter().flatten();
+    let entries = |key: &str| {
+        list.get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+    };
     for entry in entries("screens") {
         let Some(id) = entry.get("id").and_then(Value::as_str) else {
             continue;
@@ -234,7 +239,10 @@ fn read_screens(side: &Files<'_>, into: &mut Vec<Screen>) {
     }
     for entry in entries("states") {
         let on = entry.get("screen").and_then(Value::as_str);
-        if let Some(screen) = into.iter_mut().find(|screen| Some(screen.id.as_str()) == on) {
+        if let Some(screen) = into
+            .iter_mut()
+            .find(|screen| Some(screen.id.as_str()) == on)
+        {
             screen.files.extend(text(entry, "file"));
         }
     }
@@ -300,11 +308,9 @@ impl Merge<'_> {
             return own;
         }
         let named = |page: &String| {
-            [&self.yours, &self.theirs]
-                .into_iter()
-                .any(|side| text_of(side.get(page)).is_some_and(|text| {
-                    text.to_ascii_lowercase().contains(name)
-                }))
+            [&self.yours, &self.theirs].into_iter().any(|side| {
+                text_of(side.get(page)).is_some_and(|text| text.to_ascii_lowercase().contains(name))
+            })
         };
         self.screens
             .iter()
@@ -420,9 +426,8 @@ impl Merge<'_> {
         let mut out = String::new();
         let (mut at, mut a, mut b) = (0, 0, 0);
         loop {
-            let next = (at..was.len()).find_map(|line| {
-                Some((line, in_yours[line]?, in_theirs[line]?))
-            });
+            let next =
+                (at..was.len()).find_map(|line| Some((line, in_yours[line]?, in_theirs[line]?)));
             let (line, to_a, to_b) = next.unwrap_or((was.len(), yours.len(), theirs.len()));
             let base = was[at..line].concat();
             let ours = yours[a..to_a].concat();
@@ -487,8 +492,7 @@ impl Merge<'_> {
         let a = text_of(Some(&yours))?;
         let c = text_of(Some(&theirs))?;
         let s = text_of(was.as_ref()).unwrap_or("{}");
-        let (start_root, yours_root, theirs_root) =
-            (object(s)?, object(a)?, object(c)?);
+        let (start_root, yours_root, theirs_root) = (object(s)?, object(a)?, object(c)?);
         let keys: Vec<&String> = union(&theirs_root, &yours_root, &start_root);
         let mut out = c.to_owned();
         for key in keys {
@@ -538,9 +542,8 @@ impl Merge<'_> {
         yours: Option<&str>,
         theirs: Option<&str>,
     ) -> Option<String> {
-        let parsed = |text: Option<&str>| {
-            text.and_then(|text| serde_json::from_str::<Value>(text).ok())
-        };
+        let parsed =
+            |text: Option<&str>| text.and_then(|text| serde_json::from_str::<Value>(text).ok());
         let (s, y, t) = (parsed(was), parsed(yours), parsed(theirs));
         if y == t || y == s {
             return theirs.map(str::to_owned);
@@ -556,11 +559,7 @@ impl Merge<'_> {
             let keep: Vec<&str> = ordered(&s, &y, &t)
                 .into_iter()
                 .filter(|id| {
-                    let (in_s, in_y, in_t) = (
-                        s.contains(id),
-                        y.contains(id),
-                        t.contains(id),
-                    );
+                    let (in_s, in_y, in_t) = (s.contains(id), y.contains(id), t.contains(id));
                     if in_s { in_y && in_t } else { in_y || in_t }
                 })
                 .collect();
@@ -677,7 +676,8 @@ impl Merge<'_> {
                     if !changed {
                         continue;
                     }
-                    let choice = self.id(&["gone", key, id, yours.unwrap_or(""), theirs.unwrap_or("")]);
+                    let choice =
+                        self.id(&["gone", key, id, yours.unwrap_or(""), theirs.unwrap_or("")]);
                     let said = |kept: bool| if kept { "Keep it" } else { "Remove it" }.to_owned();
                     let side = self.choose(CombineChoice {
                         id: choice,
@@ -756,7 +756,14 @@ impl Merge<'_> {
             let (s, y, t) = (get(&start), get(&mine), get(&other));
             let mut at = place.to_vec();
             at.push(key);
-            let merged = self.value(&at, title, screens, s.as_deref(), y.as_deref(), t.as_deref());
+            let merged = self.value(
+                &at,
+                title,
+                screens,
+                s.as_deref(),
+                y.as_deref(),
+                t.as_deref(),
+            );
             if merged != t {
                 out = list::with_field(&out, key, merged.as_deref());
             }
@@ -786,8 +793,7 @@ fn union<'a>(
 }
 
 fn equal(a: &str, b: &str) -> bool {
-    a == b
-        || serde_json::from_str::<Value>(a).ok() == serde_json::from_str::<Value>(b).ok()
+    a == b || serde_json::from_str::<Value>(a).ok() == serde_json::from_str::<Value>(b).ok()
 }
 
 fn ids(value: Option<&Value>) -> Option<Vec<&str>> {
@@ -839,8 +845,8 @@ fn matched(was: &[&str], side: &[&str]) -> Option<Vec<Option<usize>>> {
         .zip(side[head..].iter().rev())
         .take_while(|(a, b)| a == b)
         .count();
-    for line in 0..head {
-        found[line] = Some(line);
+    for (line, found) in found.iter_mut().take(head).enumerate() {
+        *found = Some(line);
     }
     for back in 1..=tail {
         found[was.len() - back] = Some(side.len() - back);

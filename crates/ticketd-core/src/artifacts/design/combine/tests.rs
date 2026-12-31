@@ -197,11 +197,21 @@ fn a_decision_outlives_a_newer_save_only_while_it_fits() {
 
 #[test]
 fn a_removed_file_can_only_be_taken_from_the_side_that_has_it() {
-    let (got, choices) = run(&[("a.png", "1")], &[("a.png", "2")], &[("a.png", "-")], &BTreeMap::new());
+    let (got, choices) = run(
+        &[("a.png", "1")],
+        &[("a.png", "2")],
+        &[("a.png", "-")],
+        &BTreeMap::new(),
+    );
     assert_eq!((choices[0].can_yours, choices[0].can_theirs), (true, false));
     assert_eq!(choices[0].theirs, "Its File was removed");
     let decisions = all(CombineSide::Theirs, &choices);
-    let (kept, asked) = run(&[("a.png", "1")], &[("a.png", "2")], &[("a.png", "-")], &decisions);
+    let (kept, asked) = run(
+        &[("a.png", "1")],
+        &[("a.png", "2")],
+        &[("a.png", "-")],
+        &decisions,
+    );
     assert_eq!(asked[0].chosen, None);
     assert_eq!(kept, got);
 }
@@ -225,7 +235,10 @@ fn the_list_is_combined_by_entry_and_field() {
             "\"done.html\" },\n    { \"id\": \"help\", \"title\": \"Help\", \"file\": \"help.html\" }",
         );
     let theirs = LIST
-        .replace("\"odd\": [1,  2] }", "\"odd\": [1,  2], \"page\": \"shop\" }")
+        .replace(
+            "\"odd\": [1,  2] }",
+            "\"odd\": [1,  2], \"page\": \"shop\" }",
+        )
         .replace("\"me\"", "\"you\"");
     let mut mine = with_pages(&yours, "p", "d").to_vec();
     mine.push(("help.html", "h"));
@@ -275,7 +288,10 @@ fn a_screen_one_side_removed_and_the_other_changed_takes_its_page_with_it() {
     );
     let start = with_pages(LIST, "p", "d");
     let yours = with_pages(LIST, "p", "changed");
-    let theirs = [(ARTIFACT_DESIGN_MEMBER, without.as_str()), ("pay.html", "p")];
+    let theirs = [
+        (ARTIFACT_DESIGN_MEMBER, without.as_str()),
+        ("pay.html", "p"),
+    ];
     let (kept, choices) = run(&start, &yours, &theirs, &BTreeMap::new());
     assert_eq!(choices.len(), 1);
     assert_eq!(

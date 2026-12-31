@@ -63,11 +63,7 @@ pub(crate) fn with_field(object: &str, key: &str, value: Option<&str>) -> String
             let key = serde_json::Value::from(key).to_string();
             let close = object.rfind('}').unwrap_or(object.len());
             match members.len() {
-                0 => format!(
-                    "{}{key}: {value}{}",
-                    &object[..close],
-                    &object[close..]
-                ),
+                0 => format!("{}{key}: {value}{}", &object[..close], &object[close..]),
                 count => {
                     let end = span(count - 1).1;
                     // The last member's key starts after the one before it.
@@ -129,10 +125,7 @@ mod tests {
                 with_field(r#"{ "a" : 1,  "b":2 }"#, "a", Some("9")),
                 r#"{ "a" : 9,  "b":2 }"#,
             ),
-            (
-                with_field(r#"{"a":1, "b":2}"#, "a", None),
-                r#"{ "b":2}"#,
-            ),
+            (with_field(r#"{"a":1, "b":2}"#, "a", None), r#"{ "b":2}"#),
             (with_field(r#"{"a":1, "b":2}"#, "b", None), r#"{"a":1}"#),
             (with_field(r#"{"a":1}"#, "a", None), "{}"),
             (with_field("{}", "a", Some("1")), r#"{"a": 1}"#),
