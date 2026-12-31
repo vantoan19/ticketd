@@ -22,6 +22,9 @@ const DRAW_POLL: Duration = Duration::from_millis(20);
 /// question put while the document is being replaced may never be answered.
 const ANSWER_TIMEOUT: Duration = Duration::from_millis(500);
 const BLANK: &str = "about:blank";
+/// A window can drop an address it is sent to while it is still leaving a page. One
+/// it has not reached by now is sent again.
+const SEND_AGAIN: Duration = Duration::from_secs(2);
 
 /// One picture to take.
 pub struct Shot {
@@ -126,8 +129,13 @@ impl<R: Runtime> PictureWindow<R> {
     pub async fn picture(&self, shot: &Shot) -> Result<Vec<u8>, Missed> {
         let started = Instant::now();
         self.go(BLANK)?;
-        self.wait_for("location.href === 'about:blank' ? 'ok' : ''", "ok", started)
-            .await?;
+        self.wait_for(
+            "location.href === 'about:blank' ? 'ok' : ''",
+            "ok",
+            BLANK,
+            started,
+        )
+        .await?;
         platform::frame(&self.window, shot).map_err(Missed::Failed)?;
         *self.allowed.lock().unwrap_or_else(PoisonError::into_inner) =
             format!("{}/", shot.url.origin().ascii_serialization());
@@ -135,6 +143,7 @@ impl<R: Runtime> PictureWindow<R> {
         self.wait_for(
             "location.protocol === 'about:' ? '' : (window.__ticketdDrawn?.() ?? '')",
             "drawn",
+            shot.url.as_str(),
             started,
         )
         .await?;
@@ -156,10 +165,18 @@ impl<R: Runtime> PictureWindow<R> {
             .map_err(|error| Missed::Failed(error.to_string()))
     }
 
-    /// Asks the page until it answers `wanted`, or the time is up.
-    async fn wait_for(&self, script: &str, wanted: &str, started: Instant) -> Result<(), Missed> {
+    /// Asks the page until it answers `wanted`, or the time is up. An empty answer
+    /// means the window is not at `address` yet.
+    async fn wait_for(
+        &self,
+        script: &str,
+        wanted: &str,
+        address: &str,
+        started: Instant,
+    ) -> Result<(), Missed> {
         let wanted = format!("\"{wanted}\"");
         let mut stage = "no answer";
+        let mut sent = Instant::now();
         loop {
             let (sender, receiver) = tokio::sync::oneshot::channel();
             let sender = Mutex::new(Some(sender));
@@ -179,6 +196,11 @@ impl<R: Runtime> PictureWindow<R> {
                     return Ok(());
                 }
                 stage = stage_named(&answer);
+                if stage == "blank" && sent.elapsed() >= SEND_AGAIN {
+                    tracing::debug!("the picture window is sent to its page again");
+                    self.go(address)?;
+                    sent = Instant::now();
+                }
             }
             if started.elapsed() >= DRAW_TIMEOUT {
                 return Err(Missed::NotDrawn(stage));

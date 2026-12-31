@@ -29,7 +29,7 @@
   width: 54%;
   height: max(2px, 4%);
   border-radius: var(--radius-pill);
-  background: var(--muted);
+  background: var(--hairline);
 }
 
 .design-picture-waiting > i:nth-child(2) {
