@@ -335,8 +335,6 @@
   overflow-wrap: anywhere;
 }
 
-/* Section titles never get smaller than 15 px on the screen. */
-
 /* Canvas text is drawn at a step of the type scale and scaled to size. */
 .design-section-title {
   --title-scale: max(1.834, calc(var(--k) * 0.75));
@@ -542,6 +540,7 @@
   color: var(--faint);
 }
 [data-path-list] {
+  flex-shrink: 1;
   gap: 6px;
   min-width: 0;
   color: var(--foreground);

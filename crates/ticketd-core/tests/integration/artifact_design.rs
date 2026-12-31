@@ -258,9 +258,10 @@ fn pages_sections_notes_and_places_are_read_and_resolved() {
   "controls":[{"id":"later"}]"#,
     ));
     let pages: Vec<_> = design.screens.iter().map(|s| s.page.as_str()).collect();
-    // A screen takes the page of the section that lists it, else the first.
+    // A screen takes the page of the section that lists it, else the first. A
+    // state that no section lists stands with its screen.
     assert_eq!(pages, ["shop", "trouble"]);
-    assert_eq!(design.states[0].page, "shop");
+    assert_eq!(design.states[0].page, "trouble");
     assert_eq!(
         design.states[0].position,
         Some(DesignPosition {
@@ -285,6 +286,23 @@ fn pages_sections_notes_and_places_are_read_and_resolved() {
         ]
     );
     assert!(design.omitted.is_empty(), "{:?}", design.omitted);
+}
+
+#[test]
+fn a_section_without_a_page_stands_where_its_screens_say() {
+    let list = shop(
+        r#",
+  "pages":[{"id":"shop","title":"Shop"},{"id":"trouble","title":"Trouble"}],
+  "sections":[{"id":"card","title":"Card","screens":["bag","pay"]}],
+  "notes":[{"id":"n","text":"Test","section":"card"}]"#,
+    )
+    .replace(r#""id":"pay","#, r#""id":"pay","page":"trouble","#);
+
+    let design = ready(&list);
+
+    assert_eq!(design.sections[0].page, "trouble");
+    assert_eq!(design.screens[0].page, "trouble");
+    assert_eq!(design.notes[0].page, "trouble");
 }
 
 #[test]

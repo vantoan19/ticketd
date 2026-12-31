@@ -130,11 +130,17 @@ what it meant before.
 | Field      | On                           | Meaning                                                                                            |
 | ---------- | ---------------------------- | -------------------------------------------------------------------------------------------------- |
 | `position` | screen, state, section, note | Top left corner in CSS pixels at 100 %, from its page's origin. Whole numbers, -100,000 to 100,000 |
-| `page`     | screen, state, section, note | A page's ID. Without it, the page of the section that names it, else the first page                |
+| `page`     | screen, state, section, note | A page's ID. Without it, see below                                                                 |
 | `pages`    | list                         | `id`, `title`. Without it there is one page and nothing shows its name                             |
 | `sections` | list                         | `id`, `title`, and `screens` (screen and state IDs in reading order) or a `position`, or both      |
 | `notes`    | list                         | `id`, `text` (plain, line breaks allowed), optional `width` (160 to 800), `position` or `section`  |
 | `controls` | list                         | Reserved for controls a person can change. Ignored until then                                      |
+
+Without a `page`, a thing stands on the page of the section that names it. A state
+that no section names stands on its screen's page. A section stands on the page of
+the first screen or state it lists that names one itself, so naming pages on the
+screens alone is enough. A note follows its `section`. Anything else stands on the
+first page.
 
 A thing with a position stands there, and nothing else moves or covers it. The rest
 is arranged around it. A note with neither position nor section is kept and stands

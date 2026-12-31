@@ -580,7 +580,20 @@ pub(super) fn read(
         let steps = listed.map_or_else(Vec::new, |listed| {
             reader.steps(entry, listed, &shown, &declared)
         });
-        let page = own.unwrap_or_else(|| first_page.to_owned());
+        // Naming the page on the screens alone is enough.
+        let page = own.unwrap_or_else(|| {
+            steps
+                .iter()
+                .find_map(|step| {
+                    let screens = screens.iter().map(|screen| (&screen.id, &screen.page));
+                    let states = states.iter().map(|state| (&state.id, &state.page));
+                    screens
+                        .chain(states)
+                        .find(|(id, page)| *id == step && !page.is_empty())
+                        .map(|(_, page)| page.clone())
+                })
+                .unwrap_or_else(|| first_page.to_owned())
+        });
         for step in &steps {
             in_section
                 .entry(step.clone())
@@ -594,19 +607,29 @@ pub(super) fn read(
             position,
         });
     }
-    let resolve = |page: &mut String, id: &str| {
-        if page.is_empty() {
-            *page = in_section
-                .get(id)
+    for screen in &mut screens {
+        if screen.page.is_empty() {
+            screen.page = in_section
+                .get(&screen.id)
                 .map_or(first_page, String::as_str)
                 .to_owned();
         }
-    };
-    for screen in &mut screens {
-        resolve(&mut screen.page, &screen.id);
     }
+    // A state that no section lists stands with its screen.
     for state in &mut states {
-        resolve(&mut state.page, &state.id);
+        if state.page.is_empty() {
+            state.page = in_section
+                .get(&state.id)
+                .map(String::as_str)
+                .or_else(|| {
+                    screens
+                        .iter()
+                        .find(|screen| screen.id == state.screen)
+                        .map(|screen| screen.page.as_str())
+                })
+                .unwrap_or(first_page)
+                .to_owned();
+        }
     }
 
     let listed_notes = reader.list(DesignList::Notes, "notes", MAX_NOTES);
