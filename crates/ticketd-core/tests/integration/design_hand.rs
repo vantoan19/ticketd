@@ -6,7 +6,7 @@ use std::{fs, io::Read as _, path::Path};
 
 use ticketd_core::{
     Artifact, ArtifactSource, ArtifactType, DesignEdit, DesignHandSave, DesignPosition,
-    DesignThing, NewArtifact, NewArtifactMember, Workspace,
+    DesignThing, DesignWords, NewArtifact, NewArtifactMember, WordsRefused, Workspace,
 };
 
 /// Written unevenly on purpose: a save must keep every byte it does not change.
@@ -41,7 +41,11 @@ fn desk() -> Desk {
     let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
     let members = vec![
         page(dir.path(), "shop.html", "<p>shop</p>"),
-        page(dir.path(), "pay.html", "<p>pay</p>"),
+        page(
+            dir.path(),
+            "pay.html",
+            "<p>pay</p>\r\n<p>pay</p>\r\n<button>Pay now</button>\r\n",
+        ),
         page(dir.path(), "ticketd-design.json", LIST),
     ];
     let design = workspace
@@ -316,4 +320,102 @@ fn a_local_backup_holds_the_draft() {
     let restored = Workspace::open(&restored).unwrap();
     let hand = restored.design_hand(&desk.design.id).unwrap().unwrap();
     assert_eq!(hand.steps, [vec![moved("pay", Some(at(470, 0)), at(9, 9))]]);
+}
+
+const BUTTON: &str = "body > button:nth-of-type(1)";
+
+fn words(desk: &Desk, screen: &str, words: &str, address: &str) -> DesignWords {
+    desk.workspace
+        .design_words(
+            &desk.design.id,
+            &desk.design.version.id,
+            screen,
+            words,
+            address,
+        )
+        .unwrap()
+}
+
+/// The edit the window keeps for an answer that allows it.
+fn text_edit(desk: &Desk, screen: &str, from: &str, to: &str) -> DesignEdit {
+    let DesignWords::Editable { file, digest, .. } = words(desk, screen, from, BUTTON) else {
+        panic!("{from} is not editable");
+    };
+    DesignEdit::Text {
+        screen: screen.into(),
+        file,
+        from: from.into(),
+        to: to.into(),
+        address: BUTTON.into(),
+        digest,
+    }
+}
+
+#[test]
+fn a_text_changes_in_its_own_page_and_nothing_else_does() {
+    let mut desk = desk();
+    assert_eq!(
+        words(&desk, "pay", "pay", "body > p:nth-of-type(1)"),
+        DesignWords::Refused {
+            why: WordsRefused::Repeated
+        }
+    );
+    let edit = text_edit(&desk, "pay", "Pay now", "Place order");
+    desk.keep(vec![edit]);
+    // The next change is made on the page as the draft has it.
+    let again = text_edit(&desk, "pay", "Place order", "Buy <now>");
+    desk.keep(vec![again]);
+    desk.workspace
+        .step_design_hand(&desk.design.id, true)
+        .unwrap();
+    desk.workspace
+        .step_design_hand(&desk.design.id, false)
+        .unwrap();
+
+    let DesignHandSave::Saved { .. } = desk
+        .workspace
+        .save_design_hand("save", &desk.design.id, "Changed a text")
+        .unwrap()
+    else {
+        panic!("not saved");
+    };
+    let current = desk.current();
+    assert_eq!(
+        desk.contents(&current, "pay.html"),
+        "<p>pay</p>\r\n<p>pay</p>\r\n<button>Buy &lt;now&gt;</button>\r\n"
+    );
+    assert_eq!(desk.contents(&current, "shop.html"), "<p>shop</p>");
+    assert_eq!(desk.contents(&current, "ticketd-design.json"), LIST);
+    assert!(desk.steps().is_empty());
+}
+
+#[test]
+fn an_edit_of_words_that_are_not_certain_is_not_kept() {
+    let mut desk = desk();
+    let edit = text_edit(&desk, "pay", "Pay now", "Place order");
+    let DesignEdit::Text {
+        screen,
+        file,
+        to,
+        address,
+        digest,
+        ..
+    } = edit
+    else {
+        unreachable!();
+    };
+    let kept = desk.workspace.keep_design_hand(
+        &desk.design.id,
+        &desk.design.version.id,
+        vec![DesignEdit::Text {
+            screen,
+            file,
+            from: "pay".into(),
+            to,
+            address,
+            digest,
+        }],
+    );
+    assert!(kept.is_err());
+    assert!(desk.steps().is_empty());
 }

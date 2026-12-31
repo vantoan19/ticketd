@@ -5,13 +5,14 @@
 
 pub(crate) mod combine;
 pub(crate) mod draft;
+mod hand_words;
 pub(crate) mod list;
 mod read;
-#[allow(dead_code)] // the edit by hand uses it next
 pub(crate) mod words;
 
 pub use combine::{CombineChoice, CombineSide};
 pub use draft::{DesignEdit, DesignHand, DesignHandSave, DesignThing};
+pub use hand_words::DesignWords;
 pub use words::WordsRefused;
 
 use std::{collections::HashSet, io::Read};

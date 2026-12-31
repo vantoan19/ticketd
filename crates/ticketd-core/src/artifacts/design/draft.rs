@@ -94,6 +94,17 @@ pub enum DesignEdit {
         id: String,
         from: String,
     },
+    /// A few words of a screen's own page. The list of screens stays as it is.
+    Text {
+        screen: String,
+        file: String,
+        from: String,
+        to: String,
+        /// Where the live page showed them.
+        address: String,
+        /// Of the file in the version the edit is made on.
+        digest: String,
+    },
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -224,6 +235,21 @@ impl Workspace {
         edits: Vec<DesignEdit>,
     ) -> Result<DesignHand, Error> {
         let (text, _) = self.design_list_text(artifact_id, version_id)?;
+        if edits
+            .iter()
+            .any(|edit| matches!(edit, DesignEdit::Text { .. }))
+        {
+            let mut steps = self
+                .design_hand(artifact_id)?
+                .filter(|hand| hand.version_id == version_id)
+                .map_or_else(Vec::new, |hand| hand.steps);
+            steps.push(edits.clone());
+            let members = self
+                .artifact(artifact_id, Some(version_id))?
+                .version
+                .members;
+            self.worded_pages(&members, &steps)?;
+        }
         write_scope::run(&self.connection, |tx| {
             if current_version(tx, artifact_id)? != version_id {
                 return Err(refused(
@@ -298,22 +324,31 @@ impl Workspace {
             return Ok(DesignHandSave::Newer);
         }
         let (text, members) = self.design_list_text(artifact_id, &draft.version_id)?;
-        let text = applied(&text, &draft.steps[..draft.done])?;
+        let steps = &draft.steps[..draft.done];
+        let text = applied(&text, steps)?;
+        let version = self.artifact(artifact_id, Some(&draft.version_id))?.version;
+        let mut pages = self.worded_pages(&version.members, steps)?;
+        pages.insert(ARTIFACT_DESIGN_MEMBER.into(), text.into_bytes());
         let folder = tempfile::tempdir()?;
-        let path = folder.path().join(ARTIFACT_DESIGN_MEMBER);
-        fs::write(&path, text)?;
         let members = members
             .into_iter()
-            .map(|(name, role)| NewArtifactMember {
-                source: if name == ARTIFACT_DESIGN_MEMBER {
-                    ArtifactSource::Path(path.clone())
-                } else {
-                    ArtifactSource::Member(name.clone())
-                },
-                name: Some(name),
-                role,
+            .enumerate()
+            .map(|(at, (name, role))| {
+                let source = match pages.get(&name) {
+                    Some(bytes) => {
+                        let path = folder.path().join(at.to_string());
+                        fs::write(&path, bytes)?;
+                        ArtifactSource::Path(path)
+                    }
+                    None => ArtifactSource::Member(name.clone()),
+                };
+                Ok(NewArtifactMember {
+                    source,
+                    name: Some(name),
+                    role,
+                })
             })
-            .collect();
+            .collect::<Result<_, Error>>()?;
         let save = self.revise_artifact_if_current(
             request_id,
             artifact_id,
@@ -601,6 +636,7 @@ fn apply_one(text: &str, edit: &DesignEdit) -> Result<String, Error> {
             })?;
             unsectioned(&without, id)
         }
+        DesignEdit::Text { .. } => Ok(text.to_owned()),
         DesignEdit::RemoveNote { id, from } => with_entry(text, "notes", id, |entry| {
             expect_words(entry, "text", from)?;
             Ok(None)
