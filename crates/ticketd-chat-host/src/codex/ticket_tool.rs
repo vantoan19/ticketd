@@ -228,6 +228,7 @@ impl TicketTool {
             run_id: self.run_id.as_deref(),
             ticketd_cli: None,
             secret: self.secret,
+            scratchpad: None,
         };
         let mut process = command(&self.cli, &arguments, serving);
         process.current_dir(&self.working_directory);

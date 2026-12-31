@@ -505,6 +505,10 @@ impl HarnessAdapter for Antigravity {
                 command
                     .current_dir(folder)
                     .env(DISABLE_AUTO_UPDATE.0, DISABLE_AUTO_UPDATE.1);
+                // For this process only: the person's Antigravity settings are not touched.
+                if let Some(scratchpad) = &request.scratchpad {
+                    command.arg("--add-dir").arg(scratchpad);
+                }
             },
         )
         .map_err(|error| {

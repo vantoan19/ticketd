@@ -99,6 +99,7 @@ pub(crate) fn open_request() -> OpenRequest {
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
     }
@@ -1033,6 +1034,7 @@ mod target_seam {
             ticketd_cli: None,
             taken_over: false,
             isolate_memory: false,
+            scratchpad: None,
         }
     }
 

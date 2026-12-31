@@ -54,6 +54,7 @@ async fn open_with(fixture: &str, session: SessionStart) -> (Peer, Result<Opened
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -842,6 +843,7 @@ async fn a_native_claude_process_blocks_removal_after_the_bridge_is_lost() {
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -941,6 +943,7 @@ async fn a_new_session_opens_with_new_chats_picks() {
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: None,
         settings: StartSettings {
             model: Some("sonnet".to_owned()),
@@ -973,6 +976,7 @@ async fn a_chat_taken_over_from_a_run_resumes_with_new_chats_defaults() {
         codex_account: None,
         taken_over: true,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -998,6 +1002,7 @@ async fn a_chat_taken_over_before_its_session_exists_opens_with_new_chats_defaul
         codex_account: None,
         taken_over: true,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -1032,6 +1037,7 @@ async fn a_resumed_chat_opens_with_the_settings_it_last_ran_with() {
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: Some(recorded.to_string()),
         settings: StartSettings::default(),
     };
@@ -1063,6 +1069,7 @@ async fn an_agent_without_a_model_does_not_resume_on_anothers() {
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: Some(recorded.to_string()),
         settings: StartSettings {
             forget_recorded_model: true,
@@ -1096,6 +1103,7 @@ async fn a_resumed_chat_in_full_access_stays_in_it() {
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: Some(recorded.to_string()),
         settings: StartSettings::default(),
     };
@@ -1127,6 +1135,7 @@ async fn a_resumed_chat_opens_with_the_effort_it_last_ran_with() {
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: Some(recorded.to_string()),
         settings: StartSettings::default(),
     };
@@ -1204,6 +1213,7 @@ async fn a_record_from_an_earlier_ticketd_reopens_asking_before_edits() {
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: Some(earlier.to_string()),
         settings: StartSettings::default(),
     };
@@ -1753,6 +1763,7 @@ async fn an_unattended_session_opens_with_the_agents_settings_and_reports_limit_
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -2593,6 +2604,40 @@ mod sub_agents {
             )),
             "{events:?}"
         );
+    }
+
+    #[test]
+    fn removing_a_file_in_the_scratchpad_is_allowed_without_asking_the_person() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = std::fs::canonicalize(temp.path()).unwrap();
+        let mut session = Session::default();
+        session.scratchpad = Some(folder.clone());
+        let ask = |session: &mut Session, id: &str, command: String| {
+            session
+                .event(
+                    "permission_request",
+                    &json!({"request_id": id, "tool_name": "Bash", "tool_use_id": id,
+                            "input": {"command": command}}),
+                )
+                .expect("modeled")
+        };
+        let asks = |events: &[EventKind]| {
+            events
+                .iter()
+                .any(|event| matches!(event, EventKind::InteractionRequested(_)))
+        };
+
+        let inside = folder.join("draft.html");
+        let (events, answer) = ask(&mut session, "1", format!("rm '{}'", inside.display()));
+        assert_eq!(
+            answer,
+            Some(json!({"request_id": "1", "decision": {"kind": "allow"}}))
+        );
+        assert!(!asks(&events), "{events:?}");
+
+        let (events, answer) = ask(&mut session, "2", "rm -rf /work/chat-1/src".to_owned());
+        assert_eq!(answer, None);
+        assert!(asks(&events), "{events:?}");
     }
 
     #[test]
@@ -3616,6 +3661,7 @@ async fn claude_code_s_version_is_asked_once_until_the_executable_changes() {
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -4415,6 +4461,7 @@ async fn branching_opens_claude_bridge_with_branch_fields_and_tracks_main_chain_
         },
         unattended: None,
         isolate_memory: false,
+        scratchpad: None,
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,

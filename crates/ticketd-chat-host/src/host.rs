@@ -59,10 +59,12 @@ pub const SNAPSHOT_ITEMS: usize = 200;
 /// from the desktop's warm session (ADR 0016), which lets go of the file for a restore.
 pub type WorkspaceOpener = Arc<dyn Fn() -> Result<WorkspaceGuard, Error> + Send + Sync>;
 
-/// The ticketd context for a Chat (see `context::for_chat`), read when a harness
+/// The ticketd context for a Chat (see `context::for_chat`), given the Chat ID and
+/// its Agent's scratchpad, read when a harness
 /// session starts. `Ok(None)` sends nothing; an error is told to the person and the
 /// session starts without context. It may block, so it runs off the async threads.
-pub type ContextSource = Arc<dyn Fn(&str) -> Result<Option<String>, String> + Send + Sync>;
+pub type ContextSource =
+    Arc<dyn Fn(&str, Option<&std::path::Path>) -> Result<Option<String>, String> + Send + Sync>;
 
 /// The name of the tool record that keeps the context text a session was started with,
 /// so the transcript shows what the agent was given apart from the person's words.
@@ -1321,6 +1323,7 @@ impl ChatHost {
             settings,
             recorded_settings,
             isolate_memory: false,
+            scratchpad: None,
             ticketd_cli: None,
             taken_over: false,
         };
@@ -1779,7 +1782,11 @@ impl ChatHost {
         // stopping another step of the run. Keep the interrupt ahead of storage.
         self.stop_with_advisers(chat_id, self.ask(chat_id, Command::Stop))
             .await?;
-        self.ask(chat_id, Command::Trash).await
+        let unconfirmed = self.ask(chat_id, Command::Trash).await?;
+        let chat = chat_id.to_owned();
+        // A folder that could not be removed here goes with a later sweep.
+        let _ = tokio::task::spawn_blocking(move || crate::scratchpad::remove(&chat)).await;
+        Ok(unconfirmed)
     }
 
     pub(crate) async fn stop_input(

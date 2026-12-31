@@ -31,6 +31,17 @@ Architecture for desktop-hosted coding-agent Chats (`crates/ticketd-chat-host`, 
   - _Claude Code:_ Runs in `dontAsk` with explicit tool allowlists, folder-restricted `Edit(./**)`, `Agent` tool disallowed, and zero user/project settings, hooks, `CLAUDE.md`, MCP servers, or skills loaded; `ticketd` CLI is allowed by name via host-prepended `PATH`.
   - _Codex:_ Runs with `on-request` (every request immediately declined), `readOnly` or folder-scoped `workspaceWrite` sandbox, sub-agents/hooks/MCP/project `AGENTS.md` disabled, and exposes `ticketd` as a dynamic tool answered by the host process (refusing `restore-workspace` and `skills install`) so even read-only sandboxes can update tickets.
 
+## Agent scratchpads
+
+`ticketd-chat-host/src/scratchpad.rs` alone builds the folder paths ([ADR 0079](../adr/0079-give-every-agent-a-scratchpad.md)). The supervisor makes or finds the folder when a session opens and before each new Turn, sweeps old ones when a session opens, and `ChatHost::trash` removes it. `OpenRequest::scratchpad` carries it to the adapters, `TICKETD_SCRATCHPAD` to commands, and `context::for_chat` to the Agent.
+
+| Harness              | How the folder is allowed                                               | Where ticketd answers itself                    |
+| -------------------- | ----------------------------------------------------------------------- | ----------------------------------------------- |
+| Claude Code          | `additionalDirectories` and an `Edit(//folder/**)` rule for the session | a plain `rm` inside the folder                  |
+| Codex, person's Chat | nothing: its `workspace-write` sandbox already writes temporary folders | nothing                                         |
+| Codex, Automation    | added to `writableRoots`                                                | nothing                                         |
+| Antigravity          | `agy acp --add-dir`                                                     | file actions and a plain `rm` inside the folder |
+
 ## Managed worktrees
 
 Core records worktree ownership (`project`, base commit, checkout path, Git admin/shared dirs) via replayable first-send requests. `ChatHost` holds an external shared usage claim and per-child PID/boot-ID markers across nested folders and aliases to detect surviving processes after host exit. Removal previews verify Git registration, tracked/untracked/ignored files, and branch/commit under an exclusive claim before invoking `git worktree remove` with a crash-recoverable removal marker.

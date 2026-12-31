@@ -92,6 +92,8 @@ export const commandSchema = z.discriminatedUnion("cmd", [
       permission_mode: permissionMode.optional(),
       /** A saved Agent's session: Claude Code's auto memory is neither read nor written. */
       isolate_memory: z.boolean().optional(),
+      /** The Agent's scratchpad, which exists: writing there needs no approval. */
+      scratchpad: z.string().min(1).optional(),
       /**
        * Set for the Chat of an Automation run, where nobody can approve. The session
        * runs in the "don't ask" permission mode: a tool on `allowed_tools` runs and
