@@ -6044,6 +6044,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "tracing",
+ "tracing-subscriber",
  "ts-rs",
  "ureq",
  "url",

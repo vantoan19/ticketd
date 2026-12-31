@@ -170,8 +170,17 @@ fn empty(folder: &Path, keep: Option<&str>) -> io::Result<()> {
 
 fn set_aside(root: &Path) {
     let aside = root.with_file_name(format!("{ASIDE}{}", Uuid::new_v4().simple()));
-    if let Err(error) = fs::rename(root, aside) {
-        tracing::warn!(%error, "could not set a browser folder aside");
+    // The names are made up, so they tell nothing about a page or a person.
+    match fs::rename(root, &aside) {
+        Ok(()) => tracing::warn!(
+            folder = ?aside.file_name(),
+            "a browser folder could not be removed and is set aside"
+        ),
+        Err(error) => tracing::warn!(
+            %error,
+            folder = ?root.file_name(),
+            "could not set a browser folder aside"
+        ),
     }
 }
 
@@ -212,6 +221,14 @@ mod tests {
         fs::create_dir(folder.profile().join("Default")).unwrap();
         let held = folder.profile().join("Default/a.log");
         fs::write(folder.profile().join("Default/Cookies"), "secret").unwrap();
+        let (_log, logged) = log();
+        let name = folder
+            .root()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned();
         let holder = File::options()
             .write(true)
             .create(true)
@@ -221,6 +238,12 @@ mod tests {
             .unwrap();
 
         assert!(!folder.remove().await);
+        let said = logged();
+        assert!(said.contains(&name), "{said}");
+        assert!(
+            !said.contains("secret") && !said.contains("Cookies"),
+            "{said}"
+        );
 
         let left = |name: &str| {
             let job = fs::read_dir(jobs.path()).unwrap().next()?;
@@ -231,6 +254,50 @@ mod tests {
         drop(holder);
         tokio::time::sleep(AGAIN[0] + Duration::from_secs(5)).await;
         assert_eq!(left("lock"), None);
+    }
+
+    /// What is logged on this thread while the first part is kept, and a way to read it.
+    fn log() -> (tracing::subscriber::DefaultGuard, impl Fn() -> String) {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(std::sync::Arc::new(file.reopen().unwrap()))
+            .finish();
+        let guard = tracing::subscriber::set_default(subscriber);
+        (guard, move || fs::read_to_string(file.path()).unwrap())
+    }
+
+    /// A running program can't be deleted, but its folder can be renamed.
+    #[cfg(windows)]
+    #[tokio::test(start_paused = true)]
+    async fn a_folder_that_stays_is_set_aside_and_its_name_is_not_used_again() {
+        let jobs = tempfile::tempdir().unwrap();
+        let folder = JobFolder::create(jobs.path()).unwrap();
+        let old = folder.root().to_owned();
+        let program = folder.profile().join("held.exe");
+        let system = std::env::var_os("SystemRoot").unwrap();
+        fs::copy(Path::new(&system).join("System32/PING.EXE"), &program).unwrap();
+        let mut running = std::process::Command::new(&program)
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let (_log, logged) = log();
+
+        let removed = folder.remove().await;
+        let left: Vec<String> = fs::read_dir(jobs.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        let new = JobFolder::create(jobs.path()).unwrap();
+        running.kill().unwrap();
+        running.wait().unwrap();
+
+        assert!(!removed);
+        assert_eq!(left.len(), 1);
+        assert!(left[0].starts_with(ASIDE), "{left:?}");
+        assert!(logged().contains(&left[0]), "{}", logged());
+        assert!(!old.exists());
+        assert_ne!(new.root(), old);
     }
 
     #[test]

@@ -56,4 +56,5 @@ image = { version = "0.25", default-features = false, features = ["jpeg"] }
 base64 = "0.22"
 png = "0.18"
 tempfile = "3"
+tracing-subscriber.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }
