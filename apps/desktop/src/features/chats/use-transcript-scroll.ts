@@ -388,7 +388,6 @@ export function useTranscriptScroll(
     onReadRef.current = onRead;
   });
   const read = (box: HTMLElement, revealed = false) => {
-    if (opened.current !== chatId) return;
     const element = heldDisclosure.current
       ? anchor.current?.element
       : undefined;
@@ -673,7 +672,7 @@ export function useTranscriptScroll(
   /** Search and the Turn Outline can move the reader away from the live edge. */
   const jump = useSteady((element: HTMLElement, rect?: DOMRect) => {
     const box = root.current;
-    if (!box?.contains(element)) return;
+    if (!box?.contains(element) || opened.current !== chatId) return;
     heldDisclosure.current = null;
     awaitingHistoryLayout.current = false;
     disclosure.current = null;
