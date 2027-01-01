@@ -11214,6 +11214,7 @@ async fn an_ordinary_chat_sends_without_reading_any_agent() {
 async fn a_run_sends_numbered_prompts_once_and_reports_each_durable_turn_start() {
     let f = Fixture::new(FakeAdapter::codex());
     let (chat_id, unattended) = f.automation_chat();
+    let native_session = NativeSessionId::new("step-chat");
     for (number, text) in [(1, "Do the work"), (2, "Report the result")] {
         let (_, _watching) = f.host.attach(&chat_id).await.unwrap();
         f.fake.script_submit(SubmitReply::Timeout);
@@ -11238,6 +11239,17 @@ async fn a_run_sends_numbered_prompts_once_and_reports_each_durable_turn_start()
         let submits = f.submits();
         assert_eq!(submits.len(), number as usize);
         assert_eq!(submits.last().unwrap().text, text);
+        if number == 1 {
+            f.emit(EventKind::SessionIdentified {
+                native_session: native_session.clone(),
+            })
+            .await;
+        } else {
+            assert_eq!(
+                f.fake.opens()[1].session,
+                SessionStart::Resume(native_session.clone())
+            );
+        }
         assert!(matches!(
             started.try_recv(),
             Err(tokio::sync::oneshot::error::TryRecvError::Empty)
