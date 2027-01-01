@@ -1,7 +1,7 @@
 //! Reads the Claude Code evidence kept in a Chat, independently of its adapter.
 
 use serde_json::Value;
-use ticketd_core::{ChatFilePatch, ChatPatch, ChatToolState};
+use ticketd_core::{ChatFileDiff, ChatFilePatch, ChatPatch, ChatToolState, recorded_diffs};
 
 use crate::tool_steps::{
     CommandFacts, FileTargets, LineCounts, ReadAction, ReadTarget, SearchScope, SearchTarget,
@@ -21,6 +21,60 @@ pub(crate) fn read_patches(input: &str) -> Vec<ChatFilePatch> {
         })
     }
     recorded(input).into_iter().collect()
+}
+
+pub(super) fn proposed_edits(name: &str, input: &Value) -> Option<Vec<ChatFileDiff>> {
+    let edits = match name {
+        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => {
+            preview_edit(name, input).unwrap_or_default()
+        }
+        _ => return None,
+    };
+    Some(edits)
+}
+
+fn preview_edit(name: &str, input: &Value) -> Option<Vec<ChatFileDiff>> {
+    let path = input["file_path"]
+        .as_str()
+        .filter(|path| !path.trim().is_empty())?;
+    if input.to_string().len() > crate::contract::MAX_PROPOSED_EDIT_BYTES {
+        return None;
+    }
+    let replacement = |edit: &Value| {
+        if !matches!(edit.get("replace_all"), None | Some(Value::Bool(false))) {
+            return None;
+        }
+        Some(ChatPatch::Snapshot {
+            before: edit["old_string"].as_str()?.to_owned(),
+            after: edit["new_string"].as_str()?.to_owned(),
+        })
+    };
+    let patches = match name {
+        "Edit" => vec![replacement(input)?],
+        "Write" => vec![ChatPatch::Added(input["content"].as_str()?.to_owned())],
+        "MultiEdit" => input["edits"]
+            .as_array()?
+            .iter()
+            .map(replacement)
+            .collect::<Option<_>>()?,
+        _ => return None,
+    };
+    patches
+        .into_iter()
+        .map(|patch| {
+            let (mut diffs, incomplete) = recorded_diffs(path, &[patch]);
+            let mut diff = diffs.pop()?;
+            if incomplete || diff.binary {
+                return None;
+            }
+            // Claude sends exactly what Write will put there, but no original contents.
+            if name == "Write" {
+                diff.baseline_missing = true;
+                diff.change = None;
+            }
+            Some(diff)
+        })
+        .collect()
 }
 
 /// Reads one Claude Code tool call from current or saved history.

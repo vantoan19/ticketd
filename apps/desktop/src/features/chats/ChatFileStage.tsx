@@ -1293,6 +1293,40 @@ export const ChatFileStage = memo(function ChatFileStage({
         />
       );
     case "turn-changes":
+      if (tab.proposalId) {
+        const request = items?.find(
+          (item) => item.kind === "request" && item.id === tab.proposalId,
+        );
+        const edits =
+          request?.kind === "request" && request.state === "pending"
+            ? request.proposed_edits
+            : undefined;
+        return edits?.length ? (
+          <TurnChangesStage
+            key={tab.key}
+            proposed
+            changes={{
+              files: edits.map((diff, index) => ({
+                anchor: String(index),
+                path: diff.path,
+                paths: [diff.path],
+                from: null,
+                incomplete: false,
+                diffs: [diff],
+              })),
+              commands: [],
+              incomplete: false,
+            }}
+            path={undefined}
+            jumpId={undefined}
+            allowCurrentFile={false}
+          />
+        ) : (
+          <p className="p-4 text-muted-foreground">
+            This approval is no longer waiting.
+          </p>
+        );
+      }
       return (
         <RecordedTurnStage
           key={tab.key}

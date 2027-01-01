@@ -62,6 +62,7 @@ export function TurnChangesStage({
   jumpId,
   onShowUncommitted,
   allowCurrentFile = true,
+  proposed = false,
   comparisonControls,
 }: {
   changes: TurnChanges;
@@ -69,6 +70,7 @@ export function TurnChangesStage({
   jumpId: number | undefined;
   onShowUncommitted?: (() => void) | undefined;
   allowCurrentFile?: boolean;
+  proposed?: boolean;
   comparisonControls?: ReactNode;
 }) {
   const target = useRef<HTMLHeadingElement>(null);
@@ -141,7 +143,9 @@ export function TurnChangesStage({
         className="attachment-preview-stage diff-review-scroller q-scroll min-h-0 min-w-0 flex-1 overflow-auto"
         data-variant="chat"
         role="region"
-        aria-label="Recorded file changes"
+        aria-label={
+          proposed ? "Proposed file changes" : "Recorded file changes"
+        }
         tabIndex={0}
       >
         {changes.incomplete && (
@@ -161,7 +165,8 @@ export function TurnChangesStage({
           const change = file.change ?? file.diffs.at(-1)?.change;
           const collapsed =
             folded.get(key) ??
-            (file.fold_reason !== undefined || change === "deleted");
+            (!proposed &&
+              (file.fold_reason !== undefined || change === "deleted"));
           const bodyId = `${stageId}-${index}`;
           return (
             <section key={key} className="border-b">
@@ -198,7 +203,9 @@ export function TurnChangesStage({
                   </span>
                 )}
                 {change === "deleted" && (
-                  <span className="text-muted-foreground">Deleted</span>
+                  <span className="text-muted-foreground">
+                    {proposed ? "Delete" : "Deleted"}
+                  </span>
                 )}
                 {file.fold_reason && (
                   <span className="text-muted-foreground">
@@ -226,6 +233,11 @@ export function TurnChangesStage({
               {file.changed_again && (
                 <p className="px-3 py-1 text-muted-foreground">
                   Changed again in a later Turn
+                </p>
+              )}
+              {proposed && file.diffs.some((diff) => diff.baseline_missing) && (
+                <p className="px-3 py-1 text-muted-foreground">
+                  Only the proposed contents are available.
                 </p>
               )}
               {file.from && (
@@ -295,6 +307,7 @@ export function TurnChangesStage({
                             key={hunkIndex}
                             hunk={hunk}
                             columns={columns && !change && !diff.change}
+                            showLineNumbers={!proposed}
                           />
                         ))
                       )}

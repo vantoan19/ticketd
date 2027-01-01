@@ -4732,3 +4732,46 @@ fn rate_limit_event_emits_live_update_and_keeps_rejected_reset() {
         other => panic!("expected RateLimitsUpdated, got {other:?}"),
     }
 }
+
+#[test]
+fn approval_preview_in_claude_uses_edit_arguments_and_never_promotes_a_refusal() {
+    let mut session = super::session::Session::default();
+    let (events, _) = session.event(
+        "permission_request",
+        &json!({"request_id": "preview", "tool_name": "Edit", "tool_use_id": "toolu_edit",
+            "input": {"file_path": "/work/notes.txt", "old_string": "Past\n", "new_string": "New\n"}}),
+    ).expect("known permission request");
+    let Some(EventKind::InteractionRequested(request)) = events.last() else {
+        panic!("expected an approval");
+    };
+    let crate::InteractionKind::Approval {
+        proposed_edits: Some(edits),
+        ..
+    } = &request.kind
+    else {
+        panic!("expected a file edit approval");
+    };
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].path, "/work/notes.txt");
+    assert_eq!(edits[0].hunks[0].lines[0].text, "Past");
+    assert_eq!(edits[0].hunks[0].lines[1].text, "New");
+    session
+        .answer(
+            &NativeRequestId::new("preview"),
+            &InteractionAnswer::Approval(ApprovalDecision::Deny),
+        )
+        .expect("decline the live request");
+    let (events, _) = session
+        .event(
+            "tool_result",
+            &json!({"tool_use_id": "toolu_edit", "is_error": true, "text": "denied"}),
+        )
+        .expect("known tool result");
+    assert!(matches!(
+        events.as_slice(),
+        [EventKind::ToolUpdated {
+            status: crate::ToolStatus::Declined,
+            ..
+        }]
+    ));
+}

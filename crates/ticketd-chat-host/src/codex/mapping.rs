@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use ticketd_core::ChatFileDiff;
 use tokio::time::Instant;
 
 use crate::json_rpc::{Reply, RpcError};
@@ -24,7 +25,7 @@ pub(super) use background::Tracker;
 pub(super) use children::child_input_acknowledged;
 
 use super::report::{REOPEN_WITH, Reports};
-use super::steps::tool_detail;
+use super::steps::{proposed_edits, tool_detail};
 
 /// Live tool output kept between a command's start and its authoritative completion.
 const MAX_LIVE_TOOL_OUTPUT_BYTES: usize = 64 * 1024;
@@ -42,7 +43,6 @@ const IGNORED_NOTIFICATIONS: &[&str] = &[
     "hook/completed",
     "hook/started",
     "item/fileChange/outputDelta",
-    "item/fileChange/patchUpdated",
     "item/mcpToolCall/progress",
     // A new summary part is seen by its first delta; raw reasoning text is not shown.
     "item/reasoning/summaryPartAdded",
@@ -131,6 +131,7 @@ struct ToolProgress {
     output: String,
     tail_start: usize,
     input: Option<ProviderDetail>,
+    proposed_edits: Option<Vec<ChatFileDiff>>,
     last_emitted: Option<Instant>,
     dirty: bool,
 }
@@ -143,9 +144,17 @@ impl ToolProgress {
             output: String::new(),
             tail_start: 0,
             input,
+            proposed_edits: None,
             last_emitted: None,
             dirty: false,
         }
+    }
+
+    fn with_file_proposal(mut self, kind: &str, item: &Value) -> Self {
+        if kind == "fileChange" && item["status"] == "inProgress" {
+            self.proposed_edits = Some(proposed_edits(&item["changes"]));
+        }
+        self
     }
 
     fn flush_due(&self, now: Instant) -> Option<Instant> {
@@ -456,6 +465,13 @@ impl Session {
     // -- notifications ------------------------------------------------------------
 
     pub fn notification(&mut self, method: &str, params: &Value) -> Vec<EventKind> {
+        if method == "item/fileChange/patchUpdated" {
+            if let Some(progress) = self.file_approval_item(params) {
+                // A streamed snapshot can be partial. Only an item start supplies a complete proposal.
+                progress.proposed_edits = None;
+            }
+            return Vec::new();
+        }
         if method == "thread/started"
             && let Some(thread) = params.get("thread")
             && let Some(id) = text(thread, &["id"])
@@ -859,7 +875,8 @@ impl Session {
                 turn.clone(),
                 title.clone(),
                 (kind == "commandExecution").then(|| detail.clone()),
-            );
+            )
+            .with_file_proposal(kind, item);
             self.tools.insert(id.to_owned(), progress);
         }
         EventKind::ToolUpdated {
@@ -890,6 +907,18 @@ impl Session {
     }
 
     // -- requests from the harness ------------------------------------------------
+
+    fn file_approval_item(&mut self, params: &Value) -> Option<&mut ToolProgress> {
+        let thread = text(params, &["threadId"])?;
+        let turn = text(params, &["turnId"])?;
+        let item = text(params, &["itemId"])?;
+        let progress = if self.thread() == Some(thread) {
+            self.tools.get_mut(item)?
+        } else {
+            self.child_tool_progress(thread, item)?
+        };
+        (progress.turn.0 == turn).then_some(progress)
+    }
 
     /// Registers a request from the harness. The second value is a frame to write
     /// back at once, used to refuse requests no person can answer through ticketd.
@@ -935,11 +964,16 @@ impl Session {
             }
             "item/fileChange/requestApproval" => {
                 let decisions = offered_decisions(params);
+                let edits = self
+                    .file_approval_item(params)
+                    .and_then(|progress| progress.proposed_edits.clone())
+                    .unwrap_or_default();
                 (
                     RequestKind::Approval {
                         decisions: decisions.clone(),
                     },
-                    InteractionKind::approval(None, reason, "Apply file changes", decisions),
+                    InteractionKind::approval(None, reason, "Apply file changes", decisions)
+                        .with_proposed_edits(edits),
                 )
             }
             "item/permissions/requestApproval" => (

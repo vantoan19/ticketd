@@ -879,6 +879,7 @@ impl Provider for FakeProvider {
                     owner: None,
                     item: None,
                     kind: crate::InteractionKind::Approval {
+                        proposed_edits: None,
                         description: "Run cargo test".to_owned(),
                         reason: None,
                         decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],

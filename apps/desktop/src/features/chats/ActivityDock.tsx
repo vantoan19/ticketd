@@ -96,6 +96,7 @@ import {
   type RecordName,
 } from "@/features/chats/model";
 import { useRequestAnswer } from "@/features/chats/use-request-answer";
+import { ProposedEditPreview } from "./ProposedEdits";
 
 type Queued = ChatState["queue"][number];
 
@@ -648,6 +649,12 @@ function Request({
               request.title,
               request.connector_approval.service,
             )}
+          />
+        )}
+        {request.proposed_edits && (
+          <ProposedEditPreview
+            requestId={request.id}
+            edits={request.proposed_edits}
           />
         )}
         {command && (
