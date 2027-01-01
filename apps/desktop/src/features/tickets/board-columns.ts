@@ -1,3 +1,4 @@
+import { NEEDS_INFO_STATUS_ID } from "@/lib/api/workflow-contract";
 import type {
   BoardStatusLayout,
   BrowseTicket,
@@ -24,6 +25,10 @@ export type BoardColumnSpec = {
   hideWhenEmpty?: boolean;
   /** Other statuses of a kind that already has named columns in this view. */
   unmapped?: boolean;
+  /** Only an outcome can put a ticket here. */
+  waiting?: boolean;
+  /** A filter on the same name in several workflows. */
+  matchingIds?: readonly string[];
 };
 
 /**
@@ -33,6 +38,8 @@ export type BoardColumnSpec = {
 export type BoardColumnSource = {
   /** In display order. */
   columns: readonly BoardColumnSpec[];
+  namedWorkflow?: boolean;
+  filterStatuses?: readonly BoardColumnSpec[];
   columnOf(ticket: BrowseTicket): string;
   /** The ticket as it will read once moved, to show the move at once. */
   move(ticket: BrowseTicket, column: BoardColumnSpec): BrowseTicket;
@@ -71,7 +78,11 @@ export const builtInBoardColumns: BoardColumnSource = {
     if (ticket.status !== column.kind) delete moved.project_status;
     return moved;
   },
-  filterFor: (column, filter) => ({ ...filter, status: column.kind }),
+  filterFor(column, filter) {
+    return filter.project_statuses?.length
+      ? { ...filter, board_kind: column.kind }
+      : { ...filter, status: column.kind };
+  },
   total: (counts, column) => counts[countKey(column.id)],
   recount(counts, from, to) {
     const next = { ...counts };
@@ -119,7 +130,12 @@ export function canDropInStatusColumn(
   column: BoardColumnSpec,
   projects: readonly Project[],
   workspaceStatuses: readonly ProjectStatusColumn[],
+  namedWorkflow = false,
 ) {
+  if (column.waiting) return false;
+  if (ticket.project_status?.id === NEEDS_INFO_STATUS_ID)
+    return column.kind === "Canceled" || column.kind === "Duplicate";
+  if (namedWorkflow) return true;
   if (column.id === column.kind && !column.unmapped) return true;
   const available = statusColumnsFor(
     ticket.project_id,
@@ -147,8 +163,21 @@ export function columnById(
   source: BoardColumnSource,
   id: string,
 ): BoardColumnSpec {
+  if (id.startsWith(STATUS_NAME_FILTER)) {
+    const key = id.slice(STATUS_NAME_FILTER.length);
+    const matching = (source.filterStatuses ?? source.columns).filter(
+      (column) =>
+        column.id !== column.kind &&
+        !column.waiting &&
+        column.name.toLowerCase() === key,
+    );
+    const [first] = matching;
+    if (first)
+      return { ...first, id, matchingIds: matching.map((column) => column.id) };
+  }
   return (
-    source.columns.find((column) => column.id === id) ?? {
+    source.columns.find((column) => column.id === id) ??
+    source.filterStatuses?.find((column) => column.id === id) ?? {
       id,
       kind: id as TicketStatus,
       name: id,
@@ -166,6 +195,7 @@ export function columnSpec(column: {
   name?: string;
   color?: TicketTagColor | undefined;
   unmapped?: boolean | undefined;
+  waiting?: boolean | undefined;
 }): BoardColumnSpec {
   return {
     id: column.id ?? column.status,
@@ -173,6 +203,7 @@ export function columnSpec(column: {
     name: column.name ?? column.status,
     ...(column.color && { color: column.color }),
     ...(column.unmapped && { unmapped: true }),
+    ...(column.waiting && { waiting: true }),
   };
 }
 
@@ -280,10 +311,110 @@ export function projectBoardColumns(
   };
 }
 
+export const STATUS_NAME_FILTER = "status-name:";
+
+export function statusFilterOptions(
+  source: BoardColumnSource,
+): readonly BoardColumnSpec[] {
+  if (!source.filterStatuses?.length) return source.columns;
+  const byName = new Map<string, BoardColumnSpec[]>();
+  for (const column of source.filterStatuses) {
+    const key = column.name.toLowerCase();
+    const group = byName.get(key);
+    if (group) group.push(column);
+    else byName.set(key, [column]);
+  }
+  const named = [...byName.entries()].flatMap(([key, group]) => {
+    const [first] = group;
+    if (!first) return [];
+    return [
+      {
+        ...first,
+        ...(group.length > 1 && {
+          id: STATUS_NAME_FILTER + key,
+          matchingIds: group.map((column) => column.id),
+        }),
+      },
+    ];
+  });
+  return [...source.columns, ...named];
+}
+
 export function layoutBoardColumns(
   layout: BoardStatusLayout,
 ): BoardColumnSource {
-  return layout.scope === "kinds" || layout.columns.length === 0
-    ? builtInBoardColumns
-    : projectBoardColumns(layout.columns, layout.scope === "workspace");
+  const base =
+    layout.scope === "kinds" || layout.columns.length === 0
+      ? builtInBoardColumns
+      : projectBoardColumns(layout.columns, layout.scope === "workspace");
+  const { waiting } = layout;
+  const source = {
+    ...base,
+    ...(layout.scope === "workflow" && { namedWorkflow: true }),
+    ...(layout.filter_statuses && { filterStatuses: layout.filter_statuses }),
+  };
+  if (!waiting) return source;
+
+  const lane = { ...waiting, waiting: true, hideWhenEmpty: true };
+  const columns = [...source.columns];
+  const before = source.defaultColumn
+    ? columns.findIndex(({ kind }) => kind === "Done")
+    : columns.findIndex(({ kind }) => kind === "Todo") + 1;
+  columns.splice(before < 0 ? columns.length : before, 0, lane);
+  const count = (counts: StatusCounts) =>
+    counts.project_statuses?.[waiting.id] ?? 0;
+  return {
+    ...source,
+    columns,
+    columnOf: (ticket) =>
+      ticket.project_status?.id === waiting.id
+        ? waiting.id
+        : source.columnOf(ticket),
+    move(ticket, column) {
+      // A kind change out of the waiting lane leaves its reserved identity behind.
+      const moved = source.move(ticket, column);
+      if (moved.project_status?.id === waiting.id && column.id !== waiting.id)
+        delete moved.project_status;
+      return moved;
+    },
+    filterFor(column, filter) {
+      if (column.waiting)
+        return { ...filter, status: null, project_statuses: [waiting.id] };
+      const criteria = source.filterFor(column, filter);
+      return column.id === column.kind && column.kind === waiting.kind
+        ? { ...criteria, board_kind: column.kind }
+        : criteria;
+    },
+    total(counts, column) {
+      if (column.waiting) return count(counts);
+      const total = source.total(counts, column);
+      const ordinaryTodo =
+        column.id === column.kind && column.kind === waiting.kind;
+      const separated =
+        source.defaultColumn &&
+        layout.scope === "workspace" &&
+        counts.unmapped_statuses;
+      return ordinaryTodo && !separated
+        ? Math.max(0, total - count(counts))
+        : total;
+    },
+    recount(counts, from, to) {
+      const change = Number(to === waiting.id) - Number(from === waiting.id);
+      const next = source.recount(
+        counts,
+        from === waiting.id ? null : from,
+        to === waiting.id ? null : to,
+      );
+      if (!change) return next;
+      return {
+        ...next,
+        todo: next.todo + change,
+        total: next.total + change,
+        project_statuses: {
+          ...next.project_statuses,
+          [waiting.id]: count(counts) + change,
+        },
+      };
+    },
+  };
 }

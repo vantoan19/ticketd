@@ -5,7 +5,7 @@ import { latestUpdateSchema } from "./progress";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { invoke, structured } from "@/lib/api/bridge-failure";
 import { publicationAttemptSchema } from "@/lib/api/publication";
-import { ticketStatuses } from "@/lib/statuses";
+import { ticketStatuses, type TicketStatus } from "@/lib/statuses";
 import { colorSchema } from "./ticket-tag-groups";
 import type { TicketFieldFilter } from "./bindings/TicketFieldFilter";
 import type { TicketSort } from "./bindings/TicketSort";
@@ -256,8 +256,10 @@ const projectStatusSchema = lazySchema(() =>
 export type ProjectStatusColumn = Infer<typeof projectStatusSchema>;
 const boardStatusLayoutSchema = lazySchema(() =>
   g.object({
-    scope: g.enum(["workspace", "project", "kinds"]),
+    scope: g.enum(["workspace", "project", "workflow", "kinds"]),
     columns: g.array(projectStatusSchema),
+    filter_statuses: g.array(projectStatusSchema).optional(),
+    waiting: projectStatusSchema.optional(),
   }),
 );
 export type BoardStatusLayout = Infer<typeof boardStatusLayoutSchema>;
@@ -407,6 +409,7 @@ export type FindFilter = {
   workspace_status_scope?: boolean;
   /** In a Board with named columns, only tickets in the fallback kind column. */
   board_unmapped_status?: boolean;
+  board_kind?: TicketStatus;
   plan: string | null;
   status: string | null;
   /** Project statuses by ID; a ticket passes with `status` or one of these. */

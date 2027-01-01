@@ -51,6 +51,7 @@ export type BoardColumn = {
   color?: TicketTagColor | undefined;
   hideWhenEmpty?: boolean | undefined;
   unmapped?: boolean | undefined;
+  waiting?: boolean | undefined;
   tickets: BrowseTicket[];
   total: number | null;
   hasNextPage: boolean;
@@ -142,6 +143,7 @@ function createBoardCounts() {
         const named = counts.counted_statuses?.[id];
         const hasColumn =
           !counts.layout ||
+          counts.layout.waiting?.id === named ||
           counts.layout.columns.some((column) => column.id === named);
         observed[token] =
           (hasColumn ? named : undefined) ?? counts.counted[id] ?? null;
@@ -256,6 +258,7 @@ function skips(column: BoardColumnSpec, filter: FindFilter) {
   return Boolean(
     (filter.status && filter.status !== column.kind) ||
     (filter.project_statuses?.length &&
+      column.id !== column.kind &&
       !filter.project_statuses.includes(column.id)),
   );
 }
@@ -278,7 +281,7 @@ function useBoardColumnReads(
 ): ColumnRead[] {
   const skipsColumn = (column: BoardColumnSpec) =>
     skips(column, filter) ||
-    (column.unmapped === true &&
+    ((column.unmapped === true || column.waiting === true) &&
       !countsState.failure &&
       (!countsState.value || source.total(countsState.value, column) === 0));
   const cards = usePagedReads(
@@ -389,6 +392,7 @@ function readColumn(
     color: column.color,
     hideWhenEmpty: column.hideWhenEmpty,
     unmapped: column.unmapped,
+    waiting: column.waiting,
   };
   const loadedTickets = cardsState.value?.tickets ?? EMPTY_TICKETS;
   const pageCount = cardsState.value?.pageCount ?? 0;
@@ -477,6 +481,7 @@ function sameBoardColumn(a: BoardColumn, b: BoardColumn): boolean {
     a.color === b.color &&
     a.hideWhenEmpty === b.hideWhenEmpty &&
     a.unmapped === b.unmapped &&
+    a.waiting === b.waiting &&
     a.total === b.total &&
     a.hasNextPage === b.hasNextPage &&
     a.paging === b.paging &&
@@ -499,6 +504,7 @@ function shownColumn(column: ColumnRead): BoardColumn {
     color: column.color,
     hideWhenEmpty: column.hideWhenEmpty,
     unmapped: column.unmapped,
+    waiting: column.waiting,
     tickets: column.tickets,
     total: column.total,
     hasNextPage: column.hasNextPage,
@@ -578,8 +584,7 @@ export function useTicketBoard(
     active,
     keepPreviousData: !useCountLayout,
   });
-  const countLayout =
-    useCountLayout && active ? countsState.value?.layout : undefined;
+  const countLayout = active ? countsState.value?.layout : undefined;
   const source = useMemo(
     () => (countLayout ? layoutBoardColumns(countLayout) : viewSource),
     [countLayout, viewSource],

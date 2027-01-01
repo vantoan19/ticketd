@@ -5,6 +5,7 @@ import { lazySchema } from "./lazy-schema";
 import { colorSchema, type TicketTagColor } from "./ticket-tag-groups";
 import { ticketTypeRefSchema } from "./ticket-type-ref";
 
+export const NEEDS_INFO_STATUS_ID = "3e080ae5-dc6d-57cf-af73-01430aa6bbdb";
 export const EVERYDAY_WORKFLOW_ID = "00000000-0000-4000-8000-000000000001";
 
 const workflowIdentitySchema = g.object({ id: g.string(), name: g.string() });

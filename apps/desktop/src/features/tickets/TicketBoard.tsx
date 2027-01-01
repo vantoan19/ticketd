@@ -1,4 +1,6 @@
 import { TicketTypeDisclosure } from "@/features/ticket-types/TicketTypeDisclosure";
+import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
+import type { Workflow } from "@/lib/api/workflow-contract";
 import { useTicketTypeDescriptions } from "@/features/ticket-types/use-ticket-type-descriptions";
 import {
   isBoardColumnUnavailable,
@@ -114,15 +116,18 @@ import {
   rowContextItem,
   type RowContextKind,
 } from "./ticket-row";
-import { externalSource, ticketStatusChoices } from "./ticket-source";
+import {
+  externalSource,
+  ticketStatusChoices,
+  ticketStatusOptions,
+  ticketWorkflowColumns,
+} from "./ticket-source";
 import {
   builtInBoardColumns,
   columnById,
   columnSpec,
   namedStatus,
-  statusChoices,
   canDropInStatusColumn,
-  statusColumnsFor,
   type BoardColumnSpec,
 } from "./board-columns";
 import { useWorkspaceStatusColumns } from "./workspace-statuses";
@@ -153,6 +158,7 @@ const FOLDED_BY_DEFAULT = new Set(["Canceled", "Duplicate"]);
 const BoardMarkers = createContext<
   ReturnType<typeof ticketTagDisplay> & {
     typeDescriptions: ReadonlyMap<string, string>;
+    workflows?: readonly Workflow[] | undefined;
   }
 >({ ...ticketTagDisplay(), typeDescriptions: new Map() });
 const NO_AGENTS: readonly TicketAgent[] = [];
@@ -270,12 +276,13 @@ export function TicketBoard({
       column.tickets.some((ticket) => ticket.tags.length > 0),
     ),
   );
-  const typeDescriptions = useTicketTypeDescriptions(
-    visible && boardTickets.some(({ ticket_type }) => !!ticket_type),
-  );
+  const hasTypes =
+    visible && boardTickets.some(({ ticket_type }) => !!ticket_type);
+  const typeDescriptions = useTicketTypeDescriptions(hasTypes);
+  const workflows = useWorkflowSetup(hasTypes).value?.workflows;
   const markers = useMemo(
-    () => ({ ...tagDisplay, typeDescriptions }),
-    [tagDisplay, typeDescriptions],
+    () => ({ ...tagDisplay, typeDescriptions, workflows }),
+    [tagDisplay, typeDescriptions, workflows],
   );
   // One message stands in for the Board when not a single column could be read.
   const allFailed =
@@ -444,6 +451,7 @@ export function TicketBoard({
   // On a kind Board named statuses need room on the cards.
   const customized =
     ownColumns ||
+    Boolean(source.filterStatuses?.length) ||
     (workspace.navigation.project === "all" &&
       (workspaceStatuses.length > 0 ||
         workspace.projects.some((item) => item.statuses?.length)));
@@ -454,10 +462,11 @@ export function TicketBoard({
       : null;
   const targetStatuses =
     target && drag
-      ? statusColumnsFor(
-          drag.ticket.project_id,
+      ? ticketWorkflowColumns(
+          drag.ticket,
           workspace.projects,
           workspaceStatuses,
+          workflows,
         )
       : undefined;
   const becomes =
@@ -907,7 +916,14 @@ export function TicketBoard({
           // status's name; `kind` and `name` say what it is.
           const spec = columnSpec(column);
           const { id: status, kind, name, color } = spec;
-          const canAdd = onAdd && kind !== "Duplicate" && !spec.unmapped;
+          const canAdd =
+            onAdd &&
+            kind !== "Duplicate" &&
+            !spec.unmapped &&
+            !spec.waiting &&
+            (!source.namedWorkflow ||
+              (workspace.typeFilter?.ids.length === 1 &&
+                !workspace.typeFilter.include_empty));
           // The card's own column is not refused, only not a place to drop.
           const allowed =
             drag && status !== source.columnOf(drag.ticket)
@@ -916,6 +932,7 @@ export function TicketBoard({
                   spec,
                   workspace.projects,
                   workspaceStatuses,
+                  source.namedWorkflow,
                 ) && ticketStatusChoices(drag.ticket).includes(kind)
               : undefined;
           const isFolded = folded.has(status);
@@ -1614,19 +1631,16 @@ const BoardCard = memo(function BoardCard({
           ? "Ready for review"
           : "";
   const state = readiness(ticket);
+  const { tagsFor, primaryHasIcons, typeDescriptions, workflows } =
+    useContext(BoardMarkers);
   const cardChoices = () =>
-    statusChoices(
-      statusColumnsFor(ticket.project_id, projects, workspaceStatuses),
-      ticket.status,
-    );
+    ticketStatusOptions(ticket, projects, workspaceStatuses, workflows);
   const own = showsOwnStatus ? ticket.project_status?.name : undefined;
   const ownStatus = own && (becomes || own !== ticket.status) ? own : undefined;
   const cover = "cover_image" in ticket ? ticket.cover_image : null;
   const [looking, setLooking] = useState(false);
   const [statusMenuMounted, setStatusMenuMounted] = useState(false);
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
-  const { tagsFor, primaryHasIcons, typeDescriptions } =
-    useContext(BoardMarkers);
   const tags = useMemo(() => tagsFor(ticket.tags), [tagsFor, ticket.tags]);
   const primary = tags[0]?.primary ? tags[0] : undefined;
   const describedPrimary =
@@ -1764,23 +1778,27 @@ const BoardCard = memo(function BoardCard({
               className="board-card-top"
               data-tag-disclosure={!!describedPrimary || undefined}
             >
-              <Reference>{ticket.reference}</Reference>{" "}
-              <span className="sr-only">
-                {/* A Project's own columns say the card's own word. */}
-                {showsOwnStatus
-                  ? ticket.status
-                  : (ticket.project_status?.name ?? ticket.status)}
-              </span>{" "}
-              {ownStatus && (
-                <span className="board-card-own">
-                  {ownStatus}
-                  {becomes && (
-                    <>
-                      {" → "}
-                      <b>{becomes}</b>
-                    </>
-                  )}
+              {ownStatus ? (
+                <span className="board-card-identity">
+                  <Reference>{ticket.reference}</Reference>{" "}
+                  <span className="sr-only">{ticket.status}</span>{" "}
+                  <span className="board-card-own">
+                    {ownStatus}
+                    {becomes && (
+                      <>
+                        {" → "}
+                        <b>{becomes}</b>
+                      </>
+                    )}
+                  </span>
                 </span>
+              ) : (
+                <>
+                  <Reference>{ticket.reference}</Reference>{" "}
+                  <span className="sr-only">
+                    {ticket.project_status?.name ?? ticket.status}
+                  </span>
+                </>
               )}
               {primary?.icon || (!primary && primaryHasIcons && !ownStatus) ? (
                 <span aria-hidden className="ticket-tag-icon-slot" />
@@ -2023,7 +2041,12 @@ const BoardCard = memo(function BoardCard({
                   aria-keyshortcuts={ariaKeyShortcuts("ticket-status")}
                   disabled={ticket.trashed || pending}
                 >
-                  <StatusIcon status={ticket.status} size={14} decorative />
+                  <StatusIcon
+                    status={ticket.status}
+                    own={ticket.project_status}
+                    size={14}
+                    decorative
+                  />
                 </IconButton>
               </DropdownMenuTrigger>
               <DropdownMenuContent
@@ -2049,7 +2072,11 @@ const BoardCard = memo(function BoardCard({
                         !ticketStatusChoices(ticket).includes(choice.kind)
                       }
                     >
-                      <StatusIcon status={choice.kind} decorative />
+                      <StatusIcon
+                        status={choice.kind}
+                        color={choice.color}
+                        decorative
+                      />
                       {choice.name}
                     </DropdownMenuRadioItem>
                   ))}
@@ -2108,7 +2135,12 @@ const BoardCard = memo(function BoardCard({
                 setStatusMenuOpen(true);
               }}
             >
-              <StatusIcon status={ticket.status} size={14} decorative />
+              <StatusIcon
+                status={ticket.status}
+                own={ticket.project_status}
+                size={14}
+                decorative
+              />
             </IconButton>
           )}
         </span>

@@ -190,6 +190,7 @@ export function useBoardDrag(workspace: TicketWorkspace) {
           target,
           latest.current.projects,
           workspaceColumns.current,
+          source.namedWorkflow,
         ) ||
         !ticketStatusChoices(ticket).includes(target.kind)
       )

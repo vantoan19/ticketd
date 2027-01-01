@@ -1300,25 +1300,29 @@ export function TicketList({
                         </IconButton>
                       </span>
                     )}
-                    {grouping?.onAdd && !fallback && (
-                      // Revealed on header hover or focus; it stays in the tab order.
-                      <span className="ticket-group-add">
-                        <IconButton
-                          // The Duplicate group's action names what it opens (R-03).
-                          label={
-                            status === "Duplicate"
-                              ? "Mark a ticket as duplicate…"
-                              : `Add ${name} ticket`
-                          }
-                          data-project-add=""
-                          onClick={(event) =>
-                            grouping.onAdd?.(status, event.currentTarget)
-                          }
-                        >
-                          <DesktopIcon name="Plus" />
-                        </IconButton>
-                      </span>
-                    )}
+                    {grouping?.onAdd &&
+                      !fallback &&
+                      !grouping.source?.columns.some(
+                        (column) => column.id === status && column.waiting,
+                      ) && (
+                        // Revealed on header hover or focus; it stays in the tab order.
+                        <span className="ticket-group-add">
+                          <IconButton
+                            // The Duplicate group's action names what it opens (R-03).
+                            label={
+                              status === "Duplicate"
+                                ? "Mark a ticket as duplicate…"
+                                : `Add ${name} ticket`
+                            }
+                            data-project-add=""
+                            onClick={(event) =>
+                              grouping.onAdd?.(status, event.currentTarget)
+                            }
+                          >
+                            <DesktopIcon name="Plus" />
+                          </IconButton>
+                        </span>
+                      )}
                   </m.li>
                 </Item>
               );
@@ -1538,7 +1542,13 @@ const RowFace = memo(function RowFace({
         {!headerSaysWord && statusWord(ticket) !== ticket.status && (
           // Read by the row's status glyph, which already has the word.
           <span className="ticket-row-own" aria-hidden="true">
-            {statusWord(ticket)}
+            <StatusIcon
+              status={ticket.status}
+              own={ticket.project_status}
+              size={12}
+              decorative
+            />
+            <span>{statusWord(ticket)}</span>
           </span>
         )}
         {unreadUpdate && (

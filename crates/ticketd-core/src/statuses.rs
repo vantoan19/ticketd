@@ -13,6 +13,9 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_i
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+/// A waiting step shared by all workflow owners, regardless of its display name.
+pub(crate) const NEEDS_INFO_STATUS_ID: &str = "3e080ae5-dc6d-57cf-af73-01430aa6bbdb";
+
 mod source_choice;
 
 pub use source_choice::{

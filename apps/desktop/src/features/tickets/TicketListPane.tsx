@@ -401,6 +401,13 @@ function TicketListBody({
         )
       : undefined;
   const addDisabled = scopedPlan?.archived === true || Boolean(archivedProject);
+  const addType =
+    workspace.typeFilter?.ids.length === 1 &&
+    !workspace.typeFilter.include_empty
+      ? workspace.typeFilter.ids[0]
+      : undefined;
+  const createInStatus = (trigger: HTMLButtonElement, status: string) =>
+    addType ? onCreate(trigger, status, addType) : onCreate(trigger, status);
   const projectLifecycle = useProjectLifecycle(
     workspace.refreshCurrentScope,
     workspace.patchProject,
@@ -936,7 +943,7 @@ function TicketListBody({
                 {...(!addDisabled &&
                   !trash && {
                     onAdd: (status: string, trigger: HTMLButtonElement) =>
-                      onCreate(trigger, status),
+                      createInStatus(trigger, status),
                   })}
               />
             ) : (
@@ -1070,7 +1077,7 @@ function TicketListBody({
                                 if (status === "Duplicate") {
                                   setDuplicateMounted(true);
                                   setMarkingDuplicate(true);
-                                } else onCreate(trigger, status);
+                                } else createInStatus(trigger, status);
                               },
                             }),
                           },

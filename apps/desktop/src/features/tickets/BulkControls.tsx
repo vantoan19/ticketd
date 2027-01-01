@@ -124,7 +124,8 @@ export function BulkControls({
   const { pending, failure, notice, noticeUndo, selection } = bulk;
   const statusLine = useStatusLine();
   const count = selection.length;
-  const types = useWorkflowSetup(count > 0).value?.ticket_types ?? [];
+  const setup = useWorkflowSetup(count > 0).value;
+  const types = setup?.ticket_types ?? [];
   const { value: sharedVocabulary } = useRead(
     ticketTagVocabularyRead,
     count > 0 ? null : skip,
@@ -190,6 +191,7 @@ export function BulkControls({
     count,
     projects,
     useWorkspaceStatusColumns(),
+    setup?.workflows,
   );
   const activePlans = plans.filter((item) => !item.archived);
   const inPlan = (id: string) =>

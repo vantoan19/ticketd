@@ -38,6 +38,7 @@ import type { FieldChoice, TicketFieldCondition } from "./field-views";
 import {
   builtInBoardColumns,
   columnById,
+  statusFilterOptions,
   type BoardColumnSpec,
 } from "./board-columns";
 import { statusCountKey } from "@/lib/statuses";
@@ -175,16 +176,41 @@ export function TicketFiltersMenuContent(
   const archivedPlans = p.plans.filter((item) => item.archived);
   // Per-status totals mean something only while no status narrows them.
   const source = p.columns ?? builtInBoardColumns;
+  const labelForStatus = (column: BoardColumnSpec) => {
+    const name = column.name.toLowerCase();
+    if (
+      column.id === column.kind &&
+      source.filterStatuses?.some((step) => step.name.toLowerCase() === name)
+    )
+      return `${column.name} (all statuses)`;
+    if (
+      !column.waiting &&
+      source.columns.some(
+        (step) => step.waiting && step.name.toLowerCase() === name,
+      )
+    )
+      return `${column.name} (workflow step)`;
+    return statusFilterLabel(column);
+  };
   const statusCount = (column: BoardColumnSpec) =>
     (p.status && !p.statusMissing) || !p.counts
       ? undefined
       : column.unmapped
         ? p.counts[statusCountKey[column.kind]]
-        : source.total(p.counts, column);
+        : column.matchingIds
+          ? p.counts.project_statuses &&
+            column.matchingIds.reduce(
+              (total, id) => total + (p.counts?.project_statuses?.[id] ?? 0),
+              0,
+            )
+          : column.id === column.kind ||
+              source.columns.some(({ id }) => id === column.id)
+            ? source.total(p.counts, column)
+            : p.counts.project_statuses?.[column.id];
   const chosen =
     p.status && !p.statusMissing ? columnById(source, p.status) : undefined;
   // Optional kinds stay hidden when their filters have no matches.
-  const statusOptions = source.columns.filter(
+  const statusOptions = statusFilterOptions(source).filter(
     (column) => !column.hideWhenEmpty || statusCount(column) !== 0,
   );
   const sub = (dimension: Dimension) => ({
@@ -219,7 +245,7 @@ export function TicketFiltersMenuContent(
             <StatusIcon status={chosen?.kind ?? "Todo"} decorative />
             Status
             {valueMeta(
-              chosen ? statusFilterLabel(chosen) : p.statusMissing?.reason,
+              chosen ? labelForStatus(chosen) : p.statusMissing?.reason,
             )}
           </DropdownMenuSubTrigger>
           <DropdownMenuSubContent
@@ -232,8 +258,12 @@ export function TicketFiltersMenuContent(
             >
               {statusOptions.map((column) => (
                 <DropdownMenuRadioItem key={column.id} value={column.id}>
-                  <StatusIcon status={column.kind} decorative />
-                  {statusFilterLabel(column)}
+                  <StatusIcon
+                    status={column.kind}
+                    color={column.color}
+                    decorative
+                  />
+                  {labelForStatus(column)}
                   <MenuCount value={statusCount(column)} />
                 </DropdownMenuRadioItem>
               ))}
