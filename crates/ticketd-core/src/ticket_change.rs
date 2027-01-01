@@ -559,6 +559,14 @@ fn edit_returning_id(
             ));
         }
         let latest = read_ticket(scope, reference)?;
+        if latest.status == Status::InReview {
+            crate::workflows::outcomes::guard_review(
+                scope,
+                &latest.id,
+                reference,
+                patch.editing_agent.as_deref(),
+            )?;
+        }
         if latest
             .project_status
             .as_ref()
@@ -741,7 +749,8 @@ fn edit_returning_id(
                 )?
                 .unwrap_or_else(|| crate::workflows::builtin_status_id(next.kind))
             };
-            let leaving = next.kind != ticket.status || next_id != place.step.id;
+            let next_kind = statuses::kind_of(scope, &next_id)?.unwrap_or(next.kind);
+            let leaving = next_kind != ticket.status || next_id != place.step.id;
             let waiting = place.step.id == statuses::NEEDS_INFO_STATUS_ID;
             let allowed = next.kind == Status::Canceled
                 || (!waiting && place.ways.iter().any(|way| way.to.id == next_id));

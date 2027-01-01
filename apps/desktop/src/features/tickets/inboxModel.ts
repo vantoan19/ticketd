@@ -4,7 +4,7 @@ import { describeChange } from "./history-sentence";
 import { providerName, type SourceEntry } from "@/lib/api/sources";
 import { progressBrief } from "./progress-brief";
 export type { Entry } from "@/lib/api/inbox";
-import type { Entry } from "@/lib/api/inbox";
+import type { Entry, NeedsInfoAttention } from "@/lib/api/inbox";
 import type { Ticket } from "@/lib/api/client";
 import type { ChatSummary } from "@/features/chats/client";
 import { ticketUnavailable } from "./ticket-availability";
@@ -143,6 +143,7 @@ export function snoozeInstant(choice: SnoozeChoice, now: Date): string {
 }
 
 export type AttentionContext = {
+  needsInfo?: readonly NeedsInfoAttention[] | undefined;
   busyTickets?: ReadonlySet<string>;
   closedChatTickets?: ReadonlySet<string>;
   closedTodayTodos?: ReadonlySet<string>;
@@ -249,11 +250,15 @@ export function projectInboxAttention(attention: InboxProjection, now: number) {
         (chat.continue_at || (chat.limit_resets_at ?? 0) * 1000 > now)
       ),
   );
-  const questions = new Set(
-    waiting
+  const waitingTickets = new Set(
+    attention.needsInfo?.map(({ reference }) => reference),
+  );
+  const questions = new Set([
+    ...waitingTickets,
+    ...waiting
       .filter(askingChat)
       .flatMap((chat) => [...chatTicketReferences(chat)]),
-  );
+  ]);
   const busy = busyInboxTickets(attention.chats, attention.busyTickets, now);
   const instant = new Date(now);
   const reviews = new Map(
@@ -286,7 +291,10 @@ export function projectInboxAttention(attention: InboxProjection, now: number) {
   });
   const mergedProblems = new Set<string>();
   const waitingChats = waiting.filter((chat) => {
-    if (askingChat(chat)) return true;
+    if (askingChat(chat))
+      return ![...chatTicketReferences(chat)].some((reference) =>
+        waitingTickets.has(reference),
+      );
     const tickets = [...chatTicketReferences(chat)];
     if (tickets.some((reference) => busy.has(reference))) return false;
     const review = tickets
@@ -334,7 +342,10 @@ export function countInboxNeeds(
     now.getTime(),
   ),
 ) {
-  const occupied = new Set(busy);
+  const occupied = new Set([
+    ...busy,
+    ...(context.needsInfo?.map(({ reference }) => reference) ?? []),
+  ]);
   for (const chat of chats) {
     for (const reference of chatTicketReferences(chat)) occupied.add(reference);
   }
@@ -342,7 +353,11 @@ export function countInboxNeeds(
     if (entry.kind !== "reminder" && needsYou(entry, context, now))
       occupied.add(entry.reference);
   }
-  return chats.length + countAttentionEntries(entries, context, now, occupied);
+  return (
+    (context.needsInfo?.length ?? 0) +
+    chats.length +
+    countAttentionEntries(entries, context, now, occupied)
+  );
 }
 
 function countAttentionEntries(

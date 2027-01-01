@@ -4574,9 +4574,11 @@ impl Workspace {
                 {
                     continue;
                 }
-                if field == STATUS_VISIT_CONFLICT && tracked_visit
-                    && accepted_origin.map(|origin| SyncValue::Text(origin.into())) != from_json(other.clone())?
-                {
+                let obsolete_visit = field == STATUS_VISIT_CONFLICT
+                    && (!tracked_visit
+                        || !current_pair_matches_remote
+                        || accepted_origin.map(|origin| SyncValue::Text(origin.into())) == from_json(other.clone())?);
+                if field == STATUS_VISIT_CONFLICT && !obsolete_visit {
                     continue;
                 }
                 let replaced_by_policy = kind == SyncKind::AutomationAgent
@@ -4589,7 +4591,8 @@ impl Workspace {
                         != conflict_value(connection, incoming, &field)?,
                     None => false,
                 };
-                if replaced_by_policy
+                if obsolete_visit
+                    || replaced_by_policy
                     || moved
                     || conflict_value(connection, &merged, &field)?.as_deref() == from_json(other)?.as_ref()
                 {

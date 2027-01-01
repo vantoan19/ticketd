@@ -272,11 +272,14 @@ pub(crate) fn export_fields(
     for stored in values {
         fields.insert(
             format!("outcome_{}", stored.outcome.id),
-            SyncValue::Text(serde_json::to_string(&WireOutcome {
-                name: stored.outcome.name,
-                target: wire_target(&stored.outcome.to).into(),
-                position: stored.position,
-            })?),
+            SyncValue::Text(
+                serde_json::to_value(&WireOutcome {
+                    name: stored.outcome.name,
+                    target: wire_target(&stored.outcome.to).into(),
+                    position: stored.position,
+                })?
+                .to_string(),
+            ),
         );
     }
     Ok(())
@@ -450,13 +453,19 @@ pub(super) fn decision_basis<T: Serialize>(value: &T) -> Result<String, Error> {
     Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(value)?)))
 }
 
-pub(super) fn visit(
+pub(crate) fn visit(
     connection: &Connection,
     ticket: &crate::Ticket,
 ) -> Result<WorkflowVisit, Error> {
+    let waiting = ticket
+        .project_status
+        .as_ref()
+        .is_some_and(|step| step.id == crate::statuses::NEEDS_INFO_STATUS_ID);
     let latest = connection
         .prepare_cached(
-            "SELECT COALESCE(v.visit_id, h.origin_id), COALESCE(v.since, o.created_at, h.timestamp),
+            "SELECT CASE WHEN ?3 IS NULL OR h.to_status_id IS ?3
+                         THEN COALESCE(v.visit_id, h.origin_id) END,
+                    COALESCE(v.since, o.created_at, h.timestamp),
                     CASE WHEN v.visit_id IS NULL THEN v.came_with END
                FROM ticket_history h
                LEFT JOIN workflow_visit_details v ON v.number = h.number
@@ -464,15 +473,37 @@ pub(super) fn visit(
               WHERE h.ticket_id = ?1 AND h.kind = 'status' AND h.to_value = ?2
               ORDER BY h.number DESC LIMIT 1",
         )?
-        .query_row(params![ticket.id, ticket.status.to_string()], |row| {
-            Ok((
-                row.get::<_, Option<String>>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-            ))
-        })
+        .query_row(
+            params![
+                ticket.id,
+                ticket.status.to_string(),
+                waiting.then_some(crate::statuses::NEEDS_INFO_STATUS_ID)
+            ],
+            |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            },
+        )
         .optional()?;
-    let (id, since, came_with) = latest.unwrap_or_default();
+    let (mut id, mut since, came_with) = latest.unwrap_or_default();
+    if id.is_none()
+        && waiting
+        && let Some((recovered, began)) = connection
+            .prepare_cached(&format!(
+                "SELECT id, created_at FROM record_origins WHERE id = {}",
+                waiting_origin_sql("?1"),
+            ))?
+            .query_row([&ticket.id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .optional()?
+    {
+        id = Some(recovered);
+        since = began;
+    }
     Ok(WorkflowVisit {
         id: id.unwrap_or_else(|| {
             Uuid::new_v5(
@@ -488,6 +519,38 @@ pub(super) fn visit(
             _ => None,
         },
     })
+}
+
+/// An older peer can preserve the exact waiting status while omitting its
+/// status-origin header. An immutable move can recover that visit when only
+/// one candidate is still open. Ambiguous or delayed origins leave it waiting.
+pub(crate) fn waiting_origin_sql(ticket: &str) -> String {
+    format!(
+        "(SELECT MIN(pause.id) FROM record_origins pause
+           WHERE pause.ticket_id = {ticket} AND pause.kind = 'status'
+             AND pause.to_status = 'Todo' AND pause.to_status_id = '{waiting}'
+             AND NOT EXISTS (
+               SELECT 1 FROM record_origins departure
+                WHERE departure.ticket_id = pause.ticket_id AND departure.kind = 'status'
+                  AND departure.from_status_id = '{waiting}'
+                  AND (
+                      json_extract(departure.workflow_outcome, '$.source_visit') = pause.id
+                      OR (json_extract(departure.workflow_outcome, '$.source_visit') IS NULL
+                          AND julianday(departure.created_at) >= julianday(pause.created_at))
+                  )
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM ticket_history departure
+                WHERE departure.ticket_id = pause.ticket_id AND departure.kind = 'status'
+                  AND departure.from_status_id = '{waiting}' AND departure.to_status_id IS NOT '{waiting}'
+                  AND departure.number > COALESCE((
+                      SELECT MAX(arrival.number) FROM ticket_history arrival
+                       WHERE arrival.ticket_id = pause.ticket_id AND arrival.origin_id = pause.id
+                  ), 0)
+             )
+          HAVING COUNT(*) = 1)",
+        waiting = crate::statuses::NEEDS_INFO_STATUS_ID,
+    )
 }
 
 pub(super) fn returns_to(
@@ -561,6 +624,9 @@ pub struct WorkflowResultOrigin {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity_id: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_visit: Option<String>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -627,6 +693,7 @@ pub(crate) fn choose(
                 kind: Some(decision_kind(place.step.kind, selected)),
                 visit: None,
                 activity_id: None,
+                source_visit: None,
             }),
             Some(selected.basis.clone()),
         )
@@ -640,6 +707,7 @@ pub(crate) fn choose(
                     kind: Some(DecisionKind::ChangeRequested),
                     visit: None,
                     activity_id: None,
+                    source_visit: None,
                 }),
                 Some(way.basis.clone()),
             )
@@ -672,6 +740,10 @@ pub(crate) fn choose(
             ticket.reference
         )));
     }
+    let named = named.map(|mut named| {
+        named.source_visit = place.visit.as_ref().map(|visit| visit.id.clone());
+        named
+    });
     Ok(SelectedOutcome { destination, named })
 }
 
@@ -686,6 +758,7 @@ fn special_result(name: &str, kind: DecisionKind) -> WorkflowResultOrigin {
         kind: Some(kind),
         visit: None,
         activity_id: None,
+        source_visit: None,
     }
 }
 
@@ -923,6 +996,21 @@ pub(crate) fn saved_decision(
     Err(Error::TicketChanged(reference.into()))
 }
 
+fn dependency_exists(
+    connection: &Connection,
+    blocker: &str,
+    dependent: &str,
+) -> Result<bool, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS (
+          SELECT 1 FROM dependencies d
+           JOIN tickets b ON b.id = d.blocker_id JOIN tickets t ON t.id = d.dependent_id
+           WHERE b.reference = ?1 AND t.reference = ?2)",
+        )?
+        .query_row(params![blocker, dependent], |row| row.get(0))?)
+}
+
 pub(crate) fn undo_decide_step(
     workspace: &mut crate::Workspace,
     reference: &str,
@@ -956,6 +1044,28 @@ pub(crate) fn undo_decide_step(
         {
             return Err(Error::TicketChanged(reference.into()));
         }
+        if let Some(review) = &saved.duplicate {
+            for decision in &review.decisions {
+                use crate::DependencyChoice::{Replace, Retain};
+                let edge = &decision.edge;
+                let original = dependency_exists(&scope, &edge.blocker, &edge.dependent)?;
+                if original != (decision.choice == Retain)
+                    || (decision.choice == Replace
+                        && !dependency_exists(
+                            &scope,
+                            &edge.replacement_blocker,
+                            &edge.replacement_dependent,
+                        )?)
+                {
+                    return Err(Error::TicketChanged(reference.into()));
+                }
+            }
+        }
+        let previous_actor = crate::events::actor(&workspace.connection)?;
+        crate::events::set_actor(
+            &workspace.connection,
+            Some(crate::events::Acting::StatusSetup),
+        )?;
         if let Some(review) = saved.duplicate {
             for decision in &review.decisions {
                 if decision.choice == crate::DependencyChoice::Replace {
@@ -975,19 +1085,18 @@ pub(crate) fn undo_decide_step(
                     )?;
                 }
             }
-            workspace.remove_duplicate(reference, None)?;
-        } else {
-            change::edit(
-                &scope,
-                reference,
-                &TicketPatch {
-                    status: Some(saved.previous_status),
-                    project_status: saved.previous_step,
-                    ..Default::default()
-                },
-                change::Mode::UndoDecision,
-            )?;
         }
+        let scope = WriteScope::of(&workspace.connection);
+        change::edit(
+            &scope,
+            reference,
+            &TicketPatch {
+                status: Some(saved.previous_status),
+                project_status: saved.previous_step,
+                ..Default::default()
+            },
+            change::Mode::UndoDecision,
+        )?;
         let scope = WriteScope::of(&workspace.connection);
         let latest = change::last_status_change(&scope, &current.id)?;
         if let Some(number) = latest {
@@ -995,12 +1104,20 @@ pub(crate) fn undo_decide_step(
                 "INSERT INTO workflow_visit_details(number, visit_id, since) VALUES (?1, ?2, ?3)",
                 params![number, saved.previous_visit.id, saved.previous_visit.since],
             )?;
+            if saved.previous_status == crate::Status::InReview {
+                scope.execute(
+                    "INSERT OR REPLACE INTO inbox_review_resumptions(number, origin_id)
+                     SELECT ?1, id FROM record_origins WHERE id = ?2",
+                    params![number, saved.previous_visit.id],
+                )?;
+            }
         }
         if let Some(activity) = saved.activity {
             crate::chats::review_handoff::withdraw(&scope, &activity.id)?;
             crate::activities::delete(&scope, &current.id, &activity.id)?;
             crate::inbox::remove_activity_entries(&scope, &current.id, &activity.id)?;
         }
+        crate::events::set_actor(&scope, previous_actor)?;
         crate::read_ticket(&scope, reference)
     })
 }

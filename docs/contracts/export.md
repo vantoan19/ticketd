@@ -137,7 +137,7 @@ statuses it moved between, or null for built-in ones. A move within a kind has
 equal `from_value` and `to_value`. A status row in `record_origins` carries the
 same two IDs.
 
-`workflows` contains named Workflow definitions, including their optional Project and copy source. Everyday has a record only after a change to the definition itself. `workflow_steps` records explicitly configured starts by status ID.
+`workflows` contains named Workflow definitions, including their optional Project and copy source. Everyday has a record only after a change to the definition itself. `workflow_steps` records explicitly configured starts by status ID. `workflow_outcomes` stores outcome definitions and the outcome-only rule keyed by status ID. Decision origins keep their outcome and words reference, and local visit resumption records remain in Workspace backups.
 
 The `ticket_types` array has each Workspace definition, including its immutable `key`
 and `id`, current name, appearance, starting description, default Agent and

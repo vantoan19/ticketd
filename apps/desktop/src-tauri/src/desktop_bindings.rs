@@ -326,6 +326,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         chat_commands::ChatOverview<Vec<(String, Vec<ticket_agents::TicketAgentView>)>>,
         ticket_agents::TicketAgentView,
         review_commands::SendBackResponse,
+        review_commands::DecideStepResponse,
         review_commands::UndoSendBackResponse,
         core::ChatAttachmentPreview,
         core::ChatFileDiff,

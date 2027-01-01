@@ -63,6 +63,11 @@ import { statusesRead, useSteps, type Step } from "./steps";
 import { PanelStarts, StatusStarts } from "./Starts";
 import { useStartActions, useStarts, type Does } from "./use-starts";
 import { startsAt } from "./starts-at";
+import { EVERYDAY_WORKFLOW_ID } from "@/lib/api/workflow-contract";
+import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
+import { WorkflowSetupReview } from "./WorkflowSetupReview";
+import { useWorkflowChange } from "./use-workflow-change";
+import { StepOutcomeList, StepOutcomes } from "./StepOutcomes";
 import { ColorIcon, MoveTickets, StepSettings } from "./StepPanels";
 import {
   WorkspaceStatusReview,
@@ -141,6 +146,30 @@ export function StatusFlow({
   const [override, setOverride] = useState<Step[] | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [selected, setSelected] = useState<string | null>(opened ?? null);
+  const reportedSource = sourceOverride?.source ?? project?.status_source;
+  const sharesWorkspace =
+    reportedSource === "workspace" && !statuses.value?.own;
+  const outcomeSetup = useWorkflowSetup(
+    selected !== null || view === "list",
+  ).value;
+  const outcomeChange = useWorkflowChange();
+  const owner = projectId ?? EVERYDAY_WORKFLOW_ID;
+  const outcomeSteps =
+    projectId && !sharesWorkspace
+      ? outcomeSetup?.project_steps?.[projectId]
+      : outcomeSetup?.workflows.find(({ id }) => id === EVERYDAY_WORKFLOW_ID)
+          ?.steps;
+  const outcomeData = new Map(outcomeSteps?.map((step) => [step.id, step]));
+  function withOutcomes(step: Step) {
+    const entry = step.id ? outcomeData.get(step.id) : undefined;
+    return entry
+      ? {
+          ...step,
+          outcomes: entry.outcomes,
+          only_outcomes: entry.only_outcomes,
+        }
+      : step;
+  }
   const { automations, agents } = useStarts();
   const { add, setOn } = useStartActions({ projectId });
   const [review, setReview] = useState<{
@@ -194,9 +223,6 @@ export function StatusFlow({
 
   if (sourceOverride && sourceOverride.previous !== project?.status_source)
     setSourceOverride(undefined);
-  const reportedSource = sourceOverride?.source ?? project?.status_source;
-  const sharesWorkspace =
-    reportedSource === "workspace" && !statuses.value?.own;
   const needsOwnStatuses = sharesWorkspace || reportedSource === "built_in";
   const sharesNamedStatuses =
     sharesWorkspace && statuses.value?.statuses.some(({ id }) => id !== null);
@@ -1058,6 +1084,12 @@ export function StatusFlow({
                           </Tooltip>
                         </button>
                       )}
+                      {view === "list" && (
+                        <StepOutcomeList
+                          item={withOutcomes(item)}
+                          steps={steps}
+                        />
+                      )}
                       <StatusStarts
                         name={name}
                         automations={startsOf(item)}
@@ -1199,6 +1231,18 @@ export function StatusFlow({
                     Delete status…
                   </Button>
                 </div>
+                {sharesWorkspace && step.id && outcomeData.has(step.id) && (
+                  <div className="flow-panel-section">
+                    <StepOutcomeList item={withOutcomes(step)} steps={steps} />
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => chooseScope({ action: "open", step })}
+                    >
+                      Edit outcomes…
+                    </Button>
+                  </div>
+                )}
                 {startsOf(step).length > 0 && (
                   <PanelStarts
                     name={step.name}
@@ -1234,6 +1278,34 @@ export function StatusFlow({
                 }
                 onChange={(edit) => patch(step, edit)}
                 onDelete={() => askDelete(step)}
+                outcomes={
+                  step.id &&
+                  outcomeData.has(step.id) && (
+                    <StepOutcomes
+                      item={withOutcomes(step)}
+                      steps={steps}
+                      busy={outcomeChange.busy}
+                      save={(entries, saved) =>
+                        void outcomeChange.apply({
+                          request: {
+                            changes: [
+                              {
+                                kind: "save_step",
+                                workflow: owner,
+                                id: step.id,
+                                entries,
+                              },
+                            ],
+                          },
+                          title: `Change outcomes for ${step.name}?`,
+                          label: "Apply change",
+                          message: `Updated outcomes for ${step.name}`,
+                          onApplied: saved,
+                        })
+                      }
+                    />
+                  )
+                }
                 starts={
                   nameOf(step) &&
                   (projectId !== null ||
@@ -1254,6 +1326,23 @@ export function StatusFlow({
             )}
           </StepPanel>
         ))}
+      {outcomeChange.review && (
+        <WorkflowSetupReview
+          key={outcomeChange.review.preview.basis}
+          review={outcomeChange.review}
+          busy={outcomeChange.busy}
+          failure={outcomeChange.failure}
+          onClose={outcomeChange.cancelReview}
+          onSubmit={(moves) => {
+            const review = outcomeChange.review;
+            if (review)
+              void outcomeChange.apply(review, {
+                basis: review.preview.basis,
+                moves,
+              });
+          }}
+        />
+      )}
       {review && (
         <WorkspaceStatusReview
           item={review.item}

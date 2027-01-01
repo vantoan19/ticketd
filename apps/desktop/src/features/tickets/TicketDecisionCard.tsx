@@ -27,6 +27,8 @@ import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
 import { externalSource } from "./ticket-source";
 import { TicketReviewProof } from "./TicketReviewProof";
 import { TicketReply } from "./TicketReply";
+import { TicketNeedsInfo } from "./TicketNeedsInfo";
+import { waitsForInfo } from "./ticket-outcomes";
 import { TicketSendBackForm } from "./TicketSendBackForm";
 import { DraftRecoveryGate } from "@/lib/draft-recovery-context";
 import {
@@ -113,6 +115,11 @@ export function TicketDecisionCard({
     decision,
     draft,
     moveToDone,
+    moveLabel,
+    moveInstead,
+    sendLabel,
+    sendChanged,
+    sendInstead,
     openSendBack,
     openHandoffChat,
     pending,
@@ -175,9 +182,11 @@ export function TicketDecisionCard({
       ? null
       : rawAgentState;
   const decided =
+    !review &&
     !ticket.trashed &&
-    ((ticket.status === "Done" && decision?.kind === "done") ||
-      decision?.kind === "sent back");
+    (decision?.kind === "sent back" ||
+      (decision?.kind === "done" &&
+        (!!decision.label || ticket.status === "Done")));
   const writingBack = draft !== null;
   const resultShown = decided && agentState?.kind !== "request";
 
@@ -258,6 +267,34 @@ export function TicketDecisionCard({
     restoreSendFocus.current = false;
   }, [active, decisionFocusRef, resultShown, writingBack]);
 
+  const waiting = waitsForInfo(ticket);
+  const last = ticket.place?.last_decision;
+  const persistentFeedback =
+    !ticket.trashed &&
+    !review &&
+    (last?.kind === "change_requested" || last?.kind === "answered");
+  const feedbackId = persistentFeedback ? last?.activity_id : undefined;
+  const separateFeedback = useOpenTicket(
+    "activityNote",
+    feedbackId && feedbackId !== latestReport?.activity_id
+      ? feedbackId
+      : undefined,
+  );
+  const feedback =
+    feedbackId === latestReport?.activity_id
+      ? latestReport
+      : separateFeedback.value
+        ? {
+            activity_id: separateFeedback.value.id,
+            brief: { text: separateFeedback.value.brief, truncated: false },
+            reported_at: separateFeedback.value.reported_at,
+            updated_at: separateFeedback.value.updated_at,
+            editing_agent: separateFeedback.value.editing_agent,
+            origin: separateFeedback.value.origin,
+            supporting_document_id:
+              separateFeedback.value.supporting_document_id ?? null,
+          }
+        : null;
   const hasLatestContent =
     latestReport !== null || Boolean(latestUpdate.failure);
   const selection = useInboxTriage()?.selection;
@@ -275,7 +312,10 @@ export function TicketDecisionCard({
     // A duplicate's updates are read in Activity; the work moved elsewhere.
     ticket.status !== "Duplicate" &&
     !alreadyPreviewed &&
-    (!peeking || ticket.status === "In progress" || agent?.dismissedWork) &&
+    (!peeking ||
+      persistentFeedback ||
+      ticket.status === "In progress" ||
+      agent?.dismissedWork) &&
     (agent?.reference !== reference || agent.ready) &&
     hasLatestContent;
   // Who is at work sits above the newest update, not in its place.
@@ -291,13 +331,18 @@ export function TicketDecisionCard({
       document.getElementById("detail-heading")?.focus({ preventScroll: true });
   }, [active, agentState, latest]);
   let panel: ReactNode = null;
-  const representedUpdate =
-    !decided &&
-    (review
-      ? agentState?.kind !== "request"
-      : alongside || (latest && !agentState))
-      ? update
-      : null;
+  const representedUpdate = waiting
+    ? latestReport
+    : persistentFeedback
+      ? feedbackId === latestReport?.activity_id
+        ? latestReport
+        : null
+      : !decided &&
+          (review
+            ? agentState?.kind !== "request"
+            : alongside || (latest && !agentState))
+        ? update
+        : null;
   useLayoutEffect(() => {
     onRepresentedUpdate(representedUpdate);
   }, [onRepresentedUpdate, representedUpdate]);
@@ -319,15 +364,23 @@ export function TicketDecisionCard({
       }}
     />
   );
-  if (resultShown && decision) {
+  if (waiting) {
+    panel = (
+      <TicketNeedsInfo key={ticket.id} report={latestReport} select={select} />
+    );
+  } else if (resultShown && decision) {
     panel = (
       <DecisionPanel
-        state={decision.kind === "done" ? "Done" : "Change requested"}
+        state={
+          decision.kind === "done"
+            ? (decision.label ?? "Done")
+            : "Change requested"
+        }
       >
         <div className="ticket-decision-sheet">
           <p className="ticket-decision-title">
             {decision.kind === "done"
-              ? "Done · just now · by you"
+              ? `${decision.label ?? "Done"} · just now · by you`
               : `Change requested · ${decision.destination}`}
           </p>
           {decision.kind === "sent back" && (
@@ -352,6 +405,31 @@ export function TicketDecisionCard({
             message={queueMessage}
             replaceNextReview={replaceNextReview}
             select={select}
+          />
+        </div>
+      </DecisionPanel>
+    );
+  } else if (persistentFeedback) {
+    const title = last?.kind === "answered" ? "Answered" : "Change requested";
+    panel = (
+      <DecisionPanel state={title} variant="well" latest>
+        <div className="ticket-decision-sheet">
+          <p className="ticket-decision-title">
+            {title} · {ticket.place?.step.name ?? ticket.status}
+          </p>
+          <TicketReport
+            ticketReference={reference}
+            review={false}
+            select={select}
+            update={feedback}
+            loading={
+              !!feedbackId && !feedback && separateFeedback.value === undefined
+            }
+            failure={separateFeedback.failure}
+            retry={separateFeedback.retry}
+            newUpdate={!!feedback && isNewUpdate(feedback, seenTime)}
+            onEvidence={onEvidence}
+            reply={null}
           />
         </div>
       </DecisionPanel>
@@ -419,6 +497,9 @@ export function TicketDecisionCard({
             <TicketSendBackForm
               field={field}
               brief={draft.brief}
+              label={sendLabel}
+              changed={sendChanged}
+              instead={sendInstead}
               destination={returnDestination.value}
               retryDestination={
                 returnDestination.failure ? returnDestination.retry : undefined
@@ -468,12 +549,18 @@ export function TicketDecisionCard({
                     )}
                   >
                     <DesktopIcon name="Undo2" size={14} />
-                    Ask for a change
+                    {sendLabel}
                     <ButtonKeyHint>
                       {shortcutLabel("ticket-review-send-back")}
                     </ButtonKeyHint>
                   </Button>
-                  {!owner && (
+                  {moveInstead && (
+                    <span className="ticket-decision-byline">
+                      The saved step was removed. Moves to {moveInstead}{" "}
+                      instead.
+                    </span>
+                  )}
+                  {moveLabel && (!owner || canMove) && (
                     <Button
                       type="button"
                       size="compact"
@@ -483,7 +570,7 @@ export function TicketDecisionCard({
                       aria-keyshortcuts={ariaKeyShortcuts("ticket-review-done")}
                     >
                       <DesktopIcon name="Check" size={14} />
-                      Move to Done
+                      {moveLabel}
                       <ButtonKeyHint>
                         {shortcutLabel("ticket-review-done")}
                       </ButtonKeyHint>

@@ -10,6 +10,9 @@ import {
 export function TicketSendBackForm({
   field,
   brief,
+  label = "Ask for a change",
+  changed = false,
+  instead = false,
   sourceName,
   destination,
   retryDestination,
@@ -22,6 +25,9 @@ export function TicketSendBackForm({
 }: {
   field: Ref<HTMLTextAreaElement>;
   brief: string;
+  label?: string;
+  changed?: boolean;
+  instead?: boolean;
   sourceName: string | undefined;
   destination: string | undefined;
   retryDestination?: (() => void) | undefined;
@@ -62,12 +68,19 @@ export function TicketSendBackForm({
         readOnly={pending}
         onChange={(event) => onChange(event.target.value)}
       />
+      {changed && (
+        <p className="ticket-decision-byline" role="status">
+          The outcome changed. Review where it leads before sending.
+        </p>
+      )}
       <div className="ticket-decision-row ticket-review-form-actions">
         <div className="ticket-review-form-leading">
           {meta && <div className="ticket-review-meta">{meta}</div>}
           {destination ? (
             <span className="ticket-decision-byline">
-              Moves the ticket to {destination}
+              {instead
+                ? `The saved step was removed. Moves to ${destination} instead.`
+                : `Moves the ticket to ${destination}`}
             </span>
           ) : retryDestination ? (
             <Button
@@ -109,9 +122,7 @@ export function TicketSendBackForm({
               "ticket-review-send-back-submit",
             )}
           >
-            {destination
-              ? `Ask for a change · ${destination}`
-              : "Ask for a change"}
+            {destination ? `${label} · ${destination}` : label}
             <ButtonKeyHint>
               {shortcutLabel("ticket-review-send-back-submit")}
             </ButtonKeyHint>

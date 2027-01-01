@@ -1,4 +1,5 @@
 import type { BrowseTicket, Project } from "@/lib/api/client";
+import type { SubmitDuplicateOutcome } from "@/lib/api/outcome-decisions";
 import { BulkActions } from "./bulk-ticket-actions";
 import { TicketActions } from "./ticket-actions";
 import type { BoardColumnSpec } from "./board-columns";
@@ -28,7 +29,7 @@ export function TicketContextMenuBody({
   onOpen: () => void;
   onChooseStatus?: ((status: BoardColumnSpec) => void) | undefined;
   onAllTags: () => void;
-  onDuplicate: () => void;
+  onDuplicate: (submit?: SubmitDuplicateOutcome) => void;
   onPublish: (provider: string) => void;
   onTrash: () => void;
 }) {

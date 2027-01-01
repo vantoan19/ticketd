@@ -33,6 +33,7 @@ export function fieldLabel(kind: RecordKind, field: string): string {
     (field === "type" || field === "ticket_classification")
   )
     return "Ticket type";
+  if (kind === "ticket" && field === "status_visit") return "Workflow visit";
   const words = field.replaceAll("_", " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
 }

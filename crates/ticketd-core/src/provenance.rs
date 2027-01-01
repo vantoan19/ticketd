@@ -596,7 +596,7 @@ pub(crate) fn record_workflow_result(
              OR (kind = 'activity' AND ticket_id = ?1 AND record_id = ?3)",
         params![
             ticket,
-            serde_json::to_string(&result)?,
+            serde_json::to_value(&result)?.to_string(),
             activity.map(|activity| &activity.id)
         ],
     )?;

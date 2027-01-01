@@ -304,6 +304,7 @@ export function TicketCommandPicker({
           refresh={refresh}
           open
           onOpenChange={actions.setDuplicate}
+          applyOutcome={actions.applyDuplicateOutcome}
           title={`Mark ${ticket.reference} as a duplicate`}
           description="Choose the canonical ticket and review what points at this ticket."
           returnFocus={returnFocus}

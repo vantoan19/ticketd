@@ -2,5 +2,6 @@
 import type { TicketType } from "./TicketType";
 import type { TicketTypeName } from "./TicketTypeName";
 import type { Workflow } from "./Workflow";
+import type { WorkflowStep } from "./WorkflowStep";
 
-export type WorkflowSetup = { ticket_types: Array<TicketType>, deleted_ticket_types?: Array<TicketTypeName>, workflows: Array<Workflow>, };
+export type WorkflowSetup = { ticket_types: Array<TicketType>, deleted_ticket_types?: Array<TicketTypeName>, workflows: Array<Workflow>, project_steps?: { [key in string]: Array<WorkflowStep> }, };

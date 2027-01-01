@@ -96,7 +96,9 @@ const marketing = [
 
 let statuses = { own: true, statuses: marketing };
 const writes = () =>
-  bridge.calls.filter(([command]) => command !== "project_statuses");
+  bridge.calls.filter(
+    ([command]) => !["project_statuses", "workflow_setup"].includes(command),
+  );
 
 beforeEach(() => {
   statuses = { own: true, statuses: marketing };
@@ -1878,4 +1880,140 @@ test("a workflow row offers the scoped actions and shows who uses it", async () 
   await user.click(screen.getByRole("button", { name: "More for Everyday" }));
   expect(screen.queryByRole("menuitem", { name: "Delete…" })).toBeNull();
   expect(screen.queryByRole("menuitem", { name: "Rename…" })).toBeNull();
+});
+
+test("an outcome keeps its identity while changing its target and enabling the move rule", async () => {
+  const user = userEvent.setup();
+  const todo = { ...status("Triage", "Todo"), id: "triage", start: true };
+  const review = {
+    ...status("Check fix", "In review"),
+    id: "check",
+    start: false,
+    outcomes: [{ id: "pass", name: "Pass", to: { kind: "step", id: "fixed" } }],
+  };
+  const done = { ...status("Fixed", "Done"), id: "fixed", start: false };
+  const workflow = {
+    id: "bugs",
+    name: "Bug Fixing",
+    about: "",
+    project_id: null,
+    copy_of: null,
+    steps: [todo, review, done],
+  };
+  const setup = { ticket_types: [], workflows: [workflow] };
+  bridge.answer = (command) => {
+    if (command === "workspace_statuses") return statuses;
+    if (command === "workflow_setup") return setup;
+    if (command === "workflow_counts") return { ticket_types: {}, steps: {} };
+    if (command === "change_setup")
+      return { kind: "applied", change: "edit", setup, affected_tickets: 0 };
+    return undefined;
+  };
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <SettingsWorkflow projects={[]} />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Open Bug Fixing" }),
+  );
+  await user.click(
+    await screen.findByRole("button", { name: /Check fix, In review/ }),
+  );
+  const name = screen.getByRole("textbox", { name: "Outcome 1 name" });
+  await user.clear(name);
+  await user.type(name, "Needs a reply");
+  fireEvent.keyDown(
+    screen.getByRole("combobox", { name: "Outcome 1 leads to" }),
+    { key: "Enter" },
+  );
+  await user.click(await screen.findByRole("option", { name: /^Needs info/ }));
+  await user.click(
+    screen.getByRole("switch", { name: "Only move where its outcomes lead" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Save outcomes" }));
+  expect(bridge.calls).toContainEqual([
+    "change_setup",
+    {
+      requestId: expect.any(String),
+      request: {
+        changes: [
+          {
+            kind: "save_step",
+            workflow: "bugs",
+            id: "check",
+            entries: {
+              outcomes: [
+                {
+                  id: "pass",
+                  name: "Needs a reply",
+                  to: { kind: "needs_info" },
+                },
+              ],
+              only_outcomes: true,
+            },
+          },
+        ],
+      },
+    },
+  ]);
+});
+
+test("a Project sharing Everyday asks which workflow owns the outcome edit", async () => {
+  const user = userEvent.setup();
+  const scheduled = { ...status("Scheduled", "In progress"), start: true };
+  bridge.answer = (command) => {
+    if (command === "workspace_statuses")
+      return { own: true, statuses: [scheduled] };
+    if (command === "project_statuses")
+      return { own: false, statuses: [scheduled] };
+    if (command === "workflow_setup")
+      return {
+        ticket_types: [],
+        workflows: [
+          {
+            id: "00000000-0000-4000-8000-000000000001",
+            name: "Everyday",
+            about: "",
+            project_id: null,
+            copy_of: null,
+            steps: [scheduled],
+          },
+        ],
+      };
+    return undefined;
+  };
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <SettingsWorkflow
+          projects={[{ ...project, status_source: "workspace" }]}
+        />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  await user.click(
+    screen.getByRole("combobox", { name: "Workflow settings for Workspace" }),
+  );
+  await user.click(await screen.findByRole("option", { name: "Marketing" }));
+  await user.click(await card("Scheduled"));
+  await user.click(
+    await screen.findByRole(
+      "button",
+      { name: "Edit outcomes…" },
+      { timeout: 1500 },
+    ),
+  );
+  const scope = await screen.findByRole("dialog", {
+    name: "Who should this change apply to?",
+  });
+  await user.click(
+    within(scope).getByRole("button", { name: /^Change for the Workspace/ }),
+  );
+  expect(
+    await screen.findByRole("button", { name: "Add an outcome" }),
+  ).toBeTruthy();
+  expect(writes().some(([command]) => command === "change_setup")).toBe(false);
 });

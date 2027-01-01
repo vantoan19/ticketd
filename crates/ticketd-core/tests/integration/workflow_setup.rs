@@ -1164,6 +1164,21 @@ fn only_a_person_can_move_a_ticket_or_change_its_home_at_a_configured_review() {
             .to_string();
         assert!(error.contains("person's review"), "{error}");
     }
+    let error = workspace
+        .change_ticket(
+            reference,
+            TicketPatch {
+                editing_agent: Some("Codex".into()),
+                outcome: Some(ticketd_core::TakeWorkflowOutcome {
+                    outcome: Some("Accept the fix".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("person's review"), "{error}");
     let canonical = workspace.create_ticket("First report").unwrap();
     let error = workspace
         .mark_duplicate(reference, &canonical.reference, Some("Codex"))
@@ -1189,7 +1204,7 @@ fn only_a_person_can_move_a_ticket_or_change_its_home_at_a_configured_review() {
 
 #[test]
 fn needs_info_waits_for_one_answer_and_undo_restores_the_original_visit() {
-    let (_dir, mut workspace) = work();
+    let (dir, mut workspace) = work();
     configure_bug_workflow(&mut workspace);
     let request_info = "98226092-0181-4bd5-8836-29b8ed0e33ab";
     let settings = setup_request(serde_json::json!([
@@ -1224,6 +1239,26 @@ fn needs_info_waits_for_one_answer_and_undo_restores_the_original_visit() {
             basis: Some(place.ways[0].basis.clone()),
         },
     };
+    let fault = Connection::open(dir.path().join("workspace.sqlite3")).unwrap();
+    fault
+        .execute_batch(
+            "CREATE TRIGGER pause_word_failure BEFORE INSERT ON activities
+          WHEN NEW.brief = 'Which URL failed?'
+          BEGIN SELECT RAISE(ABORT, 'pause words failed'); END;",
+        )
+        .unwrap();
+    assert!(
+        workspace
+            .write(Some("pause"), guarded.clone())
+            .unwrap_err()
+            .to_string()
+            .contains("pause words failed")
+    );
+    assert_eq!(workspace.show_ticket(reference).unwrap(), fixing);
+    fault
+        .execute_batch("DROP TRIGGER pause_word_failure")
+        .unwrap();
+
     let WriteResult::WorkflowDecision(paused) =
         workspace.write(Some("pause"), guarded.clone()).unwrap()
     else {
@@ -1297,31 +1332,57 @@ fn needs_info_waits_for_one_answer_and_undo_restores_the_original_visit() {
 
 #[test]
 fn a_waiting_visit_and_its_question_survive_workspace_sync() {
+    use std::io::Cursor;
+    use ticketd_core::sync::remote::{RemoteKey, RemoteKind, RemoteStorage};
+
     let mut desks = crate::support::sync_desks::Devices::new(&["Question", "Answer"]);
     let question_id = "98226092-0181-4bd5-8836-29b8ed0e33ab";
-    let reference = {
+    let (reference, fixing) = {
         let workspace = &mut desks.workspaces[0];
-        configure_bug_workflow(workspace);
+        let statuses = workspace
+            .add_workspace_status("Fixing", Status::InProgress, TicketTagColor::Teal, None)
+            .unwrap();
+        let fixing = statuses
+            .statuses
+            .into_iter()
+            .find(|status| status.name == "Fixing")
+            .unwrap()
+            .id
+            .unwrap();
+        workspace
+            .add_workspace_status("Needs info", Status::Todo, TicketTagColor::Neutral, None)
+            .unwrap();
+        let everyday = workspace.workflow_setup().unwrap().workflows[0].id.clone();
         let change = setup_request(serde_json::json!([
-            { "kind": "save_step", "workflow": FIXING, "id": BUG_FIX,
+            { "kind": "save_step", "workflow": everyday, "id": fixing,
               "entries": { "outcomes": [{
                   "id": question_id, "name": "One question", "to": { "kind": "needs_info" }
               }] }}
         ]));
         applied(workspace.change_setup("add-question", &change).unwrap());
-        let ticket = workspace
-            .create_ticket_with_patch("Broken link", None, None, patch(Some("Bug")))
+        let ordinary = workspace.create_ticket("A custom status").unwrap();
+        let custom = workspace
+            .change_ticket(
+                &ordinary.reference,
+                TicketPatch {
+                    project_status: Some("Needs info".into()),
+                    ..Default::default()
+                },
+            )
             .unwrap();
-        workspace
+        assert_eq!(custom.availability.as_deref(), Some("Ready"));
+        let ticket = workspace.create_ticket("Broken link").unwrap();
+        let reference = workspace
             .change_ticket(
                 &ticket.reference,
                 TicketPatch {
-                    project_status: Some(BUG_FIX.into()),
+                    project_status: Some(fixing.clone()),
                     ..Default::default()
                 },
             )
             .unwrap()
-            .reference
+            .reference;
+        (reference, fixing)
     };
     desks.sync(0);
     desks.sync(1);
@@ -1339,17 +1400,68 @@ fn a_waiting_visit_and_its_question_survive_workspace_sync() {
         )
         .unwrap();
     desks.sync(0);
+    let key = RemoteKey::new(RemoteKind::Ticket, waiting.id.clone());
+    let (revision, bytes) = desks.desks.file(&key);
+    let file = String::from_utf8(bytes).unwrap();
+    assert!(file.contains("# status origin: "));
+    assert!(file.contains("\nformat: 21\n"), "{file}");
+    // A format-24 peer can keep the step choice while omitting the origin
+    // header from a same-kind change. The immutable move travels separately.
+    let coarse_write = file
+        .lines()
+        .filter(|line| !line.starts_with("# status origin: "))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    desks
+        .remote
+        .write(
+            &desks.folder,
+            &key,
+            "Broken link.md",
+            Some(&revision),
+            &mut Cursor::new(coarse_write.as_bytes()),
+        )
+        .unwrap();
     desks.sync(1);
     desks.sync(1);
     let remote = desks.workspaces[1].show_ticket(&reference).unwrap();
     let ours = waiting.place.unwrap();
     let theirs = remote.place.unwrap();
     assert_eq!(theirs.visit.unwrap().id, ours.visit.unwrap().id);
-    assert_eq!(theirs.returns_to.unwrap().id, BUG_FIX);
+    assert_eq!(theirs.returns_to.unwrap().id, fixing);
     assert_eq!(remote.availability, None);
     let attention = desks.workspaces[1].inbox_attention().unwrap().needs_info;
     assert_eq!(attention.len(), 1);
     assert_eq!(attention[0].question.as_deref(), Some("Which URL failed?"));
+
+    // A later person-driven departure is authoritative. A coarse file cannot
+    // reattach the older question without a fresh, unambiguous arrival.
+    desks.workspaces[1]
+        .change_ticket(
+            &reference,
+            TicketPatch {
+                status: Some(Status::Canceled),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    desks.sync(1);
+    let (revision, _) = desks.desks.file(&key);
+    desks
+        .remote
+        .write(
+            &desks.folder,
+            &key,
+            "Broken link.md",
+            Some(&revision),
+            &mut Cursor::new(coarse_write.as_bytes()),
+        )
+        .unwrap();
+    desks.sync(1);
+    let after = desks.workspaces[1].show_ticket(&reference).unwrap();
+    assert_eq!(after.status, Status::Todo);
+    assert!(after.place.unwrap().returns_to.is_none());
 }
 
 #[test]
@@ -1776,4 +1888,183 @@ fn a_legacy_tag_automation_watches_the_type_after_conversion() {
             .tags
             .is_empty()
     );
+}
+
+#[test]
+fn different_results_to_one_step_keep_their_visits_until_sync_review() {
+    use ticketd_core::sync::{SyncChoice, SyncResolution};
+    use ticketd_core::{SyncKind, TakeWorkflowOutcome};
+    let mut desks = crate::support::sync_desks::Devices::new(&["One", "Two"]);
+    let (id, reference) = {
+        let workspace = &mut desks.workspaces[0];
+        configure_bug_workflow(workspace);
+        let settings = setup_request(serde_json::json!([
+            { "kind": "save_step", "workflow": FIXING, "id": BUG_FIX,
+              "entries": { "outcomes": [
+                { "id": "328af466-4c83-4eda-96c5-eca5d1d53bc4", "name": "Fixed",
+                  "to": { "kind": "step", "id": BUG_DONE } },
+                { "id": "167570ca-1e6c-4006-a8b8-cfeb3a05a5c3", "name": "Already works",
+                  "to": { "kind": "step", "id": BUG_DONE } }
+              ]}}
+        ]));
+        applied(workspace.change_setup("outcomes", &settings).unwrap());
+        let ticket = workspace
+            .create_ticket_with_patch("Broken link", None, None, patch(Some("Bug")))
+            .unwrap();
+        let ticket = workspace
+            .change_ticket(
+                &ticket.reference,
+                TicketPatch {
+                    project_status: Some(BUG_FIX.into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        (ticket.id, ticket.reference)
+    };
+    desks.sync(0);
+    desks.sync(1);
+    let mut visits = Vec::new();
+    for (device, outcome) in ["Fixed", "Already works"].into_iter().enumerate() {
+        let ticket = desks.workspaces[device]
+            .change_ticket(
+                &reference,
+                TicketPatch {
+                    outcome: Some(TakeWorkflowOutcome {
+                        outcome: Some(outcome.into()),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        visits.push(ticket.place.unwrap().visit.unwrap().id);
+    }
+    assert_ne!(visits[0], visits[1]);
+    desks.sync(0);
+    desks.sync(1);
+    let peer = &mut desks.workspaces[1];
+    let review = peer.sync_conflict(SyncKind::Ticket, &id).unwrap();
+    let field = review
+        .fields
+        .iter()
+        .find(|field| field.field == "status_visit")
+        .unwrap();
+    assert_eq!(
+        peer.show_ticket(&reference)
+            .unwrap()
+            .place
+            .unwrap()
+            .visit
+            .unwrap()
+            .id,
+        visits[1]
+    );
+    peer.resolve_sync_conflict(
+        SyncKind::Ticket,
+        &id,
+        &[SyncResolution {
+            field: field.field.clone(),
+            choice: SyncChoice::Remote,
+            detected_at: field.detected_at.clone(),
+        }],
+    )
+    .unwrap();
+    assert_eq!(
+        peer.show_ticket(&reference)
+            .unwrap()
+            .place
+            .unwrap()
+            .visit
+            .unwrap()
+            .id,
+        visits[0]
+    );
+}
+
+#[test]
+fn a_duplicate_outcome_links_the_canonical_ticket_and_undo_restores_the_step() {
+    use ticketd_core::{TakeWorkflowOutcome, WorkflowDuplicateDecision};
+
+    let (_dir, mut workspace) = work();
+    configure_bug_workflow(&mut workspace);
+    let verifying = "5dafd83e-b807-4774-ac16-560c593c890b";
+    let duplicate = "bedd825e-47a9-471d-9ad5-099b434defe0";
+    let settings = setup_request(serde_json::json!([
+        { "kind": "save_step", "workflow": FIXING, "id": verifying,
+          "entries": { "name": "Verifying", "kind": "In progress", "default": false, "outcomes": [{
+              "id": duplicate, "name": "Already reported", "to": { "kind": "duplicate" }
+          }] } }
+    ]));
+    applied(
+        workspace
+            .change_setup("duplicate-outcome", &settings)
+            .unwrap(),
+    );
+    let ticket = workspace
+        .create_ticket_with_patch("Broken link", None, None, patch(Some("Bug")))
+        .unwrap();
+    let fixing = workspace
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                project_status: Some(verifying.into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let canonical = workspace.create_ticket("First report").unwrap();
+    let preview = workspace
+        .preview_duplicate_dependencies(&fixing.reference, &canonical.reference)
+        .unwrap();
+    let place = fixing.place.as_ref().unwrap();
+    let outcome = TakeWorkflowOutcome {
+        visit: place.visit.as_ref().map(|visit| visit.id.clone()),
+        outcome: Some(duplicate.into()),
+        words: Some("The first report has the reproduction.".into()),
+        basis: Some(place.ways[0].basis.clone()),
+    };
+    let WriteResult::WorkflowDecision(decision) = workspace
+        .write(
+            Some("close-duplicate"),
+            WriteRequest::DecideStep {
+                reference: fixing.reference.clone(),
+                decision: outcome,
+                duplicate: Some(WorkflowDuplicateDecision {
+                    canonical: canonical.reference.clone(),
+                    expected_canonical: preview.canonical,
+                    decisions: Vec::new(),
+                }),
+            },
+        )
+        .unwrap()
+    else {
+        panic!("expected a duplicate decision");
+    };
+    assert_eq!(decision.ticket.status, Status::Duplicate);
+    assert_eq!(
+        decision.ticket.duplicate_of.as_deref(),
+        Some(canonical.reference.as_str())
+    );
+    let WriteResult::Ticket(undone) = workspace
+        .write(
+            Some("undo-duplicate"),
+            WriteRequest::UndoDecideStep {
+                reference: fixing.reference.clone(),
+                decided: "close-duplicate".into(),
+            },
+        )
+        .unwrap()
+    else {
+        panic!("expected the restored ticket");
+    };
+    assert_eq!(
+        undone
+            .project_status
+            .as_ref()
+            .map(|status| status.id.as_str()),
+        Some(verifying)
+    );
+    assert!(undone.duplicate_of.is_none());
+    assert_eq!(undone.place.unwrap().visit, fixing.place.unwrap().visit);
 }

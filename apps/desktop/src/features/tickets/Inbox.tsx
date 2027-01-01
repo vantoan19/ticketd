@@ -111,6 +111,7 @@ import {
 } from "@/lib/api/describe-failure";
 import { syncReview, type ConflictSummary } from "@/lib/sync-review-api";
 
+import { reviewOutcomes, usesReviewOutcomes } from "./ticket-outcomes";
 import { InboxAttentionProvider } from "./inbox-attention";
 import { useInboxAttention } from "./use-inbox-attention";
 import { useChatClient, type ChatSummary } from "@/features/chats/client";
@@ -119,7 +120,10 @@ import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useEditingHarness } from "@/features/chats/editing-harness";
 import { client, type Ticket } from "@/lib/api/client";
 import { statusWord } from "@/lib/statuses";
-import { completeTicketReview } from "./use-ticket-review-decision";
+import {
+  completeReviewOutcome,
+  restoreReviewOutcome,
+} from "./use-ticket-review-decision";
 import { useTicket, useTicketChanged } from "./open-ticket";
 import { useRequestedTicket } from "./ticket-agent-context";
 import { InboxReviewPreview } from "./InboxReviewPreview";
@@ -252,7 +256,10 @@ type InboxRowActions = {
         number: number;
         pending: boolean;
         openSource: (url: string) => void;
-        complete: (changed: (ticket: Ticket) => Promise<void>) => void;
+        complete: (
+          changed: (ticket: Ticket) => Promise<void>,
+          shown?: Ticket,
+        ) => void;
         askForChange: () => void;
       }
     | undefined;
@@ -281,6 +288,12 @@ function InboxReviewMenu({
     ticket?.status === "In review" &&
     ticket.status_history_number === actions.number &&
     !ticket.trashed;
+  const configured = ticket && usesReviewOutcomes(ticket);
+  const outcomes = ticket && reviewOutcomes(ticket);
+  const accept = configured ? outcomes?.onward?.name : "Move to Done";
+  const sendBack = configured
+    ? (outcomes?.back?.name ?? "Ask for a change")
+    : "Ask for a change";
   const completeReason =
     blocked ?? reviewCompletionReason(ticket, actions.number);
   const askReason =
@@ -293,13 +306,13 @@ function InboxReviewMenu({
           Open on {source.provider_name}
         </Item>
       )}
-      {(!source || !active) && (
+      {accept && (!source || !active) && (
         <Item
           disabled={actions.pending || !!completeReason}
           reason={completeReason}
-          onSelect={() => actions.complete(changed)}
+          onSelect={() => actions.complete(changed, ticket ?? undefined)}
         >
-          Move to Done
+          {accept}
         </Item>
       )}
       {(active || ticket === undefined) && requestedTicket !== reference && (
@@ -308,7 +321,7 @@ function InboxReviewMenu({
           reason={askReason}
           onSelect={actions.askForChange}
         >
-          Ask for a change
+          {sendBack}
         </Item>
       )}
       {failure?.action === "retry" && (
@@ -677,6 +690,7 @@ const InboxEntryRow = memo(function InboxEntryRow({
   onCompleteReview: (
     entry: Entry,
     changed: (ticket: Ticket) => Promise<void>,
+    shown?: Ticket,
   ) => void;
   onAskForChange: (entry: Entry) => void;
 }) {
@@ -687,7 +701,7 @@ const InboxEntryRow = memo(function InboxEntryRow({
           number: reviewNumber,
           pending,
           openSource: onOpenReviewSource,
-          complete: (changed) => onCompleteReview(entry, changed),
+          complete: (changed, shown) => onCompleteReview(entry, changed, shown),
           askForChange: () => onAskForChange(entry),
         }
       : undefined;
@@ -929,8 +943,19 @@ function InboxContent({
     const waitingById = new Map(
       attention.waitingChats.map((chat) => [chat.id, chat]),
     );
+    const currentVisits = new Set(
+      attention.needsInfo?.map(({ visit }) => visit),
+    );
+    const needsInfo = held.needsInfo?.filter(({ visit }) =>
+      currentVisits.has(visit),
+    );
     return {
       ...held,
+      needsInfo,
+      needsCount:
+        held.needsCount -
+        (held.needsInfo?.length ?? 0) +
+        (needsInfo?.length ?? 0),
       entries: held.entries.filter(
         (entry) => !entry.review_cycle || currentReviewIds.has(entry.id),
       ),
@@ -1092,6 +1117,7 @@ function InboxContent({
     items: readonly Entry[],
     single?: {
       changed: (ticket: Ticket) => Promise<void>;
+      shown?: Ticket | undefined;
       advance: () => void;
     },
   ) {
@@ -1102,10 +1128,15 @@ function InboxContent({
       request: crypto.randomUUID(),
       undo: crypto.randomUUID(),
     }));
-    const moved = new Map<number, Ticket>();
+    const moved = new Map<
+      number,
+      Awaited<ReturnType<typeof completeReviewOutcome>>
+    >();
     void perform(
       () => {
-        const destinations = new Set([...moved.values()].map(statusWord));
+        const destinations = new Set(
+          [...moved.values()].map(({ ticket }) => statusWord(ticket)),
+        );
         const destination = [...destinations].join(", ");
         return `Moved ${plural(moved.size, "ticket")} to ${destination}`;
       },
@@ -1115,16 +1146,15 @@ function InboxContent({
           if (moved.has(entry.id)) continue;
           const action = `move ${entry.reference} to Done`;
           try {
-            const reason =
-              reviewNumber === undefined
-                ? "The review changed. Open the ticket to see its current status."
-                : !single
-                  ? reviewCompletionReason(
-                      await client.showTicket(entry.reference),
-                      reviewNumber,
-                    )
-                  : null;
-            if (reason || reviewNumber === undefined) {
+            const current =
+              reviewNumber !== undefined
+                ? (single?.shown ?? (await client.showTicket(entry.reference)))
+                : null;
+            const reason = reviewCompletionReason(
+              current ?? undefined,
+              reviewNumber,
+            );
+            if (reason || reviewNumber === undefined || !current) {
               failures.set(entry.id, {
                 ...describeFailure(null, action),
                 sentence: reason ?? "The review changed.",
@@ -1133,11 +1163,7 @@ function InboxContent({
             }
             moved.set(
               entry.id,
-              await completeTicketReview(
-                entry.reference,
-                reviewNumber,
-                request,
-              ),
+              await completeReviewOutcome(current, reviewNumber, request),
             );
           } catch (reason) {
             if (single) throw reason;
@@ -1151,7 +1177,7 @@ function InboxContent({
           return next;
         });
         if (!moved.size) throw new Error("Open the reviews for details.");
-        const ticket = moved.get(items[0]!.id);
+        const ticket = moved.get(items[0]!.id)?.ticket;
         if (single && ticket) {
           single.advance();
           await single.changed(ticket);
@@ -1162,17 +1188,14 @@ function InboxContent({
           attempts.map(async ({ entry, undo }) => {
             const completed = moved.get(entry.id);
             if (!completed) return;
-            const number = completed.status_history_number;
+            const number = completed.ticket.status_history_number;
             if (number === undefined)
               throw new Error("The review could not be restored safely.");
-            return client.changeTicket(
+            return restoreReviewOutcome(
               entry.reference,
-              {
-                status: "In review",
-                expected_status: "Done",
-                expected_status_history_number: number,
-              },
+              number,
               undo,
+              completed.decisionId,
             );
           }),
         );
@@ -1308,6 +1331,7 @@ function InboxContent({
     const listed = new Set([
       ...projection.entries.map(({ id }) => `entry:${id}`),
       ...projection.waitingChats.map(({ id }) => `chat:${id}`),
+      ...(projection.needsInfo?.map(({ visit }) => `question:${visit}`) ?? []),
       ...syncShown.map(({ id }) => `sync:${id}`),
     ]);
     const newEntries = attention.entries.filter(
@@ -1316,13 +1340,23 @@ function InboxContent({
     const newChats = attention.waitingChats.filter(
       ({ id }) => !listed.has(`chat:${id}`),
     );
+    const newQuestions =
+      attention.needsInfo?.filter(
+        ({ visit }) => !listed.has(`question:${visit}`),
+      ) ?? [];
     const liveAt = new Date(liveNow);
     return {
       newCount:
         newEntries.length +
         newChats.length +
+        newQuestions.length +
         sync.entries.filter(({ id }) => !listed.has(`sync:${id}`)).length,
-      newNeedsYou: countInboxNeeds(newEntries, newChats, attention, liveAt),
+      newNeedsYou: countInboxNeeds(
+        newEntries,
+        newChats,
+        { ...attention, needsInfo: newQuestions },
+        liveAt,
+      ),
     };
   }, [held, known, projection, syncShown, attention, sync.entries, liveNow]);
   // Holding waits for both reads: an unread list would hold nothing at all.
@@ -1455,7 +1489,9 @@ function InboxContent({
     attentionReadById.get(entry.id) ?? entry.read;
   const groups = [...grouped].filter(
     ([group, items]) =>
-      items.length || (group === "Needs you" && projection.waitingChats.length),
+      items.length ||
+      (group === "Needs you" &&
+        (projection.waitingChats.length || projection.needsInfo?.length)),
   );
   const planReviews = reviewsByPlan(urgent);
   const olderPlanReviews = reviewsByPlan(older);
@@ -1646,10 +1682,15 @@ function InboxContent({
     if (next) openSelection({ kind: "entry", entry: next });
   }
   const onCompleteReview = useSteady(
-    (entry: Entry, changed: (ticket: Ticket) => Promise<void>) => {
+    (
+      entry: Entry,
+      changed: (ticket: Ticket) => Promise<void>,
+      shown?: Ticket,
+    ) => {
       const isCurrent = guardSelection();
       completeReviews([entry], {
         changed,
+        shown,
         advance: () => {
           if (isCurrent()) advancePlanReview(entry);
         },
@@ -1670,8 +1711,8 @@ function InboxContent({
       number,
       pending,
       openSource: onOpenReviewSource,
-      complete: (changed: (ticket: Ticket) => Promise<void>) =>
-        onCompleteReview(entry, changed),
+      complete: (changed: (ticket: Ticket) => Promise<void>, shown?: Ticket) =>
+        onCompleteReview(entry, changed, shown),
       askForChange: () => onAskForChange(entry),
     };
   }
@@ -2166,6 +2207,35 @@ function InboxContent({
               id={group === OLDER_REVIEWS ? "older-review-rows" : undefined}
               hidden={group === OLDER_REVIEWS && !olderOpen}
             >
+              {group === "Needs you" &&
+                projection.needsInfo?.map((question) => (
+                  <li
+                    className="inbox-entry flex items-center gap-3 px-3 py-2"
+                    key={question.visit}
+                  >
+                    <StatusDot tone="attention" size={6} />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium">
+                        {question.title}
+                      </p>
+                      <p className="truncate text-xs text-muted-foreground">
+                        {question.question ?? "Waits for your answer"}
+                      </p>
+                    </div>
+                    <Button
+                      size="compact"
+                      variant="outline"
+                      aria-label={`Answer ${question.reference}`}
+                      onClick={() => {
+                        selectionVersion.current += 1;
+                        triage?.choose(null);
+                        select(question.reference);
+                      }}
+                    >
+                      Answer
+                    </Button>
+                  </li>
+                ))}
               {ordered.map((e) => {
                 if ("chat" in e) return renderWaitingChat(e.chat);
                 if ("summary" in e)

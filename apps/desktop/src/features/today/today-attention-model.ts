@@ -8,13 +8,14 @@ import {
 } from "@/features/tickets/inboxModel";
 export { asking, chatTickets };
 import type { Attention } from "@/features/tickets/use-inbox-attention";
-import type { Entry } from "@/lib/api/inbox";
+import type { Entry, NeedsInfoAttention } from "@/lib/api/inbox";
 import type { TodayList } from "@/lib/api/today";
 
 export type TodayAttentionRow =
   | { key: string; kind: "chat"; chat: ChatSummary; waitingSince: string }
   | { key: string; kind: "review"; entries: Entry[]; problem?: ChatSummary }
-  | { key: string; kind: "run"; entry: Entry };
+  | { key: string; kind: "run"; entry: Entry }
+  | { key: string; kind: "needs-info"; question: NeedsInfoAttention };
 
 const excludedProblems = new Set([
   "probe_failed",
@@ -35,6 +36,8 @@ export const activeWork = (chat: ChatSummary, now: number) =>
 
 export function attentionTickets(row: TodayAttentionRow) {
   switch (row.kind) {
+    case "needs-info":
+      return new Set([row.question.reference]);
     case "chat":
       return chatTickets(row.chat);
     case "review":
@@ -72,8 +75,17 @@ export function attentionRows(
     ...(workingTickets ?? working.flatMap((chat) => [...chatTickets(chat)])),
     ...(attention.busyTickets ?? []),
   ]);
-  const occupied = new Set(activeTickets);
-  const waiting: TodayAttentionRow[] = [];
+  const paused = new Set(
+    attention.needsInfo?.map(({ reference }) => reference),
+  );
+  const occupied = new Set([...activeTickets, ...paused]);
+  const waiting: TodayAttentionRow[] = (attention.needsInfo ?? []).map(
+    (question) => ({
+      key: `needs-info:${question.visit}`,
+      kind: "needs-info",
+      question,
+    }),
+  );
   const problems: ChatSummary[] = [];
   const runs: TodayAttentionRow[] = [];
   const reviews = new Map<
@@ -89,6 +101,8 @@ export function attentionRows(
       continue;
     if (chat.problem && excludedProblems.has(chat.problem)) continue;
     if (!chatNeedsYou(chat.status)) continue;
+    if ([...chatTickets(chat)].some((reference) => paused.has(reference)))
+      continue;
     if (asking(chat)) {
       const row = {
         key: `chat:${chat.id}`,
@@ -197,6 +211,7 @@ export function attentionRows(
 }
 
 export function waitingAt(row: TodayAttentionRow): string {
+  if (row.kind === "needs-info") return row.question.since;
   if (row.kind === "chat") return row.waitingSince;
   if (row.kind === "run") return row.entry.timestamp;
   return row.entries.reduce(
@@ -209,6 +224,7 @@ export function waitingAt(row: TodayAttentionRow): string {
 }
 
 export function attentionTitle(row: TodayAttentionRow) {
+  if (row.kind === "needs-info") return row.question.title;
   if (row.kind === "chat") return row.chat.title;
   if (row.kind === "run") return row.entry.title;
   return row.entries.length > 1

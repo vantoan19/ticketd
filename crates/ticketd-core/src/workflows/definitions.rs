@@ -59,10 +59,16 @@ pub struct WorkflowStep {
     pub color: TicketTagColor,
     pub default: bool,
     pub start: bool,
-    #[serde(default)]
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outcomes: Vec<WorkflowOutcome>,
-    #[serde(default)]
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub only_outcomes: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]

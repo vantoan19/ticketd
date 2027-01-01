@@ -185,23 +185,27 @@ fn entries_sql(connection: &Connection) -> Result<&'static str, Error> {
 
 fn waiting_questions(connection: &Connection) -> Result<Vec<NeedsInfoAttention>, Error> {
     let mut statement = connection.prepare_cached(&format!(
-        "SELECT t.id, t.reference, t.title, COALESCE(v.visit_id, h.origin_id, t.id),
+        "SELECT t.id, t.reference, t.title, COALESCE(o.id, t.id),
                 COALESCE(v.since, o.created_at, h.timestamp, ''),
                 (SELECT a.brief FROM record_origins question
                  JOIN activities a ON a.id = question.record_id AND a.ticket_id = question.ticket_id
                   WHERE question.kind = 'activity' AND question.ticket_id = t.id
                     AND question.workflow_outcome IS NOT NULL
-                    AND json_extract(question.workflow_outcome, '$.visit') = COALESCE(v.visit_id,h.origin_id)
+                    AND json_extract(question.workflow_outcome, '$.visit') = o.id
                   ORDER BY question.created_at DESC, question.id LIMIT 1)
            FROM tickets t
            LEFT JOIN ticket_history h ON h.number = (
                SELECT h.number FROM ticket_history h WHERE h.ticket_id = t.id AND h.kind = 'status'
                 ORDER BY h.number DESC LIMIT 1)
            LEFT JOIN workflow_visit_details v ON v.number = h.number
-           LEFT JOIN record_origins o ON o.id = h.origin_id
+           LEFT JOIN record_origins o ON o.id = COALESCE(
+               CASE WHEN h.to_status_id IS t.project_status_id THEN COALESCE(v.visit_id, h.origin_id) END,
+               {recovered}
+           )
           WHERE t.trashed = 0 AND t.project_status_id = '{}'
           ORDER BY t.number DESC",
-        crate::statuses::NEEDS_INFO_STATUS_ID
+        crate::statuses::NEEDS_INFO_STATUS_ID,
+        recovered = crate::workflows::outcomes::waiting_origin_sql("t.id"),
     ))?;
     Ok(statement
         .query_map([], |row| {

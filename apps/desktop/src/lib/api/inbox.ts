@@ -3,7 +3,7 @@ import { projectStatusRefSchema } from "@/lib/api/project-status-ref";
 import { historyEntrySchema } from "@/lib/api/history";
 import { askForNotifications } from "@/lib/notification-permission";
 import { ticketStatuses } from "@/lib/statuses";
-import { g } from "@/lib/wire-guard";
+import { g, type Infer } from "@/lib/wire-guard";
 import type { InboxAttention as WireInboxAttention } from "./bindings/InboxAttention";
 import type { InboxEntry as WireInboxEntry } from "./bindings/InboxEntry";
 import type { ValidatedWire } from "./validated-wire";
@@ -76,10 +76,22 @@ const reminderStateSchema = g.object({
   due_at: g.string(),
 });
 
+const needsInfoSchema = g.object({
+  id: g.string(),
+  reference: g.string(),
+  title: g.string(),
+  visit: g.string(),
+  since: g.string(),
+  question: g.string().nullish(),
+});
+
+export type NeedsInfoAttention = Infer<typeof needsInfoSchema>;
+
 const attentionSchema = g.object({
   entries: g.array(entrySchema),
   reviews: g.array(reviewStateSchema),
   reminders: g.array(reminderStateSchema),
+  needs_info: g.array(needsInfoSchema).optional(),
   busy_tickets: g.array(g.string()).optional(),
   closed_chat_tickets: g.array(g.string()).optional(),
   closed_today_todos: g.array(g.string()).optional(),

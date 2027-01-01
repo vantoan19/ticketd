@@ -5,6 +5,7 @@ import {
   type ProjectStatus,
   type ProjectStatuses,
 } from "@/lib/api/project-statuses";
+import type { OutcomeStepEntries } from "@/lib/api/workflow-contract";
 import { read } from "@/lib/workspace-reads";
 
 export const statusesRead = read({
@@ -15,7 +16,7 @@ export const statusesRead = read({
 });
 
 /** A status on the line. `key` stays the same when a built-in one gets its ID. */
-export type Step = ProjectStatus & { key: string };
+export type Step = ProjectStatus & { key: string } & OutcomeStepEntries;
 /** The Project's own statuses, or the built-in ones a ticket can be given here. */
 export const visibleSteps = ({ own, statuses }: ProjectStatuses) =>
   statuses.filter(
