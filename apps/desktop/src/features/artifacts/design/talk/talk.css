@@ -65,7 +65,9 @@
 .design-talk .design-field-row > [data-attach] {
   margin-left: auto;
 }
-.design-talk
+/* In a tab the composer belongs to Chat. Keep the empty footer's bottom inset. */
+.artifacts-page
+  > .design-talk
   .discussion-foot:not(:has(.design-field-host > *, .artifact-discussion-old)) {
   display: none;
 }

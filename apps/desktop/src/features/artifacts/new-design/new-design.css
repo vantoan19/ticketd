@@ -71,12 +71,6 @@
   color: var(--muted-foreground);
 }
 
-.new-design-pane {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
 .chat-new .new-design-intro h2 {
   font-size: var(--text-ticket-title-compact);
   font-weight: 600;
@@ -117,26 +111,13 @@
 }
 
 .new-design-pane {
-  flex: 0 0 clamp(320px, 46%, 760px);
-  border-inline-start: 1px solid var(--hairline);
-}
-
-.new-design-tabs {
   display: flex;
-  min-height: 48px;
-  align-items: center;
-  padding: 0 10px;
-  border-bottom: 1px solid var(--border);
-}
-
-.new-design-tabs span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 2px 4px 2px 10px;
-  font-size: var(--text-ui);
+  flex: none;
+  flex-direction: column;
+  min-width: 0;
+  /* Keep the Chat usable even with a much wider saved tab preference. */
+  max-width: max(320px, calc(100% - 480px));
+  border-inline-start: 1px solid var(--hairline);
 }
 
 .new-design-state {

@@ -20,6 +20,7 @@ import {
 import { ChatClientContext } from "@/features/chats/client-core";
 import type { ChatClient } from "@/features/chats/client";
 import { createOwnerTabsRegistry } from "@/features/tabs/owner-tabs";
+import { TABS_PANEL_WIDTH_STORAGE_KEY } from "@/features/tabs/tabs-storage";
 import { designNewRead } from "@/lib/api/design-new";
 import { fillRead, useRead } from "@/lib/workspace-reads";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
@@ -27,6 +28,7 @@ import { deferred } from "@/lib/workspace-reads/test-support";
 import { NewAttemptViewer } from "../writing/NewAttemptViewer";
 import { artifactAttemptRead } from "../writing/writing-reads";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { NewDesignPane } from "./NewDesignPane";
 import { NewDesignHold } from "./NewDesignHold";
 import { NewDesignRow } from "./NewDesignRow";
 import { NewDesignStage } from "./NewDesignStage";
@@ -35,6 +37,21 @@ import { newDesignTarget, useNewDesignClosed } from "./new-design-tab";
 afterEach(() => {
   cleanup();
   clearMocks();
+});
+
+test("the canvas before Send uses the same saved width as the incoming Chat tab", () => {
+  const key = TABS_PANEL_WIDTH_STORAGE_KEY;
+  const old = localStorage.getItem(key);
+  try {
+    localStorage.setItem(key, "564");
+    render(<NewDesignPane onClose={() => {}} />);
+    expect(
+      screen.getByRole("complementary", { name: "New Design" }).style.width,
+    ).toBe("564px");
+  } finally {
+    if (old === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, old);
+  }
 });
 
 const started = {
