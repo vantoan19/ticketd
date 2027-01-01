@@ -349,8 +349,11 @@ impl ChatHost {
                 }
                 let chat = workspace.chat(&begin.chat_id)?;
                 let harness = workspace.chat_handover_destination_harness(&chat, &begin.to)?;
-                let target =
-                    AccountTarget::for_destination(&chat, &harness, begin.to.account_id.as_deref());
+                let target = if begin.to.agent_id.is_none() && chat.harness == harness {
+                    None
+                } else {
+                    AccountTarget::for_destination(&chat, &harness, begin.to.account_id.as_deref())
+                };
                 Ok(Some((harness, target)))
             })
             .await?;
@@ -429,12 +432,10 @@ impl ChatHost {
         self.route_io(move |host| {
             let workspace = host.workspace()?;
             let handover = workspace.chat_handover(&id)?;
-            if handover.waits.is_none()
-                || !matches!(
-                    handover.phase,
-                    HandoverPhase::Waiting | HandoverPhase::Review
-                )
-            {
+            if !matches!(
+                handover.phase,
+                HandoverPhase::Waiting | HandoverPhase::Review
+            ) {
                 return Ok(None);
             }
             let chat = workspace.chat(&handover.chat_id)?;
