@@ -695,7 +695,7 @@ export type TurnRow =
    * running, with more work after it (or the turn still going). It is part of the
    * work, so it has no reply actions; the turn's `final` response is the answer.
    */
-  | { kind: "progress"; key: string; item: ItemOf<"response">; kept?: false }
+  | { kind: "progress"; key: string; item: ViewResponse; kept?: false }
   | {
       kind: "record";
       key: string;
