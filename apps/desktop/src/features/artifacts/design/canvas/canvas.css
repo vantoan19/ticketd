@@ -596,6 +596,11 @@
   .design-screen-count {
   display: none;
 }
+.artifact-tab .design-canvas[data-small]:not([data-open])
+  .design-screen-name:not([data-numbered]) + .design-screen-end
+  .design-screen-count {
+  display: inline-flex;
+}
 /* What shows nothing is not drawn at all. */
 .design-canvas[data-cramped] .design-screen-end,
 .design-canvas[data-packed]:not([data-open]) .design-screen-name[data-numbered],
@@ -733,6 +738,9 @@
   line-height: var(--text-caption-line);
   white-space: nowrap;
 }
+.artifact-tab .design-header-state {
+  margin-inline-end: 12px;
+}
 .design-header-state:empty {
   display: none;
 }
@@ -869,13 +877,6 @@
   position: absolute;
   outline: calc(1px * var(--k)) solid var(--foreground);
   pointer-events: none;
-}
-.design-hint {
-  flex: none;
-  padding: 4px 12px;
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
 }
 @media (prefers-reduced-motion: reduce) {
   .design-canvas,

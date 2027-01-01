@@ -171,7 +171,7 @@ test.each([
   },
 );
 
-test.each(["writing", "library"] as const)(
+test.each(["writing", "library", "stopped beside Chat"] as const)(
   "A New Design has the appropriate canvas and notice in %s",
   async (where) => {
   vi.stubGlobal(
@@ -205,7 +205,7 @@ test.each(["writing", "library"] as const)(
   };
   mockIPC((command) => {
     if (command === "design_new")
-      return where === "library" ? stopped : { ...started, asked: true, attempt_id: "try-1" };
+      return where !== "writing" ? stopped : { ...started, asked: true, attempt_id: "try-1" };
     if (command === "artifact_attempt")
       return {
         id: "try-1",
@@ -214,8 +214,8 @@ test.each(["writing", "library"] as const)(
         artifact_type: "design",
         number: 1,
         starting_version_id: null,
-        state: where === "library" ? "unfinished" : "writing",
-        reason: where === "library" ? "stopped" : null,
+        state: where === "writing" ? "writing" : "unfinished",
+        reason: where === "writing" ? null : "stopped",
         error: null,
         error_code: null,
         note: null,
@@ -240,7 +240,7 @@ test.each(["writing", "library"] as const)(
       cursor: 0,
       chat: {
         id: "chat-1",
-        activity: where === "library" ? "idle" : "working",
+        activity: where === "writing" ? "working" : "idle",
         harness: { id: "codex", name: "Codex" },
       },
       items: [],
@@ -267,6 +267,13 @@ test.each(["writing", "library"] as const)(
       expect(document.querySelector(".design-slash")?.closest("header"))
         .toContainElement(screen.getByRole("heading", { name: "Gift cards" })),
     );
+  } else if (where === "stopped beside Chat") {
+    expect(await screen.findByText("Unfinished")).toBeVisible();
+    await waitFor(() => {
+      const overview = document.querySelector(".design-viewer");
+      expect(overview?.querySelectorAll("[data-screen]")).toHaveLength(2);
+      expect(overview).not.toHaveAttribute("data-here");
+    });
   } else {
     await waitFor(() =>
       expect(

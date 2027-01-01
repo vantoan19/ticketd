@@ -168,6 +168,7 @@ export function AttemptStage({
           key={attempt.id}
           detail={detail.value}
           calm={calm}
+          besideChat={besideChat}
           strip={calm ? null : strip}
         />
       ) : view ? (
@@ -253,10 +254,12 @@ function useWritingMarks(
 function Places({
   detail,
   calm,
+  besideChat,
   strip,
 }: {
   detail: ArtifactAttemptDetail;
   calm: boolean;
+  besideChat: boolean;
   strip: ReactNode;
 }) {
   const design = detail.design!;
@@ -314,7 +317,7 @@ function Places({
             runs: true,
           };
         }}
-        screen={calm ? detail.design!.screens[0]?.id : undefined}
+        screen={calm && !besideChat ? design.screens[0]?.id : undefined}
         incomplete={calm || contents.size === 0}
         playHint={
           calm
