@@ -76,7 +76,9 @@ test("eviction removes a mounted thumbnail and the zoomed picture without downlo
     height: 200,
   };
   let available = [picture.id];
-  const listStepPictures = vi.fn(async (_chatId: string) => available);
+  const listStepPictures = vi.fn(async (chatId: string) =>
+    chatId === "chat-1" ? available : [],
+  );
   const read = vi
     .spyOn(client, "readStepPicture")
     .mockResolvedValue(Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10));
