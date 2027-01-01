@@ -24,7 +24,7 @@ import { StatusLineRegion } from "@/components/ui/status-line";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { handoverSituation } from "./situations";
-import type { HandoverState } from "./state";
+import type { HandoverOutstanding, HandoverState } from "./state";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: async (command: string) =>
@@ -58,23 +58,46 @@ async function open({
   links = [],
   send,
   preview,
+  beforeStopWork,
 }: {
   working?: boolean;
   handover?: HandoverState;
   links?: LinkedRecord[];
   send?: ChatClient["sendHandover"];
   preview?: ChatClient["previewHandover"];
+  beforeStopWork?: Promise<void>;
 } = {}) {
   const mock = createMockChatClient({
-    chats: [{ chat: chatState({ id: "c1", title: "Retry", links, handover }) }],
+    chats: [
+      {
+        chat: chatState({
+          id: "c1",
+          title: "Retry",
+          links,
+          handover,
+          activity: working && handover ? "working" : "idle",
+        }),
+      },
+    ],
   });
-  if (working) await mock.send("c1", "Make the retry safe.", []);
+  if (working && !handover) await mock.send("c1", "Make the retry safe.", []);
   const sendHandover = vi.fn(send ?? mock.sendHandover!);
   const ordinary = vi.fn(mock.send);
+  const stopWork = vi.fn(async (chatId: string, workId: string) => {
+    await beforeStopWork;
+    return mock.stopHandoverWork!(chatId, workId);
+  });
+  const stop = vi.fn(mock.stop);
+  const takeOverNow = vi.fn(mock.takeOverNow!);
+  const cancelHandover = vi.fn(mock.cancelHandover!);
   const client: ChatClient = {
     ...mock,
     send: ordinary,
     sendHandover,
+    stopHandoverWork: stopWork,
+    stop,
+    takeOverNow,
+    cancelHandover,
     ...(preview && { previewHandover: preview }),
     // The composer names who answers only with something to preview.
     previewContext: async () => [],
@@ -136,8 +159,22 @@ async function open({
     pickReviewer,
     sendHandover,
     ordinary,
+    stopWork,
+    stop,
+    takeOverNow,
+    cancelHandover,
     draft,
   };
+}
+
+// Preserve real tab order without making jsdom's traversal speed part of the test.
+async function reverseTab(user: ReturnType<typeof userEvent.setup>) {
+  const clock = vi.spyOn(performance, "now").mockReturnValue(performance.now());
+  try {
+    await user.tab({ shift: true });
+  } finally {
+    clock.mockRestore();
+  }
 }
 
 const line = (words: RegExp) => screen.queryByText(words);
@@ -270,7 +307,7 @@ test.each([
       name: "Take over now",
     });
     screen.getByRole("button", { name: "Edit in the message box" }).focus();
-    await user.tab({ shift: true });
+    await reverseTab(user);
 
     expect(document.activeElement).toBe(takeOver);
     expect((await screen.findByRole("tooltip")).textContent).toBe(
@@ -278,6 +315,157 @@ test.each([
     );
   },
 );
+
+const GROUP_COMMAND = {
+  id: "task",
+  kind: "background_task",
+  title: "Run the bank simulator",
+  stoppable: false,
+  stopping: false,
+} satisfies HandoverOutstanding;
+const GROUP_SUB_AGENT = {
+  ...GROUP_COMMAND,
+  id: "worker",
+  kind: "sub_agent",
+  title: "Check the refund path",
+} satisfies HandoverOutstanding;
+const SERVICE = {
+  ...GROUP_COMMAND,
+  id: "linear",
+  kind: "service_change",
+  title: "Linear",
+} satisfies HandoverOutstanding;
+
+function waitingForWork(
+  outstanding: HandoverOutstanding[],
+  harness = { id: "antigravity", name: "Antigravity" },
+) {
+  const queued = handoverSituation("queued");
+  return handoverSituation("queued", {
+    from: { ...queued.from, harness },
+    running: false,
+    outstanding,
+  });
+}
+
+test("Stop them names Antigravity’s group and asks once while the service still holds the handoff", async () => {
+  let confirmStop!: () => void;
+  const beforeStopWork = new Promise<void>((resolve) => {
+    confirmStop = resolve;
+  });
+  const { user, stopWork, sendHandover } = await open({
+    handover: waitingForWork([GROUP_COMMAND, GROUP_SUB_AGENT, SERVICE]),
+    beforeStopWork,
+  });
+  const warning =
+    "Antigravity can only stop everything at once: Run the bank simulator, Check the refund path";
+  const button = screen.getByRole("button", { name: "Stop them" });
+  expect(button.getAttribute("aria-description")).toBe(warning);
+  const edit = screen.getByRole("button", { name: "Edit in the message box" });
+  edit.focus();
+  await reverseTab(user);
+  expect(document.activeElement).toBe(button);
+  expect((await screen.findByRole("tooltip")).textContent).toBe(warning);
+  await user.keyboard("{Enter}{Enter}");
+  expect(stopWork.mock.calls).toEqual([["c1", "all"]]);
+  expect(
+    screen.getByRole("region", { name: "Handoff to Reviewer" }),
+  ).toBeTruthy();
+  await act(async () => confirmStop());
+  expect(
+    await screen.findByText("Reviewer takes over when Linear answers"),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Stop them" })).toBeNull();
+  expect(sendHandover).not.toHaveBeenCalled();
+});
+
+test("one Antigravity helper still requires Stop them", async () => {
+  const { user, stopWork } = await open({
+    handover: waitingForWork([GROUP_COMMAND]),
+  });
+  const button = screen.getByRole("button", { name: "Stop them" });
+  await user.hover(button);
+  expect((await screen.findByRole("tooltip")).textContent).toBe(
+    "Antigravity can only stop everything at once: Run the bank simulator",
+  );
+  await user.click(button);
+  expect(stopWork.mock.calls).toEqual([["c1", "all"]]);
+});
+
+test.each([
+  { kind: "service only", outstanding: [SERVICE] },
+  {
+    kind: "starting sub-agent",
+    outstanding: [{ ...GROUP_SUB_AGENT, id: "starting" }],
+  },
+  {
+    kind: "saving",
+    outstanding: [GROUP_COMMAND, { ...SERVICE, kind: "saving" as const }],
+  },
+  {
+    kind: "unconfirmed exit",
+    outstanding: [GROUP_COMMAND, { ...SERVICE, kind: "program" as const }],
+  },
+  {
+    kind: "unconfirmed message",
+    outstanding: [GROUP_COMMAND, { ...SERVICE, kind: "message" as const }],
+  },
+])("group-only stop is unavailable for $kind", async ({ outstanding }) => {
+  const { stopWork } = await open({ handover: waitingForWork(outstanding) });
+  expect(screen.queryByRole("button", { name: /^Stop (it|them)$/ })).toBeNull();
+  expect(stopWork).not.toHaveBeenCalled();
+});
+
+test("an ordinary individually stoppable task still stops on its own", async () => {
+  const { user, stopWork } = await open({
+    handover: waitingForWork([{ ...GROUP_COMMAND, stoppable: true }, SERVICE], {
+      id: "codex",
+      name: "Codex",
+    }),
+  });
+  await user.click(screen.getByRole("button", { name: "Stop it" }));
+  expect(stopWork.mock.calls).toEqual([["c1", GROUP_COMMAND.id]]);
+  expect(
+    await screen.findByText("Reviewer takes over when Linear answers"),
+  ).toBeTruthy();
+});
+
+test("Take over now explains what keeps running on Antigravity", async () => {
+  const queued = handoverSituation("queued");
+  const { user, stop, takeOverNow, cancelHandover } = await open({
+    working: true,
+    handover: handoverSituation("queued", {
+      from: {
+        ...queued.from,
+        harness: { id: "antigravity", name: "Antigravity" },
+      },
+      would_stop: {
+        turn: true,
+        sub_agents: 1,
+        background_tasks: 1,
+        advice: 0,
+        stay_running: 2,
+      },
+    }),
+  });
+  const warning =
+    "Stops Builder first. 2 Sub-agents or commands stay running. Use Stop them after the Turn ends. Edits and changes already made in outside services stay.";
+  const button = screen.getByRole("button", { name: "Take over now" });
+  expect(button.getAttribute("aria-description")).toBe(warning);
+  const edit = screen.getByRole("button", { name: "Edit in the message box" });
+  edit.focus();
+  await reverseTab(user);
+  expect(document.activeElement).toBe(button);
+  expect((await screen.findByRole("tooltip")).textContent).toBe(warning);
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  expect(document.activeElement).toBe(button);
+  expect(stop).not.toHaveBeenCalled();
+  expect(takeOverNow).not.toHaveBeenCalled();
+  expect(cancelHandover).not.toHaveBeenCalled();
+  await user.tab();
+  expect(document.activeElement).toBe(edit);
+});
 
 test("a message made too long holds Send until it is shortened", async () => {
   const LIMIT = 20;

@@ -64,14 +64,38 @@ export interface Waiting {
   sentence: string;
   /** What the row's own button does. */
   act?:
-    "check" | "start" | "retry" | "sign_in" | "folder" | "now" | "stop_work";
+    | "check"
+    | "start"
+    | "retry"
+    | "sign_in"
+    | "folder"
+    | "now"
+    | "stop_work"
+    | "stop_all";
   /** The button's words. */
   label?: string;
+  tooltip?: string;
   /** It needs the person. */
   stuck?: boolean;
   /** It only waits for a click: nothing went wrong. */
   calm?: boolean;
   busy?: boolean;
+}
+
+/** Antigravity can stop its helpers by closing the outgoing program. */
+function groupStop(state: HandoverState): HandoverOutstanding[] {
+  if (state.from.harness.id !== "antigravity" || state.set_aside) return [];
+  // An outside service can still settle after the program has closed.
+  const work = state.outstanding.filter((one) => one.kind !== "service_change");
+  return work.every(
+    (one) =>
+      (one.kind === "background_task" ||
+        (one.kind === "sub_agent" && one.id !== "starting")) &&
+      !one.stoppable &&
+      !one.stopping,
+  )
+    ? work
+    : [];
 }
 
 /** Above a sent message: what it waits for, and the one thing to do about it. */
@@ -108,11 +132,22 @@ export function waitingWords(
         label: "Check again",
         stuck: true,
       };
+    const sentence = `${does(from, to)} when ${things(left)}`;
+    const group = groupStop(state);
+    if (group.length)
+      return {
+        sentence,
+        act: "stop_all",
+        label: "Stop them",
+        tooltip: `${from.harness.name} can only stop everything at once: ${group.map((one) => one.title).join(", ")}`,
+      };
+    const individual = left.filter((one) => one.stoppable);
     return {
-      sentence: `${does(from, to)} when ${things(left)}`,
-      ...(left.some((one) => one.stoppable) && {
+      sentence,
+      ...(individual.length && {
         act: "stop_work",
-        label: left.length === 1 ? "Stop it" : "Stop them",
+        label: individual.length === 1 ? "Stop it" : "Stop them",
+        tooltip: individual.map((one) => one.title).join(", "),
       }),
     };
   }
@@ -209,17 +244,23 @@ const list = (parts: string[]) =>
 
 /** What "Take over now" stops, said before it is pressed. */
 export function stopsWords({ from, would_stop }: HandoverState) {
-  const also = would_stop
-    ? list(
-        [
-          would_stop.sub_agents && counted(would_stop.sub_agents, "Sub-agent"),
-          would_stop.background_tasks &&
-            counted(would_stop.background_tasks, "command"),
-        ].filter((part) => typeof part === "string"),
-      )
-    : "";
+  const staying = would_stop?.stay_running ?? 0;
+  const also =
+    would_stop && staying === 0
+      ? list(
+          [
+            would_stop.sub_agents &&
+              counted(would_stop.sub_agents, "Sub-agent"),
+            would_stop.background_tasks &&
+              counted(would_stop.background_tasks, "command"),
+          ].filter((part) => typeof part === "string"),
+        )
+      : "";
   const advice = would_stop?.advice
     ? ` Withdraws ${counted(would_stop.advice, "unanswered Advice question", "an")}.`
     : "";
-  return `Stops ${nameOf(from)}${also ? `, ${also}` : ""} first.${advice} Edits and changes already made in outside services stay.`;
+  const stays = staying
+    ? ` ${staying === 1 ? "1 Sub-agent or command stays running." : `${staying} Sub-agents or commands stay running.`} ${from.harness.id === "antigravity" ? "Use Stop them after the Turn ends." : "Wait for them to end."}`
+    : "";
+  return `Stops ${nameOf(from)}${also ? `, ${also}` : ""} first.${advice}${stays} Edits and changes already made in outside services stay.`;
 }

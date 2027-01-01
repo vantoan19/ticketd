@@ -140,32 +140,24 @@ export function TakesOverQueue({
   const { from, to, phase, outstanding } = state;
   const { act, label, stuck, calm, busy } = words;
   const warns = stuck && !calm;
+  const tooltip = act === "now" ? stopsWords(state) : words.tooltip;
   const press = act && (
     <Button
       type="button"
       variant={stuck ? "secondary" : "ghost"}
       size="compact"
+      aria-description={tooltip}
       disabled={
         act === "stop_work" &&
-        outstanding.every((one) => one.stopping || !one.stoppable)
+        outstanding.every(
+          (one) => one.kind === "turn" || one.stopping || !one.stoppable,
+        )
       }
       onClick={() => onAct(act)}
     >
       {label}
     </Button>
   );
-  const names = outstanding
-    .filter((one) => one.kind !== "turn")
-    .map((one) => one.title)
-    .join(", ");
-  const tooltip =
-    act === "now"
-      ? stopsWords(state)
-      : act === "stop_work"
-        ? from.harness.id === "antigravity" && outstanding.length > 1
-          ? `${from.harness.name} can only stop everything at once: ${names}`
-          : names
-        : undefined;
   return (
     <section
       className="chat-queue takes-over-queue"

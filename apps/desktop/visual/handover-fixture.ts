@@ -181,7 +181,10 @@ const SCENES: Record<string, Scene> = {
   "runs-all": {
     work: "finished",
     waiting: {
-      ...ran([command, checker]).waiting,
+      ...ran([
+        { ...command, stoppable: false },
+        { ...checker, stoppable: false },
+      ]).waiting,
       from: party("builder", HARNESS.agy),
     },
   },
@@ -233,7 +236,9 @@ if (!scene) throw new Error("No scene " + name);
 const how = scene.work ?? "running";
 const running = how === "running";
 /** The Harness the Chat is on now. */
-const on = scene.switched === "once" ? HARNESS.claude : HARNESS.codex;
+const on =
+  scene.waiting?.from?.harness ??
+  (scene.switched === "once" ? HARNESS.claude : HARNESS.codex);
 const builder = party(scene.plain ? null : "builder", on);
 const next = scene.waiting?.to ?? scene.pick?.to?.() ?? party("reviewer");
 const to = scene.effort ? { ...next, effort: "medium" } : next;

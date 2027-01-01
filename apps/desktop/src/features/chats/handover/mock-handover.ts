@@ -419,10 +419,13 @@ export function mockHandovers(host: HandoverHost) {
       const state = stateOf(chatId);
       if (!state)
         throw new ChatError("stale", "That handoff is no longer open.");
-      const left =
+      const left = state.outstanding.filter((work) =>
         workId === "all"
-          ? []
-          : state.outstanding.filter((work) => work.id !== workId);
+          ? work.kind !== "turn" &&
+            work.kind !== "sub_agent" &&
+            work.kind !== "background_task"
+          : work.id !== workId,
+      );
       change(chatId, { outstanding: left });
       if (!left.length) {
         if (state.running) host.halt(chatId);

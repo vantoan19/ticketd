@@ -89,6 +89,7 @@ export function useChatHandover({
   const client = useChatClient();
   const id = chat.id;
   const held = editing ? undefined : chat.handover;
+  const groupStopPending = useRef<string | null>(null);
   const destination = useHandoverPick(id);
   const pick = editing || held ? null : destination.pick;
   const running = turnRuns(chat);
@@ -260,7 +261,18 @@ export function useChatHandover({
           client.takeOverNow?.(held.id) ?? Promise.resolve(),
           "take over now",
         );
-      else if (action === "stop_work")
+      else if (action === "stop_all") {
+        if (groupStopPending.current === held.id || !client.stopHandoverWork)
+          return;
+        groupStopPending.current = held.id;
+        quietly(
+          client.stopHandoverWork(id, "all").finally(() => {
+            if (groupStopPending.current === held.id)
+              groupStopPending.current = null;
+          }),
+          "stop the remaining work",
+        );
+      } else if (action === "stop_work")
         for (const work of held.outstanding) {
           if (work.kind === "turn" || !work.stoppable || work.stopping)
             continue;
