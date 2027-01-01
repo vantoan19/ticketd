@@ -320,12 +320,23 @@ pub(crate) struct Sent {
     waiting_attempt_id: Option<String>,
 }
 
-const SENT: &str = "SELECT request_id, chat_id, message_id, artifact_id,
+/// The columns [`sent_rows`] reads, in its order.
+macro_rules! sent_columns {
+    () => {
+        "SELECT request_id, chat_id, message_id, artifact_id,
     COALESCE(version_id, ''), sent_to, generation, has_result, result_version_id,
     waiting_attempt_id, purpose IN ('ask', 'answer', 'new'), purpose = 'answer',
     purpose = 'new'
     FROM design_messages
-    WHERE purpose IN ('change', 'ask', 'answer', 'new') AND message_id IS NOT NULL";
+"
+    };
+}
+use sent_columns;
+
+const SENT: &str = concat!(
+    sent_columns!(),
+    "    WHERE purpose IN ('change', 'ask', 'answer', 'new') AND message_id IS NOT NULL"
+);
 
 fn read_sent(
     conn: &Connection,
@@ -335,7 +346,7 @@ fn read_sent(
     sent_rows(conn, &format!("{SENT} AND {filter} ORDER BY rowid"), params)
 }
 
-/// `sql` selects the columns that [`SENT`] does.
+/// `sql` starts with [`sent_columns`].
 fn sent_rows(
     conn: &Connection,
     sql: &str,
