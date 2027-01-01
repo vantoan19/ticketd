@@ -488,7 +488,11 @@ fn transition(
                 .as_ref()
                 .and_then(|id| typed_indexes.get(id))
                 .unwrap_or(&target_index);
-            let (stored, shown) = destination(&ticket, index, copied.as_deref());
+            let carried = copied
+                .as_deref()
+                .filter(|id| index.by_id.contains_key(id))
+                .or(ticket.shown.as_deref());
+            let (stored, shown) = destination(&ticket, index, carried);
             let name = shown
                 .as_deref()
                 .and_then(|id| index.by_id.get(id))
