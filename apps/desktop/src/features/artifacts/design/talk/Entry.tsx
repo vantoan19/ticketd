@@ -158,6 +158,22 @@ function Answer({
   );
 }
 
+/** What went along with the message; the Chat shows the pictures themselves. */
+function Attached({ message }: { message: TalkMessage }) {
+  const { openChat } = useTalkActions();
+  if (!message.attachments.length) return null;
+  return (
+    <div className="talk-from talk-right">
+      <button
+        type="button"
+        onClick={() => openChat(message.chat_id, message.message_id)}
+      >
+        With {message.attachments.join(", ")}
+      </button>
+    </div>
+  );
+}
+
 function Message({
   message,
   doing,
@@ -195,6 +211,7 @@ function Message({
           />
         ))}
       </Mine>
+      <Attached message={message} />
       {message.state === "waiting" && (
         <p className="talk-quiet talk-right">Waits its turn</p>
       )}
