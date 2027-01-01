@@ -464,6 +464,38 @@ impl Workspace {
         Ok(!asked)
     }
 
+    /// Finds the helper's Chat for the day without creating one.
+    pub fn find_planning_chat(
+        &self,
+        day: NaiveDate,
+        helper: &PlanningHelper,
+    ) -> Result<Option<Chat>, Error> {
+        let day = day.to_string();
+        let helper = serde_json::to_string(helper)?;
+        self.read(|workspace| workspace.planning_chat_by_key(&day, &helper))
+    }
+
+    fn planning_chat_by_key(&self, day: &str, helper: &str) -> Result<Option<Chat>, Error> {
+        let chat_id: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT chat_id FROM today_planning_chats WHERE day = ?1 AND helper = ?2",
+                params![day, helper],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(chat_id) = chat_id else {
+            return Ok(None);
+        };
+        let chat = self.chat(&chat_id)?;
+        if chat.trashed || chat.archived {
+            return Err(invalid(
+                "restore today's planning Chat to use this helper again",
+            ));
+        }
+        Ok(Some(chat))
+    }
+
     pub fn planning_chat(
         &mut self,
         day: NaiveDate,
@@ -477,20 +509,7 @@ impl Workspace {
             true,
             self.chat_write_budget,
             |connection| {
-                let chat_id: Option<String> = connection
-                    .query_row(
-                        "SELECT chat_id FROM today_planning_chats WHERE day = ?1 AND helper = ?2",
-                        params![day, helper],
-                        |row| row.get(0),
-                    )
-                    .optional()?;
-                if let Some(chat_id) = chat_id {
-                    let chat = self.chat(&chat_id)?;
-                    if chat.trashed || chat.archived {
-                        return Err(invalid(
-                            "restore today's planning Chat to use this helper again",
-                        ));
-                    }
+                if let Some(chat) = self.planning_chat_by_key(&day, &helper)? {
                     return Ok(chat);
                 }
                 let chat = create_chat_in(connection, None, new_chat)?;
