@@ -143,6 +143,16 @@ function OldPicture({
   ) : null;
 }
 
+/** Beside the name of a screen that shows the version before: which one. */
+export function BeforeVersion({ id }: { id: string }) {
+  const changes = useContext(ChangesContext);
+  if (!changes?.before || !changes.old?.destinations.has(id)) return null;
+  if (!changes.different.some((each) => each.id === id)) return null;
+  return (
+    <span className="design-change-was">v{changes.changes.base_number}</span>
+  );
+}
+
 export function ChangesMarks({
   item,
   here,

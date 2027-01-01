@@ -552,26 +552,20 @@
   color: var(--muted-foreground);
 }
 
-/* A small window: the box is a sheet above the field. */
-.design-sheet:empty {
-  display: none;
-}
-.design-sheet > .design-box {
-  position: static;
-  width: min(420px, calc(100vw - 24px));
-  scale: none;
+/* A small window: the field takes two lines. */
+/* Beside a Chat the line stands right of the zoom control, close to the edges. */
+.artifact-tab .design-foot {
+  grid-template-columns: 82px minmax(0, 1fr) 12px;
+  bottom: 12px;
 }
 @media (max-width: 640px) {
-  .design-foot {
-    grid-template-columns: 82px minmax(0, 1fr) 12px;
-    bottom: 12px;
-  }
   .design-field-row {
     flex-wrap: wrap;
     justify-content: flex-end;
   }
   .design-field-row textarea {
-    flex: 1 0 100%;
+    flex: 1 0 calc(100% - var(--spacing) * 4);
+    margin: 4px 8px;
     order: -1;
   }
   .design-field-row > [data-attach] {

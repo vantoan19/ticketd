@@ -124,7 +124,6 @@ function Voice({
 
 export function ThreadBox({
   ref,
-  inSheet,
   id,
   name,
   draft,
@@ -143,7 +142,6 @@ export function ThreadBox({
   onAnswer,
 }: {
   ref: Ref<HTMLDivElement>;
-  inSheet: boolean;
   id: string;
   name: string;
   draft: Draft;
@@ -213,8 +211,7 @@ export function ThreadBox({
       className="design-box"
       data-float=""
       data-box-part=""
-      // A sheet is not on the canvas, so it has no size to keep.
-      data-keep-size={inSheet ? undefined : ""}
+      data-keep-size=""
       data-pulling={pulling || undefined}
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;

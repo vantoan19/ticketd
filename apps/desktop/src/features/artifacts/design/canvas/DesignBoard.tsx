@@ -20,7 +20,10 @@ import type { HtmlPreviewSession } from "@/lib/api/attachments";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import { closeBackLayer, LAYER, useBackLayer } from "@/lib/back-layers";
 import type { DesignLastPlace } from "../../last-place";
-import type { PlaceMarks } from "../../preview-discussion";
+import {
+  PreviewDiscussionContext,
+  type PlaceMarks,
+} from "../../preview-discussion";
 import { commentsOn, designPlace } from "../design-comments";
 import {
   destinationsOf,
@@ -46,6 +49,7 @@ import { CanvasSurface } from "./CanvasSurface";
 import { LeftOut } from "./LeftOut";
 import { MissingParts } from "./Missing";
 import { PageMenu } from "./PageMenu";
+import { BesideChatContext } from "../comments/beside";
 import { CommentsContext } from "../comments/context";
 import { CanvasNotice } from "./floats";
 import { CanvasHeaderContext } from "./header";
@@ -189,12 +193,21 @@ export function DesignBoard({
     [design, pages],
   );
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
-  const size = useElementSize(root);
+  const measured = useElementSize(root);
+  const besideChat = !!useContext(BesideChatContext);
+  const talking = !!useContext(PreviewDiscussionContext)?.fieldPlace;
+  const size = useMemo(
+    () => ({ ...measured, besideChat, talking }),
+    [measured, besideChat, talking],
+  );
   const linked = screen && destinations.has(screen) ? screen : null;
   const [left] = useState(() => (screen || picture ? undefined : resume));
+  // A list of one screen has nothing to choose from, so you stand at it.
+  const only =
+    !picture && destinations.size === 1 ? [...destinations.keys()][0]! : null;
   const start =
     linked ??
-    (left?.screen && destinations.has(left.screen) ? left.screen : null);
+    (left?.screen && destinations.has(left.screen) ? left.screen : only);
   // The page shown, and the screen to stand at when it comes.
   const [shownAt, setShownAt] = useState(() => ({
     page:
@@ -386,6 +399,25 @@ export function DesignBoard({
   const unpictured =
     !pictures || Object.values(arrived).includes("unsupported");
 
+  // Screens that arrived while you look: all stay in view if all were, and each
+  // carries a dot until you open it.
+  const known = useRef<Set<string> | null>(null);
+  const showingAll = useRef(false);
+  const [unseen, setUnseen] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    const before = known.current;
+    known.current = new Set(destinations.keys());
+    if (!before || pictures?.stored) return;
+    const added = [...destinations.keys()].filter((id) => !before.has(id));
+    if (!added.length) return;
+    setUnseen((now) => new Set([...now, ...added]));
+    if (showingAll.current) camera.fit();
+  }, [destinations, pictures?.stored, camera]);
+  useEffect(() => {
+    showingAll.current = !camera.canShowAll();
+  });
+  if (here && unseen.has(here))
+    setUnseen(new Set([...unseen].filter((id) => id !== here)));
   const rest = camera.rest;
   const liveHere = useSettled(here);
   const near = rest ? visible(rest, laid.screens, size, 0.5) : null;
@@ -481,6 +513,8 @@ export function DesignBoard({
       // What the work changed has no picture yet, so its page draws.
       width: made ? null : widthOf(id, item.screen.width),
       live: made ? !!near?.has(id) : live.has(id),
+      handed: !!made,
+      unseen: unseen.has(id),
       liveKey: made
         ? handed!.keyOf(id)
         : (frameKeyOf?.(id) ?? session?.token ?? ""),
@@ -517,11 +551,11 @@ export function DesignBoard({
               ),
             );
           },
-          // Escape closes a column first, then the screen.
           leave: () => {
             if (picking) leaveComment();
             else if (comments?.open) comments.close();
-            else if (!closeBackLayer(LAYER.column)) goAll();
+            else return closeBackLayer(LAYER.column);
+            return true;
           },
         }
       : undefined,
@@ -557,7 +591,7 @@ export function DesignBoard({
         ? {
             start: (id) => latest.current.comment?.start(id),
             pick: (d, target) => latest.current.comment?.pick(d, target),
-            leave: () => latest.current.comment?.leave(),
+            leave: () => !!latest.current.comment?.leave(),
           }
         : undefined,
     }),
@@ -591,17 +625,21 @@ export function DesignBoard({
     })),
   );
   // Pictures that take long are counted, so an empty frame is not a mystery.
-  // Only the screens in sight: far ones are not asked for.
+  // Only the screens in sight: far ones are not asked for. A screen an Agent
+  // writes is drawn live, so no picture of it is on the way.
   const counted = laid.screens.filter(
     (each) =>
       shown?.has(each.id) &&
       ready(each.id) &&
+      !handed?.stateOf(each.id) &&
       arrived[each.id] !== "unavailable",
   );
   const pictured = counted.filter(
     (each) => arrived[each.id] === "ready",
   ).length;
-  const waiting = !!pictures && !unpictured && pictured < counted.length;
+  // Walking past a version asks for no new picture, so none is waited for.
+  const waiting =
+    !!pictures && !pictures.stored && !unpictured && pictured < counted.length;
   const [slow, setSlow] = useState(false);
   const [quiet, setQuiet] = useState(false);
   useEffect(() => {
@@ -731,18 +769,16 @@ export function DesignBoard({
               onPicture={picture?.open}
               slots={{
                 ...slots,
-                between: picture
-                  ? []
-                  : [
-                      (screens: PlacedScreen[]) => (
-                        <ArrowLayer
-                          flows={design.flows}
-                          screens={screens}
-                          zoom={rest?.z ?? 1}
-                        />
-                      ),
-                      ...(slots.between ?? []),
-                    ],
+                between: [
+                  (screens: PlacedScreen[]) => (
+                    <ArrowLayer
+                      flows={design.flows}
+                      screens={screens}
+                      zoom={rest?.z ?? 1}
+                    />
+                  ),
+                  ...(slots.between ?? []),
+                ],
                 overRight: (
                   <>
                     {slots.overRight}
@@ -829,6 +865,7 @@ export function DesignBoard({
           !quiet &&
           !play && (
             <CanvasNotice
+              count
               sentence={`${pictured} of ${counted.length} pictures ready`}
               actions={
                 shown!.size < laid.screens.length

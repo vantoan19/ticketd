@@ -1,13 +1,5 @@
 /** The open box and the outline of its part, on the canvas in canvas units. */
-import {
-  memo,
-  useRef,
-  useContext,
-  useEffect,
-  useState,
-  useSyncExternalStore,
-} from "react";
-import { createPortal } from "react-dom";
+import { memo, useRef, useContext, useEffect, useState } from "react";
 import { useBackLayer } from "@/lib/back-layers";
 import { designWaiting } from "@/lib/api/design-waiting";
 import type { PlacedScreen } from "../canvas/arrange";
@@ -22,20 +14,6 @@ import { toSend } from "./use-send";
 import { ThreadBox } from "./ThreadBox";
 import { travel } from "./travel";
 
-/** Narrower than this, the box is a sheet above the field. */
-const SMALL = "(max-width: 640px)";
-
-function useSmallWindow() {
-  return useSyncExternalStore(
-    (changed) => {
-      const query = window.matchMedia?.(SMALL);
-      query?.addEventListener("change", changed);
-      return () => query?.removeEventListener("change", changed);
-    },
-    () => window.matchMedia?.(SMALL).matches ?? false,
-  );
-}
-
 function Box({
   comments,
   open,
@@ -46,7 +24,6 @@ function Box({
   screen: PlacedScreen;
 }) {
   const draft = useDraft(open.start, comments.reload);
-  const small = useSmallWindow();
   const { close, send } = comments;
   useBackLayer(true, close);
   // A box opened from the line takes the canvas to its screen.
@@ -119,14 +96,12 @@ function Box({
     if (id) await comments.remove(id);
   };
 
-  const inSheet = small && !!comments.sheet;
   const others = toSend(comments.waiting).filter(
     (each) => each.discussion_id !== draft.id,
   ).length;
   const box = open.thread ? (
     <ThreadBox
       ref={setElement}
-      inSheet={inSheet}
       id={open.thread}
       question={comments.questions.find(
         (each) => each.discussion_id === open.thread,
@@ -149,7 +124,6 @@ function Box({
   ) : (
     <CommentBox
       ref={setElement}
-      inSheet={inSheet}
       name={place.words || place.title}
       why={open.why}
       draft={draft}
@@ -186,7 +160,7 @@ function Box({
           onPulling={setPulling}
         />
       </div>
-      {inSheet ? createPortal(box, comments.sheet!) : box}
+      {box}
     </>
   );
 }
