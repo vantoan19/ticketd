@@ -415,7 +415,8 @@ function TableSide({
   headAgainst: string[];
 }) {
   // A spreadsheet numbers the header as row 1.
-  const Mark = label === "Before" ? "del" : "ins";
+  const isBefore = label === "Before";
+  const Mark = isBefore ? "del" : "ins";
   return (
     <section className="file-comparison-side" aria-label={label}>
       <VersionHeading
@@ -458,7 +459,10 @@ function TableSide({
                   </td>
                 </tr>
               ) : (
-                <tr key={row.start}>
+                <tr
+                  key={row.start}
+                  data-change={isBefore ? "removed" : "added"}
+                >
                   <th scope="row">{row.start + 2}</th>
                   {table.head.map((_, column) => {
                     const value = row.cells[column] ?? "";

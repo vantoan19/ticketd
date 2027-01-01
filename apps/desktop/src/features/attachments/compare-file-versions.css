@@ -76,6 +76,14 @@
   background: var(--surface);
 }
 
+.file-comparison-table tr[data-change="removed"] {
+  background: var(--error-surface);
+}
+
+.file-comparison-table tr[data-change="added"] {
+  background: var(--positive-surface);
+}
+
 .file-comparison-notice,
 .file-comparison-same,
 .file-comparison-line {
@@ -90,7 +98,8 @@
   overflow-wrap: anywhere;
 }
 
-.file-comparison :is(ins, del) {
+.file-comparison-line :is(ins, del),
+.file-comparison-table thead :is(ins, del) {
   background: var(--accent);
 }
 
