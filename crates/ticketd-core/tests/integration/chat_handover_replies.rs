@@ -619,8 +619,8 @@ fn chat_without_handover() -> Chat {
 }
 
 impl Chat {
-    /// A change of a note, asked for by the running Turn and not settled yet.
-    fn open_change(&mut self) -> NewChange {
+    /// A change of a note that the running Turn asked for, approved and on its way.
+    fn change_on_its_way(&mut self) -> NewChange {
         let tool = ReviewedConnectorTool::new(
             DEVELOPMENT_CONNECTOR,
             "update_note",
@@ -642,8 +642,8 @@ impl Chat {
                 generation: core.chat_change_cursor().unwrap().0,
             },
             turn_id: core.chat(&self.f.chat).unwrap().active_turn.unwrap().id,
-            participant_id: None,
-            agent_id: None,
+            participant_id: Some(self.builder.clone()),
+            agent_id: Some(self.builder.clone()),
             advice_lead_chat_id: None,
             connector: DEVELOPMENT_CONNECTOR.into(),
             tool: "update_note".into(),
@@ -654,6 +654,13 @@ impl Chat {
             again: false,
         };
         core.open_connector_change(&change, false, || true).unwrap();
+        self.f
+            .database()
+            .execute(
+                "UPDATE connector_calls SET state = 'sending' WHERE id = ?1",
+                params![change.id.to_string()],
+            )
+            .unwrap();
         change
     }
 
@@ -678,7 +685,7 @@ fn a_service_change_is_finished_before_the_handover_and_told_only_if_it_is_cance
         let mut c = chat();
         let reviewer = c.f.reviewer.clone();
         let (running, _) = c.start(None, "Update the note");
-        let change = c.open_change();
+        let change = c.change_on_its_way();
         c.end(running);
         let handover = c.propose(&reviewer);
         assert!(

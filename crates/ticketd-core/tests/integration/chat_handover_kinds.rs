@@ -12,7 +12,7 @@ use ticketd_core::{
     WriteResult,
 };
 
-use crate::chat_handover_continue::{Fixture, acknowledged, ended, fixture, started};
+use crate::chat_handover_continue::{Fixture, acknowledged, ended, fixture, identified, started};
 
 /// A to-do on Today's list, given to this Chat.
 fn given_a_todo(f: &mut Fixture) -> String {
@@ -318,6 +318,12 @@ fn a_todo_that_ends_while_its_chat_changes_hands_stops_continue_and_keeps_the_dr
 
 #[test]
 fn a_ticket_todo_stops_continue_only_when_it_was_taken_away() {
+    enum Then {
+        GoesOn,
+        /// The to-do has its answer now, and the review says so before anything is sent.
+        IsReadAgain,
+        Refuses(&'static str),
+    }
     type Change = fn(&mut Fixture, &str, &str);
     fn move_to(f: &mut Fixture, ticket: &str, status: Status) {
         f.workspace
@@ -330,17 +336,17 @@ fn a_ticket_todo_stops_continue_only_when_it_was_taken_away() {
             )
             .unwrap();
     }
-    // What happens to the ticket between begin and Continue, and what refuses it.
-    let changes: [(&str, Change, Option<&str>); 6] = [
+    // What happens to the ticket between begin and Continue, and what Continue does then.
+    let changes: [(&str, Change, Then); 6] = [
         (
             "in review",
             |f, _, ticket| move_to(f, ticket, Status::InReview),
-            None,
+            Then::GoesOn,
         ),
         (
             "done",
             |f, _, ticket| move_to(f, ticket, Status::Done),
-            None,
+            Then::IsReadAgain,
         ),
         (
             "blocked",
@@ -350,7 +356,7 @@ fn a_ticket_todo_stops_continue_only_when_it_was_taken_away() {
                     .add_dependency(&blocker.reference, ticket, None)
                     .unwrap();
             },
-            None,
+            Then::GoesOn,
         ),
         (
             "ticked by hand",
@@ -365,22 +371,22 @@ fn a_ticket_todo_stops_continue_only_when_it_was_taken_away() {
                     },
                 );
             },
-            Some("The to-do is already done."),
+            Then::Refuses("The to-do is already done."),
         ),
         (
             "canceled",
             |f, _, ticket| move_to(f, ticket, Status::Canceled),
-            Some("The ticket was canceled."),
+            Then::Refuses("The ticket was canceled."),
         ),
         (
             "in Trash",
             |f, _, ticket| {
                 f.workspace.set_trashed(ticket, true, None).unwrap();
             },
-            Some("The to-do’s record is unavailable."),
+            Then::Refuses("The to-do’s record is unavailable."),
         ),
     ];
-    for (name, change, refusal) in changes {
+    for (name, change, then) in changes {
         let mut f = fixture();
         f.said(None, "Check the receipts", "first");
         let (row, ticket) = given_a_ticket(&mut f);
@@ -390,13 +396,25 @@ fn a_ticket_todo_stops_continue_only_when_it_was_taken_away() {
 
         change(&mut f, &row, &ticket);
 
-        match refusal {
-            None => {
+        match then {
+            Then::GoesOn => {
                 f.workspace
                     .claim_chat_handover(&unread)
                     .unwrap_or_else(|error| panic!("{name}: {error}"));
             }
-            Some(words) => {
+            Then::IsReadAgain => {
+                let changed = f.workspace.claim_chat_handover(&unread).expect_err(name);
+                assert!(
+                    matches!(&changed, Error::HandoverChanged { changed } if *changed == ["assignment"]),
+                    "{name}: {changed:?}"
+                );
+                let (read, review) = request(&mut f, &id);
+                assert_eq!(review.blocker, None, "{name}");
+                f.workspace
+                    .claim_chat_handover(&read)
+                    .unwrap_or_else(|error| panic!("{name}: {error}"));
+            }
+            Then::Refuses(words) => {
                 let refused = f.workspace.claim_chat_handover(&unread).expect_err(name);
                 assert!(refused.to_string().contains(words), "{name}: {refused}");
                 assert_eq!(f.phase(&id), HandoverPhase::Review, "{name}");
@@ -818,6 +836,7 @@ fn switching_only_the_harness_is_refused_by_kind_and_where_an_agent_would_be_dro
 fn switching_the_harness_alone_never_drops_the_agent_who_plans_here() {
     let mut f = fixture();
     let planner = f.reviewer.clone();
+    f.said(Some(&planner), "Plan the week", "first");
     plans(
         &f,
         &f.chat,
@@ -825,7 +844,6 @@ fn switching_the_harness_alone_never_drops_the_agent_who_plans_here() {
             id: planner.clone(),
         },
     );
-    f.said(Some(&planner), "Plan the week", "first");
     let answering = |f: &Fixture| {
         f.workspace
             .chat_agents(&f.chat)
@@ -881,7 +899,7 @@ fn switching_the_harness_alone_never_drops_the_agent_who_plans_here() {
             None,
         )
         .unwrap();
-    f.observe(vec![acknowledged("opening")]);
+    f.observe(vec![identified("codex-session"), acknowledged("opening")]);
     assert_eq!(answering(&f), Some(planner.clone()));
     f.workspace
         .prepare_chat_input("today-suggest:again", &f.chat, Some(&planner), &[])
