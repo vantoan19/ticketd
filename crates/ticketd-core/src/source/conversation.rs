@@ -195,7 +195,7 @@ pub(crate) fn load(
 
 /// A closure time is evidence from the latest lifecycle event, never a sync time.
 /// A retained conversation may be stale after an issue changes or a read fails.
-fn latest_lifecycle(
+pub(super) fn latest_lifecycle(
     connection: &Connection,
     ticket_id: &str,
 ) -> Result<Option<(String, String, String)>, Error> {

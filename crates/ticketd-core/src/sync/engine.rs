@@ -78,6 +78,7 @@ const COMMANDS_ANY: &str = "Any command when enabled";
 const COMMANDS_LISTED: &str = "Only listed commands when enabled";
 const LISTED_COMMAND: &str = "Listed command ";
 /// The kind and the Project's status of a ticket are one value.
+const STATUS_VISIT_CONFLICT: &str = "status_visit";
 const STATUS_PAIR: [&str; 2] = ["status", PROJECT_STATUS];
 const RESTORE_PAIR: [&str; 2] = ["duplicate_restore", DUPLICATE_RESTORE_PROJECT_STATUS];
 const STATUS_CHOICE: &str = "Status ";
@@ -1750,6 +1751,16 @@ fn take_pair(merged: &mut Merged, side: &Fields, names: [&str; 2]) {
 
 fn merge_status_pairs(base: Option<&Fields>, local: &Fields, remote: &Fields, merged: &mut Merged) {
     if let Some(side) = pair_side(base, local, remote, STATUS_PAIR) {
+        let side = side.or_else(|| {
+            let before = base?.get("status")?;
+            let ours = local.get("status")?;
+            let theirs = remote.get("status")?;
+            match (ours == before, theirs == before) {
+                (true, false) => Some(remote),
+                (false, true) => Some(local),
+                _ => None,
+            }
+        });
         take_pair(merged, side.unwrap_or(local), STATUS_PAIR);
         if side.is_none() {
             merged.conflicts.push(Conflict {
@@ -2424,8 +2435,11 @@ fn settle_statuses_many(
             WHERE t.project_status_id IS NOT NULL
               AND NOT EXISTS (
                   SELECT 1 FROM project_statuses s WHERE s.id = t.project_status_id
-                    AND s.project_id IS {owner} AND s.kind = t.status AND s.trashed = 0
-              )"
+                    AND (s.project_id IS {owner} OR (
+                         s.project_id = char(1) AND s.id = '{waiting}'
+                    )) AND s.kind = t.status AND s.trashed = 0
+              )",
+            waiting = crate::statuses::NEEDS_INFO_STATUS_ID,
         )
     });
     let stranded = connection
@@ -4337,7 +4351,20 @@ impl Workspace {
             } else {
                 None
             };
-            let (mut merged, conflicts) = match local {
+            let same_status_pair = |left: &Fields, right: &Fields| {
+                STATUS_PAIR.into_iter().all(|field| left.get(field) == right.get(field))
+            };
+            let current_pair_matches_remote = local.as_ref()
+                .is_some_and(|local| same_status_pair(&local.fields, &remote.fields));
+            let local_visit = if kind == SyncKind::Ticket && current_pair_matches_remote
+                && crate::workflows::outcomes::tracks_visit(&workspace.connection, &remote.fields)?
+                && let Some(status) = crate::sync_files::text(&remote.fields, "status")
+            {
+                crate::workflows::outcomes::current_portable_visit(&workspace.connection, id, status)?
+            } else {
+                None
+            };
+            let (mut merged, mut conflicts) = match local {
                 Some(local) => {
                     if legacy_github_id
                         .as_deref()
@@ -4444,13 +4471,27 @@ impl Workspace {
                 }
                 return Err(RemoteError::NotFound.into());
             }
-            let accepted_origin = status_origin.filter(|_| {
-                kind == SyncKind::Ticket
-                    && merged.fields.get("status") == remote.fields.get("status")
+            let tracked_visit = kind == SyncKind::Ticket
+                && crate::workflows::outcomes::tracks_visit(&workspace.connection, &merged.fields)?;
+            let mut accepted_origin = status_origin.filter(|_| {
+                kind == SyncKind::Ticket && same_status_pair(&merged.fields, &remote.fields)
             });
-            // Review or Done can leave and return between syncs. The new origin
-            // is the only evidence when the status reaches the same kind again.
-            if !known_absent
+            if tracked_visit && let (Some(local), Some(remote)) = (local_visit.as_deref(), accepted_origin)
+                && local != remote
+            {
+                if stored.status_origin.as_deref() == Some(remote) {
+                    accepted_origin = None;
+                } else if stored.status_origin.as_deref() != Some(local) {
+                    accepted_origin = None;
+                    conflicts.push(Conflict {
+                        field: STATUS_VISIT_CONFLICT.into(),
+                        base: stored.status_origin.clone().map(SyncValue::Text),
+                        local: Some(SyncValue::Text(local.into())),
+                        remote: Some(SyncValue::Text(remote.into())),
+                    });
+                }
+            }
+            if !tracked_visit && !known_absent
                 && let Some(origin) = accepted_origin
                 && stored.status_origin.as_deref() != Some(origin)
                 && let Some(kind @ ("In review" | "Done")) =
@@ -4475,6 +4516,15 @@ impl Workspace {
                     defer_automation_check: merge_ctx.defer_automation_check,
                 },
             )?;
+            if tracked_visit
+                && let Some(origin) = accepted_origin
+                && let Some(kind) = crate::sync_files::text(&merged.fields, "status")
+            {
+                crate::workflows::outcomes::observe_visit(
+                    &workspace.connection, id, kind,
+                    crate::sync_files::text(&merged.fields, PROJECT_STATUS), origin,
+                )?;
+            }
             if !type_choices.is_empty() {
                 keep_type_status_choices(&workspace.connection, type_choices)?;
                 if let Some(known) = merge_ctx.known_local.as_deref_mut() {
@@ -4546,6 +4596,13 @@ impl Workspace {
                 {
                     continue;
                 }
+                let obsolete_visit = field == STATUS_VISIT_CONFLICT
+                    && (!tracked_visit
+                        || !current_pair_matches_remote
+                        || accepted_origin.map(|origin| SyncValue::Text(origin.into())) == from_json(other.clone())?);
+                if field == STATUS_VISIT_CONFLICT && !obsolete_visit {
+                    continue;
+                }
                 let replaced_by_policy = kind == SyncKind::AutomationAgent
                     && command_policy_field(&field)
                     && conflicts
@@ -4556,7 +4613,8 @@ impl Workspace {
                         != conflict_value(connection, incoming, &field)?,
                     None => false,
                 };
-                if replaced_by_policy
+                if obsolete_visit
+                    || replaced_by_policy
                     || moved
                     || conflict_value(connection, &merged, &field)?.as_deref() == from_json(other)?.as_ref()
                 {
@@ -5587,14 +5645,23 @@ impl Workspace {
             Some(base) => base == &local,
             None => false,
         };
+        let tracked_visit = kind == SyncKind::Ticket
+            && crate::workflows::outcomes::tracks_visit(&self.connection, &local.fields)?;
         let status_origin = match (kind, local.fields.get("status")) {
+            (SyncKind::Ticket, Some(SyncValue::Text(status))) if tracked_visit => {
+                crate::workflows::outcomes::current_portable_visit(
+                    &self.connection,
+                    &local.id,
+                    status,
+                )?
+            }
             (SyncKind::Ticket, Some(SyncValue::Text(status))) => {
                 crate::history::current_status_origin(&self.connection, &local.id, status)?
             }
             _ => None,
         };
-        let new_review_origin = crate::sync_files::text(&local.fields, "status")
-            == Some("In review")
+        let new_review_origin = (tracked_visit
+            || crate::sync_files::text(&local.fields, "status") == Some("In review"))
             && status_origin != stored.status_origin;
         if stored.version.is_some() && same_contents && !stored.named && !new_review_origin {
             withdraw_oversized(&self.connection, kind, &dirty.id)?;
@@ -5941,8 +6008,18 @@ impl Workspace {
         let mut fields = Vec::with_capacity(rows.len());
         for (field, base, remote, remote_device, detected_at, _, remote_changed_at) in rows {
             let local_changed_at = local_changed_by_field.remove(&field);
+            let local = if field == STATUS_VISIT_CONFLICT {
+                crate::workflows::outcomes::current_portable_visit(
+                    &self.connection,
+                    id,
+                    crate::sync_files::text(&record.fields, "status").unwrap_or_default(),
+                )?
+                .map(SyncValue::Text)
+            } else {
+                conflict_value(&self.connection, &record, &field)?.map(Cow::into_owned)
+            };
             fields.push(SyncConflictField {
-                local: conflict_value(&self.connection, &record, &field)?.map(Cow::into_owned),
+                local,
                 local_changed_at,
                 remote_changed_at,
                 field,
@@ -6043,6 +6120,7 @@ impl Workspace {
             })
             .cloned()
             .collect();
+        let mut chosen_status_origin = None;
         for resolution in resolutions {
             let field = conflict
                 .fields
@@ -6052,6 +6130,19 @@ impl Workspace {
                 .ok_or(Error::SyncReviewChanged)?;
             if kind == SyncKind::Project && field.field == PROJECT_GUIDE_FIELD {
                 crate::projects::ensure_active(&self.connection, id)?;
+            }
+            if kind == SyncKind::Ticket && field.field == STATUS_VISIT_CONFLICT {
+                match &resolution.choice {
+                    SyncChoice::Local => {}
+                    SyncChoice::Remote => {
+                        let Some(SyncValue::Text(origin)) = &field.remote else {
+                            return Err(Error::SyncReviewChanged);
+                        };
+                        chosen_status_origin = Some(origin.clone());
+                    }
+                    SyncChoice::Edited(_) => return Err(Error::SyncReviewChanged),
+                }
+                continue;
             }
             match &resolution.choice {
                 SyncChoice::Local if kind == SyncKind::TicketTagLayout => {
@@ -6073,6 +6164,7 @@ impl Workspace {
                 }
                 SyncChoice::Remote if kind == SyncKind::Ticket && field.field == "status" => {
                     apply_status(&mut record.fields, field.remote.as_ref())?;
+                    chosen_status_origin.clone_from(&stored.status_origin);
                 }
                 SyncChoice::Remote => {
                     set_at(&mut record, &field.field, field.remote.clone());
@@ -6146,7 +6238,29 @@ impl Workspace {
                     .into(),
             ));
         }
-        let missing = self.apply_sync_record(&record)?;
+        let missing = self.apply_sync_record_with_context(
+            &record,
+            ApplyContext {
+                status_origin: chosen_status_origin.as_deref(),
+                ..ApplyContext::default()
+            },
+        )?;
+        if kind == SyncKind::Ticket
+            && crate::workflows::outcomes::tracks_visit(&self.connection, &record.fields)?
+            && let Some(status) = crate::sync_files::text(&record.fields, "status")
+        {
+            if let Some(origin) = chosen_status_origin.as_deref() {
+                crate::workflows::outcomes::observe_visit(
+                    &self.connection,
+                    id,
+                    status,
+                    crate::sync_files::text(&record.fields, PROJECT_STATUS),
+                    origin,
+                )?;
+            }
+            mark_dirty(&self.connection, RecordKind::Ticket, id)?;
+        }
+
         if matches!(
             kind,
             SyncKind::Project | SyncKind::ProjectStatus | SyncKind::TicketType | SyncKind::Workflow

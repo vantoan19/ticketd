@@ -15,6 +15,7 @@ import {
   openRecordTarget,
 } from "@/lib/context-menu-policy";
 import type { BrowseTicket, Project } from "@/lib/api/client";
+import type { SubmitDuplicateOutcome } from "@/lib/api/outcome-decisions";
 import { useSteady } from "@/lib/steady";
 import { LazyBulkTagDialog, LazyDuplicates } from "./LazyPickers";
 import { useTicketChanged } from "./open-ticket/changed";
@@ -37,7 +38,7 @@ const preloadTicketContextMenu = () =>
 
 type Dialog =
   | { kind: "publish"; provider: string }
-  | { kind: "duplicate" }
+  | { kind: "duplicate"; submit?: SubmitDuplicateOutcome | undefined }
   | { kind: "tags" };
 
 type PendingAction =
@@ -101,6 +102,7 @@ function TicketContextDialogs({
       {dialog?.kind === "duplicate" && (
         <LazyDuplicates
           ticket={ticket}
+          applyOutcome={dialog.submit}
           refresh={changed}
           open={dialogOpen}
           onOpenChange={handleDialogOpenChange}
@@ -216,10 +218,10 @@ export function TicketContextTarget({
                 opener: focusableRecordTarget(openRecordTarget()),
               })
             }
-            onDuplicate={() =>
+            onDuplicate={(submit) =>
               setPendingAction({
                 kind: "dialog",
-                dialog: { kind: "duplicate" },
+                dialog: { kind: "duplicate", submit },
                 opener: focusableRecordTarget(openRecordTarget()),
               })
             }

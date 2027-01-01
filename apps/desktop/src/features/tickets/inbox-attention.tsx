@@ -15,7 +15,11 @@ import {
 } from "./use-inbox-attention";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSteady } from "@/lib/steady";
-import { inboxClient, type Entry } from "@/lib/api/inbox";
+import {
+  inboxClient,
+  type Entry,
+  type NeedsInfoAttention,
+} from "@/lib/api/inbox";
 import {
   unavailableChatClient,
   useChatClient,
@@ -44,6 +48,7 @@ import {
 
 type TicketRead = {
   entries: Entry[];
+  needsInfo?: readonly NeedsInfoAttention[];
   busyTickets?: ReadonlySet<string>;
   closedChatTickets?: ReadonlySet<string>;
   closedTodayTodos?: ReadonlySet<string>;
@@ -106,6 +111,7 @@ const emptyChatRead: ChatRead = {
 function combineInboxRead(ticket: TicketRead, chat: ChatRead): InboxRead {
   return {
     entries: ticket.entries,
+    ...(ticket.needsInfo && { needsInfo: ticket.needsInfo }),
     ...(ticket.busyTickets && { busyTickets: ticket.busyTickets }),
     ...(ticket.closedChatTickets && {
       closedChatTickets: ticket.closedChatTickets,
@@ -181,6 +187,7 @@ async function readTicket(
     writeReviewRestorations(workspaceId, current);
   return {
     entries: attention.entries,
+    ...(attention.needs_info && { needsInfo: attention.needs_info }),
     busyTickets: new Set(attention.busy_tickets),
     closedChatTickets: new Set(attention.closed_chat_tickets),
     ...(attention.closed_today_todos && {

@@ -1,0 +1,307 @@
+import { useId, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import type {
+  Outcome,
+  OutcomeStepEntries,
+  OutcomeTarget,
+} from "@/lib/api/workflow-contract";
+import { moved } from "./drag";
+import { ColorIcon } from "./StepPanels";
+import type { Step } from "./steps";
+
+type Draft = { outcomes: Outcome[]; only_outcomes: boolean };
+
+const specialTargets = [
+  { value: "needs_info", name: "Needs info", hint: "Waits for an answer" },
+  { value: "duplicate", name: "Duplicate", hint: "Links the first report" },
+] as const;
+
+function targetKey(target: OutcomeTarget) {
+  return target.kind === "step" ? `step:${target.id}` : target.kind;
+}
+
+export function StepOutcomes({
+  item,
+  steps,
+  busy,
+  save,
+}: {
+  item: Step & OutcomeStepEntries;
+  steps: readonly Step[];
+  busy: boolean;
+  save: (entries: Draft, saved: () => void) => void;
+}) {
+  const heading = useId();
+  const [draft, setDraft] = useState<Draft>();
+  const focusName = useRef<string | null>(null);
+  const outcomes = draft?.outcomes ?? item.outcomes ?? [];
+  const only = draft?.only_outcomes ?? item.only_outcomes ?? false;
+  const destinations = steps.filter((step) => step.id && step.id !== item.id);
+  const names = outcomes.map(({ name }) => name.trim().toLowerCase());
+  const valid =
+    names.every(Boolean) &&
+    new Set(names).size === names.length &&
+    outcomes.every(({ to }) => to.kind !== "step" || to.id !== "");
+  const changed =
+    draft !== undefined &&
+    (only !== Boolean(item.only_outcomes) ||
+      JSON.stringify(outcomes) !== JSON.stringify(item.outcomes ?? []));
+
+  function replace(next: Outcome[]) {
+    setDraft({ outcomes: next, only_outcomes: only });
+  }
+
+  function update(id: string, patch: Partial<Pick<Outcome, "name" | "to">>) {
+    replace(
+      outcomes.map((outcome) =>
+        outcome.id === id ? { ...outcome, ...patch } : outcome,
+      ),
+    );
+  }
+
+  return (
+    <section
+      className="flow-panel-section wf-outcomes"
+      aria-labelledby={heading}
+    >
+      <label className="flow-panel-section wf-switch">
+        <span>Only move where its outcomes lead</span>
+        <Switch
+          size="compact"
+          checked={only}
+          aria-label="Only move where its outcomes lead"
+          disabled={busy}
+          onCheckedChange={(enabled) =>
+            setDraft({ outcomes, only_outcomes: enabled })
+          }
+        />
+        <small>Canceled and Duplicate stay possible.</small>
+      </label>
+      <h3 id={heading}>Outcomes</h3>
+      {outcomes.length > 0 && (
+        <ol className="wf-outcome-rows">
+          {outcomes.map((outcome, index) => {
+            const number = index + 1;
+            const key = targetKey(outcome.to);
+            const missing =
+              outcome.to.kind === "step" &&
+              outcome.to.id !== "" &&
+              !destinations.some(({ id }) => key === `step:${id}`);
+            return (
+              <li className="wf-outcome-row" key={outcome.id}>
+                <Input
+                  ref={(node) => {
+                    if (node && focusName.current === outcome.id) {
+                      focusName.current = null;
+                      node.focus();
+                    }
+                  }}
+                  aria-label={`Outcome ${number} name`}
+                  placeholder="Outcome name"
+                  value={outcome.name}
+                  disabled={busy}
+                  onChange={(event) =>
+                    update(outcome.id, { name: event.currentTarget.value })
+                  }
+                />
+                <span className="text-muted-foreground">
+                  <DesktopIcon name="ArrowRight" size={14} />
+                </span>
+                <Select
+                  value={key === "step:" ? "" : key}
+                  disabled={busy}
+                  onValueChange={(value) =>
+                    update(outcome.id, {
+                      to:
+                        value === "needs_info" || value === "duplicate"
+                          ? { kind: value }
+                          : { kind: "step", id: value.slice("step:".length) },
+                    })
+                  }
+                >
+                  <SelectTrigger
+                    size="sm"
+                    aria-label={`Outcome ${number} leads to`}
+                  >
+                    <SelectValue placeholder="Choose destination">
+                      {outcome.to.kind !== "step"
+                        ? specialTargets.find(
+                            ({ value }) => value === outcome.to.kind,
+                          )?.name
+                        : undefined}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent
+                    position="popper"
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") event.stopPropagation();
+                    }}
+                  >
+                    {missing && (
+                      <SelectItem value={key} disabled>
+                        Step removed
+                      </SelectItem>
+                    )}
+                    {destinations.map((step) => (
+                      <SelectItem key={step.key} value={`step:${step.id}`}>
+                        <ColorIcon item={step} />
+                        {step.name}
+                      </SelectItem>
+                    ))}
+                    <SelectSeparator />
+                    {specialTargets.map(({ value, name, hint }) => (
+                      <SelectItem key={value} value={value} aria-label={name}>
+                        <span>{name}</span>
+                        <small className="flow-panel-note">{hint}</small>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {missing && (
+                  <p className="flow-panel-note">
+                    The destination was removed. Choose a current step to change
+                    it.
+                  </p>
+                )}
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon-compact"
+                      aria-label={`Outcome ${number} actions`}
+                      disabled={busy}
+                    >
+                      <DesktopIcon name="Ellipsis" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem
+                      disabled={index === 0}
+                      onSelect={() =>
+                        replace(moved(outcomes, index, index - 1))
+                      }
+                    >
+                      Move up
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      disabled={number === outcomes.length}
+                      onSelect={() =>
+                        replace(moved(outcomes, index, index + 1))
+                      }
+                    >
+                      Move down
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onSelect={() =>
+                        replace(outcomes.filter(({ id }) => id !== outcome.id))
+                      }
+                    >
+                      Remove outcome
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={busy || outcomes.length >= 20}
+        onClick={() => {
+          const id = crypto.randomUUID();
+          focusName.current = id;
+          replace([
+            ...outcomes,
+            { id, name: "", to: { kind: "step", id: "" } },
+          ]);
+        }}
+      >
+        <DesktopIcon name="Plus" data-icon="inline-start" />
+        Add an outcome
+      </Button>
+      {changed && (
+        <>
+          {!valid && (
+            <p className="flow-panel-note">
+              Give each outcome a different name and choose where it leads.
+            </p>
+          )}
+          <div className="flow-panel-section wf-panel-foot">
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              onClick={() => setDraft(undefined)}
+            >
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              busy={busy}
+              disabled={busy || !valid}
+              onClick={() =>
+                save(
+                  {
+                    outcomes: outcomes.map((outcome) => ({
+                      ...outcome,
+                      name: outcome.name.trim(),
+                    })),
+                    only_outcomes: only,
+                  },
+                  () => setDraft(undefined),
+                )
+              }
+            >
+              Save outcomes
+            </Button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+export function StepOutcomeList({
+  item,
+  steps,
+}: {
+  item: Step & OutcomeStepEntries;
+  steps: readonly Step[];
+}) {
+  if (!item.outcomes?.length) return null;
+  return (
+    <ul className="wf-outcome-summary">
+      {item.outcomes.map(({ id, name, to }) => (
+        <li key={id}>
+          <span>{name}</span>
+          <DesktopIcon name="ArrowRight" size={14} />
+          <span>
+            {to.kind === "step"
+              ? (steps.find((step) => step.id === to.id)?.name ??
+                "Step removed")
+              : specialTargets.find(({ value }) => value === to.kind)?.name}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}

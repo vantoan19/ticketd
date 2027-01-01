@@ -26,6 +26,7 @@ import {
   type DependencyDecision,
   type WaitingOutcome,
 } from "@/lib/api/client";
+import type { SubmitDuplicateOutcome } from "@/lib/api/outcome-decisions";
 import { toFailure } from "@/lib/api/bridge-failure";
 import {
   describeFailure,
@@ -79,6 +80,7 @@ export function Duplicates({
   onDone,
   onCancel,
   onApplyStart,
+  applyOutcome,
   onApplyFailure,
   startSeparate = false,
   initialCanonical = "",
@@ -103,6 +105,7 @@ export function Duplicates({
   onCancel?: () => void;
   /** Reconcile a possibly committed write without treating it as confirmed success. */
   onApplyStart?: () => () => void;
+  applyOutcome?: SubmitDuplicateOutcome | undefined;
   onApplyFailure?: () => Promise<void>;
 }) {
   const canonicalInput = useRef<HTMLInputElement>(null);
@@ -275,13 +278,22 @@ export function Duplicates({
             decisions,
             id,
           )
-        : await client.markDuplicateReviewed(
-            ticket.reference,
-            target,
-            preview.canonical,
-            decisions,
-            id,
-          );
+        : applyOutcome
+          ? await applyOutcome(
+              {
+                canonical: target,
+                expected_canonical: preview.canonical,
+                decisions,
+              },
+              id,
+            )
+          : await client.markDuplicateReviewed(
+              ticket.reference,
+              target,
+              preview.canonical,
+              decisions,
+              id,
+            );
       await refresh(returned);
       setAttempt(null);
       canonicalDrafts.delete(ticket.reference);

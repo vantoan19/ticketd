@@ -65,6 +65,7 @@ import { useTicketTrash } from "@/features/tickets/use-ticket-trash";
 import type { Project } from "@/lib/api/client";
 import { invoke } from "@/lib/api/bridge-failure";
 import { useOpenTicket } from "./open-ticket";
+import { showsDecisionCardInPlan } from "./ticket-outcomes";
 import { TicketDecisionCard, type DecisionFocus } from "./TicketDecisionCard";
 import {
   useTicketReviewDecision,
@@ -464,9 +465,9 @@ export function TicketPage({
       }
     />
   );
-  // In a Tab (Design v4) the update reads in Activity; only a ticket waiting
-  // for review keeps its card, because the decision lives there.
-  const tabQuiet = Boolean(tabPlan) && ticket.status !== "In review";
+  const tabQuiet =
+    Boolean(tabPlan) &&
+    !showsDecisionCardInPlan(ticket, reviewDecision.hasReviewDecision);
   const decisionCard =
     suppressDecisionCard || tabQuiet ? null : (
       <TicketDecisionCard

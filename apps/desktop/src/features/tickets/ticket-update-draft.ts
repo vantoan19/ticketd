@@ -4,11 +4,12 @@ import type { DraftRecovery } from "@/lib/draft-recovery-context";
 const draftSchema = z.object({
   brief: z.string(),
   requestId: z.string().nullable(),
+  choiceKey: z.string().optional(),
   reviewNumber: z.number().int().nonnegative().optional(),
 });
 export type TicketUpdateDraft = z.infer<typeof draftSchema>;
 
-type DraftKind = "send-back" | "reply";
+type DraftKind = "send-back" | "reply" | "answer";
 
 export function readTicketUpdateDraft(
   recovery: DraftRecovery,

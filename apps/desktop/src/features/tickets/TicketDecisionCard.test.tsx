@@ -217,6 +217,7 @@ function ticketView(
   readReviewQueue = async () => reviewQueue,
   agentState: TicketAgentState | null = null,
   signal?: ReturnType<typeof fakeChangeSignal>,
+  besidePlan = false,
 ) {
   return (
     <StatusLineRegion>
@@ -235,6 +236,7 @@ function ticketView(
         >
           <TicketPage
             active
+            {...(besidePlan && { tabPlan: vi.fn() })}
             readReviewQueue={readReviewQueue}
             projects={[]}
             plans={[]}
@@ -2154,4 +2156,278 @@ test("Decision card footer keeps both full and compact 1/2 acceptance labels and
   expect(document.activeElement).toBe(
     card.getByRole("button", { name: /^Ask for a change/ }),
   );
+});
+
+test("configured review uses the outcome names and keeps words when the destination changes", async () => {
+  const signal = fakeChangeSignal();
+  const step = {
+    id: "review-step",
+    name: "Human review",
+    kind: "In review" as const,
+    color: "neutral" as const,
+    start: false,
+    default: true,
+  };
+  const onward = {
+    id: "done",
+    name: "Done",
+    kind: "Done" as const,
+    color: "green" as const,
+  };
+  const back = {
+    id: "fix",
+    name: "Fixing",
+    kind: "In progress" as const,
+    color: "neutral" as const,
+  };
+  const outcomes = [
+    {
+      id: "accept",
+      name: "Verified",
+      to: { kind: "step" as const, id: onward.id },
+    },
+    {
+      id: "return",
+      name: "Needs another look",
+      to: { kind: "step" as const, id: back.id },
+    },
+  ];
+  const place: NonNullable<Ticket["place"]> = {
+    workflow: { id: "bugs", name: "Bug fixing" },
+    ticket_type: null,
+    step: { ...step, outcomes },
+    visit: { id: "visit-1", since: "2027-01-01T12:00:00Z" },
+    ways: [
+      {
+        outcome: "accept",
+        name: "Verified",
+        to: onward,
+        way: "end",
+        instead: false,
+        basis: "a",
+      },
+      {
+        outcome: "return",
+        name: "Needs another look",
+        to: back,
+        way: "back",
+        instead: false,
+        basis: "b",
+      },
+    ],
+  };
+  ticket = { ...review, place };
+  const invoke = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (command: string, args?: object) => {
+    if (command !== "decide_step") return invoke(command, args);
+    latest = update("Please show the failed check.");
+    ticket = {
+      ...review,
+      status: "In progress",
+      status_history_number: 8,
+      project_status: {
+        id: "reproduce",
+        name: "Reproducing",
+        color: "neutral",
+      },
+    };
+    return { ticket, decision_id: "result" };
+  });
+  render(ticketView(vi.fn(), [ticket], undefined, null, signal));
+  expect(await screen.findByRole("button", { name: "Verified" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Needs another look" }));
+  const words = screen.getByRole("textbox", {
+    name: "What needs to change?",
+  }) as HTMLTextAreaElement;
+  fireEvent.change(words, {
+    target: { value: "Please show the failed check." },
+  });
+
+  ticket = {
+    ...ticket,
+    place: {
+      ...place,
+      ways: place.ways!.map((way) =>
+        way.outcome === "return"
+          ? {
+              ...way,
+              basis: "new-b",
+              to: { ...back, id: "reproduce", name: "Reproducing" },
+            }
+          : way,
+      ),
+    },
+  };
+  await act(async () => signal.change());
+  expect(
+    await screen.findByText(
+      "The outcome changed. Review where it leads before sending.",
+    ),
+  ).toBeTruthy();
+  expect(words.value).toBe("Please show the failed check.");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Needs another look · Reproducing" }),
+  );
+  await screen.findByText("Change requested · Reproducing");
+  expect(bridge.invoke).toHaveBeenCalledWith("decide_step", {
+    reference: review.reference,
+    visit: "visit-1",
+    outcome: "return",
+    basis: "new-b",
+    words: "Please show the failed check.",
+    requestId: expect.any(String),
+  });
+});
+
+test("the Next group pauses a ticket and Answer returns it to the given step", async () => {
+  const todo = {
+    id: "triage",
+    name: "Needs triage",
+    kind: "Todo" as const,
+    color: "neutral" as const,
+    start: true,
+    default: true,
+  };
+  const waiting = {
+    id: "3e080ae5-dc6d-57cf-af73-01430aa6bbdb",
+    name: "Needs info",
+    kind: "Todo" as const,
+    color: "neutral" as const,
+    start: false,
+    default: false,
+  };
+  const outcome = {
+    id: "ask",
+    name: "Ask the reporter",
+    to: { kind: "needs_info" as const },
+  };
+  const place: NonNullable<Ticket["place"]> = {
+    workflow: { id: "bugs", name: "Bug fixing" },
+    ticket_type: null,
+    step: { ...todo, outcomes: [outcome], only_outcomes: true },
+    visit: { id: "triage-visit", since: "2027-01-01T12:00:00Z" },
+    ways: [
+      {
+        outcome: "ask",
+        name: "Ask the reporter",
+        to: waiting,
+        way: "pause",
+        instead: false,
+        basis: "pause-basis",
+      },
+    ],
+  };
+  ticket = { ...review, status: "Todo", place, project_status: todo };
+  const invoke = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (command: string, args?: object) => {
+    if (command !== "decide_step") return invoke(command, args);
+    const { outcome } = args as { outcome: string | null };
+    ticket = {
+      ...ticket,
+      status_history_number: outcome ? 8 : 9,
+      place: outcome
+        ? {
+            ...place,
+            step: waiting,
+            visit: { id: "waiting-visit", since: "2027-01-01T12:05:00Z" },
+            ways: [],
+            returns_to: todo,
+            decision_basis: "answer-basis",
+          }
+        : place,
+      project_status: outcome ? waiting : todo,
+    };
+    return { ticket, decision_id: outcome ? "paused" : "answered" };
+  });
+  open();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Status: Needs triage" }),
+  );
+  const choices = await screen.findByRole("dialog", { name: "Status choices" });
+  expect(within(choices).getByText("Next")).toBeTruthy();
+  expect(
+    within(choices)
+      .getByRole("option", { name: /Done/ })
+      .getAttribute("aria-disabled"),
+  ).toBe("true");
+  expect(
+    within(choices)
+      .getByRole("option", { name: "Canceled" })
+      .getAttribute("aria-disabled"),
+  ).not.toBe("true");
+  expect(
+    within(choices)
+      .getByRole("option", { name: "Mark as duplicate…" })
+      .getAttribute("aria-disabled"),
+  ).not.toBe("true");
+  fireEvent.click(within(choices).getByText("Ask the reporter"));
+  await screen.findByRole("button", { name: "Status: Needs info" });
+  const form = within(
+    await screen.findByRole("region", { name: "Waits for your answer" }),
+  );
+  fireEvent.change(form.getByRole("textbox", { name: "Your answer" }), {
+    target: { value: "Windows 11, with short names too." },
+  });
+  fireEvent.click(form.getByRole("button", { name: "Answer" }));
+  await screen.findByRole("button", { name: "Status: Needs triage" });
+  expect(
+    screen.queryByRole("region", { name: "Waits for your answer" }),
+  ).toBeNull();
+  expect(bridge.invoke).toHaveBeenCalledWith("decide_step", {
+    reference: review.reference,
+    visit: "waiting-visit",
+    outcome: null,
+    basis: "answer-basis",
+    words: "Windows 11, with short names too.",
+    requestId: expect.any(String),
+  });
+});
+
+test("feedback from the decided visit remains visible beside a Plan after a reload", async () => {
+  ticket = {
+    ...review,
+    status: "In progress",
+    place: {
+      workflow: { id: "bugs", name: "Bug fixing" },
+      ticket_type: null,
+      step: {
+        id: "fix",
+        name: "Fixing",
+        kind: "In progress",
+        color: "teal",
+        start: false,
+        default: true,
+      },
+      last_decision: {
+        id: "back",
+        name: "Needs revisions",
+        kind: "change_requested",
+        activity_id: "review-feedback",
+      },
+    },
+  };
+  latest = update("A later unrelated note.");
+  const invoke = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (command: string, args?: object) => {
+    if (
+      command !== "get_activity" ||
+      (args as { id: string }).id !== "review-feedback"
+    )
+      return invoke(command, args);
+    return {
+      id: "review-feedback",
+      ticket_id: ticket.id,
+      brief: "Please include the failing test.",
+      reported_at: latest!.reported_at,
+      updated_at: latest!.updated_at,
+      editing_agent: null,
+      supporting_document_id: null,
+    };
+  });
+  render(ticketView(vi.fn(), [], undefined, null, undefined, true));
+  const card = await screen.findByRole("region", { name: "Change requested" });
+  expect(
+    await within(card).findByText("Please include the failing test."),
+  ).toBeTruthy();
+  expect(within(card).queryByText("A later unrelated note.")).toBeNull();
 });

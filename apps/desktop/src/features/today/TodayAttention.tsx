@@ -296,6 +296,29 @@ export function TodayAttention({
     <div className="today-attention mb-8" ref={section}>
       <ul aria-label="What needs you">
         {visible.map((row) => {
+          if (row.kind === "needs-info")
+            return (
+              <li key={row.key} className="flex items-center gap-3 py-2">
+                <StatusDot tone="attention" size={6} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium">
+                    {row.question.title}
+                  </p>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {row.question.question ?? "Waits for your answer"}
+                  </p>
+                </div>
+                <Button
+                  variant="outline"
+                  size="compact"
+                  aria-label={`Answer ${row.question.reference}`}
+                  disabled={!onOpenTicket}
+                  onClick={() => onOpenTicket?.(row.question.reference)}
+                >
+                  Answer
+                </Button>
+              </li>
+            );
           const expanded = open?.key === row.key;
           if (expanded && row.kind === "review" && !members?.length)
             return null;

@@ -1102,6 +1102,9 @@ enum Command {
         /// A status of the ticket's Project by name, or a kind such as "In progress"
         #[arg(long)]
         status: Option<String>,
+        /// Choose a named result at the ticket's current step.
+        #[arg(long, conflicts_with_all = ["status", "project", "clear_project", "ticket_type", "clear_type"])]
+        outcome: Option<String>,
         #[arg(long)]
         agent: Option<String>,
         /// Link the ticket to this project ID
@@ -3727,6 +3730,7 @@ fn parse_hot_change(rest: &[&str]) -> Option<Command> {
     let mut body = None;
     let mut body_file = None;
     let mut status = None;
+    let mut outcome = None;
     let mut agent = None;
     let mut project = None;
     let mut clear_project = false;
@@ -3760,6 +3764,10 @@ fn parse_hot_change(rest: &[&str]) -> Option<Command> {
                 "--status" => {
                     let val = take_opt_value(inline, rest, &mut i, false)?;
                     set_once(&mut status, val.to_owned())?;
+                }
+                "--outcome" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut outcome, val.to_owned())?;
                 }
                 "--agent" => {
                     let val = take_opt_value(inline, rest, &mut i, false)?;
@@ -3798,6 +3806,12 @@ fn parse_hot_change(rest: &[&str]) -> Option<Command> {
         || (project.is_some() && clear_project)
         || (assigned_agent.is_some() && clear_assigned_agent)
         || (ticket_type.is_some() && clear_type)
+        || (outcome.is_some()
+            && (status.is_some()
+                || project.is_some()
+                || clear_project
+                || ticket_type.is_some()
+                || clear_type))
     {
         return None;
     }
@@ -3807,6 +3821,7 @@ fn parse_hot_change(rest: &[&str]) -> Option<Command> {
         body,
         body_file,
         status,
+        outcome,
         agent,
         project,
         clear_project,
@@ -5045,6 +5060,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             body,
             body_file,
             status,
+            outcome,
             agent,
             project,
             clear_project,
@@ -5068,6 +5084,10 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 title,
                 body,
                 project_status: status,
+                outcome: outcome.map(|outcome| ticketd_core::TakeWorkflowOutcome {
+                    outcome: Some(outcome),
+                    ..Default::default()
+                }),
                 fields: field_values(fields, clear_fields)?,
                 editing_agent: agent,
                 plan_id: None,

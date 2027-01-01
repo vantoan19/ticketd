@@ -9,11 +9,33 @@ export const NEEDS_INFO_STATUS_ID = "3e080ae5-dc6d-57cf-af73-01430aa6bbdb";
 export const EVERYDAY_WORKFLOW_ID = "00000000-0000-4000-8000-000000000001";
 
 const workflowIdentitySchema = g.object({ id: g.string(), name: g.string() });
-const statusChoiceSchema = lazySchema(() =>
+export const statusChoiceSchema = lazySchema(() =>
   workflowIdentitySchema.extend({ kind: statusSchema, color: colorSchema }),
 );
-const workflowStepSchema = lazySchema(() =>
-  statusChoiceSchema.extend({ default: g.boolean(), start: g.boolean() }),
+export const outcomeTargetSchema = g.union([
+  g.object({ kind: g.literal("step"), id: g.string() }),
+  g.object({ kind: g.literal("needs_info") }),
+  g.object({ kind: g.literal("duplicate") }),
+]);
+export const outcomeSchema = g.object({
+  id: g.string(),
+  name: g.string(),
+  to: outcomeTargetSchema,
+});
+export type OutcomeTarget = Infer<typeof outcomeTargetSchema>;
+export type Outcome = Infer<typeof outcomeSchema>;
+export type OutcomeStepEntries = {
+  outcomes?: Outcome[] | undefined;
+  only_outcomes?: boolean | undefined;
+};
+
+export const workflowStepSchema = lazySchema(() =>
+  statusChoiceSchema.extend({
+    default: g.boolean(),
+    start: g.boolean(),
+    outcomes: g.array(outcomeSchema).optional(),
+    only_outcomes: g.boolean().optional(),
+  }),
 );
 export const workflowSchema = lazySchema(() =>
   workflowIdentitySchema.extend({
@@ -23,11 +45,50 @@ export const workflowSchema = lazySchema(() =>
     steps: g.array(workflowStepSchema),
   }),
 );
+export const waySchema = lazySchema(() =>
+  g.object({
+    outcome: g.string(),
+    name: g.string(),
+    to: statusChoiceSchema,
+    way: g.enum(["on", "back", "pause", "end"]),
+    instead: g.boolean(),
+    basis: g.string(),
+  }),
+);
+export type Way = Infer<typeof waySchema>;
+
 export const ticketPlaceSchema = lazySchema(() =>
   g.object({
     workflow: workflowIdentitySchema,
     step: workflowStepSchema,
     ticket_type: ticketTypeRefSchema.nullable(),
+    visit: g
+      .object({
+        id: g.string(),
+        since: g.string(),
+        came_with: g.enum(["type", "project"]).nullish(),
+      })
+      .nullish(),
+    ways: g.array(waySchema).optional(),
+    returns_to: statusChoiceSchema.nullish(),
+    decision_basis: g.string().nullish(),
+    last_decision: g
+      .object({
+        id: g.string(),
+        activity_id: g.string().nullish(),
+        name: g.string(),
+        kind: g
+          .enum([
+            "change_requested",
+            "answered",
+            "paused",
+            "accepted",
+            "outcome",
+          ])
+          .nullish(),
+        visit: g.string().nullish(),
+      })
+      .nullish(),
   }),
 );
 export const mappingGroupSchema = lazySchema(() =>
@@ -67,7 +128,7 @@ export type WorkflowStepEntries = {
   color?: TicketTagColor;
   default?: boolean;
   start?: boolean;
-};
+} & OutcomeStepEntries;
 
 export type ProjectWorkflowEdit =
   | { kind: "rename"; name: string }

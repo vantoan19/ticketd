@@ -1087,3 +1087,32 @@
 .wf-directory-agents > .agent-face + .agent-face {
   margin-inline-start: -4px;
 }
+
+.wf-outcome-rows {
+  display: grid;
+  gap: calc(var(--spacing) * 2);
+}
+
+.wf-outcome-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.15fr) auto;
+  align-items: center;
+  gap: calc(var(--spacing) * 1);
+}
+
+.wf-outcome-row > [data-slot="select-trigger"] {
+  min-width: 0;
+  width: 100%;
+}
+
+.wf-outcome-row > .flow-panel-note {
+  grid-row: 2;
+  grid-column: 1 / -1;
+}
+
+.wf-outcome-summary li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--spacing) * 1);
+}

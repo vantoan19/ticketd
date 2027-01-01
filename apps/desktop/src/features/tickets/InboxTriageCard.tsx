@@ -62,6 +62,8 @@ import {
   orderPrerequisiteBlockers,
   unresolvedPrerequisiteBlockers,
   useTicketReviewDecision,
+  completeReviewOutcome,
+  restoreReviewOutcome,
   type ReviewPrerequisite,
   type TicketReviewDecision,
 } from "./use-ticket-review-decision";
@@ -383,21 +385,26 @@ function InboxTriage({
       return;
     }
     if (primaryReason || !reference) return;
+    if (isReview && reviewDecision && !reviewDecision.canMove) return;
     const id = crypto.randomUUID();
     const undoId = crypto.randomUUID();
     if (isReview) {
       if (!activeReview || reviewNumber === undefined) return;
       let completionNumber = 0;
+      let decisionId: string | undefined;
       let restoredNumber: number | undefined;
       void perform(
         (written) =>
           `Moved ${reference} to ${written ? statusWord(written) : "Done"}`,
         async () => {
-          const updated = await completeTicketReview(
-            reference,
-            reviewNumber,
-            id,
-          );
+          const result = ticket
+            ? await completeReviewOutcome(ticket, reviewNumber, id)
+            : {
+                ticket: await completeTicketReview(reference, reviewNumber, id),
+                decisionId: undefined,
+              };
+          const updated = result.ticket;
+          decisionId = result.decisionId;
           completionNumber = updated.status_history_number ?? 0;
           setCompleted({ entryId: entry.id, ticket: updated });
           return updated;
@@ -405,14 +412,11 @@ function InboxTriage({
         // The Ticket the Undo wrote is reported at once; the Inbox's own record
         // that this review needs you again follows, and fails on its own.
         async () => {
-          const restored = await client.changeTicket(
+          const restored = await restoreReviewOutcome(
             reference,
-            {
-              status: "In review",
-              expected_status: "Done",
-              expected_status_history_number: completionNumber,
-            },
+            completionNumber,
             undoId,
+            decisionId,
           );
           setCompleted(null);
           restoredNumber = restored.status_history_number;
@@ -513,7 +517,7 @@ function InboxTriage({
       ? reminderReason
       : blocked;
   const primaryLabel = isReview
-    ? "Move to Done"
+    ? (reviewDecision?.moveLabel ?? "Open review")
     : isReminder
       ? "Clear reminder"
       : "Mark read";
@@ -726,6 +730,9 @@ function InboxTriage({
           <TicketSendBackForm
             field={sendField}
             brief={draft.brief}
+            label={reviewDecision.sendLabel}
+            changed={reviewDecision.sendChanged}
+            instead={reviewDecision.sendInstead}
             sourceName={
               ticket?.source?.ownership === "external"
                 ? ticket.source.provider_name
@@ -838,7 +845,7 @@ function InboxTriage({
                       )}
                       onClick={reviewDecision.openSendBack}
                     >
-                      Ask for a change
+                      {reviewDecision.sendLabel}
                     </Button>
                   )}
                   {showCompletion && entry && triage?.nextPlanReview && (

@@ -41,6 +41,7 @@ impl Workspace {
                LEFT JOIN ticket_todos todo ON todo.ticket_id = t.id
                WHERE t.trashed = 0 AND t.status IN ('Todo', 'In progress')
                    AND todo.is_dated IS NOT 1 AND todo.is_delegated IS NOT 1
+                   AND {}
                    {}
                    AND t.id NOT IN (SELECT ticket_id FROM ticket_reminders
                                     WHERE julianday(due_at) > julianday('now'))
@@ -95,6 +96,7 @@ impl Workspace {
              FROM reasons
              ORDER BY priority, CASE WHEN priority = 1 THEN ready_since END DESC, number DESC
              LIMIT ?1 OFFSET ?2",
+            readiness::accepts_work_sql("t"),
             unblocked_idle_ticket_sql(),
         );
         let mut statement = self.connection.prepare_cached(&sql)?;

@@ -992,6 +992,10 @@ fn workflow_field(block: Block, name: &str) -> Option<Type> {
     }
 }
 
+fn step_outcome_field(name: &str) -> bool {
+    name == "only_outcomes" || name.strip_prefix("outcome_").is_some_and(is_guid)
+}
+
 fn project_workflow_field(block: Block, name: &str) -> Option<Type> {
     match (block, name) {
         (Block::Record(SyncKind::TicketType), name)
@@ -1009,6 +1013,11 @@ fn workflow_wire_field(block: Block, name: &str) -> Option<Type> {
 }
 
 fn unprojected_workflow_field(block: Block, name: &str, value: &SyncValue) -> bool {
+    if matches!(block, Block::Record(SyncKind::ProjectStatus)) && step_outcome_field(name)
+        || matches!(block, Block::Record(SyncKind::RecordOrigin)) && name == "outcome"
+    {
+        return false;
+    }
     workflow_field(block, name).is_some()
         || matches!(block, Block::Record(SyncKind::RecordOrigin))
             && name == "work_action"
@@ -1724,8 +1733,13 @@ fn write_block(
     let format = match block {
         Block::Record(SyncKind::TicketType | SyncKind::Workflow) => FILE_FORMAT_WITH_WORKFLOWS,
         Block::Record(SyncKind::ProjectStatus)
-            if fields.contains_key("workflow") || fields.contains_key("start") =>
+            if fields.contains_key("workflow")
+                || fields.contains_key("start")
+                || fields.keys().any(|name| step_outcome_field(name)) =>
         {
+            FILE_FORMAT_WITH_WORKFLOWS
+        }
+        Block::Record(SyncKind::RecordOrigin) if fields.contains_key("outcome") => {
             FILE_FORMAT_WITH_WORKFLOWS
         }
         Block::Record(SyncKind::Ticket) if fields.contains_key(TICKET_TYPE) => {
@@ -3767,6 +3781,9 @@ fn read_record_inner(
     id: &str,
     current: bool,
 ) -> Result<Option<SyncRecord>, Error> {
+    if kind == SyncKind::ProjectStatus && id == statuses::NEEDS_INFO_STATUS_ID {
+        return Ok(None);
+    }
     let mut fields = if kind == SyncKind::Ticket {
         let (sql, names) = if current {
             (TICKET_CURRENT_SQL, TICKET_CURRENT_NAMES)
@@ -3801,11 +3818,11 @@ fn read_record_inner(
             SyncKind::RecordOrigin => (
                 "SELECT kind, record_id, ticket_id, created_at, actor, device_label, checkout_label,
                         channel, source_label, from_status, to_status, work_action, from_status_id, to_status_id,
-                        today_day, CAST(today_order AS TEXT), today_wall_day, today_predecessor FROM record_origins WHERE id = ?1",
+                        today_day, CAST(today_order AS TEXT), today_wall_day, today_predecessor, workflow_outcome FROM record_origins WHERE id = ?1",
                 &[
                     "record_kind", "record_id", "ticket_id", "created_at", "actor", "device_label",
                     "checkout_label", "channel", "source_label", "from_status", "to_status", "work_action",
-                    "from_status_id", "to_status_id", "today_day", "today_order", "today_wall_day", "today_predecessor",
+                    "from_status_id", "to_status_id", "today_day", "today_order", "today_wall_day", "today_predecessor", "outcome",
                 ],
             ),
             SyncKind::Document => (
@@ -3974,6 +3991,9 @@ fn read_record_inner(
     }
     // The columns stored as JSON are written for a reader.
     match kind {
+        SyncKind::ProjectStatus => {
+            crate::workflows::outcomes::export_fields(c, id, &mut fields)?;
+        }
         SyncKind::Ticket if current => {
             if let Some(tag) = crate::workflows::tag_conversion::raw_tag(c, id)? {
                 let mut tags = set(&fields, "tags");
@@ -4032,7 +4052,6 @@ fn read_record_inner(
         SyncKind::Board => stored_set(&mut fields, "groups")?,
         SyncKind::Note => stored_set(&mut fields, "connects")?,
         SyncKind::Project
-        | SyncKind::ProjectStatus
         | SyncKind::Workflow
         | SyncKind::Document
         | SyncKind::WorkspaceInstructions
@@ -4698,7 +4717,9 @@ impl Apply<'_> {
         if old_type.as_deref() != chosen_type {
             crate::workflows::record_type_change(c, id, old_type.as_deref(), chosen_type, None)?;
         }
-        if old_kind != new_kind && (!created || self.status_origin.is_some()) {
+        if (old_kind != new_kind || old_status != status && self.status_origin.is_some())
+            && (!created || self.status_origin.is_some())
+        {
             // A review decision on this device is tied to one status history row.
             history::insert_sync_snapshot(c, id, &old_kind, new_kind, self.status_origin)?;
             let now = statuses::of_ticket(c, id)?.1;
@@ -5516,6 +5537,16 @@ impl Apply<'_> {
                 legacy.as_ref().map(|(tag, id)| (tag.as_str(), id.as_str())),
             )?;
         }
+        if record.kind == SyncKind::ProjectStatus
+            && current
+                .fields
+                .keys()
+                .chain(record.fields.keys())
+                .filter(|name| step_outcome_field(name))
+                .any(|name| current.fields.get(name) != record.fields.get(name))
+        {
+            crate::workflows::outcomes::apply_fields(c, &record.id, &record.fields)?;
+        }
         let mut wrote_source = false;
         let mut wrote_duplicate = false;
         for name in schema.map(|field| field.0).chain(["body"]).chain(values) {
@@ -6140,6 +6171,9 @@ impl Workspace {
         record: &SyncRecord,
         ctx: ApplyContext<'_>,
     ) -> Result<Vec<MissingTarget>, Error> {
+        if record.kind == SyncKind::ProjectStatus && record.id == statuses::NEEDS_INFO_STATUS_ID {
+            return Err(bad("Needs info is a shared status and cannot be edited"));
+        }
         record.validate()?;
         record.validate_agent_command_policy()?;
         let projected = record.without_unstored_workflow_entries();

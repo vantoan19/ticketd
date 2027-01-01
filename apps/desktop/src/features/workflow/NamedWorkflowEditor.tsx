@@ -15,9 +15,10 @@ import { Switch } from "@/components/ui/switch";
 import { StepPanel } from "@/features/automations/StepPanel";
 import type { Project } from "@/lib/api/client";
 import type { StatusEdit } from "@/lib/api/project-statuses";
-import type { Workflow } from "@/lib/api/workflow-contract";
+import type { OutcomeStepEntries, Workflow } from "@/lib/api/workflow-contract";
 import { plural } from "@/lib/format";
 import type { TicketStatus } from "@/lib/statuses";
+import { StepOutcomeList, StepOutcomes } from "./StepOutcomes";
 import { ColorIcon, StepSettings } from "./StepPanels";
 import { PanelStarts, StatusStarts } from "./Starts";
 import { WorkflowColumn } from "./WorkflowColumn";
@@ -111,7 +112,11 @@ export function NamedWorkflowEditor({
     (opener ?? addButton.current)?.focus({ preventScroll: true });
   }
 
-  function patch(step: Step, entries: StatusEdit & { start?: boolean }) {
+  function patch(
+    step: Step,
+    entries: StatusEdit & OutcomeStepEntries & { start?: boolean },
+    saved?: () => void,
+  ) {
     void operation.apply({
       request: {
         changes: [
@@ -122,6 +127,7 @@ export function NamedWorkflowEditor({
       label: "Apply change",
       message: `Updated ${step.name}`,
       onApplied: () => {
+        saved?.();
         if (entries.name)
           setDraft((previous) =>
             previous?.id === step.key && previous.name.trim() === entries.name
@@ -313,6 +319,9 @@ export function NamedWorkflowEditor({
                       {step.name}
                     </span>
                   </button>
+                  {view === "list" && (
+                    <StepOutcomeList item={step} steps={steps} />
+                  )}
                   <StatusStarts
                     name={step.name}
                     agents={agents}
@@ -365,6 +374,14 @@ export function NamedWorkflowEditor({
                 }
                 onChange={(entries) => patch(item, entries)}
                 onDelete={() => remove(item)}
+                outcomes={
+                  <StepOutcomes
+                    item={item}
+                    steps={steps}
+                    busy={operation.busy}
+                    save={(entries, saved) => patch(item, entries, saved)}
+                  />
+                }
                 starts={
                   <>
                     {item.kind !== "Done" && item.kind !== "Canceled" && (

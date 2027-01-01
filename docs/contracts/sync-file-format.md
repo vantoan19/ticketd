@@ -139,7 +139,9 @@ Each `in_<Project GUID>` on a Ticket Type is that Project’s Workflow GUID or `
 
 A Project copy stores the Project in `project` and the original Workflow in `copy_of`. Both the copy and its steps have stable IDs across devices. A desktop that created the same copy offline compares each incoming definition with the copy’s original contents so independent edits merge.
 
-Readers preserve reserved step fields `about`, `says`, `only_outcomes`, `always_asks`, `who` and `outcome_<GUID>` in their last-synced copy. Structured values in `who`, `outcome_<GUID>`, `outcome` and `looked_at` use YAML values representable in JSON. A reader that cannot display a Workflow-owned status leaves the whole file in place.
+A step writes its `only_outcomes` rule and one `outcome_<GUID>` entry per result. Each entry carries its name, target (a step GUID, `needs_info` or `duplicate`) and position as one merge value. Outcome definitions independently edited on two desktops merge by GUID. Format-25 readers that do not store these entries retain them beside their last-synced copy. The same rule applies to reserved step fields such as `about`, `says`, `always_asks` and `who`.
+
+A configured step's status-origin header travels with the status kind and exact step choice. The origin keeps the result ID and name, any associated update ID and the visit. A same-kind step change or a later arrival at the same step can change that origin. Needs info uses a shared fixed status GUID and has no separate definition file. Its origin records the step that asked.
 
 A sync pass applies Workflow, step and type definitions before dependent tickets. A Workflow-owned step waits for its owner to arrive. A ticket with a chosen type waits for the type, its named Workflow and any explicit step definition. A known but incompatible step remains the ticket's intended choice. The receiving desktop displays that kind in the effective Workflow and uses the original step again when it becomes valid. That display reconciliation creates neither an upload nor an Automation event.
 

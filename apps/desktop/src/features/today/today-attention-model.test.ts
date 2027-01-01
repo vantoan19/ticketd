@@ -362,3 +362,33 @@ test("a reopened answer survives a stale same-day automatic tick in either refre
   model.openTodayTicketTodos.clear();
   expect(visible(automatic)).toEqual([]);
 });
+
+test("a waiting visit appears once in Inbox and Today even when its Chat is also waiting", () => {
+  const chatQuestion = chat("old-question", "question", "T-AB1");
+  const question = {
+    id: "ticket",
+    reference: "T-AB1",
+    title: "Missing file name",
+    visit: "pause-1",
+    since: earlier,
+    question: "Which version of Windows?",
+  };
+  const inbox = {
+    ...attention([review(1, "T-AB1")], [chatQuestion]),
+    needsInfo: [question],
+  };
+  expect(projectInboxAttention(inbox, now).needsCount).toBe(1);
+  const rows = attentionRows(inbox, day, now, () => false);
+  expect(rows).toEqual([
+    { kind: "needs-info", key: "needs-info:pause-1", question },
+  ]);
+  expect([...attentionTickets(rows[0]!)]).toEqual(["T-AB1"]);
+  expect(
+    attentionRows(
+      { ...inbox, entries: [], waitingChats: [], needsInfo: [] },
+      day,
+      now,
+      () => false,
+    ),
+  ).toEqual([]);
+});

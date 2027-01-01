@@ -59,6 +59,16 @@ pub struct WorkflowStep {
     pub color: TicketTagColor,
     pub default: bool,
     pub start: bool,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outcomes: Vec<WorkflowOutcome>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub only_outcomes: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -75,6 +85,10 @@ pub struct StepEntries {
     pub default: Option<bool>,
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     pub start: Option<bool>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    pub outcomes: Option<Vec<WorkflowOutcome>>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    pub only_outcomes: Option<bool>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -160,17 +174,32 @@ pub(super) fn read(connection: &Connection) -> Result<BTreeMap<String, StoredWor
             trashed: false,
         });
     let mut stmt = connection.prepare_cached(
-        "SELECT s.project_id, s.id, s.name, s.kind, s.color, s.is_default, COALESCE(m.start, 0)
+        "SELECT s.project_id, s.id, s.name, s.kind, s.color, s.is_default, COALESCE(m.start, 0),
+                o.outcomes, COALESCE(o.only_outcomes, 0)
          FROM project_statuses s LEFT JOIN workflow_steps m ON m.status_id = s.id
-         WHERE s.trashed = 0 AND (s.project_id IS NULL OR s.project_id IN (SELECT id FROM workflows))
+         LEFT JOIN workflow_outcomes o ON o.status_id = s.id
+         WHERE s.trashed = 0 AND (s.project_id IS NULL OR s.project_id IN (SELECT id FROM workflows)
+                                  OR s.project_id IN (SELECT id FROM projects))
          ORDER BY s.position, s.id",
     )?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
         let owner: Option<String> = row.get(0)?;
-        let Some(stored) = workflows.get_mut(owner.as_deref().unwrap_or(EVERYDAY)) else {
-            continue;
-        };
+        let owner = owner.as_deref().unwrap_or(EVERYDAY);
+        let stored = workflows
+            .entry(owner.into())
+            .or_insert_with(|| StoredWorkflow {
+                workflow: Workflow {
+                    id: owner.into(),
+                    name: "Project statuses".into(),
+                    about: String::new(),
+                    project_id: Some(owner.into()),
+                    copy_of: None,
+                    steps: Vec::new(),
+                },
+                trashed: false,
+                position: 0,
+            });
         stored.workflow.steps.push(WorkflowStep {
             id: row.get(1)?,
             name: row.get(2)?,
@@ -178,6 +207,8 @@ pub(super) fn read(connection: &Connection) -> Result<BTreeMap<String, StoredWor
             color: row.get(4)?,
             default: row.get(5)?,
             start: row.get(6)?,
+            outcomes: outcomes::deserialize(row.get(7)?)?,
+            only_outcomes: row.get(8)?,
         });
     }
     Ok(workflows)
@@ -186,7 +217,7 @@ pub(super) fn read(connection: &Connection) -> Result<BTreeMap<String, StoredWor
 pub(super) fn ordered_live(values: BTreeMap<String, StoredWorkflow>) -> Vec<Workflow> {
     let mut live: Vec<_> = values
         .into_values()
-        .filter(|stored| !stored.trashed)
+        .filter(|stored| !stored.trashed && !private_statuses(&stored.workflow))
         .collect();
     live.sort_by(|left, right| {
         (left.position, &left.workflow.id).cmp(&(right.position, &right.workflow.id))
@@ -237,6 +268,8 @@ pub(super) fn virtual_steps() -> Vec<WorkflowStep> {
             kind,
             color,
             default: true,
+            outcomes: Vec::new(),
+            only_outcomes: false,
             start: kind == Status::Todo,
         })
         .collect()
@@ -246,11 +279,11 @@ pub(super) fn is_open(kind: Status) -> bool {
     kind.is_local_progress()
 }
 
-pub(super) fn builtin_id(kind: Status) -> String {
+pub(crate) fn builtin_id(kind: Status) -> String {
     format!("builtin-{}", kind.workflow_rank())
 }
 
-fn name(value: &str, what: &str) -> Result<String, Error> {
+pub(super) fn name(value: &str, what: &str) -> Result<String, Error> {
     let value = value.trim();
     if value.is_empty() || value.chars().count() > 80 || value.chars().any(char::is_control) {
         Err(validation(format!(
@@ -261,7 +294,7 @@ fn name(value: &str, what: &str) -> Result<String, Error> {
     }
 }
 
-fn id_for(
+pub(super) fn id_for(
     requested: Option<&str>,
     seed: &str,
     index: usize,
@@ -285,7 +318,7 @@ pub(super) fn live<'a>(
 ) -> Result<&'a StoredWorkflow, Error> {
     workflows
         .get(id)
-        .filter(|stored| !stored.trashed)
+        .filter(|stored| !stored.trashed && !private_statuses(&stored.workflow))
         .ok_or_else(|| validation("that Workflow is no longer available"))
 }
 
@@ -298,8 +331,13 @@ pub(crate) fn copy_step_id(workflow: &str, source: &str) -> String {
 }
 
 fn copy_steps(steps: &mut [WorkflowStep], workflow: &str) {
+    let step_ids = steps
+        .iter()
+        .map(|step| (step.id.clone(), copy_step_id(workflow, &step.id)))
+        .collect::<BTreeMap<_, _>>();
     for step in steps {
         step.id = copy_step_id(workflow, &step.id);
+        outcomes::copy_outcomes(step, &step_ids);
     }
 }
 
@@ -409,6 +447,10 @@ pub(super) fn save(
     Ok(id)
 }
 
+pub(super) fn private_statuses(workflow: &Workflow) -> bool {
+    workflow.project_id.as_ref() == Some(&workflow.id)
+}
+
 pub(super) fn save_step(
     workflows: &mut BTreeMap<String, StoredWorkflow>,
     workflow: &str,
@@ -422,6 +464,33 @@ pub(super) fn save_step(
         stored.workflow.id != workflow && stored.workflow.steps.iter().any(|step| step.id == id)
     }) {
         return Err(validation("that status belongs to another Workflow"));
+    }
+    let legacy_owner = workflow == EVERYDAY
+        || workflows
+            .get(workflow)
+            .is_some_and(|stored| private_statuses(&stored.workflow));
+    if legacy_owner {
+        if entries.name.is_some()
+            || entries.kind.is_some()
+            || entries.color.is_some()
+            || entries.default.is_some()
+            || entries.start.is_some()
+        {
+            return Err(validation(
+                "edit Everyday statuses through the Workspace status editor",
+            ));
+        }
+        let step = workflows
+            .get_mut(workflow)
+            .and_then(|stored| stored.workflow.steps.iter_mut().find(|step| step.id == id))
+            .ok_or_else(|| validation("choose an existing Workspace status"))?;
+        if let Some(values) = &entries.outcomes {
+            step.outcomes = outcomes::clean(values, &step.id)?;
+        }
+        if let Some(only_outcomes) = entries.only_outcomes {
+            step.only_outcomes = only_outcomes;
+        }
+        return Ok(());
     }
     let workflow = named_mut(workflows, workflow)?;
     let position = workflow.steps.iter().position(|step| step.id == id);
@@ -455,8 +524,18 @@ pub(super) fn save_step(
     if start && !is_open(kind) {
         return Err(validation("the start must be an open status"));
     }
+    let result_choices = match &entries.outcomes {
+        Some(values) => outcomes::clean(values, &id)?,
+        None => current
+            .map(|step| step.outcomes.clone())
+            .unwrap_or_default(),
+    };
     let next = WorkflowStep {
         id,
+        outcomes: result_choices,
+        only_outcomes: entries
+            .only_outcomes
+            .unwrap_or_else(|| current.is_some_and(|step| step.only_outcomes)),
         name: status_name,
         kind,
         color: entries
@@ -495,7 +574,7 @@ fn named_mut<'a>(
     }
     workflows
         .get_mut(id)
-        .filter(|stored| !stored.trashed)
+        .filter(|stored| !stored.trashed && !private_statuses(&stored.workflow))
         .map(|stored| &mut stored.workflow)
         .ok_or_else(|| validation("that Workflow is no longer available"))
 }
@@ -543,12 +622,15 @@ pub(super) fn store(
     after: &StoredWorkflow,
 ) -> Result<(), Error> {
     let workflow = &after.workflow;
-    if before.is_none_or(|stored| {
-        stored.workflow.name != workflow.name
-            || stored.workflow.about != workflow.about
-            || stored.trashed != after.trashed
-            || stored.position != after.position
-    }) {
+    let legacy_owner = workflow.id == EVERYDAY || private_statuses(workflow);
+    if !private_statuses(workflow)
+        && before.is_none_or(|stored| {
+            stored.workflow.name != workflow.name
+                || stored.workflow.about != workflow.about
+                || stored.trashed != after.trashed
+                || stored.position != after.position
+        })
+    {
         connection.execute(
             "INSERT INTO workflows (id, name, about, project_id, copy_of, position, trashed)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
@@ -566,6 +648,12 @@ pub(super) fn store(
         )?;
     }
     let previous = before.map_or(&[][..], |stored| stored.workflow.steps.as_slice());
+    if legacy_owner {
+        for step in &workflow.steps {
+            store_step_outcomes(connection, step, previous)?;
+        }
+        return Ok(());
+    }
     for step in previous {
         if after.trashed || !workflow.steps.iter().any(|next| next.id == step.id) {
             connection.execute(
@@ -591,6 +679,7 @@ pub(super) fn store(
             if written != 1 {
                 return Err(validation("that status belongs to another Workflow"));
             }
+            store_step_outcomes(connection, step, previous)?;
             let old_start = previous
                 .iter()
                 .find(|old| old.id == step.id)
@@ -603,6 +692,20 @@ pub(super) fn store(
                 )?;
             }
         }
+    }
+    Ok(())
+}
+
+fn store_step_outcomes(
+    connection: &Connection,
+    step: &WorkflowStep,
+    previous: &[WorkflowStep],
+) -> Result<(), Error> {
+    let old = previous.iter().find(|old| old.id == step.id);
+    if old.map_or(!step.outcomes.is_empty() || step.only_outcomes, |old| {
+        old.outcomes != step.outcomes || old.only_outcomes != step.only_outcomes
+    }) {
+        outcomes::store(connection, &step.id, &step.outcomes, step.only_outcomes)?;
     }
     Ok(())
 }

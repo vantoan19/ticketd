@@ -14,11 +14,17 @@ use crate::format::{
     Storage, Table,
 };
 mod definitions;
+pub(crate) mod outcomes;
 mod placement;
 mod project;
 use definitions::{EVERYDAY, WorkflowWrite};
 pub(crate) use definitions::{EVERYDAY as EVERYDAY_ID, copy_step_id};
 pub use definitions::{MappingGroup, StatusChoice, StepEntries, Workflow, WorkflowStep};
+pub use outcomes::{
+    DecisionKind, OutcomeWay, TakeWorkflowOutcome, VisitChange, WorkflowDecision,
+    WorkflowDuplicateDecision, WorkflowOutcome, WorkflowOutcomeTarget, WorkflowResultOrigin,
+    WorkflowVisit, WorkflowWay,
+};
 pub(crate) use project::first_copy_record;
 pub use project::{ProjectTypeChoice, ProjectWorkflowEdit, WorkflowFollow};
 
@@ -75,7 +81,7 @@ pub(crate) const STORAGE: Storage = Storage {
             ),
             Table::omitted("kept_type_tags", "device-local choices to keep Type tags as tags", Unchanged),
         ],
-    }, project::MIGRATION],
+    }, project::MIGRATION, outcomes::MIGRATION],
 };
 
 fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
@@ -197,6 +203,9 @@ pub struct WorkflowSetup {
     pub deleted_ticket_types: Vec<TicketTypeName>,
     #[serde(default)]
     pub workflows: Vec<Workflow>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub project_steps: BTreeMap<String, Vec<WorkflowStep>>,
     #[serde(default)]
     pub follows: Vec<WorkflowFollow>,
 }
@@ -532,6 +541,16 @@ pub(crate) fn setup(connection: &Connection) -> Result<WorkflowSetup, Error> {
     let (deleted, live): (Vec<_>, Vec<_>) = read_types(connection)?
         .into_iter()
         .partition(|stored| stored.trashed);
+    let definitions = definitions::read(connection)?;
+    let project_steps = definitions
+        .values()
+        .filter(|stored| !stored.trashed && definitions::private_statuses(&stored.workflow))
+        .map(|stored| {
+            let mut steps = stored.workflow.steps.clone();
+            definitions::display_defaults(&mut steps);
+            (stored.workflow.id.clone(), steps)
+        })
+        .collect();
     let follows = project::follows(connection, &live)?;
     let mut ticket_types = live
         .into_iter()
@@ -547,7 +566,8 @@ pub(crate) fn setup(connection: &Connection) -> Result<WorkflowSetup, Error> {
     Ok(WorkflowSetup {
         follows,
         ticket_types,
-        workflows: definitions::ordered_live(definitions::read(connection)?),
+        workflows: definitions::ordered_live(definitions),
+        project_steps,
         deleted_ticket_types: deleted
             .into_iter()
             .map(|stored| TicketTypeName {
@@ -797,6 +817,7 @@ fn editable_type<'a>(
 fn apply_copy_edits(
     workflows: &mut BTreeMap<String, definitions::StoredWorkflow>,
     workflow: &str,
+    source: &str,
     edits: &[ProjectWorkflowEdit],
     seed: &str,
 ) -> Result<(), Error> {
@@ -804,6 +825,17 @@ fn apply_copy_edits(
         return Err(validation("supply at most 50 edits to the copied Workflow"));
     }
     let step_id = |source: &str| definitions::copy_step_id(workflow, source);
+    let copy_seed = format!("{workflow}:{seed}");
+    let source_steps = &definitions::live(workflows, source)?.workflow.steps;
+    let mut step_ids = source_steps
+        .iter()
+        .map(|step| (step.id.clone(), step_id(&step.id)))
+        .collect::<BTreeMap<_, _>>();
+    for edit in edits {
+        if let ProjectWorkflowEdit::SaveStep { id: Some(id), .. } = edit {
+            step_ids.entry(id.clone()).or_insert_with(|| step_id(id));
+        }
+    }
     for (index, edit) in edits.iter().enumerate() {
         match edit {
             ProjectWorkflowEdit::Rename { name } => {
@@ -818,13 +850,24 @@ fn apply_copy_edits(
                 )?;
             }
             ProjectWorkflowEdit::SaveStep { id, entries } => {
-                let id = id.as_deref().map(step_id);
+                let copied = id.as_deref().map(step_id);
+                let id = definitions::id_for(copied.as_deref(), &copy_seed, index, "step")?;
+                let mut entries = entries.clone();
+                if let Some(outcomes) = &mut entries.outcomes {
+                    for outcome in outcomes {
+                        if !outcomes::map_copy_outcome(outcome, &id, &step_ids) {
+                            return Err(validation(
+                                "choose an outcome destination in this Workflow",
+                            ));
+                        }
+                    }
+                }
                 definitions::save_step(
                     workflows,
                     workflow,
-                    id.as_deref(),
-                    entries,
-                    workflow,
+                    Some(&id),
+                    &entries,
+                    &copy_seed,
                     index,
                 )?;
             }
@@ -1034,7 +1077,7 @@ fn plan_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupPl
                 project::active(&mut new_projects, project)?;
                 let id = definitions::project_copy(&mut after_workflows, project, workflow)?;
                 copy_bases.push(definitions::live(&after_workflows, &id)?.clone());
-                apply_copy_edits(&mut after_workflows, &id, edits, &seed)?;
+                apply_copy_edits(&mut after_workflows, &id, workflow, edits, &seed)?;
                 let copy = &definitions::live(&after_workflows, &id)?.workflow;
                 if !copy
                     .steps
@@ -1100,7 +1143,9 @@ fn plan_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupPl
                 }
                 let workflow = after_workflows
                     .get_mut(id)
-                    .filter(|stored| !stored.trashed)
+                    .filter(|stored| {
+                        !stored.trashed && !definitions::private_statuses(&stored.workflow)
+                    })
                     .ok_or_else(|| validation("that Workflow is no longer available"))?;
                 workflow.trashed = true;
                 workflow.workflow.steps.clear();
@@ -1147,6 +1192,7 @@ fn plan_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupPl
         if previous == Some(next) {
             continue;
         }
+        outcomes::validate_targets(previous, next)?;
         let had_done = previous.is_some_and(|stored| {
             stored
                 .workflow
@@ -1612,60 +1658,132 @@ pub struct TicketPlace {
     pub workflow: WorkflowRef,
     pub step: WorkflowStep,
     pub ticket_type: Option<TicketTypeRef>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visit: Option<WorkflowVisit>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ways: Vec<WorkflowWay>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub returns_to: Option<StatusChoice>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_basis: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_decision: Option<WorkflowResultOrigin>,
 }
 
 pub(crate) fn ticket_place(
     connection: &Connection,
     ticket: &Ticket,
 ) -> Result<Option<TicketPlace>, Error> {
-    let Some(ticket_type) = &ticket.ticket_type else {
-        return Ok(None);
+    let shown = ticket.project_status.as_ref();
+    let configured = if let Some(shown) = shown {
+        shown.id == crate::statuses::NEEDS_INFO_STATUS_ID
+            || outcomes::has_outcomes(connection, &shown.id)?
+    } else {
+        false
     };
+    let latest_decision = outcomes::latest_decision_for_ticket(connection, ticket)?;
+    if !configured && ticket.ticket_type.is_none() && latest_decision.is_none() {
+        return Ok(None);
+    }
     let owner = crate::statuses::owner_for_type(
         connection,
         ticket.project_id.as_deref(),
-        Some(&ticket_type.id),
+        ticket.ticket_type.as_ref().map(|type_| type_.id.as_str()),
     )?;
-    let Some(id) = owner else {
-        return Ok(None);
-    };
+    let id = owner.as_deref().unwrap_or(EVERYDAY);
     let name: Option<String> = connection
         .prepare_cached("SELECT name FROM workflows WHERE id = ?1 AND trashed = 0")?
-        .query_row([&id], |row| row.get(0))
+        .query_row([id], |row| row.get(0))
         .optional()?;
-    let Some(name) = name else {
+    if name.is_none() && !configured && latest_decision.is_none() {
         return Ok(None);
-    };
-    let mut steps = placement::owner_steps(connection, Some(&id))?;
+    }
+    let name = name
+        .or_else(|| (id == EVERYDAY).then(|| "Everyday".to_owned()))
+        .unwrap_or_else(|| "Project statuses".into());
+    let mut steps = placement::owner_steps(connection, owner.as_deref())?;
+    if steps.is_empty() {
+        steps = definitions::virtual_steps();
+    }
     definitions::display_defaults(&mut steps);
-    let step = ticket
-        .project_status
-        .as_ref()
-        .and_then(|shown| {
-            steps
-                .iter()
-                .find(|step| step.id == shown.id && step.kind == ticket.status)
-        })
-        .or_else(|| placement::step_for_kind(&steps, ticket.status))
-        .cloned()
-        .unwrap_or_else(|| {
-            definitions::virtual_steps()
-                .into_iter()
-                .find(|step| step.kind == ticket.status)
-                .unwrap_or_else(|| WorkflowStep {
-                    id: definitions::builtin_id(ticket.status),
-                    name: ticket.status.to_string(),
-                    kind: ticket.status,
-                    color: TicketTagColor::Neutral,
-                    default: true,
-                    start: false,
-                })
-        });
+    let waiting = shown.is_some_and(|shown| shown.id == crate::statuses::NEEDS_INFO_STATUS_ID);
+    let step = if waiting {
+        outcomes::needs_info()
+    } else {
+        shown
+            .and_then(|shown| {
+                steps
+                    .iter()
+                    .find(|step| step.id == shown.id && step.kind == ticket.status)
+            })
+            .or_else(|| placement::step_for_kind(&steps, ticket.status))
+            .cloned()
+            .unwrap_or_else(|| WorkflowStep {
+                id: definitions::builtin_id(ticket.status),
+                name: ticket.status.to_string(),
+                kind: ticket.status,
+                color: TicketTagColor::Neutral,
+                default: true,
+                start: false,
+                outcomes: Vec::new(),
+                only_outcomes: false,
+            })
+    };
+    let visit = outcomes::visit(connection, ticket)?;
+    let ways = outcomes::ways(connection, owner.as_deref(), &steps, &step)?;
+    let returns_to = if waiting {
+        outcomes::returns_to(connection, ticket, &visit, id, &steps)?
+    } else if step.kind == crate::Status::InReview
+        && !step.outcomes.is_empty()
+        && !ways.iter().any(|way| way.way == OutcomeWay::Back)
+    {
+        Some(back_fallback(&steps))
+    } else {
+        None
+    };
+    let decision_basis = if let Some(returns_to) = &returns_to {
+        Some(outcomes::decision_basis(&(
+            id,
+            &step.id,
+            &returns_to.id,
+            returns_to.kind,
+        ))?)
+    } else if step.kind == crate::Status::InReview && !step.outcomes.is_empty() {
+        let fallback = back_fallback(&steps);
+        Some(outcomes::decision_basis(&(
+            id,
+            &step.id,
+            &fallback.id,
+            fallback.kind,
+        ))?)
+    } else {
+        None
+    };
+    let last_decision = outcomes::latest_decision(connection, &ticket.id, &visit)?;
     Ok(Some(TicketPlace {
-        workflow: WorkflowRef { id, name },
+        workflow: WorkflowRef {
+            id: id.into(),
+            name,
+        },
         step,
-        ticket_type: Some(ticket_type.clone()),
+        ticket_type: ticket.ticket_type.clone(),
+        visit: Some(visit),
+        ways,
+        returns_to,
+        decision_basis,
+        last_decision,
     }))
+}
+
+pub(super) fn back_fallback(steps: &[WorkflowStep]) -> StatusChoice {
+    placement::step_for_kind(steps, crate::Status::InProgress)
+        .map(StatusChoice::from)
+        .unwrap_or_else(|| placement::virtual_choice(crate::Status::InProgress))
 }
 
 pub(crate) fn target_type(
@@ -1858,6 +1976,7 @@ fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupA
         }
         for workflow in &mut workflows {
             placement::transfer_deleted_start(workflow, &preview.mappings, &request.moves);
+            placement::transfer_deleted_outcomes(workflow, &preview.mappings, &request.moves);
             let before = copy_bases
                 .iter()
                 .find(|copy| copy.workflow.id == workflow.after.workflow.id)
@@ -2360,6 +2479,15 @@ fn reviewed_change_tickets(
             None,
             Some(&mut groups),
         )?;
+        if moved.as_ref().is_some_and(|moved| {
+            moved
+                .before
+                .position
+                .as_ref()
+                .is_some_and(|before| before != &moved.destination)
+        }) {
+            outcomes::guard_review(connection, &ticket.id, &ticket.reference, None)?;
+        }
         planned.push((ticket, moved));
     }
     let mappings: Vec<_> = groups.into_values().collect();
@@ -2410,6 +2538,9 @@ fn undo_change_tickets(connection: &Connection, change: &str) -> Result<UndoneTi
     let Undo::Tickets { tickets } = take_undo(connection, change)? else {
         return Err(validation("this is a setup change, not a ticket change"));
     };
+    for ticket in &tickets {
+        outcomes::guard_review(connection, &ticket.after.id, &ticket.after.reference, None)?;
+    }
     with_setup_actor(connection, || {
         let (restored, skipped_tickets) = undo_assignments(connection, tickets, &BTreeMap::new())?;
         let tickets = restored
@@ -2704,3 +2835,5 @@ impl Workspace {
         write_scope::run(&self.connection, |scope| undo_change_tickets(scope, change))
     }
 }
+
+pub(crate) use definitions::builtin_id as builtin_status_id;
