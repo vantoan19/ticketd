@@ -14,10 +14,10 @@ mod switch;
 use crate::settle::settle;
 use crate::supervisor::{recorded, settings};
 use ticketd_chat_host::{
-    Activity, AdviceCoordinator, ApprovalDecision, ChatHost, EventKind, HostError,
+    Activity, AdviceCoordinator, ApprovalDecision, ChatHost, EventKind, HarnessAdapter, HostError,
     InteractionAnswer, InteractionKind, InteractionRequest, NativeRequestId, NativeSessionId,
     NativeSubAgentId, NativeTurnId, Refusal, ResumeMode, SendMode, SettingKey, SettingOutcome,
-    StartSettings, SubAgentOutcome, SubAgentStart, TurnOutcome, WorkspaceOpener,
+    StartSettings, SubAgentOutcome, SubAgentStart, TurnOutcome, WorkspaceOpener, with_advice,
 };
 use ticketd_core::{
     AgentChanges, AgentHarness, BeginHandover, ChatAttachmentContent, ChatDelivery, ChatHandover,
@@ -41,7 +41,26 @@ fn opener(path: &std::path::Path) -> WorkspaceOpener {
 }
 
 fn start_host(path: &std::path::Path, fake: &FakeAdapter) -> ChatHost {
-    chat_host_with_memory(opener(path), vec![Arc::new(fake.clone())]).unwrap()
+    host_with(path, &[fake])
+}
+
+fn host_with(path: &std::path::Path, fakes: &[&FakeAdapter]) -> ChatHost {
+    let adapters = fakes
+        .iter()
+        .map(|fake| Arc::new((*fake).clone()) as Arc<dyn HarnessAdapter>)
+        .collect();
+    let host = chat_host_with_memory(opener(path), adapters).unwrap();
+    address_as_the_desktop_does(&host);
+    host
+}
+
+/// Each message goes to whom it is for with what that Agent is given, and is held if
+/// they may no longer answer.
+fn address_as_the_desktop_does(host: &ChatHost) {
+    host.set_addressing(with_advice(Arc::new(|core, chat, message| {
+        core.address_chat_input(chat, message)
+            .map_err(|error| error.to_string())
+    })));
 }
 
 fn request(id: &str, chat: &str) -> BeginHandover {
@@ -500,10 +519,6 @@ async fn after_cancel_a_queued_message_keeps_its_recipient_attachment_and_open_e
         .unwrap()
         .agent
         .id;
-    f.host.set_addressing(Arc::new(|core, chat, message| {
-        core.address_chat_input(chat, message)
-            .map_err(|error| error.to_string())
-    }));
     f.send("first").await;
     f.core()
         .address_chat_agent("addressed", &f.chat, &reviewer)

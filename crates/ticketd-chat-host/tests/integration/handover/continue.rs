@@ -14,9 +14,11 @@ use ticketd_core::{
     AgentChanges, BeginHandover, ChatHandover, ChatItem, ContinueHandover, HandoverPhase,
     HandoverTiming, HandoverTo, RunsWith,
 };
-use ticketd_test_support::chat::{FakeAdapter, SubmitReply, Written, chat_host_with_memory};
+use ticketd_test_support::chat::{FakeAdapter, SubmitReply, Written};
 
-use super::{Fixture, opener, recorded, settings, settle, turn};
+use super::{
+    Fixture, address_as_the_desktop_does, host_with, opener, recorded, settings, settle, turn,
+};
 
 #[path = "recovery.rs"]
 mod recovery;
@@ -145,11 +147,7 @@ impl Handoff {
     }
 
     fn host(f: &Fixture, to: &FakeAdapter) -> ChatHost {
-        chat_host_with_memory(
-            opener(&f.path),
-            vec![Arc::new(f.fake.clone()), Arc::new(to.clone())],
-        )
-        .unwrap()
+        host_with(&f.path, &[&f.fake, to])
     }
 
     fn restart(&mut self) {
@@ -322,6 +320,7 @@ async fn records_are_not_told_again_until_they_change() {
         })),
     )
     .unwrap();
+    address_as_the_desktop_does(&h.f.host);
     h.f.send("Build the refund page.").await;
     h.f.end_turn().await;
     let id = h.begin("handover").await;

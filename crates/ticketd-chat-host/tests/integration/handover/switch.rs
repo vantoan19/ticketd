@@ -2,8 +2,6 @@
 //! only the reviewed words, and each Turn keeps what it did under IDs both sides use.
 #![allow(clippy::unwrap_used, clippy::panic)] // test setup and assertions
 
-use std::sync::Arc;
-
 use serde_json::json;
 use ticketd_chat_host::{
     BackgroundTaskEnd, BackgroundTaskKind, BackgroundTaskOutcome, BackgroundTaskOutputDelta,
@@ -15,10 +13,10 @@ use ticketd_core::{
     BeginHandover, BriefEdit, ChatItem, ContinueHandover, HandoverPhase, HandoverTiming,
     HandoverTo, NewChat,
 };
-use ticketd_test_support::chat::{FakeAdapter, SubmitReply, Written, chat_host_with_memory};
+use ticketd_test_support::chat::{FakeAdapter, SubmitReply, Written};
 
 use super::r#continue::{antigravity, problem};
-use super::{Fixture, opener, recorded, settings, settle, turn};
+use super::{Fixture, host_with, recorded, settings, settle, turn};
 
 mod agents;
 
@@ -65,10 +63,7 @@ impl Three {
     }
 
     fn host(f: &Fixture, fakes: [&FakeAdapter; 3]) -> ChatHost {
-        let adapters = fakes
-            .map(|fake| Arc::new(fake.clone()) as Arc<dyn ticketd_chat_host::HarnessAdapter>)
-            .to_vec();
-        chat_host_with_memory(opener(&f.path), adapters).unwrap()
+        host_with(&f.path, &fakes)
     }
 
     fn restart(&mut self) {
