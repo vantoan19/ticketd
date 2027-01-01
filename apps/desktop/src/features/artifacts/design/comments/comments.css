@@ -447,14 +447,15 @@
 }
 /* Clear of the zoom control: in the middle where there is room, else beside it. */
 .design-foot {
+  --design-field-edge: 16px;
   position: absolute;
   right: 0;
   left: 0;
-  bottom: 16px;
+  bottom: var(--design-field-edge);
   z-index: 5;
   display: grid;
   grid-template-columns: minmax(96px, 1fr) minmax(0, 620px) minmax(
-      var(--design-dock-end, 16px),
+      var(--design-dock-end, var(--design-field-edge)),
       1fr
     );
   gap: 8px 0;
@@ -609,8 +610,8 @@
 /* A small window: the field takes two lines. */
 /* Beside a Chat the line stands right of the zoom control, close to the edges. */
 .artifact-tab .design-foot {
-  grid-template-columns: 82px minmax(0, 1fr) 12px;
-  bottom: 12px;
+  --design-field-edge: 12px;
+  grid-template-columns: 82px minmax(0, 1fr) var(--design-field-edge);
 }
 @media (max-width: 640px) {
   .design-field-row {
