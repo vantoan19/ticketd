@@ -6171,6 +6171,8 @@ review_decision: dismissed changed_at deferred_until
             (22, format_21.as_str()),
             (23, format_23.as_str()),
             (24, format_24.as_str()),
+            // The format-25 reader-only entries are handled by workflow_field.
+            (25, format_24.as_str()),
         ] {
             let parts = [
                 SyncPartKind::Activity,
