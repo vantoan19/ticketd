@@ -160,6 +160,7 @@ test("removing a connection asks first, then returns to the table", async () => 
   expect(
     within(dialog).getByText(/last synced content, local work/),
   ).toBeTruthy();
+  expect(dialog.textContent).toContain("links to their issues");
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
   expect(sourcesClient.remove).not.toHaveBeenCalled();
   expect(onBack).not.toHaveBeenCalled();
@@ -174,6 +175,24 @@ test("removing a connection asks first, then returns to the table", async () => 
   await waitFor(() => expect(onBack).toHaveBeenCalledOnce());
   expect(sourcesClient.remove).toHaveBeenCalledExactlyOnceWith("github-2");
   expect(onChanged).toHaveBeenCalledOnce();
+});
+
+test("the removal dialog uses the source's own item names", async () => {
+  const entry: SourceEntry = {
+    ...connected,
+    source: {
+      ...connected.source,
+      presentation: {
+        ...connected.source.presentation!,
+        item_name: { one: "card", many: "cards" },
+      },
+    },
+  };
+  show(entry);
+  fireEvent.click(await screen.findByRole("button", { name: "Remove Work" }));
+  const text = screen.getByRole("dialog").textContent;
+  expect(text).toContain("links to their cards");
+  expect(text).toContain("discovers the card again");
 });
 
 test("a failed removal stays on the page and says so", async () => {

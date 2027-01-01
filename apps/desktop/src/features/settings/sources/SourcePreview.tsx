@@ -1,16 +1,23 @@
 import { Button } from "@/components/ui/button";
 import { StatusLabel } from "@/components/ui/status-label";
 import { SourceLink } from "@/features/tickets/SourceLink";
+import {
+  capitalize,
+  itemNames,
+} from "@/features/settings/plugins/plugin-folder-words";
 import type { DiscoveryPreview } from "@/lib/api/sources";
 import "./sources.css";
 
 export function SourcePreview({
   preview,
+  items = itemNames(),
   discoveryNote,
   refresh,
   busy,
 }: {
   preview: DiscoveryPreview;
+  /** What the source calls its items. */
+  items?: { one: string; many: string };
   discoveryNote: string | null | undefined;
   refresh: () => void;
   busy: boolean;
@@ -22,7 +29,9 @@ export function SourcePreview({
           <h3>
             Preview · {preview.complete ? "" : "at least "}
             {preview.matched}{" "}
-            {preview.matched === 1 ? "issue matches" : "issues match"}
+            {preview.matched === 1
+              ? `${items.one} matches`
+              : `${items.many} match`}
           </h3>
           <p role="status" className="break-words">
             {preview.new !== undefined && (
@@ -34,7 +43,7 @@ export function SourcePreview({
               </>
             )}
             {preview.matched === 0
-              ? `Checked as ${preview.account}. No open issues match these rules. You can still save them.`
+              ? `Checked as ${preview.account}. No open ${items.many} match these rules. You can still save them.`
               : `Checked as ${preview.account}. Nothing imported yet.`}
             {discoveryNote && ` ${discoveryNote}`}
             {preview.issues.length < preview.matched &&
@@ -50,7 +59,7 @@ export function SourcePreview({
           <table className="source-table">
             <thead>
               <tr>
-                <th scope="col">Issue</th>
+                <th scope="col">{capitalize(items.one)}</th>
                 <th scope="col">Title</th>
                 <th scope="col">In ticketd</th>
               </tr>

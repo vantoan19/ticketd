@@ -4,6 +4,11 @@ import { githubRepositoryHost, lastGithubRefresh } from "./github-repositories";
 import type { SettingsPageId } from "@/features/settings/settings-sections";
 import type { SavedSource, SourceEntry, SourceStatus } from "@/lib/api/sources";
 import { relativeDateTime } from "@/lib/format";
+import {
+  capitalize,
+  itemNames,
+  sourceTitle,
+} from "@/features/settings/plugins/plugin-folder-words";
 
 /** The core says these when the account itself is the problem. */
 export const SIGNED_OUT: readonly string[] = [
@@ -48,8 +53,20 @@ const BUILT_IN = new Set(["github", "linear"]);
 
 /** "example-tracker" reads "Example tracker": the program's ID is all that is known before it runs. */
 export function nameOfId(id: string): string {
-  const words = id.replace(/-/g, " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
+  return capitalize(id.replace(/-/g, " "));
+}
+
+/** What a source calls its items. `place` is the container, never the noun. */
+export function sourceItems(source: SourceEntry["source"]) {
+  return itemNames({ items: source.presentation?.item_name ?? undefined });
+}
+
+/** The plugin's own word for its items opens the row of a source nobody renamed. */
+export function sourceName({ saved, source }: SourceEntry) {
+  const items = source.presentation?.item_name;
+  return items && (!saved || saved.name === source.name)
+    ? sourceTitle({ items })
+    : (saved?.name ?? source.name);
 }
 
 export function withArticle(phrase: string): string {
@@ -235,7 +252,7 @@ export function sourceRows(
       const brings = saved ? bringsIn(entry) : null;
       return {
         id: sourcePageId(entry),
-        name: saved?.name ?? source.name,
+        name: sourceName(entry),
         origin: entry.plugin_name
           ? `From ${entry.plugin_name}`
           : BUILT_IN.has(source.provider)

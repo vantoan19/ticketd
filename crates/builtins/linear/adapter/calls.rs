@@ -170,6 +170,29 @@ impl KnownRead {
     }
 }
 
+const SAMPLE_ISSUE: &str = "c3667537-ef48-490f-9e0a-2765ccd6f796";
+
+/// What an agent gives ticketd for a change, as every input it may fill in
+/// and then as the least it may give.
+fn sample_inputs(action: LinearAction) -> Vec<Input> {
+    let inputs = match action {
+        LinearAction::CreateIssue => vec![
+            json!({"team": "TEAM", "title": "Title", "description": "Text"}),
+            json!({"team": SAMPLE_ISSUE, "title": "Title"}),
+        ],
+        LinearAction::UpdateIssue => vec![
+            json!({"id": SAMPLE_ISSUE, "title": "Title", "description": "Text", "state": "Done"}),
+            json!({"id": SAMPLE_ISSUE, "title": "Title"}),
+            json!({"id": SAMPLE_ISSUE, "description": "Text"}),
+        ],
+        LinearAction::Comment => vec![json!({"issueId": SAMPLE_ISSUE, "body": "Text"})],
+    };
+    inputs
+        .into_iter()
+        .filter_map(|input| input.as_object().cloned())
+        .collect()
+}
+
 pub struct LinearTools {
     address: &'static str,
 }
@@ -262,6 +285,30 @@ impl RemoteConnector for LinearTools {
             return read.supports(input);
         }
         linear_change_tool(tool).is_none_or(|tool| tool.supports(input))
+    }
+
+    fn sent_requests(&self, wire_tool: &str, _: &Value) -> Option<Vec<Input>> {
+        // Every other read hands the service's own schema to the agent.
+        if wire_tool == LINEAR_RETRIEVE {
+            return Some(
+                LINEAR_ISSUE_READS
+                    .iter()
+                    .filter_map(|read| {
+                        read.request(&Input::from_iter([(
+                            read.issue.into(),
+                            json!(SAMPLE_ISSUE),
+                        )]))
+                    })
+                    .collect(),
+            );
+        }
+        let mut requests = Vec::new();
+        for tool in LINEAR_CHANGES.iter().filter(|tool| tool.wire == wire_tool) {
+            for fields in sample_inputs(tool.action) {
+                requests.push(self.prepare_change(tool.name, fields).ok()?.input);
+            }
+        }
+        (!requests.is_empty()).then_some(requests)
     }
 
     fn discovered_tool(&self, mut tool: ReadTool, schema: &ToolShape) -> ReadTool {
