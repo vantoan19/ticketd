@@ -7885,10 +7885,16 @@ impl Chats {
         Ok(ids)
     }
 
-    pub fn has_local_file(&self, chat_id: &str, path: &str) -> Outcome<bool> {
-        Ok(self
-            .workspace()?
-            .chat_has_local_file(chat_id, Path::new(path))?)
+    pub fn has_local_file(&self, chat_id: &str, path: &str) -> Outcome<serde_json::Value> {
+        Ok(
+            match self
+                .workspace()?
+                .chat_local_file_presence(chat_id, Path::new(path))?
+            {
+                Some(present) => serde_json::Value::Bool(present),
+                None => "ask".into(),
+            },
+        )
     }
 
     pub fn preview_local_file(
@@ -7899,6 +7905,51 @@ impl Chats {
         self.workspace()?
             .chat_preview_local_file(chat_id, Path::new(path))
             .map_err(|error| local_file_failure(path, error))
+    }
+
+    pub fn preview_clicked_file(
+        &self,
+        chat_id: &str,
+        path: &str,
+        mut consent: impl FnMut(ticketd_core::ClickedChatFileConsent<'_>) -> bool,
+    ) -> Outcome<Option<ticketd_core::ChatLocalFilePreview>> {
+        let generation = lock(&self.restore_state).generation;
+        self.check_restore_generation(generation)?;
+        let chat = self.workspace()?.chat(chat_id)?;
+        let validate_chat = || {
+            self.check_restore_generation(generation)?;
+            let current = self.workspace()?.chat(chat_id)?;
+            if current.trashed || current.execution_folder != chat.execution_folder {
+                return Err(failed(
+                    "The Chat or its folder changed. Open the file again.",
+                ));
+            }
+            self.check_restore_generation(generation)
+        };
+        validate_chat()?;
+        let preview = ticketd_core::preview_clicked_chat_file(
+            Path::new(&chat.execution_folder),
+            Path::new(path),
+            |request| consent(request) && validate_chat().is_ok(),
+        );
+        validate_chat()?;
+        preview.map_err(|error| match error {
+            ticketd_core::Error::Directory(ref io)
+                if io.kind() == std::io::ErrorKind::InvalidInput =>
+            {
+                ChatFailure {
+                    code: "not_regular_file",
+                    message: "Choose an ordinary file to preview.".into(),
+                    prepared_worktree: None,
+                }
+            }
+            ticketd_core::Error::Directory(ref io)
+                if io.raw_os_error().is_some() && io.kind() != std::io::ErrorKind::NotFound =>
+            {
+                failed("The file could not be opened safely.")
+            }
+            error => local_file_failure(path, error),
+        })
     }
 
     /// A file in the Chat's folder, for the system to open: one a step named

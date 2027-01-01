@@ -167,6 +167,7 @@ pub(crate) fn window_may_call(label: &str, command: &str) -> bool {
         command,
         "chat_has_local_file"
             | "chat_preview_local_file"
+            | "chat_preview_clicked_file"
             | "chat_open_file"
             | "chat_read_local_image"
             | "chat_file_diff"
@@ -394,6 +395,20 @@ mod tests {
             assert!(window_may_call("main", command));
             assert!(!window_may_call("quick-capture", command));
             assert!(!window_may_call("scratch-browser-2", command));
+        }
+    }
+
+    #[test]
+    fn a_clicked_file_preview_is_main_window_only() {
+        let command = "chat_preview_clicked_file";
+        assert!(window_may_call("main", command));
+        for label in [
+            "quick-capture",
+            "scratch-browser-2",
+            "browser-tab-1",
+            "html-preview",
+        ] {
+            assert!(!window_may_call(label, command));
         }
     }
 

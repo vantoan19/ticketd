@@ -9344,6 +9344,51 @@ async fn set_sub_agent_ticket_link_updates_sub_agent_link_digest_for_completed_s
 }
 
 #[tokio::test]
+async fn an_explicit_chat_preview_reads_scratch_content_without_an_observation() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let outside = tempfile::tempdir().unwrap();
+    let file = outside.path().join("scratch.txt");
+    std::fs::write(&file, "scratch content").unwrap();
+    let path = file.to_str().unwrap();
+    let before = serde_json::to_value(f.core().chat_snapshot(&id, 100).unwrap()).unwrap();
+
+    assert_eq!(f.chats.has_local_file(&id, path).unwrap(), json!("ask"));
+    assert!(f.chats.preview_local_file(&id, path).is_err());
+    assert_eq!(
+        f.chats
+            .preview_clicked_file(&id, path, |_| panic!("a local file needs no consent"))
+            .unwrap(),
+        Some(ticketd_core::ChatLocalFilePreview::Text {
+            text: "scratch content".into()
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(f.core().chat_snapshot(&id, 100).unwrap()).unwrap(),
+        before
+    );
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn an_explicit_chat_preview_rechecks_its_workspace_after_consent() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let path = r"\\file-server.invalid\share\scratch.txt";
+    assert_eq!(f.chats.has_local_file(&id, path).unwrap(), json!("ask"));
+    assert_eq!(
+        f.chats.preview_clicked_file(&id, path, |_| false).unwrap(),
+        None
+    );
+    let error = f.chats.preview_clicked_file(&id, path, |request| {
+        assert!(matches!(request, ticketd_core::ClickedChatFileConsent::Network(target) if target == Path::new(path)));
+        lock(&f.chats.restore_state).generation += 1;
+        true
+    }).unwrap_err();
+    assert!(error.message.contains(RESTORING_WORKSPACE), "{error:?}");
+}
+
+#[tokio::test]
 async fn a_chat_reads_only_bounded_passive_images_inside_its_folder() {
     let f = Fixture::new().await;
     let id = f.chat().await;

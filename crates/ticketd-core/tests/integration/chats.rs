@@ -39,7 +39,7 @@ fn new_chat() -> NewChat {
 }
 
 #[test]
-fn previews_only_regular_files_inside_the_chat_folder() {
+fn deliberate_preview_can_read_an_outside_file_that_passive_routes_refuse() {
     use std::path::Path;
     use ticketd_core::ChatLocalFilePreview;
 
@@ -59,6 +59,24 @@ fn previews_only_regular_files_inside_the_chat_folder() {
             },
         )
         .unwrap();
+
+    let scratch = directory.path().join("private.txt");
+    assert_eq!(
+        ticketd_core::preview_clicked_chat_file(&folder, &scratch, |_| {
+            panic!("an ordinary local file needs no consent")
+        })
+        .unwrap(),
+        Some(ChatLocalFilePreview::Text {
+            text: "outside".into()
+        })
+    );
+    assert!(!workspace.chat_has_local_file(&chat.id, &scratch).unwrap());
+    assert!(workspace.chat_read_local_image(&chat.id, &scratch).is_err());
+    assert!(
+        workspace
+            .chat_preview_local_file(&chat.id, &scratch)
+            .is_err()
+    );
 
     assert_eq!(
         workspace

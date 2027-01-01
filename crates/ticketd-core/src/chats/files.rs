@@ -24,6 +24,10 @@ struct OpenedLocalFile {
     directories: Vec<File>,
 }
 
+fn not_regular_file() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, "Choose an ordinary file.")
+}
+
 impl ScopedPath {
     fn new(folder: &Path, path: &Path) -> Result<Self, Error> {
         let outside = || invalid("That file is outside the Chat's folder.");
@@ -44,17 +48,21 @@ impl ScopedPath {
     }
 
     fn read(&self, limit: u64) -> Result<Vec<u8>, Error> {
-        let opened = open_local(&self.root, &self.root.join(&self.path), false, true)?;
-        let file = &opened.file;
-        let metadata = file.metadata()?;
+        open_local(&self.root, &self.root.join(&self.path), false, true)?.read(limit)
+    }
+}
+
+impl OpenedLocalFile {
+    fn read(&self, limit: u64) -> Result<Vec<u8>, Error> {
+        let metadata = self.file.metadata()?;
         if !metadata.is_file() {
-            return Err(invalid("Choose an ordinary file inside the Chat's folder."));
+            return Err(not_regular_file().into());
         }
         if metadata.len() > limit {
             return Err(invalid("This file is too large to preview."));
         }
         let mut bytes = Vec::new();
-        file.take(limit + 1).read_to_end(&mut bytes)?;
+        (&self.file).take(limit + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > limit {
             return Err(invalid("This file is too large to preview."));
         }
@@ -104,6 +112,7 @@ fn local_path_syntax(path: &Path) -> Result<PathBuf, Error> {
                     .trim_end()
                     .to_ascii_uppercase();
                 if name.contains([':', '*', '?', '<', '>', '|', '"'])
+                    || name.chars().any(char::is_control)
                     || name.ends_with([' ', '.'])
                     || matches!(
                         device.as_str(),
@@ -222,9 +231,7 @@ fn open_local(
             return Err(refused());
         }
         if FileType::from_raw_mode(checked.st_mode.into()) != expected {
-            return Err(io::Error::other(
-                "Choose an ordinary local file inside the Chat's folder.",
-            ));
+            return Err(not_regular_file());
         }
         let file = File::from(openat(parent, name, flags, Mode::empty())?);
         let opened = fstat(&file)?;
@@ -341,9 +348,7 @@ fn open_local(
     } else {
         !info.is_file()
     } {
-        return Err(io::Error::other(
-            "Choose an ordinary local file inside the Chat's folder.",
-        ));
+        return Err(not_regular_file());
     }
     let file = if read {
         use std::os::fd::AsRawFd;
@@ -394,7 +399,6 @@ pub(super) use open_regular as open_selected_file;
 fn open_directories(path: &Path, pin: bool) -> io::Result<Vec<File>> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 
-    const BACKUP_SEMANTICS: u32 = 0x0200_0000;
     const FILE_TRAVERSE: u32 = 0x20;
     const SHARE_READ_WRITE: u32 = 3;
     let mut directories = Vec::new();
@@ -411,6 +415,9 @@ fn open_directories(path: &Path, pin: bool) -> io::Result<Vec<File>> {
             };
             let directory = open(0)?;
             let info = directory.metadata()?;
+            if info.file_type().is_symlink() {
+                return Err(windows_link(&prefix, directory, directories));
+            }
             if !info.is_dir() || info.file_attributes() & UNSAFE_FILE_ATTRIBUTES != 0 {
                 return Err(io::Error::other("expected an ordinary directory"));
             }
@@ -442,7 +449,45 @@ const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 const OPEN_NO_RECALL: u32 = 0x0010_0000;
 
 #[cfg(windows)]
+const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+
+#[cfg(windows)]
 const UNSAFE_FILE_ATTRIBUTES: u32 = 0x400 | 0x1000 | 0x4_0000 | 0x40_0000;
+
+#[cfg(windows)]
+#[derive(Debug, thiserror::Error)]
+#[error("This file path crosses a link.")]
+struct WindowsLink {
+    path: PathBuf,
+    file: File,
+    _directories: Vec<File>,
+}
+
+#[cfg(windows)]
+fn windows_link(path: &Path, file: File, directories: Vec<File>) -> io::Error {
+    io::Error::other(WindowsLink {
+        path: path.to_owned(),
+        file,
+        _directories: directories,
+    })
+}
+
+#[cfg(windows)]
+impl WindowsLink {
+    fn target(&self) -> io::Result<PathBuf> {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let target = fs::read_link(&self.path)?;
+        let current = File::options()
+            .access_mode(0)
+            .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT | OPEN_NO_RECALL)
+            .open(&self.path)?;
+        if !same_file(&self.file, &current)? || !current.metadata()?.file_type().is_symlink() {
+            return Err(io::Error::other("The link changed while opening it."));
+        }
+        Ok(target)
+    }
+}
 
 #[cfg(windows)]
 fn open_local(
@@ -451,7 +496,6 @@ fn open_local(
     directory: bool,
     read: bool,
 ) -> io::Result<OpenedLocalFile> {
-    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
     use std::path::Prefix;
     use winsafe::co::DRIVE;
 
@@ -468,12 +512,26 @@ fn open_local(
     ) {
         return Err(io::Error::other("This location has no local drive."));
     }
+    open_windows(path, directory, read, None)?.ok_or_else(|| {
+        io::Error::other("This location needs a download before it can be previewed.")
+    })
+}
+
+#[cfg(windows)]
+fn open_windows(
+    path: &Path,
+    directory: bool,
+    read: bool,
+    consent: Option<&mut dyn FnMut(ClickedChatFileConsent<'_>) -> bool>,
+) -> io::Result<Option<OpenedLocalFile>> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+
     if directory {
         let mut directories = open_directories(path, true)?;
         let file = directories
             .pop()
             .ok_or_else(|| io::Error::other("Choose a folder within the drive."))?;
-        return Ok(OpenedLocalFile { file, directories });
+        return Ok(Some(OpenedLocalFile { file, directories }));
     }
     let parent = path
         .parent()
@@ -482,22 +540,67 @@ fn open_local(
     let file = File::options()
         .access_mode(0)
         .share_mode(3)
-        .custom_flags(OPEN_REPARSE_POINT | OPEN_NO_RECALL)
+        .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT | OPEN_NO_RECALL)
         .open(path)?;
     let info = file.metadata()?;
-    if !info.is_file() || info.file_attributes() & UNSAFE_FILE_ATTRIBUTES != 0 {
+    if info.file_type().is_symlink() {
+        return Err(windows_link(path, file, directories));
+    }
+    if !info.is_file() {
+        return Err(not_regular_file());
+    }
+    let attrs = info.file_attributes() & UNSAFE_FILE_ATTRIBUTES;
+    // Rust's safe metadata exposes the symlink bit, not the general reparse
+    // tag. An offline attribute cannot identify a reparse provider.
+    if attrs & 0x400 != 0 {
         return Err(io::Error::other(
-            "Choose an ordinary local file inside the Chat's folder.",
+            "This file provider cannot be previewed safely.",
         ));
     }
+    let download = attrs != 0;
+    let pinned_download = if download {
+        let Some(consent) = consent else {
+            return Ok(None);
+        };
+        const FILE_EXECUTE: u32 = 0x20;
+        let pinned = File::options()
+            .access_mode(FILE_EXECUTE)
+            .share_mode(1)
+            .custom_flags(OPEN_REPARSE_POINT | OPEN_NO_RECALL)
+            .open(path)?;
+        let pinned_info = pinned.metadata()?;
+        if !same_file(&file, &pinned)?
+            || pinned_info.file_type().is_symlink()
+            || pinned_info.file_attributes() & UNSAFE_FILE_ATTRIBUTES != attrs
+        {
+            return Err(io::Error::other("The file changed while opening it."));
+        }
+        if pinned_info.len() > LOCAL_IMAGE_BYTES {
+            return Err(io::Error::other("This file is too large to preview."));
+        }
+        if !consent(ClickedChatFileConsent::Download(path)) {
+            return Ok(None);
+        }
+        Some(pinned)
+    } else {
+        None
+    };
     let file = if read {
+        let flags = if download {
+            OPEN_REPARSE_POINT
+        } else {
+            OPEN_REPARSE_POINT | OPEN_NO_RECALL
+        };
         let readable = File::options()
             .read(true)
             .share_mode(3)
-            .custom_flags(OPEN_REPARSE_POINT | OPEN_NO_RECALL)
+            .custom_flags(flags)
             .open(path)?;
+        let opened = readable.metadata()?;
         if !same_file(&file, &readable)?
-            || readable.metadata()?.file_attributes() & UNSAFE_FILE_ATTRIBUTES != 0
+            || !opened.is_file()
+            || opened.file_type().is_symlink()
+            || (!download && opened.file_attributes() & UNSAFE_FILE_ATTRIBUTES != 0)
         {
             return Err(io::Error::other("The file changed while opening it."));
         }
@@ -505,7 +608,10 @@ fn open_local(
     } else {
         file
     };
-    Ok(OpenedLocalFile { file, directories })
+    let mut directories = directories;
+    // Keep the placeholder's original identity pinned through the content read.
+    directories.extend(pinned_download);
+    Ok(Some(OpenedLocalFile { file, directories }))
 }
 
 #[cfg(windows)]
@@ -627,11 +733,26 @@ impl Workspace {
     }
 
     pub fn chat_has_local_file(&self, chat_id: &str, path: &Path) -> Result<bool, Error> {
+        Ok(self.chat_local_file_presence(chat_id, path)? == Some(true))
+    }
+
+    /// An inconclusive passive check permits a separate deliberate Open action.
+    pub fn chat_local_file_presence(
+        &self,
+        chat_id: &str,
+        path: &Path,
+    ) -> Result<Option<bool>, Error> {
         let chat = self.chat(chat_id)?;
         let Ok(scoped) = ScopedPath::new(Path::new(&chat.execution_folder), path) else {
-            return Ok(false);
+            return Ok(None);
         };
-        Ok(open_local(&scoped.root, &scoped.root.join(&scoped.path), false, false).is_ok())
+        Ok(
+            match open_local(&scoped.root, &scoped.root.join(&scoped.path), false, false) {
+                Ok(_) => Some(true),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Some(false),
+                Err(_) => None,
+            },
+        )
     }
 
     pub fn chat_preview_local_file(
@@ -641,30 +762,235 @@ impl Workspace {
     ) -> Result<ChatLocalFilePreview, Error> {
         let chat = self.chat(chat_id)?;
         let scoped = ScopedPath::new(Path::new(&chat.execution_folder), path)?;
-        let bytes = scoped.read(LOCAL_IMAGE_BYTES)?;
-        if let Some(src) = local_image(&bytes) {
-            return Ok(ChatLocalFilePreview::Image { src });
-        }
-        if path
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
-            && let Ok(text) = std::str::from_utf8(&bytes)
-            && super::attachments::is_svg(text)
-        {
-            return Ok(ChatLocalFilePreview::Svg {
-                text: text.to_owned(),
-            });
-        }
-        if bytes.len() as u64 > DIFF_FILE_BYTES {
-            return Err(invalid("This text file is too large to preview."));
-        }
-        if !bytes.contains(&0)
-            && let Ok(text) = String::from_utf8(bytes)
-        {
-            return Ok(ChatLocalFilePreview::Text { text });
-        }
-        Ok(ChatLocalFilePreview::Unsupported)
+        preview_local_bytes(path, scoped.read(LOCAL_IMAGE_BYTES)?)
     }
+}
+
+fn preview_local_bytes(path: &Path, bytes: Vec<u8>) -> Result<ChatLocalFilePreview, Error> {
+    if let Some(src) = local_image(&bytes) {
+        return Ok(ChatLocalFilePreview::Image { src });
+    }
+    if path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
+        && let Ok(text) = std::str::from_utf8(&bytes)
+        && super::attachments::is_svg(text)
+    {
+        return Ok(ChatLocalFilePreview::Svg {
+            text: text.to_owned(),
+        });
+    }
+    if bytes.len() as u64 > DIFF_FILE_BYTES {
+        return Err(invalid("This text file is too large to preview."));
+    }
+    if !bytes.contains(&0)
+        && let Ok(text) = String::from_utf8(bytes)
+    {
+        return Ok(ChatLocalFilePreview::Text { text });
+    }
+    Ok(ChatLocalFilePreview::Unsupported)
+}
+
+/// Consent applies only to this invocation and cannot be serialized or reused.
+#[derive(Debug, Clone, Copy)]
+pub enum ClickedChatFileConsent<'a> {
+    Network(&'a Path),
+    Download(&'a Path),
+}
+
+/// One deliberate desktop activation, with consent requested before protected I/O.
+pub fn preview_clicked_chat_file(
+    folder: &Path,
+    path: &Path,
+    mut consent: impl FnMut(ClickedChatFileConsent<'_>) -> bool,
+) -> Result<Option<ChatLocalFilePreview>, Error> {
+    let mut path = path;
+    let mut base = if path.is_absolute() {
+        PathBuf::new()
+    } else {
+        clicked_path_syntax(folder)?
+    };
+    while let Ok(rest) = path.strip_prefix("..") {
+        if !base.pop() {
+            return Err(not_regular_file().into());
+        }
+        path = rest;
+    }
+    let path = base.join(clicked_path_syntax(path).map_err(|_| not_regular_file())?);
+    let parent = path
+        .parent()
+        .filter(|_| path.is_absolute())
+        .ok_or_else(not_regular_file)?;
+    let opened = open_clicked(parent, &path, &mut consent)?;
+    opened
+        .map(|file| preview_local_bytes(&path, file.read(LOCAL_IMAGE_BYTES)?))
+        .transpose()
+}
+
+#[cfg(not(windows))]
+fn clicked_path_syntax(path: &Path) -> Result<PathBuf, Error> {
+    local_path_syntax(path)
+}
+
+#[cfg(not(windows))]
+fn open_clicked(
+    parent: &Path,
+    path: &Path,
+    _consent: &mut dyn FnMut(ClickedChatFileConsent<'_>) -> bool,
+) -> io::Result<Option<OpenedLocalFile>> {
+    open_local(parent, path, false, true).map(Some)
+}
+
+#[cfg(windows)]
+fn clicked_path_syntax(path: &Path) -> Result<PathBuf, Error> {
+    use std::path::Prefix;
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return local_path_syntax(path);
+    };
+    let Prefix::UNC(server, share) = prefix.kind() else {
+        return local_path_syntax(path);
+    };
+    let bad = || invalid("Choose an ordinary file on a named network share.");
+    let server = server.to_str().ok_or_else(bad)?;
+    let share = share.to_str().ok_or_else(bad)?;
+    let valid_name = |name: &str| {
+        !name.is_empty()
+            && !name.starts_with('.')
+            && !name.ends_with('.')
+            && name
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b".-_$".contains(&c))
+    };
+    if !valid_name(server)
+        || !valid_name(share)
+        || ["pipe", "mailslot", "ipc$"]
+            .iter()
+            .any(|name| share.eq_ignore_ascii_case(name))
+    {
+        return Err(bad());
+    }
+    let mut components = path.components();
+    components.next();
+    components.next();
+    let tail = local_path_syntax(components.as_path())?;
+    if tail.as_os_str().is_empty() || tail.is_absolute() {
+        return Err(bad());
+    }
+    Ok(PathBuf::from(format!(r"\\{server}\{share}\")).join(tail))
+}
+
+#[cfg(windows)]
+fn open_approved_network<T>(
+    path: &Path,
+    consent: &mut dyn FnMut(ClickedChatFileConsent<'_>) -> bool,
+    open: impl FnOnce(&mut dyn FnMut(ClickedChatFileConsent<'_>) -> bool) -> io::Result<Option<T>>,
+) -> io::Result<Option<T>> {
+    if !consent(ClickedChatFileConsent::Network(path)) {
+        return Ok(None);
+    }
+    open(consent)
+}
+
+#[cfg(windows)]
+fn mounted_windows_path(path: &Path, drive: u8) -> io::Result<PathBuf> {
+    use std::os::windows::process::CommandExt;
+
+    let unavailable = || {
+        io::Error::other(
+            "This drive's location could not be verified. Use the file's direct network path.",
+        )
+    };
+    let system = winsafe::GetSystemDirectory().map_err(io::Error::other)?;
+    // With no arguments mountvol lists the local Mount Manager's volume paths.
+    // It never receives the drive from the Chat or resolves a mapped drive.
+    let list = Command::new(Path::new(&system).join("mountvol.exe"))
+        .creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0)
+        .output()?;
+    if !list.status.success() {
+        return Err(unavailable());
+    }
+    let root = format!("{}:\\", char::from(drive));
+    let mut volume = None;
+    for line in String::from_utf8_lossy(&list.stdout).lines().map(str::trim) {
+        if let Some(guid) = line
+            .strip_prefix(r"\\?\Volume{")
+            .and_then(|line| line.strip_suffix(r"}\"))
+        {
+            volume = uuid::Uuid::parse_str(guid).ok();
+        } else if line.eq_ignore_ascii_case(&root) {
+            let volume = volume.ok_or_else(unavailable)?;
+            let relative = path.strip_prefix(&root).map_err(io::Error::other)?;
+            return Ok(PathBuf::from(format!(r"\\?\Volume{{{volume}}}\")).join(relative));
+        }
+    }
+    Err(unavailable())
+}
+
+#[cfg(windows)]
+fn open_clicked(
+    _parent: &Path,
+    path: &Path,
+    consent: &mut dyn FnMut(ClickedChatFileConsent<'_>) -> bool,
+) -> io::Result<Option<OpenedLocalFile>> {
+    use std::path::Prefix;
+
+    let mut path = path.to_owned();
+    let mut links = Vec::<(WindowsLink, PathBuf)>::new();
+    for _ in 0..8 {
+        let Some(Component::Prefix(prefix)) = path.components().next() else {
+            return Err(io::Error::other("This location has no local drive."));
+        };
+        let mut confirm = |request: ClickedChatFileConsent<'_>| {
+            let request = match request {
+                ClickedChatFileConsent::Download(_) => ClickedChatFileConsent::Download(&path),
+                other => other,
+            };
+            consent(request)
+                && links
+                    .iter()
+                    .all(|(link, target)| link.target().is_ok_and(|actual| actual == *target))
+        };
+        let (result, opened_path) = match prefix.kind() {
+            Prefix::UNC(..) => (
+                open_approved_network(&path, &mut confirm, |consent| {
+                    open_windows(&path, false, true, Some(consent))
+                }),
+                path.clone(),
+            ),
+            Prefix::Disk(drive) => {
+                let opened_path = mounted_windows_path(&path, drive)?;
+                (
+                    open_windows(&opened_path, false, true, Some(&mut confirm)),
+                    opened_path,
+                )
+            }
+            _ => return Err(io::Error::other("Choose an ordinary file.")),
+        };
+        let link = match result {
+            Ok(result) => return Ok(result),
+            Err(error) => error.downcast::<WindowsLink>()?,
+        };
+        let target = link.target()?;
+        let suffix = opened_path
+            .strip_prefix(&link.path)
+            .map_err(io::Error::other)?;
+        let parent = path
+            .ancestors()
+            .nth(suffix.components().count())
+            .and_then(Path::parent)
+            .ok_or_else(|| io::Error::other("The link has no parent folder."))?;
+        let actual = if let Some(path) = target
+            .to_str()
+            .and_then(|path| path.strip_prefix(r"\\?\UNC\"))
+        {
+            PathBuf::from(format!(r"\\{path}"))
+        } else {
+            parent.join(&target)
+        };
+        path = clicked_path_syntax(&actual.join(suffix)).map_err(io::Error::other)?;
+        links.push((link, target));
+    }
+    Err(io::Error::other("This file path crosses too many links."))
 }
 
 const DIFF_FILE_BYTES: u64 = 1024 * 1024;
@@ -1539,6 +1865,66 @@ mod tests {
         fs::rename(&folder, &moved).unwrap();
         fs::create_dir(&folder).unwrap();
         assert!(bound.verify(&folder).is_err());
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn a_declined_network_path_does_not_reach_the_first_open() {
+        let path = Path::new(r"\\file-server\share\scratch.txt");
+        let probes = Cell::new(0);
+        let inspect = |_: &mut dyn FnMut(ClickedChatFileConsent<'_>) -> bool| {
+            probes.set(probes.get() + 1);
+            Ok(Some(42))
+        };
+        for allowed in [false, true] {
+            let opened = open_approved_network(
+                path,
+                &mut |request| {
+                    assert_eq!(probes.get(), 0);
+                    assert!(
+                        matches!(request, ClickedChatFileConsent::Network(target) if target == path)
+                    );
+                    allowed
+                },
+                inspect,
+            )
+            .unwrap();
+            assert_eq!(opened, allowed.then_some(42));
+            assert_eq!(probes.get(), usize::from(allowed));
+        }
+    }
+
+    #[test]
+    fn an_offline_file_requires_separate_download_consent() {
+        use winsafe::co::FILE_ATTRIBUTE;
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("offline.txt");
+        fs::write(&path, "offline fixture").unwrap();
+        winsafe::SetFileAttributes(path.to_str().unwrap(), FILE_ATTRIBUTE::OFFLINE).unwrap();
+        for allowed in [false, true] {
+            let asked = Cell::new(false);
+            let result = preview_clicked_chat_file(fixture.path(), &path, |request| {
+                assert!(!asked.replace(true));
+                assert!(
+                    matches!(request, ClickedChatFileConsent::Download(target) if target == path)
+                );
+                allowed
+            })
+            .unwrap();
+            assert!(asked.get());
+            assert_eq!(
+                result,
+                allowed.then(|| ChatLocalFilePreview::Text {
+                    text: "offline fixture".into()
+                })
+            );
+        }
+        winsafe::SetFileAttributes(path.to_str().unwrap(), FILE_ATTRIBUTE::NORMAL).unwrap();
     }
 }
 
