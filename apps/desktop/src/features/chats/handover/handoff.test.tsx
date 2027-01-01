@@ -153,7 +153,7 @@ test("Send hands off once, and never as an ordinary message", async () => {
   expect(ordinary).not.toHaveBeenCalled();
 });
 
-test("a failed send keeps the words and the pick, and the line says why", async () => {
+test("a failed send keeps the words and the pick, and says why", async () => {
   const { box, pickReviewer, write, enter } = await open({
     send: async () => {
       throw new ChatError("failed", "The Chat Host is not running.");
@@ -162,8 +162,10 @@ test("a failed send keeps the words and the pick, and the line says why", async 
   await pickReviewer();
   write(WORDS);
   enter();
-  // The sentence about what will happen gives way to why it did not.
-  await waitFor(() => expect(line(/takes over with this message/)).toBeNull());
+  // Said as every other send that failed is, above the box.
+  expect((await screen.findByRole("alert")).textContent).toMatch(
+    /send the message/,
+  );
   expect(box().value).toBe(WORDS);
   expect(
     screen.getByRole("button", { name: "Stay with Builder" }),
