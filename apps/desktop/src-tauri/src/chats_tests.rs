@@ -12649,6 +12649,13 @@ async fn editing_a_message_from_before_the_chat_moved_branches_on_that_turns_har
         Some("Work".to_owned())
     );
 
+    // The valid edit opens a fork and then opens the new Chat to submit its message.
+    // Wait for that submission before counting opens for the stale edit.
+    tokio::time::timeout(Duration::from_secs(10), f.fake.wait_for_submissions(3))
+        .await
+        .unwrap();
+    assert!(f.submitted()[2].ends_with("Second message edited"));
+
     // A window with the earlier edit target can still send it after Codex returns
     // under the system login and reports the same native ID.
     let stale_edit = edit();
