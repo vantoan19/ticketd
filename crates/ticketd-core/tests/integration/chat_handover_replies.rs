@@ -72,9 +72,15 @@ impl Chat {
     }
 
     fn begin_to(&mut self, agent: &str) -> String {
+        let id = self.propose(agent);
+        self.f.released(&id);
+        id
+    }
+
+    /// Begun, with the outgoing side not released yet.
+    fn propose(&mut self, agent: &str) -> String {
         let request_id = self.next("handover");
-        let id = self
-            .f
+        self.f
             .workspace
             .begin_chat_handover(&BeginHandover {
                 cancel_restart: None,
@@ -87,9 +93,7 @@ impl Chat {
                 timing: HandoverTiming::Now,
             })
             .unwrap()
-            .id;
-        self.f.released(&id);
-        id
+            .id
     }
 
     /// Continues a pending handover and lets the new Agent finish its first Turn.
@@ -669,26 +673,25 @@ impl Chat {
 }
 
 #[test]
-fn an_earlier_agents_service_change_adds_nothing_after_the_handover_but_does_after_cancel() {
+fn a_service_change_is_finished_before_the_handover_and_told_only_if_it_is_cancelled() {
     for accepted in [true, false] {
         let mut c = chat();
         let reviewer = c.f.reviewer.clone();
         let (running, _) = c.start(None, "Update the note");
         let change = c.open_change();
         c.end(running);
-        let handover = c.begin_to(&reviewer);
+        let handover = c.propose(&reviewer);
+        assert!(
+            c.f.workspace.record_chat_release(&handover).is_err(),
+            "nobody takes over while a change is being sent"
+        );
+        c.settle_change(&change);
+        c.f.workspace.record_chat_release(&handover).unwrap();
         if accepted {
             c.accept(&handover);
         } else {
             c.f.workspace.cancel_chat_handover(&handover).unwrap();
         }
-        assert!(
-            c.f.workspace
-                .pending_connector_change_notes(&c.f.chat)
-                .unwrap()
-                .is_empty()
-        );
-        c.settle_change(&change);
         assert_eq!(
             c.f.workspace
                 .pending_connector_change_notes(&c.f.chat)

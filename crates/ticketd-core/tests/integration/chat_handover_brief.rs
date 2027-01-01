@@ -641,7 +641,7 @@ fn a_command_left_behind_by_a_stop_is_listed_as_it_was_run_and_can_be_removed() 
         unfinished,
         [
             "`npm run serve`: No result was recorded. Check before running it again.",
-            "`tail -f server.log`: No result was recorded. Check before running it again.",
+            "`tail …`: No result was recorded. Check before running it again.",
         ]
     );
 
@@ -675,6 +675,58 @@ fn a_command_left_behind_by_a_stop_is_listed_as_it_was_run_and_can_be_removed() 
     }
     let brief = f.brief(&handover);
     assert!(bodies(&brief).iter().any(|body| body.contains("npm test")));
+}
+
+#[test]
+fn no_excerpt_holds_a_secret_written_into_a_command() {
+    let mut f = fixture();
+    f.said("Deploy it", "Deploying.");
+    for (step, command, state) in [
+        (
+            "tested",
+            r#"{"command":"cd api && STRIPE_KEY=HUNTER2 npm test","exitCode":0}"#,
+            ChatToolState::Completed,
+        ),
+        (
+            "sent",
+            r#"{"command":"curl -H \"Authorization: Bearer HUNTER2\" https://x.test"}"#,
+            ChatToolState::Running,
+        ),
+        (
+            "deployed",
+            r#"{"command":"deploy --token HUNTER2"}"#,
+            ChatToolState::Unknown,
+        ),
+    ] {
+        f.step(step, command, state);
+    }
+    // Known only by a title, which may repeat the command.
+    f.observe(vec![ChatObservation::BackgroundTaskStarted {
+        native_id: "titled".into(),
+        run_id: None,
+        kind: BackgroundTaskKind::Command,
+        owner: None,
+        tool_id: None,
+        turn_id: Some(format!("turn-{}", f.said)),
+        title: Some("login HUNTER2".into()),
+        command: None,
+        output_file: None,
+    }]);
+    let handover = f.handover();
+
+    let brief = f.brief(&handover);
+
+    let bodies = bodies(&brief);
+    for shown in [
+        "`npm test` ended with exit code 0.",
+        "`curl …`: No result was recorded. Check before running it again.",
+        "`deploy …`: No result was recorded. Check before running it again.",
+        "A background command: No result was recorded. Check before running it again.",
+    ] {
+        assert!(bodies.contains(&shown), "{shown}: {bodies:?}");
+    }
+    let sent = format!("{brief:?}{:?}", brief.as_context());
+    assert!(!sent.contains("HUNTER2"), "{sent}");
 }
 
 #[test]
@@ -733,7 +785,7 @@ fn test_results_and_open_effects_come_from_records_and_missing_ones_read_as_unkn
         failed.source,
         Some(ticketd_core::BriefSource::Turn(turn.clone()))
     );
-    assert!(record("`cargo test -p core`: No exit code was recorded").caution);
+    assert!(record("`cargo test …`: No exit code was recorded").caution);
     assert!(
         record("`./deploy.sh`: No result was recorded. Check before running it again.").caution
     );

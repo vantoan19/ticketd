@@ -8,7 +8,8 @@ use ticketd_core::today::{PlanningHelper, TodayAction, TodayBucket, TodayDelegat
 use ticketd_core::{
     BeginHandover, ChatDispatch, ChatObservation, ChatSubmissionIntent, ChatTurnState,
     ContextSectionKind, ContinueHandover, Error, HandoverBlockerCode, HandoverPhase,
-    HandoverReview, HandoverTiming, HandoverTo, NewChat, WriteRequest, WriteResult,
+    HandoverReview, HandoverTiming, HandoverTo, NewChat, Status, TicketPatch, WriteRequest,
+    WriteResult,
 };
 
 use crate::chat_handover_continue::{Fixture, acknowledged, ended, fixture, started};
@@ -17,6 +18,28 @@ use crate::chat_handover_continue::{Fixture, acknowledged, ended, fixture, start
 fn given_a_todo(f: &mut Fixture) -> String {
     let today = f.workspace.today_day(chrono::Local::now()).unwrap();
     let row = add_todo(f, TodayBucket::Date(today));
+    give(f, row)
+}
+
+/// A ticket on Today's list, given to this Chat.
+fn given_a_ticket(f: &mut Fixture) -> (String, String) {
+    let today_is = f.workspace.today_day(chrono::Local::now()).unwrap();
+    let ticket = f.workspace.create_ticket("Check the receipts").unwrap();
+    let WriteResult::Today(added) = today(
+        f,
+        TodayAction::Add {
+            target: TodayTarget::ticket(ticket.reference.clone()),
+            note: None,
+            day: Some(TodayBucket::Date(today_is)),
+            tomorrow: false,
+        },
+    ) else {
+        panic!("a to-do");
+    };
+    (give(f, added.todo.id), ticket.reference)
+}
+
+fn give(f: &mut Fixture, row: String) -> String {
     let request = uuid::Uuid::new_v4();
     let revision = f.workspace.today_todo_for_start(&row).unwrap().revision;
     f.workspace
@@ -290,6 +313,97 @@ fn a_todo_that_ends_while_its_chat_changes_hands_stops_continue_and_keeps_the_dr
             review.notes
         );
         f.workspace.claim_chat_handover(&again).unwrap();
+    }
+}
+
+#[test]
+fn a_ticket_todo_stops_continue_only_when_it_was_taken_away() {
+    type Change = fn(&mut Fixture, &str, &str);
+    fn move_to(f: &mut Fixture, ticket: &str, status: Status) {
+        f.workspace
+            .change_ticket(
+                ticket,
+                TicketPatch {
+                    status: Some(status),
+                    ..TicketPatch::default()
+                },
+            )
+            .unwrap();
+    }
+    // What happens to the ticket between begin and Continue, and what refuses it.
+    let changes: [(&str, Change, Option<&str>); 6] = [
+        (
+            "in review",
+            |f, _, ticket| move_to(f, ticket, Status::InReview),
+            None,
+        ),
+        (
+            "done",
+            |f, _, ticket| move_to(f, ticket, Status::Done),
+            None,
+        ),
+        (
+            "blocked",
+            |f, _, ticket| {
+                let blocker = f.workspace.create_ticket("Comes first").unwrap();
+                f.workspace
+                    .add_dependency(&blocker.reference, ticket, None)
+                    .unwrap();
+            },
+            None,
+        ),
+        (
+            "ticked by hand",
+            |f, row, _| {
+                let day = f.workspace.today_day(chrono::Local::now()).unwrap();
+                today(
+                    f,
+                    TodayAction::Done {
+                        row: row.into(),
+                        day: Some(TodayBucket::Date(day)),
+                        undo: false,
+                    },
+                );
+            },
+            Some("The to-do is already done."),
+        ),
+        (
+            "canceled",
+            |f, _, ticket| move_to(f, ticket, Status::Canceled),
+            Some("The ticket was canceled."),
+        ),
+        (
+            "in Trash",
+            |f, _, ticket| {
+                f.workspace.set_trashed(ticket, true, None).unwrap();
+            },
+            Some("The to-do’s record is unavailable."),
+        ),
+    ];
+    for (name, change, refusal) in changes {
+        let mut f = fixture();
+        f.said(None, "Check the receipts", "first");
+        let (row, ticket) = given_a_ticket(&mut f);
+        let id = begin(&mut f, HandoverTiming::Now).unwrap();
+        f.released(&id);
+        let (unread, _) = request(&mut f, &id);
+
+        change(&mut f, &row, &ticket);
+
+        match refusal {
+            None => {
+                f.workspace
+                    .claim_chat_handover(&unread)
+                    .unwrap_or_else(|error| panic!("{name}: {error}"));
+            }
+            Some(words) => {
+                let refused = f.workspace.claim_chat_handover(&unread).expect_err(name);
+                assert!(refused.to_string().contains(words), "{name}: {refused}");
+                assert_eq!(f.phase(&id), HandoverPhase::Review, "{name}");
+                let draft = f.workspace.chat_handover(&id).unwrap().draft;
+                assert_eq!(draft, "Check duplicate charges.", "{name}");
+            }
+        }
     }
 }
 
@@ -698,4 +812,78 @@ fn switching_only_the_harness_is_refused_by_kind_and_where_an_agent_would_be_dro
         ))
         .unwrap();
     begin(&mut f, HandoverTiming::Now).unwrap();
+}
+
+#[test]
+fn switching_the_harness_alone_never_drops_the_agent_who_plans_here() {
+    let mut f = fixture();
+    let planner = f.reviewer.clone();
+    plans(
+        &f,
+        &f.chat,
+        &PlanningHelper::Agent {
+            id: planner.clone(),
+        },
+    );
+    f.said(Some(&planner), "Plan the week", "first");
+    let answering = |f: &Fixture| {
+        f.workspace
+            .chat_agents(&f.chat)
+            .unwrap()
+            .answering
+            .map(|agent| agent.id)
+    };
+    assert_eq!(answering(&f), None, "a plain message is not the planner's");
+    let codex = |agent_id: Option<String>| HandoverTo {
+        agent_id,
+        harness: Some("codex".into()),
+        ..HandoverTo::default()
+    };
+
+    let blocker = f
+        .workspace
+        .chat_handover_blocker(&f.chat, &codex(None))
+        .unwrap()
+        .expect("the planning Agent would be left out");
+    assert_eq!(blocker.code, HandoverBlockerCode::OtherHarness);
+    assert!(
+        blocker.message.contains("Reviewer is responsible"),
+        "{}",
+        blocker.message
+    );
+
+    // The same Agent on the other Harness goes on, and planning again works.
+    let id = f
+        .workspace
+        .begin_chat_handover(&BeginHandover {
+            cancel_restart: None,
+            request_id: "switch".into(),
+            chat_id: f.chat.clone(),
+            to: codex(Some(planner.clone())),
+            timing: HandoverTiming::Now,
+        })
+        .unwrap()
+        .id;
+    f.released(&id);
+    let (go_on, _) = request(&mut f, &id);
+    let message = f
+        .workspace
+        .claim_chat_handover(&go_on)
+        .unwrap()
+        .message_id
+        .unwrap();
+    f.workspace
+        .record_chat_dispatch(
+            &f.chat,
+            &message,
+            "opening",
+            ChatDispatch::Direct(ChatSubmissionIntent::NewTurn),
+            None,
+        )
+        .unwrap();
+    f.observe(vec![acknowledged("opening")]);
+    assert_eq!(answering(&f), Some(planner.clone()));
+    f.workspace
+        .prepare_chat_input("today-suggest:again", &f.chat, Some(&planner), &[])
+        .unwrap();
 }

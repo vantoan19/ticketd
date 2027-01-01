@@ -128,6 +128,25 @@ pub(crate) fn planning_chat(connection: &Connection, chat: &str) -> Result<bool,
     )?)
 }
 
+/// The saved Agent a planning Chat plans with; `None` for any other Chat, and where
+/// the ordinary Agent of a Harness plans.
+pub(crate) fn planning_agent(connection: &Connection, chat: &str) -> Result<Option<String>, Error> {
+    let helper: Option<String> = connection
+        .query_row(
+            "SELECT helper FROM today_planning_chats WHERE chat_id = ?1",
+            [chat],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(match helper {
+        Some(saved) => match serde_json::from_str(&saved)? {
+            PlanningHelper::Agent { id } => Some(id),
+            PlanningHelper::App { .. } => None,
+        },
+        None => None,
+    })
+}
+
 pub(crate) fn planning_owns(
     connection: &Connection,
     chat: &str,

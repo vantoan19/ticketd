@@ -5089,7 +5089,7 @@ impl Chats {
             if !source.folder_managed && worktree_id.is_none() {
                 folder_argument(&source.execution_folder)?;
             }
-            let mut merged_links = source.links.clone();
+            let mut merged_links = workspace.chat_links_to_carry(&source, &input.message_id)?;
             for link in input.links.into_iter().map(ChatLink::from) {
                 if !merged_links.contains(&link) {
                     merged_links.push(link);

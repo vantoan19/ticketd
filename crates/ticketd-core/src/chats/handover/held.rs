@@ -61,26 +61,18 @@ const NAMED_REQUEST: &str = "SELECT a.rowid FROM chat_agent_requests a
     ORDER BY a.rowid LIMIT 1";
 
 fn hold_sql(holding: Holding) -> String {
-    let (agent_id, agent_name, harness, older, waiting) = match holding {
-        // A message with an unknown delivery is saved too: a resend goes to the same
-        // one. Only the delivered and the set aside have nobody left to reach.
+    let (agent_id, agent_name, harness, older) = match holding {
         Holding::ForSource => (
             "h.from_agent_id",
             "h.from_agent_name",
             "h.from_harness",
             "<",
-            "m.role = 'user' AND m.sub_agent_id IS NULL
-             AND NOT EXISTS (
-                 SELECT 1 FROM chat_submission_attempts s WHERE s.message_id = m.id
-                 AND (s.delivery = 'acknowledged' OR s.turn_id IS NOT NULL
-                      OR s.decision = 'discarded'))",
         ),
         Holding::ForDestination => (
             "COALESCE(h.to_agent_id, h.from_agent_id)",
             "COALESCE(h.to_agent_name, h.from_agent_name)",
             "h.to_harness",
             ">",
-            UNSENT_CHAT_INPUT,
         ),
     };
     // A message an earlier handover holds keeps its first recipient.
@@ -95,7 +87,7 @@ fn hold_sql(holding: Holding) -> String {
          JOIN chat_messages opening ON opening.id = h.message_id
          JOIN chat_messages m ON m.chat_id = h.chat_id AND m.rowid {older} opening.rowid
          LEFT JOIN chat_agent_requests r ON r.rowid = ({NAMED_REQUEST})
-         WHERE h.id = ?1 AND {waiting}"
+         WHERE h.id = ?1 AND {UNSENT_CHAT_INPUT}"
     )
 }
 
@@ -175,7 +167,7 @@ fn kind(
     let reply: bool = connection
         .prepare_cached(
             "SELECT EXISTS(SELECT 1 FROM agent_requests r
-             JOIN request_outcomes ro ON ro.id = r.resume_command
+             JOIN request_outcomes ro ON ro.id = COALESCE(r.resume_command, r.id)
              WHERE r.chat_id = ?1 AND ro.outcome = json_quote(?2))",
         )?
         .query_row([chat_id, message_id], |row| row.get(0))?;

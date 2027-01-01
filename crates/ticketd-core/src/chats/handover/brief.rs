@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use super::commands::{runs_tests, shown_command};
 use super::{ChatHandover, HandoverPhase, invalid, read_one, recovery, workspace_generation};
 use crate::chats::addressing::{final_words, quoted};
 use crate::harnesses::{HARNESS_DESCRIPTORS, find_descriptor};
@@ -22,9 +23,8 @@ const LISTED_LEFT_OUT: usize = 50;
 const RECORDS: usize = 10;
 /// The longest words one edit may hold, so that nothing unbounded is saved.
 const EDIT_CHARS: usize = 8 * THREAD_CHARS;
-/// Steps searched for commands, and how much of one command is shown.
+/// Steps searched for commands.
 const STEPS_READ: i64 = 500;
-const COMMAND_CHARS: usize = 120;
 
 /// What an excerpt is.
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -263,65 +263,6 @@ impl Excerpt {
         ]);
         section
     }
-}
-
-/// The first line of a command, without a shell wrapper or settings put before it.
-/// Settings can hold secrets.
-fn shown_command(command: &str) -> String {
-    let mut command = command.trim();
-    if let Some((shell, rest)) = command.split_once(" -lc ")
-        && shell.ends_with("sh")
-    {
-        command = rest.trim().trim_matches(['\'', '"']);
-    }
-    let line = command.lines().next().unwrap_or_default();
-    let words: Vec<&str> = line
-        .split_whitespace()
-        .skip_while(|word| {
-            word.split_once('=').is_some_and(|(name, _)| {
-                !name.is_empty() && name.chars().all(|c| c.is_ascii_uppercase() || c == '_')
-            }) || *word == "env"
-                || *word == "export"
-        })
-        .collect();
-    let line = words.join(" ");
-    if chars(&line) > COMMAND_CHARS {
-        format!("{}…", line.chars().take(COMMAND_CHARS).collect::<String>())
-    } else {
-        line
-    }
-}
-
-fn runs_tests(command: &str) -> bool {
-    const RUNNERS: [&str; 20] = [
-        "npm test",
-        "npm run test",
-        "pnpm test",
-        "yarn test",
-        "bun test",
-        "cargo test",
-        "cargo nextest",
-        "go test",
-        "pytest",
-        "python -m pytest",
-        "vitest",
-        "npx vitest",
-        "jest",
-        "npx jest",
-        "dotnet test",
-        "make test",
-        "mvn test",
-        "swift test",
-        "rspec",
-        "./scripts/check",
-    ];
-    command.split(['&', ';', '|']).any(|part| {
-        let part = shown_command(part);
-        RUNNERS.iter().any(|runner| {
-            part.strip_prefix(runner)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', ':']))
-        })
-    })
 }
 
 /// How a saved Step's command ended, read from the fields the Harness gave, never from
@@ -737,8 +678,8 @@ impl Chat<'_> {
         let mut statement = self.connection.prepare_cached(
             "SELECT k.id, k.position, k.turn_id, k.started_at,
                     COALESCE(k.command,
-                        CASE WHEN json_valid(s.input) THEN json_extract(s.input, '$.command') END,
-                        k.title)
+                        CASE WHEN json_valid(s.input) THEN json_extract(s.input, '$.command') END),
+                    k.title
              FROM chat_background_tasks k LEFT JOIN chat_tools s ON s.id = k.tool_id
              WHERE k.chat_id = ?1 AND k.position > ?2 AND k.kind = 'command'
                  AND k.exit_code IS NULL AND k.state IN ('running', 'stopped', 'lost')
@@ -747,11 +688,16 @@ impl Chat<'_> {
         let mut rows = statement.query(params![self.id, self.fresh, RECORDS as i64])?;
         let mut records = Vec::new();
         while let Some(row) = rows.next()? {
-            let Some(command) = row.get::<_, Option<String>>(4)? else {
+            // A task known only by its title is not named by it: a title can be the command.
+            let command: Option<String> = row.get(4)?;
+            let shown = match &command {
+                Some(command) => format!("`{}`", shown_command(command)),
+                None => "A background command".to_owned(),
+            };
+            let Some(known_by) = command.or(row.get(5)?) else {
                 continue;
             };
-            let shown = shown_command(&command);
-            if !seen.insert(command) {
+            if !seen.insert(known_by) {
                 continue;
             }
             let id: String = row.get(0)?;
@@ -759,7 +705,7 @@ impl Chat<'_> {
                 format!("task:{id}"),
                 BriefKind::Effect,
                 "Unfinished command",
-                format!("`{shown}`: No result was recorded. Check before running it again."),
+                format!("{shown}: No result was recorded. Check before running it again."),
             );
             excerpt.section.at = row.get(3)?;
             excerpt.section.source = row.get::<_, Option<String>>(2)?.map(BriefSource::Turn);
@@ -833,6 +779,32 @@ pub(crate) fn not_passed_on(
         .map(|left_out| serde_json::from_str(&left_out))
         .transpose()?
         .unwrap_or_default())
+}
+
+impl Workspace {
+    /// The links a Chat that starts from `message_id` of `source` takes along. From the
+    /// last accepted handoff on, what the person left out of it stays behind.
+    pub fn chat_links_to_carry(
+        &self,
+        source: &crate::Chat,
+        message_id: &str,
+    ) -> Result<Vec<crate::ChatLink>, Error> {
+        let since = since_handover(&self.connection, &source.id)?;
+        let after = since > 0
+            && self.connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM chat_messages WHERE id = ?1 AND position >= ?2)",
+                params![message_id, since],
+                |row| row.get(0),
+            )?;
+        let mut links = source.links.clone();
+        if after {
+            let left_out = not_passed_on(&self.connection, &source.id, None)?;
+            links.retain(|link| {
+                !left_out.contains(&record_section(&source.id, link.kind, &link.id))
+            });
+        }
+        Ok(links)
+    }
 }
 
 /// The id of a linked record's section: what the review shows and `left_out` names.

@@ -5,6 +5,7 @@
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 use super::ChatTurn;
 use crate::{Error, Workspace};
@@ -23,8 +24,9 @@ pub struct TurnHarnesses(Vec<TurnHarness>);
 impl TurnHarnesses {
     /// Adds the Turns of `other` that this list does not have.
     pub fn merge(&mut self, other: &Self) {
+        let known: HashSet<String> = self.0.iter().map(|turn| turn.turn_id.clone()).collect();
         for turn in &other.0 {
-            if !self.0.iter().any(|known| known.turn_id == turn.turn_id) {
+            if !known.contains(&turn.turn_id) {
                 self.insert(turn.clone());
             }
         }

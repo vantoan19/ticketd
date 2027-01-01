@@ -21,6 +21,7 @@ use crate::{Addressing, Error, Workspace};
 mod access;
 mod brief;
 mod claim;
+mod commands;
 mod destination;
 mod draft;
 mod held;
@@ -42,7 +43,7 @@ pub use held::{HeldChatMessage, HeldMessageKind};
 pub(crate) use held::{held_ids, saved_recipient};
 pub(crate) use owner::accepted_owner;
 pub use owner::{ChatResponsible, HandoverBlocker, HandoverBlockerCode, ResponsibleAgent};
-pub(crate) use recovery::{CLOSED_OPENING, require_not_closed_opening};
+pub(crate) use recovery::{OPENING, require_not_closed_opening, require_not_opening};
 pub use review::{HandoverReview, HandoverSection, PartVersion};
 pub(crate) use settle::{Evidence, settle_opening};
 

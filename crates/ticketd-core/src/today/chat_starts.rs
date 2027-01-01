@@ -477,31 +477,32 @@ impl Workspace {
         if owner.device_id != workspace_generation(&self.connection)? {
             return over("The to-do was given to an agent on another computer.");
         }
-        // The same rules a start goes by.
-        let startable = self
-            .today_todo_for_start(row)
-            .and_then(|todo| match &todo.target {
-                TodayTarget::Record { id, .. } => {
-                    self.check_ticket_start(id, Some(chat_id), None, None, None)
-                }
-                _ => Ok(()),
-            });
-        match startable {
-            Ok(()) if owner.answered => Ok(TodayWork::Answered),
-            Ok(()) => Ok(TodayWork::Open),
-            Err(Error::InvalidToday(reason)) => {
-                let mut sentence = reason.chars();
-                let first = sentence
-                    .next()
-                    .map(|first| first.to_uppercase().to_string());
-                Ok(TodayWork::Over(format!(
-                    "{}{}.",
-                    first.unwrap_or_default(),
-                    sentence.as_str()
-                )))
-            }
-            Err(error) => Err(error),
+        // Not the rules of a start: the question is whether the work is still owed.
+        if owner.answered {
+            return Ok(TodayWork::Answered);
         }
+        let source = self.today_source(&todo.target)?;
+        if source.trashed || source.missing || source.archived {
+            return over("The to-do’s record is unavailable.");
+        }
+        match source.status {
+            Some(crate::Status::Canceled) => return over("The ticket was canceled."),
+            Some(crate::Status::Duplicate) => {
+                return over("The ticket was marked as a duplicate.");
+            }
+            _ => {}
+        }
+        if let super::TodayBucket::Date(day) = todo.bucket
+            && let Some(tick_day) = self.latest_tick(&todo)?
+            && tick_day >= day
+        {
+            return match super::load_tick(&self.connection, &todo.id, tick_day)? {
+                // Done ticked it: the Agent at work did that, and its answer is still to come.
+                Some(tick) if tick.automatic => Ok(TodayWork::Answered),
+                _ => over("The to-do is already done."),
+            };
+        }
+        Ok(TodayWork::Open)
     }
 
     fn newest_today_chat(&self, row: &str) -> Result<Option<String>, Error> {

@@ -6,9 +6,10 @@
 use rusqlite::{Connection, params};
 use ticketd_core::{
     AddressedInput, Addressing, AgentChanges, AgentHarness, BeginHandover, BriefEdit, ChatCatchUp,
-    ChatDispatch, ChatItem, ChatObservation, ChatOwner, ChatRecord, ChatSessionOrigin,
-    ChatSubmissionIntent, ChatTurnState, ContinueHandover, Error, HandoverBlockerCode,
-    HandoverPhase, HandoverTiming, HandoverTo, NewChat, RunsWith, Workspace, WriteRequest,
+    ChatDispatch, ChatItem, ChatLink, ChatLinkKind, ChatObservation, ChatOwner, ChatRecord,
+    ChatSessionOrigin, ChatSubmissionIntent, ChatTurnState, ContinueHandover, Error,
+    HandoverBlockerCode, HandoverPhase, HandoverTiming, HandoverTo, NewAdvice, NewBranchChat,
+    NewChat, RunsWith, Workspace, WriteRequest,
 };
 
 pub(crate) struct Fixture {
@@ -276,6 +277,68 @@ pub(crate) fn acknowledged(attempt: &str) -> ChatObservation {
     ChatObservation::SubmissionAcknowledged {
         attempt_id: attempt.into(),
     }
+}
+
+#[test]
+fn the_message_that_opened_a_handoff_cannot_be_edited_into_a_new_chat() {
+    let mut f = fixture();
+    f.said(None, "Fix the retry", "ordinary");
+    let (_, opening) = f.sent();
+    f.observe(vec![
+        identified("taken-over"),
+        started("opening-turn"),
+        ChatObservation::SubmissionProcessing {
+            attempt_id: "opening".into(),
+            turn_id: "opening-turn".into(),
+        },
+        ChatObservation::TurnBranchPoint {
+            turn_id: "opening-turn".into(),
+            branch_point_id: "chain".into(),
+        },
+        ended("opening-turn"),
+    ]);
+    f.said(None, "And the tests?", "taken-over");
+
+    let targets = f.workspace.chat_branch_targets(&f.chat).unwrap();
+    let editable: Vec<String> = f
+        .workspace
+        .chat_history(&f.chat, i64::MAX, 100)
+        .unwrap()
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            ChatItem::Message(message) if targets.contains_key(&message.id) => {
+                Some(message.text.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(editable, ["Fix the retry", "And the tests?"]);
+
+    let chat = f.chat.clone();
+    let refused = f
+        .workspace
+        .create_chat_for_branch(
+            "branch",
+            NewBranchChat {
+                chat: NewChat {
+                    title: None,
+                    harness: "claude-code".into(),
+                    execution_folder: "/work/app".into(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+                source_chat_id: &chat,
+                source_message_id: &opening,
+                forked_native_session_id: None,
+                codex_account: None,
+                effective_settings: None,
+                worktree_id: None,
+            },
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("edited into a new Chat"), "{refused}");
 }
 
 #[test]
@@ -872,4 +935,112 @@ fn the_guide_and_each_linked_record_are_parts_of_the_review() {
     let section = format!("chat:{}:{record}", f.chat);
     assert!(parts.contains(&section.as_str()), "{parts:?}");
     assert!(parts.contains(&record.as_str()), "{parts:?}");
+}
+
+/// The Chat's linked tickets, one of which the person leaves out of the handoff.
+fn handed_over_without_one_record(f: &mut Fixture) -> (ChatLink, ChatLink, String) {
+    let mut link = |title: &str| {
+        let link = ChatLink {
+            kind: ChatLinkKind::Ticket,
+            id: f.workspace.create_ticket(title).unwrap().id,
+        };
+        f.workspace
+            .set_chat_link(&f.chat, link.clone(), true)
+            .unwrap();
+        link
+    };
+    let (kept, left) = (link("Retry"), link("Billing"));
+    let id = f.begin();
+    let mut request = f.request(&id, "continue", "Check duplicate charges.");
+    request.left_out = vec![format!("chat:{}:record:ticket:{}", f.chat, left.id)];
+    let opening = f
+        .workspace
+        .claim_chat_handover(&request)
+        .unwrap()
+        .message_id
+        .unwrap();
+    f.workspace
+        .record_chat_dispatch(
+            &f.chat,
+            &opening,
+            "opening",
+            ChatDispatch::Direct(ChatSubmissionIntent::NewTurn),
+            None,
+        )
+        .unwrap();
+    f.observe(vec![acknowledged("opening")]);
+    (kept, left, opening)
+}
+
+#[test]
+fn a_chat_branched_after_a_handoff_takes_no_record_that_was_left_out() {
+    let mut f = fixture();
+    f.said(None, "Fix the retry", "ordinary");
+    let before = f
+        .workspace
+        .chat_history(&f.chat, i64::MAX, 100)
+        .unwrap()
+        .items
+        .iter()
+        .find_map(|item| match item {
+            ChatItem::Message(message) => Some(message.id.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let (kept, left, _) = handed_over_without_one_record(&mut f);
+    let after = f
+        .workspace
+        .save_chat_input(Some("after"), &f.chat, "And the tests?")
+        .unwrap()
+        .id;
+    let source = f.workspace.chat(&f.chat).unwrap();
+
+    let carried = |message: &str| f.workspace.chat_links_to_carry(&source, message).unwrap();
+
+    assert_eq!(carried(&after), std::slice::from_ref(&kept));
+    // Before the handoff the earlier Agent's session goes on, with all it had.
+    assert_eq!(carried(&before), [kept, left]);
+}
+
+#[test]
+fn an_adviser_asked_after_a_handoff_takes_no_record_that_was_left_out() {
+    let mut f = fixture();
+    f.workspace
+        .update_agent(
+            &f.reviewer,
+            AgentChanges {
+                advisers: Some(vec![f.security.clone()]),
+                ..AgentChanges::default()
+            },
+        )
+        .unwrap();
+    let (kept, _, _) = handed_over_without_one_record(&mut f);
+    let reviewer = f.reviewer.clone();
+    f.workspace
+        .set_chat_participant(&f.chat, Some(&reviewer))
+        .unwrap();
+    f.observe(vec![
+        identified("taken-over"),
+        started("asking-turn"),
+        ChatObservation::SubmissionProcessing {
+            attempt_id: "opening".into(),
+            turn_id: "asking-turn".into(),
+        },
+    ]);
+    f.workspace
+        .request_advice(NewAdvice {
+            request_id: "advice".into(),
+            lead_chat_id: f.chat.clone(),
+            adviser: f.security.clone(),
+            question: "Can a retry charge twice?".into(),
+        })
+        .unwrap();
+
+    let attempt = f
+        .workspace
+        .dispatch_advice(0, 1_000_000, |_| false)
+        .unwrap()
+        .remove(0);
+
+    assert_eq!(f.workspace.chat(&attempt.chat_id).unwrap().links, [kept]);
 }

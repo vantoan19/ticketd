@@ -700,6 +700,8 @@ impl Workspace {
                             continue;
                         }
                         let lead_chat = workspace.chat(&request.advice.lead_chat_id)?;
+                        let links = workspace
+                            .chat_links_to_carry(&lead_chat, &request.advice.lead_message_id)?;
                         let chat = crate::chats::create_chat_in(
                             &workspace.connection,
                             None,
@@ -708,7 +710,7 @@ impl Workspace {
                                 harness: adviser.runs_with.harness.as_str().to_owned(),
                                 execution_folder: lead_chat.execution_folder,
                                 folder_managed: false,
-                                links: lead_chat.links,
+                                links,
                             },
                         )?;
                         let command = Uuid::new_v4().to_string();

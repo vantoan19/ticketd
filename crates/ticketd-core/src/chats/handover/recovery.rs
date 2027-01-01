@@ -16,7 +16,7 @@ const CLOSED_MESSAGE: &str = "This message was part of a handoff that was not co
 pub(crate) const CLOSED_OPENING: &str = "EXISTS (SELECT 1 FROM chat_handovers h
      WHERE h.message_id = m.id AND (h.set_aside_at IS NOT NULL OR h.phase = 'cancelled'))";
 
-/// Refuses to send, resend or branch from a message a handover gave up on.
+/// Refuses to send or resend a message a handover gave up on.
 pub(crate) fn require_not_closed_opening(
     connection: &Connection,
     message_id: &str,
@@ -28,6 +28,28 @@ pub(crate) fn require_not_closed_opening(
         .query_row([message_id], |row| row.get(0))?;
     if closed {
         return Err(Error::Chat(CLOSED_MESSAGE.to_owned()));
+    }
+    Ok(())
+}
+
+/// Holds for message `m` that opened a handover, accepted or not. What came before it
+/// is another's session, and its words were reviewed for whoever took over, so no new
+/// Chat is branched from it.
+pub(crate) const OPENING: &str =
+    "EXISTS (SELECT 1 FROM chat_handovers h WHERE h.message_id = m.id)";
+
+pub(crate) fn require_not_opening(connection: &Connection, message_id: &str) -> Result<(), Error> {
+    let opening: bool = connection
+        .prepare_cached(&format!(
+            "SELECT EXISTS(SELECT 1 FROM chat_messages m WHERE m.id = ?1 AND {OPENING})"
+        ))?
+        .query_row([message_id], |row| row.get(0))?;
+    if opening {
+        return Err(Error::Chat(
+            "This message was written for a handoff, so it cannot be sent again or edited \
+             into a new Chat. Write a new message instead."
+                .to_owned(),
+        ));
     }
     Ok(())
 }

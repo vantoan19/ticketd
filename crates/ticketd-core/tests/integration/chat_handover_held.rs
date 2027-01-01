@@ -472,7 +472,7 @@ fn a_stop_after_continue_keeps_the_queue_paused() {
 }
 
 #[test]
-fn a_delivery_that_is_unknown_is_resent_only_to_whom_it_was_for() {
+fn a_delivery_that_is_unknown_is_set_aside_before_the_handover_and_never_sent() {
     let mut f = fixture();
     f.said(None, "Fix the retry", "ordinary");
     let chat = f.chat.clone();
@@ -484,15 +484,43 @@ fn a_delivery_that_is_unknown_is_resent_only_to_whom_it_was_for() {
         attempt_id: "lost".into(),
         detail: None,
     }]);
+    let id = f
+        .workspace
+        .begin_chat_handover(&BeginHandover {
+            cancel_restart: None,
+            request_id: "begin".into(),
+            chat_id: chat.clone(),
+            to: HandoverTo {
+                agent_id: Some(f.reviewer.clone()),
+                ..HandoverTo::default()
+            },
+            timing: HandoverTiming::Now,
+        })
+        .unwrap()
+        .id;
+    assert!(
+        f.workspace.record_chat_release(&id).is_err(),
+        "nobody takes over while it is undecided"
+    );
 
-    hand_over(&mut f);
+    f.workspace
+        .discard_uncertain_chat_submission(&chat, &lost)
+        .unwrap();
+    f.workspace.record_chat_release(&id).unwrap();
+    let request = f.request(&id, "continue", "Take over.");
+    let opening = f
+        .workspace
+        .claim_chat_handover(&request)
+        .unwrap()
+        .message_id
+        .unwrap();
+    f.workspace
+        .record_chat_dispatch(&chat, &opening, "opening", direct(), None)
+        .unwrap();
+    f.observe(vec![identified("opening-session"), acknowledged("opening")]);
 
     assert!(held(&f).is_empty(), "it is not waiting");
-    assert!(f.history().contains(&"did this arrive".to_owned()));
-    assert_eq!(recipient(&f, &lost), None, "not the new Agent");
-
-    f.observe(vec![acknowledged("lost")]);
-    assert!(held(&f).is_empty());
+    assert!(queue(&f).is_empty());
     assert!(f.history().contains(&"did this arrive".to_owned()));
 }
 
@@ -528,30 +556,34 @@ fn a_ticket_sent_back_becomes_ordinary_words_once_it_is_sent_to_somebody() {
 
 #[test]
 fn a_question_saved_for_a_discussion_cannot_be_sent_from_here_yet() {
-    let mut f = fixture();
-    let chat = f.chat.clone();
-    let question = wait(&mut f, "resumed", None, "What did you find?");
-    f.database()
-        .execute(
-            "INSERT INTO agent_requests
-                 (id, discussion_id, agent_id, agent_name, chat_id, question, excluded,
-                  approved, question_entry_id, generation, resume_command)
-             VALUES ('asked', 'd', ?1, 'Security', ?2, 'What did you find?', '[]', '[]',
-                  'e', 'g', 'resumed')",
-            params![f.security, chat],
-        )
-        .unwrap();
-    hand_over(&mut f);
+    // A question's message is saved under the request's ID, and once it was resumed
+    // under the command that did so.
+    for (saved_as, resumed) in [("asked", None), ("resumed", Some("resumed"))] {
+        let mut f = fixture();
+        let chat = f.chat.clone();
+        let question = wait(&mut f, saved_as, None, "What did you find?");
+        f.database()
+            .execute(
+                "INSERT INTO agent_requests
+                     (id, discussion_id, agent_id, agent_name, chat_id, question, excluded,
+                      approved, question_entry_id, generation, resume_command)
+                 VALUES ('asked', 'd', ?1, 'Security', ?2, 'What did you find?', '[]', '[]',
+                      'e', 'g', ?3)",
+                params![f.security, chat, resumed],
+            )
+            .unwrap();
+        hand_over(&mut f);
 
-    let list = held(&f);
-    assert_eq!(list[0].kind, HeldMessageKind::Reply);
-    assert!(list[0].cannot_send.is_some());
-    assert!(matches!(
-        f.workspace
-            .release_held_chat_input("release", &chat, &question, None),
-        Err(Error::Chat(_))
-    ));
-    f.workspace.withdraw_chat_input(&chat, &question).unwrap();
+        let list = held(&f);
+        assert_eq!(list[0].kind, HeldMessageKind::Reply);
+        assert!(list[0].cannot_send.is_some());
+        assert!(matches!(
+            f.workspace
+                .release_held_chat_input("release", &chat, &question, None),
+            Err(Error::Chat(_))
+        ));
+        f.workspace.withdraw_chat_input(&chat, &question).unwrap();
+    }
 }
 
 #[test]

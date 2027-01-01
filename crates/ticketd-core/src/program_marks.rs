@@ -380,7 +380,8 @@ pub(crate) fn forget_deleted_chats(connection: &Connection) -> Result<(), Error>
     for entry in entries {
         let entry = entry?;
         let name = entry.file_name();
-        let Some(chat_id) = name.to_str() else {
+        // Only folders named as Chats are ours; anything else is left where it is.
+        let Some(chat_id) = name.to_str().filter(|name| Uuid::parse_str(name).is_ok()) else {
             continue;
         };
         if exists
@@ -523,6 +524,8 @@ mod tests {
         crate::chats::delete_where(&transaction, "1", &[]).unwrap();
         transaction.commit().unwrap();
 
+        // A file the system left beside the folders ends nothing.
+        fs::write(marks.directory.parent().unwrap().join(".DS_Store"), "x").unwrap();
         forget_deleted_chats(&workspace.connection).unwrap();
         assert!(marks.directory.exists());
 

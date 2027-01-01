@@ -4842,7 +4842,7 @@ impl Workspace {
             "worktree_id": worktree_id,
         });
         self.chat_write(|connection| {
-            handover::require_not_closed_opening(connection, source_message_id)?;
+            handover::require_not_opening(connection, source_message_id)?;
             let created =
                 create_chat_with_request(connection, Some(command_id), chat, request, codex_account)?;
             connection.execute(
@@ -4961,14 +4961,14 @@ impl Workspace {
                 "SELECT id, turn_id
                    FROM chat_messages m
                   WHERE chat_id = ?1
-                    AND NOT {CLOSED_OPENING}
+                    AND NOT {OPENING}
                     AND position > ?2
                     AND role = 'user'
                     AND sub_agent_id IS NULL
                     AND queue_position IS NULL
                     AND editing = 0
                   ORDER BY position ASC",
-                CLOSED_OPENING = handover::CLOSED_OPENING
+                OPENING = handover::OPENING
             ))?;
             let messages: Vec<(String, Option<String>)> = msg_stmt
                 .query_map(params![chat_id, since], |row| {

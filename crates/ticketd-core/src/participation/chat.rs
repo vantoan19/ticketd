@@ -378,7 +378,15 @@ impl Workspace {
                 }
                 _ => None,
             };
-            let answering = workspace.chat_owner(chat_id)?.agent.map(|agent| agent.id);
+            // A plain message typed in a planning Chat reaches the ordinary Agent until
+            // somebody took the Chat over, so nobody is named as answering it before.
+            let owner = workspace.chat_owner(chat_id)?;
+            let unnamed_planner = owner.handover_id.is_none()
+                && crate::today::planning_chat(&workspace.connection, chat_id)?;
+            let answering = owner
+                .agent
+                .map(|agent| agent.id)
+                .filter(|_| !unnamed_planner);
             let (follows, followed_by) = workspace.chat_follow_ups(chat_id)?;
             let mut agents = ChatAgents {
                 choices: Vec::new(),

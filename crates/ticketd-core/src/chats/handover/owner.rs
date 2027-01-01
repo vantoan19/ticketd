@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{HandoverTo, kinds::Taker, open};
 use crate::chats::{background_tasks, read_chat};
+use crate::today::planning_agent;
 use crate::{Chat, Error, Workspace};
 
 /// Said of a Chat a run that has ended still owns: replying in it takes it over.
@@ -206,6 +207,9 @@ impl Workspace {
                 )?
                 .query_row([chat_id], |row| row.get(0))
                 .optional()?);
+        }
+        if let Some(planner) = planning_agent(&self.connection, chat_id)? {
+            return Ok(Some(planner));
         }
         match self.chat_started_for(chat_id)? {
             Some(to) => Ok(Some(to.agent_id)),
