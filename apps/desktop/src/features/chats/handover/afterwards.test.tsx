@@ -22,6 +22,7 @@ import type { HandoverState } from "@/features/chats/handover/state";
 import { ResumeDialog } from "@/features/chats/dialogs";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import { StatusLineRegion } from "@/components/ui/status-line";
+import { formatTime } from "@/lib/format";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -154,6 +155,7 @@ test("a reply the next Agent may not read is read by the person only, and stays 
 });
 
 test("a handoff that was set aside leaves its mark and the words", async () => {
+  const at = "2027-01-01T10:48:00Z";
   await open(
     {},
     {
@@ -161,7 +163,7 @@ test("a handoff that was set aside leaves its mark and the words", async () => {
         {
           kind: "user",
           id: "m1",
-          at: "2027-01-01T10:48:00Z",
+          at,
           text: "Check for duplicate charges.",
           delivery: "set_aside",
           handoff: { to: party("mock-reviewer", "Reviewer"), set_aside: true },
@@ -169,17 +171,42 @@ test("a handoff that was set aside leaves its mark and the words", async () => {
       ],
     },
   );
-  expect(
-    screen
-      .getAllByRole("separator")
-      .filter((one) =>
-        one.textContent?.includes(
-          "Handoff to Reviewer set aside. It may have arrived",
-        ),
-      ),
-  ).toHaveLength(1);
+  const divider = screen.getByRole("separator", {
+    name: `Handoff to Reviewer set aside. It may have arrived ${formatTime(new Date(at))}`,
+  });
+  expect(divider.textContent).toContain(
+    "Handoff to Reviewer set aside. It may have arrived",
+  );
   expect(screen.getByText("Check for duplicate charges.")).toBeTruthy();
   expect(screen.queryByText("Not confirmed · set aside")).toBeNull();
+});
+test("a handoff divider names the handoff, both Harnesses and the local time", async () => {
+  const at = "2027-01-01T10:48:00Z";
+  await open(
+    {},
+    {
+      items: [
+        {
+          kind: "handover",
+          id: "handover:cross-harness",
+          handover_id: "cross-harness",
+          at,
+          from: BUILDER,
+          to: {
+            ...party("mock-reviewer", "Reviewer"),
+            harness: { id: "claude-code", name: "Claude Code" },
+          },
+          parts: 0,
+        },
+      ],
+    },
+  );
+
+  expect(
+    screen.getByRole("separator", {
+      name: `Builder (Codex) handed off to Reviewer (Claude Code) ${formatTime(new Date(at))}`,
+    }),
+  ).toBeTruthy();
 });
 
 test("an Automation's Chat offers neither an Agent nor another Harness", async () => {

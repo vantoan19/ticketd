@@ -312,14 +312,19 @@ export function PrivateReplies({
 
 /** Where a handoff was given up on before anyone knew whether it arrived. */
 export function SetAsideDivider({ to, at }: { to: HandoverParty; at: string }) {
+  const id = useId();
   return (
-    <div className="chat-divider handover-divider w-full" role="separator">
+    <div
+      className="chat-divider handover-divider w-full"
+      role="separator"
+      aria-labelledby={`${id}-warning ${id}-time`}
+    >
       <span>
-        <span>
+        <span id={`${id}-warning`}>
           Handoff to <strong>{nameOf(to)}</strong> set aside. It may have
           arrived
         </span>
-        <span>{formatTime(new Date(at))}</span>
+        <span id={`${id}-time`}>{formatTime(new Date(at))}</span>
       </span>
     </div>
   );
