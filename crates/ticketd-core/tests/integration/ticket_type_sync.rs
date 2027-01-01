@@ -23,7 +23,10 @@ fn change_setup(workspace: &mut Workspace, request_id: &str, change: SetupChange
         SetupAnswer::Applied(applied) => return applied.change,
         SetupAnswer::Review(preview) => request.basis = Some(preview.basis),
     }
-    match workspace.change_setup(request_id, &request).unwrap() {
+    match workspace
+        .change_setup(&format!("{request_id}-confirmed"), &request)
+        .unwrap()
+    {
         SetupAnswer::Applied(applied) => applied.change,
         SetupAnswer::Review(_) => panic!("current preview should be accepted"),
     }

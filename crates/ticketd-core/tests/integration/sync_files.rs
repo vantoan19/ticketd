@@ -24,11 +24,12 @@ fn export_all(workspace: &Workspace) -> Vec<(String, String)> {
     files
 }
 
-/// Applies files in the given order, then once more for records whose targets arrived later.
+/// A reversed import can wait first for a type, then for the ticket that names it.
 #[allow(clippy::unwrap_used)] // Test setup; a failure here fails the test.
 fn import_all(workspace: &mut Workspace, files: &[(String, String)]) {
-    for round in 0..2 {
-        let mut missing = Vec::new();
+    let mut missing = Vec::new();
+    for _ in 0..3 {
+        missing.clear();
         for (path, text) in files {
             let record = SyncRecord::parse(text).unwrap();
             missing.extend(
@@ -39,10 +40,11 @@ fn import_all(workspace: &mut Workspace, files: &[(String, String)]) {
                     .map(|target| (path.clone(), target)),
             );
         }
-        if round == 1 {
-            assert_eq!(missing, []);
+        if missing.is_empty() {
+            return;
         }
     }
+    assert_eq!(missing, []);
 }
 
 #[test]
