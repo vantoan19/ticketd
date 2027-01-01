@@ -34,8 +34,7 @@ use crate::participation::answered_by;
 use crate::{
     AgentRequestState, ArtifactDesignStatus, ArtifactOriginChat, ArtifactType, ChatSettledResult,
     ChatTurnState, DesignScreen, DiscussionEntry, DiscussionThread, Error, FileLocator,
-    FileRevisionRef,
-    Workspace, artifact_links, write_scope,
+    FileRevisionRef, Workspace, artifact_links, write_scope,
 };
 
 /// The entry of a turn that answered a comment with its last words is cut here.
@@ -968,7 +967,11 @@ fn by(entry: &DiscussionEntry) -> &str {
 
 /// A place of a Design in words an Agent can use: pixels of the screen where the list
 /// says its size, else the share of it. A locator counts in ten-thousandths.
-pub(crate) fn area(screens: &[DesignScreen], screen: &str, [x, y, width, height]: [u32; 4]) -> String {
+pub(crate) fn area(
+    screens: &[DesignScreen],
+    screen: &str,
+    [x, y, width, height]: [u32; 4],
+) -> String {
     match screens.iter().find(|each| each.id == screen) {
         Some(screen) => {
             let across = |at: u32| (at * screen.width + 5_000) / 10_000;
@@ -1649,12 +1652,10 @@ impl Workspace {
         artifact_id: &str,
         version_id: &str,
     ) -> Result<Vec<DesignScreen>, Error> {
-        Ok(
-            match self.artifact_design(artifact_id, Some(version_id))? {
-                ArtifactDesignStatus::Ready { design } => design.screens,
-                _ => Vec::new(),
-            },
-        )
+        Ok(match self.artifact_design(artifact_id, Some(version_id))? {
+            ArtifactDesignStatus::Ready { design } => design.screens,
+            _ => Vec::new(),
+        })
     }
 
     /// What an Ask says about what the person had in front of them, and how to answer.

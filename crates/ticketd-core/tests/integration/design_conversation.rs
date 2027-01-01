@@ -4,8 +4,8 @@
 #![allow(clippy::panic, clippy::unwrap_used)] // Test setup and assertions.
 
 use ticketd_core::{
-    DesignCommand, DesignTalkBody, DesignTalkEntry, DesignTalkFilter, DesignTalkMessage, DesignTalkPage,
-    DesignTalkQuery, FileLocator, Workspace,
+    DesignCommand, DesignTalkBody, DesignTalkEntry, DesignTalkFilter, DesignTalkMessage,
+    DesignTalkPage, DesignTalkQuery, FileLocator, Workspace,
 };
 
 use super::design_messages::{Sent, sent};

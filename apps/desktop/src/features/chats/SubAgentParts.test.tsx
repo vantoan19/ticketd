@@ -564,7 +564,10 @@ test("a turn ticketd just started shows why before any of its work", async () =>
 });
 
 /** The fixture's woken turn as a Continue, after a turn that ended with `marker`. */
-function continuedAfter(marker: { reason: "failed" | "stopped"; usage_limit?: true }) {
+function continuedAfter(marker: {
+  reason: "failed" | "stopped";
+  usage_limit?: true;
+}) {
   const base = fixtures().wakeStarting;
   const items = base.items ?? [];
   const woken = items.findIndex((item) => item.kind === "turn" && item.origin);

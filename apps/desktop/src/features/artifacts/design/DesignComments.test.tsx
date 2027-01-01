@@ -769,9 +769,7 @@ describe("comments on a Design", () => {
     });
     // The words first, then the part they are about.
     expect(tray.textContent).toContain(`Make it wider ${place.words}`);
-    expect(
-      screen.queryByRole("button", { name: /^Send comment/ }),
-    ).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Send comment/ })).toBeNull();
     const send = screen.getByRole<HTMLButtonElement>("button", {
       name: "Send",
     });
