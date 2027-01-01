@@ -5,14 +5,15 @@ use std::sync::Arc;
 
 use ticketd_chat_host::{Activity, ChatHost, HostError, SendMode, StartSettings};
 use ticketd_core::{
-    AgentRequest, AgentRequestState, ChangeTarget, DesignChanges, DesignLooking, DiscussionSource,
+    AgentRequest, AgentRequestState, ChangeTarget, ChatAttachmentContent, DesignChanges,
+    DesignLooking, DiscussionSource,
     DiscussionSourceKind, FileLocator, FirstMessage, NewAgentRequest, NewChat, NewSelection,
     TicketStart, Workspace,
 };
 
 use super::{
     AttachmentInput, ChatFailure, Chats, Created, LinkKind, LinkRef, NewChatInput, Outcome,
-    RESTORING_WORKSPACE, blocking, failed, lock, managed_chat_folders,
+    MAX_BACKUP_FILE_BYTES, RESTORING_WORKSPACE, blocking, failed, lock, managed_chat_folders,
 };
 use crate::chat_view::WORK_ON_LEAD;
 
@@ -130,6 +131,9 @@ pub struct DesignSendInput {
     /// The design question that `words` answer.
     #[serde(default)]
     pub answers: Option<String>,
+    /// Pictures and sketches added in the field; ordinary attachments of the message.
+    #[serde(default)]
+    pub attachments: Vec<AttachmentInput>,
     /// The harness's last choices on this computer, for a new Chat.
     #[serde(default)]
     pub model: Option<String>,
@@ -137,6 +141,21 @@ pub struct DesignSendInput {
     pub effort: Option<String>,
     #[serde(default)]
     pub permission: Option<String>,
+}
+
+/// The request's pictures as the message takes them, refused while nothing is written
+/// where `harness` cannot take them. Core checks the upload limit as the message is saved.
+fn request_files(
+    host: &ChatHost,
+    harness: &str,
+    files: Vec<AttachmentInput>,
+) -> Outcome<Vec<ChatAttachmentContent>> {
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    let files = Chats::decode_message_attachments("", files, MAX_BACKUP_FILE_BYTES)?;
+    host.check_attachment_input(harness, &files)?;
+    Ok(files)
 }
 
 /// Starts the Agent assigned to a ticket.
@@ -205,16 +224,20 @@ impl Chats {
             answers: input.answers,
         };
         let chats = Arc::clone(self);
+        let host = self.host_async().await?;
         match input.chat_id {
             Some(chat_id) => {
-                let host = self.host_async().await?;
                 let request_id = input.request_id.clone();
                 let target = chat_id.clone();
-                let words = blocking(move || -> Outcome<_> {
+                let sender = host.clone();
+                let (words, files) = blocking(move || -> Outcome<_> {
                     let mut workspace = chats.workspace()?;
+                    let harness = workspace.chat(&target)?.harness;
+                    let files = request_files(&sender, &harness, input.attachments)?;
                     save_hand_edits(&mut workspace, &request_id, &mut changes)?;
                     workspace.prepare_design_changes(&request_id, &target, &changes)?;
-                    Ok(workspace.design_changes_message(&request_id, &changes)?)
+                    let words = workspace.design_changes_message(&request_id, &changes)?;
+                    Ok((words, files))
                 })
                 .await
                 .map_err(|error| failed(error.to_string()))??;
@@ -224,7 +247,7 @@ impl Chats {
                     &words,
                     // A request made during work waits as "Next".
                     SendMode::AfterTurn,
-                    Vec::new(),
+                    files,
                     Vec::new(),
                 )
                 .await?;
@@ -252,6 +275,8 @@ impl Chats {
                         ),
                     };
                     chats.check_agent_app(&harness)?;
+                    // The new Chat's first message decodes them again, by the same rules.
+                    request_files(&host, &harness, input.attachments.clone())?;
                     save_hand_edits(&mut workspace, &request_id, &mut changes)?;
                     let message = workspace.design_changes_message(&request_id, &changes)?;
                     let found = workspace.design_answerers(&changes.artifact_id)?;
@@ -292,7 +317,7 @@ impl Chats {
                         worktree_id,
                         links,
                         message,
-                        attachments: Vec::new(),
+                        attachments: input.attachments,
                         notes: Vec::new(),
                         board,
                         model,
