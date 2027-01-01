@@ -21,7 +21,7 @@ const DESIGN_CSP: &str = concat!(
 
 const PASSIVE_DOCUMENT_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox;";
 const BRIDGE: &str = include_str!("bridge.js");
-const ANCHOR: &str = include_str!("anchor.js");
+pub(crate) const ANCHOR: &str = include_str!("anchor.js");
 const WORDS: &str = include_str!("words.js");
 const VALUES: &str = include_str!("values.js");
 const PARTS: &str = include_str!("parts.js");

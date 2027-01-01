@@ -9,12 +9,14 @@ use std::time::{Duration, Instant};
 use ticketd_chat_host::{CallerAdmission, caller_scratchpad};
 use ticketd_core::{
     ArtifactAttemptHtmlSession, ArtifactHtmlSession, DesignCommand, DesignLook, DesignLookPages,
-    DesignLookScreen, DesignLooked, DesignSeen, DrawnPage, Error, Workspace, design_faults,
+    DesignLookScreen, DesignLooked, DesignPartFound, DesignSeen, DrawnPage, Error, Workspace,
+    design_faults, design_part,
 };
 use ticketd_webview_snapshot::{Looked, Missed, Shot};
 
 use crate::command_dispatch::blocking;
 use crate::design_pictures::address;
+use crate::html_preview::ANCHOR;
 use crate::html_preview::{PreviewHost, PreviewSession};
 use crate::terminal::registry::OpenWorkspaceFn;
 
@@ -164,6 +166,59 @@ impl Looker {
         answer
     }
 
+    /// Where on the saved page of a screen the words of a part stand, read from the
+    /// drawn page. None where it cannot be drawn or the words are not there just once.
+    pub(crate) async fn find_part(
+        &self,
+        open_workspace: OpenWorkspaceFn,
+        design: String,
+        screen: String,
+        part: &str,
+    ) -> Option<DesignPartFound> {
+        let camera = self.camera.as_ref()?;
+        let page = {
+            let open_workspace = open_workspace.clone();
+            off_the_runtime(move || open_workspace()?.design_part_page(&design, &screen))
+                .await
+                .ok()
+                .flatten()?
+        };
+        let (preview, _pages) = self
+            .open_pages(
+                &open_workspace,
+                &page.artifact_id,
+                DesignLookPages::Version(page.version_id.clone()),
+            )
+            .await
+            .ok()?;
+        let viewport = (
+            page.width.clamp(1, LARGEST_VIEWPORT),
+            page.height.clamp(1, LARGEST_VIEWPORT),
+        );
+        let found = match address(&preview, &page.destination) {
+            Some(url) => {
+                let shot = Shot {
+                    url,
+                    viewport,
+                    width: page.width.clamp(64, WIDEST),
+                    dark: false,
+                    // The names a person picks a part by, from the code that the app's
+                    // own page reads them with.
+                    read: Some(format!(
+                        "(() => {{ {ANCHOR}; return previewAnchors(document).targets(); }})()"
+                    )),
+                };
+                tokio::time::timeout(self.limits.start_within, camera(shot))
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+            }
+            None => None,
+        };
+        self.previews.close(&preview.token);
+        design_part(&found?.report, part, viewport)
+    }
+
     async fn open_pages(
         &self,
         open_workspace: &OpenWorkspaceFn,
@@ -231,6 +286,7 @@ impl Looker {
                         ),
                         width: screen.width.clamp(64, WIDEST),
                         dark,
+                        read: None,
                     };
                     match tokio::time::timeout(time, camera(shot)).await {
                         Ok(looked) => looked,

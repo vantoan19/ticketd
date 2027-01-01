@@ -780,5 +780,6 @@ pub(super) fn read(
         notes,
         controls: design_controls,
         omitted: reader.omitted,
+        missing: None,
     })
 }

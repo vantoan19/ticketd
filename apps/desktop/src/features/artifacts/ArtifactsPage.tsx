@@ -76,6 +76,12 @@ export interface ArtifactsStore {
   ) => void;
 }
 
+/** A Chat's work on a Design shows on the canvas of the version it started from. */
+const onItsCanvas = (attempt: ArtifactAttempt) =>
+  attempt.artifact_type === "design" &&
+  !!attempt.chat_id &&
+  !!attempt.artifact_id;
+
 export function ArtifactsPage({
   places,
   links,
@@ -154,8 +160,9 @@ export function ArtifactsPage({
     ? attempts.value?.find((each) => each.id === place.open?.attempt)
     : place.open?.version
       ? undefined
-      : (attempts.value?.find((each) => each.state === "writing") ??
-        attempts.value?.find((each) => each.reason === "save_failed"));
+      : (attempts.value?.find(
+          (each) => each.state === "writing" && !onItsCanvas(each),
+        ) ?? attempts.value?.find((each) => each.reason === "save_failed"));
   const created = useRead(
     artifactAttemptRead,
     place.open?.attempt && !place.open.id ? place.open.attempt : skip,

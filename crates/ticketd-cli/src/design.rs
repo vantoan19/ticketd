@@ -1,5 +1,5 @@
-//! `design`: an Agent opens a Design, looks at it, answers its comments and saves a version
-//! of it through the running app, which knows from the live session who asks. This only
+//! `design`: an Agent opens a Design, looks at it, answers its comments, saves a version of
+//! it and asks about it through the running app, which knows from the live session who asks. This only
 //! parses and prints; a look without the app still checks the list of screens.
 
 use std::io::Write;
@@ -46,6 +46,26 @@ pub(super) enum Command {
         /// Draw them in the dark theme
         #[arg(long)]
         dark: bool,
+    },
+    /// Ask the person one question about the Design, after your work is saved
+    Ask {
+        /// The Artifact ID or its ticketd://artifact/… link
+        design: String,
+        /// One line: the question
+        #[arg(long)]
+        question: String,
+        /// The screen it is about, by the ID that open lists
+        #[arg(long)]
+        screen: Option<String>,
+        /// The part of that screen, in the part's own words
+        #[arg(long, requires = "screen")]
+        part: Option<String>,
+        /// A ready answer, up to three; the recommended one first
+        #[arg(long = "answer")]
+        answers: Vec<String>,
+        /// Repeat with the same ID to get the recorded result
+        #[arg(long)]
+        request_id: Option<String>,
     },
     /// Answer one comment of the request this turn answers
     Reply {
@@ -100,6 +120,29 @@ pub(super) fn run(
             },
             None,
         ),
+        Command::Ask {
+            design,
+            question,
+            screen,
+            part,
+            answers,
+            request_id,
+        } => {
+            let request_id = request_id.unwrap_or_else(|| Uuid::new_v4().to_string());
+            let retry = format!(
+                "Run `ticketd design ask` again with --request-id {request_id} to read the \
+                 result."
+            );
+            let command = DesignCommand::Ask {
+                design,
+                question,
+                screen,
+                part,
+                answers,
+                request_id,
+            };
+            (command, Some(retry))
+        }
         Command::Reply {
             design,
             comment,

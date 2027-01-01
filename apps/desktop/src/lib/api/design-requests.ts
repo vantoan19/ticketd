@@ -127,6 +127,8 @@ export type DesignSend = {
   model?: string;
   effort?: string;
   permission?: string;
+  /** The design question that `words` answer. */
+  answers?: string;
 };
 
 export const designRequests = {

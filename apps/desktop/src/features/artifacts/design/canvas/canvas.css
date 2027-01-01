@@ -333,6 +333,35 @@
 .design-left-out li + li {
   margin-top: 12px;
 }
+/* The names of what a screen lacks, on the screen itself. */
+.design-screen-missing {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% / var(--k));
+  margin: 0;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 0 var(--radius) 0 0;
+  background: var(--background);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  transform-origin: 0 100%;
+  scale: var(--k);
+  pointer-events: auto;
+}
+.design-screen-missing > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.design-screen-missing > svg {
+  flex: none;
+}
 .design-left-out small {
   color: var(--muted-foreground);
 }
