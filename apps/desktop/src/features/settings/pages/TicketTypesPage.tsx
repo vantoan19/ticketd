@@ -25,10 +25,8 @@ import { sectionMeta } from "@/features/settings/settings-sections";
 import { TicketTypeDetails } from "@/features/ticket-types/TicketTypeDetails";
 import { CompatibilityWarning, TagConversionOffer } from "./TagConversionOffer";
 import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
-import {
-  selectedStatusMoves,
-  StatusMappingRows,
-} from "@/features/workflow/StatusMappingRows";
+import { StatusMappingRows } from "@/features/workflow/StatusMappingRows";
+import { selectedStatusMoves } from "@/features/workflow/status-moves";
 import {
   WorkflowDeviceWarnings,
   WorkflowSetupReview,

@@ -41,7 +41,6 @@ export function StatusMappingRows({
                 onValueChange={(next) => onChange(key, next)}
               >
                 <SelectTrigger
-                  className="wf-mapping-destination"
                   aria-label={`New status for ${source.name}${destination ? ` in ${destination}` : ""}`}
                 >
                   <SelectValue />
@@ -62,14 +61,5 @@ export function StatusMappingRows({
         },
       )}
     </ul>
-  );
-}
-
-export function selectedStatusMoves(
-  groups: readonly MappingGroup[],
-  moves: StatusMoves,
-) {
-  return Object.fromEntries(
-    groups.map(({ key, suggested }) => [key, moves[key] ?? suggested.id]),
   );
 }

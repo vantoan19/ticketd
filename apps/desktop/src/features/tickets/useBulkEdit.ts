@@ -5,7 +5,7 @@ import {
   type Ticket,
   type TicketMetadata,
 } from "@/lib/api/client";
-import { TicketMoveContext } from "@/features/workflow/TicketMoveReview";
+import { TicketMoveContext } from "@/features/workflow/ticket-move-controller";
 import { ticketTypesClient } from "@/lib/api/ticket-types";
 import type { StatusLine } from "@/components/ui/use-status-line";
 import { ticketTypeUndo } from "./ticket-type-undo";

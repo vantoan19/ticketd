@@ -39,7 +39,7 @@ import {
 } from "@/features/tickets/board-columns";
 import { statusWord } from "@/lib/statuses";
 import { reminderPresets } from "@/features/tickets/reminder-presets";
-import { TicketMoveContext } from "@/features/workflow/TicketMoveReview";
+import { TicketMoveContext } from "@/features/workflow/ticket-move-controller";
 import { ticketTypeUndo } from "@/features/tickets/ticket-type-undo";
 import type { TicketCommandScope } from "@/lib/ticket-command-actions";
 import {
