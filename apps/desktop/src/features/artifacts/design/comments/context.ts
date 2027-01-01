@@ -26,6 +26,8 @@ export type OpenBox = {
 
 export type CanvasComments = {
   artifactId: string;
+  /** The version on screen. */
+  versionId: string;
   /** The list of screens on the canvas. */
   design: ArtifactDesign | null;
   /** Null where nothing can be sent: an older or unfinished version. */

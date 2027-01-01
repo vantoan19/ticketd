@@ -10,6 +10,8 @@ import { useWorkspaceChange } from "@/lib/workspace-change";
 export type CommentState = {
   /** What to say about it, if anything. */
   words: string | null;
+  /** The version its answer saved, which needs no words while it is on screen. */
+  answeredIn: string | null;
   /** Somebody works on it, so it is not sent again. */
   busy: boolean;
   /** A turn works on it now and has saved no version yet. */
@@ -55,6 +57,10 @@ export function commentStates(
     for (const comment of request.comments)
       states.set(comment.discussion_id, {
         words: words(request, comment.general),
+        answeredIn:
+          request.state === "answered" && !comment.general
+            ? (request.result?.version_id ?? null)
+            : null,
         busy:
           request.waiting_version !== null ||
           request.state === "waiting" ||

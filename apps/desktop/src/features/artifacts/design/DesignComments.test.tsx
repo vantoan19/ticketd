@@ -1106,6 +1106,35 @@ describe("a comment somebody works on", () => {
   });
 });
 
+describe("an opened comment that was answered", () => {
+  it.each([
+    ["v", null],
+    ["later", "Answered in v4"],
+  ])(
+    "names the version only when it is not the one on screen (%s)",
+    async (id, said) => {
+      mocked = true;
+      backend([], {
+        requests: [request({ result: { version_id: id, number: 4 } })],
+      });
+      open(marks({ pins: [sentPin("d1", "This button is too small.")] }));
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: "Comment 1 on Pay $54.00 button",
+        }),
+      );
+
+      const box = await screen.findByRole("dialog");
+      await within(box).findByRole("textbox", { name: "Reply" });
+      await waitFor(() =>
+        expect(within(box).queryByText(/^Answered/)?.textContent ?? null).toBe(
+          said,
+        ),
+      );
+    },
+  );
+});
+
 const question = {
   discussion_id: "q1",
   artifact_id: "a",

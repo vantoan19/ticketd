@@ -380,6 +380,7 @@ export function useCanvasComments({
 
   const context: CanvasComments = {
     artifactId,
+    versionId,
     design,
     writable: !!marks && !old,
     waiting,
