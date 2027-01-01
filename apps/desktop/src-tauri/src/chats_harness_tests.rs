@@ -475,6 +475,7 @@ async fn today_follow_up_uses_the_switched_harness_when_the_saved_app_is_missing
         submission.is_some()
     })
     .await;
+    f.chats.follow_planning_openings();
     let turn = NativeTurnId::new("planning-switch");
     for kind in [
         EventKind::TurnStarted {
