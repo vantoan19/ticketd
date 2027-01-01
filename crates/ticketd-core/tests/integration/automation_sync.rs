@@ -1496,15 +1496,9 @@ fn check_second_racing_revision(interruption: RecoveryInterruption) {
     assert!(merged.contains("\"tag\": \"regression\""), "{merged}");
 }
 
-#[test]
-fn a_type_automation_uses_schema_three_and_waits_for_its_type() {
-    use ticketd_core::{
-        Condition, NotifyTarget, SetupAnswer, SetupChange, SetupRequest, TypeEntries,
-    };
-
-    let (_dir, mut source) = plain_workspace();
-    let (_other_dir, mut other) = plain_workspace();
-    let SetupAnswer::Applied(made) = source
+fn save_bug_type(workspace: &mut Workspace) -> String {
+    use ticketd_core::{SetupAnswer, SetupChange, SetupRequest, TypeEntries};
+    let SetupAnswer::Applied(made) = workspace
         .change_setup(
             "bug",
             &SetupRequest {
@@ -1522,14 +1516,18 @@ fn a_type_automation_uses_schema_three_and_waits_for_its_type() {
     else {
         panic!("type creation requested review")
     };
-    let bug = &made.setup.ticket_types[0].id;
-    let definition = AutomationDefinition {
+    made.setup.ticket_types[0].id.clone()
+}
+
+fn watch_bug_type(bug: &str) -> AutomationDefinition {
+    use ticketd_core::{Condition, NotifyTarget};
+    AutomationDefinition {
         name: "Notify on Bug".into(),
         trigger: Some(Trigger::TicketTypeChanged {
-            to: Some(bug.clone()),
+            to: Some(bug.to_owned()),
         }),
         conditions: vec![Condition::TicketType {
-            any_of: vec![bug.clone()],
+            any_of: vec![bug.to_owned()],
         }],
         steps: vec![Step {
             id: "tell".into(),
@@ -1539,7 +1537,15 @@ fn a_type_automation_uses_schema_three_and_waits_for_its_type() {
                 on_failure: None,
             },
         }],
-    };
+    }
+}
+
+#[test]
+fn a_type_automation_uses_schema_three_and_waits_for_its_type() {
+    let (_dir, mut source) = plain_workspace();
+    let (_other_dir, mut other) = plain_workspace();
+    let bug = save_bug_type(&mut source);
+    let definition = watch_bug_type(&bug);
     let made = source.create_automation(definition.clone()).unwrap();
     let record = source
         .export_sync_record(SyncKind::Automation, &made.id)
@@ -1549,12 +1555,12 @@ fn a_type_automation_uses_schema_three_and_waits_for_its_type() {
     assert!(markdown.contains("\"schema_version\": 3"));
     let received = SyncRecord::parse(&markdown).unwrap();
     let waiting = other.apply_sync_record(&received).unwrap();
-    assert_eq!(waiting[0].id, *bug);
+    assert_eq!(waiting[0].id, bug);
     assert!(other.automations().unwrap().is_empty());
     other
         .apply_sync_record(
             &source
-                .export_sync_record(SyncKind::TicketType, bug)
+                .export_sync_record(SyncKind::TicketType, &bug)
                 .unwrap(),
         )
         .unwrap();
@@ -1563,4 +1569,58 @@ fn a_type_automation_uses_schema_three_and_waits_for_its_type() {
     assert_eq!(arrived.definition, definition);
     assert!(!arrived.enabled);
     assert!(arrived.problems.is_empty());
+}
+
+#[test]
+fn setting_a_type_starts_its_automation_here_and_never_on_the_receiving_device() {
+    use ticketd_core::{TicketPatch, WorkspaceActor, WorkspaceEventType};
+
+    let mut devices = devices();
+    let bug = save_bug_type(&mut devices.workspaces[0]);
+    let automation = devices.workspaces[0]
+        .create_automation(watch_bug_type(&bug))
+        .unwrap();
+    let ticket = devices.workspaces[0]
+        .create_ticket("Print machine jams")
+        .unwrap();
+    devices.settle();
+
+    for workspace in &mut devices.workspaces {
+        workspace
+            .set_automation_enabled(&automation.id, true)
+            .unwrap();
+    }
+    let before = devices.workspaces[1].workspace_event_head().unwrap();
+    devices.workspaces[0]
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                ticket_type: Some(Some(bug.clone())),
+                ..TicketPatch::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(devices.workspaces[0].queue_automation_runs().unwrap(), 1);
+    devices.settle();
+
+    let other = &mut devices.workspaces[1];
+    assert_eq!(
+        other
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .ticket_type
+            .unwrap()
+            .id,
+        bug
+    );
+    let received = other.workspace_events_after(before, 10).unwrap();
+    assert!(
+        received
+            .iter()
+            .any(|event| event.kind == WorkspaceEventType::TicketUpdated
+                && event.actor == WorkspaceActor::WorkspaceSync
+                && event.ticket_id == ticket.id)
+    );
+    assert_eq!(other.queue_automation_runs().unwrap(), 0);
+    assert!(other.automation_runs(&automation.id).unwrap().is_empty());
 }
