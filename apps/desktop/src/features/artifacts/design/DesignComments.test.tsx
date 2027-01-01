@@ -1192,6 +1192,36 @@ describe("a comment the conversation leads to", () => {
   });
 });
 
+describe("what waits, in the Discussion", () => {
+  it("stands as rows above the words, without the chip that counts them", async () => {
+    backend([waits({ discussion_id: "w1", words: "Say the total" })]);
+    mocked = true;
+    const panel = document.createElement("div");
+    document.body.append(panel);
+    render(
+      <TestReads>
+        <ChatClientContext.Provider value={chats}>
+          <PreviewDiscussionContext.Provider
+            value={{ onFacts: vi.fn(), marks: marks(), fieldPlace: panel }}
+          >
+            <DesignViewer artifactId="a" versionId="v" member="index.html" />
+          </PreviewDiscussionContext.Provider>
+        </ChatClientContext.Provider>
+      </TestReads>,
+    );
+
+    const rows = await within(panel).findByRole("list", {
+      name: "Waiting comments",
+    });
+    within(rows).getByRole("button", { name: /^Say the total/ });
+    within(rows).getByRole("button", { name: "Delete comment" });
+    expect(
+      within(panel).queryByRole("button", { name: "1 comment" }),
+    ).toBeNull();
+    panel.remove();
+  });
+});
+
 describe("the field when the Discussion closes", () => {
   it.each([
     ["you were writing", true],
