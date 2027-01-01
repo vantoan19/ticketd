@@ -6,6 +6,10 @@ import type { HandoverWait } from "./HandoverWait";
  */
 export type HandoverWaits = { why: HandoverWait,
 /**
+ * The revision that a Start from this waiting message may confirm.
+ */
+revision?: string,
+/**
  * The words for `changed`, `gone`, `refused` and a sign-in; otherwise the window's.
  */
 sentence?: string, };

@@ -812,7 +812,7 @@ async fn system_codex_switch_waits_if_the_approved_login_changes() {
             h.restart();
             h.f.host.check_handover(&h.f.chat).await.unwrap();
             assert!(submissions(&h.codex).is_empty());
-            h.f.host.start_handover(&id).await.unwrap();
+            account::start_reviewed(&h, &id).await;
             settle(&h.f.host).await;
             assert_eq!(submissions(&h.codex).len(), 1);
         }

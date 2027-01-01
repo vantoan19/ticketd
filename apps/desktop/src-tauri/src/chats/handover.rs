@@ -1003,11 +1003,12 @@ impl Chats {
     pub(crate) async fn start_handover(
         self: &Arc<Self>,
         handover_id: &str,
+        expected_revision: Option<String>,
         desktop_access: HandoverDesktopAccess,
     ) -> Outcome<()> {
         let host = self.host_async().await?;
         let started = host
-            .start_handover_with_access(handover_id, desktop_access)
+            .start_handover_with_access(handover_id, expected_revision, desktop_access)
             .await?;
         Self::told(&started.chat_id, &host).await;
         Ok(())

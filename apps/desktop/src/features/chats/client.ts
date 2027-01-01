@@ -1963,7 +1963,7 @@ export interface ChatClient {
   /** Stops the outgoing side, so that the waiting message goes. */
   takeOverNow?(handoverId: string): Promise<void>;
   /** Start, Try again: agrees to everything as it is now. */
-  startHandover?(handoverId: string): Promise<void>;
+  startHandover?(handoverId: string, expectedRevision?: string): Promise<void>;
   /** The message with its files and choices, cancelling its handoff. */
   takeBackHandover?(handoverId: string): Promise<TakenBack>;
   /** Looks again at what the outgoing side still has running. Safe to repeat. */

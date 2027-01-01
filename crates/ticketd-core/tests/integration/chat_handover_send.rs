@@ -62,6 +62,14 @@ fn waits(f: &Fixture, id: &str) -> Option<HandoverWait> {
     f.workspace.chat_handover(id).unwrap().waits
 }
 
+/// Starts the waiting revision read by this caller.
+fn start_reviewed(workspace: &mut Workspace, id: &str) -> ticketd_core::ChatHandover {
+    let shown = workspace.chat_handover(id).unwrap();
+    workspace
+        .start_chat_handover_with_access(id, shown.wait_revision.as_deref(), Default::default())
+        .unwrap()
+}
+
 /// Claims what the host would, under `request`, and returns the message.
 fn claim(f: &mut Fixture, id: &str, request: &str) -> String {
     let mut claim = f.workspace.chat_handover_to_claim(id).unwrap().unwrap();
@@ -226,7 +234,7 @@ fn a_changed_workflow_guide_holds_the_first_message_until_start() {
     assert!(waiting.message_id.is_none());
     assert!(f.workspace.chat_handover_to_claim(&id).unwrap().is_none());
 
-    f.workspace.start_chat_handover(&id).unwrap();
+    start_reviewed(&mut f.workspace, &id);
     claim(&mut f, &id, "manual");
 
     let shared = f.workspace.chat_handover_sent(&id).unwrap();
@@ -616,7 +624,7 @@ fn the_access_list_keeps_records_and_desktop_metadata_as_they_were_at_send() {
     let (_, snapshot) = reopened.chat_handover_sent_details(&id).unwrap();
     assert_eq!(snapshot.unwrap().records[0].id, plan.id);
 
-    f.workspace.start_chat_handover(&id).unwrap();
+    start_reviewed(&mut f.workspace, &id);
     let (_, snapshot) = reopened.chat_handover_sent_details(&id).unwrap();
     let snapshot = snapshot.unwrap();
     assert!(snapshot.records.is_empty());
@@ -933,7 +941,7 @@ fn a_link_change_waits_for_start_and_the_outgoing_answer_still_goes_with_it() {
             .hold_chat_handover(&id, why, Some(&message))
             .unwrap();
         assert!(f.workspace.chat_handover_to_claim(&id).unwrap().is_none());
-        f.workspace.start_chat_handover(&id).unwrap();
+        start_reviewed(&mut f.workspace, &id);
         let opening = claim(&mut f, &id, "manual");
         let Addressing::Addressed(input) =
             f.workspace.address_chat_input(&f.chat, &opening).unwrap()
@@ -1058,24 +1066,23 @@ fn the_opening_waits_if_memory_or_agent_is_revoked_during_harness_start() {
             f.workspace.address_chat_input(&f.chat, &opening).unwrap(),
             Addressing::Held { .. }
         ));
-        assert!(matches!(
-            f.workspace.record_chat_dispatch(
-                &f.chat,
-                &opening,
-                "opening",
-                ChatDispatch::Direct(ChatSubmissionIntent::NewTurn),
-                None,
-            ),
-            Err(Error::HandoverWaits { .. })
-        ));
+        let Err(Error::HandoverWaits { why, message }) = f.workspace.record_chat_dispatch(
+            &f.chat,
+            &opening,
+            "opening",
+            ChatDispatch::Direct(ChatSubmissionIntent::NewTurn),
+            None,
+        ) else {
+            panic!("the opening is held for a context change");
+        };
         assert_eq!(f.phase(&id), HandoverPhase::Starting);
         f.workspace.record_chat_release(&id).unwrap();
         f.workspace
-            .return_chat_handover(&id, HandoverWait::Changed, Some("Context changed."))
+            .return_chat_handover(&id, why, Some(&message))
             .unwrap();
         assert_eq!(f.workspace.chat_handover(&id).unwrap().draft, WORDS);
         if !removed_agent {
-            f.workspace.start_chat_handover(&id).unwrap();
+            start_reviewed(&mut f.workspace, &id);
             let opening = claim(&mut f, &id, "rechecked");
             let Addressing::Addressed(input) =
                 f.workspace.address_chat_input(&f.chat, &opening).unwrap()
@@ -1187,7 +1194,7 @@ fn approved_access_is_checked_again_during_harness_start() {
         assert_eq!(names(&f, &id), ["notes.txt"]);
         assert!(f.workspace.chat_handover_to_claim(&id).unwrap().is_none());
 
-        assert_eq!(f.workspace.start_chat_handover(&id).unwrap().waits, None);
+        assert_eq!(start_reviewed(&mut f.workspace, &id).waits, None);
         let retry = claim(&mut f, &id, "reviewed-claim");
         let Addressing::Addressed(input) = f.workspace.address_chat_input(&f.chat, &retry).unwrap()
         else {
@@ -1245,10 +1252,60 @@ fn two_start_actions_from_an_old_wait_cannot_approve_an_unseen_link_change() {
         )
         .unwrap();
 
-    let disclosed = f.workspace.start_chat_handover(&first_view.id).unwrap();
+    let disclosed = f
+        .workspace
+        .start_chat_handover_with_access(
+            &id,
+            first_view.wait_revision.as_deref(),
+            Default::default(),
+        )
+        .unwrap();
     assert_eq!(disclosed.waits, Some(HandoverWait::Changed));
-    let still_waiting = other.start_chat_handover(&second_view.id).unwrap();
+    assert!(disclosed.wait_revision.is_some());
+    let still_waiting = other
+        .start_chat_handover_with_access(
+            &id,
+            second_view.wait_revision.as_deref(),
+            Default::default(),
+        )
+        .unwrap();
+    assert_eq!(still_waiting.wait_revision, disclosed.wait_revision);
     assert_eq!(still_waiting.waits, Some(HandoverWait::Changed));
+    assert!(other.chat_handover_to_claim(&id).unwrap().is_none());
+    assert_eq!(
+        other.start_chat_handover(&id).unwrap().wait_revision,
+        disclosed.wait_revision
+    );
+
+    let another = other.create_plan("ANOTHER-PLAN").unwrap();
+    other
+        .set_chat_link(
+            &f.chat,
+            ChatLink {
+                kind: ChatLinkKind::Plan,
+                id: another.id,
+            },
+            true,
+        )
+        .unwrap();
+    // A change before the click rotates the revision even if the wording is identical.
+    let next_notice = start_reviewed(&mut other, &id);
+    assert_eq!(next_notice.refusal, disclosed.refusal);
+    assert_ne!(next_notice.wait_revision, disclosed.wait_revision);
+    let stale = f
+        .workspace
+        .start_chat_handover_with_access(
+            &id,
+            disclosed.wait_revision.as_deref(),
+            Default::default(),
+        )
+        .unwrap();
+    assert_eq!(stale.wait_revision, next_notice.wait_revision);
+    assert!(f.workspace.chat_handover_to_claim(&id).unwrap().is_none());
+
+    assert_eq!(start_reviewed(&mut f.workspace, &id).waits, None);
+    claim(&mut f, &id, "reviewed");
+    assert_eq!(f.phase(&id), HandoverPhase::Starting);
     assert!(other.chat_handover_to_claim(&id).unwrap().is_none());
 }
 
@@ -1286,7 +1343,7 @@ fn start_after_stop_or_reopen_surfaces_each_new_link_change_first() {
 
         for (link, present) in [(original, false), (new, true)] {
             f.workspace.set_chat_link(&f.chat, link, present).unwrap();
-            let waiting = f.workspace.start_chat_handover(&id).unwrap();
+            let waiting = start_reviewed(&mut f.workspace, &id);
             assert_eq!(waiting.waits, Some(HandoverWait::Changed));
             assert_eq!(
                 waiting.refusal.as_deref(),
@@ -1298,7 +1355,7 @@ fn start_after_stop_or_reopen_surfaces_each_new_link_change_first() {
             assert!(f.workspace.chat_handover_to_claim(&id).unwrap().is_none());
         }
 
-        assert_eq!(f.workspace.start_chat_handover(&id).unwrap().waits, None);
+        assert_eq!(start_reviewed(&mut f.workspace, &id).waits, None);
         let opening = claim(&mut f, &id, "reviewed");
         let Addressing::Addressed(input) =
             f.workspace.address_chat_input(&f.chat, &opening).unwrap()
@@ -1322,7 +1379,10 @@ fn selected_memory_and_destination_defaults_cannot_change_between_send_and_claim
     for (change, subject) in [
         ("add", Some("Saved memory")),
         ("edit", Some("Saved memory")),
-        ("profile", Some("The destination Agent’s role and instructions")),
+        (
+            "profile",
+            Some("The destination Agent’s role and instructions"),
+        ),
         ("unrelated", None),
         ("left out", None),
     ] {

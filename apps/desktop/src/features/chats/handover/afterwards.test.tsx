@@ -533,7 +533,7 @@ test.each([
           timing: "after_turn",
           to: { agent: { id: "mock-reviewer", name: "Reviewer" }, harness },
           outstanding: [],
-          waits: { why: "sign_in" },
+          waits: { why: "sign_in", revision: "sign-in-reviewed" },
         },
       },
       {
@@ -578,7 +578,10 @@ test.each([
         { timeout: 2000 },
       ),
     );
-    expect(startHandover).toHaveBeenCalledWith(WAITING_HANDOFF.id);
+    expect(startHandover).toHaveBeenCalledWith(
+      WAITING_HANDOFF.id,
+      "sign-in-reviewed",
+    );
   },
 );
 
