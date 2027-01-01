@@ -16,6 +16,9 @@ import {
   ChatClientContext,
   type TranscriptItem,
 } from "@/features/chats/client";
+import { newDesignTarget } from "@/features/artifacts/new-design/new-design-tab";
+import { MainObjectTabsProvider } from "@/features/tabs/MainObjectTabsProvider";
+import { createOwnerTabsRegistry } from "@/features/tabs/owner-tabs";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
 import { clearReviewComments } from "@/features/chats/diff-review-drafts";
@@ -113,7 +116,10 @@ afterEach(() => {
 
 function renderChats(
   chats: NonNullable<Parameters<typeof createMockChatClient>[0]>["chats"],
-  options?: { sharedClient?: ReturnType<typeof createMockChatClient> },
+  options?: {
+    sharedClient?: ReturnType<typeof createMockChatClient>;
+    tabs?: ReturnType<typeof createOwnerTabsRegistry>;
+  },
 ) {
   const client =
     options?.sharedClient ??
@@ -153,13 +159,107 @@ function renderChats(
     <ChatClientContext value={client}>
       <ChatProvider>
         <TestReads>
-          <ChatsView />
+          {options?.tabs ? (
+            <MainObjectTabsProvider registry={options.tabs}>
+              <ChatsView />
+            </MainObjectTabsProvider>
+          ) : (
+            <ChatsView />
+          )}
         </TestReads>
       </ChatProvider>
     </ChatClientContext>,
   );
   return { client, ...result };
 }
+
+test("New Design keeps the pending question reachable as the canvas takes turns with Chat", async () => {
+  const chatId = "gift-card-chat";
+  const defaults = bridge.invoke.getMockImplementation();
+  bridge.invoke.mockImplementation(async (command: string, args?: object) => {
+    if (command === "design_new")
+      return {
+        asked: true,
+        title: null,
+        attempt_id: null,
+        artifact_id: null,
+        screens: 0,
+        stopped: false,
+      };
+    return defaults?.(command, args);
+  });
+  const user = userEvent.setup();
+  const tabs = createOwnerTabsRegistry();
+  tabs.forOwner({ kind: "chat", id: chatId }).open(newDesignTarget(chatId), {
+    keep: true,
+  });
+  const { client } = renderChats(
+    [
+      {
+        chat: chatState({
+          id: chatId,
+          title: "Gift cards",
+          activity: "waiting",
+        }),
+        items: [
+          {
+            id: "delivery-question",
+            at: "2027-01-01T10:00:00Z",
+            kind: "request",
+            request: "question",
+            title: "How should people receive the gift card?",
+            options: [
+              { id: "email", label: "Email it" },
+              { id: "print", label: "Print at home" },
+            ],
+            free_text: true,
+            state: "pending",
+          },
+        ],
+      },
+    ],
+    { tabs },
+  );
+  const answer = vi.spyOn(client, "answer");
+  await user.click(await screen.findByRole("button", { name: /^Gift cards/ }));
+  const design = await screen.findByRole("tab", {
+    name: "New Design",
+    selected: true,
+  });
+  await screen.findByText("You can close this tab before work starts.");
+  const email = await screen.findByRole("button", { name: "Email it" });
+  const print = screen.getByRole("button", { name: "Print at home" });
+  const layout = design.closest(".chat-layout")!;
+
+  resize(layout, 1344);
+  email.focus();
+  // A 900px window leaves 804px after the Workspace and Chats rails.
+  resize(layout, 804);
+  expect(design).toBeVisible();
+  expect(email.closest("[inert]")).toBeNull();
+  expect(email).toHaveFocus();
+  await user.tab();
+  expect(print).toHaveFocus();
+
+  resize(layout, 700);
+  expect(design).not.toBeVisible();
+  expect(email.closest("[inert]")).toBeNull();
+  expect(print).toHaveFocus();
+  await user.click(screen.getByRole("button", { name: "Tabs" }));
+  expect(design).toBeVisible();
+  expect(email.closest("[inert]")).toBeTruthy();
+  resize(layout, 804);
+  expect(email.closest("[inert]")).toBeNull();
+  expect(design).toBeVisible();
+  expect(design).toHaveAttribute("aria-selected", "true");
+
+  resize(layout, 1344);
+  email.focus();
+  await user.keyboard("{Enter}");
+  expect(answer).toHaveBeenCalledWith(chatId, "delivery-question", {
+    option_id: "email",
+  });
+});
 
 describe("Chat header v4, Details > Context branch telemetry, and ⋯ menu", () => {
   test("header omits Working status, drops branch chip into Details > Context, and ends with ⋯, Details, Tabs", async () => {

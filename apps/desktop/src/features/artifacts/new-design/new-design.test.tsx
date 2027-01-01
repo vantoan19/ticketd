@@ -44,10 +44,13 @@ test("the canvas before Send uses the same saved width as the incoming Chat tab"
   const old = localStorage.getItem(key);
   try {
     localStorage.setItem(key, "564");
-    render(<NewDesignPane onClose={() => {}} />);
-    expect(
-      screen.getByRole("complementary", { name: "New Design" }).style.width,
-    ).toBe("564px");
+    const { rerender } = render(<NewDesignPane onClose={() => {}} />);
+    const pane = screen.getByRole("complementary", { name: "New Design" });
+    expect(pane.style.width).toBe("564px");
+    rerender(<NewDesignPane canvasWidth={804} onClose={() => {}} />);
+    expect(pane.style.width).toBe("420px");
+    rerender(<NewDesignPane canvasWidth={1344} onClose={() => {}} />);
+    expect(pane.style.width).toBe("564px");
   } finally {
     if (old === null) localStorage.removeItem(key);
     else localStorage.setItem(key, old);

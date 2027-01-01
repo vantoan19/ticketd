@@ -3,6 +3,8 @@ import type { OwnerTabs, TabTarget } from "@/features/tabs/owner-tabs";
 import { designNew } from "@/lib/api/design-new";
 
 export const NEW_DESIGN_TITLE = "New Design";
+/** The New Design conversation fits the compact reading layout beside its canvas. */
+export const MIN_NEW_DESIGN_CHAT_WIDTH = 384;
 
 export function newDesignTarget(chatId: string): TabTarget {
   return { kind: "new-design", chatId, title: NEW_DESIGN_TITLE };

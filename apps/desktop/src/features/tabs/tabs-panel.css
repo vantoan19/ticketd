@@ -19,6 +19,10 @@
   border-left: 1px solid var(--header-boundary);
 }
 
+.tabs-panel[hidden] {
+  display: none;
+}
+
 .tabs-panel[data-expanded] {
   position: absolute;
   inset: 0;

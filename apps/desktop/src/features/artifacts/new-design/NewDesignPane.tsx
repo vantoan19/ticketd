@@ -1,19 +1,33 @@
 import { useState } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
-import { readTabsPanelWidth } from "@/features/tabs/tabs-storage";
+import {
+  clampTabsPanelWidth,
+  readTabsPanelWidth,
+} from "@/features/tabs/tabs-storage";
 import "@/features/tabs/tabs-panel.css";
 import { typeIcons } from "../artifact-words";
 import { NewDesignEmpty } from "./NewDesignEmpty";
-import { NEW_DESIGN_TITLE } from "./new-design-tab";
+import { MIN_NEW_DESIGN_CHAT_WIDTH, NEW_DESIGN_TITLE } from "./new-design-tab";
 import "./new-design.css";
 
 /**
  * The tab "New Design" beside a Chat that has not been started: there is no Chat
  * to keep it yet, so it holds the empty canvas only.
  */
-export function NewDesignPane({ onClose }: { onClose: () => void }) {
+export function NewDesignPane({
+  canvasWidth = 0,
+  onClose,
+}: {
+  canvasWidth?: number;
+  onClose: () => void;
+}) {
   // Start on the same divider as the real tab that takes over on Send.
-  const [width] = useState(() => readTabsPanelWidth());
+  const [preferredWidth] = useState(readTabsPanelWidth);
+  const width = clampTabsPanelWidth(
+    preferredWidth,
+    canvasWidth,
+    MIN_NEW_DESIGN_CHAT_WIDTH,
+  );
   return (
     <aside
       className="new-design-pane"

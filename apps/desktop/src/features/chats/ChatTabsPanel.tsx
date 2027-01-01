@@ -163,10 +163,12 @@ function diskPathForTab(tab: OwnerTab, folder?: string): string | undefined {
  */
 export const ChatTabsPanel = memo(function ChatTabsPanel({
   open,
+  hidden = false,
   snapshot,
   store,
   width,
   canvasWidth,
+  minMainWidth,
   expanded,
   returnTo,
   onWidthChange,
@@ -185,10 +187,12 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
   emptyState,
 }: {
   open: boolean;
+  hidden?: boolean | undefined;
   snapshot: ChatSnapshot;
   store: OwnerTabs;
   width: number;
   canvasWidth: number;
+  minMainWidth?: number | undefined;
   expanded: boolean;
   returnTo?: string | undefined;
   onWidthChange: (width: number) => void;
@@ -421,14 +425,15 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
 
   const lastFocusedTab = useRef<string | null>(null);
   useLayoutEffect(() => {
-    if (!open || !activeFileTab) {
+    if (!open || hidden || !activeFileTab) {
       lastFocusedTab.current = null;
       return;
     }
     if (
       activeFileTab.kind === "terminal" ||
       activeFileTab.kind === "browser" ||
-      activeFileTab.kind === "record"
+      activeFileTab.kind === "record" ||
+      activeFileTab.kind === "new-design"
     ) {
       return;
     }
@@ -453,7 +458,7 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
       return;
     }
     focusChatFilePreview(stageRef.current);
-  }, [open, activeFileTab, tabState.selectionVersion]);
+  }, [open, hidden, activeFileTab, tabState.selectionVersion]);
 
   const handleSendReview = () => {
     const formatted = formatDiffReviewMessage(reviewComments);
@@ -518,10 +523,12 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
         panelRef={setPanelEl}
         onKeyDown={handlePanelKeyDown}
         open={open}
+        hidden={hidden}
         tabs={items}
         activeKey={activeKey}
         width={width}
         canvasWidth={canvasWidth}
+        minMainWidth={minMainWidth}
         expanded={expanded}
         returnTo={returnTo}
         onToggleExpand={onToggleExpand}
@@ -604,7 +611,7 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
                       "aria-label": tab.title,
                     })}
                 >
-                  <OutOfSight when={!isTabActive}>
+                  <OutOfSight when={hidden || !isTabActive}>
                     {tab.kind === "terminal" || tab.kind === "browser" ? (
                       runtime.renderStage(tab, isTabActive)
                     ) : tab.kind === "document" ||

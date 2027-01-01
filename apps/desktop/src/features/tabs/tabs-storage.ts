@@ -42,18 +42,19 @@ export function resolveStorage(storage?: Storage): Storage | null {
 }
 
 /** Maximum width the Tabs panel can take while leaving `MIN_MAIN_WIDTH` for main content. */
-export function maxTabsPanelWidth(canvasWidth: number): number {
+export function maxTabsPanelWidth(
+  canvasWidth: number,
+  minMainWidth = MIN_MAIN_WIDTH,
+): number {
   if (!Number.isFinite(canvasWidth) || canvasWidth <= 0) return Infinity;
-  return Math.max(
-    MIN_TABS_PANEL_WIDTH,
-    Math.round(canvasWidth) - MIN_MAIN_WIDTH,
-  );
+  return Math.max(MIN_TABS_PANEL_WIDTH, Math.round(canvasWidth) - minMainWidth);
 }
 
 /** Clamps a desired panel width to `[410, canvas - 480]` (when canvas is measured). */
 export function clampTabsPanelWidth(
   desiredWidth: number,
   canvasWidth: number,
+  minMainWidth = MIN_MAIN_WIDTH,
 ): number {
   const baseline =
     Number.isFinite(desiredWidth) && desiredWidth > 0
@@ -71,7 +72,7 @@ export function clampTabsPanelWidth(
       : baseline;
   return Math.max(
     MIN_TABS_PANEL_WIDTH,
-    Math.min(preferred, maxTabsPanelWidth(canvasWidth)),
+    Math.min(preferred, maxTabsPanelWidth(canvasWidth, minMainWidth)),
   );
 }
 
@@ -81,10 +82,11 @@ export function remainingMainWidth(
   panelOpen: boolean,
   panelWidth: number,
   detailsWidth = DETAILS_COLUMN_WIDTH,
+  minMainWidth = MIN_MAIN_WIDTH,
 ): number {
   if (!Number.isFinite(canvasWidth) || canvasWidth <= 0) return Infinity;
   const occupiedPanel = panelOpen
-    ? clampTabsPanelWidth(panelWidth, canvasWidth)
+    ? clampTabsPanelWidth(panelWidth, canvasWidth, minMainWidth)
     : 0;
   return Math.round(canvasWidth) - occupiedPanel - detailsWidth;
 }

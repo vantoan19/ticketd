@@ -63,6 +63,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { Appear, Presence } from "@/components/ui/motion";
 import { StatusDot } from "@/components/ui/status-dot";
 import { type BesideTicketProps } from "@/features/chats/ChatArtifactInspector";
+import { MIN_NEW_DESIGN_CHAT_WIDTH } from "@/features/artifacts/new-design/new-design-tab";
 import { ChatTabsPanel } from "@/features/chats/ChatTabsPanel";
 import { NewDesignHoldForTab } from "@/features/artifacts/new-design/NewDesignHold";
 import { ChatPresentationVisible } from "@/features/chats/use-arrivals";
@@ -3483,12 +3484,23 @@ export const ChatDetail = memo(function ChatDetail({
   const tabsSnapshot = useSyncExternalStore(tabs.subscribe, tabs.snapshot);
   const mainTabs = useOptionalMainObjectTabs();
   const sharedPanel = useMainObjectPanelState(mainTabs);
+  const selectedTab = tabsSnapshot.open.find(
+    (tab) => tab.key === tabsSnapshot.active,
+  );
   const previewActive = tabsSnapshot.active !== null;
+  const newDesignSelected = selectedTab?.kind === "new-design";
+  const minMainWidth = newDesignSelected
+    ? MIN_NEW_DESIGN_CHAT_WIDTH
+    : MIN_MAIN_WIDTH;
   const [layoutWidth, setLayoutWidth] = useState(0);
   const [localPanelWidth, setLocalPanelWidth] =
     useState<number>(readTabsPanelWidth);
   const preferredPanelWidth = mainTabs ? sharedPanel.width : localPanelWidth;
-  const panelWidth = clampTabsPanelWidth(preferredPanelWidth, layoutWidth);
+  const panelWidth = clampTabsPanelWidth(
+    preferredPanelWidth,
+    layoutWidth,
+    minMainWidth,
+  );
   const pendingRestoreRef = useRef<
     "back" | "close" | "return-from-tabs" | "review-draft" | null
   >(null);
@@ -3502,6 +3514,7 @@ export const ChatDetail = memo(function ChatDetail({
     open: hasOwnTabs && (mainTabs ? sharedPanel.open : tabsSnapshot.panelOpen),
     canvasWidth: layoutWidth,
     panelWidth,
+    minMainWidth,
     // The Chats list folds as Tabs opens, so the width on arrival isn't final.
     arriveOnTabs: true,
     onHide: () => {
@@ -3509,13 +3522,26 @@ export const ChatDetail = memo(function ChatDetail({
         pendingRestoreRef.current = "return-from-tabs";
     },
   });
+  const tabsAvailable = hasOwnTabs && (ticketBeside || ownTabs.shown);
+  const fitsOnePane =
+    remainingMainWidth(layoutWidth, true, panelWidth, 0, minMainWidth) <
+    minMainWidth;
+  const narrowNewDesign = tabsAvailable && newDesignSelected && fitsOnePane;
+  const [showNarrowDesign, setShowNarrowDesign] = useState(false);
+  if (!narrowNewDesign && showNarrowDesign) setShowNarrowDesign(false);
+  // Keep the canvas mounted when Chat takes the only available pane.
+  const tabsBehindChat = narrowNewDesign && !showNarrowDesign;
+  const tabsPanelOpen = tabsAvailable && !tabsBehindChat;
   const setTabsPanelOpen = (open: boolean) => {
+    if (open && narrowNewDesign) {
+      setShowNarrowDesign(true);
+      return;
+    }
     if (open) ownTabs.showHere();
     tabs.setPanelOpen(open);
     mainTabs?.registry.setPanelOpen(open);
   };
-  const tabsPanelOpen = hasOwnTabs && (ticketBeside || ownTabs.shown);
-  const inspecting = tabsPanelOpen;
+  const inspecting = tabsAvailable;
   useLayoutEffect(() => {
     onInspectingChange?.(inspecting);
   }, [inspecting, onInspectingChange]);
@@ -3961,9 +3987,7 @@ export const ChatDetail = memo(function ChatDetail({
     [snapshot?.chat.links, tabs, mainTabs, rememberRecordOpener],
   );
 
-  const activeTab = tabsPanelOpen
-    ? tabsSnapshot.open.find((tab) => tab.key === tabsSnapshot.active)
-    : undefined;
+  const activeTab = tabsPanelOpen ? selectedTab : undefined;
   const activeChatDocumentId =
     activeTab?.kind === "document" ? activeTab.id : null;
 
@@ -4015,9 +4039,7 @@ export const ChatDetail = memo(function ChatDetail({
   if (!tabsPanelOpen && inspectorMaximized) {
     setInspectorMaximized(false);
   }
-  const singlePaneTabs =
-    tabsPanelOpen &&
-    remainingMainWidth(layoutWidth, true, panelWidth, 0) < MIN_MAIN_WIDTH;
+  const singlePaneTabs = tabsPanelOpen && fitsOnePane;
   const maximized = tabsPanelOpen && (singlePaneTabs || inspectorMaximized);
   function returnFromTabs(
     destination: "return-from-tabs" | "review-draft" = "return-from-tabs",
@@ -4028,9 +4050,24 @@ export const ChatDetail = memo(function ChatDetail({
     besideTicket?.onClose("dismiss");
   }
   const toggleTabsLayout = useSteady(() => {
-    if (singlePaneTabs) returnFromTabs();
+    if (narrowNewDesign) {
+      setShowNarrowDesign(false);
+    } else if (singlePaneTabs) returnFromTabs();
     else setInspectorMaximized((current) => !current);
   });
+  useLayoutEffect(() => {
+    const focused = document.activeElement;
+    if (
+      tabsBehindChat &&
+      (focused === document.body || focused?.closest("[data-tabs-panel]"))
+    ) {
+      const root = layout.current;
+      const destination =
+        root?.querySelector<HTMLElement>('[data-request="question"]') ??
+        root?.querySelector<HTMLElement>("[data-tabs-toggle]");
+      destination?.focus({ preventScroll: true });
+    }
+  }, [tabsBehindChat]);
   const closeTab = useSteady((key: string) => {
     tabs.close(key);
     if (
@@ -4996,11 +5033,13 @@ export const ChatDetail = memo(function ChatDetail({
       )}
       {snapshot && closedSnapshot && !beside && (
         <ChatTabsPanel
-          open={tabsPanelOpen}
+          open={tabsAvailable}
+          hidden={tabsBehindChat}
           snapshot={tabsPanelOpen ? snapshot : closedSnapshot}
           store={tabs}
           width={panelWidth}
           canvasWidth={layoutWidth}
+          minMainWidth={minMainWidth}
           expanded={maximized}
           returnTo={singlePaneTabs ? snapshot.chat.title : undefined}
           onWidthChange={setPreferredPanelWidth}

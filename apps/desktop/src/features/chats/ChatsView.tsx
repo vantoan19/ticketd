@@ -104,10 +104,13 @@ import { useChatRequests, useChatList } from "@/features/chats/use-chats";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { NewDesignPane } from "@/features/artifacts/new-design/NewDesignPane";
 import {
+  MIN_NEW_DESIGN_CHAT_WIDTH,
   newDesignTarget,
   NOTHING_MADE,
 } from "@/features/artifacts/new-design/new-design-tab";
 import { useOptionalMainObjectTabs } from "@/features/tabs/main-object-tabs-context";
+import { MIN_TABS_PANEL_WIDTH } from "@/features/tabs/tabs-storage";
+import { useContainerWidth } from "@/features/tabs/use-container-width";
 
 /** The title names the scope once and is its menu's trigger (CH-04). */
 const SCOPES: { id: Retention; title: string }[] = [
@@ -722,7 +725,15 @@ export function ChatsView({
   const narrow = useNarrowPane(workspaceRef, STACK_MIN_WIDTH);
   const [inspecting, setInspecting] = useState(false);
   const effectiveInspecting = open?.kind === "chat" && inspecting;
-  const shouldAutoCollapse = effectiveInspecting;
+  const newDesignDraft =
+    open?.kind === "new" && open.start && "design" in open.start;
+  const shouldAutoCollapse = effectiveInspecting || newDesignDraft;
+  const { connect: connectDraftLayout, width: draftLayoutWidth } =
+    useContainerWidth();
+  const showsDraftCanvas =
+    newDesignDraft &&
+    (draftLayoutWidth === 0 ||
+      draftLayoutWidth >= MIN_NEW_DESIGN_CHAT_WIDTH + MIN_TABS_PANEL_WIDTH);
   const [inspectCollapseOverride, setInspectCollapseOverride] = useState<
     boolean | null
   >(null);
@@ -1331,6 +1342,7 @@ export function ChatsView({
                 <BesideTicket.Provider value={beside}>
                   <div
                     className="chat-beside"
+                    ref={newDesignDraft ? connectDraftLayout : undefined}
                     data-beside={
                       externalBeside
                         ? stacked
@@ -1342,17 +1354,15 @@ export function ChatsView({
                     <div ref={chatContainerRef} className="chat-beside-chat">
                       {detailPane}
                     </div>
-                    {!stacked &&
-                      open?.kind === "new" &&
-                      open.start &&
-                      "design" in open.start && (
-                        <NewDesignPane
-                          onClose={() => {
-                            show({ kind: "new" });
-                            statusLine.show({ message: NOTHING_MADE });
-                          }}
-                        />
-                      )}
+                    {showsDraftCanvas && (
+                      <NewDesignPane
+                        canvasWidth={draftLayoutWidth}
+                        onClose={() => {
+                          show({ kind: "new" });
+                          statusLine.show({ message: NOTHING_MADE });
+                        }}
+                      />
+                    )}
                     {externalBeside && beside && active && (
                       <ChatTicketPane
                         reference={beside}
