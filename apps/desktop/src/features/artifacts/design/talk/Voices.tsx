@@ -171,15 +171,16 @@ export function Pinned({ pin, current }: { pin: TalkPin; current: boolean }) {
         </span>
       </button>
       {move && (
-        <Button
-          type="button"
-          variant="edge"
-          size="compact"
-          className="talk-move"
-          onClick={move.run}
-        >
-          {move.label}
-        </Button>
+        <div className="talk-move">
+          <Button
+            type="button"
+            variant="edge"
+            size="compact"
+            onClick={move.run}
+          >
+            {move.label}
+          </Button>
+        </div>
       )}
       {pin.shared && (
         <span className="talk-resolve">
