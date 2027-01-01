@@ -185,12 +185,18 @@ impl Workspace {
                 .sections
                 .extend(self.advice_carried(chat_id, &live)?.sections);
         }
+        let not_passed_on = not_passed_on(
+            &self.connection,
+            chat_id,
+            agent.as_ref().map(|agent| agent.id.as_str()),
+        )?;
         if let (Some(agent), Some((_, project))) = (&agent, &scope) {
             sections.push(HandoverSection::new(
                 destination_defaults(agent),
                 format!("{}'s role and instructions", agent.name),
                 false,
             ));
+            carried.left_out.extend(not_passed_on.iter().cloned());
             for memory in self.home_memory_sections(
                 &agent.id,
                 project.as_deref(),
@@ -211,11 +217,6 @@ impl Workspace {
                 ));
             }
         }
-        let not_passed_on = not_passed_on(
-            &self.connection,
-            chat_id,
-            agent.as_ref().map(|agent| agent.id.as_str()),
-        )?;
         for (section, title) in carried.sections {
             if !not_passed_on.contains(&section.id) {
                 sections.push(HandoverSection::new(section, title, false));

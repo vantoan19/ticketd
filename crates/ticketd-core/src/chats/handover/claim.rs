@@ -12,6 +12,7 @@ use crate::chats::{
     CodexAccount, UNSENT_CHAT_INPUT, addressing::set_participant, delete_user_input, log, name,
     read_chat, trim,
 };
+use crate::participation::MEMORY_SECTION;
 use crate::today::{begin_planning_opening, fail_planning_opening};
 use crate::{ChatMessage, Error, Workspace};
 
@@ -211,6 +212,13 @@ impl Workspace {
             for omitted in not_passed_on(&workspace.connection, chat_id, None)? {
                 if omitted.starts_with(&record) && !left_out.contains(&omitted) {
                     left_out.push(omitted);
+                }
+            }
+            if let Some(agent_id) = handover.to.agent_id.as_deref() {
+                for omitted in not_passed_on(&workspace.connection, chat_id, Some(agent_id))? {
+                    if omitted.starts_with(MEMORY_SECTION) && !left_out.contains(&omitted) {
+                        left_out.push(omitted);
+                    }
                 }
             }
             let send::Checked {
