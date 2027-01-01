@@ -428,6 +428,23 @@ mod platform {
             .map_err(|error| error.to_string())
     }
 
+    /// Turns WebRTC off in the engine: removing its constructors from a document does
+    /// not reach the window of a frame that a page makes and asks at once. WebKit has
+    /// no public call for this; where the private one is gone, the script's removal is
+    /// all there is.
+    fn close_webrtc(view: &WKWebView) {
+        // SAFETY: a live view's preferences, read on the main thread. The selector
+        // takes one BOOL, and is sent only to an object that answers to it.
+        unsafe {
+            let preferences = view.configuration().preferences();
+            if preferences.respondsToSelector(sel!(_setPeerConnectionEnabled:)) {
+                let () = msg_send![&preferences, _setPeerConnectionEnabled: false];
+            } else {
+                tracing::warn!("could not turn WebRTC off in the picture window");
+            }
+        }
+    }
+
     /// Makes the window fully transparent, lets the mouse through, and orders it in
     /// without activating ticketd.
     pub(super) fn prepare<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
@@ -452,6 +469,8 @@ mod platform {
                         | NSWindowCollectionBehavior::FullScreenAuxiliary,
                 );
                 window.orderFrontRegardless();
+                // SAFETY: `inner()` is this live window's WKWebView, on the main thread.
+                close_webrtc(unsafe { &*platform.inner().cast::<WKWebView>() });
             })
             .map_err(|error| error.to_string())
     }

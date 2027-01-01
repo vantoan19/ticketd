@@ -33,6 +33,15 @@ const HANGS_LATER: &str =
 /// Draws, and a while later reloads itself again and again.
 const RELOADS_LATER: &str =
     "<!doctype html><p>Soon</p><script>onload=()=>setTimeout(()=>location.reload(),3000)</script>";
+/// Every way to a frame's own window, asked at once and later: none may offer WebRTC.
+const FRAMES: &str = "<!doctype html><p>Ready</p><script>
+const found=[];const has=(how,at)=>{let w;try{w=at()}catch{return}
+if(w&&(w.RTCPeerConnection||w.webkitRTCPeerConnection))found.push(how)};
+const add=(set)=>{const f=document.createElement('iframe');set?.(f);document.body.appendChild(f);return f};
+const blank=add();has('at once',()=>blank.contentWindow);has('by document',()=>blank.contentDocument.defaultView);
+has('by number',()=>window[0]);const made=add(f=>f.srcdoc='<p>x</p>');has('srcdoc at once',()=>made.contentWindow);
+made.onload=()=>{has('srcdoc loaded',()=>made.contentWindow);has('later',()=>blank.contentWindow);
+if(found.length)throw new Error('WebRTC '+found.join())}</script>";
 /// Keeps a cookie, and one that says so when it finds it.
 const KEEPS: &str = "<!doctype html><p>Kept</p><script>document.cookie='k=1;path=/'</script>";
 const FINDS: &str =
@@ -155,10 +164,14 @@ async fn check(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
     // Opened first and kept: on Windows the app quits when its last window closes.
     let window = PictureWindow::open(app, "design-pictures-test")?;
     // Each of these is said, whatever the others and the checks after them do.
-    let failures: Vec<String> = [left_over(app, base).await, clean(app, base).await]
-        .into_iter()
-        .filter_map(Result::err)
-        .collect();
+    let failures: Vec<String> = [
+        left_over(app, base).await,
+        frames(app, base).await,
+        clean(app, base).await,
+    ]
+    .into_iter()
+    .filter_map(Result::err)
+    .collect();
     for failure in &failures {
         eprintln!("{failure}");
     }
@@ -306,6 +319,19 @@ async fn left_over(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A frame made by a page offers no more than the page.
+async fn frames(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
+    let window = PictureWindow::open(app, "design-pictures-frames")?;
+    let looked = window
+        .look(&plain(base, "frames")?)
+        .await
+        .map_err(|missed| format!("frames: {missed}"))?;
+    if looked.report.contains("WebRTC") {
+        return Err(format!("frames: {}", looked.report));
+    }
+    Ok(())
+}
+
 /// A window opened after another starts with nothing stored, also while a second one
 /// is open.
 async fn clean(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
@@ -385,6 +411,7 @@ fn serve() -> String {
                     Some("/leaves") => LEAVES,
                     Some("/hangs-later") => HANGS_LATER,
                     Some("/reloads-later") => RELOADS_LATER,
+                    Some("/frames") => FRAMES,
                     Some("/keeps") => KEEPS,
                     Some("/finds") => FINDS,
                     Some("/never") => {
