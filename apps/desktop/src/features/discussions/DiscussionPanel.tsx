@@ -43,6 +43,7 @@ export function DiscussionPanel({
   fresh,
   thread,
   ownList,
+  below,
   active = true,
   takesFocus = false,
 }: {
@@ -69,6 +70,8 @@ export function DiscussionPanel({
   thread: (item: Discussion, chrome: PanelChrome) => ReactNode;
   /** A surface that lists its discussions its own way, with what stands below. */
   ownList?: { body: ReactNode; footer: ReactNode } | undefined;
+  /** What stands below every view of the panel. */
+  below?: ReactNode;
 }) {
   const items = groups.flatMap((group) => group.items);
   const chosen = items.find((item) => item.id === view);
@@ -203,6 +206,7 @@ export function DiscussionPanel({
           {fresh(items.length ? chrome : { ...chrome, back: false })}
         </div>
       )}
+      {below}
     </aside>
   );
 }

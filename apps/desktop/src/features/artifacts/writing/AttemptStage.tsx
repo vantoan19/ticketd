@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
+import { useChatClient } from "@/features/chats/client-core";
 import {
   artifactAttempts,
   type ArtifactAttempt,
@@ -49,6 +50,7 @@ export function AttemptStage({
 }) {
   const detail = useRead(artifactAttemptRead, attempt.id);
   const wrote = useWrote();
+  const chats = useChatClient();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [discarding, setDiscarding] = useState(false);
@@ -78,6 +80,21 @@ export function AttemptStage({
     }
   }
 
+  /**
+   * One Stop: where a turn of a Chat on this computer writes this, it is that Chat's
+   * own, and it keeps what was made. Only the unfinished version otherwise.
+   */
+  async function stop() {
+    const writer = attempt.chat_id
+      ? (await chats.listChats("active")).find(
+          (chat) => chat.id === attempt.chat_id,
+        )
+      : undefined;
+    if (writer?.activity === "working" || writer?.activity === "waiting")
+      await chats.stop(writer.id);
+    await artifactAttempts.stop(attempt.id);
+  }
+
   async function saveAgain() {
     try {
       const status = await artifactAttempts.saveAgain(attempt.id);
@@ -99,7 +116,7 @@ export function AttemptStage({
       onOpenCurrent={actions.onOpenCurrent}
       onStop={() => {
         actions.onKeep();
-        void act(() => artifactAttempts.stop(attempt.id), "stop the writing");
+        void act(stop, "stop the writing");
       }}
       onSaveAgain={() =>
         overtaken

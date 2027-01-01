@@ -8,13 +8,16 @@
 use std::{collections::BTreeMap, path::Path};
 
 use super::working_copy::copy_folder;
+
+mod ask;
 use super::*;
 use crate::app_channel::AppCaller;
-use crate::chats::addressing::ParticipantKey;
+use crate::chats::addressing::{ParticipantKey, turns_answering};
 use crate::design_messages::{self, Sent};
 use crate::discussions::revisions::{self, Request};
 use crate::harnesses::{HARNESS_DESCRIPTORS, find_descriptor};
-use crate::{FileLocator, artifacts};
+use crate::{ArtifactDesignStatus, DesignMissing, FileLocator, artifacts};
+pub use ask::{DesignAsked, DesignPartFound, DesignPartPage, design_part};
 
 /// The failure kind of a save that met a newer current version.
 const NEWER_VERSION: &str = "newer_version";
@@ -48,9 +51,35 @@ pub enum DesignCommand {
         text: String,
         request_id: String,
     },
+    /// Ask the person one question about a screen or a part.
+    Ask {
+        design: String,
+        question: String,
+        screen: Option<String>,
+        /// The part's own words.
+        part: Option<String>,
+        /// Up to three ready answers, the recommended one first.
+        answers: Vec<String>,
+        request_id: String,
+    },
 }
 
+/// The name of the Agent's tool that runs Design commands without a question for each.
+pub const DESIGN_TOOL: &str = "ticketd_design";
+
+/// Said wherever a request tells an Agent which Design command to run.
+pub(crate) const DESIGN_TOOL_HINT: &str = "Use the `ticketd_design` tool when you have it (its \
+arguments are what follows `ticketd design`); else run the command.";
+
 impl DesignCommand {
+    /// Every verb of the family, as serde knows the variants: a new command is in this
+    /// list, and so in the Agent's tool, as soon as it is added here.
+    pub fn verbs() -> &'static [&'static str] {
+        let mut verbs: &'static [&'static str] = &[];
+        let _ = Self::deserialize(VariantNames(&mut verbs));
+        verbs
+    }
+
     /// The command as the app channel carries it: the verb, then one JSON word.
     pub fn words(&self) -> Result<Vec<String>, Error> {
         match serde_json::to_value(self)? {
@@ -72,6 +101,33 @@ impl DesignCommand {
     }
 }
 
+/// Reads the variant names serde hands a deserializer, and nothing else.
+struct VariantNames<'a>(&'a mut &'static [&'static str]);
+
+impl<'de> serde::Deserializer<'de> for VariantNames<'_> {
+    type Error = serde::de::value::Error;
+
+    fn deserialize_any<V: serde::de::Visitor<'de>>(self, _: V) -> Result<V::Value, Self::Error> {
+        Err(serde::de::Error::custom("only the names are read"))
+    }
+
+    fn deserialize_enum<V: serde::de::Visitor<'de>>(
+        self,
+        _: &'static str,
+        variants: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        *self.0 = variants;
+        self.deserialize_any(visitor)
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf
+        option unit unit_struct newtype_struct seq tuple tuple_struct map struct identifier
+        ignored_any
+    }
+}
+
 /// What ticketd answers to a [`DesignCommand`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
@@ -80,6 +136,7 @@ pub enum DesignAnswer {
     Save(DesignSaved),
     Reply(DesignReplied),
     Look(DesignLooked),
+    Ask(DesignAsked),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,6 +203,9 @@ pub struct DesignOpened {
     pub why_not: Option<String>,
     /// The version the request already has.
     pub result: Option<DesignVersion>,
+    /// What screens of an imported canvas ask for and do not get.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<DesignMissing>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -444,6 +504,10 @@ fn judge(tx: &Connection, caller: &AppCaller, artifact_id: &str) -> Result<Verdi
             })
         })
         .collect::<Result<Vec<_>, Error>>()?;
+    let stopped = match &caller.turn_id {
+        Some(turn) => stopped_by_person(tx, &caller.chat_id, turn, artifact_id)?,
+        None => false,
+    };
     let may = who_may_change(&Facts {
         run: caller.run_id.is_some(),
         adviser: caller.advice_lead_chat_id.is_some(),
@@ -452,7 +516,34 @@ fn judge(tx: &Connection, caller: &AppCaller, artifact_id: &str) -> Result<Verdi
         participant: caller.participant_id.as_deref(),
         messages: &messages,
     });
+    let may = match may {
+        Ok(_) if stopped => Err(Refused::Stopped),
+        may => may,
+    };
     Ok(Verdict { requests, may })
+}
+
+/// The person stopped only the unfinished version while a turn ran: that turn, and what
+/// the harness starts by itself after it, may not take it up. A later message or
+/// Continue may.
+fn stopped_by_person(
+    tx: &Connection,
+    chat_id: &str,
+    turn_id: &str,
+    artifact_id: &str,
+) -> Result<bool, Error> {
+    for turn in turns_answering(tx, chat_id, turn_id)? {
+        if super::stopped_in(tx, artifact_id, chat_id, &turn)? {
+            return Ok(true);
+        }
+        let continued: bool = tx
+            .prepare_cached("SELECT origin_by IS 'ticketd_continue' FROM chat_turns WHERE id = ?1")?
+            .query_row([&turn], |row| row.get(0))?;
+        if continued {
+            break;
+        }
+    }
+    Ok(false)
 }
 
 /// An Artifact's ID out of what names it: the ID or a link.
@@ -540,6 +631,10 @@ impl Workspace {
                 caller,
                 check,
             )?)),
+            // Without the desktop's page to read, a part is not looked for.
+            command @ DesignCommand::Ask { .. } => Ok(DesignAnswer::Ask(
+                self.design_ask(command, None, caller, scratchpad, check)?,
+            )),
             // The desktop draws them; see `design_look`.
             DesignCommand::Look { .. } => Err(invalid("only the desktop can draw a Design")),
         }
@@ -733,7 +828,12 @@ impl Workspace {
              `design reply`"
                 .into()
         });
+        let missing = match self.artifact_design(artifact_id, Some(&start))? {
+            ArtifactDesignStatus::Ready { design } => design.missing.unwrap_or_default(),
+            _ => Vec::new(),
+        };
         Ok(DesignOpened {
+            missing,
             answer_note,
             artifact_id: artifact_id.to_owned(),
             title: artifact.title,
@@ -1291,6 +1391,19 @@ fn person_decides(artifact_id: &str) -> DesignSaved {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_agents_tool_knows_every_design_command_by_its_word() {
+        let verbs = DesignCommand::verbs();
+        assert!(verbs.starts_with(&["open", "save"]), "{verbs:?}");
+        assert!(verbs.contains(&"reply"), "{verbs:?}");
+        let save = DesignCommand::Save {
+            design: "a".into(),
+            note: None,
+            request_id: "r".into(),
+        };
+        assert!(verbs.contains(&save.words().unwrap()[0].as_str()));
+    }
 
     fn message(sent_to: Option<&str>, stopped: bool, answered: bool, waiting: bool) -> FromDesign {
         FromDesign {

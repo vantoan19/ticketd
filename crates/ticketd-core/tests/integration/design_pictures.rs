@@ -156,6 +156,38 @@ fn a_backup_and_a_restored_workspace_hold_no_pictures() {
     assert_eq!(kept(&restored, &saved, &key("pay", false)), None);
 }
 
+#[test]
+fn a_design_without_a_list_is_pictured_by_its_primary_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let members = vec![
+        member(dir.path(), "about.html", "<p>about</p>"),
+        member(dir.path(), "index.html", "<p>home</p>"),
+    ];
+    let saved = workspace
+        .save_artifact(
+            "save",
+            NewArtifact {
+                title: "Site".into(),
+                summary: None,
+                artifact_type: ArtifactType::Design,
+                members,
+                primary: Some("index.html".into()),
+                agent: None,
+                alternative_of: None,
+                note: None,
+            },
+        )
+        .unwrap();
+
+    assert_eq!(
+        workspace
+            .design_first_page(&saved.id, &saved.version.id)
+            .unwrap(),
+        Some("index.html".to_owned())
+    );
+}
+
 /// A Design of one page and the stylesheet it names, and the stylesheet's File.
 fn styled(workspace: &mut Workspace, folder: &Path) -> (Artifact, String) {
     let saved = workspace

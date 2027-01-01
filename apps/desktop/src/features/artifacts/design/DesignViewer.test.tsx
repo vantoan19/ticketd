@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesignBoard } from "./canvas/DesignBoard";
+import { lastDesignPlace } from "../last-place";
 import { DesignViewer } from "./DesignViewer";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -232,7 +233,7 @@ describe("a Design on its canvas", () => {
           session={null}
           pictures={null}
           incomplete={false}
-          slots={{ between, besideName }}
+          slots={{ between: [between], besideName }}
         />
       </TestReads>,
     );
@@ -345,9 +346,18 @@ describe("a Design on its canvas", () => {
     };
     backend(many);
     render(viewer());
-    const find = await screen.findByRole("searchbox", {
-      name: "Find a screen",
-    });
+    const box = { name: "Find a screen" };
+    await screen.findByRole("searchbox", box);
+    // The search comes back with All screens and leaves the keys on the screen.
+    const left = document.querySelector<HTMLElement>(
+      '[data-screen="s3"] .design-screen-pick',
+    )!;
+    left.focus();
+    fireEvent.click(left);
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    fireEvent.keyDown(left, { key: "Escape" });
+    const find = screen.getByRole("searchbox", box);
+    expect(document.activeElement).toBe(left);
     fireEvent.change(find, { target: { value: "screen 37" } });
     fireEvent.keyDown(find, { key: "Enter" });
     expect(openScreens()).toEqual(["s37"]);
@@ -441,7 +451,7 @@ describe("a Design with pages", () => {
     await waitFor(() => expect(pages()).toHaveLength(1));
     fireEvent.click(screen.getByRole("button", { name: "Play" }));
     // The flow's step before lives on the first page.
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(screen.getByRole("button", { name: "Screen before" }));
     screen.getByRole("button", { name: "Page: Shop" });
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     screen.getByRole("button", { name: "Page: Shop" });
@@ -583,6 +593,48 @@ function previewBackend(shown: typeof design = design) {
 const wait = (minutes: number) =>
   act(() => vi.advanceTimersByTimeAsync(minutes * MINUTE));
 
+describe("an imported canvas", () => {
+  beforeEach(room);
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("names what each screen lacks, on the screen and above the canvas", async () => {
+    backend({
+      ...design,
+      missing: [
+        {
+          screen: "Payment",
+          files: ["ds/shop/tokens.css", "fonts/a.woff2"],
+          components: ["Shop.Icon"],
+        },
+      ],
+    });
+    render(
+      <TestReads>
+        <DesignViewer artifactId="a" versionId="v" member="shop.zip" />
+      </TestReads>,
+    );
+    await screen.findByText("Two files are missing from this ZIP");
+    screen.getByText("Bag is ready.");
+    // Once on the screen, and once on its state.
+    expect(
+      screen.getAllByText("Missing ds/shop/tokens.css, fonts/a.woff2 +1"),
+    ).toHaveLength(2);
+    expect(
+      document.querySelector('[data-screen="Bag"] .design-screen-missing'),
+    ).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show files" }));
+    screen.getByRole("region", { name: "Missing" });
+    screen.getByText("ds/shop/tokens.css");
+    screen.getByText("Shop.Icon");
+    fireEvent.click(screen.getByRole("button", { name: "Close Missing" }));
+    screen.getByText("Two files are missing from this ZIP");
+  });
+});
+
 describe("an open DesignViewer", () => {
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -684,5 +736,217 @@ describe("an open DesignViewer", () => {
     await screen.findByText(/no longer available/);
     expect(pages()).toEqual([]);
     expect(desktop.opened).toBe(1);
+  });
+});
+
+const pick = (name: string) => screen.getByRole("button", { name });
+const key = (target: Element, name: string, shiftKey = false) =>
+  fireEvent.keyDown(target, { key: name, shiftKey });
+
+describe("a Design by keyboard", () => {
+  beforeEach(() => {
+    room();
+    localStorage.clear();
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("walks the screens in reading order, opens with Enter and steps back", async () => {
+    backend();
+    render(viewer());
+    await screen.findByRole("button", { name: "Bag" });
+    screen.getByRole("group", { name: "Canvas, 3 screens" });
+    const root = document.querySelector<HTMLElement>(".design-viewer")!;
+    root.focus();
+
+    key(root, "Tab");
+    expect(document.activeElement).toBe(pick("Bag"));
+    // Only the screen reached is in the Tab order.
+    expect(pick("Bag").tabIndex).toBe(0);
+    expect(pick("Payment").tabIndex).toBe(-1);
+    key(document.activeElement!, "Tab");
+    expect(document.activeElement).toBe(pick("Payment"));
+    key(document.activeElement!, "ArrowLeft");
+    expect(document.activeElement).toBe(pick("Bag"));
+
+    // Enter on a screen's button is a click.
+    fireEvent.click(pick("Bag"));
+    expect(openScreens()).toEqual(["Bag"]);
+    screen.getByText("Bag opened");
+    key(pick("Bag"), "ArrowRight");
+    expect(openScreens()).toEqual(["Payment"]);
+    expect(document.activeElement).toBe(pick("Payment"));
+
+    key(document.activeElement!, "Escape");
+    expect(openScreens()).toEqual([]);
+    expect(document.activeElement).toBe(pick("Payment"));
+  });
+
+  it("leaves the screens at either end, and no letter does anything", async () => {
+    backend();
+    render(viewer());
+    await screen.findByRole("button", { name: "Bag" });
+    pick("Card declined").focus();
+    key(pick("Card declined"), "Tab");
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Zoom" }),
+    );
+    const before = zoom();
+    for (const letter of ["p", "c", "f"]) key(pick("Bag"), letter);
+    expect(zoom()).toBe(before);
+    expect(openScreens()).toEqual([]);
+  });
+
+  it("says what a screen is besides its name", async () => {
+    backend();
+    render(viewer());
+    await screen.findByRole("button", { name: "Card declined" });
+    const about = pick("Card declined").getAttribute("aria-describedby")!;
+    expect(document.getElementById(about)!.textContent).toBe(
+      "State of Payment",
+    );
+  });
+});
+
+describe("a Design opened again", () => {
+  beforeEach(() => {
+    room();
+    localStorage.clear();
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  const kept = () =>
+    JSON.parse(localStorage.getItem("ticketd:artifact-places") ?? "[]")[0]?.[1];
+  const moved = () =>
+    document.querySelector<HTMLElement>(".react-flow__viewport")!.style
+      .transform;
+  const again = (place: object) => {
+    cleanup();
+    localStorage.setItem(
+      "ticketd:artifact-places",
+      JSON.stringify([["a", place]]),
+    );
+  };
+
+  it("stands at the screen and point it was left at", async () => {
+    backend();
+    const { unmount } = render(viewer());
+    await screen.findByRole("button", { name: "Bag" });
+    fireEvent.click(pick("Payment"));
+    fireEvent.wheel(canvas(), { deltaX: 30, deltaY: 20 });
+    await waitFor(() =>
+      expect(kept()).toMatchObject({
+        version: "v",
+        latest: true,
+        screen: "Payment",
+      }),
+    );
+    const left = moved();
+    const place = kept();
+    unmount();
+
+    again(place);
+    render(<Opened />);
+    await screen.findByRole("button", { name: "Bag" });
+    await waitFor(() => expect(openScreens()).toEqual(["Payment"]));
+    // The same view, apart from what rounding the middle costs.
+    const numbers = (text: string) => text.match(/-?[\d.]+/g)!.map(Number);
+    numbers(left).forEach((value, at) =>
+      expect(numbers(moved())[at]).toBeCloseTo(value, 3),
+    );
+  });
+
+  // Fitted anew where it comes back, which may be a narrower Chat tab.
+  it("keeps only the screen while nothing has moved it", async () => {
+    backend();
+    render(viewer());
+    await screen.findByRole("button", { name: "Bag" });
+    fireEvent.click(pick("Payment"));
+    await waitFor(() => expect(kept()).toMatchObject({ screen: "Payment" }));
+    expect(kept().view).toBeUndefined();
+  });
+
+  it("opens all screens when the screen is gone", async () => {
+    backend();
+    again({ version: "v", latest: true, screen: "Gone" });
+    render(<Opened />);
+    await screen.findByRole("button", { name: "Bag" });
+    expect(openScreens()).toEqual([]);
+  });
+
+  it("opens a screen a link names before the last place", async () => {
+    backend();
+    again({ version: "v", latest: true, screen: "Payment" });
+    render(<Opened screenId="Bag" />);
+    await screen.findByRole("button", { name: "Bag" });
+    await waitFor(() => expect(openScreens()).toEqual(["Bag"]));
+  });
+});
+
+/** As the Artifact's viewer opens it: the last place read once. */
+function Opened({ screenId }: { screenId?: string }) {
+  return (
+    <TestReads>
+      <DesignViewer
+        artifactId="a"
+        versionId="v"
+        screen={screenId}
+        resume={lastDesignPlace("a")}
+      />
+    </TestReads>
+  );
+}
+
+describe("a Design with one page and no list", () => {
+  beforeEach(() => {
+    room();
+    localStorage.clear();
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  const listless = (served: string[]) =>
+    mockIPC((command) => {
+      if (command === "artifact_design") return { status: "none" };
+      if (command === "open_artifact_preview")
+        return { ...session, pages: served };
+      return null;
+    });
+  const alone = () => (
+    <TestReads>
+      <DesignViewer
+        artifactId="a"
+        versionId="v"
+        solo="Gift card"
+        fallback={<p>Plain</p>}
+      />
+    </TestReads>
+  );
+
+  it("opens as one screen with the same tools", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    listless(["index.html"]);
+    render(alone());
+    // The page has not said its height yet, so the first one is taken.
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    await screen.findByRole("button", { name: "Gift card" });
+    expect(openScreens()).toEqual(["page"]);
+    screen.getByRole("button", { name: "Screens: Gift card" });
+    screen.getByRole("button", { name: "Play" });
+    vi.useRealTimers();
+  });
+
+  it("stays the ordinary preview with several pages", async () => {
+    listless(["index.html", "other.html"]);
+    render(alone());
+    await screen.findByText("Plain");
+    expect(screen.queryByRole("button", { name: "Gift card" })).toBeNull();
   });
 });

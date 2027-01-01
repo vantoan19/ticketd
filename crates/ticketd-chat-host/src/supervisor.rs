@@ -680,6 +680,7 @@ pub(crate) struct Supervisor {
     monitor: Arc<crate::HarnessMonitor>,
     context: Option<ContextSource>,
     addressing: Option<AddressSource>,
+    find_cli: crate::host::FindCli,
     chat_admission: Option<Arc<crate::advice::ChatPromptAdmission>>,
     /// The section versions the running turn was started with.
     turn_context: Vec<(String, String)>,
@@ -810,6 +811,7 @@ fn prompt_admission_refused(refusal: &Refusal) -> bool {
 pub(crate) struct Sources {
     pub(crate) context: Option<ContextSource>,
     pub(crate) addressing: Option<AddressSource>,
+    pub(crate) find_cli: crate::host::FindCli,
 }
 
 impl Supervisor {
@@ -836,6 +838,7 @@ impl Supervisor {
             lifecycle,
         );
         supervisor.addressing = sources.addressing;
+        supervisor.find_cli = sources.find_cli;
         let span = supervisor.span.clone();
         tokio::spawn(supervisor.run().instrument(span));
         sender
@@ -885,6 +888,7 @@ impl Supervisor {
             monitor,
             context,
             addressing: None,
+            find_cli: crate::cli::executable,
             chat_admission: None,
             turn_context: Vec::new(),
             unattended,
@@ -984,7 +988,7 @@ impl Supervisor {
                             self.stop_runtime(why).await
                         };
                         // The app may be closing: wait, but not forever.
-                        if let Some(saving) = self.keep_design_copies() {
+                        if let Some(saving) = self.keep_design_copies(None) {
                             let _ = timeout(CLOSE_TIMEOUT, saving).await;
                         }
                         if self.saving() {
@@ -1606,16 +1610,28 @@ impl Supervisor {
     }
 
     /// Saves what this Chat's working copies of Designs hold into their unfinished
-    /// versions, off the async threads. `None` when it has none.
-    fn keep_design_copies(&self) -> Option<tokio::task::JoinHandle<()>> {
-        let folder = crate::scratchpad::with_design_copy(&self.chat_id)?;
+    /// versions, off the async threads. With the turn the person stopped, what the Chat
+    /// was writing then ends as stopped. `None` when there is nothing to do.
+    fn keep_design_copies(&self, stopped: Option<String>) -> Option<tokio::task::JoinHandle<()>> {
+        let folder = crate::scratchpad::with_design_copy(&self.chat_id);
+        if folder.is_none() && stopped.is_none() {
+            return None;
+        }
         let open = self.open_workspace.clone();
-        Some(tokio::task::spawn_blocking(move || match open() {
-            Ok(mut core) => core.take_over_design_copies(&folder),
-            Err(error) => tracing::warn!(
-                error_kind = error.kind().code(),
-                "could not save the working copies"
-            ),
+        let chat_id = self.chat_id.clone();
+        Some(tokio::task::spawn_blocking(move || {
+            let kept = open().and_then(|mut core| {
+                if let Some(folder) = folder {
+                    core.take_over_design_copies(&folder);
+                }
+                stopped.map_or(Ok(()), |turn| core.stop_chat_attempts(&chat_id, &turn))
+            });
+            if let Err(error) = kept {
+                tracing::warn!(
+                    error_kind = error.kind().code(),
+                    "could not save the working copies"
+                );
+            }
         }))
     }
 
@@ -1907,7 +1923,7 @@ impl Supervisor {
                 && has_images
                 && self.images_refused(false)
                 && !model_changing
-                && (mode != SendMode::Auto
+                && (mode == SendMode::Queue
                     || !self.can_steer_input(has_images)
                     || self.linked_input_waits_for_new_turn(input.clone()).await?)
             {
@@ -1937,7 +1953,7 @@ impl Supervisor {
         }
         let chat = self.chat_id.clone();
         let runtime = self.runtime.as_ref().map(|runtime| runtime.generation);
-        let auto = mode == SendMode::Auto;
+        let auto = mode != SendMode::Queue;
         let (receipt, linked, older) = self
             .write_user_input(move |core| {
                 let (receipt, linked) = if let Some(check) = admission {
@@ -1980,7 +1996,9 @@ impl Supervisor {
             self.discard_held_direct();
             // Use the turn that is live now. A loss during the write leaves
             // the input saved for explicit recovery.
-            let steers = self.can_steer_input(has_images) && !is_slash_command(&message.text);
+            let steers = mode == SendMode::Auto
+                && self.can_steer_input(has_images)
+                && !is_slash_command(&message.text);
             self.schedule_saved(message, self.active.is_none() || steers, older);
         }
         Ok(receipt)
@@ -2291,13 +2309,22 @@ impl Supervisor {
             .read_workspace_command(move |core| {
                 let chat = core.chat(&chat_id)?;
                 let current = core.chat_latest_turn(&chat_id)?;
-                Ok(!chat.archived
-                    && !chat.trashed
-                    && current.is_some_and(|turn| {
-                        turn.id == turn_id
-                            && turn.position > chat.attention_dismissed_through
-                            && TurnEnding::of(&turn).is_some_and(|ending| ending.can_continue())
-                    }))
+                let Some(turn) = current.filter(|turn| {
+                    !chat.archived
+                        && !chat.trashed
+                        && turn.id == turn_id
+                        && turn.position > chat.attention_dismissed_through
+                }) else {
+                    return Ok(false);
+                };
+                Ok(match TurnEnding::of(&turn) {
+                    Some(ending) if ending.can_continue() => true,
+                    // A request from a Design is one the person can take up again.
+                    Some(TurnEnding::StoppedByPerson) => {
+                        core.chat_turn_serves_a_design(&chat_id, &turn.id)?
+                    }
+                    _ => false,
+                })
             })
             .await?;
         if !can_continue {
@@ -3062,6 +3089,7 @@ impl Supervisor {
             return;
         };
         let source = self.context.clone();
+        let find_cli = self.find_cli;
         let generation = RuntimeGeneration(NEXT_RUNTIME_GENERATION.fetch_add(1, Ordering::Relaxed));
         let native_session = match &session {
             SessionStart::Resume(id) => Some(id.clone()),
@@ -3083,6 +3111,7 @@ impl Supervisor {
             taken_over: false,
             isolate_memory: false,
             scratchpad: None,
+            design_tool: false,
         };
         let may_use_scratchpad = self.may_use_scratchpad();
         let start_claimed = Arc::new(AtomicBool::new(false));
@@ -3131,6 +3160,9 @@ impl Supervisor {
                         && workspace
                             .chat_ran_an_automation_agent(&admission_chat.id)
                             .unwrap_or(true);
+                    // An adviser may look at a Design and never saves one.
+                    let design_tool =
+                        ordinary_chat && workspace.advice_lead_chat(&admission_chat.id)?.is_none();
                     let participant = workspace.chat_participant(&admission_chat.id)?;
                     let saved_agent =
                         workspace.chat_session_agent(&admission_chat.id, participant.as_deref())?;
@@ -3170,9 +3202,10 @@ impl Supervisor {
                         task_runs,
                         scratchpad,
                         unused,
+                        design_tool,
                     ))
                 });
-                let cli_fut = tokio::task::spawn_blocking(crate::cli::executable);
+                let cli_fut = tokio::task::spawn_blocking(find_cli);
                 let (admission, ticketd_cli) = tokio::join!(admission_fut, cli_fut);
                 let admission = admission
                     .map_err(|error| error.to_string())
@@ -3189,6 +3222,7 @@ impl Supervisor {
                     task_runs,
                     scratchpad,
                     unused,
+                    design_tool,
                 ) = match admission {
                     Ok(admission) => admission,
                     Err(message) => {
@@ -3227,6 +3261,7 @@ impl Supervisor {
                         settings.permission = settings.permission.take().or(unused.permission);
                     }
                 }
+                request.design_tool = design_tool;
                 let context = match source {
                     Some(source) => {
                         tokio::task::spawn_blocking(move || source(&chat_id, scratchpad.as_deref()))
@@ -3640,7 +3675,7 @@ impl Supervisor {
                 && !self.setting_on_its_way());
         self.keep_unanswered_permission();
         self.record(Vec::new());
-        drop(self.keep_design_copies());
+        drop(self.keep_design_copies(None));
         let taken_runtime = self.runtime.take();
         if taken_runtime.is_some() {
             self.bump_all_live_revisions();
@@ -5813,7 +5848,8 @@ impl Supervisor {
                     self.settle_turn_steers("the turn ended", &turn, true);
                 }
                 // Completed, stopped, failed or at a limit: the folder is saved.
-                drop(self.keep_design_copies());
+                let by_person = (ending == TurnEnding::StoppedByPerson).then(|| turn_id.clone());
+                drop(self.keep_design_copies(by_person));
                 if is_active {
                     // A sub-agent in the foreground ended with its turn. When the person
                     // stopped the turn, every sub-agent still running was stopped with it.

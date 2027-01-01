@@ -33,18 +33,23 @@ pub(crate) mod release;
 mod review;
 pub(crate) mod view;
 mod view_history;
+pub(crate) use attempts::DESIGN_TOOL_HINT;
+pub(crate) use attempts::replaced_zip;
 pub use attempts::{
     ArtifactAttempt, ArtifactAttemptAdd, ArtifactAttemptDetail, ArtifactAttemptFinish,
     ArtifactAttemptPart, ArtifactAttemptReason, ArtifactAttemptState, ArtifactAttemptTarget,
-    ArtifactCombined, ArtifactCombinedSave, DesignAnswer, DesignCommand, DesignComment, DesignCopy,
-    DesignCopySkip, DesignFault, DesignFaultKind, DesignLook, DesignLookPages, DesignLookScreen,
-    DesignLooked, DesignOpened, DesignOutcome, DesignReplied, DesignSaved, DesignScreenFile,
-    DesignSeen, DesignVersion, DrawnPage, NewArtifactAttempt, design_faults, has_design_copy,
+    ArtifactCombined, ArtifactCombinedSave, DESIGN_TOOL, DesignAnswer, DesignAsked, DesignCommand,
+    DesignComment, DesignCopy, DesignCopySkip, DesignFault, DesignFaultKind, DesignLook,
+    DesignLookPages, DesignLookScreen, DesignLooked, DesignOpened, DesignOutcome, DesignPartFound,
+    DesignPartPage, DesignReplied, DesignSaved, DesignScreenFile, DesignSeen, DesignVersion,
+    DrawnPage, NewArtifactAttempt, design_faults, design_part, has_design_copy,
 };
 pub use design::{
     ARTIFACT_DESIGN_MEMBER, ArtifactDesign, ArtifactDesignStatus, CombineChoice, CombineSide,
-    DesignDestination, DesignFlow, DesignGoneScreen, DesignList, DesignNote, DesignOmission,
-    DesignPage, DesignPosition, DesignScreen, DesignSection, DesignState, DesignVersionChanges,
+    DesignDestination, DesignEdit, DesignFlow, DesignGoneScreen, DesignHand, DesignHandSave,
+    DesignList, DesignMissing, DesignNote, DesignOmission, DesignPage, DesignPosition,
+    DesignScreen, DesignSection, DesignState, DesignThing, DesignVersionChanges, DesignWords,
+    WordsRefused,
 };
 pub use release::{
     ArtifactCleanup, ArtifactCleanupStatus, ArtifactKeptMember, ArtifactProtection,
@@ -152,6 +157,7 @@ pub(crate) const STORAGE: Storage = Storage {
         review::ACCEPTANCES,
         release::RELEASES,
         attempts::ATTEMPTS,
+        attempts::ATTEMPT_STOPS,
     ],
 };
 
@@ -914,7 +920,28 @@ impl Workspace {
         &mut self,
         request_id: &str,
         artifact_id: &str,
+        revision: ArtifactRevision,
+    ) -> Result<ArtifactSave, Error> {
+        self.revise(request_id, artifact_id, revision, false)
+    }
+
+    /// As [`Self::revise_artifact`], but when the expected version is not current nothing
+    /// is kept: the answer is a conflict with the current version.
+    pub(crate) fn revise_artifact_if_current(
+        &mut self,
+        request_id: &str,
+        artifact_id: &str,
+        revision: ArtifactRevision,
+    ) -> Result<ArtifactSave, Error> {
+        self.revise(request_id, artifact_id, revision, true)
+    }
+
+    fn revise(
+        &mut self,
+        request_id: &str,
+        artifact_id: &str,
         mut revision: ArtifactRevision,
+        only_current: bool,
     ) -> Result<ArtifactSave, Error> {
         if request_id.trim().is_empty() {
             return Err(Error::EmptyRequestId);
@@ -982,6 +1009,9 @@ impl Workspace {
             }
             // While saves compete nothing else can take current: choose first.
             let stale = unresolved || current.current_version_id != expected;
+            if stale && only_current {
+                return Ok(outcome(ArtifactSaveStatus::Conflict, current));
+            }
             if stale {
                 for id in submissions_from(tx, artifact_id, &expected)? {
                     let kept = read_artifact(tx, artifact_id, Some(&id))?;

@@ -100,96 +100,118 @@ export function frameSource(
   );
 }
 
-/** Where a played prototype is. */
-export type Play = {
-  selected: string;
+/** One place on the way through: a screen, and which step of which flow it is. */
+export type Step = {
+  id: string;
+  /** Null while the screens are walked in reading order. */
   flow: string | null;
-  /** Where Back returns to. */
-  history: string[];
+  /** Its step: a flow may show a screen twice, so it is never looked up again. */
+  at: number;
+};
+
+/** Where a played prototype is. */
+export type Play = Step & {
+  /** The steps taken, which Back returns through. */
+  trail: Step[];
+  /** The page led to a place that is no screen. */
+  away: boolean;
   /** Counts the moves the viewer asked for, which the played frame must follow. */
   command: number;
-  /** Counts restarts, each of which loads a fresh frame. */
-  run: number;
 };
 
 export type PlayAction =
-  /** From the screen you are at, else from the flow's first step. */
+  /** `from` is the screen you are at; `flow` the one asked for, "" for none. */
   | { type: "play"; from: string | null; flow: string | null }
   | { type: "stop" }
-  | { type: "flow"; id: string }
+  | { type: "next" }
   | { type: "back" }
-  | { type: "restart" }
-  | { type: "reached"; id: string };
+  | { type: "reached"; id: string }
+  | { type: "away" };
 
-const stepsOf = (design: ArtifactDesign, flow: string | null) =>
-  design.flows.find((each) => each.id === flow)?.steps;
-
-/** The step before this one, which Back uses when nothing was visited. */
-export function previousStep(design: ArtifactDesign, state: Play) {
-  const visited = state.history.at(-1);
-  if (visited) return visited;
-  const steps = stepsOf(design, state.flow) ?? [];
-  const at = steps.indexOf(state.selected);
-  // A flow that shows a screen twice does not say which time this is.
-  return at > 0 && at === steps.lastIndexOf(state.selected)
-    ? steps[at - 1]
-    : undefined;
+/**
+ * The screens Play walks: a flow's own steps, else all screens in reading
+ * `order`.
+ */
+export function stepsOf(
+  design: ArtifactDesign,
+  flow: string | null,
+  order: string[],
+) {
+  const named = design.flows.find((each) => each.id === flow)?.steps;
+  if (!named) return order;
+  const known = new Set(order);
+  return named.filter((id) => known.has(id));
 }
 
-export function playReducer(design: ArtifactDesign) {
-  const first = (flow: string | null) =>
-    stepsOf(design, flow)?.[0] ?? design.screens[0]?.id ?? "";
+export function playReducer(design: ArtifactDesign, order: string[]) {
+  const steps = (flow: string | null) => stepsOf(design, flow, order);
+  const start = (from: string | null, asked: string | null): Step => {
+    let flow =
+      asked ??
+      (from
+        ? flowFor(design, from, null)
+        : design.flows.length === 1
+          ? design.flows[0]!.id
+          : null);
+    if (flow === "" || !steps(flow).length) flow = null;
+    const found = from ? steps(flow).indexOf(from) : -1;
+    const at = Math.max(0, found);
+    return { id: steps(flow)[at] ?? "", flow, at };
+  };
   return (state: Play | null, action: PlayAction): Play | null => {
-    if (action.type === "play") {
-      const flow = action.from
-        ? flowFor(design, action.from, action.flow)
-        : (action.flow ?? design.flows[0]?.id ?? null);
+    if (action.type === "play")
       return {
-        selected: action.from ?? first(flow),
-        flow,
-        history: [],
+        ...start(action.from, action.flow),
+        trail: [],
+        away: false,
         command: 0,
-        run: (state?.run ?? 0) + 1,
       };
-    }
-    if (!state) return state;
+    if (!state || action.type === "stop") return null;
+    const here: Step = { id: state.id, flow: state.flow, at: state.at };
+    const way = steps(state.flow);
+    const go = (step: Step, trail: Step[]) => ({
+      ...step,
+      trail,
+      away: false,
+      command: state.command + 1,
+    });
+    const nth = (index: number, flow = state.flow) => {
+      const list = steps(flow);
+      const at = (index + list.length) % list.length;
+      return { id: list[at]!, flow, at };
+    };
     switch (action.type) {
-      case "stop":
-        return null;
-      case "flow":
+      case "next":
+        return go(nth(state.at + 1), [...state.trail, here]);
+      case "back":
+        // From a place that is no screen, back is the screen last shown.
+        if (state.away) return go(here, state.trail);
+        return state.trail.length
+          ? go(state.trail.at(-1)!, state.trail.slice(0, -1))
+          : go(nth(state.at - 1), []);
+      case "away":
+        return { ...state, away: true };
+      case "reached": {
+        if (action.id === state.id) return { ...state, away: false };
+        // The page moved itself: the bar follows, to the nearest such step.
+        let at = [state.at + 1, state.at - 1].find((i) => way[i] === action.id);
+        at ??= way.indexOf(action.id, state.at);
+        if (at < 0) at = way.indexOf(action.id);
+        let flow = state.flow;
+        if (at < 0) {
+          flow = flowFor(design, action.id, null);
+          at = steps(flow).indexOf(action.id);
+        }
+        if (at < 0) return state;
         return {
           ...state,
-          flow: action.id,
-          selected: first(action.id),
-          history: [],
-          command: state.command + 1,
-        };
-      case "back": {
-        const previous = previousStep(design, state);
-        if (!previous) return state;
-        return {
-          ...state,
-          selected: previous,
-          flow: flowFor(design, previous, state.flow),
-          history: state.history.slice(0, -1),
-          command: state.command + 1,
+          id: action.id,
+          flow,
+          at,
+          trail: [...state.trail, here],
+          away: false,
         };
       }
-      case "restart":
-        return {
-          ...state,
-          selected: first(state.flow),
-          history: [],
-          run: state.run + 1,
-        };
-      case "reached":
-        if (action.id === state.selected) return state;
-        return {
-          ...state,
-          selected: action.id,
-          flow: flowFor(design, action.id, state.flow),
-          history: [...state.history, state.selected],
-        };
     }
   };
 }

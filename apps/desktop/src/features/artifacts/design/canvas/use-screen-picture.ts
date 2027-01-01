@@ -1,7 +1,12 @@
 import { useEffect, useState } from "react";
 import { useDesignPicture } from "../../design-picture/use-design-picture";
 
-export type PictureSource = { artifactId: string; versionId: string };
+export type PictureSource = {
+  artifactId: string;
+  versionId: string;
+  /** Only pictures already drawn, while the version is being walked past. */
+  stored?: boolean;
+};
 
 /**
  * The picture of one screen at one width, or none while `width` is null. A new
@@ -12,12 +17,15 @@ export function useScreenPicture(
   screen: string,
   width: number | null,
 ) {
-  const { url, unavailable, why } = useDesignPicture(width ? source : null, {
-    screen,
-    width: width ?? 0,
-    // Pictures of screens out of sight are not kept in memory.
-    discardWhenUnused: true,
-  });
+  const { url, unavailable, why, missing } = useDesignPicture(
+    width ? source : null,
+    {
+      screen,
+      width: width ?? 0,
+      // Pictures of screens out of sight are not kept in memory.
+      discardWhenUnused: true,
+    },
+  );
   const [decoded, setDecoded] = useState<string | null>(null);
   useEffect(() => {
     if (!url) return;
@@ -30,6 +38,7 @@ export function useScreenPicture(
       wanted = false;
     };
   }, [url]);
-  if (!width && decoded !== null) setDecoded(null);
+  // The picture of another version does not stand in for one that is not there.
+  if ((!width || missing) && decoded !== null) setDecoded(null);
   return { url: width ? decoded : null, unavailable, why };
 }

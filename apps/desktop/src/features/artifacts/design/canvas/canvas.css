@@ -335,6 +335,35 @@
 .design-left-out li + li {
   margin-top: 12px;
 }
+/* The names of what a screen lacks, on the screen itself. */
+.design-screen-missing {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% / var(--k));
+  margin: 0;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 0 var(--radius) 0 0;
+  background: var(--background);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  transform-origin: 0 100%;
+  scale: var(--k);
+  pointer-events: auto;
+}
+.design-screen-missing > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.design-screen-missing > svg {
+  flex: none;
+}
 .design-left-out small {
   color: var(--muted-foreground);
 }
@@ -599,36 +628,6 @@
   object-position: top;
 }
 
-/* Play covers the canvas, which stays as it was underneath. */
-.design-play-stage {
-  position: absolute;
-  inset: 0;
-  z-index: 8;
-  display: grid;
-  place-items: center;
-  overflow: auto;
-  background: var(--track);
-}
-[data-theme="dark"] .design-play-stage {
-  background: var(--desk-lights-out);
-}
-.design-play-bar {
-  top: 12px;
-  left: 12px;
-  align-items: center;
-}
-.design-play-stage .design-frame {
-  display: block;
-  overflow: hidden;
-  border-radius: var(--radius-tray);
-  background: var(--screen-paper);
-  box-shadow: var(--shadow-screen-open);
-}
-.design-play-stage .design-page {
-  pointer-events: auto;
-  transform-origin: 0 0;
-}
-
 /* Comments: the pin's point is its square corner. */
 .design-anchor {
   position: absolute;
@@ -707,4 +706,86 @@
   .design-screen-page::after {
     transition: none;
   }
+}
+
+/* Asked how tall a page is, before it stands on the canvas. */
+.design-solo-probe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 0;
+  visibility: hidden;
+}
+
+/*
+ * The path in a header keeps every step: the Design's name gives way first, since
+ * the tab or the list beside it says it too, and words turn into marks.
+ */
+.ui-pane-header-title:has(> .design-path) > [data-control],
+.artifact-tab-bar:has(> .design-path) > .artifact-tab-title {
+  flex: 0 1000 auto;
+  min-width: 0;
+}
+.ui-pane-header-title > .design-path,
+.artifact-tab-bar > .design-path {
+  flex: 0 1 auto;
+}
+/* Beside a Chat the path is quieter than the tab over it (canvas v9). */
+.artifact-tab-bar:has(> .design-path) > .artifact-tab-title {
+  height: 28px;
+  padding-inline: 6px;
+  color: var(--muted-foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 400;
+}
+.artifact-tab-bar [data-path-list] {
+  height: 28px;
+  padding-inline: 6px;
+}
+.artifact-tab [data-play-button] {
+  width: 28px;
+  min-width: 28px;
+  margin-right: 0;
+  padding: 0;
+  border: 0;
+  color: var(--icon-foreground);
+}
+.artifact-tab [data-play-button] .design-word {
+  display: none;
+}
+.artifact-tab-bar .design-header-actions {
+  flex: none;
+}
+@container artifact-main (width < 600px) {
+  .artifacts-viewer [data-play-button] {
+    width: 28px;
+    min-width: 28px;
+    padding: 0;
+  }
+  .artifacts-viewer [data-play-button] .design-word,
+  .artifacts-viewer
+    > .ui-pane-header:has(.design-path)
+    .ui-return-crumb-origin {
+    display: none;
+  }
+}
+/* A small window keeps the zoom out of the way. */
+.design-body {
+  container: design-body / inline-size;
+}
+@container design-body (width < 520px) {
+  .design-zoom.wb-zoom {
+    bottom: 12px;
+    left: 12px;
+  }
+}
+
+/* Beside the list it is only a picture: one click opens it. */
+.design-canvas[data-picture],
+.design-canvas[data-picture] * {
+  cursor: zoom-in;
+}
+.design-canvas[data-picture] .design-screen-end {
+  display: none;
 }

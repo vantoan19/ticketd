@@ -684,6 +684,11 @@ function startHtmlPreviewBridge({
         requestId: data.requestId,
         items: places.targets(),
       });
+    } else if (destinations && data.type === "parts-request") {
+      send("parts", {
+        requestId: data.requestId,
+        items: previewParts(document),
+      });
     } else if (data.type === "save-reading-position") {
       const scroller = lastScrolledElement?.deref();
       savedReadingPosition = restoringReadingPosition ?? {

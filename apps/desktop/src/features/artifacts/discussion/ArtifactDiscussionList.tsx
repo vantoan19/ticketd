@@ -15,6 +15,7 @@ import { compactAgo } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import type { CommentState } from "./design-states";
 import { placeHeading, placesOf } from "./place-label";
+import { placeOn, useMoves } from "../design/changes/pin-moves";
 
 type Tab = "open" | "resolved";
 
@@ -42,6 +43,7 @@ export function ArtifactDiscussionList({
       }
     | undefined;
 }) {
+  useMoves();
   const [tab, setTab] = useState<Tab>("open");
   // Kept as what the person changed, so a new comment is chosen like the rest.
   const [changed, setChanged] = useState<ReadonlySet<string>>(new Set());
@@ -88,7 +90,11 @@ export function ArtifactDiscussionList({
         const pinned = place.first.file?.pinned.artifact;
         const number = place.first.file?.version_number;
         const heading = placeHeading(place.first);
-        const elsewhere = pinned && pinned.version_id !== versionId;
+        // One whose part was found on this version stands here, not there.
+        const elsewhere =
+          pinned &&
+          pinned.version_id !== versionId &&
+          !placeOn(versionId, place.first.id);
         return (
           <section
             key={place.key}
@@ -101,7 +107,7 @@ export function ArtifactDiscussionList({
               <span className="artifact-pin-number">{place.number}</span>
               <span className="truncate">{heading}</span>
               {elsewhere && number && (
-                <span className="discussion-muted">v{number}</span>
+                <span className="discussion-muted">On v{number}</span>
               )}
               <span className="discussion-muted">{shown.length}</span>
             </h3>

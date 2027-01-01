@@ -4,7 +4,7 @@
 
 use std::{
     fs::File,
-    io::Read,
+    io::{BufReader, Read},
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -15,8 +15,9 @@ use super::{
     is_html_name, is_zip_name, open_snapshot,
     snapshot_stamp::FileStamp,
     zip_bundle,
-    zip_bundle::{CHANGED_ZIP, LiveZipBundle},
+    zip_bundle::{CHANGED_ZIP, LiveZipBundle, ZipBundle},
 };
+use crate::artifacts::design::claude::Canvas;
 use crate::{
     ArtifactMember, ArtifactVersion, Attachment, AttachmentPurgeState, Error, Workspace, artifacts,
 };
@@ -29,6 +30,27 @@ enum Bundle {
     Members,
     /// The primary member is a ZIP archive whose entries are addressed by path.
     Zip(LiveZipBundle),
+}
+
+/// The entries of a version's Claude Design ZIP, checked as for a preview.
+pub(crate) struct ClaudeZip {
+    zip: ZipBundle,
+    file: File,
+}
+
+impl ClaudeZip {
+    pub(crate) fn canvas(&self) -> Option<&Canvas> {
+        self.zip.canvas()
+    }
+
+    pub(crate) fn has(&self, path: &str) -> bool {
+        self.zip.has(path)
+    }
+
+    pub(crate) fn read(&self, path: &str) -> Option<Vec<u8>> {
+        self.zip
+            .bytes(path, BufReader::new(&self.file), HTML_PREVIEW_BYTES)
+    }
 }
 
 /// A ZIP's fault, said of the File it is in.
@@ -91,6 +113,16 @@ impl Workspace {
         open_snapshot(&self.connection, &target).map_err(|failure| named(member, &failure.message))
     }
 
+    /// The Claude Design ZIP a version opens with, if that is what it is.
+    pub(crate) fn claude_zip(&self, version: &ArtifactVersion) -> Result<Option<ClaudeZip>, Error> {
+        let Some(member) = primary_archive(version) else {
+            return Ok(None);
+        };
+        let (_, file) = self.archive_snapshot(member)?;
+        let zip = ZipBundle::inspect(&file).map_err(|failure| named(member, &failure.message))?;
+        Ok(zip.canvas().is_some().then_some(ClaudeZip { zip, file }))
+    }
+
     /// The HTML pages of a version, by the path a preview addresses them with.
     pub(crate) fn version_pages(&self, version: &ArtifactVersion) -> Result<Vec<String>, Error> {
         let Some(member) = primary_archive(version) else {
@@ -105,6 +137,29 @@ impl Workspace {
         let (_, pages) = LiveZipBundle::inspect(path, &file)
             .map_err(|failure| named(member, &failure.message))?;
         Ok(pages.map(|bundle| bundle.pages).unwrap_or_default())
+    }
+
+    /// The page a Design without a usable list of screens is pictured by: the one
+    /// its preview opens, the primary page or else the first. None for another
+    /// type, or a version with no page.
+    pub fn design_first_page(&self, id: &str, version_id: &str) -> Result<Option<String>, Error> {
+        let artifact = self.artifact(id, Some(version_id))?;
+        if artifact.artifact_type != artifacts::ArtifactType::Design {
+            return Ok(None);
+        }
+        let version = artifact.version;
+        if let Some(member) = primary_archive(&version) {
+            let (path, file) = self.archive_snapshot(member)?;
+            let (_, bundle) = LiveZipBundle::inspect(path, &file)
+                .map_err(|failure| named(member, &failure.message))?;
+            return Ok(bundle.map(|bundle| bundle.default_entry));
+        }
+        let pages = self.version_pages(&version)?;
+        Ok(if pages.contains(&version.primary) {
+            Some(version.primary)
+        } else {
+            pages.into_iter().next()
+        })
     }
 
     /// Authorize a live preview of exactly this version.
@@ -298,10 +353,18 @@ impl Workspace {
             })
             .transpose()?
             .into_iter()
-            .flat_map(|version| version.members)
-            .filter(|member| {
-                !held.iter().any(|new| new.name == member.name)
-                    && !self.file_removed(&member.file_id)
+            .flat_map(|version| {
+                let kept: Vec<_> = version
+                    .members
+                    .iter()
+                    .filter(|member| {
+                        !artifacts::replaced_zip(&version, member, &held)
+                            && !held.iter().any(|new| new.name == member.name)
+                            && !self.file_removed(&member.file_id)
+                    })
+                    .cloned()
+                    .collect();
+                kept
             })
             .collect();
         let mut members = held;

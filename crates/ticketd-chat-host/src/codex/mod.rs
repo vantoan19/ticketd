@@ -26,6 +26,8 @@ pub(crate) mod steps;
 #[cfg(test)]
 pub(crate) mod tests;
 mod ticket_tool;
+// One description of the Design tool for every harness that takes one.
+pub(crate) use ticket_tool::design_description;
 mod usage;
 mod warm;
 

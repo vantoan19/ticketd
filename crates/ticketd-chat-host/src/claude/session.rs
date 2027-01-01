@@ -1788,6 +1788,7 @@ fn tool_detail(title: &str, kind: &str, input: &Value) -> ProviderDetail {
         ],
         "WebSearch" => &["query"],
         "WebFetch" => &["url"],
+        super::steps::DESIGN_CALL => &["arguments"],
         _ => &[],
     };
     let mut compact = Map::new();

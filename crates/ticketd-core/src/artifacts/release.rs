@@ -507,6 +507,7 @@ fn survey(connection: &Connection, artifact_id: &str) -> Result<ArtifactCleanup,
     use ArtifactProtectionCode as Code;
     read_artifact(connection, artifact_id, None)?;
     let drafts = artifact_links::draft_pins(connection)?;
+    let hand_edited = super::design::draft::drafted_version(connection, artifact_id)?;
     let released = releases(connection, artifact_id)?;
     let all_versions = read_all_versions(connection, artifact_id)?;
     let heads = artifact_heads::heads(connection, artifact_id)?;
@@ -584,6 +585,12 @@ fn survey(connection: &Connection, artifact_id: &str) -> Result<ArtifactCleanup,
                 reasons.push(reason(
                     Code::Draft,
                     "is linked from a recoverable draft on this computer",
+                ));
+            }
+            if hand_edited.as_ref() == Some(id) {
+                reasons.push(reason(
+                    Code::Draft,
+                    "has changes by hand on this computer that are not saved",
                 ));
             }
             if reasons.is_empty() {

@@ -34,7 +34,7 @@ export function useWaiting(artifactId: string | null) {
       (changed) => changed === artifactId && reload(),
     );
     return () => {
-      // The stop can itself fail; nothing is left to do then.
+      // Stopping is a call too, and may fail like any.
       void listening.then((stop) => stop()).catch(() => {});
     };
   }, [artifactId, reload]);

@@ -1,0 +1,133 @@
+/* The versions as a time line, at the bottom of the canvas beside the zoom. */
+/* Where the line stands when there is no canvas to hold it. */
+.artifact-stage,
+.artifact-tab-stage {
+  position: relative;
+}
+.design-time {
+  --design-time-side: 96px;
+  position: absolute;
+  bottom: 16px;
+  left: max(var(--design-time-side), calc(50% - 310px));
+  z-index: 6;
+  width: min(620px, calc(100% - var(--design-time-side) - 16px));
+  border-radius: var(--radius-tray);
+  background: var(--popover);
+  color: var(--foreground);
+  box-shadow: var(--shadow-menu);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  cursor: default;
+}
+.design-time-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 6px 4px 14px;
+}
+.design-time-line > p {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.design-time-when {
+  flex: none;
+  color: var(--muted-foreground);
+}
+.design-time-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+.design-time-approved {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  color: var(--muted-foreground);
+}
+/* One row, however many versions: it scrolls. */
+.design-time-track {
+  height: 44px;
+  padding: 0 14px 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  outline: none;
+  cursor: pointer;
+  touch-action: none;
+  scrollbar-width: none;
+}
+.design-time-track > div {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: max-content;
+  height: 100%;
+}
+.design-time-step {
+  display: contents;
+}
+/* The way between two versions; dark up to the one you are on. */
+.design-time-track i {
+  flex: 1 0 16px;
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--track);
+  transition: background-color var(--dur-3) var(--ease-out);
+}
+.design-time-track i[data-past] {
+  background: var(--foreground);
+}
+.design-time-track button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px 0 6px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.design-time-track button:hover {
+  color: var(--foreground);
+}
+.design-time-track button[aria-current] {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.design-time-track button[data-released] {
+  text-decoration: line-through;
+}
+.design-time-track:focus-visible button[aria-current] {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.design-time-initial {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--secondary);
+  font-size: var(--text-caption);
+  line-height: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .design-time-track i {
+    transition: none;
+  }
+}
