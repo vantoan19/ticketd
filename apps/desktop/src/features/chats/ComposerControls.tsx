@@ -271,6 +271,7 @@ export function HarnessPicker({
   loading = false,
   pending = false,
   note,
+  chatOnlyLabel,
   notice,
   onOpenChange,
   openFromComposer,
@@ -319,6 +320,7 @@ export function HarnessPicker({
   /** A change was sent and not yet answered: the spinner. */
   pending?: boolean;
   note?: string | null | undefined;
+  chatOnlyLabel?: string | undefined;
   /** What to do about a harness that is not ready, shown when it is chosen. */
   notice?:
     | ((id: string, selectHarness: (id: string) => void) => ReactNode)
@@ -627,7 +629,10 @@ export function HarnessPicker({
     onViewUsage && !showingNotice && !loading && !stale,
   );
   const showFooter = Boolean(
-    footerText || showUsageLink || (stale && formattedVersion),
+    (!other && chatOnlyLabel) ||
+    footerText ||
+    showUsageLink ||
+    (stale && formattedVersion),
   );
 
   return (
@@ -1102,7 +1107,12 @@ export function HarnessPicker({
                   ) : (
                     <StatusDot tone="attention" size={6} />
                   ))}
-                <span>{footerText}</span>
+                <span>
+                  {!other && chatOnlyLabel && (
+                    <span className="block">{chatOnlyLabel}</span>
+                  )}
+                  {footerText}
+                </span>
               </span>
               {stale && formattedVersion ? (
                 <span className="chat-picker-footer-version">
@@ -1509,6 +1519,11 @@ function ComposerControlsBody({
           model ? null : `${chat.harness.name} hasn't reported its model yet.`
         }
         pending={changePending(model) || changePending(effort)}
+        chatOnlyLabel={
+          !handingOff && chat.for_this_chat_only && chat.agent_name
+            ? `${chat.agent_name} · ${chat.harness.name} for this Chat only`
+            : undefined
+        }
         note={
           homeAgent
             ? `This Chat only. ${homeAgent.name}’s settings are unchanged.`

@@ -868,6 +868,8 @@ export function createMockChatClient(
       title: chat.title,
       harness_id: chat.harness.id,
       harness_name: chat.harness.name,
+      started_agent_name: chat.agent_name,
+      for_this_chat_only: chat.for_this_chat_only,
       project:
         chat.folder.project ??
         chat.links

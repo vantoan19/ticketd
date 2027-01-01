@@ -569,6 +569,19 @@ test("working alongside review renders inside a single review card's top live ri
   });
 });
 
+test("working ticket names the Agent responsible after a handoff", async () => {
+  linked = [summary("working")];
+  agents = [{ ...main, agent_id: "reviewer", agent_name: "Reviewer" }];
+  open({ ...ticket, status: "In progress" });
+
+  const card = within(
+    await screen.findByRole("region", { name: "Agents on this ticket" }),
+  );
+  expect(card.getByRole("status").textContent).toContain(
+    "Reviewer is working on this ticket",
+  );
+});
+
 test("a stopped agent takes precedence over working and keeps a path to its Chat", async () => {
   linked = [
     summary("working"),
