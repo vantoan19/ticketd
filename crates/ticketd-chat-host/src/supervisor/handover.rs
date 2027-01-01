@@ -14,7 +14,7 @@ use super::{
     Command, DispatchProgress, Done, INTERRUPT_TIMEOUT, QUEUE_READ_RETRY, Reply, StopState,
     Supervisor,
 };
-use crate::handover::destination_name;
+use crate::handover::{account::ACCOUNT_CHANGED, destination_name};
 use crate::host::{HostLifecycle, is_refusal};
 use crate::turn_ending::StopReason;
 use crate::{
@@ -178,7 +178,9 @@ impl Supervisor {
 
     /// The destination's start failed. A sign-in it lacks is the person's to fix first.
     pub(super) fn fail_opening_with(&mut self, problem: &Problem) {
-        if matches!(
+        if problem.message == ACCOUNT_CHANGED {
+            self.end_opening(HandoverWait::Changed, Some(problem.message.clone()));
+        } else if matches!(
             problem.kind,
             ProblemKind::LoginRequired | ProblemKind::NotInstalled
         ) {

@@ -7,8 +7,9 @@ use std::time::Duration;
 
 use ticketd_core::today::is_planning_claim;
 use ticketd_core::{
-    ChatHandover, CodexAccount, ContinueHandover, Error, HandoverDesktopAccess, HandoverPhase,
-    HandoverTarget, HandoverTiming, HandoverWait, SendHandover, TakenBack, Workspace,
+    BeginHandover, ChatHandover, CodexAccount, ContinueHandover, Error, HandoverDesktopAccess,
+    HandoverPhase, HandoverTarget, HandoverTiming, HandoverWait, SendHandover, TakenBack,
+    Workspace,
 };
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
@@ -22,7 +23,7 @@ use crate::{ChatHost, HarnessTarget, HostError, Inspection, LoginState};
 pub(crate) mod account;
 mod recovery;
 
-use account::{AccountApprovals, is_system_destination};
+use account::{ACCOUNT_CHANGED, AccountApprovals, Observation, is_system_destination};
 
 /// How long the destination is asked whether it is signed in. No answer is no reason
 /// to make the message wait.
@@ -253,35 +254,24 @@ impl ChatHost {
                 ))
                 .into());
             }
-            let begin = request.begin.clone();
-            let approve_account = host
-                .route_io(move |host| {
-                    let workspace = host.workspace()?;
-                    let chat = workspace.chat(&begin.chat_id)?;
-                    let harness = begin.to.harness.as_deref().unwrap_or(&chat.harness);
-                    Ok(
-                        is_system_destination(&chat, harness, begin.to.account_id.as_deref())
-                            && !workspace.chat_handover_requested(&begin.request_id)?,
-                    )
-                })
-                .await?;
             // Before the save, so nothing slips out while it is on its way.
             host.advice_stops()
                 .hold_unless_held(&chat, &request.begin.request_id);
-            let account = if approve_account {
-                Some(host.observe_system_codex().await)
-            } else {
-                None
+            let saved = match host.account_before_send(&request.begin).await {
+                Ok(account) => {
+                    let saved = host
+                        .route_io(move |host| Ok(host.workspace()?.send_chat_handover(&request)?))
+                        .await;
+                    if let (Ok(saved), Some(account)) = (&saved, account) {
+                        host.inner_lifecycle()
+                            .handovers
+                            .accounts
+                            .remember(&chat, &saved.id, account);
+                    }
+                    saved
+                }
+                Err(error) => Err(error),
             };
-            let saved = host
-                .route_io(move |host| Ok(host.workspace()?.send_chat_handover(&request)?))
-                .await;
-            if let (Ok(saved), Some(account)) = (&saved, account) {
-                host.inner_lifecycle()
-                    .handovers
-                    .accounts
-                    .remember(&chat, &saved.id, account);
-            }
             host.sync_hold(&chat).await;
             host.tell_supervisor(&chat).await;
             if let Ok(saved) = &saved
@@ -297,6 +287,38 @@ impl ChatHost {
         })
         .await
         .map_err(|_| HostError::Quitting)?
+    }
+
+    async fn account_before_send(
+        &self,
+        begin: &BeginHandover,
+    ) -> Result<Option<Observation>, HostError> {
+        if begin
+            .to
+            .harness
+            .as_deref()
+            .is_some_and(|harness| harness != "codex")
+            || begin.to.account_id.is_some()
+        {
+            return Ok(None);
+        }
+        let begin = begin.clone();
+        let approve_account = self
+            .route_io(move |host| {
+                let workspace = host.workspace()?;
+                let chat = workspace.chat(&begin.chat_id)?;
+                let harness = begin.to.harness.as_deref().unwrap_or(&chat.harness);
+                Ok(
+                    is_system_destination(&chat, harness, begin.to.account_id.as_deref())
+                        && !workspace.chat_handover_requested(&begin.request_id)?,
+                )
+            })
+            .await?;
+        if approve_account {
+            Ok(Some(self.observe_system_codex().await))
+        } else {
+            Ok(None)
+        }
     }
 
     /// Runs a change to one handover in its Chat's turn, in a task the caller can't
@@ -354,6 +376,19 @@ impl ChatHost {
                     HandoverPhase::Waiting | HandoverPhase::Review
                 )
             {
+                return Ok(false);
+            }
+            let saw_account_wait = handover.waits == Some(HandoverWait::SignIn)
+                || handover.refusal.as_deref() == Some(ACCOUNT_CHANGED);
+            if !saw_account_wait
+                && host
+                    .inner_lifecycle()
+                    .handovers
+                    .accounts
+                    .contains(&handover.chat_id, &id)
+            {
+                // A Start for a stopped Turn or moved folder agrees to that remedy.
+                // A different login must be disclosed before it can be approved.
                 return Ok(false);
             }
             let chat = workspace.chat(&handover.chat_id)?;
