@@ -3,9 +3,12 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
+import { NO_ATTACHMENTS } from "@/features/chats/composer-attachments";
+import { ComposerDraft } from "@/features/chats/drafts";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { artifactView } from "../organize/test-fixtures";
 import { ArtifactPageNavigation } from "./artifact-open";
+import { BesideChatContext, useBesideDesign } from "../design/comments/beside";
 import { ArtifactTabStage } from "./ArtifactTabStage";
 
 afterEach(() => {
@@ -216,4 +219,48 @@ test("A Design's tab keeps Details and favorite in More, and Escape closes the c
   expect(
     screen.queryByRole("complementary", { name: "Artifact details" }),
   ).toBeNull();
+});
+
+test("Only the current version of a Design takes comments to the Chat beside it", async () => {
+  mockIPC((command, payload) => {
+    if (command === "artifact_open") {
+      const { versionId: version } = payload as { versionId: string | null };
+      return {
+        ...artifactView,
+        artifact_type: "design",
+        links: [],
+        files: [],
+        version_id: version ?? "version-2",
+        number: version ? 1 : 2,
+        current_version_id: "version-2",
+        current_number: 2,
+      };
+    }
+    if (command === "artifact_versions") return [];
+    if (command === "artifact_design") return { status: "none" };
+    return null;
+  });
+  const box = new ComposerDraft(NO_ATTACHMENTS);
+  function Beside() {
+    return <p>beside: {useBesideDesign(box)?.versionId ?? "nothing"}</p>;
+  }
+  const tab = (version?: string) => (
+    <TestReads>
+      <BesideChatContext value={{ chatId: "chat", box }}>
+        <ArtifactTabStage
+          id={artifactView.id}
+          version={version}
+          active
+          onVersion={() => {}}
+        />
+        <Beside />
+      </BesideChatContext>
+    </TestReads>
+  );
+  const { rerender } = render(tab());
+  await screen.findByText("beside: version-2");
+
+  rerender(tab("version-1"));
+
+  await screen.findByText("beside: nothing");
 });

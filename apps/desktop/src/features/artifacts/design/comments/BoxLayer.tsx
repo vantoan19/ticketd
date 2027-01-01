@@ -173,6 +173,7 @@ function Box({
       existing={!!open.start.revision}
       sending={held?.sending ?? null}
       gone={held?.gone ?? false}
+      old={comments.old}
       onAdd={() => void add()}
       onSend={() => void sendNow()}
       onDelete={() => void bin()}

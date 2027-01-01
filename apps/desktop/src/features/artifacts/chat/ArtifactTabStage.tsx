@@ -248,7 +248,11 @@ export function ArtifactTabStage({
   const beside = useContext(BesideChatContext);
   const design =
     active && shown?.artifact_type === "design" ? shown : undefined;
-  const designVersion = design?.version_id;
+  // An earlier version takes no comments, so the Chat's box hears nothing of it.
+  const designVersion =
+    design?.version_id === design?.current_version_id
+      ? design?.version_id
+      : undefined;
   const designTitle = design?.title;
   useEffect(() => {
     if (!beside || !designVersion) return;

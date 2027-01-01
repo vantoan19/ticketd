@@ -343,7 +343,8 @@ export function ThreadBox({
                   if (event.key !== "Enter" || event.shiftKey || empty) return;
                   event.preventDefault();
                   event.stopPropagation();
-                  if ((event.metaKey || event.ctrlKey) && !draft.note) onSend();
+                  if ((event.metaKey || event.ctrlKey) && !draft.note && !old)
+                    onSend();
                   else onAdd();
                 }}
               />
@@ -362,6 +363,7 @@ export function ThreadBox({
               <BoxFoot
                 send={send}
                 note={draft.note}
+                old={old}
                 empty={empty}
                 count={waiting + 1}
                 addLabel={replying ? "Done" : "Add"}

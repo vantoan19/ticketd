@@ -1966,3 +1966,24 @@ describe("the Chat's box beside a Design, holding more than words", () => {
     stops();
   });
 });
+
+describe("an earlier version sends nothing", () => {
+  it("keeps what waits when Ctrl and Enter are pressed on it", async () => {
+    const at = backend([waits({})]);
+    mocked = true;
+    open(marks(), true);
+    const canvas = await waitFor(() => {
+      const found = document.querySelector(".design-viewer iframe");
+      expect(found).not.toBeNull();
+      return found!.closest(".design-viewer")!;
+    });
+    await waitFor(() => expect(at.sent("design_answerers")).not.toEqual([]));
+    await waitFor(() => expect(at.sent("design_waiting")).not.toEqual([]));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    fireEvent.keyDown(canvas, { key: "Enter", ctrlKey: true });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(at.sent("design_send")).toEqual([]);
+  });
+});
