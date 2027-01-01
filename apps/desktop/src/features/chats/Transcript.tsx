@@ -1186,11 +1186,14 @@ function StepDetail({
           {loadedDiff && primaryDiffPath && preview && (
             <div className="step-detail-box">
               <div className="step-detail-head">
-                <Tooltip content={primaryDiffPath}>
-                  <bdo className="step-detail-path" dir="ltr" tabIndex={0}>
-                    {primaryDiffPath}
-                  </bdo>
-                </Tooltip>
+                <FileName
+                  path={primaryDiffPath}
+                  onFailed={setFailure}
+                  diff
+                  toolId={step.toolId}
+                  turnId={step.turnId}
+                  owner={step.owner}
+                />
                 <Button
                   type="button"
                   variant="ghost"

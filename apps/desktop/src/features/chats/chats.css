@@ -1423,16 +1423,6 @@
   gap: 8px;
   padding: 6px 4px 6px 12px;
 }
-.step-detail-path {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.step-detail-path:focus-visible {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 .step-inline-diff {
   display: flex;
   max-height: 220px;
