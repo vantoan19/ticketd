@@ -9,6 +9,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   ChatClientContext,
@@ -850,6 +851,7 @@ test("honors useTranscriptDetail() Summary / Standard / Verbose and excludes con
 });
 
 test("expands edit inline diff sub-cards with typographic minus and single-row web citation pills", async () => {
+  const user = userEvent.setup();
   const client = createMockChatClient({
     chats: [
       {
@@ -903,6 +905,17 @@ test("expands edit inline diff sub-cards with typographic minus and single-row w
       },
     ],
   });
+  vi.spyOn(client, "turnChanges").mockResolvedValue({
+    files: ["src/handler.rs", "src/storage.rs"].map((path) => ({
+      path,
+      paths: [path],
+      from: null,
+      diffs: [],
+      incomplete: false,
+    })),
+    commands: [],
+    incomplete: false,
+  });
   render(
     <ChatClientContext value={client}>
       <ChatProvider>
@@ -931,11 +944,10 @@ test("expands edit inline diff sub-cards with typographic minus and single-row w
   });
   expect(within(inlineDiff).getAllByText("40")).toHaveLength(2);
   expect(within(inlineDiff).getByText("41")).toBeTruthy();
-  const detailRegion =
-    document.querySelector(".step-detail-box")!.parentElement!;
-  expect(
-    within(detailRegion).queryByRole("button", { name: "Open src/storage.rs" }),
-  ).toBeNull();
+  const editDetails = within(
+    document.getElementById(previewEditStep.getAttribute("aria-controls")!)!,
+  );
+  const file = editDetails.getByRole("button", { name: "Open src/storage.rs" });
 
   const webStep = screen.getByRole("button", { name: /^Searched the web/ });
   fireEvent.click(webStep);
@@ -944,11 +956,23 @@ test("expands edit inline diff sub-cards with typographic minus and single-row w
   expect(pills[0]?.textContent).toContain("sqlite.org");
   expect(pills[1]?.textContent).toContain("docs.rs");
 
-  const fullDiffBtn = screen.getByRole("button", { name: /Open full diff/ });
-  fireEvent.click(fullDiffBtn);
+  previewEditStep.focus();
+  await user.tab();
+  expect(document.activeElement).toBe(file);
+  await user.keyboard("{Enter}");
   const panel = await screen.findByRole("complementary", {
     name: "Tabs",
   });
+  expect(
+    within(panel).getByRole("tab", { name: "Turn Changes", selected: true }),
+  ).toBeTruthy();
+  const storage = await within(panel).findByRole("heading", {
+    name: "src/storage.rs",
+  });
+  expect(document.activeElement).toBe(storage);
+  expect(client.openedFiles).toEqual([]);
+
+  fireEvent.click(editDetails.getByRole("button", { name: /Open full diff/ }));
   expect(
     within(panel).getByRole("tab", { name: "storage.rs", selected: true }),
   ).toBeTruthy();
