@@ -299,15 +299,15 @@ export function useHandoverPreview(
     let current = true;
     let later: number | undefined;
     let revision = 0;
-    let checked = false;
+    let started = false;
     const ask = () => {
+      started = true;
       // The words are read as they are now.
       const { text } = draft.snapshot();
       const askedRevision = revision;
       void client.previewHandover?.({ chat_id, to, edits, text }).then(
         (preview) => {
           if (!current || revision !== askedRevision) return;
-          checked = true;
           setRead({ chatId: chat_id, to: key, signal, preview });
         },
         (failure: unknown) => {
@@ -333,8 +333,9 @@ export function useHandoverPreview(
           ? { ...last, refreshing: true }
           : last,
       );
-      // Do not add the typing debounce before the first eligibility check.
-      soon(checked ? 300 : 0);
+      // A scheduled first check already reads the latest words. Once it is
+      // in flight, wait for a pause before checking the draft again.
+      if (started) soon(300);
     });
     return () => {
       current = false;

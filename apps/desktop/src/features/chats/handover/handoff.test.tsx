@@ -698,6 +698,75 @@ test("a message made too long holds Send until it is shortened", async () => {
   await waitFor(() => expect(sendHandover).toHaveBeenCalledTimes(1));
 });
 
+test("typing while the first preview waits checks only the latest draft after the pause", async () => {
+  const plain = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+  });
+  const initial = deferred<void>();
+  const latest = deferred<void>();
+  const preview = vi.fn<NonNullable<ChatClient["previewHandover"]>>(
+    async (input) => {
+      await (input.text ? latest.promise : initial.promise);
+      const result = await plain.previewHandover!(input);
+      return {
+        ...result,
+        sections: [
+          {
+            ...result.sections[0]!,
+            id: "memory:match",
+            body: input.text ? "Latest matching fact." : "First matching fact.",
+          },
+          ...result.sections,
+        ],
+      };
+    },
+  );
+  const { enter, pickReviewer, sendHandover, user, write } = await open({
+    preview,
+  });
+  await pickReviewer();
+  await waitFor(() => expect(preview).toHaveBeenCalledOnce());
+  vi.useFakeTimers();
+  try {
+    for (let length = 1; length <= 6; length += 1) {
+      write("review".slice(0, length));
+      await act(() => vi.advanceTimersByTimeAsync(150));
+    }
+    expect.soft(preview.mock.calls.map(([input]) => input.text)).toEqual([""]);
+    enter();
+    expect(sendHandover).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    expect(preview.mock.calls.map(([input]) => input.text)).toEqual([
+      "",
+      "review",
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
+
+  await user.click(screen.getByRole("button", { name: "What Reviewer gets" }));
+  await act(async () => {
+    initial.resolve();
+    await preview.mock.results[0]?.value;
+  });
+  expect(screen.queryByText("First matching fact.")).toBeNull();
+  expect(screen.getByText("Refreshing preview…")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  enter();
+  expect(sendHandover).not.toHaveBeenCalled();
+
+  await act(async () => {
+    latest.resolve();
+    await preview.mock.results.at(-1)?.value;
+  });
+  await user.click(screen.getByRole("button", { name: "What Reviewer gets" }));
+  expect(screen.getByText("Latest matching fact.")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  enter();
+  await waitFor(() => expect(sendHandover).toHaveBeenCalledOnce());
+  expect(sendHandover.mock.calls[0]![0].text).toBe("review");
+});
+
 test("the preview follows new words and ignores a late answer for an older draft", async () => {
   const plain = createMockChatClient({
     chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
