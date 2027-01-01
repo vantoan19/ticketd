@@ -66,6 +66,7 @@ async function open({
   send,
   preview,
   beforeStopWork,
+  sameHarnessRecipients = false,
 }: {
   working?: boolean;
   guest?: boolean;
@@ -74,6 +75,7 @@ async function open({
   send?: ChatClient["sendHandover"];
   preview?: ChatClient["previewHandover"];
   beforeStopWork?: Promise<void>;
+  sameHarnessRecipients?: boolean;
 } = {}) {
   const mock = createMockChatClient({
     chats: [
@@ -119,6 +121,26 @@ async function open({
     takeOverNow,
     cancelHandover,
     ...(preview && { previewHandover: preview }),
+    ...(sameHarnessRecipients && {
+      handoverChoices: async (chatId) => {
+        const choices = await mock.handoverChoices!(chatId);
+        return {
+          ...choices,
+          agents: choices.agents.map((choice) =>
+            choice.to.agent?.id === "mock-security"
+              ? {
+                  ...choice,
+                  to: {
+                    ...choice.to,
+                    harness: choices.from.harness,
+                    permission: choices.from.permission,
+                  },
+                }
+              : choice,
+          ),
+        };
+      },
+    }),
     // The composer names who answers only with something to preview.
     previewContext: async () => [],
     agents: async () => ({
@@ -236,6 +258,51 @@ test("Send hands off once, and never as an ordinary message", async () => {
     to: { agent_id: "mock-reviewer" },
   });
   expect(ordinary).not.toHaveBeenCalled();
+});
+
+test("Full access names the chosen Agent and stays with them when the next pick uses the same Harness", async () => {
+  const { enter, pickAgent, pickReviewer, sendHandover, write } = await open({
+    sameHarnessRecipients: true,
+  });
+  await pickReviewer();
+  const permission = await screen.findByRole("button", {
+    name: /^Permissions: Codex settings/,
+  });
+  fireEvent.keyDown(permission, { key: "Enter" });
+  fireEvent.click(
+    await screen.findByRole("menuitemradio", { name: /^Full access/ }),
+  );
+  const confirmation = await screen.findByRole("alertdialog", {
+    name: "Allow full access?",
+  });
+  expect
+    .soft(confirmation.textContent)
+    .toContain("Reviewer could change files and run commands without asking");
+  fireEvent.click(screen.getByRole("button", { name: "Allow full access" }));
+  expect(
+    await screen.findByRole("button", { name: /^Permissions: Full access/ }),
+  ).toBeTruthy();
+
+  await pickAgent(/^Security Expert/);
+  expect
+    .soft(
+      screen.queryByRole("button", {
+        name: /^Permissions: Codex settings/,
+      }),
+    )
+    .toBeTruthy();
+  write(WORDS);
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "Send", exact: true }),
+    ).toHaveProperty("disabled", false),
+  );
+  enter();
+  await waitFor(() => expect(sendHandover).toHaveBeenCalledOnce());
+  expect(sendHandover.mock.calls[0]![0].to).toMatchObject({
+    agent_id: "mock-security",
+    permission: "own",
+  });
 });
 
 test.each([

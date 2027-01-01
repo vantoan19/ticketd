@@ -435,6 +435,7 @@ export function useChatHandover({
     queue,
     waitingStatus,
     shownChat,
+    destinationName: to && nameOf(to),
     controls,
     send,
     onSetting: destination.settle,

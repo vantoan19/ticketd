@@ -2904,7 +2904,7 @@ function Conversation({
   );
   const handoffLeading = !inlineQuestion && handoff.shownChat && (
     <MemoComposerControls
-      agentName={composerAgentName}
+      agentName={handoff.destinationName}
       chat={handoff.shownChat}
       inputRef={messageBox}
       openers={openers}

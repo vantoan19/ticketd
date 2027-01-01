@@ -72,6 +72,7 @@ import {
   useHandoverChoices,
   useHandoverPick,
 } from "@/features/chats/handover/use-handover";
+import { handoverPartyKey } from "@/features/chats/handover/party";
 import { useCompactChatPicker } from "@/features/chats/compact-picker";
 import {
   effortsOf,
@@ -1483,7 +1484,8 @@ function ComposerControlsBody({
   const permissionId = permission ? shownOf(permission) : null;
   const starting = `${chat.harness.name} lists its models once the Chat's session starts.`;
   const switching = useSwitching(chat);
-  const handingOff = Boolean(useHandoverPick(chat.id).pick || chat.handover);
+  const { pick } = useHandoverPick(chat.id);
+  const handingOff = Boolean(pick || chat.handover);
   return (
     <div className="chat-controls" role="group" aria-label="Harness settings">
       <HarnessPicker
@@ -1537,6 +1539,7 @@ function ComposerControlsBody({
       />
       {permission && (permissionId || homeAgent || discussion) && (
         <PermissionPicker
+          key={pick ? handoverPartyKey(pick.to) : undefined}
           discussion={discussion}
           to={agentName}
           setting={permission}

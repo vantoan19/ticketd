@@ -12,7 +12,10 @@ import type {
   HandoverPreview,
   HandoverTo,
 } from "@/features/chats/handover/commands";
-import type { HandoverParty } from "@/features/chats/handover/party";
+import {
+  handoverPartyKey,
+  type HandoverParty,
+} from "@/features/chats/handover/party";
 
 export interface HandoverPick {
   /** Who goes on, as offered: its name, face and Harness. */
@@ -81,7 +84,12 @@ export function picked(
 ): HandoverPick {
   const kept =
     previous && previous.to.harness.id === to.harness.id ? previous.choice : {};
-  const { model, effort, permission = to.permission?.id } = kept;
+  const { model, effort } = kept;
+  const sameDestination =
+    previous && handoverPartyKey(previous.to) === handoverPartyKey(to);
+  const permission =
+    (sameDestination ? previous.choice.permission : undefined) ??
+    to.permission?.id;
   return {
     to,
     from,
