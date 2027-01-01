@@ -818,6 +818,130 @@ test("the preview follows new words and ignores a late answer for an older draft
   expect(screen.queryByText("Charges are batched.")).toBeNull();
 });
 
+test("an empty excerpt keeps its editor available after the preview rejects it", async () => {
+  const plain = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+  });
+  const preview = vi.fn<NonNullable<ChatClient["previewHandover"]>>(
+    async (input) => {
+      if (
+        input.edits.some((edit) => edit.action === "text" && !edit.text.trim())
+      )
+        throw new ChatError(
+          "failed",
+          "Remove the excerpt instead of emptying it.",
+        );
+      return plain.previewHandover!(input);
+    },
+  );
+  const { enter, pickReviewer, sendHandover, user, write } = await open({
+    preview,
+  });
+  await pickReviewer();
+  write(WORDS);
+  await user.click(screen.getByRole("button", { name: "What Reviewer gets" }));
+  await user.click(
+    await screen.findByRole("button", { name: /^Your request/ }),
+  );
+  const excerpt = () =>
+    screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Your request" });
+  fireEvent.change(excerpt(), { target: { value: "" } });
+  await waitFor(() =>
+    expect(preview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        edits: [{ action: "text", id: "message:request", text: "" }],
+      }),
+    ),
+  );
+  expect(excerpt().value).toBe("");
+  expect(
+    screen.getByText("Remove the excerpt instead of emptying it."),
+  ).toBeTruthy();
+  expect(screen.queryByText("Reviewer can also open")).toBeNull();
+  await user.keyboard("{Escape}");
+  enter();
+  expect(sendHandover).not.toHaveBeenCalled();
+
+  await user.click(screen.getByRole("button", { name: "What Reviewer gets" }));
+  if (!screen.queryByRole("textbox", { name: "Your request" }))
+    await user.click(screen.getByRole("button", { name: /^Your request/ }));
+  fireEvent.change(excerpt(), {
+    target: { value: "Make only the charge retry safe." },
+  });
+  await screen.findByText("Reviewer can also open");
+  await user.keyboard("{Escape}");
+  enter();
+  await waitFor(() => expect(sendHandover).toHaveBeenCalledOnce());
+  expect(sendHandover.mock.calls[0]![0].edits).toEqual([
+    {
+      action: "text",
+      id: "message:request",
+      text: "Make only the charge retry safe.",
+    },
+  ]);
+});
+
+test("earlier files and Whiteboard notes are listed without offering to add them", async () => {
+  const plain = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+  });
+  const preview = vi.fn<NonNullable<ChatClient["previewHandover"]>>(
+    async (input) => {
+      const result = await plain.previewHandover!(input);
+      const template = result.sections[0]!;
+      return {
+        ...result,
+        left_out: [
+          ...result.left_out,
+          {
+            why: "not_copied",
+            section: {
+              ...template,
+              id: "attachment:request:0",
+              kind: "attachment",
+              title: "earlier-file.txt",
+              body: "",
+            },
+          },
+          {
+            why: "not_copied",
+            section: {
+              ...template,
+              id: "note:request:0",
+              kind: "whiteboard",
+              title: "Whiteboard note",
+              body: "",
+            },
+          },
+        ],
+      };
+    },
+  );
+  const { pickReviewer, user } = await open({ preview });
+  await pickReviewer();
+  await user.click(screen.getByRole("button", { name: "What Reviewer gets" }));
+  await user.click(
+    await screen.findByRole("button", {
+      name: "3 earlier messages are left out",
+    }),
+  );
+  expect.soft(screen.queryByText("earlier-file.txt")).toBeTruthy();
+  expect.soft(screen.queryByText("Whiteboard note")).toBeTruthy();
+  expect.soft(screen.getAllByRole("button", { name: /^Add / })).toHaveLength(1);
+  await user.click(
+    screen.getByRole("button", {
+      name: "Add “The first write now records its key.”",
+    }),
+  );
+  await waitFor(() =>
+    expect(preview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        edits: [{ action: "include", id: "message:earlier" }],
+      }),
+    ),
+  );
+});
+
 test("a shortened omission list explains that it does not show every earlier message", async () => {
   const plain = createMockChatClient({
     chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],

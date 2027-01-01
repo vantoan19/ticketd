@@ -137,12 +137,20 @@ export function useChatHandover({
         setTerminalRevision((revision) => revision + 1);
     });
   }, [chat.links, id, picking]);
-  const { preview, failure, refreshing } = useHandoverPreview(
+  const {
+    preview: lastPreview,
+    failure,
+    refreshing,
+  } = useHandoverPreview(
     id,
     pick,
     `${workspace} ${terminalRevision} ${running} ${JSON.stringify(chat.links)}`,
   );
 
+  const preview = failure ? undefined : lastPreview;
+  const emptyExcerpt = Boolean(
+    pick?.edits.some((edit) => edit.action === "text" && !edit.text.trim()),
+  );
   const to: HandoverParty | undefined = held?.to ?? pick?.to;
   const options = useHarnessModels(to ? [to.harness.id] : []);
   const signInHarness =
@@ -177,28 +185,33 @@ export function useChatHandover({
   let line: ReactNode = null;
   if (pick) {
     const { needs, blocker, over = 0 } = preview ?? {};
-    const stuck = Boolean(uncarried || needs || blocker || over || failure);
+    const stuck = Boolean(
+      uncarried || emptyExcerpt || needs || blocker || over || failure,
+    );
     const name = nextName(pick.from, pick.to);
+    const problem = failure
+      ? describeFailure(failure, `hand off to ${name}`).sentence
+      : undefined;
     const sentence =
       uncarried ??
-      (failure
-        ? describeFailure(failure, `hand off to ${name}`).sentence
-        : (needs?.title ??
-          blocker?.sentence ??
-          lineWords({
-            from: pick.from,
-            to: pick.to,
-            running,
-            guest:
-              running &&
-              Boolean(
-                turnRecipient &&
-                pick.from.agent &&
-                turnRecipient !== pick.from.agent.id,
-              ),
-            restartAt: chat.continue_at,
-            over,
-          })));
+      (emptyExcerpt ? "Edit or remove the empty excerpt." : undefined) ??
+      problem ??
+      needs?.title ??
+      blocker?.sentence ??
+      lineWords({
+        from: pick.from,
+        to: pick.to,
+        running,
+        guest:
+          running &&
+          Boolean(
+            turnRecipient &&
+            pick.from.agent &&
+            turnRecipient !== pick.from.agent.id,
+          ),
+        restartAt: chat.continue_at,
+        over,
+      });
     const notes = preview?.notes.length
       ? preview.notes
       : preview?.returning
@@ -222,7 +235,9 @@ export function useChatHandover({
           <Gets
             chat={chat}
             name={name}
-            preview={preview}
+            preview={lastPreview}
+            problem={problem}
+            emptyExcerpt={emptyExcerpt}
             refreshing={refreshing}
             pick={pick}
             onKeep={destination.keep}
@@ -393,6 +408,7 @@ export function useChatHandover({
     if (pick) {
       const stuck = Boolean(
         uncarried ||
+        emptyExcerpt ||
         preview?.needs ||
         preview?.blocker ||
         preview?.over ||

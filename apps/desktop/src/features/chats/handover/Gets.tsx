@@ -99,6 +99,8 @@ function Excerpt({
   const { id, title, removable, editable, source } = section;
   const text = typed ?? section.body;
   const edited = typed !== undefined || section.changed;
+  const empty = kept && typed !== undefined && !typed.trim();
+  const problemId = useId();
   return (
     <FoldRow
       off={!kept}
@@ -124,12 +126,19 @@ function Excerpt({
     >
       <Textarea
         aria-label={title}
+        aria-invalid={empty || undefined}
+        aria-describedby={empty ? problemId : undefined}
         value={text}
         disabled={!kept || !editable}
         onChange={(event) =>
           onEdit({ action: "text", id, text: event.target.value })
         }
       />
+      {empty && (
+        <p id={problemId} className="handover-records-note" role="status">
+          Remove the excerpt instead of emptying it.
+        </p>
+      )}
       {(source || edited) && (
         <div className="handover-excerpt-links">
           {source && (
@@ -225,6 +234,7 @@ function Records({
 function SentWith({
   chat,
   preview,
+  editingOnly,
   pick,
   onKeep,
   onEdit,
@@ -232,6 +242,7 @@ function SentWith({
 }: {
   chat: ChatState;
   preview: HandoverPreview;
+  editingOnly: boolean;
   pick: HandoverPick;
   onKeep: (sectionId: string, kept: boolean) => void;
   onEdit: (change: BriefEdit) => void;
@@ -240,7 +251,14 @@ function SentWith({
   const [adding, setAdding] = useState(false);
   const heading = useId();
   const removed = preview.left_out.filter((one) => one.why === "removed");
-  const left = preview.left_out.filter((one) => one.why !== "removed");
+  const left = editingOnly
+    ? []
+    : preview.left_out.filter((one) => one.why !== "removed");
+  const typed = new Map(
+    pick.edits.flatMap((edit) =>
+      edit.action === "text" ? [[edit.id, edit.text] as const] : [],
+    ),
+  );
   // An unticked excerpt stays where it was, struck through.
   const [order, setOrder] = useState<readonly string[]>([]);
   const chatSections = [
@@ -249,10 +267,12 @@ function SentWith({
   ];
   const fresh = chatSections.filter((one) => !order.includes(one.id));
   if (fresh.length) setOrder([...order, ...fresh.map((one) => one.id)]);
-  const excerpts = [...chatSections].sort(
-    (a, b) => order.indexOf(a.id) - order.indexOf(b.id),
-  );
-  const sent = preview.sections.filter((one) => one.group === "record");
+  const excerpts = chatSections
+    .filter((one) => !editingOnly || typed.has(one.id))
+    .sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  const sent = editingOnly
+    ? []
+    : preview.sections.filter((one) => one.group === "record");
   const known = preview.access.records ?? [];
   const records: Named[] = [];
   const others: HandoverPreviewSection[] = [];
@@ -269,7 +289,9 @@ function SentWith({
       });
     else others.push(section);
   }
-  const always = preview.sections.filter((one) => one.group === "always");
+  const always = editingOnly
+    ? []
+    : preview.sections.filter((one) => one.group === "always");
   return (
     <section className="handover-part" aria-labelledby={heading}>
       <h4 id={heading}>Sent with your message</h4>
@@ -279,13 +301,7 @@ function SentWith({
             key={section.id}
             section={section}
             kept={!removed.some((one) => one.section.id === section.id)}
-            typed={
-              pick.edits.flatMap((each) =>
-                each.action === "text" && each.id === section.id
-                  ? [each.text]
-                  : [],
-              )[0]
-            }
+            typed={typed.get(section.id)}
             onEdit={onEdit}
             onShow={onShow}
           />
@@ -328,13 +344,13 @@ function SentWith({
           </FoldRow>
         )}
       </ul>
-      {preview.over > 0 && (
+      {!editingOnly && preview.over > 0 && (
         <p className="handover-over" role="status">
           {preview.over.toLocaleString("en-US")} characters too long. Remove or
           shorten something. Your message is never cut.
         </p>
       )}
-      {(left.length > 0 || preview.more_left_out) && (
+      {!editingOnly && (left.length > 0 || preview.more_left_out) && (
         <div className="handover-left-out">
           {left.length > 0 && (
             <button
@@ -357,25 +373,30 @@ function SentWith({
           )}
           {adding && left.length > 0 && (
             <ul>
-              {left.map(({ section }) => (
-                <li key={section.id}>
-                  <span className="handover-excerpt-text">{section.body}</span>
-                  <span className="handover-excerpt-source">
-                    {sourceWords(section)}
-                  </span>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="quiet"
-                    aria-label={`Add “${section.body}”`}
-                    onClick={() =>
-                      onEdit({ action: "include", id: section.id })
-                    }
-                  >
-                    Add
-                  </Button>
-                </li>
-              ))}
+              {left.map(({ section, why }) => {
+                const words = section.body || section.title;
+                return (
+                  <li key={section.id}>
+                    <span className="handover-excerpt-text">{words}</span>
+                    <span className="handover-excerpt-source">
+                      {sourceWords(section)}
+                    </span>
+                    {why !== "not_copied" && why !== "gone" && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="quiet"
+                        aria-label={`Add “${words}”`}
+                        onClick={() =>
+                          onEdit({ action: "include", id: section.id })
+                        }
+                      >
+                        Add
+                      </Button>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
@@ -424,6 +445,8 @@ export function Gets({
   name,
   preview,
   refreshing,
+  problem,
+  emptyExcerpt,
   pick,
   onKeep,
   onEdit,
@@ -434,12 +457,16 @@ export function Gets({
   name: string;
   preview: HandoverPreview | undefined;
   refreshing: boolean;
+  problem: string | undefined;
+  emptyExcerpt: boolean;
   pick: HandoverPick;
   onKeep: (sectionId: string, kept: boolean) => void;
   onEdit: (change: BriefEdit) => void;
   onShow: ShowSource;
 }) {
-  const over = Boolean(preview?.over);
+  const editingOnly = refreshing || Boolean(problem) || emptyExcerpt;
+  const over = !editingOnly && Boolean(preview?.over);
+  const hasEdits = pick.edits.some((edit) => edit.action === "text");
   const out =
     pick.leftOut.length +
     pick.edits.filter((each) => each.action === "remove").length;
@@ -462,22 +489,22 @@ export function Gets({
         aria-label={`What ${name} gets`}
       >
         <div className="takes-over-gets">
-          {refreshing ? (
-            <p role="status">Refreshing preview…</p>
-          ) : (
-            preview && (
-              <>
-                <SentWith
-                  chat={chat}
-                  preview={preview}
-                  pick={pick}
-                  onKeep={onKeep}
-                  onEdit={onEdit}
-                  onShow={onShow}
-                />
-                <StillOpen chat={chat} name={name} preview={preview} />
-              </>
-            )
+          {(refreshing || (problem && !emptyExcerpt)) && (
+            <p role="status">{refreshing ? "Refreshing preview…" : problem}</p>
+          )}
+          {preview && (!editingOnly || hasEdits) && (
+            <SentWith
+              chat={chat}
+              preview={preview}
+              editingOnly={editingOnly}
+              pick={pick}
+              onKeep={onKeep}
+              onEdit={onEdit}
+              onShow={onShow}
+            />
+          )}
+          {preview && !editingOnly && (
+            <StillOpen chat={chat} name={name} preview={preview} />
           )}
         </div>
       </PopoverContent>

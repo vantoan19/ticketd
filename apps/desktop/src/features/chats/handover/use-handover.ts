@@ -165,11 +165,19 @@ export function useHandoverPick(chatId: string) {
             edits: last.edits.filter((each) => !removal(each)),
           };
         // Typing replaces the last change of the same text; Undo drops them all.
-        const others = last.edits.filter(
-          (each) =>
-            each.id !== change.id ||
-            (change.action !== "undo" && each.action !== change.action),
-        );
+        const others = last.edits.filter((each) => {
+          if (each.id !== change.id) return true;
+          // Removing an empty excerpt must not submit the invalid rewrite first.
+          const discardsEmptyText =
+            change.action === "remove" &&
+            each.action === "text" &&
+            !each.text.trim();
+          return (
+            change.action !== "undo" &&
+            each.action !== change.action &&
+            !discardsEmptyText
+          );
+        });
         return {
           ...last,
           edits: change.action === "undo" ? others : [...others, change],
@@ -312,7 +320,16 @@ export function useHandoverPreview(
         },
         (failure: unknown) => {
           if (current && revision === askedRevision)
-            setRead({ chatId: chat_id, to: key, signal, failure });
+            setRead((last) => ({
+              chatId: chat_id,
+              to: key,
+              signal,
+              failure,
+              // Keep the editable rows for this destination after a refusal.
+              ...(last?.chatId === chat_id && last.to === key && last.preview
+                ? { preview: last.preview }
+                : {}),
+            }));
         },
       );
     };
