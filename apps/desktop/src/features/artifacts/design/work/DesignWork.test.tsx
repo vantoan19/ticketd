@@ -273,6 +273,31 @@ describe("following an Agent on the canvas", () => {
     expect(calls.stop).toHaveBeenCalledWith("chat");
   });
 
+  it.each([
+    [24, "rgb(24, 24, 24)"],
+    [242, ""],
+  ])("uses a pictured screen's own ground when a working screen has a corner of %i", async (channel, paper) => {
+    const drawImage = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage,
+      getImageData: () => ({ data: new Uint8ClampedArray([channel, channel, channel, 255]) }),
+    } as unknown as CanvasRenderingContext2D);
+    backend([job()], null, [], false, false, () => ({
+      status: "ready",
+      url: "data:image/png;base64,c2F2ZWQ=",
+    }));
+    open(chats().client);
+
+    const image = await waitFor(() => {
+      const pictured = document.querySelector<HTMLImageElement>('[data-busy] .design-screen-page > img');
+      expect(pictured).toBeInTheDocument();
+      return pictured!;
+    });
+    fireEvent.load(image);
+    expect(drawImage).toHaveBeenCalledOnce();
+    expect(image.parentElement?.style.getPropertyValue("--picture-paper")).toBe(paper);
+  });
+
   it("says that a screen this version does not have yet is drawn", async () => {
     const later = { ...design.screens[0]!, id: "later", title: "Pay later" };
     backend([job({ screens: ["later"], attempt_id: "attempt" })], {

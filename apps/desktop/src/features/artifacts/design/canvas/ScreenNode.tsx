@@ -6,6 +6,7 @@ import {
   useId,
   useMemo,
   useState,
+  type CSSProperties,
   type MouseEvent,
 } from "react";
 import type { Node, NodeProps } from "@xyflow/react";
@@ -79,6 +80,23 @@ function words(state: FrameState) {
   return state === "missing" ? "Not written" : "";
 }
 
+/** The paper under a dimmed dark screen should match the picture's ground. */
+function darkPaper(image: HTMLImageElement) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 1;
+  const pixel = canvas.getContext("2d");
+  if (!pixel) return null;
+  try {
+    pixel.drawImage(image, 0, 0, 1, 1, 0, 0, 1, 1);
+    const [r = 0, g = 0, b = 0, alpha] = pixel.getImageData(0, 0, 1, 1).data;
+    return alpha === 255 && 0.2126 * r + 0.7152 * g + 0.0722 * b < 128
+      ? `rgb(${r}, ${g}, ${b})`
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
   const { item, here, state, session, comments, marks } = data;
   const savedOnly = !!useContext(TimeLineContext)?.open;
@@ -102,6 +120,8 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
   // A picture holds the version's page, so it is not shown over a changed one.
   const outdated = data.texts.length + data.values.length > 0;
   const url = outdated ? null : picture.url;
+  const [ground, setGround] = useState<{ url: string; dark: string | null }>();
+  const paper = changing && ground?.url === url ? ground?.dark : null;
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
   const frameRef = useMemo(() => ({ current: frame }), [frame]);
   /** The page being written in, which stays whatever arrives meanwhile. */
@@ -238,8 +258,14 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
       <div
         className="design-screen-page"
         data-frame={ready ? undefined : state}
+        data-dark-paper={paper ? "" : undefined}
+        style={paper ? ({ "--picture-paper": paper } as CSSProperties) : undefined}
       >
-        {url && <img src={url} alt="" draggable={false} />}
+        {url && (
+          <img src={url} alt="" draggable={false} onLoad={(event) => {
+            if (ground?.url !== url) setGround({ url, dark: darkPaper(event.currentTarget) });
+          }} />
+        )}
         {/* A live page stands on the paper by itself. */}
         {!url && !(outdated && data.live) && (
           <span className="design-screen-blank">

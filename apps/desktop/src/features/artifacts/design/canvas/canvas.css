@@ -167,6 +167,12 @@
   );
   animation: design-screen-sheen var(--dur-shimmer) linear infinite;
 }
+.design-screen-page[data-dark-paper] {
+  background: var(--picture-paper);
+}
+.design-screen-page[data-dark-paper] .design-screen-sheen {
+  opacity: 0.35;
+}
 .design-canvas[data-moving] .design-screen-sheen::before {
   animation-play-state: paused;
 }
