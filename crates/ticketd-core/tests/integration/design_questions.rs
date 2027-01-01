@@ -9,7 +9,10 @@ use ticketd_core::{
     DesignCommand, DesignPartFound, DesignQuestion, DiscussionSource, Error, FileLocator,
 };
 
+use ticketd_core::sync::AttachmentDownload;
+
 use super::design_messages::{Sent, sent};
+use crate::support::sync_desks::desks;
 
 const QUESTION: &str = "Should a declined card keep the address?";
 
@@ -270,4 +273,63 @@ fn taking_a_queued_answer_back_opens_the_question_again() {
         .unwrap();
 
     assert!(sent.questions()[0].open);
+}
+
+#[test]
+fn an_automation_run_cannot_ask() {
+    let mut sent = sent();
+    sent.change_and_save("1");
+    let command = sent.question(None, None, "ask");
+    let caller = ticketd_core::app_channel::AppCaller {
+        chat_id: sent.desk.chat.clone(),
+        turn_id: Some("1".into()),
+        run_id: Some("nightly".into()),
+        ..Default::default()
+    };
+
+    let refused = sent
+        .desk
+        .workspace
+        .design_ask(command, None, &caller, &sent.scratchpad, &|| Ok(()))
+        .unwrap_err();
+
+    assert!(refused.to_string().contains("Automation run"), "{refused}");
+    assert!(sent.questions().is_empty());
+}
+
+#[test]
+fn a_question_crosses_sync_and_back_as_a_question() {
+    let mut sent = sent();
+    let question = sent.asked();
+    let desks = desks();
+    let studio = &mut sent.desk.workspace;
+    studio
+        .set_sync_settings("Studio", 60, AttachmentDownload::Automatic)
+        .unwrap();
+    studio
+        .sync_connect("connection-1", "person@example.com")
+        .unwrap();
+    studio
+        .sync_upload_workspace(&desks.remote, "ticketd Home")
+        .unwrap();
+    studio.sync_now(&desks.remote).unwrap();
+
+    let mut laptop = desks.joined("Laptop", AttachmentDownload::Automatic);
+    let [there] = laptop
+        .design_questions(&sent.design.id)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert_eq!(there.question, QUESTION);
+    assert_eq!(there.answers, ["Keep it", "Clear it"]);
+    // The Chat that asked is on the other computer.
+    assert_eq!(there.chat_id, None);
+    assert!(there.open);
+
+    laptop.set_discussion_resolved(&question, true).unwrap();
+    laptop.sync_now(&desks.remote).unwrap();
+    sent.desk.workspace.sync_now(&desks.remote).unwrap();
+
+    assert!(!sent.questions()[0].open);
+    assert_eq!(sent.questions()[0].question, QUESTION);
 }

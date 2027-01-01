@@ -125,7 +125,7 @@ const answerers = {
 /** A pretend backend that keeps what waits and records what is sent. */
 function backend(
   waiting: Record<string, unknown>[] = [],
-  stands: { who?: unknown; requests?: unknown[] } = {},
+  stands: { who?: unknown; requests?: unknown[]; questions?: unknown[] } = {},
 ) {
   const kept = [...waiting];
   const calls: [string, Record<string, unknown>][] = [];
@@ -140,6 +140,7 @@ function backend(
         requests: stands.requests ?? [],
         maker: { chat_id: "maker", title: null },
       };
+    if (command === "design_questions") return stands.questions ?? [];
     if (command === "design_answerers") return stands.who ?? answerers;
     if (command === "design_sent_lines") return [];
     if (command === "agent_list") return [];
@@ -860,5 +861,118 @@ describe("comments on a Design", () => {
     const box = await screen.findByRole("dialog");
     within(box).getByText("Nobody answers. It stays on the design.");
     expect(within(box).queryByRole("button", { name: /^Send/ })).toBeNull();
+  });
+});
+
+/** What the Chat that made the Design asks about the Pay button. */
+const question = {
+  discussion_id: "q1",
+  artifact_id: "a",
+  title: "Checkout",
+  question: "Should Payment show the total?",
+  answers: ["Yes, add it", "No, leave it"],
+  asked_by: "Codex",
+  asked_at: "2027-01-01T08:00:00Z",
+  open: true,
+  pinned: {
+    revision_id: null,
+    payload_id: null,
+    filename: "index.html",
+    locator: place,
+    artifact: { version_id: "v", member: "index.html" },
+  },
+  chat_id: "maker",
+  agent_id: null,
+};
+
+describe("a design question", () => {
+  const asking = () => {
+    mocked = true;
+    return backend([], { questions: [question] });
+  };
+
+  it("is answered by one of its ready answers above the field", async () => {
+    const at = asking();
+    open(marks());
+    fireEvent.click(await screen.findByRole("button", { name: "Yes, add it" }));
+    await waitFor(() => expect(at.sent("design_send")).toHaveLength(1));
+    expect(at.sent("design_send")[0]).toMatchObject({
+      send: {
+        answers: "q1",
+        words: "Yes, add it",
+        chat_id: "maker",
+        discussion_ids: [],
+      },
+    });
+  });
+
+  it("takes words with no place as its answer", async () => {
+    const at = asking();
+    open(marks());
+    const field = await screen.findByRole("textbox", { name: "Ask" });
+    await waitFor(() =>
+      expect(field.getAttribute("placeholder")).toBe(
+        "Answer Codex, or ask for something else…",
+      ),
+    );
+    fireEvent.change(field, { target: { value: "Only on a phone" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(at.sent("design_send")).toHaveLength(1));
+    expect(at.sent("design_send")[0]).toMatchObject({
+      send: { answers: "q1", words: "Only on a phone" },
+    });
+  });
+
+  it("stays open when someone else is chosen: the words are a new request", async () => {
+    localStorage.setItem("ticketd.design-who.a", "harness:zed");
+    const at = asking();
+    open(marks());
+    await screen.findByRole("button", { name: "Yes, add it" });
+    const field = screen.getByRole("textbox", { name: "Ask" });
+    fireEvent.change(field, { target: { value: "Draw a second screen" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(at.sent("design_send")).toHaveLength(1));
+    const sent = at.sent("design_send")[0]!.send as Record<string, unknown>;
+    expect(sent.answers).toBeUndefined();
+    expect(sent.harness_id).toBe("zed");
+  });
+
+  it("stands in the Chat that asked, and the number keys answer it", async () => {
+    const at = asking();
+    render(
+      <TestReads>
+        <ComposerDesignComments
+          design={{
+            chatId: "maker",
+            artifactId: "a",
+            versionId: "v",
+            title: "Checkout",
+          }}
+          box={new ComposerDraft(NO_ATTACHMENTS)}
+        />
+      </TestReads>,
+    );
+    const card = await screen.findByRole("group", {
+      name: "Should Payment show the total?",
+    });
+    await waitFor(() =>
+      expect(
+        within(card).getByRole("button", { name: /No, leave it/ }),
+      ).toHaveProperty("disabled", false),
+    );
+    fireEvent.keyDown(card, { key: "2" });
+    await waitFor(() => expect(at.sent("design_send")).toHaveLength(1));
+    expect(at.sent("design_send")[0]).toMatchObject({
+      send: { answers: "q1", words: "No, leave it", chat_id: "maker" },
+    });
+  });
+
+  it("marks its spot with the asker's mark, not a number", async () => {
+    asking();
+    open(marks({ pins: [sentPin("q1", question.question)] }));
+    const pin = await screen.findByRole("button", {
+      name: "Codex asks about Pay $54.00 button",
+    });
+    expect(pin.textContent).not.toContain("1");
   });
 });

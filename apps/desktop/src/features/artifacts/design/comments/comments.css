@@ -436,6 +436,8 @@
 }
 .design-field {
   display: grid;
+  /* A long line gives way; the card keeps its width. */
+  grid-template-columns: minmax(0, 1fr);
   border-radius: var(--radius-tray);
   background: var(--popover);
   box-shadow: var(--shadow-large);

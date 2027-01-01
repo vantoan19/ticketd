@@ -6,6 +6,8 @@ import { IconButton } from "@/components/ui/icon-button";
 import type { ComposerDraft } from "@/features/chats/drafts";
 import { designWaiting, type DesignWaiting } from "@/lib/api/design-waiting";
 import "@/features/chats/shared-notes.css";
+import { ChatQuestionCard } from "../questions/ChatQuestionCard";
+import { spokenQuestion, useDesignQuestions } from "../questions/use-questions";
 import { BesideChatContext, takeWithWords, type BesideDesign } from "./beside";
 import { sendingWords } from "./part";
 import { toSend, useSend } from "./use-send";
@@ -16,6 +18,12 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
   const send = useSend(design.artifactId, design.versionId);
   const [removed, setRemoved] = useState<DesignWaiting | null>(null);
   const count = toSend(waiting).length;
+  // What this Chat asked about the Design beside it.
+  const question = spokenQuestion(
+    useDesignQuestions(design.artifactId),
+    `chat:${design.chatId}`,
+  );
+  const asked = question?.chat_id === design.chatId ? question : null;
 
   const remove = async (id: string) => {
     setRemoved(await designWaiting.remove(id));
@@ -46,12 +54,15 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
     reload();
     return sent;
   };
+  const answer = (words: string) =>
+    asked ? send.send([], words, undefined, asked) : Promise.resolve(false);
   // The box's own Send takes the comments too: one message, its words as the text.
-  const taker = useRef(sendAll);
+  // With no comment waiting, its words answer what this Chat asked.
+  const taker = useRef<(words: string) => Promise<boolean>>(sendAll);
   useEffect(() => {
-    taker.current = sendAll;
+    taker.current = count ? sendAll : answer;
   });
-  const takes = count > 0 && !!send.chosen;
+  const takes = (count > 0 || !!asked) && !!send.chosen;
   useEffect(() => {
     if (!takes) return;
     return takeWithWords(box, async (words) => {
@@ -59,72 +70,92 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
     });
   }, [box, takes]);
 
-  if (!waiting.length && !removed) return null;
+  const card = asked && (
+    <ChatQuestionCard
+      question={asked}
+      disabled={send.busy}
+      onAnswer={(words) => void answer(words)}
+    />
+  );
+  if (!waiting.length && !removed)
+    return (
+      <>
+        {card}
+        {asked && send.failed && (
+          <p role="alert" className="chat-notes-row">
+            Not sent. Try again.
+          </p>
+        )}
+      </>
+    );
   return (
-    <div
-      className="chat-notes-tray"
-      role="group"
-      aria-label={`Comments on ${design.title}`}
-    >
-      {waiting.map((each) => (
-        <div key={each.discussion_id} className="chat-notes-row">
-          <span className="chat-note-pin">
-            <DesktopIcon name="MessageSquare" size={14} />
-          </span>
-          <span className="chat-notes-text">
-            {each.locator.kind === "design" && `${each.locator.words}: `}
-            {each.words}
-            {each.note && " · note"}
-          </span>
-          {!each.sending && (
-            <IconButton
+    <>
+      {card}
+      <div
+        className="chat-notes-tray"
+        role="group"
+        aria-label={`Comments on ${design.title}`}
+      >
+        {waiting.map((each) => (
+          <div key={each.discussion_id} className="chat-notes-row">
+            <span className="chat-note-pin">
+              <DesktopIcon name="MessageSquare" size={14} />
+            </span>
+            <span className="chat-notes-text">
+              {each.locator.kind === "design" && `${each.locator.words}: `}
+              {each.words}
+              {each.note && " · note"}
+            </span>
+            {!each.sending && (
+              <IconButton
+                type="button"
+                size="icon-row-action"
+                label="Delete comment"
+                onClick={() => void remove(each.discussion_id)}
+              >
+                <DesktopIcon name="X" />
+              </IconButton>
+            )}
+          </div>
+        ))}
+        {removed && (
+          <p role="status" className="chat-notes-row">
+            Deleted a comment.
+            <Button
               type="button"
-              size="icon-row-action"
-              label="Delete comment"
-              onClick={() => void remove(each.discussion_id)}
+              variant="ghost"
+              size="control"
+              onClick={() => void undo()}
             >
-              <DesktopIcon name="X" />
-            </IconButton>
-          )}
-        </div>
-      ))}
-      {removed && (
-        <p role="status" className="chat-notes-row">
-          Deleted a comment.
-          <Button
-            type="button"
-            variant="ghost"
-            size="control"
-            onClick={() => void undo()}
-          >
-            Undo
-          </Button>
-        </p>
-      )}
-      {waiting.some((each) => each.sending) && (
-        <p role="status" className="chat-notes-row">
-          {sendingWords(waiting.find((each) => each.sending)!.sending!)}
-        </p>
-      )}
-      {send.failed && (
-        <p role="alert" className="chat-notes-row">
-          Not sent. Your comments still wait.
-        </p>
-      )}
-      {count > 0 && (
-        <div className="chat-notes-row">
-          <span className="chat-notes-text">Comments on {design.title}</span>
-          <Button
-            type="button"
-            size="control"
-            disabled={!send.chosen || send.busy}
-            onClick={() => void sendAll()}
-          >
-            {count > 1 ? `Send ${count} comments` : "Send comment"}
-          </Button>
-        </div>
-      )}
-    </div>
+              Undo
+            </Button>
+          </p>
+        )}
+        {waiting.some((each) => each.sending) && (
+          <p role="status" className="chat-notes-row">
+            {sendingWords(waiting.find((each) => each.sending)!.sending!)}
+          </p>
+        )}
+        {send.failed && (
+          <p role="alert" className="chat-notes-row">
+            Not sent. Your comments still wait.
+          </p>
+        )}
+        {count > 0 && (
+          <div className="chat-notes-row">
+            <span className="chat-notes-text">Comments on {design.title}</span>
+            <Button
+              type="button"
+              size="control"
+              disabled={!send.chosen || send.busy}
+              onClick={() => void sendAll()}
+            >
+              {count > 1 ? `Send ${count} comments` : "Send comment"}
+            </Button>
+          </div>
+        )}
+      </div>
+    </>
   );
 }
 

@@ -20,6 +20,7 @@ canvas{position:fixed;left:100px;top:100px}</style><canvas width=200 height=100>
 c.fillStyle='#f00';c.fillRect(0,0,200,100)})</script>";
 const UNFINISHED: &str = "<!doctype html><p>Waiting</p><img src=/never>";
 const TIMED: u32 = 20;
+const HUNG: &str = "<!doctype html><p>Busy</p><script>onload=()=>{for(;;){}}</script>";
 
 /// Pages of a Design with one thing wrong each, and what a look says about them.
 const BROKEN: [(&str, &str, &[DesignFaultKind]); 4] = [
@@ -43,7 +44,7 @@ const BROKEN: [(&str, &str, &[DesignFaultKind]); 4] = [
     ),
 ];
 /// Pages that do on purpose what looks like a fault.
-const GOOD: [(&str, &str); 4] = [
+const GOOD: [(&str, &str); 5] = [
     (
         "dots",
         "<!doctype html><body style=margin:0><h1>Cart</h1>\
@@ -72,6 +73,13 @@ const GOOD: [(&str, &str); 4] = [
         "refused",
         "<!doctype html><p>Ready</p><script>Promise.reject('notification.is_permission_granted not allowed. \
          Permissions associated with this command: notification:default')</script>",
+    ),
+    // The window refuses every permission, and has no way past the content policy.
+    (
+        "closed",
+        "<!doctype html><p>Ready</p><script>if (window.RTCPeerConnection || window.webkitRTCPeerConnection) \
+         throw new Error('WebRTC');navigator.mediaDevices?.getUserMedia({audio:true})\
+         .then(()=>{throw new Error('microphone')},()=>{})</script>",
     ),
 ];
 
@@ -177,6 +185,13 @@ async fn check(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
             ));
         }
     }
+    // A page that hangs its own thread is told apart: it is not drawn for ever.
+    let hung = PictureWindow::open(app, "design-pictures-hung")?;
+    match hung.picture(&shot("hung", false)?).await {
+        Err(Missed::NotDrawn("no answer")) => {}
+        other => return Err(format!("a hung page gave {:?}", other.map(|png| png.len()))),
+    }
+    drop(hung);
     let good = GOOD.map(|(name, _)| (name, &[] as &[DesignFaultKind]));
     for (name, expected) in BROKEN
         .map(|(name, _, kinds)| (name, kinds))
@@ -194,6 +209,7 @@ async fn check(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
             report: &looked.report,
             one_color: looked.one_color,
             not_found: &[],
+            awaited: &[],
         });
         let kinds: Vec<_> = faults.iter().map(|fault| fault.kind).collect();
         if kinds != expected {
@@ -258,6 +274,7 @@ fn serve() -> String {
             let body = match path {
                 Some("/page") => PAGE,
                 Some("/unfinished") => UNFINISHED,
+                Some("/hung") => HUNG,
                 Some("/never") => {
                     held.push(stream);
                     continue;
