@@ -941,15 +941,26 @@ describe("comments on a Design", () => {
     const { box, words } = await boxOnPay();
     fireEvent.change(words, { target: { value: "Make it wider" } });
 
-    fireEvent.keyDown(
-      await within(box).findByRole("button", { name: /Choose who answers$/ }),
-      { key: "Enter" },
-    );
+    const picker = await within(box).findByRole("button", {
+      name: /Choose who answers$/,
+    });
+    picker.focus();
+    fireEvent.keyDown(picker, { key: "Enter" });
 
     await waitFor(() =>
       expect(document.querySelectorAll('[role="menu"]')).toHaveLength(1),
     );
     screen.getByText("Chats about Checkout");
+
+    const note = await screen.findByRole("menuitem", { name: /Only a note/ });
+    fireEvent.keyDown(note, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(picker));
+    expect(screen.getByRole("textbox", { name: "Comment" })).toBe(words);
+    expect(words).toHaveProperty("value", "Make it wider");
+
+    fireEvent.keyDown(picker, { key: "Escape" });
+    await waitFor(() => expect(box.isConnected).toBe(false));
   });
 
   it("gives the wheel to what can scroll, and still zooms from it", async () => {

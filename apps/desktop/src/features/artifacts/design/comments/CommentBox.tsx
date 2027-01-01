@@ -83,6 +83,8 @@ export function CommentBox({
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         event.stopPropagation();
+        // The recipient menu is a portal. Its Escape belongs to the menu.
+        if (!event.currentTarget.contains(event.target as Node)) return;
         onClose();
       }}
     >
