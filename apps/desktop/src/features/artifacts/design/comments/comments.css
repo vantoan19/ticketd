@@ -626,3 +626,9 @@
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
+
+/* Stop's sign is the Chat's own, small and filled. */
+:is(.design-canvas, .talk-answers) .chat-stop-mark.chat-stop-mark {
+  width: 10px;
+  height: 10px;
+}

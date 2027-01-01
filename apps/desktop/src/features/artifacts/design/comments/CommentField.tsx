@@ -11,6 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
+import { Square } from "@/lib/icons";
 import { ArrowUp } from "@/lib/icons";
 import { destinationsOf } from "../design-model";
 import { questionOfChosen } from "../questions/use-questions";
@@ -196,7 +197,7 @@ export function CommentField({
             size="control"
             onClick={() => void actions.stop(working)}
           >
-            <DesktopIcon name="Square" size={14} />
+            <Square className="chat-stop-mark" fill="currentColor" />
             Stop
           </Button>
         )}

@@ -3,6 +3,7 @@ import { Suspense, useContext, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
+import { Square } from "@/lib/icons";
 import { ChatRequestsContext } from "@/features/chats/chat-contexts";
 import { RunningTime } from "../../writing/RunningTime";
 import { PreviewDiscussionContext } from "../../preview-discussion";
@@ -68,7 +69,7 @@ export function useWorkLine() {
       size="compact"
       onClick={() => void actions.stop(job)}
     >
-      <DesktopIcon name="Square" size={14} />
+      <Square className="chat-stop-mark" fill="currentColor" />
       Stop
     </Button>
   );
