@@ -269,3 +269,54 @@ test("a message made too long holds Send until it is shortened", async () => {
   enter();
   await waitFor(() => expect(sendHandover).toHaveBeenCalledTimes(1));
 });
+
+test("the preview follows new words and ignores a late answer for an older draft", async () => {
+  const plain = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+  });
+  let releaseOutdated: () => void = () => {};
+  const outdated = new Promise<void>((resolve) => {
+    releaseOutdated = resolve;
+  });
+  const preview = vi.fn<NonNullable<ChatClient["previewHandover"]>>(
+    async (input) => {
+      if (input.text === "Check charges") await outdated;
+      const result = await plain.previewHandover!(input);
+      const fact =
+        input.text === "Check refund"
+          ? "Refunds are retried."
+          : "Charges are batched.";
+      const first = result.sections[0]!;
+      return {
+        ...result,
+        sections: input.text
+          ? [
+              { ...first, id: "memory:match", title: "Saved fact", body: fact },
+              ...result.sections,
+            ]
+          : result.sections,
+      };
+    },
+  );
+  const { user, pickReviewer, write } = await open({ preview });
+  await pickReviewer();
+  await waitFor(() =>
+    expect(preview).toHaveBeenCalledWith(expect.objectContaining({ text: "" })),
+  );
+  write("Check charges");
+  await waitFor(() =>
+    expect(preview).toHaveBeenCalledWith(
+      expect.objectContaining({ text: "Check charges" }),
+    ),
+  );
+  const oldReply = preview.mock.results.at(-1)?.value;
+  write("Check refund");
+  await user.click(screen.getByRole("button", { name: "What Reviewer gets" }));
+  expect(await screen.findByText("Refunds are retried.")).toBeTruthy();
+  await act(async () => {
+    releaseOutdated();
+    await oldReply;
+  });
+  expect(screen.getByText("Refunds are retried.")).toBeTruthy();
+  expect(screen.queryByText("Charges are batched.")).toBeNull();
+});
