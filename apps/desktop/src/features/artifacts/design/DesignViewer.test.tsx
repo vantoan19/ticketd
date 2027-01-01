@@ -645,14 +645,16 @@ describe("the canvas whatever the app does", () => {
       disconnect() {}
     };
     await shown(arranged().signal);
-    // Only the right edge of the last screen is left, at the left of the glass.
-    fireEvent.wheel(canvas(), { deltaX: 5_000, deltaY: 0 });
-    const before = glass("Payment");
+    // Leave the first screen at the right edge, beyond the smaller window.
+    // At the left edge the 120px limit is unchanged after resizing.
+    fireEvent.wheel(canvas(), { deltaX: -5_000, deltaY: 0 });
+    const before = glass("Bag");
 
+    expect(before.x).toBeGreaterThan(650);
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300);
     act(() => resized.forEach((tell) => tell()));
 
-    const after = glass("Payment");
+    const after = glass("Bag");
     expect(after).not.toEqual(before);
     expect(after.x).toBeLessThan(300);
     expect(after.x + 340 * after.z).toBeGreaterThan(0);
