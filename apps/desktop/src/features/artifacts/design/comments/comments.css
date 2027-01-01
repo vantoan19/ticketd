@@ -590,7 +590,7 @@
     justify-content: flex-end;
   }
   /* With focus and in the conversation too: the words keep their own row. */
-  .design-field-host div.design-field-row textarea {
+  .design-field-host form.design-field-row textarea {
     flex: 1 0 calc(100% - var(--spacing) * 4);
     margin: 4px 8px;
     order: -1;
