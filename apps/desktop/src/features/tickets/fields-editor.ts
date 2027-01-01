@@ -1,6 +1,7 @@
+import type { FieldInput, ProjectField } from "@/lib/api/client";
 // Input parsers and calendar helpers for editing and filtering Project fields.
 // Kept separate from `fields.ts` so boot-time ticket listing only loads display helpers.
-import { localToday, STORED_DAYS } from "./fields";
+import { localToday, STORED_DAYS, withScheme } from "./fields";
 
 const atUtc = (day: string) => new Date(`${day}T00:00:00Z`);
 const isoDay = (date: Date) => date.toISOString().slice(0, 10);
@@ -181,4 +182,23 @@ export function parseNumber(text: string, locale?: string): string | null {
   return typed
     .replace(new RegExp(group, "g"), "")
     .replace(new RegExp(point), ".");
+}
+
+export function fieldInputsForSubmit(
+  fields: Record<string, FieldInput>,
+  definitions: ReadonlyMap<string, ProjectField>,
+): Record<string, FieldInput> {
+  return Object.fromEntries(
+    Object.entries(fields).map(([id, value]) => {
+      if (typeof value !== "string") return [id, value];
+      switch (definitions.get(id)?.type) {
+        case "number":
+          return [id, parseNumber(value)];
+        case "link":
+          return [id, withScheme(value.trim()) || null];
+        default:
+          return [id, value];
+      }
+    }),
+  );
 }

@@ -12,28 +12,7 @@ import { Input } from "@/components/ui/input";
 import type { FieldInput, ProjectField } from "@/lib/api/client";
 import { DraftPropertyPicker } from "./DraftPropertyPicker";
 import { FIELD_ICONS } from "./field-look";
-import { parseNumber } from "./fields-editor";
-import { withScheme } from "./fields";
 import { TagChoiceIcon } from "./TagChoiceIcon";
-
-export function fieldInputsForSubmit(
-  fields: Record<string, FieldInput>,
-  definitions: ReadonlyMap<string, ProjectField>,
-): Record<string, FieldInput> {
-  return Object.fromEntries(
-    Object.entries(fields).map(([id, value]) => {
-      if (typeof value !== "string") return [id, value];
-      switch (definitions.get(id)?.type) {
-        case "number":
-          return [id, parseNumber(value)];
-        case "link":
-          return [id, withScheme(value.trim()) || null];
-        default:
-          return [id, value];
-      }
-    }),
-  );
-}
 
 export function DraftFieldControl({
   field,

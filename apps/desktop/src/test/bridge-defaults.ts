@@ -296,8 +296,6 @@ export function bridgeDefault(
       return 0;
     case "browser_is_supported":
       return true;
-    case "workflow_setup":
-      return { ticket_types: [] };
     case "preview_chat_workflow_guide":
       return {
         guide: null,
