@@ -334,9 +334,17 @@ fn the_reader_release_projects_its_saved_choice_when_the_workspace_upgrades() {
         )
         .unwrap();
     previous.execute("DELETE FROM sync_dirty", []).unwrap();
+    let event_head: i64 = previous
+        .query_row(
+            "SELECT COALESCE(MAX(id), 0) FROM workspace_events",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
     drop(previous);
 
     let mut workspace = Workspace::open(&path).unwrap();
+    assert_eq!(workspace.workspace_event_head().unwrap(), event_head);
     let exported = workspace.export_sync_record(SyncKind::Ticket, id).unwrap();
     assert_eq!(exported.fields["type"], SyncValue::Text(bug.into()));
     assert!(workspace.dirty_records().unwrap().is_empty());
@@ -351,5 +359,49 @@ fn the_reader_release_projects_its_saved_choice_when_the_workspace_upgrades() {
             .unwrap()
             .iter()
             .all(|record| record.id != id)
+    );
+}
+
+#[test]
+fn a_type_edit_while_the_other_definition_waits_still_needs_review() {
+    let mut devices = Devices::new(&["Desk", "Laptop"]);
+    create_type(&mut devices.workspaces[0], "Bug", TypeEntries::default());
+    let ticket = devices.workspaces[0]
+        .create_ticket("Restore sign-in")
+        .unwrap();
+    devices.sync(0);
+    devices.sync(1);
+
+    let feature = create_type(
+        &mut devices.workspaces[0],
+        "Feature",
+        TypeEntries::default(),
+    );
+    set_type(
+        &mut devices.workspaces[0],
+        &ticket.reference,
+        Some("Feature"),
+    );
+    devices.sync(0);
+    let definition = RemoteKey::new(RemoteKind::TicketType, feature);
+    let key = RemoteKey::new(RemoteKind::Ticket, &ticket.id);
+    let typed_head = devices.desks.file(&key);
+    assert!(devices.remote.remove_file(&devices.folder, &definition));
+    devices.sync(1);
+    assert_eq!(shown(&devices.workspaces[1], &ticket.reference), None);
+
+    set_type(&mut devices.workspaces[1], &ticket.reference, Some("Bug"));
+    assert_eq!(devices.sync(1).uploaded, 0);
+    assert_eq!(devices.desks.file(&key), typed_head);
+
+    assert!(devices.remote.restore_file(&devices.folder, &definition));
+    assert_eq!(devices.sync(1).conflicts, 1);
+    let review = devices.workspaces[1]
+        .sync_conflict(SyncKind::Ticket, &ticket.id)
+        .unwrap();
+    assert_eq!(review.fields[0].field, "type");
+    assert_eq!(
+        shown(&devices.workspaces[1], &ticket.reference).as_deref(),
+        Some("Bug")
     );
 }

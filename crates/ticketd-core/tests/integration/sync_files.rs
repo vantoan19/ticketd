@@ -222,13 +222,23 @@ fn populated(directory: &tempfile::TempDir) -> Workspace {
 #[test]
 fn every_record_kind_round_trips_into_an_empty_workspace() {
     let directory = tempfile::tempdir().unwrap();
-    let source = populated(&directory);
+    let mut source = populated(&directory);
+    super::ticket_type_sync::create_type(&mut source, "Bug", ticketd_core::TypeEntries::default());
+    source
+        .change_ticket(
+            "T-KQ1",
+            TicketPatch {
+                ticket_type: Some(Some("Bug".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
     let files = export_all(&source);
     assert_eq!(
         SyncKind::ALL.map(|kind| source.sync_record_ids(kind).unwrap().len()),
         // Vocabulary, Agents and Automations round-trip in their own integration tests.
         [
-            0, 0, 0, 0, 1, 0, 0, 0, 0, 3, 1, 0, 1, 1, 0, 4, 0, 0, 10, 0, 0, 0, 0
+            0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 3, 1, 0, 1, 1, 0, 4, 0, 0, 10, 0, 0, 0, 0
         ]
     );
 
@@ -246,6 +256,7 @@ fn every_record_kind_round_trips_into_an_empty_workspace() {
     // The imported Workspace works through the ordinary interface.
     let ticket = reversed.show_ticket("T-KQ1").unwrap();
     assert_eq!(ticket.status, Status::InReview);
+    assert_eq!(ticket.ticket_type.unwrap().name, "Bug");
     assert_eq!(ticket.children[0].reference, "T-KQ4");
     assert_eq!(
         reversed.show_ticket("T-KQ2").unwrap().prerequisites.len(),
