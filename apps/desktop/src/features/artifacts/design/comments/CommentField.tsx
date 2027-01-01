@@ -1,12 +1,7 @@
 /**
  * The field at the bottom of the canvas: who answers, what waits, your words and Send.
  */
-import {
-  useCallback,
-  useContext,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useCallback, useContext, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
