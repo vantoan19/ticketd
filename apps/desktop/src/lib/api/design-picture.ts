@@ -15,6 +15,7 @@ const pictureSchema = lazySchema(() =>
     z.object({ status: z.literal("unavailable") }),
     z.object({ status: z.literal("unsupported") }),
     z.object({ status: z.literal("stuck") }),
+    z.object({ status: z.literal("leaves") }),
   ]),
 );
 

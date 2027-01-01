@@ -179,14 +179,17 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
   useEffect(() => {
     if (warning) warn?.(warning);
   }, [warn, warning]);
-  // A page that hangs would stop all of ticketd, so only the person runs it.
-  const stuck = why === "stuck";
+  // A page that hangs would stop all of ticketd, and one that leaves by itself
+  // would go on doing so, so only the person runs them.
+  const heldBack =
+    why === "stuck"
+      ? "This page stopped responding. Play still runs it."
+      : why === "leaves"
+        ? "This page leaves by itself. Play still runs it."
+        : null;
   const none =
-    stuck || (unavailable && why === null)
-      ? stuck
-        ? "This page stopped responding. Play still runs it."
-        : "No picture of this screen."
-      : null;
+    heldBack ??
+    (unavailable && why === null ? "No picture of this screen." : null);
   const body = (
     <div
       className="design-screen"
@@ -285,7 +288,7 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
             )}
           </span>
         )}
-        {data.live && ready && !stuck && session && (
+        {data.live && ready && !heldBack && session && (
           <LivePage
             key={data.liveKey}
             session={session}

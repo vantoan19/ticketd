@@ -72,8 +72,15 @@ export function useDesignPicture(
       status === "unavailable" ||
       status === "unsupported" ||
       status === "stuck" ||
+      status === "leaves" ||
       (!picture.value && picture.failure !== null),
-    /** Why there never will be one: the computer, or a page that stops responding. */
-    why: status === "unsupported" || status === "stuck" ? status : null,
+    /**
+     * Why there never will be one: the computer, or a page that stops responding or
+     * leaves by itself.
+     */
+    why:
+      status === "unsupported" || status === "stuck" || status === "leaves"
+        ? status
+        : null,
   };
 }
