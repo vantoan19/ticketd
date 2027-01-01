@@ -46,6 +46,7 @@ import {
   setupWorkspaceGraph,
   paletteTickets,
   setupAppTestLifecycle,
+  tagVocabularyFixture,
   sidebarNewTicket,
   syncPush,
   viewportState,
@@ -2722,10 +2723,11 @@ test.each(["All tickets", "Plan"])(
           members: tickets,
         };
       }
-      if (command === "search_tags") return ["board", "ui"];
+      if (command === "ticket_tag_vocabulary")
+        return tagVocabularyFixture("board", "ui");
       if (command === "find_tickets") {
-        const tags = (args as { filter: { tags: string[] } }).filter.tags;
-        return tags.length ? tickets.slice(0, 1) : tickets;
+        const { tag_ids } = (args as { filter: { tag_ids?: string[] } }).filter;
+        return tag_ids?.length ? tickets.slice(0, 1) : tickets;
       }
       return bridgeDefault(command, args);
     });
@@ -2762,15 +2764,11 @@ test.each(["All tickets", "Plan"])(
     ).toBe("true");
     expect(screen.queryByLabelText("Active filters")).toBeNull();
     expect(retained.isConnected).toBe(true);
-    expect(
-      bridge.invoke.mock.calls
-        .filter(([name]) => name === "find_tickets")
-        .at(-1)?.[1],
-    ).toEqual(
-      expect.objectContaining({
-        filter: expect.objectContaining({ tags: [] }),
-      }),
-    );
+    const latestRead = bridge.invoke.mock.calls
+      .filter(([name]) => name === "find_tickets")
+      .at(-1)?.[1];
+    expect(latestRead).toMatchObject({ filter: { tags: [] } });
+    expect(latestRead).not.toHaveProperty("filter.tag_ids");
     await user.keyboard("{Escape}");
     expect(document.activeElement).toBe(
       screen.getByRole("menuitem", { name: /^Tags/ }),
@@ -2786,7 +2784,7 @@ test.each(["All tickets", "Plan"])(
       expect(document.activeElement).toBe(trigger);
     });
     expect(bridge.invoke).toHaveBeenCalledWith("find_tickets", {
-      filter: expect.objectContaining({ tags: ["board", "ui"] }),
+      filter: expect.objectContaining({ tags: [], tag_ids: ["board", "ui"] }),
     });
     await user.click(trigger);
     await user.click(screen.getByRole("menuitem", { name: /^Tags/ }));
@@ -2807,7 +2805,8 @@ test.each(["ArrowLeft", "Escape"])(
   "a filter submenu stays dismissed after %s and an earlier hover timer",
   async (exitKey) => {
     bridge.invoke.mockImplementation((command: string, args?: object) => {
-      if (command === "search_tags") return ["board", "ui"];
+      if (command === "ticket_tag_vocabulary")
+        return tagVocabularyFixture("board", "ui");
       if (command === "find_tickets")
         return [bulkTicket(1, { title: "Intent row" })];
       return bridgeDefault(command, args);
@@ -2860,15 +2859,16 @@ test("filter drafts keep every tag and Status when keyboard selection closes a p
     bulkTicket(2, { title: "Other draft row", status: "Done", tags: [] }),
   ];
   bridge.invoke.mockImplementation((command: string, args?: object) => {
-    if (command === "search_tags") return ["board", "ui"];
+    if (command === "ticket_tag_vocabulary")
+      return tagVocabularyFixture("board", "ui");
     if (command === "find_tickets") {
       const filter = (
-        args as { filter: { status: string | null; tags: string[] } }
+        args as { filter: { status: string | null; tag_ids?: string[] } }
       ).filter;
       return tickets.filter(
         (ticket) =>
           (!filter.status || ticket.status === filter.status) &&
-          filter.tags.every((tag) => ticket.tags.includes(tag)),
+          (filter.tag_ids ?? []).every((id) => ticket.tags.includes(id)),
       );
     }
     return bridgeDefault(command, args);
@@ -2912,7 +2912,8 @@ test("filter drafts keep every tag and Status when keyboard selection closes a p
     expect.objectContaining({
       filter: expect.objectContaining({
         status: "Duplicate",
-        tags: ["board", "ui"],
+        tags: [],
+        tag_ids: ["board", "ui"],
       }),
     }),
   ]);
@@ -2944,11 +2945,16 @@ test("filter checks stay staged until the menu closes, then the bar follows the 
   bridge.invoke.mockImplementation(
     (
       command: string,
-      args?: { filter?: { tags: string[] }; id?: string; reference?: string },
+      args?: {
+        filter?: { tag_ids?: string[] };
+        id?: string;
+        reference?: string;
+      },
     ) => {
       if (command === "find_tickets")
-        return args?.filter?.tags.length ? tickets.slice(0, 1) : tickets;
-      if (command === "search_tags") return ["polish"];
+        return args?.filter?.tag_ids?.length ? tickets.slice(0, 1) : tickets;
+      if (command === "ticket_tag_vocabulary")
+        return tagVocabularyFixture("polish");
       return bridgeDefault(command, args);
     },
   );
@@ -2972,13 +2978,11 @@ test("filter checks stay staged until the menu closes, then the bar follows the 
   expect(screen.queryByLabelText("Active filters")).toBeNull();
   expect(first.isConnected).toBe(true);
   expect(second.isConnected).toBe(true);
-  expect(
-    bridge.invoke.mock.calls
-      .filter(([name]) => name === "find_tickets")
-      .at(-1)?.[1],
-  ).toEqual(
-    expect.objectContaining({ filter: expect.objectContaining({ tags: [] }) }),
-  );
+  const latestRead = bridge.invoke.mock.calls
+    .filter(([name]) => name === "find_tickets")
+    .at(-1)?.[1];
+  expect(latestRead).toMatchObject({ filter: { tags: [] } });
+  expect(latestRead).not.toHaveProperty("filter.tag_ids");
   for (let step = 0; step < 3 && screen.queryAllByRole("menu").length; step++) {
     fireEvent.keyDown(document.activeElement ?? document.body, {
       key: "Escape",

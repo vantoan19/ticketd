@@ -95,6 +95,7 @@ import {
   openLinkedTicketFromHeader,
   projectForRemote,
   setupAppTestLifecycle,
+  tagVocabularyFixture,
   viewportState,
   filesShown,
   openFiles,
@@ -117,10 +118,12 @@ test("a Project keeps its tag filter and open ticket across a visit to the Inbox
   ];
   bridge.invoke.mockImplementation((command: string, args?: object) => {
     if (command === "list_projects") return [project];
-    if (command === "search_tags") return ["board"];
+    if (command === "ticket_tag_vocabulary")
+      return tagVocabularyFixture("board");
     if (command === "find_tickets") {
-      const { tags } = (args as { filter: { tags: string[] } }).filter;
-      return tags.length ? tickets.slice(0, 1) : tickets;
+      const { tag_ids = [] } = (args as { filter: { tag_ids?: string[] } })
+        .filter;
+      return tag_ids.length ? tickets.slice(0, 1) : tickets;
     }
     if (command === "show_ticket")
       return tickets.find(
@@ -170,15 +173,16 @@ test("each Project keeps its own place, and a ticket trashed meanwhile drops out
   ];
   bridge.invoke.mockImplementation((command: string, args?: object) => {
     if (command === "list_projects") return [projectA, projectB];
-    if (command === "search_tags") return ["board"];
+    if (command === "ticket_tag_vocabulary")
+      return tagVocabularyFixture("board");
     if (command === "find_tickets") {
-      const { project, tags } = (
-        args as { filter: { project: string | null; tags: string[] } }
+      const { project, tag_ids = [] } = (
+        args as { filter: { project: string | null; tag_ids?: string[] } }
       ).filter;
       return tickets.filter(
         (ticket) =>
           ticket.project_id === project &&
-          (!tags.length || tags.every((tag) => ticket.tags.includes(tag))),
+          tag_ids.every((id) => ticket.tags.includes(id)),
       );
     }
     if (command === "show_ticket") {
@@ -1030,15 +1034,16 @@ test("Back restores the whole place: the Project filters and open ticket", async
   ];
   bridge.invoke.mockImplementation((command: string, args?: object) => {
     if (command === "list_projects") return [projectA, projectB];
-    if (command === "search_tags") return ["board"];
+    if (command === "ticket_tag_vocabulary")
+      return tagVocabularyFixture("board");
     if (command === "find_tickets") {
-      const { project, tags } = (
-        args as { filter: { project: string | null; tags: string[] } }
+      const { project, tag_ids = [] } = (
+        args as { filter: { project: string | null; tag_ids?: string[] } }
       ).filter;
       return tickets.filter(
         (ticket) =>
           ticket.project_id === project &&
-          (!tags.length || tags.every((tag) => ticket.tags.includes(tag))),
+          tag_ids.every((id) => ticket.tags.includes(id)),
       );
     }
     if (command === "show_ticket") {
@@ -1499,11 +1504,13 @@ test("a palette jump clears the remembered filters of All tickets that would hid
   const tagged = bulkTicket(2, { title: "Tagged row", tags: ["board"] });
   const tickets = [hidden, tagged];
   bridge.invoke.mockImplementation((command: string, args?: object) => {
-    if (command === "search_tags") return ["board"];
+    if (command === "ticket_tag_vocabulary")
+      return tagVocabularyFixture("board");
     if (command === "find_tickets") {
-      const { tags } = (args as { filter: { tags: string[] } }).filter;
+      const { tag_ids = [] } = (args as { filter: { tag_ids?: string[] } })
+        .filter;
       return tickets.filter((ticket) =>
-        tags.every((tag) => ticket.tags.includes(tag)),
+        tag_ids.every((id) => ticket.tags.includes(id)),
       );
     }
     if (command === "show_ticket")
@@ -1557,14 +1564,15 @@ test("a palette jump clears only the filters that hide the ticket, for that visi
   const tagged = bulkTicket(2, { title: "Tagged row", tags: ["board"] });
   const tickets = [hidden, tagged];
   bridge.invoke.mockImplementation((command: string, args?: object) => {
-    if (command === "search_tags") return ["board"];
+    if (command === "ticket_tag_vocabulary")
+      return tagVocabularyFixture("board");
     if (command === "find_tickets") {
-      const { tags, status } = (
-        args as { filter: { tags: string[]; status: string | null } }
+      const { tag_ids = [], status } = (
+        args as { filter: { tag_ids?: string[]; status: string | null } }
       ).filter;
       return tickets.filter(
         (ticket) =>
-          tags.every((tag) => ticket.tags.includes(tag)) &&
+          tag_ids.every((id) => ticket.tags.includes(id)) &&
           (!status || ticket.status === status),
       );
     }

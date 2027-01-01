@@ -200,6 +200,15 @@ export const bulkTicket = (index: number, overrides = {}) => ({
   ...overrides,
 });
 
+/** Use the tag name as its synthetic ID so ticket rows can keep their display names. */
+export function tagVocabularyFixture(...names: string[]) {
+  return {
+    groups: [],
+    tags: names.map((name) => ({ id: name, name, group_id: null })),
+    read_only: false,
+  };
+}
+
 export function openMenu(name: string) {
   fireEvent.keyDown(screen.getByRole("button", { name }), { key: "Enter" });
 }
