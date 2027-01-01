@@ -628,3 +628,74 @@ fn a_home_chat_stays_its_agents_whoever_holds_it() {
         }
     }
 }
+
+/// Switching only the program is its own request, so each kind is asked about it too: it
+/// never drops an Agent who works in the Chat, and handing off to another is still open.
+#[test]
+fn switching_only_the_harness_is_refused_by_kind_and_where_an_agent_would_be_dropped() {
+    use HandoverBlockerCode as Code;
+    let started_for = "INSERT INTO chat_ticket_starts
+           (chat_id, ticket_id, agent_id, agent_name, request_id, generation)
+         VALUES ('{chat}', 't', 'a', 'Builder', 'r', 'g')";
+    let kinds: [(&str, &str, Option<Code>); 6] = [
+        ("ordinary", "SELECT 1", None),
+        (
+            "linked to a ticket",
+            "INSERT INTO chat_links (chat_id, kind, target_id) VALUES ('{chat}', 'ticket', 't')",
+            None,
+        ),
+        (
+            "a run that ended",
+            "UPDATE chats SET automation_run_id = 'run' WHERE id = '{chat}'",
+            Some(Code::Automation),
+        ),
+        (
+            "a past day's planning",
+            "INSERT INTO today_planning_chats (chat_id, day, helper)
+             VALUES ('{chat}', '2000-01-01', '{\"kind\":\"app\",\"id\":\"claude-code\"}')",
+            Some(Code::Planning),
+        ),
+        (
+            "a Home",
+            "INSERT INTO agent_home_chats (chat_id, agent_id) VALUES ('{chat}', 'a')",
+            Some(Code::OtherHarness),
+        ),
+        (
+            "started for an Agent on a ticket",
+            started_for,
+            Some(Code::OtherHarness),
+        ),
+    ];
+    for (kind, sql, refused) in kinds {
+        let mut f = fixture();
+        f.database()
+            .execute_batch(&format!(
+                "PRAGMA foreign_keys = OFF; {}",
+                sql.replace("{chat}", &f.chat)
+            ))
+            .unwrap();
+        let switch = HandoverTo {
+            harness: Some("codex".into()),
+            ..HandoverTo::default()
+        };
+        let blocker = f.workspace.chat_handover_blocker(&f.chat, &switch).unwrap();
+        assert_eq!(blocker.map(|blocker| blocker.code), refused, "{kind}");
+        let begun = f.workspace.begin_chat_handover(&BeginHandover {
+            cancel_restart: None,
+            request_id: "switch".into(),
+            chat_id: f.chat.clone(),
+            to: switch,
+            timing: HandoverTiming::Now,
+        });
+        assert_eq!(begun.is_err(), refused.is_some(), "{kind}");
+    }
+    // Started for an Agent, it can still be handed to another one.
+    let mut f = fixture();
+    f.database()
+        .execute_batch(&format!(
+            "PRAGMA foreign_keys = OFF; {}",
+            started_for.replace("{chat}", &f.chat)
+        ))
+        .unwrap();
+    begin(&mut f, HandoverTiming::Now).unwrap();
+}

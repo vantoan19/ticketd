@@ -210,6 +210,20 @@ fn reply(agent: &str, text: &str) -> (String, String) {
 #[test]
 fn the_same_agent_on_another_harness_answers_the_open_question_once() {
     let mut asked = asked();
+    // An invited Agent works here, so the Harness is never switched without naming them.
+    let alone = ticketd_core::HandoverTo {
+        harness: Some("codex".into()),
+        ..ticketd_core::HandoverTo::default()
+    };
+    let blocker = asked
+        .f
+        .workspace
+        .chat_handover_blocker(&asked.f.chat, &alone)
+        .unwrap();
+    assert_eq!(
+        blocker.map(|blocker| blocker.code),
+        Some(ticketd_core::HandoverBlockerCode::OtherHarness)
+    );
     let to = asked.to_codex();
     let id = asked.begin(to.clone(), HandoverTiming::Stop);
     asked.f.observe(vec![stopped("asked")]);

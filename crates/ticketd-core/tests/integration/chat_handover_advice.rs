@@ -238,6 +238,20 @@ impl Asked {
 #[test]
 fn only_somebody_the_asking_agent_may_ask_can_take_an_open_question() {
     let mut asked = asked();
+    // An adviser works here, so the Harness is never switched without naming them.
+    let alone = HandoverTo {
+        harness: Some("codex".into()),
+        ..HandoverTo::default()
+    };
+    let blocker = asked
+        .f
+        .workspace
+        .chat_handover_blocker(&asked.f.chat, &alone)
+        .unwrap();
+    assert_eq!(
+        blocker.map(|blocker| blocker.code),
+        Some(ticketd_core::HandoverBlockerCode::OtherHarness)
+    );
     let stranger = asked.agent("Stranger", AgentHarness::ClaudeCode, false);
     let person_driven = asked.agent("Typed", "antigravity".parse().unwrap(), true);
 

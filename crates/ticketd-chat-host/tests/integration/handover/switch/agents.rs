@@ -78,7 +78,7 @@ impl Three {
     }
 
     /// Who the two sides of each divider are, oldest first.
-    fn dividers(&self) -> Vec<[(Option<String>, String); 2]> {
+    pub(super) fn dividers(&self) -> Vec<[(Option<String>, String); 2]> {
         let snapshot = self.f.core().chat_snapshot(&self.f.chat, 500).unwrap();
         snapshot
             .items

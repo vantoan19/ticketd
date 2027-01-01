@@ -135,6 +135,50 @@ async fn a_todo_is_answered_once_by_whoever_holds_the_chat_after_a_handoff_and_a
     assert_eq!(submissions(h.fake("antigravity")).len(), 1);
 }
 
+/// The same to-do still unanswered while its Chat moves to an Agent on another Harness
+/// and ticketd restarts: the one who took it over answers it, once.
+#[tokio::test(start_paused = true)]
+async fn a_todo_moved_before_its_answer_is_answered_once_after_a_restart() {
+    let mut h = Three::new("codex");
+    let reviewer = h.agent("Reviewer", "claude-code", "REVIEWER");
+    let row = h.given_a_todo();
+    h.f.send("Check the receipts.").await;
+    h.takes("codex").await;
+    let id =
+        h.f.host
+            .begin_handover(BeginHandover {
+                cancel_restart: None,
+                request_id: "stop".into(),
+                chat_id: h.f.chat.clone(),
+                to: to(&reviewer, None),
+                timing: HandoverTiming::Stop,
+            })
+            .await
+            .unwrap()
+            .id;
+    settle(&h.f.host).await;
+    h.emit(
+        "codex",
+        EventKind::TurnEnded {
+            turn: turn("turn-1"),
+            outcome: TurnOutcome::Interrupted,
+            submissions: Vec::new(),
+        },
+    )
+    .await;
+    h.restart();
+    assert_eq!(h.refreshed(&row).map(|(_, answered)| answered), Some(false));
+    h.go_on(&id, "continue").await;
+    let number = h.takes("claude-code").await;
+    assert_eq!(h.refreshed(&row), Some(("Reviewer".into(), false)));
+    h.ends("claude-code", number).await;
+    assert_eq!(h.refreshed(&row), Some(("Reviewer".into(), true)));
+    h.restart();
+    assert_eq!(h.refreshed(&row), Some(("Reviewer".into(), true)));
+    assert_eq!(submissions(h.fake("claude-code")).len(), 1);
+    assert_eq!(submissions(h.fake("codex")).len(), 1);
+}
+
 #[tokio::test(start_paused = true)]
 async fn only_a_separate_stop_returns_a_todo_while_its_chat_changes_hands() {
     for separately in [false, true] {

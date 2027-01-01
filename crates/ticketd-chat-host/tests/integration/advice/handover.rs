@@ -281,3 +281,89 @@ async fn an_advisers_chat_cannot_go_on_once_the_asking_chat_was_stopped_to_hand_
     assert!(refused.contains("withdrawn"), "{refused}");
     assert_eq!(f.phase(&id), HandoverPhase::Review);
 }
+
+impl Fixture {
+    /// ticketd starts again over the same Workspace and the same two programs.
+    async fn restart(&mut self) {
+        assert!(self.host.quit().await.is_empty());
+        let session = WorkspaceSession::for_file(&self.path).unwrap();
+        let opener: WorkspaceOpener = Arc::new(move || session.workspace());
+        self.host = chat_host_with_memory(
+            opener.clone(),
+            vec![Arc::new(self.lead.clone()), Arc::new(self.adviser.clone())],
+        )
+        .unwrap();
+        let base: AddressSource = Arc::new(|core, chat, message| {
+            core.address_chat_input(chat, message)
+                .map_err(|error| error.to_string())
+        });
+        self.host.set_addressing(with_advice(base));
+        let now = self.now.clone();
+        self.advice = AdviceCoordinator::new(
+            self.host.clone(),
+            opener,
+            Arc::new(move || now.load(Ordering::SeqCst)),
+        );
+    }
+
+    /// How many attempts a question has had, and when the last one runs out.
+    fn attempts(&self, id: &str) -> (i64, i64) {
+        rusqlite::Connection::open(&self.path)
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*), MAX(deadline_ms) FROM advice_attempts WHERE request_id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap()
+    }
+}
+
+/// A question given to an adviser stays one question when their Chat changes hands and
+/// ticketd restarts: the same deadline, no second Chat, and one answer for whoever asked.
+#[tokio::test(start_paused = true)]
+async fn an_open_question_keeps_its_limits_through_a_handoff_and_a_restart() {
+    let mut f = Fixture::new();
+    let (security, exchange) = f.asks_with_a_second_adviser().await;
+    let given = f.attempts("a1");
+    let id = f
+        .hands_over(&exchange, &security, HandoverTiming::Stop)
+        .await;
+    end(&f.adviser, "turn-1", TurnOutcome::Interrupted).await;
+    f.reviewable(&id).await;
+
+    f.restart().await;
+    f.tick().await;
+    assert_eq!(f.state("a1"), AdviceState::Asking);
+
+    let mut core = f.core();
+    let saved = core.save_chat_handover_draft(&id, "Carry on.").unwrap();
+    let request = ContinueHandover {
+        draft_revision: saved.draft_revision,
+        handover_id: id.clone(),
+        request_id: "continue".into(),
+        text: "Carry on.".into(),
+        seen: core.chat_handover_review(&id).unwrap().parts,
+        ..ContinueHandover::default()
+    };
+    f.host.continue_handover(request).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(30), f.adviser.wait_for_submissions(2))
+        .await
+        .unwrap();
+    begin(&f.adviser, "turn-2").await;
+    say(&f.adviser, "turn-2", "Use a key.").await;
+    end(&f.adviser, "turn-2", TurnOutcome::Completed).await;
+    f.tick().await;
+
+    assert_eq!(f.phase(&id), HandoverPhase::Accepted);
+    assert_eq!(f.attempts("a1"), given);
+    let advice = f.core().advice("a1").unwrap();
+    assert_eq!(advice.state, AdviceState::Answered);
+    assert_eq!(advice.answer.as_deref(), Some("Use a key."));
+    assert_eq!(advice.lead_chat_id, f.chat);
+    assert_eq!(advice.chat_id.as_deref(), Some(exchange.as_str()));
+    f.restart().await;
+    f.tick().await;
+    assert_eq!(f.core().advice("a1").unwrap(), advice);
+    assert_eq!(submits(&f.adviser).len(), 2);
+}

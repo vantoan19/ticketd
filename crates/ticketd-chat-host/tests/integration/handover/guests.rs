@@ -132,24 +132,32 @@ async fn an_automations_chat_is_refused_however_the_handoff_is_asked_for() {
     let before = h.f.core().chat(&h.f.chat).unwrap();
     let written = h.f.fake.written();
 
-    let refused =
-        h.f.host
-            .begin_handover(BeginHandover {
-                request_id: "handover".to_owned(),
-                chat_id: h.f.chat.clone(),
-                to: HandoverTo {
-                    agent_id: Some(h.reviewer.clone()),
-                    ..HandoverTo::default()
-                },
-                timing: HandoverTiming::Now,
-                cancel_restart: None,
-            })
-            .await
-            .unwrap_err()
-            .to_string();
-    settle(&h.f.host).await;
-
-    assert!(refused.contains("belongs to an Automation"), "{refused}");
+    // A handoff to an Agent, and a switch of the Harness alone.
+    for to in [
+        HandoverTo {
+            agent_id: Some(h.reviewer.clone()),
+            ..HandoverTo::default()
+        },
+        HandoverTo {
+            harness: Some("antigravity".to_owned()),
+            ..HandoverTo::default()
+        },
+    ] {
+        let refused =
+            h.f.host
+                .begin_handover(BeginHandover {
+                    request_id: "handover".to_owned(),
+                    chat_id: h.f.chat.clone(),
+                    to,
+                    timing: HandoverTiming::Now,
+                    cancel_restart: None,
+                })
+                .await
+                .unwrap_err()
+                .to_string();
+        settle(&h.f.host).await;
+        assert!(refused.contains("belongs to an Automation"), "{refused}");
+    }
     assert_eq!(h.f.core().open_chat_handover(&h.f.chat).unwrap(), None);
     assert_eq!(h.f.core().chat(&h.f.chat).unwrap(), before);
     assert!(!h.f.live().await.held);

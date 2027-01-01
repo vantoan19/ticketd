@@ -19,6 +19,7 @@ use super::r#continue::{antigravity, problem};
 use super::{Fixture, host_with, recorded, settings, settle, turn};
 
 mod agents;
+mod journey;
 mod kinds;
 mod limit;
 
