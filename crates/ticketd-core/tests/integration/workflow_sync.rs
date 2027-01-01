@@ -1,0 +1,189 @@
+//! Conversion through the core interface and a shared remote.
+
+use crate::support::sync_desks::Devices;
+use ticketd_core::{
+    AppliedSetup, SetupAnswer, SetupRequest, SyncKind, TicketPatch, Workspace,
+    sync::remote::{RemoteKey, RemoteKind},
+};
+
+fn take_tag(workspace: &mut Workspace, tag: &str, request_id: &str) -> AppliedSetup {
+    let tag_id = workspace
+        .ticket_tag_vocabulary()
+        .unwrap()
+        .tags
+        .into_iter()
+        .find(|candidate| candidate.name == tag)
+        .unwrap()
+        .id;
+    let mut request: SetupRequest = serde_json::from_value(serde_json::json!({
+        "changes": [{"kind":"take_tags","choices":[{
+            "tag_id":tag_id,
+            "decision":{"kind":"new_type","name":"Bug"}
+        }]}],
+        "basis":null
+    }))
+    .unwrap();
+    request.basis = Some(workspace.preview_setup(&request).unwrap().basis);
+    let SetupAnswer::Applied(result) = workspace.change_setup(request_id, &request).unwrap() else {
+        panic!("conversion should have applied");
+    };
+    result
+}
+
+#[test]
+fn an_offline_tag_writer_keeps_its_edits_and_conversion_leaves_ticket_bytes_alone() {
+    let mut devices = Devices::new(&["Converts", "Offline", "Receives"]);
+    let studio = &mut devices.workspaces[0];
+    studio
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let old = studio.create_ticket("Existing").unwrap();
+    studio.add_tag(&old.reference, "bug").unwrap();
+    let later = studio.create_ticket("Later").unwrap();
+    devices.sync(0);
+    devices.sync(1);
+    devices.sync(2);
+
+    let old_key = RemoteKey::new(RemoteKind::Ticket, &old.id);
+    let before = devices.desks.file(&old_key);
+    let conversion = take_tag(&mut devices.workspaces[0], "bug", "take-tags");
+    let bug = &conversion.setup.ticket_types[0].id;
+    devices.sync(0);
+    assert_eq!(devices.desks.file(&old_key), before);
+    assert!(
+        !String::from_utf8(before.1.clone())
+            .unwrap()
+            .contains("\nformat: 25\n")
+    );
+
+    let offline = &mut devices.workspaces[1];
+    offline.add_tag(&later.reference, "bug").unwrap();
+    offline
+        .change_ticket(
+            &old.reference,
+            TicketPatch {
+                body: Some("Edited while offline".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    // The independently changed file still contains the legacy tag before seeing conversion.
+    let outgoing = offline
+        .export_sync_record(SyncKind::Ticket, &old.id)
+        .unwrap();
+    assert!(offline.sync_file_text(&outgoing).unwrap().contains("bug"));
+    devices.sync(1);
+    devices.sync(0);
+    devices.sync(2);
+
+    for workspace in &devices.workspaces {
+        for ticket in [&old, &later] {
+            let current = workspace.show_ticket(&ticket.reference).unwrap();
+            assert_eq!(current.ticket_type.unwrap().id, *bug);
+            assert!(current.tags.is_empty());
+        }
+        assert_eq!(
+            workspace.show_ticket(&old.reference).unwrap().body,
+            "Edited while offline"
+        );
+    }
+    let after = devices.desks.file(&old_key);
+    for peer in [2, 1, 0] {
+        devices.sync(peer);
+    }
+    assert_eq!(devices.desks.file(&old_key), after);
+}
+
+#[test]
+fn seeded_type_tag_story_has_one_visible_choice_and_keeps_each_clean_file() {
+    let mut devices = Devices::new(&["Studio", "Laptop", "Receives"]);
+    let studio = &mut devices.workspaces[0];
+    studio
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let tickets = (0..4)
+        .map(|index| {
+            let ticket = studio.create_ticket(&format!("Sample {index}")).unwrap();
+            studio.add_tag(&ticket.reference, "bug").unwrap();
+            ticket
+        })
+        .collect::<Vec<_>>();
+    for device in 0..3 {
+        devices.sync(device);
+    }
+    let conversion = take_tag(&mut devices.workspaces[0], "bug", "take-tags");
+    let bug = conversion.setup.ticket_types[0].id.clone();
+    for device in 0..3 {
+        devices.sync(device);
+    }
+    let mut model = [true; 4];
+    let mut random = 1981_u64;
+    for day in 0..200 {
+        // The model keeps just one effective Boolean per ticket. Every action uses
+        // an old or a new public entry point selected independently of the next sync.
+        random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let writer = (random >> 32) as usize % 3;
+        let index = (random >> 37) as usize % tickets.len();
+        let action = (random >> 40) % 4;
+        let ticket = &tickets[index];
+        let workspace = &mut devices.workspaces[writer];
+        model[index] = match action {
+            0 => {
+                workspace.add_tag(&ticket.reference, "bug").unwrap();
+                true
+            }
+            1 => {
+                workspace.remove_tag(&ticket.reference, "bug").unwrap();
+                false
+            }
+            2 => {
+                workspace
+                    .change_ticket(
+                        &ticket.reference,
+                        TicketPatch {
+                            ticket_type: Some(Some(bug.clone())),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                true
+            }
+            _ => {
+                workspace
+                    .change_ticket(
+                        &ticket.reference,
+                        TicketPatch {
+                            body: Some(format!("Day {day}")),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                model[index]
+            }
+        };
+        let versions = devices.versions();
+        for offset in 0..3 {
+            devices.sync((writer + offset) % 3);
+        }
+        let after = devices.versions();
+        for (ticket_index, ticket) in tickets.iter().enumerate() {
+            if ticket_index != index {
+                let key = RemoteKey::new(RemoteKind::Ticket, &ticket.id);
+                assert_eq!(
+                    versions.get(&key),
+                    after.get(&key),
+                    "day {day}, unchanged ticket"
+                );
+            }
+            for workspace in &devices.workspaces {
+                let current = workspace.show_ticket(&ticket.reference).unwrap();
+                assert_eq!(
+                    current.ticket_type.as_ref().map(|kind| &kind.id),
+                    model[ticket_index].then_some(&bug),
+                    "day {day}, ticket {ticket_index}"
+                );
+                assert!(!current.tags.iter().any(|tag| tag == "bug"));
+            }
+        }
+    }
+}

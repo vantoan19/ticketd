@@ -50,18 +50,36 @@ fn status_str(status: Status) -> &'static str {
 /// another desktop: the actor is not synchronized, so it could be an Automation's
 /// there, and the other desktop has already reacted to it. A change a ticket
 /// source brought in counts like one made here.
-pub(crate) fn matches_trigger(trigger: Option<&Trigger>, event: &WorkspaceEvent) -> bool {
+pub(crate) fn matches_trigger(
+    trigger: Option<&Trigger>,
+    event: &WorkspaceEvent,
+    alias: Option<&str>,
+) -> bool {
     match event.actor {
         WorkspaceActor::Automation
         | WorkspaceActor::WorkspaceSync
         | WorkspaceActor::StatusSetup => return false,
         WorkspaceActor::Person | WorkspaceActor::Sync => {}
     }
+    let was = |field: &str| changed(&event.previous, field);
+    let now = |field: &str| changed(&event.current, field);
+    if let Some(alias) = alias
+        && event.kind == WorkspaceEventType::TicketUpdated
+        && was("ticket_type") != now("ticket_type")
+    {
+        return match trigger {
+            Some(Trigger::TagAdded { .. }) => {
+                now("ticket_type").and_then(Value::as_str) == Some(alias)
+            }
+            Some(Trigger::TagRemoved { .. }) => {
+                was("ticket_type").and_then(Value::as_str) == Some(alias)
+            }
+            _ => false,
+        };
+    }
     if event_kind(trigger) != Some(event.kind) {
         return false;
     }
-    let was = |field: &str| changed(&event.previous, field);
-    let now = |field: &str| changed(&event.current, field);
     match trigger {
         Some(Trigger::TicketCreated | Trigger::TicketUpdated | Trigger::ActivityCreated) => true,
         Some(Trigger::StatusChanged {
