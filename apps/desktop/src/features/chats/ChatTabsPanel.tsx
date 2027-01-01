@@ -54,13 +54,15 @@ import {
 import { ReadsContext } from "@/lib/workspace-reads/reads-context";
 import { TabsPanel, type TabsPanelItem } from "@/features/tabs/TabsPanel";
 import { LazyRecordTabStage as RecordTabStage } from "@/features/tabs/LazyRecordTabStage";
-import { ArtifactTabIcon } from "@/features/artifacts/chat/ArtifactTabIcon";
+import {
+  ArtifactTabIcon,
+  DesignTabIcon,
+} from "@/features/artifacts/chat/ArtifactTabIcon";
 import { pinned } from "@/features/artifacts/chat/pinned-tab";
 import { isEditablePanelTarget } from "@/features/tabs/tab-targets";
 import { useOptionalMainObjectTabs } from "@/features/tabs/main-object-tabs-context";
 import type { RecordTabTarget } from "@/features/tabs/record-tab-navigation";
 import { useStatusLine } from "@/components/ui/use-status-line";
-import { typeIcons } from "@/features/artifacts/artifact-words";
 import { NewDesignRow } from "@/features/artifacts/new-design/NewDesignRow";
 import { NewDesignStage } from "@/features/artifacts/new-design/NewDesignStage";
 import {
@@ -103,9 +105,7 @@ function tabIcon(
     case "diff":
       return <DesktopIcon name="FileDiff" size={15} />;
     case "new-design":
-      return (
-        <DesktopIcon name={typeIcons.design} className="design-tab-icon" />
-      );
+      return <DesignTabIcon />;
     case "image":
       return <DesktopIcon name="Image" size={15} />;
     case "output":
