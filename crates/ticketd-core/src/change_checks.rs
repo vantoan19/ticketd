@@ -12,7 +12,10 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{Error, Workspace};
+use crate::{
+    Error, Workspace,
+    git::{Hooks, command},
+};
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// What a requested change is meant to alter.
@@ -105,7 +108,8 @@ fn hex(hash: Sha256) -> String {
 }
 
 fn git(folder: &Path, arguments: &[&str]) -> Option<String> {
-    let output = crate::managed_worktrees::git_command(folder)
+    let output = command(folder, Hooks::Off)
+        .ok()?
         .args(["-c", "core.quotePath=false"])
         .args(arguments)
         .output()

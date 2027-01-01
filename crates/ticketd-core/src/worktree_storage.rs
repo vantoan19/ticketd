@@ -13,7 +13,7 @@ use std::{
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
-use crate::managed_worktrees::git_command;
+use crate::git::{Hooks, command};
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -38,7 +38,7 @@ impl TrackedPaths {
     fn read(root: &Path) -> io::Result<Self> {
         let (setting, git) = std::thread::scope(|scope| {
             let setting = scope.spawn(|| {
-                git_command(root)
+                command(root, Hooks::On)?
                     .args([
                         "config",
                         "--type=bool",
@@ -48,9 +48,8 @@ impl TrackedPaths {
                     ])
                     .output()
             });
-            let git = git_command(root)
-                .args(["ls-files", "--cached", "-z"])
-                .output();
+            let git = command(root, Hooks::On)
+                .and_then(|mut git| git.args(["ls-files", "--cached", "-z"]).output());
             let setting = setting.join().unwrap_or_else(|_| {
                 Err(io::Error::other(
                     "Git could not read checkout case matching",
@@ -137,7 +136,7 @@ fn check_ignored<'a>(
         writer.flush()?;
     }
     input.rewind()?;
-    let git = git_command(root)
+    let git = command(root, Hooks::On)?
         .args(["check-ignore", "--no-index", "-z", "--stdin"])
         .env_remove("GIT_LITERAL_PATHSPECS")
         .env_remove("GIT_GLOB_PATHSPECS")
@@ -308,7 +307,11 @@ mod tests {
         let checkout = tempfile::tempdir().unwrap();
         let root = checkout.path();
         let git = |args: &[&str]| {
-            let output = git_command(root).args(args).output().unwrap();
+            let output = command(root, Hooks::On)
+                .unwrap()
+                .args(args)
+                .output()
+                .unwrap();
             assert!(
                 output.status.success(),
                 "git {args:?}: {}",
