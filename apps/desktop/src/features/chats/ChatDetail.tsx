@@ -64,6 +64,7 @@ import { Appear, Presence } from "@/components/ui/motion";
 import { StatusDot } from "@/components/ui/status-dot";
 import { type BesideTicketProps } from "@/features/chats/ChatArtifactInspector";
 import { ChatTabsPanel } from "@/features/chats/ChatTabsPanel";
+import { NewDesignHold } from "@/features/artifacts/new-design/NewDesignHold";
 import { ChatPresentationVisible } from "@/features/chats/use-arrivals";
 import type {
   InspectorComposerBridge,
@@ -2715,6 +2716,7 @@ function Conversation({
               </Button>
             </div>
           )}
+          <NewDesignHold chatId={id} />
           <ComposerQuotes quotes={quotes} onRemove={removeQuote} />
         </>
       ),
@@ -2727,6 +2729,7 @@ function Conversation({
       steadyRetryTransfer,
       quotes,
       removeQuote,
+      id,
     ],
   );
   const steadyComposerSend = useSteady(

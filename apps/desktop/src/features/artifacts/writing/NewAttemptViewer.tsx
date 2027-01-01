@@ -5,6 +5,7 @@ import { PaneHeader } from "@/components/ui/list-header";
 import type { ArtifactAttemptDetail } from "@/lib/api/artifact-attempts";
 import type { ReadState } from "@/lib/workspace-reads";
 import { typeIcons } from "../artifact-words";
+import { NewDesignHold } from "../new-design/NewDesignHold";
 import { AttemptStage, type AttemptActions } from "./AttemptStage";
 
 /** The viewer of an attempt that will create its Artifact when it is saved. */
@@ -41,6 +42,7 @@ export function NewAttemptViewer({
               icon: <DesktopIcon name={typeIcons[attempt.artifact_type]} />,
             })}
       />
+      <NewDesignHold chatId={attempt.chat_id} />
       <AttemptStage attempt={attempt} view={null} {...actions} />
     </section>
   );

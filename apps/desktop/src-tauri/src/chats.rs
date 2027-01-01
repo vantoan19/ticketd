@@ -366,6 +366,10 @@ pub struct NewChatInput {
     #[serde(default)]
     #[cfg_attr(test, ts(optional = nullable))]
     pub notes: Vec<String>,
+    /// New Design: the first message is its request.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub new_design: bool,
     /// The Whiteboard board the Chat is started beside.
     #[serde(default)]
     #[cfg_attr(test, ts(optional = nullable))]
@@ -1484,6 +1488,7 @@ struct PostCreateBindings<'a> {
     board: Option<&'a str>,
     follows: Option<participation::Follows>,
     today: Option<&'a today::TodayDispatch>,
+    new_design: bool,
 }
 
 impl PostCreateBindings<'_> {
@@ -1493,6 +1498,7 @@ impl PostCreateBindings<'_> {
             && self.board.is_none()
             && self.follows.is_none()
             && self.today.is_none()
+            && !self.new_design
     }
 }
 
@@ -4417,6 +4423,7 @@ impl Chats {
             board,
             follows,
             today,
+            new_design,
         } = bindings;
         // Bound before the first send, so the first Turn carries the Agent's defaults.
         if let Some(home) = home {
@@ -4424,6 +4431,10 @@ impl Chats {
             if !home.excluded.is_empty() {
                 workspace.prepare_chat_input(first, chat_id, None, &home.excluded)?;
             }
+        }
+        // Recorded before the first send, which it makes the request of the Design.
+        if new_design {
+            workspace.start_new_design(chat_id)?;
         }
         if !notes.is_empty() {
             workspace.prepare_chat_input_notes(first, chat_id, notes)?;
@@ -4498,6 +4509,7 @@ impl Chats {
             home: Option<AgentHomeStart>,
             notes: Vec<String>,
             board: Option<String>,
+            new_design: bool,
         }
         enum CreatePrecheck {
             Done(Created),
@@ -4719,6 +4731,7 @@ impl Chats {
                 home: input.home,
                 notes: input.notes,
                 board: input.board,
+                new_design: input.new_design,
             })))
         })
         .await
@@ -4743,6 +4756,7 @@ impl Chats {
             home,
             notes,
             board,
+            new_design,
         } = match prechecked {
             CreatePrecheck::Done(created) => return Ok(created),
             CreatePrecheck::Ready(prepared) => *prepared,
@@ -4790,6 +4804,7 @@ impl Chats {
                 board: board.as_deref(),
                 follows,
                 today: today_for_create.as_ref(),
+                new_design,
             };
             let chat = if let Some(chat) = worktree_replay {
                 // The receipt already binds the checkout and links. Only the first input

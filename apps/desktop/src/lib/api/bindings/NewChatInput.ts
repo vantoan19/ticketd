@@ -27,6 +27,10 @@ worktree_id?: string | null, links: Array<LinkRef>, message: string, attachments
  */
 notes?: Array<string>,
 /**
+ * New Design: the first message is its request.
+ */
+new_design?: boolean | null,
+/**
  * The Whiteboard board the Chat is started beside.
  */
 board?: string | null,

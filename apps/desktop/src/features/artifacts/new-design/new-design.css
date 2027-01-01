@@ -1,0 +1,79 @@
+.new-design-stage {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* The canvas before its first screen. */
+.new-design-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 20px;
+  text-align: center;
+  background-color: var(--muted);
+  background-image: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--foreground) 13%, transparent) 0.9px,
+    transparent 1px
+  );
+  background-size: 22px 22px;
+}
+
+.new-design-outline {
+  display: grid;
+  width: 60px;
+  height: 74px;
+  margin-bottom: 16px;
+  place-items: center;
+  border: 1px dashed var(--muted-foreground);
+  border-radius: 9px;
+  background: var(--background);
+  color: var(--muted-foreground);
+}
+
+.new-design-empty strong {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.new-design-empty p {
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.new-design-hold {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 14px;
+  background: var(--background);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.new-design-hold strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.new-design-hold p {
+  color: var(--muted-foreground);
+}
+
+.new-design-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
