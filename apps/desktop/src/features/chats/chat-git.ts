@@ -619,7 +619,7 @@ export function turnCheckCommandLabel(command: string): string | null {
 export function commandMayHaveChangedFiles(command: string | null): boolean {
   return (
     command === null ||
-    (!READ_ONLY_GIT_QUERY.test(command) && !checkCommandLabel(command))
+    (!READ_ONLY_GIT_QUERY.test(command) && !turnCheckCommandLabel(command))
   );
 }
 
