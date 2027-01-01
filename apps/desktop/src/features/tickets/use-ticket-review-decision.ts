@@ -16,14 +16,11 @@ import {
   useDraftRecovery,
 } from "@/lib/draft-recovery-context";
 import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
-import { keepUnchanged, skip, useRead } from "@/lib/workspace-reads";
+import { keepUnchanged, read, skip, useRead } from "@/lib/workspace-reads";
 import { plural } from "@/lib/format";
 import { useKnownTicket, useOpenTicket } from "./open-ticket";
 import { useRequestedTicket } from "./ticket-agent-context";
 import { externalSource } from "./ticket-source";
-import { statusColumnsFor } from "./board-columns";
-import { projectsRead } from "./ticket-workspace-reads";
-import { useWorkspaceStatusColumns } from "./workspace-statuses";
 import {
   keepTicketUpdateDraft,
   readTicketUpdateDraft,
@@ -132,6 +129,12 @@ async function nextReviewAfter(
   }
 }
 
+const sendBackDestinationRead = read({
+  key: "send-back-destination",
+  call: (reference: string) => client.sendBackDestination(reference),
+  failure: "load the return status",
+});
+
 /** The ticket page owns the review while its card remounts from peek to full page. */
 export function useTicketReviewDecision(
   active: boolean,
@@ -152,13 +155,6 @@ export function useTicketReviewDecision(
     ticket.status === "In review" &&
     !requestShowing &&
     (!inbox || inbox.reviewNumber === reviewNumber);
-  const projects =
-    useRead(projectsRead, reviewVisible ? undefined : skip).value ?? [];
-  const workspaceStatuses = useWorkspaceStatusColumns();
-  const returnDestination =
-    statusColumnsFor(ticket.project_id, projects, workspaceStatuses)?.find(
-      (status) => status.default && status.kind === "In progress",
-    )?.name ?? "In progress";
   const paneLine = useStatusLine();
   const line = inbox?.line ?? paneLine;
   const { requestChat } = useChatRequests();
@@ -167,6 +163,10 @@ export function useTicketReviewDecision(
   const recoveryReady = useContext(DraftRecoveryReadyContext);
   const [decision, setDecision] = useState<ReviewDecision | null>(null);
   const [draft, setDraft] = useState<SendBackDraft | null>(null);
+  const returnDestination = useRead(
+    sendBackDestinationRead,
+    reviewVisible && draft ? reference : skip,
+  );
   const delivery =
     decision?.kind === "sent back" ? decision.delivery : undefined;
   const deliveryKind = delivery?.status?.kind;
@@ -320,7 +320,13 @@ export function useTicketReviewDecision(
   }
 
   function sendBack() {
-    if (!canSend || moving.current || !draft?.brief.trim()) return;
+    if (
+      !canSend ||
+      !returnDestination.value ||
+      moving.current ||
+      !draft?.brief.trim()
+    )
+      return;
     void startDecision({
       brief: draft.brief,
       requestId: draft.requestId,

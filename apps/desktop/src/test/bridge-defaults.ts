@@ -221,8 +221,11 @@ export function bridgeDefault(
       return { active: [], archived: [] };
     case "workspace_statuses":
       return { own: false, statuses: [] };
+    case "send_back_destination":
+      return "In progress";
     case "board_status_layout":
       return { scope: "kinds", columns: [] };
+    case "held_agent_filter_choices":
     case "chat_list":
     case "chat_harnesses":
     case "chat_harness_snapshots":

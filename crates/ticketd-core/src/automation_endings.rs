@@ -180,6 +180,34 @@ pub(crate) fn clear_deliberate_stops(connection: &Connection) -> Result<(), Erro
     .apply(connection)
 }
 
+/// Workflow step Chats belong to a run only while it is active.
+fn release_step_chats(connection: &Connection, run_ids: &[&str]) -> Result<(), Error> {
+    let run_ids = serde_json::to_string(run_ids)?;
+    let chats = connection
+        .prepare_cached(
+            "SELECT DISTINCT r.id, c.id FROM automation_runs r
+             JOIN automation_run_steps s ON s.run_id = r.id
+             JOIN chats c ON c.id = s.chat_id AND c.automation_run_id = r.id
+             WHERE r.step_id IS NOT NULL AND r.id IN (SELECT value FROM json_each(?1))",
+        )?
+        .query_map([run_ids], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    if !chats.is_empty() {
+        crate::dispatch::before_authority_change(connection)?;
+    }
+    for (run_id, chat_id) in chats {
+        crate::chats::set_aside_run_prompts(connection, &chat_id, &run_id, None)?;
+        connection.execute(
+            "UPDATE chats SET automation_run_id = NULL WHERE id = ?1",
+            [&chat_id],
+        )?;
+        crate::chats::log(connection, &chat_id, "chat", &chat_id)?;
+    }
+    Ok(())
+}
+
 /// Ends the run `run_id` for `cause`, or returns `None` and changes nothing when the
 /// cause cannot end a run in its status.
 pub(crate) fn end(
@@ -243,6 +271,7 @@ fn end_without_reacting(
         &format!("UPDATE automation_runs SET status = ?2, reason = ?3, ended_at = {ended_at} WHERE id = ?1"),
         params![run_id, ending.status.as_str(), ending.reason],
     )?;
+    release_step_chats(connection, &[run_id])?;
     reactions.add(run_id, ending.reaction);
     Ok(Some(Ended { chats }))
 }
@@ -369,6 +398,7 @@ pub(crate) fn end_each(
         }
     }
 
+    release_step_chats(connection, &decided_ids)?;
     reactions.apply(connection)?;
     Ok((count, chats))
 }

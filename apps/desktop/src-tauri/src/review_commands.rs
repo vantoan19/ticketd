@@ -12,6 +12,13 @@ pub(super) struct SendBackResponse {
 }
 
 #[tauri::command]
+fn send_back_destination(reference: String) -> Result<String, BridgeFailure> {
+    crate::open_workspace()
+        .and_then(|workspace| workspace.send_back_destination(&reference))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
 async fn send_back(
     bridge: tauri::State<'_, chat_commands::ChatBridge>,
     reference: String,
@@ -159,6 +166,7 @@ pub(super) async fn undo_send_back_in_chat(
 }
 
 command_family![
+    send_back_destination: blocking,
     send_back,
     undo_send_back,
     retry_review_handoff,

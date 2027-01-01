@@ -28,7 +28,7 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const Comparison: Story = {
-  args: { size: 14 },
+  args: { size: 14, own: { name: "Fixing", color: "teal" } },
   tags: [
     "canonical",
     "manifest",
@@ -36,8 +36,8 @@ export const Comparison: Story = {
     "intent-status-icon",
     "intent-ticket-status",
   ],
-  parameters: { controls: { include: ["size"] } },
-  render: ({ size = 16 }) => (
+  parameters: { controls: { include: ["size", "own"] } },
+  render: ({ own, size = 16 }) => (
     <ul aria-label="Ticket statuses" className="grid gap-3">
       {ticketStatuses.map((status) => (
         <li key={status} className="flex items-center gap-2">
@@ -45,6 +45,12 @@ export const Comparison: Story = {
           {status}
         </li>
       ))}
+      {own && (
+        <li className="flex items-center gap-2">
+          <StatusIcon status="In progress" size={size} own={own} decorative />
+          {own.name}
+        </li>
+      )}
     </ul>
   ),
 };

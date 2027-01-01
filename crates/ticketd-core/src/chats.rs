@@ -4020,10 +4020,11 @@ fn set_aside_input(
 
 /// The marked receipt identifies the Prompt before its supervisor returns the save
 /// outcome. Late delivery evidence still takes precedence.
-pub(crate) fn set_aside_taken_over_prompts(
+pub(crate) fn set_aside_run_prompts(
     connection: &Connection,
     chat_id: &str,
     run_id: &str,
+    notice: Option<&str>,
 ) -> Result<(), Error> {
     let mut ids = connection
         .prepare_cached(
@@ -4068,16 +4069,18 @@ pub(crate) fn set_aside_taken_over_prompts(
     if !settled {
         return Ok(());
     }
-    observe(
-        connection,
-        chat_id,
-        &ChatObservation::Notice {
-            notice_id: Uuid::new_v4().to_string(),
-            text: "You took this run over.".to_owned(),
-            from_harness: false,
-        },
-        None,
-    )?;
+    if let Some(text) = notice {
+        observe(
+            connection,
+            chat_id,
+            &ChatObservation::Notice {
+                notice_id: Uuid::new_v4().to_string(),
+                text: text.to_owned(),
+                from_harness: false,
+            },
+            None,
+        )?;
+    }
     trim(connection, chat_id)
 }
 

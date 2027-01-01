@@ -731,7 +731,7 @@ test("moving to another Project says which status the ticket has now", async () 
   });
 });
 
-test.each(scopes)("the %s filter drops a deleted status", async (scope) => {
+test.each(scopes)("the %s filter labels a deleted status", async (scope) => {
   const destination = statusScope(scope);
   vi.useRealTimers();
   const user = userEvent.setup();
@@ -765,11 +765,20 @@ test.each(scopes)("the %s filter drops a deleted status", async (scope) => {
   await user.click(screen.getByRole("button", { name: destination }));
   await vi.waitFor(
     () => {
-      expect(screen.queryByLabelText("Active filters")).toBeNull();
+      expect(screen.getByLabelText("Active filters").textContent).toContain(
+        "Deleted",
+      );
       expect(rows()).toHaveLength(4);
     },
     { timeout: 5000 },
   );
+  await user.click(
+    screen.getByRole("button", { name: "Remove Status filter" }),
+  );
+  await vi.waitFor(() => {
+    expect(screen.queryByLabelText("Active filters")).toBeNull();
+    expect(rows()).toHaveLength(4);
+  });
 });
 
 test("a Chat's list of changes says the Project's words", () => {

@@ -578,3 +578,51 @@ fn one_agent_is_one_filter_across_projects_and_after_it_is_removed() {
             .is_err()
     );
 }
+
+#[test]
+fn a_saved_filter_on_a_deleted_unassigned_agent_leaves_all_tickets_visible() {
+    let mut world = world();
+    let folio = world.agent("Folio");
+    let assigned = world.ticket("Assigned", &[]);
+    world.assign(&assigned, &folio);
+    world.ticket("Unassigned", &[]);
+    let mut filter = TicketFilter::default();
+    world
+        .workspace
+        .filter_assigned_agent(&mut filter, Some(&folio))
+        .unwrap();
+    world.workspace.delete_automation_agent(&folio).unwrap();
+    assert_eq!(
+        world.rows(&filter).len(),
+        1,
+        "the removed Agent is still assigned"
+    );
+    let retained = world
+        .workspace
+        .held_agent_filter_choices(std::slice::from_ref(&folio))
+        .unwrap();
+    assert_eq!(retained[0].name, "Folio");
+    assert!(!retained[0].available);
+    world
+        .workspace
+        .change_ticket(
+            &assigned,
+            TicketPatch {
+                assigned_agent: Some(None),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        world.rows(&filter).len(),
+        2,
+        "the saved filter has no remaining option"
+    );
+    assert!(
+        world
+            .workspace
+            .held_agent_filter_choices(&[folio])
+            .unwrap()
+            .is_empty()
+    );
+}

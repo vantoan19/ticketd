@@ -74,14 +74,14 @@ const excludedFieldsRead = read({
   call: client.excluded,
   failure: "load fields left out of the Project",
 });
-/** The ticket everything is shown on: the one the Project's list starts with. */
+/** The ticket everything is shown on: the first in the selected scope's list. */
 const sampleRead = read({
   key: "workflow-sample-ticket",
   call: async (project: string | null) => {
     const page = await tickets.findTicketRowPage({
       query: "",
       project,
-      unlinked: project === null,
+      unlinked: false,
       plan: null,
       status: null,
       tags: [],

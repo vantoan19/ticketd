@@ -419,7 +419,10 @@ export function TicketDecisionCard({
             <TicketSendBackForm
               field={field}
               brief={draft.brief}
-              destination={returnDestination}
+              destination={returnDestination.value}
+              retryDestination={
+                returnDestination.failure ? returnDestination.retry : undefined
+              }
               sourceName={owner?.provider_name}
               meta={criteria}
               pending={pending}

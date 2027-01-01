@@ -97,47 +97,63 @@ fn board_scope(connection: &Connection, filter: &TicketFilter) -> Result<BoardSt
     })
 }
 
+fn effective_board_scope(
+    workspace: &Workspace,
+    connection: &Connection,
+    filter: &TicketFilter,
+) -> Result<(BoardStatusScope, Option<String>), Error> {
+    let scope = board_scope(connection, filter)?;
+    let tags_selected =
+        !filter.tags.is_empty() || !filter.tag_ids.is_empty() || !filter.tag_groups.is_empty();
+    if filter.project.is_some()
+        || filter.unlinked
+        || filter.workspace_status_scope
+        || !tags_selected
+    {
+        let project = (scope == BoardStatusScope::Project)
+            .then(|| filter.project.clone())
+            .flatten();
+        return Ok((scope, project));
+    }
+
+    // Column ownership follows the Plan and tags, independently of page and status.
+    let tagged = TicketFilter {
+        plan: filter.plan.clone(),
+        tags: filter.tags.clone(),
+        tag_ids: filter.tag_ids.clone(),
+        tag_groups: filter.tag_groups.clone(),
+        ..Default::default()
+    };
+    let (conditions, values) = workspace.filter_conditions(&tagged)?;
+    let owners = connection
+        .prepare_cached(&format!(
+            "SELECT DISTINCT {} FROM tickets t WHERE t.trashed = 0{conditions} LIMIT 2",
+            owner_sql("t.project_id")
+        ))?
+        .query_map(params_from_iter(values), |row| {
+            row.get::<_, Option<String>>(0)
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(match owners.as_slice() {
+        [] | [None] => (BoardStatusScope::Workspace, None),
+        [Some(owner)] if owner != "\0" => (BoardStatusScope::Project, Some(owner.clone())),
+        _ => (BoardStatusScope::Kinds, None),
+    })
+}
+
 pub(crate) fn board_layout(
     workspace: &Workspace,
     connection: &Connection,
     filter: &TicketFilter,
 ) -> Result<BoardStatusLayout, Error> {
-    let mut scope = board_scope(connection, filter)?;
-    if scope == BoardStatusScope::Kinds
-        && filter.project.is_none()
-        && (!filter.tags.is_empty() || !filter.tag_ids.is_empty() || !filter.tag_groups.is_empty())
-    {
-        let mut tagged = filter.clone();
-        tagged.status = None;
-        tagged.project_statuses.clear();
-        tagged.board_unmapped_status = false;
-        tagged.query.clear();
-        tagged.availability = None;
-        tagged.family = None;
-        tagged.source = None;
-        tagged.fields.clear();
-        tagged.sort = None;
-        let (conditions, values) = workspace.filter_conditions(&tagged)?;
-        let outside: bool = connection
-            .prepare_cached(&format!(
-                "SELECT EXISTS (SELECT 1 FROM tickets t WHERE t.trashed = 0{conditions} AND {})",
-                outside_workspace_sql()
-            ))?
-            .query_row(params_from_iter(values), |row| row.get(0))?;
-        if !outside {
-            scope = BoardStatusScope::Workspace;
-        }
+    let (scope, owner) = effective_board_scope(workspace, connection, filter)?;
+    if scope == BoardStatusScope::Kinds {
+        return Ok(BoardStatusLayout {
+            scope,
+            columns: Vec::new(),
+        });
     }
-    let owner = match scope {
-        BoardStatusScope::Workspace => None,
-        BoardStatusScope::Project => filter.project.as_deref(),
-        BoardStatusScope::Kinds => {
-            return Ok(BoardStatusLayout {
-                scope,
-                columns: Vec::new(),
-            });
-        }
-    };
+    let owner = owner.as_deref();
     let columns = columns(connection, ColumnScope::Owner(owner))?
         .remove(&owner.map(str::to_owned))
         .unwrap_or_default();
@@ -243,20 +259,16 @@ pub(crate) fn workspace_scope_condition(connection: &Connection) -> Result<Strin
 }
 
 fn unmapped_condition(
+    workspace: &Workspace,
     connection: &Connection,
     filter: &TicketFilter,
     kind: Status,
 ) -> Result<String, Error> {
-    let scope = board_scope(connection, filter)?;
+    let (scope, owner) = effective_board_scope(workspace, connection, filter)?;
     let applies = match scope {
         BoardStatusScope::Workspace => outside_workspace_sql(),
         BoardStatusScope::Project => "0".to_owned(),
         BoardStatusScope::Kinds => return Ok(String::new()),
-    };
-    let owner = if scope == BoardStatusScope::Project {
-        filter.project.as_deref()
-    } else {
-        None
     };
     let named: bool = connection
         .prepare_cached(&format!("SELECT {} IS NOT NULL", default_sql("?1", "?2")))?
@@ -287,7 +299,8 @@ pub(crate) fn workflow_order_sql(
             default_arms.push_str(&format!(" WHEN '{}' THEN {rank}", column.kind));
         }
     }
-    let eligible = if filter.project.is_none()
+    let eligible = if layout.scope == BoardStatusScope::Workspace
+        && filter.project.is_none()
         && !filter.unlinked
         && filter.plan.is_none()
         && !filter.workspace_status_scope
@@ -320,6 +333,7 @@ pub(crate) fn workflow_order_sql(
 /// The condition "has this kind, or shows one of these statuses", over `tickets t`. Each
 /// status is read once here, so no ticket is looked up to find what it shows.
 pub(crate) fn condition(
+    workspace: &Workspace,
     connection: &Connection,
     filter: &TicketFilter,
 ) -> Result<(String, Vec<Value>), Error> {
@@ -327,7 +341,7 @@ pub(crate) fn condition(
     let mut values: Vec<Value> = Vec::new();
     if let Some(status) = filter.status {
         let unmapped = if filter.board_unmapped_status {
-            unmapped_condition(connection, filter, status)?
+            unmapped_condition(workspace, connection, filter, status)?
         } else {
             String::new()
         };
