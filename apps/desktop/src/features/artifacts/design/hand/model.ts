@@ -166,8 +166,7 @@ function said(design: ArtifactDesign, edit: DesignEdit) {
   }
   if (edit.kind === "value") {
     const control = design.controls.find(
-      (each) =>
-        each.screen === edit.screen && each.variable === edit.variable,
+      (each) => each.screen === edit.screen && each.variable === edit.variable,
     );
     if (!control) return "Changed a value";
     return `Changed the ${control.part} ${control.title.toLowerCase()}`;

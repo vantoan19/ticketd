@@ -170,8 +170,15 @@ order. IDs of pages, sections and notes each have their own set.
 An Agent may offer a few controls for a screen:
 
 ```json
-{ "id": "pay-fill", "title": "Fill", "screen": "payment", "part": "Pay button",
-  "variable": "--pay-fill", "kind": "color", "choices": ["#1f6f43", "#1d4ed8"] }
+{
+  "id": "pay-fill",
+  "title": "Fill",
+  "screen": "payment",
+  "part": "Pay button",
+  "variable": "--pay-fill",
+  "kind": "color",
+  "choices": ["#1f6f43", "#1d4ed8"]
+}
 ```
 
 - `screen` names a screen or a state; `part` is what a person calls the thing changed.

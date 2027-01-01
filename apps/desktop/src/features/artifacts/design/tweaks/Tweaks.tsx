@@ -3,6 +3,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { Tooltip } from "@/components/ui/tooltip";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import type { DesignControl } from "@/lib/api/bindings/DesignControl";
 import {
@@ -53,8 +54,7 @@ export function TweaksButton({
 }
 
 /** "60px" as a person reads it. */
-const said = (value: string) =>
-  value.replace(/^(-?[\d.]+)([a-z]+)$/, "$1 $2");
+const said = (value: string) => value.replace(/^(-?[\d.]+)([a-z]+)$/, "$1 $2");
 
 export function TweaksPanel({
   artifactId,
@@ -169,20 +169,19 @@ export function TweaksPanel({
             <span>{control.title}</span>
             <div className="design-swatches">
               {control.choices.map((choice) => {
-                const on =
-                  choice.value.toLowerCase() === value.toLowerCase();
+                const on = choice.value.toLowerCase() === value.toLowerCase();
                 return (
-                  <button
-                    key={choice.value}
-                    type="button"
-                    aria-label={`${control.title}, ${choice.title}`}
-                    title={choice.title}
-                    aria-pressed={on}
-                    style={{ background: choice.value }}
-                    onClick={() => set(choice.value)}
-                  >
-                    {on && <DesktopIcon name="Check" size={15} />}
-                  </button>
+                  <Tooltip key={choice.value} content={choice.title}>
+                    <button
+                      type="button"
+                      aria-label={`${control.title}, ${choice.title}`}
+                      aria-pressed={on}
+                      style={{ background: choice.value }}
+                      onClick={() => set(choice.value)}
+                    >
+                      {on && <DesktopIcon name="Check" size={15} />}
+                    </button>
+                  </Tooltip>
                 );
               })}
             </div>
@@ -201,12 +200,7 @@ export function TweaksPanel({
             />
           </>
         ) : (
-          <Slider
-            control={control}
-            value={value}
-            onTurn={turn}
-            onSet={set}
-          />
+          <Slider control={control} value={value} onTurn={turn} onSet={set} />
         )}
       </div>
     );
