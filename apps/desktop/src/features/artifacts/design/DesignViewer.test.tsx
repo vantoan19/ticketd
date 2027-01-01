@@ -298,6 +298,7 @@ describe("a Design on its canvas", () => {
   it.each([
     ["unavailable", "No picture of this screen."],
     ["stuck", "This page stopped responding. Play still runs it."],
+    ["absent", "Not available on this computer"],
   ])(
     "says of a screen that is %s so, and starts no page by itself",
     async (status, sentence) => {

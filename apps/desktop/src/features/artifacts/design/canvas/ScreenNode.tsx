@@ -178,12 +178,13 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
   }, [report, item.id, unavailable, why, pictured]);
   // A page that hangs would stop all of ticketd, so only the person runs it.
   const stuck = why === "stuck";
-  const none =
-    stuck || (unavailable && why === null)
-      ? stuck
-        ? "This page stopped responding. Play still runs it."
-        : "No picture of this screen."
-      : null;
+  const none = stuck
+    ? "This page stopped responding. Play still runs it."
+    : why === "absent"
+      ? "Not available on this computer"
+      : unavailable && why === null
+        ? "No picture of this screen."
+        : null;
   const body = (
     <div
       className="design-screen"
