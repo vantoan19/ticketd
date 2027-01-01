@@ -167,6 +167,7 @@ async fn a_sent_handoff_shows_its_message_and_files_and_comes_back_for_edit() {
         timing: HandoverTiming::AfterTurn,
         cancel_restart: None,
         text: "Check the retry.".into(),
+        links: Vec::new(),
         attachments: vec![AttachmentInput {
             name: "note.txt".into(),
             data_url: "data:text/plain;base64,aGk=".into(),

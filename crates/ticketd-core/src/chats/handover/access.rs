@@ -9,6 +9,7 @@ use super::ChatHandover;
 use super::review::{fingerprint, pending};
 use crate::chats::read_chat;
 use crate::connector_calls::{ConnectorToolKey, ToolChoice, ToolKindChoices, policy};
+use crate::terminal_ipc::TerminalOwner;
 use crate::{Chat, ChatLinkedRecord, Error, Workspace};
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -82,6 +83,25 @@ pub enum HandoverServiceState {
 pub struct HandoverDesktopAccess {
     pub terminals: Option<Vec<HandoverTerminal>>,
     pub services: Option<Vec<HandoverServiceView>>,
+    /// Metadata observed outside the Workspace write. Filter it by the same records
+    /// used for disclosure before presenting or saving anything.
+    #[serde(skip)]
+    pub terminal_observations: Option<Vec<(TerminalOwner, HandoverTerminal)>>,
+}
+
+impl HandoverDesktopAccess {
+    pub fn for_chat(mut self, chat_id: &str, records: &[ChatLinkedRecord]) -> Self {
+        if let Some(observed) = self.terminal_observations.take() {
+            let owners = TerminalOwner::chat_scope(chat_id, records);
+            self.terminals = Some(
+                observed
+                    .into_iter()
+                    .filter_map(|(owner, terminal)| owners.contains(&owner).then_some(terminal))
+                    .collect(),
+            );
+        }
+        self
+    }
 }
 
 /// Device-local history for the person. This grants no access to the tools or records.
@@ -107,6 +127,7 @@ impl Workspace {
     ) -> Result<(), Error> {
         let chat = read_chat(&self.connection, &handover.chat_id)?;
         let access = self.access_of(&chat)?;
+        let desktop = desktop.for_chat(&chat.id, &access.records);
         let snapshot = HandoverAccessSnapshot {
             folder: access.folder,
             records: access.records,

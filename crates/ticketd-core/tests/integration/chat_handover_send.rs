@@ -35,6 +35,7 @@ fn message(f: &Fixture, request: &str) -> SendHandover {
         },
         text: WORDS.to_owned(),
         files: vec![file("notes.txt")],
+        links: Vec::new(),
         left_out: Vec::new(),
         edits: Vec::new(),
         account: None,
@@ -137,7 +138,7 @@ fn a_preview_writes_nothing_and_reads_like_the_review() {
 
     let preview = f
         .workspace
-        .preview_chat_handover(&f.chat, &to, &[], WORDS)
+        .preview_chat_handover(&f.chat, &to, &[], WORDS, &[])
         .unwrap();
 
     assert_eq!(f.workspace.open_chat_handover(&f.chat).unwrap(), None);
@@ -343,7 +344,7 @@ fn a_message_taken_back_returns_as_it_was_and_not_once_it_was_sent() {
     let to = to_agent(&f.reviewer);
     let preview = f
         .workspace
-        .preview_chat_handover(&f.chat, &to, &[], WORDS)
+        .preview_chat_handover(&f.chat, &to, &[], WORDS, &[])
         .unwrap();
     let excerpt = preview.brief.sections[0].id.clone();
     let mut sent = message(&f, "one");
@@ -665,7 +666,7 @@ fn planning_handoffs_include_only_the_persons_words_from_planning_prompts() {
 
         let preview = f
             .workspace
-            .preview_chat_handover(&f.chat, &to_agent(&f.reviewer), &[], WORDS)
+            .preview_chat_handover(&f.chat, &to_agent(&f.reviewer), &[], WORDS, &[])
             .unwrap();
         let offered = preview
             .brief
@@ -707,4 +708,169 @@ fn planning_handoffs_include_only_the_persons_words_from_planning_prompts() {
             );
         }
     }
+}
+
+#[test]
+fn handoff_links_and_prior_omissions_change_only_on_the_first_successful_send() {
+    use ticketd_core::{ChatLink, ChatLinkKind, HandoverTerminal, terminal_ipc::TerminalOwner};
+
+    let mut f = fixture();
+    let old = f.workspace.create_plan("Private rollout").unwrap();
+    let new = f.workspace.create_plan("Payment retries").unwrap();
+    let old_link = ChatLink {
+        kind: ChatLinkKind::Plan,
+        id: old.id.clone(),
+    };
+    let new_link = ChatLink {
+        kind: ChatLinkKind::Plan,
+        id: new.id.clone(),
+    };
+    f.workspace
+        .set_chat_link(&f.chat, old_link.clone(), true)
+        .unwrap();
+
+    let mut first = message(&f, "earlier");
+    let reviewed = f
+        .workspace
+        .preview_chat_handover(&f.chat, &first.begin.to, &[], WORDS, &[])
+        .unwrap();
+    let omitted = reviewed
+        .review
+        .sections
+        .iter()
+        .find(|part| part.removable && part.body.contains(&old.name))
+        .unwrap()
+        .id
+        .clone();
+    first.left_out.push(omitted.clone());
+    let earlier = f.workspace.send_chat_handover(&first).unwrap().id;
+    f.workspace.record_chat_release(&earlier).unwrap();
+    let opening = claim(&mut f, &earlier, "claim-earlier");
+    f.workspace
+        .record_chat_dispatch(
+            &f.chat,
+            &opening,
+            "opening",
+            ChatDispatch::Direct(ChatSubmissionIntent::NewTurn),
+            None,
+        )
+        .unwrap();
+    f.observe(vec![acknowledged("opening")]);
+    assert_eq!(f.phase(&earlier), HandoverPhase::Accepted);
+
+    let mut send = message(&f, "next");
+    send.begin.to = to_agent(&f.security);
+    send.links = vec![new_link.clone(), old_link];
+    let terminal = |id: &str| HandoverTerminal {
+        id: id.into(),
+        title: id.into(),
+        shell_name: "sh".into(),
+        running: true,
+    };
+    send.desktop_access.terminal_observations = Some(vec![
+        (
+            TerminalOwner::Plan { id: new.id.clone() },
+            terminal("retry"),
+        ),
+        (
+            TerminalOwner::Plan {
+                id: "another-plan".into(),
+            },
+            terminal("unlinked"),
+        ),
+    ]);
+    let preview = f
+        .workspace
+        .preview_chat_handover(
+            &f.chat,
+            &send.begin.to,
+            &send.edits,
+            &send.text,
+            &send.links,
+        )
+        .unwrap();
+    assert!(
+        preview
+            .review
+            .sections
+            .iter()
+            .any(|part| part.body.contains(&new.name))
+    );
+    assert!(
+        preview
+            .review
+            .sections
+            .iter()
+            .any(|part| part.id == omitted)
+    );
+    assert!(
+        preview
+            .access
+            .records
+            .iter()
+            .any(|record| record.id == new.id)
+    );
+
+    let linked = |f: &Fixture| {
+        f.workspace
+            .chat_linked_records(&f.chat)
+            .unwrap()
+            .into_iter()
+            .map(|record| record.id)
+            .collect::<Vec<_>>()
+    };
+    let prior_omissions = |f: &Fixture| f.workspace.chat_handover(&earlier).unwrap().left_out;
+    assert_eq!(linked(&f), [old.id.as_str()]);
+    assert_eq!(prior_omissions(&f), [omitted.as_str()]);
+
+    // This refusal is checked after the prospective links have been added.
+    let required = preview
+        .review
+        .sections
+        .iter()
+        .find(|part| !part.removable)
+        .unwrap();
+    send.left_out.push(required.id.clone());
+    let refused = f.workspace.send_chat_handover(&send).unwrap_err();
+    assert!(
+        refused.to_string().contains("cannot be left out"),
+        "{refused}"
+    );
+    assert_eq!(f.workspace.open_chat_handover(&f.chat).unwrap(), None);
+    assert_eq!(linked(&f), [old.id.as_str()]);
+    assert_eq!(prior_omissions(&f), [omitted.as_str()]);
+
+    send.left_out.clear();
+    let saved = f.workspace.send_chat_handover(&send).unwrap().id;
+    assert!(linked(&f).contains(&new.id));
+    assert!(prior_omissions(&f).is_empty());
+    let (_, access) = f.workspace.chat_handover_sent_details(&saved).unwrap();
+    let access = access.unwrap();
+    assert_eq!(access.records, preview.access.records);
+    assert_eq!(
+        access
+            .desktop
+            .terminals
+            .unwrap()
+            .into_iter()
+            .map(|terminal| terminal.id)
+            .collect::<Vec<_>>(),
+        ["retry"]
+    );
+
+    f.workspace
+        .set_chat_link(&f.chat, new_link.clone(), false)
+        .unwrap();
+    assert_eq!(f.workspace.send_chat_handover(&send).unwrap().id, saved);
+    assert!(!linked(&f).contains(&new.id), "a retry never relinks");
+    send.links.clear();
+    assert!(matches!(
+        f.workspace.send_chat_handover(&send),
+        Err(Error::RequestConflict(_))
+    ));
+    first.links.push(new_link);
+    assert!(matches!(
+        f.workspace.send_chat_handover(&first),
+        Err(Error::RequestConflict(_))
+    ));
 }

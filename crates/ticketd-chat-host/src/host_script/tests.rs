@@ -377,6 +377,7 @@ async fn a_switch_to_an_antigravity_without_an_asking_mode_gives_the_chat_back()
             left_out: Vec::new(),
             edits: Vec::new(),
             account: None,
+            links: Vec::new(),
             desktop_access: Default::default(),
         })
         .await

@@ -14,8 +14,8 @@ use super::{
     review::{fingerprint, pending},
 };
 use crate::chats::{
-    ChatAttachmentContent, CodexAccount, QUEUED_CHAT_INPUT, invalid, journal::workspace_generation,
-    log, name, read_chat, trim,
+    ChatAttachmentContent, ChatLink, CodexAccount, QUEUED_CHAT_INPUT, add_links, invalid,
+    journal::workspace_generation, log, name, read_chat, trim,
 };
 use crate::{ContextSection, Error, Workspace};
 
@@ -48,6 +48,8 @@ pub struct SendHandover {
     pub begin: BeginHandover,
     pub text: String,
     pub files: Vec<ChatAttachmentContent>,
+    /// Explicit record links from the message, including quotes.
+    pub links: Vec<ChatLink>,
     /// Review section IDs to leave out.
     pub left_out: Vec<String>,
     /// Changes to the excerpts, replayed in order.
@@ -146,7 +148,7 @@ pub(super) fn hold(
 }
 
 /// What the words, files and choices of a repeated request must match.
-fn sent_fingerprints(request: &SendHandover) -> Result<(String, String), Error> {
+fn sent_fingerprints(request: &SendHandover) -> Result<(String, Option<String>), Error> {
     let files = request
         .files
         .iter()
@@ -154,13 +156,20 @@ fn sent_fingerprints(request: &SendHandover) -> Result<(String, String), Error> 
         .collect::<Result<Vec<_>, Error>>()?;
     let begin = &request.begin;
     let contents = (&request.text, &files, &request.left_out, &request.edits);
-    let sent = fingerprint(&(
+    let selection = (
         &begin.chat_id,
         &begin.to,
         begin.timing,
         &begin.cancel_restart,
         contents,
-    ))?;
+    );
+    if !request.links.is_empty() {
+        return Ok((
+            format!("v3:{}", fingerprint(&(selection, &request.links))?),
+            None,
+        ));
+    }
+    let sent = fingerprint(&selection)?;
     // Earlier sends recorded these fields separately and used the resolved account.
     let legacy = fingerprint(&(
         &request.text,
@@ -172,7 +181,7 @@ fn sent_fingerprints(request: &SendHandover) -> Result<(String, String), Error> 
             .as_ref()
             .map(|account| account.id.to_string()),
     ))?;
-    Ok((format!("v2:{sent}"), legacy))
+    Ok((format!("v2:{sent}"), Some(legacy)))
 }
 
 pub(super) fn require_words(word: &str, text: &str, files: bool) -> Result<(), Error> {
@@ -207,7 +216,7 @@ impl Workspace {
                 )?;
                 return match earlier.as_deref() {
                     Some(earlier) if earlier == sent => Ok(saved),
-                    Some(earlier) if earlier == legacy => {
+                    Some(earlier) if Some(earlier) == legacy.as_deref() => {
                         workspace.hold_chat(&request.begin, None, false)
                     }
                     _ => Err(Error::RequestConflict(request.begin.request_id.clone())),
@@ -216,6 +225,9 @@ impl Workspace {
             let handover = workspace.hold_chat(&request.begin, None, false)?;
             let id = handover.id.as_str();
             workspace.change_brief(&handover, &request.edits)?;
+            if !request.links.is_empty() {
+                add_links(&workspace.connection, &handover.chat_id, &request.links)?;
+            }
             let limit = crate::attachments::upload_limit(&workspace.connection)?;
             for (position, file) in request.files.iter().enumerate() {
                 file.ensure_fits(limit)?;
@@ -284,6 +296,7 @@ impl Workspace {
         to: &HandoverTo,
         edits: &[BriefEdit],
         text: &str,
+        links: &[ChatLink],
     ) -> Result<HandoverPreview, Error> {
         let mut preview = None;
         let rolled_back = self.in_immediate_write(|workspace| {
@@ -297,6 +310,9 @@ impl Workspace {
             // A kind of Chat or a destination that is refused is named in the review.
             let handover = workspace.hold_chat(&request, Some(PREVIEW), true)?;
             workspace.change_brief(&handover, edits)?;
+            if !links.is_empty() {
+                add_links(&workspace.connection, chat_id, links)?;
+            }
             let chat = read_chat(&workspace.connection, chat_id)?;
             preview = Some(HandoverPreview {
                 review: workspace.review_of(&handover, text)?,

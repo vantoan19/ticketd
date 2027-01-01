@@ -138,10 +138,11 @@ fn beginning_writes_the_asking_permission_and_can_be_repeated_but_not_doubled() 
     let looked = PreviewHandoverInput {
         chat_id: f.chat.clone(),
         to: f.input("look", None).to,
+        links: Vec::new(),
         text: "Review the change.".into(),
         edits: Vec::new(),
     };
-    let view = preview(&mut f.workspace, looked, &[], &|_| None, None, None).unwrap();
+    let view = preview(&mut f.workspace, looked, &[], &|_| None, Default::default()).unwrap();
     assert_eq!(view.to.agent.unwrap().name, "Reviewer");
     assert!(!view.sections.is_empty());
     f.workspace.begin_chat_handover(&request).unwrap();

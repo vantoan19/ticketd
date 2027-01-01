@@ -3,8 +3,12 @@
  * the Chat's message draft until the message is sent, when the host takes over.
  */
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { useChatClient, type ChatClient } from "@/features/chats/client";
-import type { Token } from "@/features/chats/composer-mentions";
+import {
+  useChatClient,
+  type ChatClient,
+  type LinkRef,
+} from "@/features/chats/client";
+import { linksOf, type Token } from "@/features/chats/composer-mentions";
 import { draftOf, type ComposerDraft } from "@/features/chats/drafts";
 import type {
   BriefEdit,
@@ -13,6 +17,7 @@ import type {
   HandoverTo,
 } from "@/features/chats/handover/commands";
 import type { HandoverParty } from "@/features/chats/handover/party";
+import { quoteLinks, quotedMessage, useQuotes } from "@/features/chats/quotes";
 
 export interface HandoverPick {
   /** Who goes on, as offered: its name, face and Harness. */
@@ -174,6 +179,7 @@ export function useHandoverPick(chatId: string) {
   const send = useCallback(
     async (
       text: string,
+      links: LinkRef[],
       attachments: { name: string; dataUrl: string }[],
       restartAt?: string | null,
     ) => {
@@ -187,6 +193,7 @@ export function useHandoverPick(chatId: string) {
         timing: "after_turn" as const,
         ...(restartAt && { cancel_restart: restartAt }),
         text,
+        links,
         attachments,
         left_out: [...current.leftOut],
         edits: [...current.edits],
@@ -271,6 +278,7 @@ export function useHandoverPreview(
 ) {
   const client = useChatClient();
   const asked = pick && JSON.stringify([chatId, pick.choice, pick.edits]);
+  const { quotes } = useQuotes(chatId);
   const [read, setRead] = useState<{
     chatId: string;
     to: string;
@@ -292,11 +300,16 @@ export function useHandoverPreview(
     let later: number | undefined;
     let revision = 0;
     let checked = false;
+    const message = () => {
+      const { text, tokens } = draft.snapshot();
+      return {
+        text: quotedMessage(quotes, text.trim()),
+        links: [...linksOf(tokens), ...quoteLinks(quotes)],
+      };
+    };
     const ask = () => {
-      // The words are read as they are now.
-      const { text } = draft.snapshot();
       const askedRevision = revision;
-      void client.previewHandover?.({ chat_id, to, edits, text }).then(
+      void client.previewHandover?.({ chat_id, to, edits, ...message() }).then(
         (preview) => {
           if (!current || revision !== askedRevision) return;
           checked = true;
@@ -314,11 +327,11 @@ export function useHandoverPreview(
     };
     // Somebody new is read at once; typing into a part waits for a pause.
     soon(edits.some((each) => each.action === "text") ? 300 : 0);
-    let typed = draft.snapshot().text;
+    let typed = JSON.stringify(message());
     const stop = draft.subscribe(() => {
-      const { text } = draft.snapshot();
-      if (text === typed) return;
-      typed = text;
+      const currentMessage = JSON.stringify(message());
+      if (currentMessage === typed) return;
+      typed = currentMessage;
       revision += 1;
       setRead((last) =>
         last?.chatId === chat_id && last.to === key && !last.refreshing
@@ -333,7 +346,7 @@ export function useHandoverPreview(
       window.clearTimeout(later);
       stop();
     };
-  }, [client, asked, signal]);
+  }, [client, asked, quotes, signal]);
   // What was read for somebody else is never shown as this one's.
   const own =
     pick && read?.chatId === chatId && read.to === JSON.stringify(pick.choice);

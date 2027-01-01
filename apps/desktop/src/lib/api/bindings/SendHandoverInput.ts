@@ -2,6 +2,7 @@
 import type { AttachmentInput } from "./AttachmentInput";
 import type { BriefEdit } from "./BriefEdit";
 import type { HandoverToInput } from "./HandoverToInput";
+import type { LinkRef } from "./LinkRef";
 
 /**
  * The person's message with the handoff it starts: sending is the approval.
@@ -14,7 +15,7 @@ request_id: string, chat_id: string, to: HandoverToInput, timing: "now" | "after
 /**
  * The scheduled restart that sending cancels: the time the person was shown.
  */
-cancel_restart?: string, text: string, attachments: Array<AttachmentInput>,
+cancel_restart?: string, text: string, attachments: Array<AttachmentInput>, links?: Array<LinkRef>,
 /**
  * Records and memory left out, by section ID.
  */
