@@ -26,11 +26,11 @@ use ticketd_chat_host::{
 };
 use ticketd_core::{
     AgentChanges, AgentHarness, BeginHandover, BriefEdit, Chat, ChatHandover, ChatRole,
-    ChatTurnState, HandoverPhase, HandoverTiming, HandoverTo, RunsWith, Workspace,
+    ChatTurnState, HandoverPhase, HandoverTiming, HandoverTo, HandoverWait, RunsWith, Workspace,
 };
 
 use crate::live::{adapter, messages, setup, turns, wait_for, work_folder, workspace_file};
-use crate::settle::{hold, write_message};
+use crate::settle::{hold, sent_with, write_message};
 
 const ANSWER: Duration = Duration::from_secs(240);
 const SLEEP_SECONDS: u64 = 120;
@@ -174,6 +174,19 @@ impl Live {
             );
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
+    }
+
+    /// Sends a message to the next one as the window does. The host takes every step.
+    async fn send_over(&self, to: HandoverTo, text: &str) -> String {
+        let begin = BeginHandover {
+            cancel_restart: None,
+            request_id: uuid::Uuid::new_v4().to_string(),
+            chat_id: self.chat.id.clone(),
+            to,
+            timing: HandoverTiming::AfterTurn,
+        };
+        let sent = self.host.send_handover(sent_with(begin, text)).await;
+        sent.unwrap().id
     }
 
     async fn reviewing(&self, id: &str) {
@@ -440,6 +453,56 @@ async fn same_agent_other_harness(first: &str, second: &str) {
     assert!(live.host.quit().await.is_empty());
 }
 
+/// Sent while a Turn runs, to another Agent on another Harness. Nobody clicks again: it
+/// goes when that Turn has ended, and the next Agent answers the person's words.
+async fn sent_during_a_turn(source: &str, destination: &str) {
+    let live = Live::new(&[source, destination]);
+    let reviewer = live.agent("Reviewer", destination);
+    let begun = live.turn_count().await;
+    let first = word("FIRST");
+    let prompt = format!(
+        "Write the numbers from 1 to 120, one per line. Then write the word {first}. Use no tools."
+    );
+    live.host
+        .send(&live.chat.id, None, &prompt, SendMode::Auto)
+        .await
+        .unwrap();
+    wait_for(
+        &live.host,
+        &live.chat,
+        "the Turn to start",
+        ANSWER,
+        |view| turns(view).len() > begun,
+    )
+    .await;
+    let to = HandoverTo {
+        agent_id: Some(reviewer.clone()),
+        ..HandoverTo::default()
+    };
+    let asked = word("GO");
+    let id = live.send_over(to, &only(&asked)).await;
+    let row = live.core().chat_handover(&id).unwrap();
+    println!("{source}: sent in {:?}, waits {:?}", row.phase, row.waits);
+    let row = live
+        .handover_until(&id, "the destination to accept", ANSWER, |row| {
+            row.phase == HandoverPhase::Accepted || row.waits.is_some()
+        })
+        .await;
+    assert_eq!(row.waits, None, "it asked for a click");
+    let view = live.settled(begun + 2).await;
+    let all = messages(&view, ChatRole::Assistant);
+    assert!(
+        all.iter().any(|message| message.text.contains(&first)),
+        "the first Turn was cut short"
+    );
+    assert!(
+        Live::answered(&view).contains(&asked),
+        "the destination did not answer the person's words"
+    );
+    assert_eq!(live.owner(), Some(reviewer));
+    assert!(live.host.quit().await.is_empty());
+}
+
 async fn a_signed_out_destination_gives_the_chat_back(source: &str, destination: &str) {
     let live = Live::new(&[source, destination]);
     let readiness = login(destination, live.temp.path()).await;
@@ -450,26 +513,17 @@ async fn a_signed_out_destination_gives_the_chat_back(source: &str, destination:
     );
     println!("{destination} readiness check: {readiness:?}");
     live.ask(OK).await;
-    let id = live.begin(on(destination), HandoverTiming::Now).await;
-    live.reviewing(&id).await;
-    live.send_review(&id, OK).await;
+    let turns = live.turn_count().await;
+    let id = live.send_over(on(destination), OK).await;
     let row = live
-        .handover_until(&id, "the refusal", ANSWER, |row| {
-            row.phase == HandoverPhase::Accepted
-                || row.phase == HandoverPhase::Review && row.refusal.is_some()
+        .handover_until(&id, "the sign-in to be asked for", ANSWER, |row| {
+            row.phase == HandoverPhase::Accepted || row.waits.is_some()
         })
         .await;
-    assert_eq!(
-        row.phase,
-        HandoverPhase::Review,
-        "accepted while signed out"
-    );
+    assert_eq!(row.waits, Some(HandoverWait::SignIn), "{:?}", row.phase);
+    assert_eq!(row.phase, HandoverPhase::Review, "asked before it was sent");
     assert_eq!(live.harness(), source);
-    let reason = row.refusal.unwrap_or_default().to_lowercase();
-    assert!(
-        reason.contains("sign") || reason.contains("authentication"),
-        "the reason given is not the sign-in"
-    );
+    assert_eq!(live.turn_count().await, turns, "a Turn was spent");
     live.host.cancel_handover(&id).await.unwrap();
     let after = word("BACK");
     let answer = live.ask(&only(&after)).await;
@@ -530,6 +584,14 @@ live!(
     same_agent_other_harness("claude-code", "antigravity")
 );
 
+live!(
+    during_codex_claude,
+    sent_during_a_turn("codex", "claude-code")
+);
+live!(
+    during_claude_codex,
+    sent_during_a_turn("claude-code", "codex")
+);
 live!(
     signed_out_codex,
     a_signed_out_destination_gives_the_chat_back("claude-code", "codex")
