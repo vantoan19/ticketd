@@ -43,10 +43,12 @@ use crate::{
 mod linux_mounts;
 mod owners;
 mod pending;
+mod prepare;
 mod recovery;
 mod removal;
 mod usage;
 pub use owners::WorktreeOwner;
+pub use prepare::{LinkedCommit, PreparedWorktree, SavedWorktree, WorktreePrepareBlocker};
 pub use removal::{WorktreeRemovalBlocker, WorktreeRemovalOutcome, WorktreeRemovalPreview};
 pub use usage::{ManagedWorktreeChild, ManagedWorktreeRemovalClaim, ManagedWorktreeUse};
 
@@ -1336,7 +1338,7 @@ impl Workspace {
             Ok(admin) => admin,
             Err(_) => {
                 let admin = pending_admin(worktree, creation)?;
-                pending::populate(worktree, creation, &admin)?;
+                pending::populate(worktree, creation, &admin, hooks)?;
                 verify_pending(worktree, creation)?
             }
         };
