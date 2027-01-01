@@ -124,7 +124,7 @@ impl InstructionExport {
     }
 
     pub(crate) fn markdown(&self) -> String {
-        let mut markdown = String::from("# Instructions\n\n## Workspace Workflow guide\n\n");
+        let mut markdown = String::from("# Instructions\n\n## Workspace Agent guide\n\n");
         let _ = writeln!(
             markdown,
             "{}",
@@ -135,7 +135,7 @@ impl InstructionExport {
         );
 
         if !self.projects.is_empty() {
-            markdown.push_str("\n## Project Workflow guide choices\n");
+            markdown.push_str("\n## Project Agent guide choices\n");
             for project in &self.projects {
                 let name = markdown_text(&project.name);
                 let archived = if project.archived { " (archived)" } else { "" };
@@ -183,7 +183,7 @@ impl InstructionExport {
         }
 
         if !self.chats.is_empty() {
-            markdown.push_str("\n## Frozen Chat Workflow guides\n");
+            markdown.push_str("\n## Frozen Chat Agent guides\n");
             for chat in &self.chats {
                 let _ = writeln!(markdown, "\n### Chat `{}`\n", chat.id);
                 let guide = &chat.workflow_guide;
