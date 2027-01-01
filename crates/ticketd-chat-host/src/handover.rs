@@ -396,7 +396,16 @@ impl ChatHost {
                 .await;
         }
         // Refused before anything is written, when the source's can't be replaced.
-        self.ask(chat_id, Command::Replaceable).await?;
+        match self.ask(chat_id, Command::Replaceable).await {
+            // Nothing would look again by itself once what stands in the way is gone.
+            Err(HostError::Core(error)) if is_refusal(&error) => {
+                let message = error.to_string();
+                return self
+                    .wait_for_person(chat_id, &id, HandoverWait::Refused, Some(&message))
+                    .await;
+            }
+            replaceable => replaceable?,
+        }
         request.request_id = uuid::Uuid::new_v4().to_string();
         match self.claim_and_open(chat_id, request, stop_epoch).await {
             Err(HostError::Core(Error::HandoverWaits { why, message })) => {

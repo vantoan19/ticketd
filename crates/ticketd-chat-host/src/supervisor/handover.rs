@@ -533,11 +533,9 @@ impl Supervisor {
         if let Some(detail) = self.journal.failure() {
             return Err(HostError::StorageFailed(detail.to_string()));
         }
+        // The step is taken again once it is saved.
         if self.saving() {
-            return Err(Error::Chat(
-                "This Chat is still saving what happened. Try again in a moment.".to_owned(),
-            )
-            .into());
+            return Err(HostError::Working);
         }
         if !self.prepared_queue_edits.is_empty() {
             return Err(Error::Chat(
