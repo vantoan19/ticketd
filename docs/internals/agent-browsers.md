@@ -41,7 +41,7 @@ The desktop part (`apps/desktop/src-tauri/src/browser_use.rs`) joins the crate t
 - **Lock order:** the right to act (`Permit::run`), then the job's state, then the registry. Never ask for the right while holding the state.
 - **A page's words go with the browser.** An answer keeps ticketd's words and the page's apart, so that the page's can be dropped when the browser ends or the person takes over.
 - **Nothing is retried that may have changed something.** An unclear step is reported as unclear.
-- **A site is found by its program, not its name.** Before each step ticketd checks that the same process still answers on the port.
+- **A site is found by its program, not its name.** Before each step ticketd checks that the same process still answers on the port and names the same build. While it answers with an error instead, only a new `open` goes on, without a word about the build: a site that broke has to be seen.
 - **Every profile is prepared first.** Chromium tests the Windows password with an empty one when a profile is new, and that can lock the person's account. `folder.rs` writes the values that stop it. Never start Chromium another way.
 
 ## What Chromium and the driver do
@@ -49,6 +49,7 @@ The desktop part (`apps/desktop/src-tauri/src/browser_use.rs`) joins the crate t
 These cost time to find out. Check them again with each new pair.
 
 - While a page's next address hasn't answered, Chromium holds back every command to that page. Commands to the browser itself still work.
+- Chromium answers `Page.navigate` before the new page is there. Its `loaderId` comes again in `Page.frameNavigated` when the page arrives, and is missing when only the part after `#` changes. `page.rs` tells the page before from the next one by it.
 - The headless shell has a clipboard of its own, ignores links that open another app, cancels file dialogs and never grants a permission.
 - Chromium tells of a refused download (`Browser.downloadWillBegin`, also with `deny`), a new window (`Page.windowOpen`) and a link, script or frame to another app (`Page.frameRequestedNavigation`). It tells nothing of a redirect to another app: opening such an address only fails with `net::ERR_ABORTED`.
 - Chromium sends a request again by itself when a kept-open connection closes without an answer. The proxy answers the page instead.

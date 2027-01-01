@@ -19,8 +19,10 @@ What isn't known is refused. Automations never have a browser.
 A browser ends with its Turn. Only a page that the person holds, paused or taken
 over, outlives it, until 15 minutes after their last input. When the person
 hands back after the Turn, ticketd sends one message in their name, and only the
-Turn that takes up this message gets the page. While somebody holds the page,
-the agent gets nothing of it: no text, no picture and no earlier answer.
+Turn that takes up this message gets the page. When another Turn is stopped or
+fails first, the message waits in the paused queue like any other. While somebody
+holds the page, the agent gets nothing of it: no text, no picture and no earlier
+answer.
 
 Each site needs the person's yes: for one task, as an answer in the Chat, or
 from then on, in the settings of this computer. The question names the site, the

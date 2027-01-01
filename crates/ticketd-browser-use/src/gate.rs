@@ -86,6 +86,8 @@ struct Shared {
     lost: watch::Sender<bool>,
 }
 
+type Hears = Box<dyn Fn(&Value) + Send>;
+
 #[derive(Default)]
 struct State {
     open: bool,
@@ -97,6 +99,8 @@ struct State {
     navigations: u64,
     /// The latest page load since the gate opened brought its page.
     arrived: bool,
+    /// See [`Gate::on_load`].
+    hears: Option<Hears>,
     /// The sessions that belong to the driver.
     sessions: HashSet<String>,
     /// Answers that came while the gate was closed.
@@ -187,6 +191,11 @@ impl Gate {
     /// What became of the latest page load since the gate opened, whether or not the driver heard it.
     pub(crate) fn arrived(&self) -> bool {
         self.shared.state().arrived
+    }
+
+    /// `hears` gets Chromium's answer to the driver's latest page load. It comes before anything of that page.
+    pub(crate) fn on_load(&self, hears: impl Fn(&Value) + Send + 'static) {
+        self.shared.state().hears = Some(Box::new(hears));
     }
 
     /// Never waits: Stop calls this. Once it returns, no further command reaches the browser.
@@ -331,6 +340,9 @@ impl Shared {
                         state.navigating = None;
                         state.arrived =
                             answer["error"].is_null() && answer["result"]["errorText"].is_null();
+                        if let Some(hears) = &state.hears {
+                            hears(&answer);
+                        }
                     }
                     if state.open {
                         state.deliver(answer);

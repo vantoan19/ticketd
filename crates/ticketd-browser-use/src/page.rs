@@ -181,6 +181,18 @@ struct Shared {
     pictures: watch::Sender<Option<Arc<Picture>>>,
 }
 
+/// Where the page is that was asked for. See [`Page::leave`].
+#[derive(Default, PartialEq)]
+enum Next {
+    /// It is the one that is open.
+    #[default]
+    Open,
+    /// Chromium hasn't said yet what becomes of it.
+    Asked,
+    /// It comes with this loader.
+    Coming(String),
+}
+
 #[derive(Default)]
 struct State {
     /// ticketd's session for each open page, by its target.
@@ -192,6 +204,7 @@ struct State {
     answered: Vec<(Question, bool)>,
     /// Answered beyond [`LISTED`]. A page can ask without end.
     unlisted: usize,
+    next: Next,
     /// Each once, in the order they came.
     unmet: Vec<(Unmet, String)>,
     /// Counts every download, so that an address that is one can be told apart.
@@ -275,9 +288,36 @@ impl Page {
         }
     }
 
+    /// Another page is asked for. What this one said and still says goes with it, or it would be told as the
+    /// next one's. It counts again if the next one doesn't come by the time that somebody asks.
+    pub(crate) fn leave(&self) {
+        self.forget_answered();
+        self.shared.state().next = Next::Asked;
+    }
+
+    /// Chromium's answer to the load of the next page. One that names neither a loader nor an error stays in
+    /// this page and only goes to another place in it, as after a change behind the `#`.
+    pub(crate) fn comes(&self, answer: &Value) {
+        let result = &answer["result"];
+        let next = match result["loaderId"].as_str() {
+            Some(loader) => Next::Coming(loader.to_owned()),
+            None if answer["error"].is_null() && result["errorText"].is_null() => Next::Open,
+            None => return,
+        };
+        self.shared.state().next = next;
+    }
+
+    /// What was answered up to now isn't told.
+    pub(crate) fn forget_answered(&self) {
+        let mut state = self.shared.state();
+        state.answered.clear();
+        state.unlisted = 0;
+    }
+
     /// The first questions that were answered since the last call and how, and how many came after them.
     pub(crate) fn answered(&self) -> (Vec<(Question, bool)>, usize) {
         let mut state = self.shared.state();
+        state.next = Next::Open;
         let answered = std::mem::take(&mut state.answered);
         (answered, std::mem::take(&mut state.unlisted))
     }
@@ -645,12 +685,25 @@ impl Shared {
                     };
                     // An alert only wants to be read.
                     let only_tells = question.kind == "alert";
+                    // A yes is for leaving this page and for the next one, not for what else this one asks.
+                    let meant = state.next == Next::Open || question.kind == "beforeunload";
                     self.seen.send_modify(|seen| seen.question = Some(question));
                     match state.answers {
                         Answers::Person => {}
                         answers => {
-                            self.answer(&mut state, only_tells || answers == Answers::Yes);
+                            let yes = only_tells || (meant && answers == Answers::Yes);
+                            self.answer(&mut state, yes);
                         }
+                    }
+                }
+                "Page.frameNavigated" => {
+                    let loader = params["frame"]["loaderId"].as_str().unwrap_or_default();
+                    // The page before can load itself anew meanwhile, and that is still the page before.
+                    if state.next == Next::Coming(loader.to_owned()) {
+                        state.next = Next::Open;
+                        // The step that left the page was asked whether to, so that is told.
+                        (state.answered).retain(|(question, _)| question.kind == "beforeunload");
+                        state.unlisted = 0;
                     }
                 }
                 _ => {}

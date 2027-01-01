@@ -8,7 +8,10 @@ use std::{
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -785,7 +788,7 @@ async fn another_program_or_build_ends_the_browser_before_anything_more() {
     // Another build.
     let site = listener().await;
     let origin = format!("http://{}", site.local_addr().unwrap());
-    let build = Arc::new(Mutex::new("82"));
+    let build = Arc::new(Mutex::new("busy"));
     let served = Arc::clone(&build);
     serve(site, Heard::default(), move |path| match path {
         "/.well-known/ticketd-test-site" => match *served.lock().unwrap() {
@@ -796,15 +799,47 @@ async fn another_program_or_build_ends_the_browser_before_anything_more() {
                 format!(r#"{{"contract":1,"build":"{build}"}}"#),
             ),
         },
+        "/query" => page(
+            "<p>Query</p><script>fetch('/data', { method: 'POST' }).then((answer) => document.body.append(answer.ok ? 'Loaded' : 'No data'))</script>",
+        ),
         _ => page("<title>Here</title><h1>Here</h1>"),
     });
     let desk = Desk::new(programs, origin, None);
-    assert!(desk.open("/").await.text.contains("Build 82"));
+    desk._allowed
+        .send_modify(|allowed| allowed.sites[0].throwaway = false);
+    let unknown = |answer: Answer| {
+        assert_eq!(answer.code, None, "{}", answer.text);
+        let said = "The build is unknown, because the site answered with status 503";
+        assert!(answer.text.contains(said), "{}", answer.text);
+    };
+    // Still starting when the page opens. The next page asks again, in the same browser.
+    unknown(desk.open("/").await);
+    *build.lock().unwrap() = "82";
+    assert!(desk.open("/").await.text.contains("Open: Build 82"));
+    let browser = desk.jobs.browsers().borrow()[0].clone();
+    assert_eq!(browser.build.as_deref(), Some("82"));
+    // From then on the site itself limits what the page sends, as in a browser that opens now.
+    assert!(!browser.read_only);
+    desk.open("/query").await;
+    let loaded = BrowserAction::Wait {
+        expect: Some("Loaded".to_owned()),
+        seconds: 5,
+    };
+    assert_eq!(desk.ask(loaded).await.code, None);
+    desk.open("/").await;
     // Too busy to say it is no other build: nothing is done, and the page stays.
     *build.lock().unwrap() = "busy";
-    assert_eq!(desk.look().await.code, Some("site_busy"));
+    let busy = desk.look().await;
+    assert_eq!(busy.code, Some("site_busy"));
+    assert!(busy.text.contains("status 503"), "{}", busy.text);
     *build.lock().unwrap() = "82";
     assert!(desk.look().await.text.contains("heading \"Here\""));
+    // A site that broke for good can still be looked at, without a claim about its build.
+    *build.lock().unwrap() = "busy";
+    unknown(desk.open("/").await);
+    assert!(desk.look().await.text.contains("heading \"Here\""));
+    let now = desk.jobs.browsers().borrow()[0].clone();
+    assert_eq!((now.id, now.build), (browser.id, None));
     *build.lock().unwrap() = "83";
     let after = desk.look().await;
     assert!(!after.text.contains("heading"));
@@ -1170,6 +1205,148 @@ async fn a_part_of_a_page_that_is_held_back_is_held_back_too() {
     let picture = desk.ask(picture).await;
     assert_eq!(picture.code, Some("held_back"), "{}", picture.text);
     assert!(picture.text.contains("for passwords"), "{}", picture.text);
+    desk.quit().await;
+}
+
+/// Without a look to compare with, ticketd can't say that the page changed.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn a_wait_compares_only_with_what_the_agent_has_seen() {
+    let programs = programs();
+    let site = listener().await;
+    let origin = format!("http://{}", site.local_addr().unwrap());
+    serve(site, Heard::default(), |path| match path {
+        "/later" => page(
+            "<title>Later</title><script>setTimeout(() => { document.body.innerHTML = '<h1>Here</h1>' }, 3000)</script>",
+        ),
+        _ => missing(),
+    });
+    let desk = Desk::new(programs, origin, None);
+    let wait = || BrowserAction::Wait {
+        expect: None,
+        seconds: 10,
+    };
+    // An empty page is one that was seen.
+    let empty = desk.open("/later").await;
+    assert!(empty.text.contains("(nothing)"), "{}", empty.text);
+    let changed = desk.ask(wait()).await;
+    assert!(
+        changed.text.contains("The page changed."),
+        "{}",
+        changed.text
+    );
+
+    // Nor does a look count that the agent never got.
+    let gone = BrowserAction::Snapshot {
+        part: Some("e99".parse().unwrap()),
+        find: None,
+    };
+    assert_eq!(desk.ask(gone).await.code, Some("old_reference"));
+    let now = desk.ask(wait()).await.text;
+    assert!(now.contains("This is the page now."), "{now}");
+
+    let person = desk.take_over().await;
+    let back = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let back = desk.jobs.control(person.0, Control::GiveBack);
+        back.await.unwrap();
+    };
+    let (untouched, ()) = tokio::join!(desk.ask(wait()), back);
+    let text = untouched.text;
+    assert!(text.contains("This is the page now."), "{text}");
+    assert!(text.contains("heading \"Here\""), "{text}");
+    assert!(!text.contains("changed"), "{text}");
+    desk.quit().await;
+}
+
+/// The page before is still there while the next one loads.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn what_the_page_before_did_is_not_told_as_the_next_ones() {
+    let programs = programs();
+    let site = listener().await;
+    let origin = format!("http://{}", site.local_addr().unwrap());
+    let asked = Heard::default();
+    let busy = Arc::new(AtomicBool::new(false));
+    let now = Arc::clone(&busy);
+    serve(site, Arc::clone(&asked), move |path| match path {
+        "/talks" => page(
+            "<h1>Talks</h1><script>setInterval(async () => { alert('old-words'); if (confirm('old-question')) fetch('/got-a-yes'); if (await (await fetch('/now')).text() === 'true') location.reload(); }, 50)</script>",
+        ),
+        "/router" => page(
+            "<h1>Router</h1><p></p><script>onhashchange = () => { document.querySelector('p').textContent = confirm('Leave?') ? 'It left' : 'It stayed'; }</script>",
+        ),
+        // Nobody can check it, because its password fields are replaced all the time.
+        "/hides" => page(
+            "<h1>Hides</h1><p></p><script>const again = () => { document.querySelector('p').innerHTML = '<input type=password value=made-up-word>'.repeat(100); setTimeout(again, 5); }; again(); const talk = async () => { if (await (await fetch('/now')).text() === 'true') alert('private-words'); setTimeout(talk, 50); }; talk()</script>",
+        ),
+        "/now" => reply(
+            "200 OK",
+            "text/plain",
+            now.load(Ordering::Relaxed).to_string(),
+        ),
+        "/polls" => page(
+            "<h1>Polls</h1><script>setInterval(() => fetch('http://192.0.2.1/count', { mode: 'no-cors' }).catch(() => {}), 50)</script>",
+        ),
+        "/plain" => page("<h1>Plain</h1>"),
+        "/nothing" => reply("204 No Content", "text/plain", ""),
+        _ => missing(),
+    });
+    let desk = Desk::new(programs, origin.clone(), None);
+    let open = async |path: &str, confirm| {
+        let open = BrowserAction::Open {
+            address: format!("{origin}{path}"),
+            purpose: "Try the ways out".to_owned(),
+            record: None,
+            confirm,
+        };
+        desk.ask(open).await.text
+    };
+    for confirm in [false, true] {
+        busy.store(false, Ordering::Relaxed);
+        let talks = desk.open("/talks").await.text;
+        assert!(talks.contains("old-words"), "{talks}");
+        // It loads itself anew, as a development server makes it after a change.
+        busy.store(true, Ordering::Relaxed);
+        if confirm {
+            // The first step after a pause takes another way.
+            let id = desk.jobs.browsers().borrow().last().unwrap().id;
+            desk.jobs.control(id, Control::Pause).await.unwrap();
+            desk.jobs.control(id, Control::GiveBack).await.unwrap();
+        }
+        let plain = open("/plain", confirm).await;
+        assert!(plain.contains("heading \"Plain\""), "{plain}");
+        assert!(!plain.contains("old-"), "{plain}");
+        assert!(!plain.contains("dialogs"), "{plain}");
+    }
+    let all = asked.lock().unwrap().join("\n");
+    assert!(!all.contains("got-a-yes"), "{all}");
+
+    // Behind the # the page stays the same, and a yes is for what it asks then.
+    open("/router#a", false).await;
+    for (path, confirm, said) in [("/router#b", false, "stayed"), ("/router#c", true, "left")] {
+        let router = open(path, confirm).await;
+        assert!(router.contains("The page asked \"Leave?\""), "{router}");
+        assert!(router.contains(&format!("It {said}")), "{router}");
+    }
+
+    let before = "Some of this may come from the page before";
+    let polls = desk.open("/polls").await.text;
+    assert!(polls.contains("192.0.2.1"), "{polls}");
+    let plain = desk.open("/plain").await.text;
+    assert!(plain.contains("192.0.2.1"), "{plain}");
+    assert!(plain.contains(before), "{plain}");
+    // By now only the page itself can have asked for something, and it asks for nothing.
+    let plain = desk.open("/plain").await.text;
+    assert!(!plain.contains(before), "{plain}");
+
+    // Where nothing loads, the page before stays, and this one is still unchecked.
+    busy.store(false, Ordering::Relaxed);
+    assert_eq!(desk.open("/hides").await.code, Some("held_back"));
+    busy.store(true, Ordering::Relaxed);
+    let nothing = desk.open("/nothing").await.text;
+    assert!(nothing.contains("more dialogs"), "{nothing}");
+    assert!(!nothing.contains("private-words"), "{nothing}");
     desk.quit().await;
 }
 

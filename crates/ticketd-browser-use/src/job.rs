@@ -205,6 +205,9 @@ struct Room {
     driver: Option<(Arc<Gate>, AgentBrowser, u64)>,
     /// The latest look. Only its references may be used.
     look: Outline,
+    /// Whether the agent was told `look`. It wasn't before the first one, after a new driver, when the look
+    /// was held back or when the step failed after it.
+    known: bool,
     /// The latest look was held back, so it has no references.
     unchecked: bool,
     /// How many were told to the agent.
@@ -222,6 +225,8 @@ struct Room {
     unmet: usize,
     /// Something was held back or refused while the page wasn't the agent's.
     meanwhile: bool,
+    /// Another page was still open when the one that is told next was asked for.
+    page_before: bool,
     /// The number of the holding that these and the page's questions are counted for.
     counted: u64,
     _place: OwnedSemaphorePermit,
@@ -763,7 +768,7 @@ impl Job {
                 ));
             }
         };
-        let writes = writes(task, contract.as_ref())?;
+        let writes = writes(task.record.as_deref(), task.throwaway, contract.as_ref())?;
         let failed = |what: &'static str| {
             move |error: &dyn std::fmt::Display| {
                 tracing::warn!(%error, what, "could not open a browser for an agent");
@@ -816,6 +821,7 @@ impl Job {
             browser,
             driver: None,
             look: Outline::default(),
+            known: false,
             unchecked: false,
             looks: 0,
             asked: Instant::now(),
@@ -825,6 +831,7 @@ impl Job {
             blocked: 0,
             unmet: 0,
             meanwhile: false,
+            page_before: false,
             counted: 0,
             _place: place,
         };
@@ -840,7 +847,7 @@ impl Job {
                     writes,
                     gate: None,
                 });
-                state.view.build = room.contract.as_ref().map(|it| it.build.clone());
+                state.view.build = room.build().map(str::to_owned);
                 state.view.live = true;
                 room.page.take_pictures(self.pictures.receiver_count() > 0);
                 // Somebody may have paused it already.
@@ -1069,6 +1076,7 @@ impl Job {
             }
             room.numbers.forget();
             room.look = Outline::default();
+            room.known = false;
             room.unchecked = false;
         }
     }
@@ -1174,9 +1182,13 @@ pub(crate) fn no_server(site: &Site, why: NoServer) -> Refused {
 }
 
 /// What this browser may change on the site.
-fn writes(task: &Task, contract: Option<&Contract>) -> Result<Writes, Refused> {
-    match (&task.record, contract) {
-        _ if task.throwaway => Ok(Writes::Anything),
+fn writes(
+    record: Option<&str>,
+    throwaway: bool,
+    contract: Option<&Contract>,
+) -> Result<Writes, Refused> {
+    match (record, contract) {
+        _ if throwaway => Ok(Writes::Anything),
         (None, None) => Ok(Writes::Nothing),
         (None, Some(_)) => Ok(Writes::ReadOnly),
         (Some(id), contract) => {
@@ -1188,7 +1200,7 @@ fn writes(task: &Task, contract: Option<&Contract>) -> Result<Writes, Refused> {
                 )
             })?;
             Ok(Writes::Record {
-                id: id.clone(),
+                id: id.to_owned(),
                 path,
             })
         }
@@ -1246,7 +1258,7 @@ impl Room {
         permit: &Permit,
         action: BrowserAction,
     ) -> Result<Told, Refused> {
-        self.same_site(job).await?;
+        self.same_site(job, &action).await?;
         match action {
             BrowserAction::Open {
                 address,
@@ -1278,22 +1290,64 @@ impl Room {
         }
     }
 
+    /// The build that the site named the last time it was asked.
+    fn build(&self) -> Option<&str> {
+        let named = self.contract.as_ref().filter(|_| self.unread.is_none());
+        named.map(|contract| contract.build.as_str())
+    }
+
     /// Another program on the port, a restarted one or another build is a different site.
-    async fn same_site(&self, job: &Job) -> Result<(), Refused> {
+    async fn same_site(&mut self, job: &Job, action: &BrowserAction) -> Result<(), Refused> {
+        let opens = matches!(action, BrowserAction::Open { .. });
         let server = self.server.clone();
         let mut same = blocking(move || server.check()).await? == Still::Same;
-        if same && let Some(contract) = &self.contract {
+        if same && (self.contract.is_some() || (opens && self.unread.is_some())) {
             same = match read_contract(&self.server).await {
-                Ok(now) => now.as_ref() == Some(contract),
+                // The first time that the site could say what it is. Only now is known what it lets through.
+                Ok(now) if self.contract.is_none() => {
+                    let writes = writes(job.record.as_deref(), job.throwaway, now.as_ref())?;
+                    (self.contract, self.unread) = (now, None);
+                    job.change(|state| {
+                        state.view.read_only = matches!(writes, Writes::Nothing);
+                        if let Some(ways) = &mut state.ways {
+                            ways.writes = writes;
+                        }
+                        job.hand_over(state);
+                    });
+                    true
+                }
+                Ok(now) => {
+                    self.unread = None;
+                    self.contract == now
+                }
+                // Its pages can still be read, as in a fresh browser: a site that broke shows why.
+                Err(ContractError::Status(status))
+                    if opens
+                        || (self.unread.is_some()
+                            && !matches!(action, BrowserAction::Act { .. })) =>
+                {
+                    self.unread = Some(status);
+                    true
+                }
                 // The same program, only busy. The page stays, and nothing is done until it is known.
-                Err(ContractError::NoAnswer | ContractError::Status(_)) => {
+                Err(error @ (ContractError::NoAnswer | ContractError::Status(_))) => {
+                    let after = match error {
+                        ContractError::Status(_) => {
+                            "Try again in a moment, or open the page again to see what the site shows now."
+                        }
+                        _ => "Try again in a moment.",
+                    };
                     return Err(Refused::new(
                         "site_busy",
-                        "Nothing was done: the site's server didn't say which build it serves. Try again in a moment.",
+                        format!(
+                            "Nothing was done: ticketd asked which build the site serves. {error}. {after}"
+                        ),
                     ));
                 }
                 Err(_) => false,
             };
+            let build = self.build().map(str::to_owned);
+            job.change(|state| state.view.build = build);
         }
         if !same {
             job.cut(Ended::SiteChanged);
@@ -1325,7 +1379,7 @@ impl Room {
             // The first step after a hold. What the page asked and tried before it was the person's.
             if self.counted != number {
                 self.counted = number;
-                self.page.answered();
+                self.page.forget_answered();
                 self.meanwhile |= self.proxy.report().borrow().refused.len() > self.blocked
                     || !self.page.unmet(self.unmet).is_empty();
                 self.forget_blocked();
@@ -1333,6 +1387,8 @@ impl Room {
             let gate = Gate::new(self.browser.line())
                 .await
                 .map_err(|error| failed(&error))?;
+            let page = Arc::clone(&self.page);
+            gate.on_load(move |answer| page.comes(answer));
             let gate = Arc::new(gate);
             let driver = AgentBrowser::new(&programs, self.browser.folder(), gate.url())
                 .map_err(|error| failed(&error))?;
@@ -1395,10 +1451,12 @@ impl Room {
         confirm: bool,
     ) -> Result<Told, Refused> {
         job.change(|state| state.view.purpose = purpose);
-        self.page
-            .answer_with(if confirm { Answers::Yes } else { Answers::No });
         // What a page misses is told anew each time it loads.
         self.forget_blocked();
+        self.page.leave();
+        self.page_before = self.looks > 0;
+        self.page
+            .answer_with(if confirm { Answers::Yes } else { Answers::No });
         let downloads = self.page.downloads();
         let step = vec!["open".to_owned(), address.to_owned()];
         let replies = self.drive(job, permit, &[step], LOADING).await;
@@ -1436,10 +1494,14 @@ impl Room {
                 ours.unwrap_or("The page did not load. Its error is below."),
             ));
             // Such as the question whether to leave the page before, which is one more way to end up here.
-            self.add_events(&mut told.said);
+            let mut page = String::new();
+            self.add_events(&mut page);
             if ours.is_none() {
-                told.page = Some(short(&self.hidden(error), 300));
+                page.push('\n');
+                page.push_str(&short(&self.hidden(error), 300));
             }
+            let page = page.trim_start();
+            told.page = (!page.is_empty()).then(|| page.to_owned());
             return Ok(told);
         }
         // The driver can also wait in vain for a page that is there, when its script tried a download or
@@ -1450,14 +1512,15 @@ impl Room {
             self.page.settle(None, Duration::ZERO).await;
         }
         let look = self.look(job, permit).await?;
-        let build = match (&self.contract, self.unread) {
-            (Some(contract), _) => format!("Build {}", contract.build),
+        let build = match (self.build(), self.unread) {
+            (Some(build), _) => format!("Build {build}"),
             (None, Some(status)) => format!(
                 "The build is unknown, because the site answered with status {status} when ticketd asked for it"
             ),
             (None, None) => "The site doesn't name its build".to_owned(),
         };
         let limits = match (&job.record, job.throwaway) {
+            _ if self.unread.is_some() => "you can only read",
             (_, true) => "you may change anything",
             (Some(_), _) => "saving is limited to your one record",
             _ => "you can only read",
@@ -1528,7 +1591,7 @@ impl Room {
         // The time that was spent waiting for the page counts.
         let until = self.asked + Duration::from_secs(seconds.into());
         // What the agent knows. The looks in between are not told.
-        let before = self.look.clone();
+        let before = self.known.then(|| self.look.clone());
         let forgotten = self.numbers.forgotten;
         let mut settled = None;
         loop {
@@ -1547,13 +1610,14 @@ impl Room {
                 return Ok(held_back(format!("Waited {seconds} seconds.")));
             }
             let found = expect.is_some_and(|words| self.look.says(words));
-            let changes = self.look.changes_since(&before);
+            let changes = (before.as_ref()).map(|before| self.look.changes_since(before));
             // A new driver numbers everything anew, and that alone is no change of the page.
             let renumbered = self.numbers.forgotten != forgotten;
-            let changed = if renumbered {
-                !self.look.reads_like(&before)
-            } else {
-                !changes.new.is_empty() || !changes.gone.is_empty()
+            let changed = match (&before, &changes) {
+                (Some(before), _) if renumbered => !self.look.reads_like(before),
+                (_, Some(changes)) => !changes.new.is_empty() || !changes.gone.is_empty(),
+                // Nothing to compare with, so the page as it is now is the answer.
+                _ => true,
             };
             let over = Instant::now() >= until;
             if found || over || (expect.is_none() && changed) {
@@ -1565,17 +1629,19 @@ impl Room {
                             echoed(words)
                         )
                     }
+                    None if before.is_none() => "This is the page now.".to_owned(),
                     None if changed => "The page changed.".to_owned(),
                     None => format!("Nothing changed within {seconds} seconds."),
                 };
-                let mut told = if renumbered {
-                    let said = format!(
-                        "{said} Old references don't count any more, so this is the whole page."
-                    );
-                    let shown = self.look.show(LONG);
-                    self.tell(said, &look, shown)
-                } else {
-                    self.tell_changes(said, &look, &changes)
+                let mut told = match changes {
+                    Some(changes) if !renumbered => self.tell_changes(said, &look, &changes),
+                    _ => {
+                        let said = format!(
+                            "{said} Old references don't count any more, so this is the whole page."
+                        );
+                        let shown = self.look.show(LONG);
+                        self.tell(said, &look, shown)
+                    }
                 };
                 if expect.is_some() && !found {
                     told.code = Some("not_there");
@@ -1866,6 +1932,7 @@ impl Room {
         let Seen { address, title, .. } = self.page.seen().borrow().clone();
         // Its references must not work when nobody could see them.
         self.unchecked = held_back;
+        self.known = false;
         self.look = if held_back {
             Outline::default()
         } else {
@@ -1927,6 +1994,7 @@ impl Room {
             return held_back(said);
         }
         self.looks += 1;
+        self.known = true;
         let mut events = String::new();
         self.add_events(&mut events);
         let mut page = events.trim_start().to_owned();
@@ -1991,8 +2059,10 @@ impl Room {
     fn add_events(&mut self, said: &mut String) {
         let (answered, mut unlisted) = self.page.answered();
         for (question, yes) in answered {
-            // A page that talks without end must not push its own look out of the answer.
-            if said.len() > DIALOG_WORDS {
+            // A page that talks without end must not push its own look out of the answer. The words of one that
+            // nobody could check stay with it.
+            let own_words = question.kind != "beforeunload" || yes;
+            if said.len() > DIALOG_WORDS || (own_words && !self.known) {
                 unlisted += 1;
                 continue;
             }
@@ -2024,6 +2094,9 @@ impl Room {
             new.cloned().collect()
         };
         self.blocked += blocked.len();
+        let refused = blocked
+            .iter()
+            .any(|(kind, _)| *kind != Blocked::OnlyListens);
         for kind in [
             Blocked::OtherAddress,
             Blocked::Encrypted,
@@ -2052,6 +2125,7 @@ impl Room {
         }
         let unmet = self.page.unmet(self.unmet);
         self.unmet += unmet.len();
+        let page_before = std::mem::take(&mut self.page_before);
         for (kind, told) in [
             (Unmet::Download, "ticketd downloads nothing"),
             (Unmet::Window, "ticketd opens no second window"),
@@ -2064,6 +2138,9 @@ impl Room {
             if !what.is_empty() {
                 said.push_str(&format!("\n{told}: {}.", what.join(", ")));
             }
+        }
+        if page_before && (refused || !unmet.is_empty()) {
+            said.push_str("\nSome of this may come from the page before, which was still open when you asked for this one.");
         }
     }
 }
