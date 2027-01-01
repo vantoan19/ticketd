@@ -128,7 +128,7 @@ function Answer({
       by={answer.by}
       agentId={answer.agent_id}
       harness={answer.harness}
-      at={null}
+      at={answer.at}
       onOpen={open}
     >
       {/* Said about a comment stands by its pin, and over the rest. */}

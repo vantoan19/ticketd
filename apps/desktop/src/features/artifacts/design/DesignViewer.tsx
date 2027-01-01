@@ -441,7 +441,12 @@ function ReportWork({ report }: { report: (atWork: AtWork) => void }) {
     ]),
   );
   const key = JSON.stringify(
-    [...atWork].map(([chat, each]) => [chat, each.words, !!each.stop]),
+    [...atWork].map(([chat, each]) => [
+      chat,
+      each.words,
+      each.since,
+      !!each.stop,
+    ]),
   );
   const told = useRef("");
   useEffect(() => {

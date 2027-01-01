@@ -76,6 +76,7 @@ const message = entry("m:1", "v2", {
     state: "answered",
     answer: {
       by: "Codex",
+      at: "2026-11-10T10:00:30Z",
       agent_id: null,
       harness: "codex",
       text: "Done.",
@@ -96,6 +97,7 @@ const working = entry("m:2", null, {
     state: "working",
     answer: {
       by: "Codex",
+      at: "2026-11-10T10:00:30Z",
       agent_id: null,
       harness: "codex",
       text: null,
@@ -203,6 +205,10 @@ describe("the conversation about a Design", () => {
     expect(actions.openChat).toHaveBeenCalledWith("chat", "1");
     expect(within(chapter).getByText("It is twice the size.")).toBeDefined();
     expect(within(chapter).getByText("You approved v2")).toBeDefined();
+    // An Agent's words say when, as the Chat does.
+    expect(
+      chapter.querySelector('time[datetime="2026-11-10T10:00:30Z"]'),
+    ).not.toBeNull();
     // A version with nothing said is still a chapter.
     expect(
       screen.getByRole("heading", { name: /The first one/ }),

@@ -95,6 +95,7 @@ fn a_send_moves_from_the_work_in_progress_to_the_chapter_of_what_it_made() {
     assert_eq!(chapter, Some(second.version_id.as_str()));
     let answer = message.answer.as_ref().unwrap();
     assert_eq!(answer.text.as_deref(), Some("It is bigger now."));
+    assert!(answer.at.is_some(), "an ended turn says when");
     let change = answer.change.as_ref().unwrap();
     assert_eq!(
         (change.number, change.screens[0].title.as_str()),
