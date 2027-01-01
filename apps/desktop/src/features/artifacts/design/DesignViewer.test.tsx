@@ -351,6 +351,32 @@ describe("a Design on its canvas", () => {
     await screen.findByText(warning);
   });
 
+  it("keeps the first row below the notice that pictures cannot be kept", async () => {
+    const warning = "ticketd can't keep pictures: the disk is full.";
+    // Tall screens, so that the height decides how far they are seen from.
+    const tall = {
+      ...design,
+      screens: design.screens.map((each) => ({ ...each, height: 1400 })),
+    };
+    backend(tall, {
+      status: "ready",
+      url: "data:image/png;base64,AAAA",
+      warning,
+    });
+    render(viewer());
+    await screen.findByText(warning);
+
+    const moved = (element: HTMLElement) =>
+      element.style.transform.match(/-?[\d.]+/g)!.map(Number);
+    const [, y, z] = moved(
+      document.querySelector<HTMLElement>(".react-flow__viewport")!,
+    );
+    const rows = [
+      ...document.querySelectorAll<HTMLElement>(".react-flow__node"),
+    ].map((node) => moved(node)[1]!);
+    expect(y! + Math.min(...rows) * z!).toBeGreaterThanOrEqual(112);
+  });
+
   it("runs at most four pages where there are no pictures", async () => {
     const many = {
       screens: Array.from({ length: 6 }, (_, at) => ({

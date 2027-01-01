@@ -244,10 +244,22 @@ export function DesignBoard({
   // An imported canvas's missing files are said once the entries are.
   const [missingSaid, setMissingSaid] = useState(!design.missing?.length);
   const lacking = !leftOut && !missingSaid && !!design.missing?.length;
+  const [warning, setWarning] = useState<{
+    words: string;
+    closed: boolean;
+  } | null>(null);
+  const warn = useCallback(
+    (words: string) =>
+      setWarning((now) =>
+        now?.words === words ? now : { words, closed: false },
+      ),
+    [setWarning],
+  );
+  const warned = !!warning && !warning.closed;
   /** What the camera frames the Design in: a notice takes the top of it. */
   const framed = useMemo(
-    () => ({ ...size, noticed: leftOut || lacking }),
-    [size, leftOut, lacking],
+    () => ({ ...size, noticed: leftOut || lacking || warned }),
+    [size, leftOut, lacking, warned],
   );
   const missing = useMemo(
     () => new Map(design.missing?.map((each) => [each.screen, each])),
@@ -402,18 +414,6 @@ export function DesignBoard({
     [version],
   );
   // Said once, until closed.
-  const [warning, setWarning] = useState<{
-    words: string;
-    closed: boolean;
-  } | null>(null);
-  const warn = useCallback(
-    (words: string) =>
-      setWarning((now) =>
-        now?.words === words ? now : { words, closed: false },
-      ),
-    [setWarning],
-  );
-  const warned = !!warning && !warning.closed;
   const unpictured =
     !pictures || Object.values(arrived).includes("unsupported");
 
