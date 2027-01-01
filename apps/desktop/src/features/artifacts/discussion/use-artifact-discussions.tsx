@@ -313,6 +313,10 @@ export function useArtifactDiscussions({
                   locator: first.file!.pinned.locator,
                   count: earlier.length,
                   ids: earlier.map((item) => item.id),
+                  items: earlier.map((item) => ({
+                    id: item.id,
+                    words: item.first_entry?.body ?? "",
+                  })),
                   current: false,
                   versionNumber: first.file!.version_number!,
                 },

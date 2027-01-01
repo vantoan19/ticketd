@@ -33,6 +33,7 @@ export type OlderPin = PlaceMark & {
   versionNumber: number;
   /** The comments there. */
   ids: string[];
+  items: { id: string; words: string }[];
 };
 
 /** Comments on exact places, for a Design, a deck or a workbook. */

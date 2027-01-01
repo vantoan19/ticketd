@@ -86,6 +86,7 @@ function backend(
     status: "ready",
     url: "data:image/png;base64,AAAA",
   }),
+  requests: unknown[] = [],
 ) {
   mockIPC((command, payload) => {
     if (command === "artifact_design") return { status: "ready", design };
@@ -94,7 +95,7 @@ function backend(
     if (command === "design_picture")
       return picture(payload as { versionId: string; screen: string });
     if (command === "design_waiting") return [];
-    if (command === "design_requests") return { requests: [], maker: null };
+    if (command === "design_requests") return { requests, maker: null };
     if (command === "agent_list") return [];
     return null;
   });
@@ -396,6 +397,10 @@ describe("what a new version changed", () => {
           current: false,
           versionNumber: 1,
           ids: ["one", "two"],
+          items: [
+            { id: "one", words: "Bigger" },
+            { id: "two", words: "Green" },
+          ],
           locator: {
             kind: "design",
             screen: "payment",
@@ -450,7 +455,27 @@ describe("what a new version changed", () => {
   });
 
   it("moves a pin to the new version when exactly one part fits", async () => {
-    backend();
+    backend({}, undefined, [
+      {
+        request_id: "send",
+        chat_id: "maker",
+        message_id: "m",
+        version_id: "v1",
+        state: "answered",
+        paused: false,
+        result: { version_id: "v2", number: 2 },
+        waiting_version: null,
+        comments: [
+          { discussion_id: "one", reply_entry_id: "e", general: true },
+        ],
+        ask: false,
+        answered_by: "Codex",
+        harness: "codex",
+        agent_id: null,
+        note: null,
+        changed: [],
+      },
+    ]);
     const pinned = (id: string, number: number, words: string) => ({
       id,
       number,
@@ -458,6 +483,7 @@ describe("what a new version changed", () => {
       current: false,
       versionNumber: 1,
       ids: [id],
+      items: [{ id, words }],
       locator: {
         kind: "design" as const,
         screen: "payment",
@@ -491,7 +517,11 @@ describe("what a new version changed", () => {
         },
       ],
     );
-    await screen.findByRole("button", { name: "Comment 1 on Pay button" });
+    const moved = await screen.findByRole("button", {
+      name: "Comment 1 on Pay button",
+    });
     expect(screen.queryByRole("button", { name: /^Comment 2 on/ })).toBeNull();
+    // Its general answer came with this version and is not read yet.
+    await waitFor(() => expect(moved.hasAttribute("data-fresh")).toBe(true));
   });
 });
