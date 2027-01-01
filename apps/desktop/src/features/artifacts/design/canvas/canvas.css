@@ -360,7 +360,7 @@
   /* What its place leaves, up to the next screen's name and the next title. */
   --note-avail: min(
     var(--note-room, 100000px),
-    var(--note-under, 100000px) - (var(--strip) + 4px) * var(--k),
+    var(--note-under, 100000px) - (var(--name-need) + 4px) * var(--k),
     var(--note-under-title, 100000px) - var(--title-need)
   );
   width: calc(100% / var(--note-scale));
@@ -456,27 +456,44 @@
  * section titles, notes, "Missing ...". `arrange.ts` says how much room each
  * has, in canvas units; here that is only compared with its size on the glass.
  */
+/* How far over its screen a name's words reach, in its 30px or 21px strip. */
 .design-canvas {
-  --strip: 30px;
+  --name-need: 24px;
 }
 .design-canvas[data-small] {
-  --strip: 21px;
+  --name-need: 19px;
 }
 :is(.design-section-title, .design-note) {
-  --title-scale: max(1.834, var(--k) * 0.75);
-  /* From a title's place up to its top, over the names of its screens. */
-  --title-need: calc(
-    32px * var(--k) + var(--text-title-line) * var(--title-scale)
+  /*
+   * In canvas units, as plain numbers. A title stands 32px over its place and is
+   * 32px high at a scale of 1. Where its room is less it comes closer and gets
+   * smaller, down to an 18px line on the glass.
+   */
+  --title-off: max(
+    var(--k) * 26,
+    min(var(--k) * 32, var(--title-above, 100000) - var(--k) * 18)
   );
+  --title-scale: max(
+    var(--k) * 0.5625,
+    min(
+      max(1.834, var(--k) * 0.75),
+      (var(--title-above, 100000) - var(--title-off)) / 32
+    )
+  );
+  /* From a title's place up to its top. */
+  --title-need: calc(1px * (var(--title-off) + 32 * var(--title-scale)));
 }
 .design-canvas[data-small] :is(.design-section-title, .design-note) {
-  --title-need: calc((var(--strip) + var(--text-ui-line)) * var(--k));
+  --title-off: calc(var(--k) * 21);
+  --title-scale: var(--k);
+  /* An 18px line, drawn at the screen's size. */
+  --title-need: calc(39px * var(--k));
 }
 .design-screen-name,
 .design-screen-end {
   clip-path: inset(
     calc(
-      clamp(0px, var(--strip) * var(--k) - var(--above, 100000px), 0.01px) *
+      clamp(0px, var(--name-need) * var(--k) - var(--above, 100000px), 0.01px) *
         1000000 - 12px
     )
   );
@@ -488,7 +505,7 @@
   /* It shows only while it has its whole height under the row above. */
   clip-path: inset(
     calc(
-      clamp(0px, var(--title-need) - var(--title-above, 100000px), 0.01px) *
+      clamp(0px, var(--title-need) - 1px * var(--title-above, 100000), 0.01px) *
         1000000 - 12px
     )
   );
@@ -497,7 +514,7 @@
   );
   overflow: hidden;
   text-overflow: ellipsis;
-  translate: 0 calc(-100% - 32px * var(--k));
+  translate: 0 calc(-100% - 1px * var(--title-off));
   scale: var(--title-scale);
   transform-origin: 0 100%;
   background: var(--desk);
@@ -525,9 +542,6 @@
   line-height: var(--text-caption-line);
 }
 .design-canvas[data-small] .design-section-title {
-  --title-scale: var(--k);
-  translate: 0 calc(-100% - 21px * var(--k));
-  scale: var(--k);
   box-shadow: none;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
@@ -545,7 +559,7 @@
 .design-canvas[data-small]:not([data-open])
   .design-screen-name[data-numbered]
   + .design-screen-end {
-  --strip: 13px;
+  --name-need: 13px;
   height: 13px;
 }
 /* Its menu is hidden here, so a name has that room. */

@@ -89,10 +89,13 @@ function TitleNode({ data }: NodeProps<TitleNodeType>) {
     <h3
       className="design-section-title"
       data-keep-size="k"
-      style={roomOf({
-        "--title-above": data.above,
-        "--title-across": data.across,
-      })}
+      style={
+        {
+          ...roomOf({ "--title-across": data.across }),
+          // A plain number: the title's size is worked out from it.
+          "--title-above": data.above,
+        } as CSSProperties
+      }
       tabIndex={data.editable ? 0 : undefined}
     >
       {data.editing ? (
