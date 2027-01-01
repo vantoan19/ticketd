@@ -1790,3 +1790,19 @@ test("occluded cold start keeps continuous skeleton instead of flashing No ticke
     }
   }
 });
+
+test("ordinary List browsing leaves ticket type setup unread until a view control needs it", async () => {
+  bridge.invoke.mockImplementation(async (command, args) =>
+    bridgeDefault(command, args),
+  );
+  setPreference("ticketGrouping", "status");
+  const { result } = renderHook(() => useTicketWorkspace(vi.fn(), vi.fn()), {
+    wrapper: TestReads,
+  });
+  await waitFor(() => expect(result.current.listKnown).toBe(true));
+  expect(
+    bridge.invoke.mock.calls.some(([command]) => command === "workflow_setup"),
+  ).toBe(false);
+  act(() => result.current.setTypeControlsOpen(true));
+  await waitFor(() => expect(result.current.types).toEqual([]));
+});

@@ -100,6 +100,7 @@ function plainCause(
     case "worktree_selection_required":
     case "source_repository_not_listed":
     case "ticket_type":
+    case "invalid_ticket_field":
       return sentence(message);
     case "damaged_upload": {
       // The core names the upload by its ID (a UUID, never user content).

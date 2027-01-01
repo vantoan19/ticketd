@@ -353,7 +353,7 @@ const WorkflowPage = lazyView(() =>
 );
 const AutomationsView = lazyView(() =>
   import("@/features/automations/AutomationsView").then(
-    (module) => module.AutomationsView,
+    (module) => module.WorkspaceAutomationsView,
   ),
 );
 const CreateTicketDialog = lazyView(() =>
@@ -981,6 +981,7 @@ function AppContent() {
   );
   const [creating, setCreating] = useState(false);
   // The status a group's Add action asked for; the sidebar's New ticket has none.
+  const [createType, setCreateType] = useState<string | null>();
   const [createStatus, setCreateStatus] = useState<string | undefined>();
   const createTriggerRef = useRef<HTMLElement | null>(null);
   // Create ticket from selection: the passage the dialog starts with.
@@ -1192,6 +1193,7 @@ function AppContent() {
     !workspace.status &&
     !workspace.tags.length &&
     !workspace.tagGroups.length &&
+    !workspace.typeFilterActive &&
     !workspace.availability &&
     workspace.source === "all";
   const noTickets =
@@ -1286,6 +1288,7 @@ function AppContent() {
     !workspace.status &&
     !workspace.tags.length &&
     !workspace.tagGroups.length &&
+    !workspace.typeFilterActive &&
     !workspace.availability &&
     workspace.source === "all";
   const firstRunPending =
@@ -2532,7 +2535,10 @@ function AppContent() {
                                               open={creating}
                                               onOpenChange={(next) => {
                                                 // The passage is consumed by the draft once.
-                                                if (!next) setCreateSeed(null);
+                                                if (!next) {
+                                                  setCreateSeed(null);
+                                                  setCreateType(undefined);
+                                                }
                                                 setCreating(next);
                                               }}
                                               triggerRef={createTriggerRef}
@@ -2540,6 +2546,7 @@ function AppContent() {
                                               {...(createStatus && {
                                                 initialStatus: createStatus,
                                               })}
+                                              initialType={createType}
                                               {...(createSeed && {
                                                 seed: createSeed,
                                               })}
@@ -3566,12 +3573,14 @@ function AppContent() {
                                                         onCreate={(
                                                           trigger,
                                                           status,
+                                                          type,
                                                         ) => {
                                                           createTriggerRef.current =
                                                             trigger;
                                                           setCreateStatus(
                                                             status,
                                                           );
+                                                          setCreateType(type);
                                                           setCreating(true);
                                                         }}
                                                       />

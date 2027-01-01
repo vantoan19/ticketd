@@ -1,9 +1,9 @@
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import type { Choice } from "@/components/ui/choice-list";
-import type { TicketType } from "@/lib/api/ticket-types";
+import type { TicketTypeRef } from "@/lib/api/ticket-type-ref";
 import { TicketTypeMark } from "@/features/ticket-types/TicketTypeMark";
 
-export function ticketTypeChoices(types: readonly TicketType[]): Choice[] {
+export function ticketTypeChoices(types: readonly TicketTypeRef[]): Choice[] {
   return [
     ...types.map((type) => ({
       value: type.id,
