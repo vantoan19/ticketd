@@ -351,6 +351,19 @@ fn opening_a_design_after_an_answer_lists_the_exchange_apart_from_replyable_comm
             .unwrap();
         sent.say_and_end("1", "Asked you one thing.", ChatTurnState::Completed);
         let message = sent.answer(&asked.comment, "answer", "Keep it").unwrap();
+        let context = sent
+            .desk
+            .workspace
+            .design_message_context(&sent.desk.chat, &message)
+            .unwrap()
+            .unwrap();
+        match location {
+            Some(place) => assert!(
+                context.contains(&format!("It is about {place}.")),
+                "{context}"
+            ),
+            None => assert!(!context.contains("It is about"), "{context}"),
+        }
         sent.desk
             .workspace
             .record_chat_submission(

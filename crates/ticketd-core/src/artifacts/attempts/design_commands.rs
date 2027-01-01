@@ -894,9 +894,10 @@ impl Workspace {
                             continue;
                         };
                         answered_questions.push(DesignQuestionExchange {
-                            location: question.pinned.as_ref().and_then(|pinned| {
-                                crate::design_messages::place(&design.screens, pinned)
-                            }),
+                            location: design_messages::question_place(
+                                &design.screens,
+                                question.pinned.as_ref(),
+                            ),
                             question: question.question,
                             answer,
                         });

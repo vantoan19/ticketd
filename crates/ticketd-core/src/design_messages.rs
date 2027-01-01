@@ -1213,6 +1213,19 @@ pub(crate) fn area(
     })
 }
 
+/// A whole-Design question is stored on the primary File. That File
+/// is not a location the person asked about.
+pub(crate) fn question_place(
+    screens: &[DesignScreen],
+    pinned: Option<&FileRevisionRef>,
+) -> Option<String> {
+    let pinned = pinned?;
+    if matches!(pinned.locator, FileLocator::Whole) {
+        return None;
+    }
+    place(screens, pinned)
+}
+
 /// Where on the Design a comment sits, in words.
 pub(crate) fn place(screens: &[DesignScreen], pinned: &FileRevisionRef) -> Option<String> {
     Some(match &pinned.locator {
@@ -2218,7 +2231,7 @@ impl Workspace {
                 ));
             }
             let screens = self.listed_screens(&sent.artifact_id, &sent.version_id)?;
-            if let Some(place) = question.pinned.as_ref().and_then(|at| place(&screens, at)) {
+            if let Some(place) = question_place(&screens, question.pinned.as_ref()) {
                 text.push_str(&format!("\nIt is about {place}."));
             }
             text.push_str(&format!("\nThe answer: {words}"));
