@@ -568,7 +568,13 @@ const needsYou =
 const listed = <T extends ChatSummary>(rows: T[]): T[] =>
   rows.map((row) => {
     if (row.id !== CHAT || !scene.waiting) return row;
-    const word = needsYou ? "Handoff is waiting" : "Working";
+    // A question the Harness asks outranks the handoff, as in the host.
+    if (row.status.word === "Question") return row;
+    const word = !needsYou
+      ? "Working"
+      : scene.waiting.phase === "unknown"
+        ? "Not confirmed"
+        : "Handoff is waiting";
     return {
       ...row,
       activity: needsYou ? "waiting" : "working",
