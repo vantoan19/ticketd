@@ -299,7 +299,9 @@ mod history;
 mod readiness;
 pub use counts::{SidebarCounts, StatusCounts, TicketPeekCounts};
 mod inbox;
-pub use inbox::{InboxAttention, InboxEntry, ReminderState, ReviewCycle, ReviewState};
+pub use inbox::{
+    InboxAttention, InboxEntry, NeedsInfoAttention, ReminderState, ReviewCycle, ReviewState,
+};
 #[cfg(all(feature = "perf-lab", not(debug_assertions), not(ticketd_perf_lab)))]
 compile_error!(
     "the `perf-lab` feature cannot be enabled in a release build without `--cfg ticketd_perf_lab`"
@@ -1090,6 +1092,9 @@ pub struct TicketPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_status: Option<String>,
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<TakeWorkflowOutcome>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// The id of the Project status a person acted on, checked like `expected_status`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_project_status: Option<String>,
@@ -1166,6 +1171,7 @@ struct PatchInput {
     expected_status_history_number: Option<i64>,
     status: Option<String>,
     project_status: Option<String>,
+    outcome: Option<TakeWorkflowOutcome>,
     expected_project_status: Option<String>,
     #[serde(default, deserialize_with = "deserialize_project_patch")]
     assigned_agent: Option<Option<String>>,
@@ -1209,6 +1215,7 @@ impl TryFrom<PatchInput> for TicketPatch {
             expected_status_history_number: input.expected_status_history_number,
             status,
             project_status,
+            outcome: input.outcome,
             expected_project_status: input.expected_project_status,
             assigned_agent: input.assigned_agent,
             expected_assigned_agent: input.expected_assigned_agent,
@@ -2284,11 +2291,13 @@ mod ticket_change;
 pub use ticket_change::{PlanTicketMove, SendBackOutcome, TicketChange};
 mod workflows;
 pub use workflows::{
-    AppliedSetup, ChangeTicketsRequest, ChangedTickets, MappingGroup, ReviewedTicketsAnswer,
-    ReviewedTicketsRequest, SetupAnswer, SetupChange, SetupPreview, SetupRequest, SetupUndone,
-    StatusChoice, StepEntries, TicketDestination, TicketPlace, TicketType, TicketTypeName,
-    TicketTypeRef, TypeEntries, UndoneTickets, Workflow, WorkflowCounts, WorkflowRef,
-    WorkflowSetup, WorkflowStep,
+    AppliedSetup, ChangeTicketsRequest, ChangedTickets, DecisionKind, MappingGroup, OutcomeWay,
+    ReviewedTicketsAnswer, ReviewedTicketsRequest, SetupAnswer, SetupChange, SetupPreview,
+    SetupRequest, SetupUndone, StatusChoice, StepEntries, TakeWorkflowOutcome, TicketDestination,
+    TicketPlace, TicketType, TicketTypeName, TicketTypeRef, TypeEntries, UndoneTickets,
+    VisitChange, Workflow, WorkflowCounts, WorkflowDecision, WorkflowDuplicateDecision,
+    WorkflowOutcome, WorkflowOutcomeTarget, WorkflowRef, WorkflowResultOrigin, WorkflowSetup,
+    WorkflowStep, WorkflowVisit, WorkflowWay,
 };
 
 /// Isolated home directory for `perf-lab` builds (`TICKETD_PERF_HOME`), returning

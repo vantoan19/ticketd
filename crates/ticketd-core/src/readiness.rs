@@ -17,7 +17,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::Status;
+use crate::{Status, statuses::NEEDS_INFO_STATUS_ID};
 
 const READY: &str = "Ready";
 const BLOCKED: &str = "Blocked";
@@ -72,6 +72,10 @@ pub(crate) fn unresolved_blockers(
 }
 
 /// The rule, given a ticket's facts and the statuses of its blockers.
+pub(crate) fn accepts_work_sql(alias: &str) -> String {
+    format!("{alias}.project_status_id IS NOT '{NEEDS_INFO_STATUS_ID}'")
+}
+
 pub(crate) fn judge(
     status: Status,
     trashed: bool,
@@ -92,14 +96,16 @@ pub(crate) fn judge(
 fn has_indicator_sql_with(alias: &str, has_external_ownership: bool) -> String {
     if has_external_ownership {
         format!(
-            "({alias}.status = '{}' AND {alias}.trashed = 0 AND NOT {})",
+            "({alias}.status = '{}' AND {alias}.trashed = 0 AND {} AND NOT {})",
             Status::Todo,
+            accepts_work_sql(alias),
             crate::source::held_sql(&format!("{alias}.id"))
         )
     } else {
         format!(
-            "({alias}.status = '{}' AND {alias}.trashed = 0)",
-            Status::Todo
+            "({alias}.status = '{}' AND {alias}.trashed = 0 AND {})",
+            Status::Todo,
+            accepts_work_sql(alias)
         )
     }
 }

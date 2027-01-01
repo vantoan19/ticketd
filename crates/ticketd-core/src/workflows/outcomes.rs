@@ -1,0 +1,1097 @@
+//! Rules stored beside a status. WorkflowOutcome identity survives renaming and reordering.
+
+use super::{
+    WorkflowStep,
+    definitions::{StoredWorkflow, name},
+    name_key, validation,
+};
+use std::collections::{BTreeMap, HashSet};
+
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::format::{ChangeToken::Moves, Table, named::Migration};
+use crate::{Error, history};
+
+pub(super) const MIGRATION: Migration = Migration {
+    id: "workflows.outcomes",
+    requires: &["workflows.status-ownership", "today.status_predecessors"],
+    apply: migrate,
+    tables: &[
+        Table::exported("workflow_outcomes", "status_id, outcomes, only_outcomes", Moves),
+        Table::omitted("workflow_visit_details", "device-local visit resumption and change context", Moves),
+        Table::exported(
+            "record_origins",
+            "id, kind, record_id, ticket_id, created_at, actor, device_label, checkout_label, channel, source_label, from_status, to_status, work_action, from_status_id, to_status_id, today_day, today_order, today_wall_day, today_predecessor, workflow_outcome",
+            Moves,
+        ).legacy_export_order(33),
+    ],
+};
+
+fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
+    connection.execute_batch(
+        "CREATE TABLE workflow_outcomes (
+            status_id TEXT NOT NULL PRIMARY KEY,
+            outcomes TEXT NOT NULL,
+            only_outcomes INTEGER NOT NULL
+        );
+        CREATE TABLE workflow_visit_details (
+            number INTEGER PRIMARY KEY,
+            visit_id TEXT,
+            since TEXT,
+            came_with TEXT
+        );
+        ALTER TABLE record_origins ADD COLUMN workflow_outcome TEXT;",
+    )?;
+    crate::statuses::install_outcome_status_rules(connection)?;
+    crate::sync::capture::migrate_workflow_outcome_capture(connection)
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowOutcome {
+    pub id: String,
+    pub name: String,
+    pub to: WorkflowOutcomeTarget,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
+pub enum WorkflowOutcomeTarget {
+    Step { id: String },
+    NeedsInfo,
+    Duplicate,
+}
+
+pub(super) fn clean(
+    values: &[WorkflowOutcome],
+    step_id: &str,
+) -> Result<Vec<WorkflowOutcome>, Error> {
+    if values.len() > 20 {
+        return Err(validation("a status can have at most 20 outcomes"));
+    }
+    let mut ids = HashSet::new();
+    let mut names = HashSet::new();
+    values
+        .iter()
+        .map(|value| {
+            let id = Uuid::parse_str(&value.id)
+                .map_err(|_| validation("give each outcome a valid ID"))?
+                .to_string();
+            let name = name(&value.name, "outcome")?;
+            if !ids.insert(id.clone()) || !names.insert(name_key(&name)) {
+                return Err(validation("give each outcome a different name and ID"));
+            }
+            if matches!(&value.to, WorkflowOutcomeTarget::Step { id } if id == step_id) {
+                return Err(validation("an outcome needs to lead to another status"));
+            }
+            Ok(WorkflowOutcome {
+                id,
+                name,
+                to: value.to.clone(),
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn copy_outcomes(step: &mut WorkflowStep, step_ids: &BTreeMap<String, String>) {
+    step.outcomes.retain_mut(|outcome| {
+        if let WorkflowOutcomeTarget::Step { id } = &mut outcome.to {
+            let Some(mapped) = step_ids.get(id) else {
+                return false;
+            };
+            id.clone_from(mapped);
+        }
+        outcome.id = Uuid::new_v5(
+            &Uuid::NAMESPACE_OID,
+            format!("workflow-outcome:{}:{}", step.id, outcome.id).as_bytes(),
+        )
+        .to_string();
+        true
+    });
+}
+
+pub(crate) fn store(
+    connection: &Connection,
+    step_id: &str,
+    outcomes: &[WorkflowOutcome],
+    only_outcomes: bool,
+) -> Result<(), Error> {
+    let outcomes = outcomes
+        .iter()
+        .enumerate()
+        .map(|(position, outcome)| StoredOutcome {
+            outcome: outcome.clone(),
+            position: position as i64,
+        })
+        .collect::<Vec<_>>();
+    store_values(connection, step_id, &outcomes, only_outcomes)
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredOutcome {
+    outcome: WorkflowOutcome,
+    position: i64,
+}
+
+fn store_values(
+    connection: &Connection,
+    step_id: &str,
+    outcomes: &[StoredOutcome],
+    only_outcomes: bool,
+) -> Result<(), Error> {
+    if outcomes.is_empty() && !only_outcomes {
+        connection.execute(
+            "DELETE FROM workflow_outcomes WHERE status_id = ?1",
+            [step_id],
+        )?;
+    } else {
+        connection.execute(
+            "INSERT INTO workflow_outcomes (status_id, outcomes, only_outcomes) VALUES (?1, ?2, ?3)
+             ON CONFLICT(status_id) DO UPDATE SET outcomes=excluded.outcomes,
+                  only_outcomes=excluded.only_outcomes",
+            params![step_id, serde_json::to_string(outcomes)?, only_outcomes],
+        )?;
+    }
+    Ok(())
+}
+
+pub(super) fn deserialize(raw: Option<String>) -> Result<Vec<WorkflowOutcome>, Error> {
+    let stored = raw
+        .map(|raw| serde_json::from_str::<Vec<StoredOutcome>>(&raw))
+        .transpose()?
+        .unwrap_or_default();
+    Ok(stored.into_iter().map(|value| value.outcome).collect())
+}
+
+pub(super) fn validate_targets(
+    before: Option<&StoredWorkflow>,
+    after: &StoredWorkflow,
+) -> Result<(), Error> {
+    for step in &after.workflow.steps {
+        let old =
+            before.and_then(|before| before.workflow.steps.iter().find(|old| old.id == step.id));
+        for outcome in &step.outcomes {
+            let Some(id) = (match &outcome.to {
+                WorkflowOutcomeTarget::Step { id } => Some(id),
+                _ => None,
+            }) else {
+                continue;
+            };
+            if after.workflow.steps.iter().any(|target| &target.id == id) {
+                continue;
+            }
+            if old.is_some_and(|old| {
+                old.outcomes
+                    .iter()
+                    .any(|existing| existing.id == outcome.id && existing.to == outcome.to)
+            }) {
+                continue;
+            }
+            return Err(validation(format!(
+                "the outcome {:?} needs a status in the same Workflow",
+                outcome.name
+            )));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn person_decides(connection: &Connection, agent: Option<&str>) -> Result<bool, Error> {
+    Ok(history::clean_agent(agent).is_none()
+        && crate::events::actor(connection)? != Some(crate::events::Acting::Automation)
+        && crate::chats::writer_chat(connection)?.is_none())
+}
+
+pub(crate) fn guard_review(
+    connection: &Connection,
+    ticket_id: &str,
+    reference: &str,
+    agent: Option<&str>,
+) -> Result<(), Error> {
+    if person_decides(connection, agent)? {
+        return Ok(());
+    }
+    let protected: bool = connection
+        .prepare_cached(&format!(
+            "SELECT EXISTS (SELECT 1 FROM tickets t
+              WHERE t.id = ?1 AND t.status = 'In review'
+                AND EXISTS (SELECT 1 FROM workflow_outcomes rules
+                 WHERE rules.outcomes <> '[]' AND rules.status_id = {}))",
+            crate::statuses::shown_sql("t")
+        ))?
+        .query_row([ticket_id], |row| row.get(0))?;
+    if protected {
+        return Err(Error::ProjectStatus(format!(
+            "{reference} waits for a person's review"
+        )));
+    }
+    Ok(())
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+struct WireOutcome {
+    name: String,
+    target: String,
+    position: i64,
+}
+
+fn wire_target(target: &WorkflowOutcomeTarget) -> &str {
+    match target {
+        WorkflowOutcomeTarget::Step { id } => id,
+        WorkflowOutcomeTarget::NeedsInfo => "needs_info",
+        WorkflowOutcomeTarget::Duplicate => "duplicate",
+    }
+}
+
+pub(crate) fn export_fields(
+    connection: &Connection,
+    step: &str,
+    fields: &mut BTreeMap<String, crate::SyncValue>,
+) -> Result<(), Error> {
+    use crate::SyncValue;
+    let stored = connection
+        .prepare_cached(
+            "SELECT outcomes, only_outcomes FROM workflow_outcomes WHERE status_id = ?1",
+        )?
+        .query_row([step], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+        })
+        .optional()?;
+    let Some((values, restricted)) = stored else {
+        return Ok(());
+    };
+    if restricted {
+        fields.insert("only_outcomes".into(), SyncValue::Flag(true));
+    }
+    let values: Vec<StoredOutcome> = serde_json::from_str(&values)?;
+    for stored in values {
+        fields.insert(
+            format!("outcome_{}", stored.outcome.id),
+            SyncValue::Text(serde_json::to_string(&WireOutcome {
+                name: stored.outcome.name,
+                target: wire_target(&stored.outcome.to).into(),
+                position: stored.position,
+            })?),
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn apply_fields(
+    connection: &Connection,
+    step: &str,
+    fields: &BTreeMap<String, crate::SyncValue>,
+) -> Result<(), Error> {
+    use crate::SyncValue;
+    let mut values = Vec::new();
+    for (name, value) in fields {
+        let (Some(id), SyncValue::Text(text)) = (name.strip_prefix("outcome_"), value) else {
+            continue;
+        };
+        let wire: WireOutcome = serde_json::from_str(text)
+            .map_err(|error| Error::SyncFile(format!("invalid outcome: {error}")))?;
+        let to = match wire.target.as_str() {
+            "needs_info" => WorkflowOutcomeTarget::NeedsInfo,
+            "duplicate" => WorkflowOutcomeTarget::Duplicate,
+            id if Uuid::parse_str(id).is_ok() => WorkflowOutcomeTarget::Step { id: id.into() },
+            _ => return Err(Error::SyncFile("outcome needs a valid target".into())),
+        };
+        if wire.name.trim().is_empty() || wire.name.chars().count() > crate::ordered_names::MAX_NAME
+        {
+            return Err(Error::SyncFile("outcome needs a valid name".into()));
+        }
+        values.push(StoredOutcome {
+            outcome: WorkflowOutcome {
+                id: id.to_owned(),
+                name: wire.name,
+                to,
+            },
+            position: wire.position,
+        });
+    }
+    values.sort_by(|a, b| (a.position, &a.outcome.id).cmp(&(b.position, &b.outcome.id)));
+    store_values(
+        connection,
+        step,
+        &values,
+        matches!(fields.get("only_outcomes"), Some(SyncValue::Flag(true))),
+    )
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkflowVisit {
+    pub id: String,
+    pub since: String,
+    pub came_with: Option<VisitChange>,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VisitChange {
+    Type,
+    Project,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutcomeWay {
+    On,
+    Back,
+    Pause,
+    End,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkflowWay {
+    pub outcome: String,
+    pub name: String,
+    pub to: super::StatusChoice,
+    pub way: OutcomeWay,
+    pub instead: bool,
+    pub basis: String,
+}
+
+pub(super) fn needs_info() -> WorkflowStep {
+    WorkflowStep {
+        id: crate::statuses::NEEDS_INFO_STATUS_ID.into(),
+        name: "Needs info".into(),
+        kind: crate::Status::Todo,
+        color: crate::TicketTagColor::Yellow,
+        default: false,
+        start: false,
+        outcomes: Vec::new(),
+        only_outcomes: false,
+    }
+}
+
+pub(super) fn ways(
+    connection: &Connection,
+    owner: Option<&str>,
+    steps: &[WorkflowStep],
+    from: &WorkflowStep,
+) -> Result<Vec<WorkflowWay>, Error> {
+    use super::{StatusChoice, definitions, placement};
+    let from_index = steps.iter().position(|step| step.id == from.id);
+    let mut result = Vec::with_capacity(from.outcomes.len());
+    for outcome in &from.outcomes {
+        let mut instead = false;
+        let to = match &outcome.to {
+            WorkflowOutcomeTarget::NeedsInfo => StatusChoice::from(&needs_info()),
+            WorkflowOutcomeTarget::Duplicate => placement::virtual_choice(crate::Status::Duplicate),
+            WorkflowOutcomeTarget::Step { id } => match steps.iter().find(|step| &step.id == id) {
+                Some(step) => StatusChoice::from(step),
+                None => {
+                    // A deleted step still describes a useful fallback. A step that
+                    // has not arrived cannot yet be offered as a decision.
+                    let Some(deleted) = connection
+                        .prepare_cached(
+                            "SELECT id, name, kind, color FROM project_statuses
+                              WHERE id = ?1 AND project_id IS ?2 AND trashed = 1",
+                        )?
+                        .query_row(params![id, owner], |row| {
+                            Ok((
+                                row.get::<_, String>(0)?,
+                                row.get::<_, String>(1)?,
+                                row.get::<_, String>(2)?,
+                                row.get::<_, crate::TicketTagColor>(3)?,
+                            ))
+                        })
+                        .optional()?
+                    else {
+                        continue;
+                    };
+                    instead = true;
+                    let deleted = StatusChoice {
+                        id: deleted.0,
+                        name: deleted.1,
+                        kind: deleted.2.parse()?,
+                        color: deleted.3,
+                    };
+                    placement::closest(steps, steps, &deleted).0
+                }
+            },
+        };
+        if to.id == from.id {
+            continue;
+        }
+        let to_index = steps.iter().position(|step| step.id == to.id);
+        let way = if to.id == crate::statuses::NEEDS_INFO_STATUS_ID {
+            OutcomeWay::Pause
+        } else if !definitions::is_open(to.kind) {
+            OutcomeWay::End
+        } else if from_index.zip(to_index).is_some_and(|(from, to)| to < from) {
+            OutcomeWay::Back
+        } else {
+            OutcomeWay::On
+        };
+        result.push(WorkflowWay {
+            outcome: outcome.id.clone(),
+            name: outcome.name.clone(),
+            basis: decision_basis(&(owner, &from.id, outcome, &to.id, to.kind))?,
+            to,
+            way,
+            instead,
+        });
+    }
+    Ok(result)
+}
+
+pub(super) fn decision_basis<T: Serialize>(value: &T) -> Result<String, Error> {
+    use sha2::{Digest, Sha256};
+    Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(value)?)))
+}
+
+pub(super) fn visit(
+    connection: &Connection,
+    ticket: &crate::Ticket,
+) -> Result<WorkflowVisit, Error> {
+    let latest = connection
+        .prepare_cached(
+            "SELECT COALESCE(v.visit_id, h.origin_id), COALESCE(v.since, o.created_at, h.timestamp),
+                    CASE WHEN v.visit_id IS NULL THEN v.came_with END
+               FROM ticket_history h
+               LEFT JOIN workflow_visit_details v ON v.number = h.number
+               LEFT JOIN record_origins o ON o.id = h.origin_id
+              WHERE h.ticket_id = ?1 AND h.kind = 'status' AND h.to_value = ?2
+              ORDER BY h.number DESC LIMIT 1",
+        )?
+        .query_row(params![ticket.id, ticket.status.to_string()], |row| {
+            Ok((
+                row.get::<_, Option<String>>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })
+        .optional()?;
+    let (id, since, came_with) = latest.unwrap_or_default();
+    Ok(WorkflowVisit {
+        id: id.unwrap_or_else(|| {
+            Uuid::new_v5(
+                &Uuid::NAMESPACE_OID,
+                format!("ticket-visit:{}:{}", ticket.id, ticket.status).as_bytes(),
+            )
+            .to_string()
+        }),
+        since,
+        came_with: match came_with.as_deref() {
+            Some("type") => Some(VisitChange::Type),
+            Some("project") => Some(VisitChange::Project),
+            _ => None,
+        },
+    })
+}
+
+pub(super) fn returns_to(
+    connection: &Connection,
+    ticket: &crate::Ticket,
+    visit: &WorkflowVisit,
+    steps: &[WorkflowStep],
+) -> Result<Option<super::StatusChoice>, Error> {
+    let asked_by = connection
+        .prepare_cached(
+            "SELECT from_status_id FROM record_origins
+              WHERE id = ?1 AND ticket_id = ?2 AND kind = 'status' AND to_status_id = ?3",
+        )?
+        .query_row(
+            params![visit.id, ticket.id, crate::statuses::NEEDS_INFO_STATUS_ID],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?;
+    Ok(asked_by.map(|from| {
+        from.as_ref()
+            .and_then(|id| steps.iter().find(|step| &step.id == id))
+            .or_else(|| super::placement::start(steps))
+            .map_or_else(
+                || super::placement::virtual_choice(crate::Status::Todo),
+                super::StatusChoice::from,
+            )
+    }))
+}
+
+pub(super) fn has_outcomes(connection: &Connection, step: &str) -> Result<bool, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM workflow_outcomes WHERE status_id = ?1 AND outcomes <> '[]')",
+        )?
+        .query_row([step], |row| row.get(0))?)
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TakeWorkflowOutcome {
+    /// A durable or displayed decision carries the visit it was based on.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    pub visit: Option<String>,
+    /// The CLI can name an outcome. The desktop supplies its stable ID.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    pub outcome: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    pub words: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    pub basis: Option<String>,
+}
+
+pub(crate) struct SelectedOutcome {
+    pub(crate) destination: super::StatusChoice,
+    pub(crate) named: Option<WorkflowResultOrigin>,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowResultOrigin {
+    pub id: String,
+    pub name: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<DecisionKind>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visit: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity_id: Option<String>,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionKind {
+    ChangeRequested,
+    Answered,
+    Paused,
+    Accepted,
+    Outcome,
+}
+
+pub(crate) fn choose(
+    connection: &Connection,
+    ticket: &crate::Ticket,
+    choice: &TakeWorkflowOutcome,
+) -> Result<SelectedOutcome, Error> {
+    let place = ticket.place.as_ref().ok_or_else(|| {
+        Error::ProjectStatus(format!(
+            "{} has no outcomes at its current status",
+            ticket.reference
+        ))
+    })?;
+    if choice.visit.as_ref().is_some_and(|expected| {
+        place
+            .visit
+            .as_ref()
+            .is_none_or(|visit| visit.id != *expected)
+    }) {
+        return Err(Error::ProjectStatus(format!(
+            "{} has moved on. It is at {} now.",
+            ticket.reference, place.step.name
+        )));
+    }
+    let (destination, named, basis) = if place.step.id == crate::statuses::NEEDS_INFO_STATUS_ID
+        && choice
+            .outcome
+            .as_ref()
+            .is_none_or(|name| name.eq_ignore_ascii_case("answered"))
+    {
+        let destination = place.returns_to.clone().ok_or_else(|| {
+            Error::ProjectStatus("The status that asked for an answer is still syncing.".into())
+        })?;
+        (
+            destination,
+            Some(special_result("Answered", DecisionKind::Answered)),
+            place.decision_basis.clone(),
+        )
+    } else if let Some(requested) = &choice.outcome {
+        let key = name_key(requested);
+        let selected = if let Some(way) = place.ways.iter().find(|way| way.outcome == *requested) {
+            way
+        } else {
+            let mut matches = place.ways.iter().filter(|way| name_key(&way.name) == key);
+            let found = matches.next().filter(|_| matches.next().is_none());
+            found.ok_or_else(|| refused(ticket, &place.ways))?
+        };
+        (
+            selected.to.clone(),
+            Some(WorkflowResultOrigin {
+                id: selected.outcome.clone(),
+                name: selected.name.clone(),
+                kind: Some(decision_kind(place.step.kind, selected)),
+                visit: None,
+                activity_id: None,
+            }),
+            Some(selected.basis.clone()),
+        )
+    } else if place.step.kind == crate::Status::InReview && !place.step.outcomes.is_empty() {
+        if let Some(way) = place.ways.iter().find(|way| way.way == OutcomeWay::Back) {
+            (
+                way.to.clone(),
+                Some(WorkflowResultOrigin {
+                    id: way.outcome.clone(),
+                    name: way.name.clone(),
+                    kind: Some(DecisionKind::ChangeRequested),
+                    visit: None,
+                    activity_id: None,
+                }),
+                Some(way.basis.clone()),
+            )
+        } else {
+            let owner = crate::statuses::owner_for_type(
+                connection,
+                ticket.project_id.as_deref(),
+                ticket.ticket_type.as_ref().map(|kind| kind.id.as_str()),
+            )?;
+            let steps = super::placement::owner_steps(connection, owner.as_deref())?;
+            (
+                super::back_fallback(&steps),
+                Some(special_result(
+                    "Ask for a change",
+                    DecisionKind::ChangeRequested,
+                )),
+                place.decision_basis.clone(),
+            )
+        }
+    } else {
+        return Err(refused(ticket, &place.ways));
+    };
+    if choice
+        .basis
+        .as_ref()
+        .is_some_and(|expected| Some(expected) != basis.as_ref())
+    {
+        return Err(Error::ProjectStatus(format!(
+            "The outcomes for {} changed. Review the current choices and try again.",
+            ticket.reference
+        )));
+    }
+    Ok(SelectedOutcome { destination, named })
+}
+
+fn special_result(name: &str, kind: DecisionKind) -> WorkflowResultOrigin {
+    WorkflowResultOrigin {
+        id: Uuid::new_v5(
+            &Uuid::NAMESPACE_OID,
+            format!("workflow-result:{name}").as_bytes(),
+        )
+        .to_string(),
+        name: name.into(),
+        kind: Some(kind),
+        visit: None,
+        activity_id: None,
+    }
+}
+
+fn decision_kind(status: crate::Status, way: &WorkflowWay) -> DecisionKind {
+    if way.way == OutcomeWay::Pause {
+        DecisionKind::Paused
+    } else if status == crate::Status::InReview && way.way == OutcomeWay::Back {
+        DecisionKind::ChangeRequested
+    } else if status == crate::Status::InReview
+        && (way.way == OutcomeWay::On || way.to.kind == crate::Status::Done)
+    {
+        DecisionKind::Accepted
+    } else {
+        DecisionKind::Outcome
+    }
+}
+
+pub(super) fn latest_decision(
+    connection: &Connection,
+    ticket: &str,
+    visit: &WorkflowVisit,
+) -> Result<Option<WorkflowResultOrigin>, Error> {
+    let json: Option<String> = connection
+        .prepare_cached("SELECT workflow_outcome FROM record_origins WHERE id = ?1 AND ticket_id = ?2 AND kind = 'status'")?
+        .query_row(params![visit.id, ticket], |row| row.get(0))
+        .optional()?.flatten();
+    json.map(|json| serde_json::from_str(&json).map_err(Error::from))
+        .transpose()
+}
+
+pub(crate) fn latest_decision_for_ticket(
+    connection: &Connection,
+    ticket: &crate::Ticket,
+) -> Result<Option<WorkflowResultOrigin>, Error> {
+    let Some(number) = ticket.status_history_number else {
+        return Ok(None);
+    };
+    let json: Option<String> = connection
+        .prepare_cached(
+            "SELECT o.workflow_outcome FROM ticket_history h
+             LEFT JOIN workflow_visit_details v ON v.number = h.number
+             LEFT JOIN record_origins o ON o.id = COALESCE(v.visit_id,h.origin_id)
+               WHERE h.number = ?1 AND h.ticket_id = ?2 AND h.to_value = ?3",
+        )?
+        .query_row(
+            params![number, ticket.id, ticket.status.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    json.map(|json| serde_json::from_str(&json).map_err(Error::from))
+        .transpose()
+}
+
+pub(crate) fn refused(ticket: &crate::Ticket, ways: &[WorkflowWay]) -> Error {
+    let names = ways
+        .iter()
+        .map(|way| way.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    if names.is_empty() {
+        Error::ProjectStatus(format!(
+            "{} has no available outcomes here",
+            ticket.reference
+        ))
+    } else {
+        Error::ProjectStatus(format!(
+            "{} can go by these outcomes: {names}",
+            ticket.reference
+        ))
+    }
+}
+
+pub(crate) fn status_is_configured(
+    connection: &Connection,
+    ticket: &crate::Ticket,
+    stored_status_id: Option<&str>,
+    type_id: Option<&str>,
+) -> Result<bool, Error> {
+    if let Some(status) = stored_status_id {
+        return Ok(
+            status == crate::statuses::NEEDS_INFO_STATUS_ID || has_outcomes(connection, status)?
+        );
+    }
+    let any: bool = connection
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM workflow_outcomes)")?
+        .query_row([], |row| row.get(0))?;
+    if !any {
+        return Ok(false);
+    }
+    let step = crate::statuses::default_status_for_type(
+        connection,
+        ticket.project_id.as_deref(),
+        type_id,
+        ticket.status,
+    )?;
+    step.as_deref()
+        .map(|id| has_outcomes(connection, id))
+        .transpose()
+        .map(Option::unwrap_or_default)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowDuplicateDecision {
+    pub canonical: String,
+    pub expected_canonical: String,
+    pub decisions: Vec<crate::DependencyDecision>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkflowDecision {
+    pub ticket: crate::Ticket,
+    pub activity: Option<crate::Activity>,
+    pub(crate) review_back: bool,
+    pub(crate) previous_status_number: Option<i64>,
+    pub(crate) status_history_number: Option<i64>,
+    previous_status: crate::Status,
+    previous_step: Option<String>,
+    previous_visit: WorkflowVisit,
+    duplicate: Option<WorkflowDuplicateDecision>,
+}
+
+pub(crate) fn decide_step(
+    workspace: &mut crate::Workspace,
+    reference: &str,
+    decision: TakeWorkflowOutcome,
+    duplicate: Option<WorkflowDuplicateDecision>,
+) -> Result<WorkflowDecision, Error> {
+    use crate::{TicketPatch, ticket_change as change};
+    if decision.visit.is_none() || decision.basis.is_none() {
+        return Err(Error::ProjectStatus(
+            "Read the ticket's current outcomes before deciding.".into(),
+        ));
+    }
+    workspace.in_write_scope(|workspace| {
+        let before = workspace.show_ticket(reference)?;
+        guard_review(&workspace.connection, &before.id, reference, None)?;
+        let selected = choose(&workspace.connection, &before, &decision)?;
+        let previous_visit = visit(&workspace.connection, &before)?;
+        let review_back = before.status == crate::Status::InReview
+            && (decision.outcome.is_none()
+                || before.place.as_ref().is_some_and(|place| {
+                    place.ways.iter().any(|way| {
+                        selected
+                            .named
+                            .as_ref()
+                            .is_some_and(|named| named.id == way.outcome)
+                            && way.way == OutcomeWay::Back
+                    })
+                }));
+        let previous_step = before
+            .project_status
+            .as_ref()
+            .map(|status| status.id.clone());
+        let previous_status_number = change::last_status_change(
+            &crate::write_scope::WriteScope::of(&workspace.connection),
+            &before.id,
+        )?;
+        let activity = if let Some(duplicate) = &duplicate {
+            if selected.destination.kind != crate::Status::Duplicate {
+                return Err(Error::ProjectStatus(
+                    "Choose an outcome that leads to Duplicate.".into(),
+                ));
+            }
+            workspace.mark_duplicate_reviewed(
+                reference,
+                &duplicate.canonical,
+                &duplicate.expected_canonical,
+                duplicate.decisions.clone(),
+                None,
+            )?;
+            let scope = crate::write_scope::WriteScope::of(&workspace.connection);
+            let activity = decision
+                .words
+                .as_deref()
+                .filter(|words| !words.trim().is_empty())
+                .map(|words| change::post_update_by_id(&scope, &before.id, words, None))
+                .transpose()?;
+            if let Some(result) = &selected.named {
+                crate::provenance::record_workflow_result(
+                    &scope,
+                    &before.id,
+                    activity.as_ref(),
+                    result,
+                )?;
+            }
+            activity
+                .map(|activity| crate::activities::get(&scope, &before.id, &activity.id))
+                .transpose()?
+        } else {
+            let scope = crate::write_scope::WriteScope::of(&workspace.connection);
+            let delta = change::edit(
+                &scope,
+                reference,
+                &TicketPatch {
+                    outcome: Some(decision),
+                    ..TicketPatch::default()
+                },
+                change::Mode::Single,
+            )?;
+            delta.decision_activity
+        };
+        let ticket = workspace.show_ticket(reference)?;
+        let status_history_number = change::last_status_change(
+            &crate::write_scope::WriteScope::of(&workspace.connection),
+            &ticket.id,
+        )?;
+        Ok(WorkflowDecision {
+            ticket,
+            activity,
+            review_back,
+            previous_status_number,
+            status_history_number,
+            previous_status: before.status,
+            previous_step,
+            previous_visit,
+            duplicate,
+        })
+    })
+}
+
+pub(crate) fn saved_decision(
+    connection: &Connection,
+    reference: &str,
+    id: &str,
+) -> Result<WorkflowDecision, Error> {
+    if let Some((request, outcome)) = crate::write_scope::request_outcome(connection, id)?
+        && serde_json::from_str::<serde_json::Value>(&request)?["operation"] == "decide_step"
+        && let crate::WriteResult::WorkflowDecision(saved) = serde_json::from_str(&outcome)?
+        && saved.ticket.reference == reference
+    {
+        return Ok(saved);
+    }
+    Err(Error::TicketChanged(reference.into()))
+}
+
+pub(crate) fn undo_decide_step(
+    workspace: &mut crate::Workspace,
+    reference: &str,
+    id: &str,
+) -> Result<crate::Ticket, Error> {
+    use crate::{TicketPatch, ticket_change as change, write_scope::WriteScope};
+    workspace.in_write_scope(|workspace| {
+        let saved = saved_decision(&workspace.connection, reference, id)?;
+        let current = workspace.show_ticket(reference)?;
+        guard_review(&workspace.connection, &current.id, reference, None)?;
+        let scope = WriteScope::of(&workspace.connection);
+        if current.id != saved.ticket.id
+            || current.project_id != saved.ticket.project_id
+            || current.ticket_type != saved.ticket.ticket_type
+            || current.plan_id != saved.ticket.plan_id
+            || current.project_status.as_ref().map(|status| &status.id)
+                != saved
+                    .ticket
+                    .project_status
+                    .as_ref()
+                    .map(|status| &status.id)
+            || current.status != saved.ticket.status
+            || change::last_status_change(&scope, &current.id)? != saved.status_history_number
+            || current.duplicate_of != saved.ticket.duplicate_of
+            || saved.activity.as_ref().is_some_and(|activity| {
+                crate::activities::get(&scope, &current.id, &activity.id)
+                    .as_ref()
+                    .ok()
+                    != Some(activity)
+            })
+        {
+            return Err(Error::TicketChanged(reference.into()));
+        }
+        if let Some(review) = saved.duplicate {
+            for decision in &review.decisions {
+                if decision.choice == crate::DependencyChoice::Replace {
+                    workspace.remove_dependency(
+                        &decision.edge.replacement_blocker,
+                        &decision.edge.replacement_dependent,
+                        None,
+                    )?;
+                }
+            }
+            for decision in &review.decisions {
+                if decision.choice != crate::DependencyChoice::Retain {
+                    workspace.add_dependency(
+                        &decision.edge.blocker,
+                        &decision.edge.dependent,
+                        None,
+                    )?;
+                }
+            }
+            workspace.remove_duplicate(reference, None)?;
+        } else {
+            change::edit(
+                &scope,
+                reference,
+                &TicketPatch {
+                    status: Some(saved.previous_status),
+                    project_status: saved.previous_step,
+                    ..Default::default()
+                },
+                change::Mode::UndoDecision,
+            )?;
+        }
+        let scope = WriteScope::of(&workspace.connection);
+        let latest = change::last_status_change(&scope, &current.id)?;
+        if let Some(number) = latest {
+            scope.execute(
+                "INSERT INTO workflow_visit_details(number, visit_id, since) VALUES (?1, ?2, ?3)",
+                params![number, saved.previous_visit.id, saved.previous_visit.since],
+            )?;
+        }
+        if let Some(activity) = saved.activity {
+            crate::chats::review_handoff::withdraw(&scope, &activity.id)?;
+            crate::activities::delete(&scope, &current.id, &activity.id)?;
+            crate::inbox::remove_activity_entries(&scope, &current.id, &activity.id)?;
+        }
+        crate::read_ticket(&scope, reference)
+    })
+}
+
+impl WorkflowDecision {
+    pub fn hands_off_review(&self) -> bool {
+        self.review_back && self.activity.is_some() && self.previous_status_number.is_some()
+    }
+}
+
+pub(crate) fn tracks_visit(
+    connection: &Connection,
+    fields: &BTreeMap<String, crate::SyncValue>,
+) -> Result<bool, Error> {
+    if fields.contains_key("source_provider") {
+        return Ok(true);
+    }
+    let Some(step) = crate::sync_files::text(fields, "project_status") else {
+        return Ok(false);
+    };
+    if step == crate::statuses::NEEDS_INFO_STATUS_ID {
+        return Ok(true);
+    }
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM project_statuses s
+              WHERE s.id = ?1 AND (
+                  EXISTS(SELECT 1 FROM workflows w WHERE w.id = s.project_id)
+                  OR EXISTS(SELECT 1 FROM workflow_outcomes r WHERE r.status_id = s.id)
+              ))",
+        )?
+        .query_row([step], |row| row.get(0))?)
+}
+
+pub(crate) fn current_portable_visit(
+    connection: &Connection,
+    ticket: &str,
+    kind: &str,
+) -> Result<Option<String>, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT COALESCE(v.visit_id, h.origin_id) FROM ticket_history h
+               LEFT JOIN workflow_visit_details v ON v.number = h.number
+              WHERE h.ticket_id = ?1 AND h.kind = 'status' AND h.to_value = ?2
+              ORDER BY h.number DESC LIMIT 1",
+        )?
+        .query_row(params![ticket, kind], |row| row.get(0))
+        .optional()?
+        .flatten())
+}
+
+pub(crate) fn observe_visit(
+    connection: &Connection,
+    ticket: &str,
+    kind: &str,
+    presented_step: Option<&str>,
+    origin: &str,
+) -> Result<(), Error> {
+    if current_portable_visit(connection, ticket, kind)?.as_deref() == Some(origin) {
+        return Ok(());
+    }
+    connection.execute(
+        "INSERT INTO ticket_history (
+            ticket_id, kind, from_value, to_value, sync_snapshot, origin_id, to_status_id)
+         SELECT t.id, 'status', COALESCE(o.from_status, t.status), t.status, 1, ?2, ?4
+           FROM tickets t LEFT JOIN record_origins o ON o.id = ?2
+          WHERE t.id = ?1 AND t.status = ?3 AND (
+              o.id IS NULL OR (o.kind = 'status' AND o.ticket_id = t.id AND o.to_status = t.status
+                              AND o.to_status_id IS ?4)
+          )",
+        params![ticket, origin, kind, presented_step],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn record_external_visit(
+    connection: &Connection,
+    ticket: &str,
+    status: crate::Status,
+    occurred_at: &str,
+) -> Result<(), Error> {
+    let visit = Uuid::new_v5(
+        &Uuid::NAMESPACE_OID,
+        format!("source-ticket-visit:{ticket}:{status}:{occurred_at}").as_bytes(),
+    )
+    .to_string();
+    connection.execute(
+        "INSERT INTO workflow_visit_details(number, visit_id, since)
+         SELECT number, ?2, ?3 FROM ticket_history
+          WHERE ticket_id = ?1 AND kind = 'status' ORDER BY number DESC LIMIT 1",
+        params![ticket, visit, occurred_at],
+    )?;
+    Ok(())
+}

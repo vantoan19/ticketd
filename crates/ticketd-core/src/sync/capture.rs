@@ -398,6 +398,13 @@ pub(crate) fn migrate_workflow_setup_capture(
     )
 }
 
+pub(crate) fn migrate_workflow_outcome_capture(connection: &Connection) -> Result<(), Error> {
+    capture_tables(
+        connection,
+        &[("workflow_outcomes", RecordKind::ProjectStatus, "status_id")],
+    )
+}
+
 /// Fields are never deleted, only trashed. A value has no file of its own: it travels in
 /// its ticket's.
 pub(crate) fn migrate_field_capture(connection: &Connection) -> Result<(), Error> {

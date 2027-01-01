@@ -1535,6 +1535,7 @@ impl Workspace {
                                 channel: None,
                                 source_label: None,
                                 work_action: None,
+                                outcome: None,
                             },
                             added_day: None,
                             seen_completion: None,

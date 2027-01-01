@@ -41,7 +41,7 @@ pub(super) fn start(steps: &[WorkflowStep]) -> Option<&WorkflowStep> {
         .or_else(|| steps.iter().find(|step| definitions::is_open(step.kind)))
 }
 
-fn virtual_choice(kind: Status) -> StatusChoice {
+pub(super) fn virtual_choice(kind: Status) -> StatusChoice {
     StatusChoice {
         id: definitions::builtin_id(kind),
         name: kind.to_string(),
@@ -53,6 +53,9 @@ fn virtual_choice(kind: Status) -> StatusChoice {
 }
 
 fn shown(steps: &[WorkflowStep], position: &Position) -> StatusChoice {
+    if position.step.as_deref() == Some(statuses::NEEDS_INFO_STATUS_ID) {
+        return StatusChoice::from(&outcomes::needs_info());
+    }
     position
         .step
         .as_ref()
@@ -263,7 +266,9 @@ pub(super) fn plan_setup(
         destination.type_id.clone_from(&live_type);
         let mut source_status = position.step.clone();
         let mut group = None;
-        if project_owner.is_none() {
+        if project_owner.is_none()
+            && position.step.as_deref() != Some(statuses::NEEDS_INFO_STATUS_ID)
+        {
             let old = follow(old_owners, position.type_id.as_deref(), old_types);
             let new = follow(new_owners, live_type.as_deref(), new_types);
             let old_steps = steps_for(old_owners, old.as_deref());
@@ -330,8 +335,10 @@ pub(super) fn owner_steps(
     owner: Option<&str>,
 ) -> Result<Vec<WorkflowStep>, Error> {
     let mut stmt = connection.prepare_cached(
-        "SELECT s.id, s.name, s.kind, s.color, s.is_default, COALESCE(m.start, 0)
+        "SELECT s.id, s.name, s.kind, s.color, s.is_default, COALESCE(m.start, 0),
+                o.outcomes, COALESCE(o.only_outcomes, 0)
            FROM project_statuses s LEFT JOIN workflow_steps m ON m.status_id = s.id
+           LEFT JOIN workflow_outcomes o ON o.status_id = s.id
           WHERE s.project_id IS ?1 AND s.trashed = 0
           ORDER BY s.position, s.id",
     )?;
@@ -345,6 +352,8 @@ pub(super) fn owner_steps(
             color: row.get(3)?,
             default: row.get(4)?,
             start: row.get(5)?,
+            outcomes: outcomes::deserialize(row.get(6)?)?,
+            only_outcomes: row.get(7)?,
         });
     }
     Ok(steps)
@@ -377,7 +386,8 @@ pub(super) fn plan_home(
     destination.project = project;
     destination.type_id = type_id;
     let mut group = None;
-    if old_owner != new_owner || explicit.is_some() {
+    let waiting = position.step.as_deref() == Some(statuses::NEEDS_INFO_STATUS_ID);
+    if (old_owner != new_owner && !waiting) || explicit.is_some() {
         let new_steps = owner_steps(connection, new_owner.as_deref())?;
         let (target, obvious) = if let Some((kind, id)) = explicit {
             let requested = match id {
@@ -455,6 +465,51 @@ pub(super) fn transfer_deleted_start(
     }
 }
 
+pub(super) fn transfer_deleted_outcomes(
+    change: &mut super::definitions::WorkflowWrite,
+    groups: &[MappingGroup],
+    choices: &BTreeMap<String, String>,
+) {
+    let Some(before) = &change.before else {
+        return;
+    };
+    let old = &before.workflow.steps;
+    let new = change.after.workflow.steps.clone();
+    for step in &mut change.after.workflow.steps {
+        step.outcomes.retain_mut(|outcome| {
+            let super::WorkflowOutcomeTarget::Step { id } = &mut outcome.to else {
+                return true;
+            };
+            if new.iter().any(|step| &step.id == id) {
+                return true;
+            }
+            let Some(deleted) = old.iter().find(|step| &step.id == id) else {
+                // The step may have been deleted on another computer. Keep the saved
+                // route visible with its fallback until someone chooses a target.
+                return true;
+            };
+            let target = groups
+                .iter()
+                .find(|group| {
+                    group.source.id == *id && group.workflow_id == change.after.workflow.id
+                })
+                .map(|group| {
+                    choices
+                        .get(&group.key)
+                        .and_then(|chosen| group.choices.iter().find(|choice| &choice.id == chosen))
+                        .unwrap_or(&group.suggested)
+                        .clone()
+                })
+                .unwrap_or_else(|| closest(old, &new, &deleted.into()).0);
+            if target.id == step.id || target.id.starts_with("builtin-") {
+                return false;
+            }
+            *id = target.id;
+            true
+        });
+    }
+}
+
 pub(super) fn apply_choice(
     moved: &mut Move,
     groups: &[MappingGroup],
@@ -519,7 +574,7 @@ pub(super) fn write(
     if previous.kind != destination.kind
         || (previous.step != destination.step && source_status != destination.step.as_deref())
     {
-        history::record_status_at(
+        let number = history::record_status_at(
             connection,
             &before.id,
             &previous.kind.to_string(),
@@ -528,6 +583,20 @@ pub(super) fn write(
             None,
             (source_status, destination.step.as_deref()),
         )?;
+        if !matches!(
+            events::actor(connection)?,
+            Some(events::Acting::StatusSetup)
+        ) {
+            let came_with = if previous.project != destination.project {
+                "project"
+            } else {
+                "type"
+            };
+            connection.execute(
+                "INSERT INTO workflow_visit_details(number, came_with) VALUES (?1, ?2)",
+                params![number, came_with],
+            )?;
+        }
     }
     Ok(())
 }

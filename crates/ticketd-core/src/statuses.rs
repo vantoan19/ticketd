@@ -118,6 +118,9 @@ fn migrate_origin_ids(connection: &Transaction<'_>) -> Result<(), Error> {
     Ok(())
 }
 
+/// The immutable waiting status shared by all workflow owners.
+pub(crate) const NEEDS_INFO_STATUS_ID: &str = "3e080ae5-dc6d-57cf-af73-01430aa6bbdb";
+
 /// The default status of `kind` in `project`, both SQL expressions: empty when the
 /// Project has none, so the built-in status applies.
 pub(crate) fn default_sql(project: &str, kind: &str) -> String {
@@ -438,10 +441,28 @@ enum TicketStatusRules {
     Shared,
     Chosen,
     Typed,
+    Outcomes,
 }
 
 pub(crate) fn migrate_typed_ticket_rules(connection: &Transaction<'_>) -> Result<(), Error> {
     migrate_ticket_rules(connection, TicketStatusRules::Typed)
+}
+
+pub(crate) fn install_outcome_status_rules(connection: &Transaction<'_>) -> Result<(), Error> {
+    let applying: i64 =
+        connection.query_row("SELECT applying FROM sync_capture", [], |row| row.get(0))?;
+    connection.execute("UPDATE sync_capture SET applying = 1", [])?;
+    connection.execute(
+        "INSERT INTO project_statuses (id, project_id, name, kind, color, position)
+         VALUES (?1, char(1), 'Needs info', 'Todo', 'yellow', 0)",
+        [NEEDS_INFO_STATUS_ID],
+    )?;
+    connection.execute("UPDATE sync_capture SET applying = ?1", [applying])?;
+    connection.execute_batch(&format!(
+        "CREATE INDEX tickets_waiting_for_answer ON tickets(project_status_id)
+           WHERE project_status_id = '{NEEDS_INFO_STATUS_ID}';"
+    ))?;
+    migrate_ticket_rules(connection, TicketStatusRules::Outcomes)
 }
 
 fn migrate_ticket_rules(
@@ -458,7 +479,7 @@ fn migrate_ticket_rules(
             TicketStatusRules::Separate => default_sql(&owner, &kind),
             TicketStatusRules::Shared => default_sql(&legacy_owner_sql(&owner), &kind),
             TicketStatusRules::Chosen => default_sql(&owner_sql(&owner), &kind),
-            TicketStatusRules::Typed => default_sql(
+            TicketStatusRules::Typed | TicketStatusRules::Outcomes => default_sql(
                 &owner_sql_for_type(&owner, &format!("{row}.type_id")),
                 &kind,
             ),
@@ -479,16 +500,27 @@ fn migrate_ticket_rules(
         TicketStatusRules::ProjectOnly | TicketStatusRules::Separate => "NEW.project_id".into(),
         TicketStatusRules::Shared => legacy_owner_sql("NEW.project_id"),
         TicketStatusRules::Chosen => owner_sql("NEW.project_id"),
-        TicketStatusRules::Typed => owner_sql_for_type("NEW.project_id", "NEW.type_id"),
+        TicketStatusRules::Typed | TicketStatusRules::Outcomes => {
+            owner_sql_for_type("NEW.project_id", "NEW.type_id")
+        }
     };
     let paired_columns = match rules {
-        TicketStatusRules::Typed => "status, project_id, project_status_id, type_id",
+        TicketStatusRules::Typed | TicketStatusRules::Outcomes => {
+            "status, project_id, project_status_id, type_id"
+        }
         _ => "status, project_id, project_status_id",
+    };
+    let valid_owner = if matches!(rules, TicketStatusRules::Outcomes) {
+        format!(
+            "(project_id IS {new_owner} OR (id = '{NEEDS_INFO_STATUS_ID}' AND project_id IS char(1)))"
+        )
+    } else {
+        format!("project_id IS {new_owner}")
     };
     let pair = format!(
         "NEW.project_status_id IS NOT NULL AND NOT EXISTS (
              SELECT 1 FROM project_statuses WHERE id = NEW.project_status_id
-              AND project_id IS {new_owner} AND kind = NEW.status AND trashed = 0)"
+              AND {valid_owner} AND kind = NEW.status AND trashed = 0)"
     );
     let refuse = "SELECT RAISE(ABORT, 'a ticket''s status and Project status must agree');";
     connection.execute_batch(&format!(
@@ -804,9 +836,13 @@ pub(crate) fn belongs_for_type(
     Ok(connection
         .prepare_cached(
             "SELECT EXISTS(SELECT 1 FROM project_statuses
-               WHERE id = ?1 AND project_id IS ?2 AND kind = ?3 AND trashed = 0)",
+               WHERE id = ?1 AND (project_id IS ?2 OR (id = ?4 AND project_id IS char(1)))
+                 AND kind = ?3 AND trashed = 0)",
         )?
-        .query_row(params![id, owner, kind.to_string()], |row| row.get(0))?)
+        .query_row(
+            params![id, owner, kind.to_string(), NEEDS_INFO_STATUS_ID],
+            |row| row.get(0),
+        )?)
 }
 
 /// The kind of a status, deleted ones too.

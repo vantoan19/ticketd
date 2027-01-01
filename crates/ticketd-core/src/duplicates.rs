@@ -369,6 +369,7 @@ impl Workspace {
             let source_id = tx.even_if_trashed(source)?;
             let canonical_id = tx.even_if_trashed(canonical)?;
             tx.ensure_editable(&source_id)?;
+            crate::workflows::outcomes::guard_review(tx, &source_id, source, agent)?;
             crate::source::guard_duplicate(tx, &source_id, source)?;
             tx.ensure_editable(&canonical_id)?;
             let destination = final_canonical(tx, &canonical_id)?;
@@ -736,7 +737,11 @@ impl Snapshot {
                     readiness: readiness::judge(
                         facts.status,
                         facts.trashed,
-                        facts.held,
+                        facts.held
+                            || facts
+                                .project_status
+                                .as_ref()
+                                .is_some_and(|status| status.id == statuses::NEEDS_INFO_STATUS_ID),
                         blockers.iter().map(|(_, status)| *status),
                     ),
                     unresolved: by_number(unresolved_blockers(blockers)),
@@ -792,7 +797,11 @@ impl Snapshot {
                 readiness::judge(
                     status(waiting)?,
                     facts.trashed,
-                    facts.held,
+                    facts.held
+                        || facts
+                            .project_status
+                            .as_ref()
+                            .is_some_and(|status| status.id == statuses::NEEDS_INFO_STATUS_ID),
                     statuses.iter().map(|(_, status)| *status),
                 ),
                 unresolved_blockers(statuses),
@@ -945,6 +954,13 @@ impl Workspace {
         // A savepoint composes with retryable writes, while acquiring the write lock before
         // reading ensures that the reviewed graph cannot change before commit.
         self.in_write_scope(|workspace| {
+            let ticket = crate::relationships::id(&workspace.connection, source)?;
+            crate::workflows::outcomes::guard_review(
+                &workspace.connection,
+                &ticket,
+                source,
+                agent,
+            )?;
             workspace.apply_dependency_review(
                 source,
                 canonical,

@@ -136,7 +136,7 @@ impl Workspace {
         send_request_id: &str,
     ) -> Result<ReviewHandoff, Error> {
         self.chat_write(|connection| {
-            let (sent, review_number) = ticket_change::saved_send_back(connection, reference, send_request_id)?;
+            let (sent, review_number) = ticket_change::saved_review_handoff_decision(connection, reference, send_request_id)?;
             let activity_id = &sent.activity.id;
             let scope = WriteScope::of(connection);
             if !ticket_change::send_back_is_current(&scope, reference, &sent)? {
@@ -195,7 +195,11 @@ impl Workspace {
         self.read(|workspace| {
             let connection = &workspace.connection;
             let (SendBackOutcome { activity, .. }, _) =
-                ticket_change::saved_send_back(connection, reference, send_request_id)?;
+                ticket_change::saved_review_handoff_decision(
+                    connection,
+                    reference,
+                    send_request_id,
+                )?;
             target(connection, &activity.id)?
                 .map(|target| standing(connection, &activity.id, target.chat_id))
                 .transpose()

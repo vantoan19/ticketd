@@ -40,6 +40,12 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Ticket status**: The name a ticket shows for its status kind. A Workflow or Project can supply that name. Otherwise the ticket shows the built-in name. Status changes never cascade automatically to related tickets.
 
+**Outcome**: A named result of a workflow step and the place it leads to. A result belongs to one **Visit**.
+
+**Visit**: One stay of a ticket at a workflow step, from arrival until it leaves. Moving between steps of the same **Status kind** starts a new visit.
+
+**Needs info**: A shared status of kind `Todo` where a ticket waits for one answer. A ticket there has no **Ready** or **Blocked** indicator. An answer returns it to the step that asked, or to the workflow's start if that step is gone.
+
 **Status kind**: One of `Todo`, `In progress`, `In review`, `Done`, `Canceled`, or `Duplicate`. Ready, Blocked, Plan progress, review requests and source closure read the kind. _Avoid_: category, state.
 
 **Workspace status**: A named, colored status shared by tickets without a Project and Projects that use the Workspace workflow. Each has one status kind other than `Duplicate`.
@@ -70,7 +76,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Blocking dependency**: A directed link requiring one ticket to be `Done` before another is `Ready`. `Canceled` and `Duplicate` blockers remain unresolved until removed; readiness guides selection without blocking work.
 
-**Ready / Blocked**: Derived states for non-trashed `Todo` tickets with zero (`Ready`) or one-or-more (`Blocked`) unresolved blocking dependencies.
+**Ready / Blocked**: Derived states for non-trashed `Todo` tickets outside **Needs info**, with zero (`Ready`) or one-or-more (`Blocked`) unresolved blocking dependencies.
 
 **Related tickets**: Tickets linked by shared context without implying hierarchy or blocking.
 

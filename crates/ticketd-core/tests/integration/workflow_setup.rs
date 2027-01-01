@@ -1056,3 +1056,291 @@ fn moving_2500_tickets_rolls_back_on_a_late_failure_and_succeeds_as_one_setup_ch
         2500
     );
 }
+
+#[test]
+fn a_review_lists_its_named_outcome_after_reopen() {
+    let (dir, mut workspace) = work();
+    configure_bug_workflow(&mut workspace);
+    let review = "40ccc1e8-b16c-4f4e-b2f9-f7d5dd9fe6d1";
+    let accept = "d8668b57-2922-45a8-a18e-1a971fccbb40";
+    let settings = setup_request(serde_json::json!([
+        { "kind": "save_step", "workflow": FIXING, "id": review,
+          "entries": { "name": "Your review", "kind": "In review",
+                       "outcomes": [{ "id": accept, "name": "Accept the fix",
+                                      "to": { "kind": "step", "id": BUG_DONE } }],
+                       "only_outcomes": true } }
+    ]));
+    applied(
+        workspace
+            .change_setup("configure-review", &settings)
+            .unwrap(),
+    );
+    drop(workspace);
+    let reopened = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let setup = serde_json::to_value(reopened.workflow_setup().unwrap()).unwrap();
+    let review = setup["workflows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|workflow| workflow["id"] == FIXING)
+        .unwrap()["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|step| step["id"] == review)
+        .unwrap();
+    assert_eq!(review["outcomes"][0]["name"], "Accept the fix");
+    assert_eq!(review["outcomes"][0]["to"]["id"], BUG_DONE);
+    assert_eq!(review["only_outcomes"], true);
+}
+
+#[test]
+fn only_a_person_can_move_a_ticket_or_change_its_home_at_a_configured_review() {
+    let (dir, mut workspace) = work();
+    configure_bug_workflow(&mut workspace);
+    let review = "40ccc1e8-b16c-4f4e-b2f9-f7d5dd9fe6d1";
+    let accept = "d8668b57-2922-45a8-a18e-1a971fccbb40";
+    let settings = setup_request(serde_json::json!([
+        { "kind": "save_step", "workflow": FIXING, "id": review,
+          "entries": { "name": "Your review", "kind": "In review",
+                       "outcomes": [{ "id": accept, "name": "Accept the fix",
+                                      "to": { "kind": "step", "id": BUG_DONE } }] } }
+    ]));
+    applied(
+        workspace
+            .change_setup("configure-review", &settings)
+            .unwrap(),
+    );
+    let plan = workspace.create_plan("Review another day").unwrap();
+    let project = workspace
+        .create_project("New project", dir.path().to_str().unwrap())
+        .unwrap();
+    let ticket = workspace
+        .create_ticket_with_patch("Broken link", None, None, patch(Some("Bug")))
+        .unwrap();
+    let reference = &ticket.reference;
+    let review_ticket = workspace
+        .change_ticket(
+            reference,
+            TicketPatch {
+                project_status: Some(review.into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    for mut change in [
+        TicketPatch {
+            status: Some(Status::Done),
+            ..Default::default()
+        },
+        TicketPatch {
+            status: Some(Status::Canceled),
+            ..Default::default()
+        },
+        TicketPatch {
+            ticket_type: Some(None),
+            ..Default::default()
+        },
+        TicketPatch {
+            project_id: Some(Some(project.id)),
+            ..Default::default()
+        },
+        TicketPatch {
+            plan_id: Some(Some(plan.id.clone())),
+            ..Default::default()
+        },
+    ] {
+        change.editing_agent = Some("Codex".into());
+        let error = workspace
+            .change_ticket(reference, change)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("person's review"), "{error}");
+    }
+    let canonical = workspace.create_ticket("First report").unwrap();
+    let error = workspace
+        .mark_duplicate(reference, &canonical.reference, Some("Codex"))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("person's review"), "{error}");
+    workspace.act_for_automation().unwrap();
+    let error = workspace
+        .write(
+            None,
+            WriteRequest::MovePlanTickets {
+                references: vec![reference.clone()],
+                from_plan_id: None,
+                to_plan_id: Some(plan.id),
+                skip_conflicts: true,
+            },
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("person's review"), "{error}");
+    assert_eq!(workspace.show_ticket(reference).unwrap(), review_ticket);
+}
+
+#[test]
+fn needs_info_waits_for_one_answer_and_undo_restores_the_original_visit() {
+    let (_dir, mut workspace) = work();
+    configure_bug_workflow(&mut workspace);
+    let request_info = "98226092-0181-4bd5-8836-29b8ed0e33ab";
+    let settings = setup_request(serde_json::json!([
+        { "kind": "save_step", "workflow": FIXING, "id": BUG_FIX,
+          "entries": { "outcomes": [{ "id": request_info, "name": "One question",
+                                     "to": { "kind": "needs_info" } }],
+                       "only_outcomes": true } }
+    ]));
+    applied(workspace.change_setup("add-question", &settings).unwrap());
+    let ticket = workspace
+        .create_ticket_with_patch("Broken link", None, None, patch(Some("Bug")))
+        .unwrap();
+    let reference = &ticket.reference;
+    let fixing = workspace
+        .change_ticket(
+            reference,
+            TicketPatch {
+                project_status: Some(BUG_FIX.into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let place = fixing.place.as_ref().unwrap();
+    let old_visit = &place.visit.as_ref().unwrap().id;
+    let guarded = WriteRequest::DecideStep {
+        reference: reference.clone(),
+        duplicate: None,
+        decision: ticketd_core::TakeWorkflowOutcome {
+            visit: Some(old_visit.clone()),
+            outcome: Some(request_info.into()),
+            words: Some("Which URL failed?".into()),
+            basis: Some(place.ways[0].basis.clone()),
+        },
+    };
+    let WriteResult::WorkflowDecision(paused) =
+        workspace.write(Some("pause"), guarded.clone()).unwrap()
+    else {
+        panic!("expected the waiting ticket");
+    };
+    let WriteResult::WorkflowDecision(replayed) =
+        workspace.write(Some("pause"), guarded.clone()).unwrap()
+    else {
+        panic!("expected the saved waiting ticket");
+    };
+    assert_eq!(replayed, paused);
+    assert_eq!(paused.ticket.status, Status::Todo);
+    assert_eq!(paused.ticket.availability, None);
+    assert!(
+        !workspace
+            .today_ready(0, 50)
+            .unwrap()
+            .items
+            .iter()
+            .any(|row| row.reference.as_deref() == Some(reference))
+    );
+    assert_eq!(paused.activity.unwrap().brief, "Which URL failed?");
+    let waiting = paused.ticket.place.unwrap();
+    assert_eq!(waiting.step.id, "3e080ae5-dc6d-57cf-af73-01430aa6bbdb");
+    assert_eq!(waiting.returns_to.unwrap().id, BUG_FIX);
+    assert!(
+        workspace
+            .write(Some("late"), guarded.clone())
+            .unwrap_err()
+            .to_string()
+            .contains("moved on")
+    );
+    let answer = WriteRequest::DecideStep {
+        reference: reference.clone(),
+        duplicate: None,
+        decision: ticketd_core::TakeWorkflowOutcome {
+            visit: waiting.visit.as_ref().map(|visit| visit.id.clone()),
+            outcome: None,
+            words: Some("The settings link.".into()),
+            basis: waiting.decision_basis,
+        },
+    };
+    let WriteResult::WorkflowDecision(answered) = workspace.write(Some("answer"), answer).unwrap()
+    else {
+        panic!("expected the returned ticket");
+    };
+    let returned = answered.ticket.place.unwrap();
+    assert_eq!(returned.step.id, BUG_FIX);
+    assert_ne!(returned.visit.as_ref().unwrap().id, *old_visit);
+    assert!(
+        workspace
+            .write(Some("stale-return"), guarded)
+            .unwrap_err()
+            .to_string()
+            .contains("moved on")
+    );
+    let WriteResult::Ticket(undone) = workspace
+        .write(
+            Some("undo-answer"),
+            WriteRequest::UndoDecideStep {
+                reference: reference.clone(),
+                decided: "answer".into(),
+            },
+        )
+        .unwrap()
+    else {
+        panic!("expected the restored waiting ticket");
+    };
+    assert_eq!(undone.place.unwrap().visit, waiting.visit);
+}
+
+#[test]
+fn a_waiting_visit_and_its_question_survive_workspace_sync() {
+    let mut desks = crate::support::sync_desks::Devices::new(&["Question", "Answer"]);
+    let question_id = "98226092-0181-4bd5-8836-29b8ed0e33ab";
+    let reference = {
+        let workspace = &mut desks.workspaces[0];
+        configure_bug_workflow(workspace);
+        let change = setup_request(serde_json::json!([
+            { "kind": "save_step", "workflow": FIXING, "id": BUG_FIX,
+              "entries": { "outcomes": [{
+                  "id": question_id, "name": "One question", "to": { "kind": "needs_info" }
+              }] }}
+        ]));
+        applied(workspace.change_setup("add-question", &change).unwrap());
+        let ticket = workspace
+            .create_ticket_with_patch("Broken link", None, None, patch(Some("Bug")))
+            .unwrap();
+        workspace
+            .change_ticket(
+                &ticket.reference,
+                TicketPatch {
+                    project_status: Some(BUG_FIX.into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .reference
+    };
+    desks.sync(0);
+    desks.sync(1);
+    let waiting = desks.workspaces[0]
+        .change_ticket(
+            &reference,
+            TicketPatch {
+                outcome: Some(ticketd_core::TakeWorkflowOutcome {
+                    outcome: Some("One question".into()),
+                    words: Some("Which URL failed?".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    desks.sync(0);
+    desks.sync(1);
+    desks.sync(1);
+    let remote = desks.workspaces[1].show_ticket(&reference).unwrap();
+    let ours = waiting.place.unwrap();
+    let theirs = remote.place.unwrap();
+    assert_eq!(theirs.visit.unwrap().id, ours.visit.unwrap().id);
+    assert_eq!(theirs.returns_to.unwrap().id, BUG_FIX);
+    assert_eq!(remote.availability, None);
+    let attention = desks.workspaces[1].inbox_attention().unwrap().needs_info;
+    assert_eq!(attention.len(), 1);
+    assert_eq!(attention[0].question.as_deref(), Some("Which URL failed?"));
+}

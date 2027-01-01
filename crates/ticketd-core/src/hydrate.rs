@@ -37,8 +37,9 @@ pub(crate) struct TablePresence {
 impl TablePresence {
     pub(crate) fn probe(connection: &Connection) -> Result<Self, Error> {
         Ok(connection
-            .prepare_cached(
-                "SELECT EXISTS(SELECT 1 FROM project_statuses),
+            .prepare_cached(&format!(
+                "SELECT EXISTS(SELECT 1 FROM project_statuses WHERE project_id IS NOT char(1))
+                       OR EXISTS(SELECT 1 FROM tickets WHERE project_status_id = '{}'),
                         EXISTS(SELECT 1 FROM ticket_field_values),
                         EXISTS(SELECT 1 FROM ticket_parents),
                         EXISTS(SELECT 1 FROM duplicate_tickets),
@@ -50,7 +51,8 @@ impl TablePresence {
                         EXISTS(SELECT 1 FROM ticket_attachments),
                         EXISTS(SELECT 1 FROM activities),
                         EXISTS(SELECT 1 FROM ticket_types WHERE trashed = 0)",
-            )?
+                crate::statuses::NEEDS_INFO_STATUS_ID
+            ))?
             .query_row([], |row| {
                 Ok(Self {
                     project_statuses: row.get(0)?,
@@ -1126,7 +1128,11 @@ pub(crate) fn one(connection: &Connection, reference: &str) -> Result<Ticket, Er
     ticket.availability = crate::readiness::judge(
         ticket.status,
         ticket.trashed,
-        flags.held,
+        flags.held
+            || ticket
+                .project_status
+                .as_ref()
+                .is_some_and(|status| status.id == crate::statuses::NEEDS_INFO_STATUS_ID),
         ticket.prerequisites.iter().map(|blocker| blocker.status),
     )
     .indicator();

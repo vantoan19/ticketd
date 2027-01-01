@@ -3798,7 +3798,14 @@ fn apply_issue(
                 if status == Status::Duplicate {
                     duplicates::clear(connection, &id, Some(&identity.provider))?;
                 }
-                write_status(connection, &id, status, next, &identity.provider)?;
+                write_status(
+                    connection,
+                    &id,
+                    status,
+                    next,
+                    &identity.provider,
+                    &issue.updated_at,
+                )?;
                 changed = true;
             }
             // The source may name a different canonical issue, or withdraw it, while
@@ -4009,6 +4016,7 @@ fn write_status(
     from: Status,
     to: Status,
     provider: &str,
+    observed_at: &str,
 ) -> Result<(), Error> {
     let (_, before) = statuses::of_ticket(connection, ticket_id)?;
     statuses::write_kind(connection, ticket_id, to)?;
@@ -4021,6 +4029,17 @@ fn write_status(
         provider,
     )?;
     history::set_status_ids(connection, ticket_id, before.as_deref(), after.as_deref())?;
+    let occurred = conversation::latest_lifecycle(connection, ticket_id)?
+        .filter(|(_, kind, at)| {
+            ((to == Status::Todo) == (kind == "reopened")) && at.as_str() <= observed_at
+        })
+        .map(|(_, _, at)| at);
+    crate::workflows::outcomes::record_external_visit(
+        connection,
+        ticket_id,
+        to,
+        occurred.as_deref().unwrap_or(observed_at),
+    )?;
     crate::today::record_ticket_status(connection, ticket_id, from, to, false)
 }
 
@@ -4054,6 +4073,7 @@ pub(crate) fn map_closure(
         current,
         next,
         &issue.reference.identity.provider,
+        &issue.updated_at,
     )?;
     if next == Status::Duplicate {
         set_duplicate_target(connection, ticket_id, issue)?;

@@ -92,6 +92,7 @@ fn attention_the_old_way(workspace: &Workspace) -> InboxAttention {
         closed_chat_tickets: Vec::new(),
         closed_today_todos: Vec::new(),
         open_today_ticket_todos: Vec::new(),
+        needs_info: Vec::new(),
     }
 }
 

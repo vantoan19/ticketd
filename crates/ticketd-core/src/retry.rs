@@ -688,6 +688,19 @@ write_requests! {
     } => {
         WriteResult::Ticket(workspace.apply_ticket_change(&reference, change)?)
     },
+    [RequiresId] DecideStep {
+        reference: String,
+        decision: crate::TakeWorkflowOutcome,
+        duplicate: Option<crate::WorkflowDuplicateDecision>,
+    } => WriteResult::WorkflowDecision(crate::workflows::outcomes::decide_step(
+        workspace, &reference, decision, duplicate,
+    )?),
+    [RequiresId] UndoDecideStep {
+        reference: String,
+        decided: String,
+    } => WriteResult::Ticket(crate::workflows::outcomes::undo_decide_step(
+        workspace, &reference, &decided,
+    )?),
     [RequiresId] SendBack {
         reference: String,
         brief: String,
@@ -1012,6 +1025,7 @@ pub enum WriteResult {
     UndoneTickets(crate::UndoneTickets),
     PlanTicketMove(PlanTicketMove),
     SendBack(crate::SendBackOutcome),
+    WorkflowDecision(crate::WorkflowDecision),
     TicketTag(crate::TicketTag),
     TicketTagMove(crate::AppliedTicketTagMove),
     Activity(Activity),
