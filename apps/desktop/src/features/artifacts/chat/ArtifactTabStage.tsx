@@ -30,7 +30,11 @@ import { useShownPlace } from "../use-shown-place";
 import { BesideChatContext, showBeside } from "../design/comments/beside";
 import { CanvasHeaderContext } from "../design/canvas/header";
 import { useCanvasHeader } from "../design/canvas/use-header";
+import { TimeLineContext } from "../design/versions/context";
+import { useTimeLine } from "../design/versions/use-time-line";
 import { EarlierVersion } from "../history/EarlierVersion";
+import { HistoryDialogs, type HistoryDialog } from "../history/HistoryDialogs";
+import { VersionButton } from "../history/VersionButton";
 import { tellApart } from "../history/history-words";
 import { MemberFile } from "../MemberFile";
 import { PreviewDiscussionContext } from "../preview-discussion";
@@ -184,6 +188,17 @@ export function ArtifactTabStage({
     },
   });
   const missingFiles = useMissingFiles(shown);
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [dialog, setDialog] = useState<HistoryDialog | null>(null);
+  const timeLine = useTimeLine({
+    view: shown,
+    asked: versionsOpen,
+    onAsked: setVersionsOpen,
+    onVersion: choose,
+    onDialog: setDialog,
+    onSend: discussion.sendVersion,
+    onExpand: page ? () => openPage({ expanded: true }) : undefined,
+  });
   const canvas = useCanvasHeader();
 
   // Beside a Chat, this Design's comments wait in the Chat's box.
@@ -238,11 +253,19 @@ export function ArtifactTabStage({
           ) : (
             <span className="artifact-tab-title truncate">{shown.title}</span>
           )}
-          <VersionMenu
-            view={shown}
-            onVersion={choose}
-            onExpand={page ? () => openPage({ expanded: true }) : undefined}
-          />
+          {shown.artifact_type === "design" ? (
+            <VersionButton
+              view={shown}
+              open={timeLine.open}
+              onToggle={timeLine.toggle}
+            />
+          ) : (
+            <VersionMenu
+              view={shown}
+              onVersion={choose}
+              onExpand={page ? () => openPage({ expanded: true }) : undefined}
+            />
+          )}
           {shown.artifact_type === "design" && canvas.path}
           <span className="artifact-tab-space" />
           <span className="artifact-tab-actions">
@@ -260,14 +283,16 @@ export function ArtifactTabStage({
           </span>
         </div>
         {view.failure && <RefreshFailed onRetry={() => void view.retry()} />}
-        <EarlierVersion
-          view={shown}
-          narrow={false}
-          historyOpen={false}
-          onVersion={choose}
-          onDialog={() => openPage({ choose: true })}
-          onChoose={page ? () => openPage({ choose: true }) : undefined}
-        />
+        {!timeLine.line && (
+          <EarlierVersion
+            view={shown}
+            narrow={false}
+            historyOpen={false}
+            onVersion={choose}
+            onDialog={() => openPage({ choose: true })}
+            onChoose={page ? () => openPage({ choose: true }) : undefined}
+          />
+        )}
         <MissingFilesContext value={missingFiles}>
           <PreviewDiscussionContext.Provider value={discussion.preview}>
             <CanvasHeaderContext.Provider
@@ -281,15 +306,18 @@ export function ArtifactTabStage({
                     onBack={() => at.openMember(null)}
                   />
                 ) : (
-                  <ArtifactStage
-                    view={shown}
-                    expanded={false}
-                    entry={at.entry}
-                    onPlace={(now) => {
-                      place.current = now;
-                    }}
-                  />
+                  <TimeLineContext.Provider value={timeLine.control}>
+                    <ArtifactStage
+                      view={shown}
+                      expanded={false}
+                      entry={at.entry}
+                      onPlace={(now) => {
+                        place.current = now;
+                      }}
+                    />
+                  </TimeLineContext.Provider>
                 )}
+                {timeLine.line}
               </div>
             </CanvasHeaderContext.Provider>
           </PreviewDiscussionContext.Provider>
@@ -297,6 +325,16 @@ export function ArtifactTabStage({
       </div>
       {discussion.panel}
       {discussion.dialog}
+      {dialog && (
+        <HistoryDialogs
+          dialog={dialog}
+          view={shown}
+          cover={cover.value?.thumbnail ?? null}
+          onVersion={choose}
+          onOpenArtifact={(id) => page?.({ id, version: null })}
+          onClose={() => setDialog(null)}
+        />
+      )}
       {panel === "details" && (
         <ArtifactDetails
           view={shown}

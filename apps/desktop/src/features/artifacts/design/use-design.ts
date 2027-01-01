@@ -16,32 +16,81 @@ export type DesignPreview =
   | { state: "failed"; failure: FailureDescription }
   | {
       state: "open";
+      /** The version this is the list of. */
+      versionId: string;
       status: ArtifactDesignStatus;
       /** Only a version with a usable list of screens opens a preview, a moment later. */
       session: HtmlPreviewSession | null;
     };
 
+const failedToOpen = (error: unknown, sentence?: string): DesignPreview => {
+  const failure = describeFailure(error, "open this Design");
+  return {
+    state: "failed",
+    failure: sentence ? { ...failure, sentence } : failure,
+  };
+};
+
 /**
- * The list of screens and the preview session of exactly one version. The session
- * is kept alive while this is mounted, and replaced if the desktop ended it.
+ * The list of screens and the preview session of one version. While another
+ * version of the same Design is read, the one before stays up. A session is opened
+ * only for the version the person has come to rest at (`rested`), is kept alive
+ * while this is mounted, and is replaced if the desktop ended it.
  */
 export function useDesignPreview(
   artifactId: string,
   /** None while there is no version to read. */
   versionId: string | null,
+  rested = versionId,
 ) {
   const [attempt, setAttempt] = useState(0);
   const key = `${artifactId}/${versionId}/${attempt}`;
-  const [loaded, setLoaded] = useState<{ key: string; value: DesignPreview }>();
+  const [loaded, setLoaded] = useState<{
+    artifactId: string;
+    versionId: string;
+    key: string;
+    value: DesignPreview;
+  }>();
+  const [opened, setOpened] = useState<{
+    key: string;
+    session: HtmlPreviewSession;
+  }>();
   const kept = useRef<ReturnType<typeof keepPreviewAlive>>(undefined);
   // A removed File ends its preview, so ask as soon as anything changed.
   useOnWorkspaceChange(() => kept.current?.check());
+
   useEffect(() => {
     if (!versionId) return;
     let cancelled = false;
+    const read = (value: DesignPreview) => {
+      // A list that arrives late never replaces a newer choice.
+      if (!cancelled) setLoaded({ artifactId, versionId, key, value });
+    };
+    void artifactDesign.status(artifactId, versionId).then(
+      // Frames and names are drawn from the list, before the preview is open.
+      (status) => read({ state: "open", versionId, status, session: null }),
+      (error: unknown) => read(failedToOpen(error)),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [artifactId, versionId, key]);
+
+  // Set once the version's screens are up and it is the one come to rest at.
+  const toOpen =
+    loaded?.key === key &&
+    rested === versionId &&
+    loaded.value.state === "open" &&
+    loaded.value.status.status === "ready" &&
+    loaded.value.status.design.screens.length > 0
+      ? key
+      : null;
+  useEffect(() => {
+    if (!toOpen || !versionId) return;
+    let cancelled = false;
     let token: string | undefined;
-    const close = (opened: string) =>
-      void artifactDesign.closePreview(opened).catch(() => {});
+    const close = (id: string) =>
+      void artifactDesign.closePreview(id).catch(() => {});
     const release = () => {
       kept.current?.();
       kept.current = undefined;
@@ -50,50 +99,48 @@ export function useDesignPreview(
     };
     const fail = (error: unknown, sentence?: string) => {
       if (cancelled) return;
-      const failure = describeFailure(error, "open this Design");
       setLoaded({
-        key,
-        value: {
-          state: "failed",
-          failure: sentence ? { ...failure, sentence } : failure,
-        },
+        artifactId,
+        versionId,
+        key: toOpen,
+        value: failedToOpen(error, sentence),
       });
     };
-    const open = async (status: ArtifactDesignStatus) => {
+    const open = async () => {
       const session = await artifactDesign.openPreview(artifactId, versionId);
       if (cancelled) return close(session.token);
       token = session.token;
       kept.current = keepPreviewAlive(session.token, () => {
         release();
         // The old screens stay up until the new session is there.
-        open(status).catch((error: unknown) =>
+        open().catch((error: unknown) =>
           fail(
             error,
             "It is no longer available here. Its Files may have been removed.",
           ),
         );
       });
-      setLoaded({ key, value: { state: "open", status, session } });
+      setOpened({ key: toOpen, session });
     };
-    void (async () => {
-      try {
-        const status = await artifactDesign.status(artifactId, versionId);
-        if (cancelled) return;
-        // Frames and names are drawn from the list, before the preview is open.
-        setLoaded({ key, value: { state: "open", status, session: null } });
-        if (status.status === "ready" && status.design.screens.length > 0)
-          await open(status);
-      } catch (error) {
-        fail(error);
-      }
-    })();
+    open().catch((error: unknown) => fail(error));
     return () => {
       cancelled = true;
       release();
+      setOpened(undefined);
     };
-  }, [artifactId, versionId, key]);
-  const preview: DesignPreview =
-    loaded?.key === key ? loaded.value : { state: "loading" };
+  }, [artifactId, versionId, toOpen]);
+
+  let preview: DesignPreview = { state: "loading" };
+  if (loaded?.artifactId === artifactId) {
+    const { value } = loaded;
+    // A failure of another version or try says nothing about this one.
+    if (value.state === "open")
+      preview = {
+        ...value,
+        session: opened?.key === key ? opened.session : null,
+      };
+    else if (loaded.key === key) preview = value;
+  }
   return { preview, retry: () => setAttempt((count) => count + 1) };
 }
 

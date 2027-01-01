@@ -21,6 +21,7 @@ import { skip, usePagedRead, useRead } from "@/lib/workspace-reads";
 import { ArtifactDetails, type ArtifactLinkTargets } from "./ArtifactDetails";
 import { ArtifactLibrary } from "./ArtifactLibrary";
 import { artifactLibraryRead, artifactRead } from "./artifact-reads";
+import { followsCurrent } from "./artifact-words";
 import { ArtifactStage } from "./ArtifactStage";
 import {
   ARTIFACTS_PLACE_KEY,
@@ -28,6 +29,7 @@ import {
   type ArtifactsPlace,
 } from "./artifacts-place";
 import { ArtifactViewer } from "./ArtifactViewer";
+import { useTimeLine } from "./design/versions/use-time-line";
 import { useArtifactDiscussions } from "./discussion/use-artifact-discussions";
 import { PreviewDiscussionContext } from "./preview-discussion";
 import type { ArtifactTarget } from "./organize/artifact-record";
@@ -220,11 +222,22 @@ export function ArtifactsPage({
     open: Boolean(place.discussion),
     narrow: discussionCovers,
     onOpenChange: (open) => {
-      if (open) change({ discussion: true, details: false, history: false });
+      // The time line stays: the conversation stands beside it.
+      if (open)
+        change({
+          discussion: true,
+          details: false,
+          ...(opened?.artifact_type !== "design" && { history: false }),
+        });
       // Uncovered at once, so the button under the panel can take focus back.
       else flushSync(() => change({ discussion: false }));
     },
-    onOpenVersion: (id, version) => show(id, version),
+    onOpenVersion: (id, version) =>
+      // The current version is followed, not held.
+      show(
+        id,
+        opened?.id === id && followsCurrent(opened, version) ? null : version,
+      ),
     onReviewDraft: (draftId) =>
       setDialog({ kind: "newer", draftId, reopened: true }),
     onShowPlace: (spot) => {
@@ -234,6 +247,27 @@ export function ArtifactsPage({
         spot.versionId === current_version_id ? null : spot.versionId;
       change({ open: { id, version } });
       shown.goTo(spot);
+    },
+  });
+  // A Design's versions are a time line on its canvas; the column is one step
+  // further, for what the line does not carry.
+  const lined = opened?.artifact_type === "design" && !writing;
+  const [allVersions, setAllVersions] = useState(false);
+  const column = place.history && (!lined || allVersions);
+  const timeLine = useTimeLine({
+    view: lined ? opened : undefined,
+    asked: place.history,
+    onAsked: (open) => {
+      setAllVersions(false);
+      change({ history: open, ...(open && { details: false }) });
+    },
+    onVersion: (version) => opened && show(opened.id, version),
+    onDialog: setDialog,
+    onSend: discussion.sendVersion,
+    onAll: () => {
+      setAllVersions(true);
+      discussion.hide();
+      change({ history: true, details: false });
     },
   });
   const showLibrary = narrow ? !place.open : !place.expanded;
@@ -356,7 +390,7 @@ export function ArtifactsPage({
           ref={main}
           className="artifacts-main"
           inert={
-            (panelCovers && (place.details || place.history)) ||
+            (panelCovers && (place.details || column)) ||
             (discussionCovers && place.discussion && !discussion.aside)
           }
         >
@@ -381,7 +415,8 @@ export function ArtifactsPage({
                   details={place.details}
                   expanded={place.expanded}
                   narrow={narrow}
-                  history={place.history}
+                  history={column}
+                  timeLine={timeLine}
                   onHistory={() => {
                     discussion.hide();
                     change({ history: !place.history, details: false });
@@ -461,7 +496,7 @@ export function ArtifactsPage({
           }}
         />
       )}
-      {place.history && opened && showViewer && (
+      {column && opened && showViewer && (
         <VersionHistory
           view={opened}
           attempts={attempts.value ?? EMPTY_WRITING_ATTEMPTS}
@@ -473,7 +508,9 @@ export function ArtifactsPage({
           onSend={discussion.sendVersion}
           narrow={panelCovers}
           onClose={() => {
-            change({ history: false });
+            setAllVersions(false);
+            // A Design's time line stays where it was.
+            if (!lined) change({ history: false });
             requestAnimationFrame(() =>
               main.current
                 ?.querySelector<HTMLElement>(".artifact-bar-button.is-version")

@@ -46,6 +46,7 @@ import { LeftOut } from "./LeftOut";
 import { PageMenu } from "./PageMenu";
 import { CanvasNotice } from "./floats";
 import { CanvasHeaderContext } from "./header";
+import { TimeLineContext } from "../versions/context";
 import { PlayStage } from "./PlayStage";
 import {
   ScreenMenu,
@@ -76,6 +77,10 @@ const allReady = (): FrameState => "ready";
 
 export type DesignBoardProps = {
   design: ArtifactDesign;
+  /** The saved version the list is of; the canvas keeps its place when it changes. */
+  version?: string | undefined;
+  /** An earlier version: it is looked at, not commented on. */
+  old?: boolean | undefined;
   /** Absent while no screen has arrived to preview. */
   session: HtmlPreviewSession | null;
   /** Where the pictures come from; null for work that has none yet. */
@@ -119,6 +124,8 @@ function useSettled<T>(value: T) {
 
 export function DesignBoard({
   design,
+  version,
+  old = false,
   session,
   pictures,
   frameStateOf = allReady,
@@ -161,13 +168,26 @@ export function DesignBoard({
   const [play, dispatch] = useReducer(reducer, null);
   // A flow may lead to another page, which then is the one shown.
   const playedPage = play && destinations.get(play.selected)?.page;
-  const page = playedPage ?? shownAt.page;
+  // Another version may not have the page that was shown.
+  const page =
+    playedPage ?? (laidPages.has(shownAt.page) ? shownAt.page : pages[0]!);
   const laid = laidPages.get(page)!;
   const large = destinations.size > SEARCHED;
   const [searching, setSearching] = useState<boolean | null>(null);
   // Said once per opening; closing it leaves the rest of the notices.
   const [leftOut, setLeftOut] = useState(design.omitted.length > 0);
   const [entries, setEntries] = useState(false);
+  // Which pictures have arrived, for the notice about those that have not.
+  const [arrived, setArrived] = useState<Record<string, PictureReport>>({});
+  // What was said about one version is not carried to the next.
+  const [seen, setSeen] = useState(version);
+  if (seen !== version) {
+    setSeen(version);
+    setLeftOut(design.omitted.length > 0);
+    setEntries(false);
+    setArrived({});
+    dispatch({ type: "stop" });
+  }
   const entriesOpen = leftOut && entries && !play;
   // A large Design opens with its search where there is room for both.
   const panel = searching ?? (large && size.width >= ROOMY && !shownAt.target);
@@ -180,6 +200,7 @@ export function DesignBoard({
     panel || entriesOpen || reserve ? PANEL_ROOM : 0,
     laid.notes,
     page,
+    version,
   );
   const { here } = camera;
   const texts = useMemo(() => {
@@ -226,7 +247,9 @@ export function DesignBoard({
 
   // At one screen a press picks the part under it and presses nothing on the page.
   const picking = !!marks && !play && marks.relocating;
-  const commenting = !!marks && !play && (picking || !!here);
+  // An earlier version takes no words.
+  const takesComments = !!marks && (!old || marks.relocating);
+  const commenting = takesComments && !play && (picking || !!here);
   const cancel = useRef(marks?.cancel);
   useEffect(() => {
     cancel.current = marks?.cancel;
@@ -256,8 +279,6 @@ export function DesignBoard({
   useBackLayer(!!play, stop);
   useBackLayer(picking, leaveComment);
 
-  // Which pictures have arrived, for the notice about those that have not.
-  const [arrived, setArrived] = useState<Record<string, PictureReport>>({});
   const reportPicture = useCallback((id: string, picture: PictureReport) => {
     setArrived((now) =>
       // A picture let go off screen has still arrived once.
@@ -336,7 +357,7 @@ export function DesignBoard({
     open: (id) => open(id),
     play: playable ? startPlay : undefined,
     move: arranging.move,
-    comment: marks
+    comment: takesComments
       ? {
           start: (id) => open(id),
           pick: (destination, target) => {
@@ -359,7 +380,11 @@ export function DesignBoard({
   useLayoutEffect(() => {
     latest.current = actions;
   });
-  const can = { play: playable, comment: !!marks, move: arranging.editable };
+  const can = {
+    play: playable,
+    comment: takesComments,
+    move: arranging.editable,
+  };
   const ask = hand?.ask;
   const keep = hand?.keep;
   const writable = !!hand?.writable;
@@ -438,6 +463,7 @@ export function DesignBoard({
     else camera.fit();
   };
   const header = useContext(CanvasHeaderContext);
+  const timeLine = useContext(TimeLineContext);
   const all = useRef(goAll);
   useLayoutEffect(() => {
     all.current = goAll;
@@ -519,6 +545,7 @@ export function DesignBoard({
       else if (play) stop();
       else if (entriesOpen) setEntries(false);
       else if (searchOpen) closeSearch();
+      else if (timeLine?.open) timeLine.close();
       else if (camera.canShowAll()) goAll();
       else return;
     } else if (play) return;

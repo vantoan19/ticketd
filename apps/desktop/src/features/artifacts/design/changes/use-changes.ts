@@ -87,11 +87,11 @@ export function useChanges({
   const base = changes?.comparable ? changes.base_version_id : null;
 
   const { preview } = useDesignPreview(artifactId, base);
+  // The one before stays up while another is read; it is not the base.
+  const atBase = preview.state === "open" && preview.versionId === base;
   const oldDesign =
-    preview.state === "open" && preview.status.status === "ready"
-      ? preview.status.design
-      : null;
-  const oldSession = preview.state === "open" ? preview.session : null;
+    atBase && preview.status.status === "ready" ? preview.status.design : null;
+  const oldSession = atBase ? preview.session : null;
 
   const [verdicts, setVerdicts] = useState<Record<string, Verdict>>({});
   const maybe = changes?.maybe.join("\n") ?? "";
@@ -118,6 +118,13 @@ export function useChanges({
 
   const [before, setBefore] = useState(false);
   const [flash, setFlash] = useState(true);
+  // The canvas stays while versions change: each one starts from Now.
+  const [shownFor, setShownFor] = useState(versionId);
+  if (shownFor !== versionId) {
+    setShownFor(versionId);
+    setBefore(false);
+    setFlash(true);
+  }
   const [here, setHere] = useState<string | null>(null);
   // Outlines stay until the person does something.
   const active = !!changes;

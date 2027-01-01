@@ -259,6 +259,7 @@ pub(crate) fn address(session: &PreviewSession, at: &DesignDestination) -> Optio
 /// The picture of one screen of one exact version: now when it is kept, otherwise
 /// when it has been drawn.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // Named IPC fields and the injected handles.
 pub(crate) async fn design_picture(
     app: AppHandle,
     artifact_id: String,
@@ -266,6 +267,7 @@ pub(crate) async fn design_picture(
     screen: Option<String>,
     width: u32,
     dark: bool,
+    stored: Option<bool>,
 ) -> Result<DesignPicture, BridgeFailure> {
     if !cfg!(any(target_os = "macos", windows)) {
         return Ok(DesignPicture::Unavailable);
@@ -294,6 +296,10 @@ pub(crate) async fn design_picture(
         (Some(job), None) => job,
         (None, None) => return Ok(DesignPicture::Unavailable),
     };
+    // Walking past a version draws nothing: it is asked for again where you stop.
+    if stored == Some(true) {
+        return Ok(DesignPicture::Later);
+    }
     let (answer, drawn) = oneshot::channel();
     if !add_work(&app, |queue| queue.ask(job, answer)) {
         return Ok(DesignPicture::Later);

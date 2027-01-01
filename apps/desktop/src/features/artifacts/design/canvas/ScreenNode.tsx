@@ -239,7 +239,8 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
             board={canvas.words}
           />
         )}
-        {data.commenting && here && session && frame && (
+        {/* The canvas hands a screen its data a moment after its context. */}
+        {data.commenting && canvas.comment && here && session && frame && (
           <CommentSurface
             // New words on the page: its parts are asked for again.
             key={data.texts.map((text) => text.to).join("\n")}
@@ -247,7 +248,7 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
             destination={item}
             frame={frameRef}
             onPick={(target: Target) => canvas.comment!.pick(item, target)}
-            onLeave={canvas.comment!.leave}
+            onLeave={canvas.comment.leave}
           />
         )}
         {marks && ready && (
