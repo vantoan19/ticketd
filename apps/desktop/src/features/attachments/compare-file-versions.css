@@ -107,7 +107,8 @@
     overflow: auto;
   }
 
-  .file-comparison-sides[data-text-comparison] > .file-comparison-side {
+  .file-comparison-sides[data-text-comparison]
+    :is(.file-comparison-side, .file-comparison-scroll) {
     flex: none;
   }
 

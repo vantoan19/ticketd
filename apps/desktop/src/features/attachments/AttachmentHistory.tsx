@@ -489,7 +489,7 @@ export function AttachmentHistory({
             <div>
               {pair && onCompare && (
                 <FileCompareButton
-                  pressed={comparing}
+                  pressed={Boolean(comparing)}
                   onClick={(event) => onCompare(pair, event.currentTarget)}
                 />
               )}
