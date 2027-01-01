@@ -510,6 +510,9 @@ async fn the_asked_agent_saves_one_linked_result() {
 
     let opened = desk.open().await;
     assert!(opened.may_save, "{:?}", opened.why_not);
+    // `design reply` would refuse this request, so the answer says how it is answered.
+    let note = opened.answer_note.as_deref().unwrap_or_default();
+    assert!(note.contains("takes no `design reply`"), "{note}");
     assert_eq!(opened.starts_from.version_id, desk.v1);
     assert_eq!(opened.current, None);
     assert_eq!(

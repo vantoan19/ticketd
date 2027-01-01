@@ -137,6 +137,9 @@ pub struct DesignOpened {
     pub current: Option<DesignVersion>,
     pub screens: Vec<DesignScreenFile>,
     pub asked: Vec<DesignComment>,
+    /// How what was asked is answered, when `design reply` is not the way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_note: Option<String>,
     /// What was saved, put back or left alone in the folder.
     pub folder_note: Option<String>,
     pub may_save: bool,
@@ -720,7 +723,18 @@ impl Workspace {
             ),
             Err(refused) => Some(refused.words(attempt_id.is_some())),
         };
+        // The older request with one comment takes no `design reply`.
+        let answer_note = (!mine.is_empty()
+            && mine
+                .iter()
+                .all(|&at| matches!(requests[at], Asking::Request(_))))
+        .then(|| {
+            "answer this comment in what you say at the end of your turn; it takes no \
+             `design reply`"
+                .into()
+        });
         Ok(DesignOpened {
+            answer_note,
             artifact_id: artifact_id.to_owned(),
             title: artifact.title,
             folder,
