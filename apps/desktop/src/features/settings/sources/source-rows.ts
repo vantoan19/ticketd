@@ -52,6 +52,19 @@ export function nameOfId(id: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+/** What a source calls its items. `place` is the container, never the noun. */
+export function sourceItems(source: SourceEntry["source"]) {
+  return source.presentation?.item_name ?? { one: "issue", many: "issues" };
+}
+
+/** The plugin's own word for its items opens the row of a source nobody renamed. */
+export function sourceName({ saved, source }: SourceEntry) {
+  const items = source.presentation?.item_name;
+  return items && (!saved || saved.name === source.name)
+    ? items.many.charAt(0).toUpperCase() + items.many.slice(1)
+    : (saved?.name ?? source.name);
+}
+
 export function withArticle(phrase: string): string {
   return `${/^[aeiou]/i.test(phrase) ? "An" : "A"} ${phrase}`;
 }
@@ -235,7 +248,7 @@ export function sourceRows(
       const brings = saved ? bringsIn(entry) : null;
       return {
         id: sourcePageId(entry),
-        name: saved?.name ?? source.name,
+        name: sourceName(entry),
         origin: entry.plugin_name
           ? `From ${entry.plugin_name}`
           : BUILT_IN.has(source.provider)
