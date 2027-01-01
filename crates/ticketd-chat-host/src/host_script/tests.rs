@@ -84,7 +84,8 @@ async fn claude_step_picture_expires_on_restart_and_only_metadata_survives_backu
 
     let backup_dir = tempfile::tempdir().unwrap();
     let backup = backup_dir.path().join("workspace.ticketd-backup");
-    chat.core().backup(&backup).unwrap();
+    ticketd_core::Workspace::backup_file(chat.workspace_path(), &backup).unwrap();
+    assert_no_preview_bytes(backup_dir.path(), &payloads);
     let restored_dir = tempfile::tempdir().unwrap();
     let restored_path = restored_dir.path().join("workspace.sqlite3");
     ticketd_core::Workspace::restore(&restored_path, backup).unwrap();
