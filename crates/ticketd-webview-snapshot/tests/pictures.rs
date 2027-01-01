@@ -6,7 +6,7 @@ use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tauri::{Manager, Url, test};
 use ticketd_core::DesignFaultKind::{self, Blank, CutOff, MissingFile, PageError};
@@ -27,6 +27,12 @@ const LEAVES: &str =
     "<!doctype html><p>Away</p><script>location.href='https://example.com/'</script>";
 const HUNG: &str = "<!doctype html><p>Busy</p><script>onload=()=>{for(;;){}}</script>";
 
+/// Draws, and a while later takes its thread for ever.
+const HANGS_LATER: &str =
+    "<!doctype html><p>Soon</p><script>onload=()=>setTimeout(()=>{for(;;){}},3000)</script>";
+/// Draws, and a while later reloads itself again and again.
+const RELOADS_LATER: &str =
+    "<!doctype html><p>Soon</p><script>onload=()=>setTimeout(()=>location.reload(),3000)</script>";
 /// Keeps a cookie, and one that says so when it finds it.
 const KEEPS: &str = "<!doctype html><p>Kept</p><script>document.cookie='k=1;path=/'</script>";
 const FINDS: &str =
@@ -149,7 +155,7 @@ async fn check(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
     // Opened first and kept: on Windows the app quits when its last window closes.
     let window = PictureWindow::open(app, "design-pictures-test")?;
     // Each of these is said, whatever the others and the checks after them do.
-    let failures: Vec<String> = [clean(app, base).await]
+    let failures: Vec<String> = [left_over(app, base).await, clean(app, base).await]
         .into_iter()
         .filter_map(Result::err)
         .collect();
@@ -277,6 +283,29 @@ fn plain(base: &str, path: &str) -> Result<Shot, String> {
     })
 }
 
+/// A page that hangs or reloads after its picture is not charged to the next page.
+async fn left_over(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
+    for (number, page) in ["hangs-later", "reloads-later"].into_iter().enumerate() {
+        let window = PictureWindow::open(app, &format!("design-pictures-left-{number}"))?;
+        window
+            .picture(&plain(base, page)?)
+            .await
+            .map_err(|missed| format!("{page}: {missed}"))?;
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        if let Err(Missed::NotDrawn(stage)) = window.picture(&plain(base, "page")?).await {
+            return Err(format!(
+                "after {page}, the next page is said to be: {stage}"
+            ));
+        }
+        drop(window);
+        PictureWindow::open(app, &format!("design-pictures-fresh-{number}"))?
+            .picture(&plain(base, "page")?)
+            .await
+            .map_err(|missed| format!("a new window after {page}: {missed}"))?;
+    }
+    Ok(())
+}
+
 /// A window opened after another starts with nothing stored, also while a second one
 /// is open.
 async fn clean(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
@@ -354,6 +383,8 @@ fn serve() -> String {
                     Some("/hung") => HUNG,
                     Some("/reloads") => RELOADS,
                     Some("/leaves") => LEAVES,
+                    Some("/hangs-later") => HANGS_LATER,
+                    Some("/reloads-later") => RELOADS_LATER,
                     Some("/keeps") => KEEPS,
                     Some("/finds") => FINDS,
                     Some("/never") => {

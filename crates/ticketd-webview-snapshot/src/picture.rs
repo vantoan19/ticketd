@@ -88,6 +88,8 @@ pub struct Looked {
 pub enum Missed {
     /// The page did not finish drawing in time, and how far it had got.
     NotDrawn(&'static str),
+    /// The page drawn before would not leave the window, so this one was never asked for.
+    Occupied,
     /// The preview server did not answer with the page, so what was drawn is something else.
     Refused,
     Failed(String),
@@ -99,6 +101,7 @@ impl std::fmt::Display for Missed {
             Self::NotDrawn(stage) => {
                 write!(formatter, "The page did not draw in time ({stage}).")
             }
+            Self::Occupied => formatter.write_str("The page drawn before would not leave."),
             Self::Refused => formatter.write_str("The preview did not give the page."),
             Self::Failed(reason) => formatter.write_str(reason),
         }
@@ -243,14 +246,11 @@ impl<R: Runtime> PictureWindow<R> {
 
     async fn load(&self, shot: &Shot) -> Result<(), Missed> {
         let started = Instant::now();
-        self.go(BLANK)?;
-        self.wait_for(
-            "location.href === 'about:blank' ? 'ok' : ''",
-            "ok",
-            (BLANK, shot),
-            started,
-        )
-        .await?;
+        // What the page before still does is not this page's.
+        *self.gate() = Gate::default();
+        self.leave(shot, started)
+            .await
+            .map_err(|_| Missed::Occupied)?;
         platform::frame(&self.window, shot).map_err(Missed::Failed)?;
         let origin = shot.url.origin().ascii_serialization();
         *self.gate() = Gate {
@@ -266,6 +266,18 @@ impl<R: Runtime> PictureWindow<R> {
         );
         self.wait_for(&drawn, "drawn", (shot.url.as_str(), shot), started)
             .await
+    }
+
+    /// Leaves the page drawn before.
+    async fn leave(&self, shot: &Shot, started: Instant) -> Result<(), Missed> {
+        self.go(BLANK)?;
+        self.wait_for(
+            "location.href === 'about:blank' ? 'ok' : ''",
+            "ok",
+            (BLANK, shot),
+            started,
+        )
+        .await
     }
 
     async fn snapshot(&self, shot: &Shot) -> Result<Vec<u8>, Missed> {

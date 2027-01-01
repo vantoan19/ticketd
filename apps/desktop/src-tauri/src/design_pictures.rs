@@ -513,11 +513,12 @@ impl<W> Kept<W> {
         self.window.as_ref().map(|(_, window)| window)
     }
 
-    /// Lets the window go after a picture that was missed.
-    fn let_go_if_missed<T>(&mut self, drawn: &Result<T, Missed>) {
-        if drawn.is_err() {
-            self.window = None;
-        }
+    /// Lets the window go after a picture that was missed. `true` when the job is worth
+    /// one more try: the page before it would not leave, so its own was never asked for.
+    fn try_again<T>(&mut self, drawn: &Result<T, Missed>, tried: &mut bool) -> bool {
+        let Err(missed) = drawn else { return false };
+        self.window = None;
+        *missed == Missed::Occupied && !std::mem::replace(tried, true)
     }
 }
 
@@ -563,13 +564,18 @@ async fn draw(app: AppHandle, number: usize) {
         };
         let started = Instant::now();
         let open = || pictures.open_window(&app);
+        let mut tried = false;
         let second = match work {
             Work::Screen(job) => {
-                let taken = match window.for_design(&job.artifact, open) {
-                    Some(window) => take(&pictures.previews, window, &mut versions, &job).await,
-                    None => Ok(DesignPicture::Later),
+                let taken = loop {
+                    let taken = match window.for_design(&job.artifact, open) {
+                        Some(window) => take(&pictures.previews, window, &mut versions, &job).await,
+                        None => Ok(DesignPicture::Later),
+                    };
+                    if !window.try_again(&taken, &mut tried) {
+                        break taken;
+                    }
                 };
-                window.let_go_if_missed(&taken);
                 let picture = match taken {
                     Ok(picture) => {
                         if matches!(picture, DesignPicture::Ready { .. }) {
@@ -585,13 +591,19 @@ async fn draw(app: AppHandle, number: usize) {
                 queue.second_window(number, started.elapsed())
             }
             Work::Agent(AgentShot { drawing, answer }) => {
-                let looked = match window.for_design(&drawing.design, open) {
-                    Some(window) => only_served(window.look(&drawing.shot).await, &drawing.served),
-                    None => Err(Missed::Failed(
-                        "The window that draws could not be opened.".to_owned(),
-                    )),
+                let looked = loop {
+                    let looked = match window.for_design(&drawing.design, open) {
+                        Some(window) => {
+                            only_served(window.look(&drawing.shot).await, &drawing.served)
+                        }
+                        None => Err(Missed::Failed(
+                            "The window that draws could not be opened.".to_owned(),
+                        )),
+                    };
+                    if !window.try_again(&looked, &mut tried) {
+                        break looked;
+                    }
                 };
-                window.let_go_if_missed(&looked);
                 let _ = answer.send(looked);
                 pictures.queue().agent_drawing = false;
                 pictures.more.notify_one();
@@ -914,10 +926,15 @@ mod tests {
         assert_eq!(kept.for_design("shop", &mut open), Some(&1));
         assert_eq!(kept.for_design("bank", &mut open), Some(&2));
 
-        kept.let_go_if_missed(&Ok::<(), Missed>(()));
+        let mut tried = false;
+        assert!(!kept.try_again(&Ok(()), &mut tried));
         assert_eq!(kept.for_design("bank", &mut open), Some(&2));
-        kept.let_go_if_missed(&Err::<(), _>(Missed::Refused));
+        assert!(!kept.try_again::<()>(&Err(Missed::Refused), &mut tried));
         assert_eq!(kept.for_design("bank", &mut open), Some(&3));
+        // A page that would not leave is the page before: one more try, in a new window.
+        assert!(kept.try_again::<()>(&Err(Missed::Occupied), &mut tried));
+        assert_eq!(kept.for_design("bank", &mut open), Some(&4));
+        assert!(!kept.try_again::<()>(&Err(Missed::Occupied), &mut tried));
     }
 
     #[test]
