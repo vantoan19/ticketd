@@ -244,6 +244,11 @@ export function DesignBoard({
   // An imported canvas's missing files are said once the entries are.
   const [missingSaid, setMissingSaid] = useState(!design.missing?.length);
   const lacking = !leftOut && !missingSaid;
+  /** What the camera frames the Design in: a notice takes the top of it. */
+  const framed = useMemo(
+    () => ({ ...size, noticed: leftOut || lacking }),
+    [size, leftOut, lacking],
+  );
   const missing = useMemo(
     () => new Map(design.missing?.map((each) => [each.screen, each])),
     [design],
@@ -268,7 +273,7 @@ export function DesignBoard({
   const camera = useCamera(
     laid.screens,
     laid.titles,
-    size,
+    framed,
     shownAt.target,
     // The entries of what was left out take the search's place and its room.
     panel || entriesOpen || reserve ? PANEL_ROOM : 0,
@@ -402,7 +407,6 @@ export function DesignBoard({
   // Screens that arrived while you look: all stay in view if all were, and each
   // carries a dot until you open it.
   const known = useRef<Set<string> | null>(null);
-  const showingAll = useRef(false);
   const [unseen, setUnseen] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
     const before = known.current;
@@ -411,11 +415,9 @@ export function DesignBoard({
     const added = [...destinations.keys()].filter((id) => !before.has(id));
     if (!added.length) return;
     setUnseen((now) => new Set([...now, ...added]));
-    if (showingAll.current) camera.fit();
+    // Asked of the camera now: a click just made is not drawn yet.
+    if (!camera.canShowAll()) camera.fit();
   }, [destinations, pictures?.stored, camera]);
-  useEffect(() => {
-    showingAll.current = !camera.canShowAll();
-  });
   if (here && unseen.has(here))
     setUnseen(new Set([...unseen].filter((id) => id !== here)));
   const rest = camera.rest;
