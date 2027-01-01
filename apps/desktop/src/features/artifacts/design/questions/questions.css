@@ -34,7 +34,7 @@
 }
 
 /* An Agent's own pin carries its mark, not a number. */
-.design-canvas .design-anchor[data-asks]:not([aria-current]) {
+.design-canvas .design-anchor[data-asks][data-asks] {
   background: var(--popover);
   box-shadow:
     inset 0 0 0 1.5px var(--tag-purple-glyph),

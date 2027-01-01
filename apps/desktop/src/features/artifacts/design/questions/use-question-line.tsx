@@ -15,6 +15,8 @@ function linked(
   go: () => void,
 ): ReactNode {
   const at = screen ? question.question.indexOf(screen) : -1;
+  // One about the whole Design has no place to go to.
+  if (question.pinned?.locator.kind !== "design") return question.question;
   if (!screen || at < 0)
     return (
       <button type="button" className="design-question-link" onClick={go}>
