@@ -329,6 +329,11 @@ button.talk-chapter:is(:hover, [aria-current]) {
   overflow-wrap: anywhere;
   scroll-margin: 56px 0 16px;
 }
+/* A long quoted part gives way inside the bubble instead of widening it. */
+.talk-pinned,
+.talk-pinned > span:last-child {
+  min-width: 0;
+}
 .talk-pinned:is(:hover, [aria-current]) {
   background: color-mix(in srgb, var(--foreground) 7%, transparent);
 }
