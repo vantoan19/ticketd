@@ -89,6 +89,9 @@ function backend({
           version_number: 4,
           carried_from: open.length ? 3 : null,
           choices: open,
+          by: "Codex",
+          was: { c: "Pay" },
+          buttons: ["c"],
           steps: [...kept],
           redo: false,
         }
@@ -313,6 +316,8 @@ describe("fixing a word by hand", () => {
     await atScreen();
 
     await screen.findByText("One edit needs review");
+    screen.getByText("Codex replaced “Pay” in v4. Your other edits still fit.");
+    screen.getByText("Current button");
     screen.getByText("Place order");
     screen.getByText("Pay $76");
     screen.getByText("1 edit needs review");

@@ -1,6 +1,6 @@
 /** What the line above the field and the canvas ask of the edits by hand. */
 import { createContext } from "react";
-import type { DesignChoice } from "@/lib/api/design-hand";
+import type { DesignChoice, DesignHand } from "@/lib/api/design-hand";
 import type { CombineSide } from "@/lib/api/bindings/CombineSide";
 
 export type HandLineState =
@@ -22,6 +22,8 @@ export type HandActions = {
   choices: DesignChoice[];
   /** The current version, once there is a draft. */
   number: number | null;
+  /** The draft itself, for what a newer version did to it. */
+  draft: DesignHand | null;
   decide: (choice: string, side: CombineSide) => void;
   /** The panel with the choices. */
   reviewing: boolean;

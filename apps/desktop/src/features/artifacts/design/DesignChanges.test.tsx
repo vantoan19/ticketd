@@ -22,7 +22,10 @@ import { ChatClientContext } from "@/features/chats/client";
 import { createHostChatClient } from "@/features/chats/host-client";
 import { discussions } from "@/lib/api/discussions";
 import type { DesignRequest } from "@/lib/api/design-requests";
+import { NO_ATTACHMENTS } from "@/features/chats/composer-attachments";
+import { ComposerDraft } from "@/features/chats/drafts";
 import { DesignViewer } from "./DesignViewer";
+import { BesideChatContext } from "./comments/beside";
 
 window.ResizeObserver = class {
   observe() {}
@@ -132,20 +135,23 @@ function open(
   showOriginal = vi.fn<(id: string) => void>(),
   fieldPlace: HTMLElement | null = null,
   signal?: ChangeSignal,
+  chat: { chatId: string; box: ComposerDraft } | null = null,
 ) {
   render(
     <ChatClientContext value={harnesses}>
       <TestReads {...(signal && { signal })}>
-        <PreviewDiscussionContext.Provider
-          value={{ onFacts: vi.fn(), marks: given, showOriginal, fieldPlace }}
-        >
-          <DesignViewer
-            artifactId="a"
-            versionId="v2"
-            member="index.html"
-            screen={at}
-          />
-        </PreviewDiscussionContext.Provider>
+        <BesideChatContext value={chat}>
+          <PreviewDiscussionContext.Provider
+            value={{ onFacts: vi.fn(), marks: given, showOriginal, fieldPlace }}
+          >
+            <DesignViewer
+              artifactId="a"
+              versionId="v2"
+              member="index.html"
+              screen={at}
+            />
+          </PreviewDiscussionContext.Provider>
+        </BesideChatContext>
       </TestReads>
     </ChatClientContext>,
   );
@@ -251,6 +257,24 @@ describe("what a new version changed", () => {
     expect(within(name).queryByText(`v${changes.base_number}`)).toBeNull();
     expect(screen.getByLabelText("Payment, before")).toBe(before);
     expect(before.hasAttribute("data-shown")).toBe(false);
+  });
+
+  it("offers no Resolve beside a Chat, where the line is short", async () => {
+    backend();
+    // The changed screen is open, so the line compares it and needs no link.
+    open(marks(), "payment", undefined, null, undefined, {
+      chatId: "chat",
+      box: new ComposerDraft(NO_ATTACHMENTS),
+    });
+    const said = await line(changes.note);
+    await waitFor(() =>
+      expect(screen.getByRole("radio", { name: "Before" })).not.toBeNull(),
+    );
+    expect(said.hasAttribute("data-short")).toBe(true);
+    expect(screen.queryByRole("button", { name: /^Resolve/ })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /^Show |^\d+ screens$/ }),
+    ).toBeNull();
   });
 
   it("keeps only Before and Now on the canvas while the Discussion is open", async () => {

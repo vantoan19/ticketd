@@ -180,9 +180,9 @@ pub struct DesignComment {
     pub screen: Option<String>,
     /// The part of the screen it points at, in that part's own words.
     pub part: Option<String>,
-    /// Where on the screen it points: x, y, width and height.
+    /// Where on the screen it points, in pixels of the screen or as a share of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub place: Option<[u32; 4]>,
+    pub place: Option<String>,
     /// What was said in the comment after its first words, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub earlier: Vec<String>,
@@ -952,11 +952,18 @@ impl Workspace {
                     width,
                     height,
                     ..
-                } => (
-                    Some(screen),
-                    Some(if words.is_empty() { title } else { words }),
-                    Some([x, y, width, height]),
-                ),
+                } => {
+                    let place = crate::design_messages::area(
+                        &design.screens,
+                        &screen,
+                        [x, y, width, height],
+                    );
+                    (
+                        Some(screen),
+                        Some(if words.is_empty() { title } else { words }),
+                        Some(place),
+                    )
+                }
                 FileLocator::HtmlPassage { page, quote, .. } => (on_page(&page), Some(quote), None),
                 _ => (
                     pinned.artifact.and_then(|spot| on_page(&spot.member)),

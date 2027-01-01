@@ -24,10 +24,12 @@ import {
   NO_ATTACHMENTS,
 } from "@/features/chats/composer-attachments";
 import { ChatRequestsContext } from "@/features/chats/chat-contexts";
+import { Composer } from "@/features/chats/Composer";
 import { ComposerDraft } from "@/features/chats/drafts";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import type { DesignRequest } from "@/lib/api/design-requests";
 import { ComposerDesignComments } from "./comments/ComposerDesignComments";
+import { showBeside } from "./comments/beside";
 import { DesignViewer } from "./DesignViewer";
 
 window.ResizeObserver = class {
@@ -396,6 +398,17 @@ async function field() {
 const enter = (at: Element) => fireEvent.keyDown(at, { key: "Enter" });
 
 describe("asking in the field on a Design", () => {
+  it("takes the first letter typed right after the Design opened", async () => {
+    mocked = true;
+    backend();
+    open(marks());
+    const words = await field();
+    // Opening from the library leaves the focus on what holds the canvas.
+    (document.activeElement as HTMLElement | null)?.blur();
+    fireEvent.keyDown(document.body, { key: "M" });
+    expect(document.activeElement).toBe(words);
+  });
+
   it("sends the words once, with what was in front of you", async () => {
     const at = backend();
     mocked = true;
@@ -943,28 +956,38 @@ describe("comments on a Design", () => {
     });
   });
 
-  it("sends what waits from the box of the Chat beside the Design", async () => {
+  it("sends what waits with the Send of the Chat's own box, words or none", async () => {
     const at = backend([waits({})]);
     mocked = true;
+    const box = new ComposerDraft(NO_ATTACHMENTS);
+    const onSend = vi.fn(async () => {});
+    const stops = showBeside(box, {
+      chatId: "beside",
+      artifactId: "a",
+      versionId: "v",
+      title: "Checkout",
+    });
     render(
       <TestReads>
-        <ComposerDesignComments
-          box={new ComposerDraft(NO_ATTACHMENTS)}
-          design={{
-            chatId: "beside",
-            artifactId: "a",
-            versionId: "v",
-            title: "Checkout",
-          }}
+        <Composer
+          draft={box}
+          placeholder="Message"
+          controls={(text, hasAttachments) => ({
+            send: "send",
+            enabled: text.trim() !== "" || hasAttachments,
+          })}
+          onSend={onSend}
         />
       </TestReads>,
     );
     const tray = await screen.findByRole("group", {
       name: "Comments on Checkout",
     });
-    expect(tray.textContent).toContain("Make it wider");
+    // The words first, then the part they are about.
+    expect(tray.textContent).toContain(`Make it wider ${place.words}`);
+    expect(screen.queryByRole("button", { name: /^Send comment/ })).toBeNull();
     const send = screen.getByRole<HTMLButtonElement>("button", {
-      name: "Send comment",
+      name: "Send",
     });
     await waitFor(() => expect(send.disabled).toBe(false));
     fireEvent.click(send);
@@ -976,6 +999,8 @@ describe("comments on a Design", () => {
         chat_id: "beside",
       }),
     });
+    expect(onSend).not.toHaveBeenCalled();
+    stops();
   });
 
   it("lets a click made before the page answered take the part it hit", async () => {
@@ -1566,7 +1591,13 @@ describe("a design question", () => {
   it("is answered by one of its ready answers above the field", async () => {
     const at = asking();
     open(marks());
-    fireEvent.click(await screen.findByRole("button", { name: "Yes, add it" }));
+    const yes = await screen.findByRole("button", { name: "Yes, add it" });
+    // Pressed with the keyboard: its button leaves with the question.
+    yes.focus();
+    fireEvent.click(yes);
+    expect(document.activeElement).toBe(
+      screen.getByRole("textbox", { name: "Ask" }),
+    );
     await waitFor(() => expect(at.sent("design_send")).toHaveLength(1));
     expect(at.sent("design_send")[0]).toMatchObject({
       send: {

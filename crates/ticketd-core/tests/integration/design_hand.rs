@@ -371,6 +371,11 @@ fn what_both_changed_waits_for_the_person() {
         ),
         ("Payment", "Place order", "Pay $76", true)
     );
+    // The panel says what happened to the very words.
+    assert_eq!(
+        waiting.was.get(&choice.id).map(String::as_str),
+        Some("Pay now")
+    );
     assert!(
         desk.workspace
             .save_design_hand("early", &desk.design.id, "Mine")

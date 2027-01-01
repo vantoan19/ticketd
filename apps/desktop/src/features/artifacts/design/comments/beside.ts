@@ -25,14 +25,18 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
+const tell = () => {
+  for (const listener of listeners) listener();
+};
+
 /** Tells a Chat's box which Design stands beside it, until the returned call. */
 export function showBeside(box: ComposerDraft, design: BesideDesign) {
   shown.set(box, design);
-  for (const listener of listeners) listener();
+  tell();
   return () => {
     if (shown.get(box) !== design) return;
     shown.delete(box);
-    for (const listener of listeners) listener();
+    tell();
   };
 }
 
@@ -40,14 +44,24 @@ export const useBesideDesign = (box: ComposerDraft) =>
   useSyncExternalStore(subscribe, () => shown.get(box));
 
 type Take = (words: string) => Promise<void>;
-const takers = new WeakMap<ComposerDraft, Take>();
-
-/** While comments wait beside a Chat, its box's Send hands them its words. */
-export function takeWithWords(box: ComposerDraft, take: Take) {
-  takers.set(box, take);
+const takers = new WeakMap<ComposerDraft, { take: Take; alone: boolean }>();
+/**
+ * While comments wait beside a Chat, its box's Send hands them its words. `alone`
+ * says there are comments to send, so that Send works with an empty box too.
+ */
+export function takeWithWords(box: ComposerDraft, take: Take, alone: boolean) {
+  const taker = { take, alone };
+  takers.set(box, taker);
+  tell();
   return () => {
-    if (takers.get(box) === take) takers.delete(box);
+    if (takers.get(box) !== taker) return;
+    takers.delete(box);
+    tell();
   };
 }
 
-export const takerOf = (box: ComposerDraft) => takers.get(box);
+export const takerOf = (box: ComposerDraft) => takers.get(box)?.take;
+
+/** Whether comments wait that the box's Send takes without any words. */
+export const useCommentsWait = (box: ComposerDraft) =>
+  useSyncExternalStore(subscribe, () => takers.get(box)?.alone ?? false);

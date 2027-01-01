@@ -4,6 +4,7 @@
 //! the list of screens: each names its kind, what it changes and what it expects to
 //! find there. Saving changes the text of the list and nothing else.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::{fs, io::Read as _, path::Path};
 
 use rusqlite::{Connection, OptionalExtension as _, params};
@@ -145,6 +146,12 @@ pub struct DesignHand {
     pub carried_from: Option<u32>,
     /// What both sides changed, for the person to decide. Nothing is saved before.
     pub choices: Vec<CombineChoice>,
+    /// Who saved the current version; absent for a person.
+    pub by: Option<String>,
+    /// By choice: the words as they were before both changes, where words were changed.
+    pub was: BTreeMap<String, String>,
+    /// The choices that are about the words of a button.
+    pub buttons: BTreeSet<String>,
     /// The steps in effect, oldest first.
     pub steps: Vec<Vec<DesignEdit>>,
     /// Something was undone and can be done again.
@@ -264,6 +271,11 @@ impl Workspace {
             number(&draft.version_id)?
         };
         let version_number = number(&current)?.ok_or_else(|| refused("the version is gone"))?;
+        let by = self
+            .artifact(artifact_id, Some(&current))?
+            .version
+            .origin
+            .agent();
         // Everything in it is there already, such as after a save that was cut off.
         if carried.steps.is_empty() && carried.choices.is_empty() && !redo {
             return Ok(None);
@@ -274,6 +286,9 @@ impl Workspace {
             version_number,
             carried_from,
             choices: carried.choices,
+            by,
+            was: carried.was,
+            buttons: carried.buttons,
             steps: carried.steps,
             redo,
         }))
@@ -286,6 +301,8 @@ impl Workspace {
             return Ok(Carried {
                 steps: draft.kept().to_vec(),
                 choices: Vec::new(),
+                was: BTreeMap::new(),
+                buttons: BTreeSet::new(),
             });
         }
         self.carry_design_hand(

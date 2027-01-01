@@ -2,6 +2,7 @@ import { ComposerNotes } from "@/features/chats/shared-notes";
 import {
   takerOf,
   useBesideDesign,
+  useCommentsWait,
 } from "@/features/artifacts/design/comments/beside";
 import { ComposerDesignComments } from "@/features/artifacts/design/comments/ComposerDesignComments";
 import { createPortal } from "react-dom";
@@ -171,6 +172,7 @@ export function Composer({
   );
   const draft = sharedDraft ?? localDraft;
   const design = useBesideDesign(draft);
+  const commentsWait = useCommentsWait(draft);
   const { attachments } = draft;
   const {
     text: draftText,
@@ -259,7 +261,10 @@ export function Composer({
     item.state === "ready" ? [item.content] : [],
   );
   const waiting = receivingClipboardFiles || items.length !== files.length;
-  const own = controls(text, items.length > 0);
+  // Comments waiting beside the Chat are enough to send. Files or an answer
+  // go without them.
+  const comments = commentsWait && !answeringQuestion && items.length === 0;
+  const own = controls(text, items.length > 0 || comments);
   // A new Chat does not wait for this one's turn: Send only, never Queue or Steer.
   const available: ComposerControls = continuing
     ? { send: "send", enabled: text.trim() !== "" || items.length > 0 }
@@ -295,7 +300,7 @@ export function Composer({
       receivingClipboardFiles ||
       current.items.length !== selected.length ||
       (answeringQuestion && (action !== onSend || current.items.length > 0)) ||
-      (!allowEmptySubmit && !message && !selected.length)
+      (!allowEmptySubmit && !comments && !message && !selected.length)
     )
       return;
     const links = linksOf(
@@ -305,7 +310,7 @@ export function Composer({
     );
     // Comments that wait on the Design beside this Chat go in the same message.
     const take = design && !selected.length ? takerOf(draft) : undefined;
-    if (take && message && !answeringQuestion) {
+    if (take && (message || comments) && !answeringQuestion) {
       draft.save("send", () => take(message), false);
       return;
     }
@@ -344,7 +349,7 @@ export function Composer({
     )
       submit(onSend);
   });
-  const hasInput = text.trim() !== "" || items.length > 0;
+  const hasInput = text.trim() !== "" || items.length > 0 || comments;
   const replaceQueueWithStop =
     Boolean(onStop) && state.send === "queue" && !hasInput;
   const primary = state.send === "queue" ? onQueue : onSend;
