@@ -12457,3 +12457,51 @@ async fn today_second_agent_gets_its_own_git_worktree_or_a_warning_in_a_shared_f
         }
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_chat_started_from_a_design_is_named_after_it() {
+    let f = Fixture::new().await;
+    let file = f.dir.path().join("canvas.html");
+    std::fs::write(&file, "<h1>Bag</h1>").unwrap();
+    let artifact = f
+        .core()
+        .save_artifact(
+            "save",
+            ticketd_core::NewArtifact {
+                title: "Checkout".into(),
+                summary: None,
+                artifact_type: ticketd_core::ArtifactType::Design,
+                members: vec![ticketd_core::NewArtifactMember {
+                    name: Some("canvas.html".into()),
+                    role: "page".into(),
+                    source: ticketd_core::ArtifactSource::Path(file),
+                }],
+                primary: Some("canvas.html".into()),
+                agent: None,
+                alternative_of: None,
+                note: None,
+            },
+        )
+        .unwrap();
+    let send = super::participation::DesignSendInput {
+        request_id: uuid::Uuid::new_v4().to_string(),
+        artifact_id: artifact.id,
+        version_id: artifact.current_version_id,
+        discussion_ids: Vec::new(),
+        chat_id: None,
+        agent_id: None,
+        harness_id: Some("codex".into()),
+        continues: None,
+        words: Some("Make this change to Checkout:".into()),
+        looking: None,
+        answers: None,
+        model: None,
+        effort: None,
+        permission: None,
+    };
+
+    let created = f.chats.send_design_changes(send).await.unwrap();
+
+    let chat = f.core().chat(&created.chat_id).unwrap();
+    assert_eq!(chat.title.as_deref(), Some("Checkout"));
+}

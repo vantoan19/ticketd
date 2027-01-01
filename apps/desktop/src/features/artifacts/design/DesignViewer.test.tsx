@@ -333,6 +333,51 @@ describe("a Design on its canvas", () => {
     ).toBe("no");
   });
 
+  it("stops counting pictures when another version shows the same ones", async () => {
+    backend();
+    const { rerender } = render(viewer());
+    await waitFor(() =>
+      expect(document.querySelectorAll("[data-screen] img")).toHaveLength(3),
+    );
+    rerender(
+      <TestReads>
+        <DesignViewer artifactId="a" versionId="v2" />
+      </TestReads>,
+    );
+    // Longer than it takes the count to be worth a word.
+    await act(() => new Promise((done) => setTimeout(done, 2_200)));
+    expect(screen.queryByText(/pictures ready/)).toBeNull();
+  });
+
+  it("stands a screen opened from the search in the middle", async () => {
+    // Wide enough that a panel at the right would push the screen aside.
+    backend({
+      screens: Array.from({ length: 40 }, (_, at) => ({
+        id: `s${at}`,
+        title: `Screen ${at}`,
+        width: 800,
+        height: 500,
+        destination: at_(`s${at}`),
+      })),
+      states: [],
+      flows: [],
+    });
+    render(viewer());
+    const find = await screen.findByRole("searchbox", {
+      name: "Find a screen",
+    });
+    fireEvent.change(find, { target: { value: "screen 37" } });
+    fireEvent.keyDown(find, { key: "Enter" });
+    const world = () =>
+      document.querySelector<HTMLElement>(".react-flow__viewport")!.style
+        .transform;
+    const fromList = world();
+    // Where a click puts it, with no search over the canvas.
+    fireEvent.keyDown(canvas(), { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "Screen 37" }));
+    expect(world()).toBe(fromList);
+  });
+
   it("searches a large Design and opens what was found", async () => {
     const many = {
       screens: Array.from({ length: 40 }, (_, at) => ({

@@ -113,7 +113,7 @@ impl Workspace {
             base_version_id: before.id.clone(),
             base_number: before.number,
             note: version.note.clone(),
-            by: version.origin.actor.clone(),
+            by: version.origin.agent(),
             comparable: false,
             added: Vec::new(),
             removed: Vec::new(),

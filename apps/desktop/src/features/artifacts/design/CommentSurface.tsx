@@ -23,6 +23,8 @@ import type { Destination } from "./design-model";
 
 /** A shorter drag is a click. */
 const DRAG = 5;
+/** How long a click waits for the page to say what stands where. */
+const ANSWER_MS = 1_000;
 
 export type Target =
   | { element: HtmlPreviewElement; x: number; y: number }
@@ -60,13 +62,36 @@ export function CommentSurface({
   // While a box is open its outline says which part; nothing else is named.
   const boxed = !!useContext(CommentsContext)?.open;
   const presses = useRef(0);
+  // A click that came before the page's first answer waits for it.
+  const answered = useRef(false);
+  const waiting = useRef<{
+    take: (parts: HtmlPreviewElement[]) => void;
+    timer: number;
+  } | null>(null);
   const bridge = useHtmlPreviewBridge(session, frame, {
-    onElements: setElements,
+    onElements: (parts) => {
+      answered.current = true;
+      setElements(parts);
+      const click = waiting.current;
+      if (!click) return;
+      waiting.current = null;
+      window.clearTimeout(click.timer);
+      click.take(parts);
+    },
   });
+  useEffect(() => () => window.clearTimeout(waiting.current?.timer), []);
   const ask = useRef(bridge.listElements);
   useEffect(() => {
     ask.current = bridge.listElements;
   });
+  // A box that closes gives the keys back to the screen, where they were.
+  const surface = useRef<HTMLDivElement>(null);
+  const had = useRef(boxed);
+  useEffect(() => {
+    if (had.current && !boxed && document.activeElement === document.body)
+      surface.current?.focus({ preventScroll: true });
+    had.current = boxed;
+  }, [boxed]);
   // The page may still be loading, so it is asked again when it has.
   useEffect(() => {
     const element = frame.current;
@@ -140,9 +165,10 @@ export function CommentSurface({
       else whole();
     } else if (event.key === "Tab") {
       // Tab walks through the parts in reading order and leaves at either end.
+      // The page may have been asked again, so a part is known by its place.
       const next =
         (hover
-          ? elements.indexOf(hover)
+          ? elements.findIndex((each) => each.selector === hover.selector)
           : event.shiftKey
             ? elements.length
             : -1) + (event.shiftKey ? -1 : 1);
@@ -157,6 +183,7 @@ export function CommentSurface({
 
   return (
     <div
+      ref={surface}
       className="design-point"
       role="application"
       aria-label={`Comment on ${destination.title}. Tab chooses a part, Enter comments. Click a part, or drag to mark an area.`}
@@ -198,9 +225,23 @@ export function CommentSurface({
           onPick({ element: null, ...box });
           return;
         }
-        const element = elementAt(elements, to.x, to.y);
-        if (element) pick(element, to.x, to.y);
-        else whole();
+        const take = (parts: HtmlPreviewElement[]) => {
+          const element = elementAt(parts, to.x, to.y);
+          // Where the keys go on from, once the box is closed.
+          setHover(element);
+          if (element) pick(element, to.x, to.y);
+          else whole();
+        };
+        if (answered.current) return take(elements);
+        window.clearTimeout(waiting.current?.timer);
+        waiting.current = {
+          take,
+          timer: window.setTimeout(() => {
+            waiting.current = null;
+            take([]);
+          }, ANSWER_MS),
+        };
+        bridge.listElements();
       }}
       onPointerCancel={stopDrawing}
     >

@@ -20,7 +20,7 @@ export type Destination = {
  * open preview yet, being written, still to be written, or never written.
  */
 export type FrameState =
-  "ready" | "loading" | "writing" | "planned" | "missing";
+  "ready" | "loading" | "writing" | "planned" | "missing" | "kept";
 
 export const OTHER_LANE = "";
 

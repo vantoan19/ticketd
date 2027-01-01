@@ -208,6 +208,14 @@ function Viewed({
     design: saved,
     session,
     old,
+    // Comments of the version before are "older" ones on this one.
+    pins: discussion?.marks && [
+      ...discussion.marks.pins.map(({ locator, items }) => ({
+        locator,
+        ids: items?.map((each) => each.id) ?? [],
+      })),
+      ...(discussion.marks.older ?? []),
+    ],
   });
   const moved = useMovedPins(drawn, discussion?.marks);
   const comments = useCanvasComments({

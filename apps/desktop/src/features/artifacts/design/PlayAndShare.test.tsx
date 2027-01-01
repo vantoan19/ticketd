@@ -133,6 +133,32 @@ afterEach(() => {
 });
 
 describe("Play", () => {
+  it("shows the screen's picture until its page has drawn", async () => {
+    await open();
+    click("Play");
+    const cover = () => document.querySelector(".design-play-cover");
+    await waitFor(() => expect(cover()?.querySelector("img")).toBeTruthy());
+    fireEvent.load(document.querySelector(".design-play-stage iframe")!);
+    await waitFor(() => expect(cover()).toBeNull());
+    click("Next screen");
+    expect(cover()).not.toBeNull();
+  });
+
+  it.each([0, 1, 2])(
+    "is named Play, with a word that can leave, where there are %i flows",
+    async (count) => {
+      await open({
+        ...design,
+        flows: Array.from({ length: count }, (_, at) => ({
+          ...design.flows[0]!,
+          id: `f${at}`,
+        })),
+      });
+      const button = screen.getByRole("button", { name: "Play" });
+      expect(button.querySelector(".design-word")?.textContent).toBe("Play");
+    },
+  );
+
   it("walks a flow that shows a screen twice, goes back by those steps, and leaves you at the screen reached", async () => {
     await open();
     click("Play");

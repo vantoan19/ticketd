@@ -306,10 +306,13 @@ export function DesignBoard({
       );
     dispatch({ type: "stop" });
   };
-  const openAnywhere = (id: string) => {
+  // At a screen, the search that opened by itself is gone: only a panel that
+  // stays takes room.
+  const stays = searching || entriesOpen || reserve ? PANEL_ROOM : 0;
+  const openAnywhere = (id: string, room = stays) => {
     const on = destinations.get(id)?.page;
     if (on === undefined) return;
-    if (on === page) camera.openScreen(id);
+    if (on === page) camera.openScreen(id, true, room);
     else setShownAt({ page: on, target: id });
   };
   // You leave Play at the screen you reached.
@@ -366,15 +369,20 @@ export function DesignBoard({
   useBackLayer(!!play, leavePlay);
   useBackLayer(picking, leaveComment);
 
-  const reportPicture = useCallback((id: string, picture: PictureReport) => {
-    setArrived((now) =>
-      // A picture let go off screen has still arrived once.
-      now[id] === picture ||
-      (picture === "none" && (now[id] === "ready" || !(id in now)))
-        ? now
-        : { ...now, [id]: picture },
-    );
-  }, []);
+  // New for each version: a picture that stays up is then reported anew.
+  const reportPicture = useCallback(
+    (id: string, picture: PictureReport) => {
+      void version;
+      setArrived((now) =>
+        // A picture let go off screen has still arrived once.
+        now[id] === picture ||
+        (picture === "none" && (now[id] === "ready" || !(id in now)))
+          ? now
+          : { ...now, [id]: picture },
+      );
+    },
+    [version],
+  );
   const unpictured =
     !pictures || Object.values(arrived).includes("unsupported");
 
@@ -512,6 +520,7 @@ export function DesignBoard({
           // Escape closes a column first, then the screen.
           leave: () => {
             if (picking) leaveComment();
+            else if (comments?.open) comments.close();
             else if (!closeBackLayer(LAYER.column)) goAll();
           },
         }
@@ -743,7 +752,8 @@ export function DesignBoard({
                       <ScreenSearch
                         sections={sections}
                         onOpen={(id) => {
-                          open(id);
+                          // The search closes, so it takes no room there.
+                          open(id, reserve ? PANEL_ROOM : 0);
                           closeSearch();
                         }}
                         onClose={closeSearch}
@@ -758,6 +768,7 @@ export function DesignBoard({
         {play && playing && session && (
           <PlayStage
             session={session}
+            pictures={pictures}
             destination={playing}
             step={play.at}
             steps={stepsOf(design, play.flow, reading).length}

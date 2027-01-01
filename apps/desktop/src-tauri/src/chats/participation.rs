@@ -99,6 +99,8 @@ pub(super) enum Follows {
     Design {
         changes: Box<DesignChanges>,
         continues: Option<String>,
+        /// The Design's title, which names a Chat that continues no other.
+        title: String,
     },
 }
 
@@ -299,8 +301,14 @@ impl Chats {
                         effort: input.effort,
                         permission: input.permission,
                     };
+                    let title = workspace.artifact(&changes.artifact_id, None)?.title;
                     let changes = Box::new(changes);
-                    Ok((new, Follows::Design { changes, continues }))
+                    let follows = Follows::Design {
+                        changes,
+                        continues,
+                        title,
+                    };
+                    Ok((new, follows))
                 })
                 .await
                 .map_err(|error| failed(error.to_string()))??;

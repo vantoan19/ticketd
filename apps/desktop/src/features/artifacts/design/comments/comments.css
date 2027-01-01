@@ -504,6 +504,12 @@
   font-size: var(--text-row);
   line-height: var(--text-row-line);
 }
+/* The hint is one line, cut where the field is narrow. */
+.design-field-row textarea:placeholder-shown {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .design-field:has(textarea:focus) {
   outline: 1px solid var(--control-boundary);
   outline-offset: -1px;

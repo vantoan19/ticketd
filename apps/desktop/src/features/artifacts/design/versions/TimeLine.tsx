@@ -14,19 +14,15 @@ import {
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
-import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useNow } from "@/lib/use-now";
 import { savedAgo } from "../../history/history-words";
+import { useHarnessNamed } from "../changes/use-harness-named";
 import type { DesignVersion } from "./use-versions";
 import "./timeline.css";
 
 function Maker({ version }: { version: DesignVersion }) {
-  // A save names its maker by the harness's name or, from the CLI, by its id.
-  const by = version.by?.toLowerCase();
-  const harness = useHarnessCatalog().find(
-    (each) => each.name.toLowerCase() === by || each.id === by,
-  );
+  const harness = useHarnessNamed(version.by);
   if (harness)
     return (
       <HarnessMark

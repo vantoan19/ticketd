@@ -685,7 +685,6 @@ pub(super) fn is_being_written(connection: &Connection, artifact_id: &str) -> Re
     )?)
 }
 
-/// A Chat ended: what it was writing is unfinished. Runs inside the caller's write.
 /// Whether the person stopped, in one of these turns, the unfinished version that this
 /// Chat writes of an Artifact.
 pub(crate) fn stopped_in(
@@ -703,6 +702,7 @@ pub(crate) fn stopped_in(
         .query_row(params![artifact_id, chat_id, turn_id], |row| row.get(0))?)
 }
 
+/// A Chat ended: what it was writing is unfinished. Runs inside the caller's write.
 pub(crate) fn end_for_chat(connection: &Connection, chat_id: &str) -> Result<usize, Error> {
     if !backup::table_exists(connection, "artifact_attempts")? {
         return Ok(0);

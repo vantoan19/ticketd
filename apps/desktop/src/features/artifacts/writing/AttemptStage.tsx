@@ -1,8 +1,9 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
 import { useChatClient } from "@/features/chats/client-core";
+import { artifactDesign } from "@/lib/api/artifact-design";
 import {
   artifactAttempts,
   type ArtifactAttempt,
@@ -191,6 +192,34 @@ export function AttemptStage({
   );
 }
 
+const NO_SCREENS: ReadonlySet<string> = new Set();
+
+/** The screens of the version this one started from, once it stopped. */
+function useScreensBefore({
+  artifact_id,
+  starting_version_id,
+  state,
+}: ArtifactAttemptDetail) {
+  const stopped = state !== "writing";
+  const [read, setRead] = useState(NO_SCREENS);
+  useEffect(() => {
+    if (!stopped || !artifact_id || !starting_version_id) return;
+    let wanted = true;
+    artifactDesign.status(artifact_id, starting_version_id).then(
+      (found) => {
+        if (wanted && found.status === "ready")
+          setRead(new Set(found.design.screens.map(({ id }) => id)));
+      },
+      // Without it every screen that was not written says so.
+      () => {},
+    );
+    return () => {
+      wanted = false;
+    };
+  }, [artifact_id, starting_version_id, stopped]);
+  return read;
+}
+
 /** Every declared screen in its place, over a preview of those that arrived. */
 function Places({
   detail,
@@ -213,13 +242,14 @@ function Places({
       ]),
   );
   const preview = useAttemptPreview(detail.id, contents);
+  const had = useScreensBefore(detail);
   const screenOf = (id: string) =>
     design.states.find((state) => state.id === id)?.screen ?? id;
   const stateOf = (id: string): FrameState => {
     const screen = screenOf(id);
     if (preview.screens.has(screen)) return "ready";
     if (contents.has(screen)) return "loading";
-    if (detail.state !== "writing") return "missing";
+    if (detail.state !== "writing") return had.has(screen) ? "kept" : "missing";
     return screen === detail.missing[0] ? "writing" : "planned";
   };
   return (

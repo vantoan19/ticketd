@@ -319,6 +319,7 @@ export function useArtifactDiscussions({
                   number: group.number,
                   locator: first.file!.pinned.locator,
                   count: earlier.length,
+                  ids: earlier.map((item) => item.id),
                   current: false,
                   versionNumber: first.file!.version_number!,
                 },
