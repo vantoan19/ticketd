@@ -308,6 +308,7 @@ const LAZY_ASYNC_METHODS = [
   "exportAttachment",
   "queue",
   "sharedNotes",
+  "sentDesigns",
   "folderFiles",
   "removeQueued",
   "reorderQueued",

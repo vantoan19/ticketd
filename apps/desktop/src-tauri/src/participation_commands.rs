@@ -7,15 +7,15 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter as _, State};
 use ticketd_core::{
     AgentRequest, AgentWork, ChangeRequest, ChangeTarget, ChatAgents, ChatLink, ContextSection,
-    DesignDraft, DesignRequests, DesignWaiting, Discussion, DiscussionHistory, DiscussionOutcome,
-    DiscussionSource, MessageReferences, NewSelection, Ticket,
+    DesignDraft, DesignRequests, DesignSentLine, DesignWaiting, Discussion, DiscussionHistory,
+    DiscussionOutcome, DiscussionSource, MessageReferences, NewSelection, Ticket,
 };
 
 use super::{BridgeFailure, open_workspace};
 use crate::chat_commands::ChatBridge;
 use crate::chats::{
-    AgentSend, ArtifactAsk, ChatFailure, ContinueChatInput, Created, DesignSendInput, FileAsk,
-    LinkRef, StartTicketInput, asked_on,
+    AgentSend, ArtifactAsk, ChatFailure, ContinueChatInput, Created, DesignAnswerersView,
+    DesignSendInput, FileAsk, LinkRef, StartTicketInput, asked_on,
 };
 
 /// Enough recent questions to fill every list; older ones are found in their discussion.
@@ -214,6 +214,23 @@ async fn design_send(
     bridge.chats().send_design_changes(send).await
 }
 
+/// Who can answer a request from a Design.
+#[tauri::command]
+async fn design_answerers(
+    bridge: State<'_, ChatBridge>,
+    artifact_id: String,
+) -> Result<DesignAnswerersView, ChatFailure> {
+    bridge.chats().design_answerers(artifact_id).await
+}
+
+/// The context lines of a Chat's messages that were sent from a Design.
+#[tauri::command]
+fn design_sent_lines(chat_id: String) -> Result<Vec<DesignSentLine>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.design_sent_lines(&chat_id))
+        .map_err(BridgeFailure::from)
+}
+
 /// The Sends of a Design and where each stands.
 #[tauri::command]
 fn design_requests(artifact_id: String) -> Result<DesignRequests, BridgeFailure> {
@@ -352,6 +369,8 @@ command_family![
     discussion_change_requests: blocking,
     design_requests: blocking,
     design_send,
+    design_answerers,
+    design_sent_lines: blocking,
     design_waiting: blocking,
     design_waiting_keep: blocking,
     design_waiting_delete: blocking,

@@ -187,6 +187,7 @@ impl Desk {
                     version_id: artifact.version.id.clone(),
                     discussion_ids: vec![discussion.clone(), other],
                     agent_id: None,
+                    ..DesignChanges::default()
                 };
                 let chat_id = workspace.create_chat(Some("chat"), chat).unwrap().id;
                 workspace
@@ -933,6 +934,7 @@ async fn a_comment_on_its_way_is_not_sent_twice_and_a_send_taken_back_is_gone() 
         version_id: desk.v1.clone(),
         discussion_ids: vec![desk.discussion.clone()],
         agent_id: None,
+        ..DesignChanges::default()
     };
 
     let twice = desk
@@ -988,6 +990,7 @@ async fn a_send_into_a_saved_agents_chat_is_that_agents_to_save() {
         version_id: desk.v1.clone(),
         discussion_ids: vec![desk.discussion.clone()],
         agent_id: None,
+        ..DesignChanges::default()
     };
     desk.workspace()
         .prepare_design_changes("send", &desk.chat, &changes)

@@ -556,7 +556,7 @@ pub(crate) fn turns_answering(
 
 /// Where a turn was cut off or failed and the person went on with Continue, the outcome
 /// of its messages is the later turn's: the turns for which that is so, with that turn.
-fn continued_turns(
+pub(crate) fn continued_turns(
     connection: &Connection,
     turns: &[String],
 ) -> Result<HashMap<String, String>, Error> {

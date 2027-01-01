@@ -1,73 +1,81 @@
 /**
- * The field at the bottom of the canvas: what waits, who answers and Send. Words
- * typed here without a pin come with a later step.
+ * The field at the bottom of the canvas: who answers, what waits, your words and Send.
  */
-import { useState } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import type { DesignWaiting } from "@/lib/api/design-waiting";
-import { sendingWords } from "./part";
-import { toSend, type Send } from "./use-send";
+import { ArrowUp } from "@/lib/icons";
+import { destinationsOf } from "../design-model";
+import type { CanvasComments } from "./context";
+import { lookingAt } from "./looking";
+import { toSend } from "./use-send";
+import { WhoAnswers } from "./WhoAnswers";
+
+/** The screen the person is at. The canvas marks it on its viewer as it moves. */
+function useHere(viewer: Element | null) {
+  const subscribe = useCallback(
+    (changed: () => void) => {
+      const watch = new MutationObserver(changed);
+      if (viewer) watch.observe(viewer, { attributeFilter: ["data-here"] });
+      return () => watch.disconnect();
+    },
+    [viewer],
+  );
+  return useSyncExternalStore(
+    subscribe,
+    () => viewer?.getAttribute("data-here") ?? null,
+  );
+}
+
+/** What was typed, by Design, so that leaving the canvas loses nothing. */
+const typed = new Map<string, string>();
 
 export function CommentField({
   inChat,
-  waiting,
-  send,
-  removed,
-  onSend,
-  onOpen,
-  onDelete,
-  onUndo,
+  comments,
 }: {
   /** The comments wait in the Chat's box, so there is no second field here. */
   inChat: boolean;
-  waiting: DesignWaiting[];
-  send: Send;
-  /** A comment was just deleted and can come back. */
-  removed: boolean;
-  onSend: () => void;
-  onOpen: (waiting: DesignWaiting) => void;
-  onDelete: (waiting: DesignWaiting) => void;
-  onUndo: () => void;
+  comments: CanvasComments;
 }) {
+  const [words, setWords] = useState(
+    () => typed.get(comments.artifactId) ?? "",
+  );
   const [listed, setListed] = useState(false);
+  const [viewer, setViewer] = useState<Element | null>(null);
+  const attach = useCallback(
+    (form: HTMLFormElement | null) =>
+      setViewer(form?.closest(".design-viewer") ?? null),
+    [],
+  );
+  const here = useHere(viewer);
+  const { waiting, send, design, artifactId } = comments;
+  const write = (value: string) => {
+    typed.set(artifactId, value);
+    setWords(value);
+  };
+  if (inChat || !comments.writable) return null;
+  const at = design && here ? destinationsOf(design).get(here)?.title : null;
   const count = toSend(waiting).length;
-  const onTheWay = waiting.find((each) => each.sending)?.sending;
-  if (inChat ? !removed : !waiting.length && !removed) return null;
+  const said = words.trim();
+  const ready = !!(count || said) && !!send.chosen && !send.busy;
+  const go = async (viewer: Element | null) => {
+    if (!ready) return;
+    const sent = count
+      ? await comments.sendAll(said || undefined)
+      : await send.send([], said, lookingAt(viewer, design));
+    // What was typed while it went stays.
+    if (sent && typed.get(artifactId)?.trim() === said) write("");
+  };
   return (
-    <div className="design-field" data-float="" data-box-part="">
-      {removed && (
-        <p role="status" className="design-field-line">
-          Deleted a comment.
-          <Button type="button" variant="ghost" size="control" onClick={onUndo}>
-            Undo
-          </Button>
-        </p>
-      )}
-      {!inChat && onTheWay && (
-        <p role="status" className="design-field-line">
-          {sendingWords(onTheWay)}
-        </p>
-      )}
-      {!inChat && send.failed && (
-        <p role="alert" className="design-field-line">
-          Not sent. Your comments still wait.
-        </p>
-      )}
-      {listed && (
+    <>
+      {listed && waiting.length > 0 && (
         <ul className="design-tray" aria-label="Waiting comments">
           {waiting.map((each) => (
             <li key={each.discussion_id}>
               <DesktopIcon name="MessageSquare" size={14} />
-              <button type="button" onClick={() => onOpen(each)}>
+              <button type="button" onClick={() => comments.show(each)}>
                 {each.words}{" "}
                 <span>
                   {each.locator.kind === "design" && each.locator.words}
@@ -79,7 +87,7 @@ export function CommentField({
                 <IconButton
                   label="Delete comment"
                   size="icon-compact"
-                  onClick={() => onDelete(each)}
+                  onClick={() => void comments.remove(each.discussion_id)}
                 >
                   <DesktopIcon name="X" />
                 </IconButton>
@@ -88,53 +96,62 @@ export function CommentField({
           ))}
         </ul>
       )}
-      {!inChat && waiting.length > 0 && (
-        <div
-          className="design-field-row"
-          onKeyDown={(event) => {
-            if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey))
-              return;
-            event.preventDefault();
-            onSend();
-          }}
-        >
-          <Select
-            value={send.chosen ?? ""}
-            disabled={!send.recipients.length}
-            onValueChange={send.choose}
-          >
-            <SelectTrigger size="sm" aria-label="Who answers">
-              <SelectValue placeholder="Who answers" />
-            </SelectTrigger>
-            <SelectContent data-box-part="">
-              {send.recipients.map((each) => (
-                <SelectItem key={each.value} value={each.value}>
-                  {each.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+      <form
+        ref={attach}
+        className="design-field-row"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void go(event.currentTarget.closest(".design-viewer"));
+        }}
+      >
+        <WhoAnswers send={send} />
+        {waiting.length > 0 && (
           <Button
             type="button"
             variant="ghost"
             size="control"
+            data-comments=""
             aria-expanded={listed}
+            aria-label={
+              waiting.length === 1 ? "1 comment" : `${waiting.length} comments`
+            }
             onClick={() => setListed(!listed)}
           >
             <DesktopIcon name="MessageSquare" />
-            {waiting.length === 1 ? "1 comment" : `${waiting.length} comments`}
+            {waiting.length}
           </Button>
-          <Button
-            type="button"
-            size="control"
-            data-field-send=""
-            disabled={!count || !send.chosen || send.busy}
-            onClick={onSend}
-          >
-            {count > 1 ? `Send ${count}` : "Send"}
-          </Button>
-        </div>
-      )}
-    </div>
+        )}
+        <textarea
+          rows={1}
+          aria-label="Ask"
+          placeholder={
+            waiting.length
+              ? "Add anything else…"
+              : at
+                ? `Click a part to comment, or ask about ${at}…`
+                : "Ask for a change or a new screen…"
+          }
+          value={words}
+          onChange={(event) => write(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") event.currentTarget.blur();
+            if (event.key !== "Enter" || event.shiftKey) return;
+            if (event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            event.currentTarget.form?.requestSubmit();
+          }}
+        />
+        <Button
+          type="submit"
+          size="control"
+          variant={ready ? "default" : "secondary"}
+          data-field-send=""
+          disabled={!ready}
+        >
+          {count > 1 ? `Send ${count}` : "Send"}
+          <ArrowUp aria-hidden />
+        </Button>
+      </form>
+    </>
   );
 }

@@ -1,4 +1,5 @@
 import { connectorCallSummarySchema } from "@/lib/api/connector-call";
+import type { DesignSentLine } from "@/lib/api/design-requests";
 import {
   projectStatusRefZodSchema as projectStatusRefSchema,
   retentionZodSchema,
@@ -1900,6 +1901,8 @@ export interface ChatClient {
   ): Promise<void>;
   /** The notes each message shared. Refetch on `revision`. */
   sharedNotes?(id: string): Promise<ChatSharedNotes[]>;
+  /** What each message sent from a Design took along. */
+  sentDesigns?(id: string): Promise<DesignSentLine[]>;
   /** Who this Chat can address and which of its inputs were addressed. */
   agents?(id: string): Promise<ChatAgents>;
   /** Exactly what a message typed now would be given, in order. Reads only. */

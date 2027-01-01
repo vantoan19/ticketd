@@ -14,13 +14,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::chats::addressing::{ParticipantKey, SettledStatus, settled_statuses, turns_answering};
 use crate::chats::journal::workspace_generation;
+use crate::design_waiting::DesignSpot;
 use crate::discussions::revisions;
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 use crate::harnesses::{HARNESS_DESCRIPTORS, find_descriptor};
 use crate::participation::answered_by;
 use crate::{
-    AgentRequestState, ArtifactOriginChat, ArtifactType, ChatSettledResult, ChatTurnState,
-    DiscussionEntry, Error, FileLocator, FileRevisionRef, Workspace, artifact_links, write_scope,
+    AgentRequestState, ArtifactDesignStatus, ArtifactOriginChat, ArtifactType, ChatSettledResult,
+    ChatTurnState, DiscussionEntry, Error, FileLocator, FileRevisionRef, Workspace, artifact_links,
+    write_scope,
 };
 
 /// The entry of a turn that answered a comment with its last words is cut here.
@@ -30,12 +32,13 @@ const EARLIER_ENTRIES: u32 = 20;
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
-    migrations: &[Migration {
-        id: "artifacts.design_messages",
-        requires: &["artifacts.versions", "discussions.create"],
-        apply: |tx| {
-            Ok(tx.execute_batch(
-                "CREATE TABLE design_messages (
+    migrations: &[
+        Migration {
+            id: "artifacts.design_messages",
+            requires: &["artifacts.versions", "discussions.create"],
+            apply: |tx| {
+                Ok(tx.execute_batch(
+                    "CREATE TABLE design_messages (
                      request_id TEXT NOT NULL,
                      artifact_id TEXT NOT NULL,
                      chat_id TEXT NOT NULL,
@@ -69,21 +72,31 @@ pub(crate) const STORAGE: Storage = Storage {
                    ON design_message_comments(discussion_id);
                  CREATE INDEX design_message_comments_unanswered
                    ON design_message_comments(request_id) WHERE reply_entry_id IS NULL;",
-            )?)
+                )?)
+            },
+            tables: &[
+                Table::omitted(
+                    "design_messages",
+                    "device-local record of what each Chat message carries for a Design",
+                    Unchanged,
+                ),
+                Table::omitted(
+                    "design_message_comments",
+                    "device-local comments each Chat message carries for a Design",
+                    Unchanged,
+                ),
+            ],
         },
-        tables: &[
-            Table::omitted(
-                "design_messages",
-                "device-local record of what each Chat message carries for a Design",
-                Unchanged,
-            ),
-            Table::omitted(
-                "design_message_comments",
-                "device-local comments each Chat message carries for a Design",
-                Unchanged,
-            ),
-        ],
-    }],
+        Migration {
+            id: "artifacts.design_ask",
+            requires: &["artifacts.design_messages"],
+            // What the person looked at when they asked, as JSON; none for a Send of comments.
+            apply: |tx| {
+                Ok(tx.execute_batch("ALTER TABLE design_messages ADD COLUMN looking TEXT;")?)
+            },
+            tables: &[],
+        },
+    ],
 };
 
 /// Why a message carries a Design.
@@ -118,8 +131,67 @@ fn one_each() -> Error {
     Error::Artifact("each comment must be a different one of this Design".into())
 }
 
-/// Comments of one Design that the person sends together.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// What the person had in front of them when they typed on the canvas.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignLooking {
+    /// What is selected; none for the whole Design.
+    #[serde(default)]
+    pub spot: Option<DesignSpot>,
+    /// The name of the page on screen, where the Design has pages.
+    #[serde(default)]
+    pub page: Option<String>,
+    /// The names of the screens in sight.
+    #[serde(default)]
+    pub screens: Vec<String>,
+    /// All screens are in sight.
+    #[serde(default)]
+    pub all: bool,
+}
+
+/// A record's `looking`: where the Ask's comment is pinned, and what was in sight.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Looked {
+    pinned: FileRevisionRef,
+    #[serde(flatten)]
+    looking: DesignLooking,
+}
+
+impl Looked {
+    /// The words of the context line: what was in sight, and what was selected.
+    fn line(&self) -> String {
+        let looking = &self.looking;
+        let mut line = looking
+            .page
+            .as_ref()
+            .map_or_else(String::new, |page| format!("{page} · "));
+        if looking.all || looking.screens.is_empty() {
+            line.push_str("Whole Design");
+        } else {
+            line.push_str(&looking.screens.join(", "));
+        }
+        if let FileLocator::Design { title, words, .. } = &self.pinned.locator {
+            let part = if words.is_empty() { title } else { words };
+            line.push_str(&format!(" · {part} selected"));
+        }
+        line
+    }
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+/// What a sent message says it carried from a Design: its context line in the Chat.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DesignSentLine {
+    pub message_id: String,
+    pub artifact_id: String,
+    pub version_id: String,
+    pub title: String,
+    pub number: u32,
+    pub line: String,
+}
+
+/// Comments of one Design that the person sends together, or words they typed on the
+/// canvas with nothing waiting.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesignChanges {
     pub artifact_id: String,
     /// The version the person looked at.
@@ -127,6 +199,24 @@ pub struct DesignChanges {
     pub discussion_ids: Vec<String>,
     /// The saved Agent to ask; none for the Chat's own harness.
     pub agent_id: Option<String>,
+    /// Typed in the field. With no comments it is an Ask.
+    #[serde(default)]
+    pub words: Option<String>,
+    #[serde(default)]
+    pub looking: Option<DesignLooking>,
+}
+
+impl DesignChanges {
+    fn typed(&self) -> Option<&str> {
+        self.words
+            .as_deref()
+            .map(str::trim)
+            .filter(|words| !words.is_empty())
+    }
+
+    fn is_ask(&self) -> bool {
+        self.discussion_ids.is_empty() && self.typed().is_some()
+    }
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -163,6 +253,25 @@ pub struct DesignRequest {
     /// The number of the unfinished version that waits for the person to decide.
     pub waiting_version: Option<u32>,
     pub comments: Vec<DesignRequestComment>,
+    /// Typed on the canvas, without comments.
+    pub ask: bool,
+    /// The saved Agent's or the harness's name.
+    pub answered_by: String,
+    /// The harness that answers, for its mark.
+    pub harness: String,
+    pub agent_id: Option<String>,
+    /// The note of the version it led to.
+    pub note: Option<String>,
+    /// The screens that version added or changed.
+    pub changed: Vec<DesignChangedScreen>,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+/// A screen a request changed or added.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignChangedScreen {
+    pub id: String,
+    pub title: String,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -192,14 +301,16 @@ pub(crate) struct Sent {
     pub(crate) version_id: String,
     pub(crate) sent_to: Option<String>,
     generation: String,
+    /// Words typed on the canvas: its result is an ordinary version, nothing is linked.
+    pub(crate) ask: bool,
     has_result: bool,
     result_version_id: Option<String>,
     waiting_attempt_id: Option<String>,
 }
 
 const SENT: &str = "SELECT request_id, chat_id, message_id, artifact_id, version_id, sent_to,
-    generation, has_result, result_version_id, waiting_attempt_id FROM design_messages
-    WHERE purpose = 'change' AND message_id IS NOT NULL";
+    generation, has_result, result_version_id, waiting_attempt_id, purpose = 'ask'
+    FROM design_messages WHERE purpose IN ('change', 'ask') AND message_id IS NOT NULL";
 
 fn read_sent(
     conn: &Connection,
@@ -219,6 +330,7 @@ fn read_sent(
             has_result: row.get(7)?,
             result_version_id: row.get(8)?,
             waiting_attempt_id: row.get(9)?,
+            ask: row.get(10)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -262,6 +374,23 @@ pub(crate) fn sends_of_turn(
 }
 
 impl Sent {
+    /// The version a turn answering this message works on: the one the person looked
+    /// at. What an Ask leads to is not linked, so its turn goes on from the version it
+    /// has saved itself. Somebody else's newer version still leaves the choice to the
+    /// person.
+    pub(crate) fn base(&self, conn: &Connection, turn_id: Option<&str>) -> Result<String, Error> {
+        let saved = match turn_id.filter(|_| self.ask) {
+            Some(turn) => saved_in_turns(
+                conn,
+                &self.artifact_id,
+                &self.chat_id,
+                &turns_answering(conn, &self.chat_id, turn)?,
+            )?,
+            None => None,
+        };
+        Ok(saved.unwrap_or_else(|| self.version_id.clone()))
+    }
+
     /// It came back from a backup, so it gives no right any more.
     pub(crate) fn withdrawn(&self, conn: &Connection) -> Result<bool, Error> {
         Ok(self.generation != workspace_generation(conn)?)
@@ -324,6 +453,10 @@ impl Sent {
         version_id: Option<&str>,
         agent: Option<&str>,
     ) -> Result<(), Error> {
+        // What an Ask leads to is an ordinary version of the Chat.
+        if self.ask {
+            return Ok(());
+        }
         conn.execute(
             "UPDATE design_messages SET has_result = 1, result_version_id = ?3
              WHERE request_id = ?1 AND artifact_id = ?2",
@@ -343,6 +476,27 @@ impl Sent {
         }
         Ok(())
     }
+}
+
+/// The newest version of the Design that one of these turns of the Chat saved.
+fn saved_in_turns(
+    conn: &Connection,
+    artifact_id: &str,
+    chat_id: &str,
+    turns: &[String],
+) -> Result<Option<String>, Error> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT c.version_id FROM chat_artifact_versions c
+             JOIN artifact_versions v ON v.id = c.version_id AND v.artifact_id = ?1
+             WHERE c.chat_id = ?2 AND c.turn_id IN (SELECT value FROM json_each(?3))
+             ORDER BY v.number DESC LIMIT 1",
+        )?
+        .query_row(
+            params![artifact_id, chat_id, serde_json::to_string(turns)?],
+            |row| row.get(0),
+        )
+        .optional()?)
 }
 
 /// The person's choice about an unfinished version a Send waits on is its result.
@@ -530,6 +684,7 @@ pub(crate) fn input_saved(conn: &Connection, input: &SavedInput<'_>) -> Result<(
             .query_map([input.request_id], |row| row.get(0))?
             .collect::<Result<_, _>>()?;
         refuse_if_on_its_way(conn, input.request_id, &comments)?;
+        share_ask(conn, input.request_id)?;
     }
     if !input.by_person {
         return Ok(());
@@ -552,6 +707,34 @@ pub(crate) fn input_saved(conn: &Connection, input: &SavedInput<'_>) -> Result<(
                 DesignPurpose::Mention.as_str(),
                 workspace_generation(conn)?,
             ],
+        )?;
+    }
+    Ok(())
+}
+
+/// An Ask's comment is made with its message, in the same write: both or neither.
+fn share_ask(conn: &Connection, request_id: &str) -> Result<(), Error> {
+    let ask: Option<(String, String, String, String)> = conn
+        .prepare_cached(
+            "SELECT m.artifact_id, m.looking, c.discussion_id, c.words FROM design_messages m
+             JOIN design_message_comments c ON c.request_id = m.request_id
+             WHERE m.request_id = ?1 AND m.purpose = 'ask'",
+        )?
+        .query_row([request_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .optional()?;
+    let Some((artifact_id, looking, discussion_id, words)) = ask else {
+        return Ok(());
+    };
+    if !crate::discussions::exists(conn, &discussion_id)? {
+        let looked: Looked = serde_json::from_str(&looking)?;
+        crate::discussions::artifacts::publish_comment(
+            conn,
+            &discussion_id,
+            &artifact_id,
+            Some(&looked.pinned),
+            &words,
         )?;
     }
     Ok(())
@@ -614,7 +797,17 @@ impl Workspace {
         if request_id.trim().is_empty() {
             return Err(Error::EmptyRequestId);
         }
-        let comments = self.design_changes_comments(changes)?;
+        let ask = changes.is_ask();
+        let (comments, looked) = match changes.typed().filter(|_| ask) {
+            Some(words) => (
+                vec![(
+                    uuid::Uuid::new_v4().to_string(),
+                    crate::discussions::comment_body(words)?.to_owned(),
+                )],
+                Some(serde_json::to_string(&self.looked(changes)?)?),
+            ),
+            None => (self.design_changes_comments(changes)?, None),
+        };
         let recipient = match &changes.agent_id {
             Some(agent) => Some(agent.clone()),
             None => {
@@ -629,7 +822,7 @@ impl Workspace {
             let known: Vec<(String, String, Option<String>, String)> = tx
                 .prepare_cached(
                     "SELECT artifact_id, version_id, sent_to, chat_id FROM design_messages
-                     WHERE request_id = ?1 AND purpose = 'change'",
+                     WHERE request_id = ?1 AND purpose IN ('change', 'ask')",
                 )?
                 .query_map([request_id], |row| {
                     Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
@@ -647,7 +840,15 @@ impl Workspace {
                     && *version_id == changes.version_id
                     && (changes.agent_id.is_none() || *sent_to == changes.agent_id)
                     && chat == chat_id
-                    && kept == changes.discussion_ids;
+                    && if ask {
+                        tx.query_row(
+                            "SELECT words = ?2 FROM design_message_comments WHERE request_id = ?1",
+                            params![request_id, comments[0].1],
+                            |row| row.get(0),
+                        )?
+                    } else {
+                        kept == changes.discussion_ids
+                    };
                 return if same {
                     Ok(())
                 } else {
@@ -657,16 +858,23 @@ impl Workspace {
             refuse_if_on_its_way(tx, request_id, &changes.discussion_ids)?;
             tx.execute(
                 "INSERT INTO design_messages
-                     (request_id, artifact_id, chat_id, version_id, purpose, sent_to, generation)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                     (request_id, artifact_id, chat_id, version_id, purpose, sent_to, generation,
+                      looking)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![
                     request_id,
                     changes.artifact_id,
                     chat_id,
                     changes.version_id,
-                    DesignPurpose::Change.as_str(),
+                    if ask {
+                        DesignPurpose::Ask
+                    } else {
+                        DesignPurpose::Change
+                    }
+                    .as_str(),
                     recipient,
                     workspace_generation(tx)?,
+                    looked,
                 ],
             )?;
             for (position, (discussion_id, words)) in comments.iter().enumerate() {
@@ -706,7 +914,7 @@ impl Workspace {
             .connection
             .prepare_cached(
                 "SELECT sent_to FROM design_messages
-                 WHERE chat_id = ?1 AND request_id != ?2 AND purpose = 'change'
+                 WHERE chat_id = ?1 AND request_id != ?2 AND purpose IN ('change', 'ask')
                    AND message_id IS NOT NULL
                  ORDER BY rowid DESC LIMIT 1",
             )?
@@ -716,7 +924,12 @@ impl Workspace {
         if let Some(agent) = sent.filter(|agent| self.agent(agent).is_ok()) {
             return Ok((Some(agent), true));
         }
-        let started_for = self.chat_started_for(chat_id)?.map(|to| to.agent_id);
+        // Else the one it was started for, else the Agent whose Home it is: that is who
+        // answers typed words there.
+        let started_for = match self.chat_started_for(chat_id)? {
+            Some(to) => Some(to.agent_id),
+            None => self.home_chat_agent(chat_id)?,
+        };
         Ok((started_for, false))
     }
 
@@ -731,7 +944,7 @@ impl Workspace {
                 "only a Design takes comments this way".into(),
             ));
         }
-        if changes.discussion_ids.is_empty() {
+        if changes.discussion_ids.is_empty() && !changes.is_ask() {
             return Err(Error::Artifact("choose at least one comment".into()));
         }
         let mut comments: Vec<(String, String)> = Vec::new();
@@ -769,6 +982,107 @@ impl Workspace {
         Ok(comments)
     }
 
+    /// Where an Ask's comment goes and what was in sight, checked against the version.
+    fn looked(&self, changes: &DesignChanges) -> Result<Looked, Error> {
+        let artifact = self.artifact(&changes.artifact_id, Some(&changes.version_id))?;
+        if artifact.artifact_type != ArtifactType::Design {
+            return Err(Error::Artifact("only a Design takes words this way".into()));
+        }
+        let mut looking = changes.looking.clone().unwrap_or_default();
+        looking.screens.truncate(10);
+        let (member, locator) = match &looking.spot {
+            Some(spot) => (spot.member.as_str(), spot.locator.clone()),
+            None => (artifact.version.primary.as_str(), FileLocator::Whole),
+        };
+        let pinned = crate::discussions::artifacts::pin(
+            &self.connection,
+            &changes.artifact_id,
+            &changes.version_id,
+            member,
+            &locator,
+        )?;
+        Ok(Looked { pinned, looking })
+    }
+
+    /// The context lines of the messages of a Chat that were sent from a Design.
+    pub fn design_sent_lines(&self, chat_id: &str) -> Result<Vec<DesignSentLine>, Error> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT m.message_id, m.artifact_id, m.version_id, a.title, v.number, m.looking,
+                    (SELECT count(*) FROM design_message_comments c
+                     WHERE c.request_id = m.request_id)
+             FROM design_messages m
+             JOIN artifacts a ON a.id = m.artifact_id
+             JOIN artifact_versions v ON v.id = m.version_id
+             WHERE m.chat_id = ?1 AND m.message_id IS NOT NULL AND m.purpose IN ('change', 'ask')
+             ORDER BY m.rowid",
+        )?;
+        let mut rows = statement.query([chat_id])?;
+        let mut lines = Vec::new();
+        while let Some(row) = rows.next()? {
+            let looking: Option<String> = row.get(5)?;
+            let line = match looking {
+                Some(looking) => serde_json::from_str::<Looked>(&looking)?.line(),
+                None => match row.get::<_, u32>(6)? {
+                    1 => "1 comment".to_owned(),
+                    count => format!("{count} comments"),
+                },
+            };
+            lines.push(DesignSentLine {
+                message_id: row.get(0)?,
+                artifact_id: row.get(1)?,
+                version_id: row.get(2)?,
+                title: row.get(3)?,
+                number: row.get(4)?,
+                line,
+            });
+        }
+        Ok(lines)
+    }
+
+    /// The version that answering this message saved, also in a turn that went on with
+    /// it.
+    fn saved_by_answer(&self, sent: &Sent) -> Result<Option<String>, Error> {
+        let mut turns: Vec<String> = self
+            .connection
+            .prepare_cached(
+                "SELECT turn_id FROM chat_submission_attempts
+                 WHERE message_id = ?1 AND turn_id IS NOT NULL",
+            )?
+            .query_map([&sent.message_id], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        turns.extend(
+            crate::chats::addressing::continued_turns(&self.connection, &turns)?.into_values(),
+        );
+        saved_in_turns(&self.connection, &sent.artifact_id, &sent.chat_id, &turns)
+    }
+
+    /// The screens a version added or changed, with their names.
+    fn changed_screens(
+        &self,
+        artifact_id: &str,
+        version_id: &str,
+    ) -> Result<Vec<DesignChangedScreen>, Error> {
+        let Some(changes) = self.design_changes(artifact_id, version_id)? else {
+            return Ok(Vec::new());
+        };
+        let ArtifactDesignStatus::Ready { design } =
+            self.artifact_design(artifact_id, Some(version_id))?
+        else {
+            return Ok(Vec::new());
+        };
+        Ok(design
+            .screens
+            .into_iter()
+            .filter(|screen| {
+                changes.added.contains(&screen.id) || changes.changed.contains(&screen.id)
+            })
+            .map(|screen| DesignChangedScreen {
+                id: screen.id,
+                title: screen.title,
+            })
+            .collect())
+    }
+
     /// The words of the Chat message that carries these comments: what a person reads in
     /// the Chat. A repeated request keeps the words it was prepared with, which may have
     /// become shared entries since.
@@ -777,6 +1091,10 @@ impl Workspace {
         request_id: &str,
         changes: &DesignChanges,
     ) -> Result<String, Error> {
+        // An Ask's message is the person's words and nothing else.
+        if let Some(words) = changes.typed().filter(|_| changes.is_ask()) {
+            return Ok(words.to_owned());
+        }
         let mut comments: Vec<(String, String)> = self
             .connection
             .prepare_cached(
@@ -793,10 +1111,13 @@ impl Workspace {
             1 => "this change".to_owned(),
             count => format!("these {count} changes"),
         };
-        let mut text = format!(
+        let mut text = changes
+            .typed()
+            .map_or_else(String::new, |words| format!("{words}\n\n"));
+        text.push_str(&format!(
             "Make {count} to {} v{}:",
             artifact.title, artifact.version.number
-        );
+        ));
         for (position, (_, words)) in comments.iter().enumerate() {
             text.push_str(&format!("\n{}. {words}", position + 1));
         }
@@ -864,7 +1185,30 @@ impl Workspace {
                         .filter(|_| !sent.has_result)
                         .and_then(|id| attempts.get(id).copied()),
                     comments: comments.remove(&sent.request_id).unwrap_or_default(),
+                    ask: sent.ask,
+                    answered_by: workspace.answerer_name(sent)?,
+                    harness: workspace.chat(&sent.chat_id)?.harness,
+                    agent_id: sent.sent_to.clone(),
+                    note: None,
+                    changed: Vec::new(),
                 });
+                let Some(request) = requests.last_mut() else {
+                    continue;
+                };
+                if sent.ask && request.state == AgentRequestState::Answered {
+                    let version = workspace.saved_by_answer(sent)?;
+                    request.result = Some(DesignRequestResult {
+                        number: version.as_ref().and_then(|id| versions.get(id).copied()),
+                        version_id: version,
+                    });
+                }
+                if let Some(version) = request.result.as_ref().and_then(|r| r.version_id.clone()) {
+                    request.note = workspace
+                        .artifact(artifact_id, Some(&version))?
+                        .version
+                        .note;
+                    request.changed = workspace.changed_screens(artifact_id, &version)?;
+                }
             }
             Ok(DesignRequests {
                 requests,
@@ -912,9 +1256,15 @@ impl Workspace {
             let version = self.artifact(id, Some(&sent.version_id))?;
             let mut text = format!(
                 "The person sent this from the Design {:?} (Artifact {id}), looking at version \
-                 {} ({}).\nThey ask for these changes:",
+                 {} ({}).",
                 version.title, version.version.number, sent.version_id
             );
+            if sent.ask {
+                text.push_str(&self.ask_context(&sent)?);
+                told.push(text);
+                continue;
+            }
+            text.push_str("\nThey ask for these changes:");
             for (comment, words) in sent.comments(&self.connection)? {
                 let discussion = &comment.discussion_id;
                 let waiting = crate::design_waiting::carried_place(
@@ -951,6 +1301,42 @@ impl Workspace {
             told.push(text);
         }
         Ok((!told.is_empty()).then(|| told.join("\n\n")))
+    }
+
+    /// What an Ask says about what the person had in front of them, and how to answer.
+    fn ask_context(&self, sent: &Sent) -> Result<String, Error> {
+        let looking: String = self.connection.query_row(
+            "SELECT looking FROM design_messages WHERE request_id = ?1 AND artifact_id = ?2",
+            [&sent.request_id, &sent.artifact_id],
+            |row| row.get(0),
+        )?;
+        let looked: Looked = serde_json::from_str(&looking)?;
+        let id = &sent.artifact_id;
+        let mut text = format!("\nIn sight: {}.", looked.line());
+        if matches!(looked.pinned.locator, FileLocator::Design { .. })
+            && let Some(place) = place(&looked.pinned)
+        {
+            text.push_str(&format!("\n\"This\" is {place}."));
+        }
+        text.push_str(&format!(
+            "\nThe message is what they typed on the canvas. To change the Design, run \
+             `ticketd design open {id}`, edit the folder it names, and run `ticketd design save \
+             {id} --note \"…\"` once. End your turn with a short answer: it is shown with their \
+             words, so do not run `ticketd design reply`."
+        ));
+        Ok(text)
+    }
+
+    /// The saved Agent's name, else the harness's.
+    fn answerer_name(&self, sent: &Sent) -> Result<String, Error> {
+        if let Some(agent) = &sent.sent_to
+            && let Ok(agent) = self.agent(ParticipantKey::parse(agent).agent_id)
+        {
+            return Ok(agent.name);
+        }
+        let harness = self.chat(&sent.chat_id)?.harness;
+        Ok(find_descriptor(HARNESS_DESCRIPTORS, &harness)
+            .map_or(harness.clone(), |found| found.name.to_owned()))
     }
 
     /// Give every comment that got no reply of its own the last words of the turn that
@@ -1016,6 +1402,10 @@ impl Workspace {
             if comment.reply_entry_id.is_none() && crate::discussions::exists(&self.connection, id)?
             {
                 self.design_comment_reply(sent, id, &body, &name, true)?;
+                // Words typed on the canvas are done with once they are answered.
+                if sent.ask {
+                    self.set_discussion_resolved(id, true)?;
+                }
             }
         }
         Ok(())
