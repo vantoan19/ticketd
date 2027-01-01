@@ -766,3 +766,64 @@ fn a_link_change_waits_for_start_and_the_outgoing_answer_still_goes_with_it() {
         );
     }
 }
+
+#[test]
+fn a_plan_left_out_stays_out_of_later_openings_after_reopening() {
+    use ticketd_core::{Addressing, ChatLink, ChatLinkKind};
+
+    let mut f = fixture();
+    let plan = f.workspace.create_plan("PRIVATE-PLAN").unwrap();
+    let link = ChatLink {
+        kind: ChatLinkKind::Plan,
+        id: plan.id,
+    };
+    f.workspace
+        .set_chat_link(&f.chat, link.clone(), true)
+        .unwrap();
+
+    for (index, to) in [f.reviewer.clone(), f.security.clone(), f.reviewer.clone()]
+        .iter()
+        .enumerate()
+    {
+        let mut sent = message(&f, &format!("send-{index}"));
+        sent.begin.to = to_agent(to);
+        if index == 0 {
+            sent.left_out = vec![format!("chat:{}:record:plan:{}", f.chat, link.id)];
+        }
+        if index == 2 {
+            f.workspace
+                .set_chat_link(&f.chat, link.clone(), true)
+                .unwrap();
+        }
+
+        let id = f.workspace.send_chat_handover(&sent).unwrap().id;
+        f.workspace.record_chat_release(&id).unwrap();
+        let opening = claim(&mut f, &id, &format!("claim-{index}"));
+        let Addressing::Addressed(input) =
+            f.workspace.address_chat_input(&f.chat, &opening).unwrap()
+        else {
+            panic!("opening is addressed");
+        };
+        assert_eq!(
+            input
+                .sections
+                .iter()
+                .any(|s| s.body.contains("PRIVATE-PLAN")),
+            index == 2
+        );
+        let (_, access) = f.workspace.chat_handover_sent_details(&id).unwrap();
+        assert_eq!(access.unwrap().records[0].id, link.id);
+        let attempt = format!("opening-{index}");
+        f.workspace
+            .record_chat_dispatch(
+                &f.chat,
+                &opening,
+                &attempt,
+                ChatDispatch::Direct(ChatSubmissionIntent::NewTurn),
+                None,
+            )
+            .unwrap();
+        f.observe(vec![acknowledged(&attempt)]);
+        f.workspace = Workspace::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+    }
+}

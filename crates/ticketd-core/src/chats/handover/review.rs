@@ -163,15 +163,17 @@ impl Workspace {
         }
         // Each record on its own, so one can be left out. That says nothing about what
         // the Agent may open: see `access_of`.
+        let left_out = not_passed_on(&self.connection, chat_id, None)?;
         for record in self.chat_linked_records(chat_id)? {
-            if record.trashed {
+            let id = record_section(chat_id, record.kind, &record.id);
+            if record.trashed || left_out.contains(&id) {
                 continue;
             }
             let kind = kind_word(record.kind);
             let name = record.reference.as_deref().unwrap_or(kind);
             sections.push(HandoverSection::new(
                 ContextSection::new(
-                    record_section(chat_id, record.kind, &record.id),
+                    id,
                     ContextSectionKind::TaskContext,
                     quoted(&record_line(&record)),
                 ),
