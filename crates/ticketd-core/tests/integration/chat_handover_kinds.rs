@@ -410,6 +410,12 @@ fn a_ticket_todo_stops_continue_only_when_it_was_taken_away() {
                     ),
                     "{name}: {changed:?}"
                 );
+                let Error::HandoverWaits { why, message } = changed else {
+                    unreachable!("the claim reported the changed task");
+                };
+                f.workspace
+                    .hold_chat_handover(&id, why, Some(&message))
+                    .unwrap();
                 let (read, review) = request(&mut f, &id);
                 assert_eq!(review.blocker, None, "{name}");
                 f.workspace
