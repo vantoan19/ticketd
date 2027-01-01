@@ -367,3 +367,70 @@ fn a_wished_size_travels_with_the_place() {
 
     assert_eq!(shared.file.unwrap().pinned.locator, locator);
 }
+
+/// A Design saved with its list first opens as a canvas, so comments are kept on it.
+#[test]
+fn a_comment_is_kept_on_a_design_whose_first_file_is_its_list() {
+    let mut desk = desk();
+    let list = desk.dir.path().join("v1.json");
+    fs::write(
+        &list,
+        r#"{"screens":[{"id":"bag","title":"Bag","size":{"width":390,"height":844},"file":"bag.html"}]}"#,
+    )
+    .unwrap();
+    let design = desk
+        .workspace
+        .save_artifact(
+            "listed",
+            NewArtifact {
+                title: "Listed".into(),
+                summary: None,
+                artifact_type: ArtifactType::Design,
+                members: vec![
+                    NewArtifactMember {
+                        name: Some("bag.html".into()),
+                        role: "page".into(),
+                        source: ArtifactSource::Path(desk.dir.path().join("bag.html")),
+                    },
+                    NewArtifactMember {
+                        name: Some("ticketd-design.json".into()),
+                        role: "list".into(),
+                        source: ArtifactSource::Path(list),
+                    },
+                ],
+                primary: Some("ticketd-design.json".into()),
+                agent: None,
+                alternative_of: None,
+                note: None,
+            },
+        )
+        .unwrap();
+    desk.design = design;
+
+    let kept = desk
+        .workspace
+        .keep_design_comment(&DesignDraft {
+            spot: Some(DesignSpot {
+                member: "ticketd-design.json".into(),
+                locator: FileLocator::Design {
+                    screen: "bag".into(),
+                    state: None,
+                    flow: None,
+                    step: None,
+                    title: "Bag".into(),
+                    selector: None,
+                    words: String::new(),
+                    control: false,
+                    x: 0,
+                    y: 0,
+                    width: 10_000,
+                    height: 10_000,
+                    wish: None,
+                },
+            }),
+            ..desk.draft("Too small")
+        })
+        .unwrap();
+
+    assert_eq!(kept.words, "Too small");
+}
