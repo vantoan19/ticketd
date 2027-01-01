@@ -233,11 +233,17 @@ impl ChatHost {
                 let workspace = host.workspace()?;
                 let row = workspace.chat_handover(&lookup)?;
                 let chat = workspace.chat(&row.chat_id)?;
-                let target = AccountTarget::for_destination(
-                    &chat,
-                    &row.to.harness,
-                    row.to.account_id.as_deref(),
-                );
+                let target = if row.draft.trim().is_empty()
+                    && workspace.chat_handover_files(&row.id)?.is_empty()
+                {
+                    None
+                } else {
+                    AccountTarget::for_destination(
+                        &chat,
+                        &row.to.harness,
+                        row.to.account_id.as_deref(),
+                    )
+                };
                 let binding = workspace.chat_handover_account_binding(&lookup)?;
                 Ok((row, target, binding))
             })

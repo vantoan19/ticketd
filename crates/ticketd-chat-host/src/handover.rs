@@ -392,6 +392,38 @@ impl ChatHost {
         Ok(Some(SendDestination { harness, account }))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) async fn approve_handover_fixture_account(
+        &self,
+        handover: &ChatHandover,
+    ) -> Result<Option<HandoverAccountBinding>, HostError> {
+        let row = handover.clone();
+        let target = self
+            .route_io(move |host| {
+                let workspace = host.workspace()?;
+                let chat = workspace.chat(&row.chat_id)?;
+                Ok(AccountTarget::for_destination(
+                    &chat,
+                    &row.to.harness,
+                    row.to.account_id.as_deref(),
+                ))
+            })
+            .await?;
+        let Some(target) = target else {
+            return Ok(None);
+        };
+        let account = self
+            .observe_handover_account(target, uuid::Uuid::new_v4())
+            .await;
+        let binding = account.binding.clone();
+        self.inner_lifecycle().handovers.accounts.remember(
+            &handover.chat_id,
+            &handover.id,
+            account,
+        );
+        Ok(binding)
+    }
+
     /// Runs a change to one handover in its Chat's turn, in a task the caller can't
     /// drop, and has the step look again.
     async fn change_handover<T: Send + 'static>(
@@ -624,14 +656,21 @@ impl ChatHost {
     async fn send_saved(&self, handover: &ChatHandover, stop_epoch: u64) -> Result<(), HostError> {
         let chat_id = handover.chat_id.as_str();
         let id = handover.id.clone();
-        let (request, chat, binding) = {
+        let (request, chat, binding, has_message) = {
             let (id, chat_id) = (id.clone(), chat_id.to_owned());
             self.route_io(move |host| {
                 let core = host.workspace()?;
+                let request = core.chat_handover_to_claim(&id)?;
+                let has_message = if let Some(request) = &request {
+                    !request.text.trim().is_empty() || !core.chat_handover_files(&id)?.is_empty()
+                } else {
+                    false
+                };
                 Ok((
-                    core.chat_handover_to_claim(&id)?,
+                    request,
                     core.chat(&chat_id)?,
                     core.chat_handover_account_binding(&id)?,
+                    has_message,
                 ))
             })
             .await?
@@ -662,7 +701,9 @@ impl ChatHost {
                 .wait_for_person(chat_id, &id, HandoverWait::Folder, None)
                 .await;
         }
-        let approved_account = if let Some(target) = AccountTarget::for_destination(
+        let approved_account = if !has_message {
+            None
+        } else if let Some(target) = AccountTarget::for_destination(
             &chat,
             &handover.to.harness,
             handover.to.account_id.as_deref(),

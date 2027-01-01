@@ -6,6 +6,15 @@ use crate::HarnessAdapter;
 
 pub type ScriptedRuntimeState = crate::runtime::RuntimeState<()>;
 
+/// Records the account approval that would have accompanied Send in a fixture
+/// that constructs its underlying hold separately from its opening draft.
+pub async fn approve_handover_fixture_account(
+    host: &crate::ChatHost,
+    handover: &ticketd_core::ChatHandover,
+) -> Result<Option<ticketd_core::HandoverAccountBinding>, crate::HostError> {
+    host.approve_handover_fixture_account(handover).await
+}
+
 /// Gives input checkout ten seconds, for this whole process.
 pub fn raise_input_checkout_timeout() {
     crate::supervisor::raise_input_checkout_timeout();
