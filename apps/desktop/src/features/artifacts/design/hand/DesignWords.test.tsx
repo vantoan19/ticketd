@@ -349,8 +349,11 @@ describe("fixing a word by hand", () => {
     expect(send.title).toBe("Saves your change first");
     fireEvent.click(send);
 
-    await screen.findByText(
-      /^Not sent\. Decide the edit that needs review before you send\./,
+    // The words are React's two, in one paragraph.
+    await waitFor(() =>
+      expect(document.querySelector(".design-line p")?.textContent).toBe(
+        "Not sent. Decide the edit that needs review before you send.",
+      ),
     );
     expect(field.value).toBe("Make it green");
   });

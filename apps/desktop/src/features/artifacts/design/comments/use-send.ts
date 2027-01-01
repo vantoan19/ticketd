@@ -134,7 +134,7 @@ export function useSend(artifactId: string | null, versionId: string) {
       if (!beside && kind !== "chat") choose(CHAT + done.chat_id);
       return true;
     } catch (error) {
-      setWhy(describeFailure(error, "send this").sentence);
+      setWhy(describeFailure(error, "send this", { readable: true }).sentence);
       return false;
     } finally {
       sending.current = false;

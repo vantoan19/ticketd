@@ -39,8 +39,8 @@ export function useFailedLine() {
   const comments = useOwnField();
   if (!comments?.send.failed) return null;
   return (
-    <FieldLine mark={<DesktopIcon name="TriangleAlert" size={14} />}>
-      Not sent. {comments.send.why} What you wrote is still here.
+    <FieldLine mark={<DesktopIcon name="TriangleAlert" size={14} />} wrap>
+      Not sent. {comments.send.why}
     </FieldLine>
   );
 }
