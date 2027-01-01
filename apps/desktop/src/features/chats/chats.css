@@ -1161,7 +1161,7 @@
 /* A fold row that appears as a turn ends here fades in; history doesn't. */
 /* The working line's place, kept while a step row holds the spinner. */
 .chat-working-slot {
-  min-height: var(--text-row-line);
+  min-height: var(--text-conversation-line);
 }
 /* The work line: the fold on the left, the turn's time on the right, 28px,
    the time on the label's baseline. */
@@ -1320,10 +1320,15 @@
   [data-step-account][aria-expanded="false"] .chat-step-verb {
     min-width: 0;
   }
+  [data-step-account][aria-expanded="false"] .chat-step-verb,
   [data-step-account][aria-expanded="false"] .ui-shimmer {
     display: block;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .chat-step-clock {
+    flex: none;
+    white-space: nowrap;
   }
 }
 .chat-current-steps {

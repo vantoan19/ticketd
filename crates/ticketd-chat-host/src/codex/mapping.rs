@@ -1144,6 +1144,15 @@ fn item_output(item: &Value) -> Option<String> {
         // What a dynamic tool (ticketd's own) returned.
         .or_else(|| item["contentItems"][0]["text"].as_str())
         .map(str::to_owned)
+        .or_else(|| {
+            let output = item["result"]["content"]
+                .as_array()?
+                .iter()
+                .filter_map(|entry| text(entry, &["text"]))
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            (!output.is_empty()).then_some(output)
+        })
 }
 
 /// What an item did, as stored for its Step. The output travels apart from it.
