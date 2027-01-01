@@ -8,10 +8,12 @@ import {
   scheduleText,
   statusText,
   textInWords,
+  typeText,
 } from "@/features/automations/automation-text";
 import { FACE_CHOICES } from "@/features/agents/faces";
 import type { ProposedChange } from "@/features/agents/proposals-client";
 import type { Project } from "@/lib/api/client";
+import type { WorkflowSetup } from "@/lib/api/ticket-types";
 
 /** One setting in words. */
 export type Line = { label: string; text: string };
@@ -22,6 +24,7 @@ export type Names = {
   harness?: (id: string) => string;
   /** To name a Project's own status. */
   projects?: readonly Project[] | undefined;
+  workflow?: WorkflowSetup | undefined;
 };
 
 const PROFILE = [
@@ -33,9 +36,13 @@ const PROFILE = [
   ["preferences", "Preferences"],
 ] as const;
 
+function ticketTypeName(id: string | null, workflow?: WorkflowSetup) {
+  return workflow ? typeText(id, workflow) : id || "…";
+}
+
 function trigger(
   { trigger }: AutomationDefinition,
-  { projects }: Names,
+  { projects, workflow }: Names,
 ): string {
   if (!trigger) return "Not chosen";
   switch (trigger.kind) {
@@ -47,6 +54,8 @@ function trigger(
       const now = to ? statusText(to, to_project_status, projects) : "…";
       return `Status changes${was ? ` from ${was}` : ""} to ${now}`;
     }
+    case "ticket_type_changed":
+      return `Ticket type changes to ${ticketTypeName(trigger.to, workflow)}`;
     case "tag_added":
       return `Tag ${trigger.tag} is added`;
     case "tag_removed":
@@ -75,6 +84,8 @@ function stepText(step: AutomationStep, names: Names): string {
       if (!change) return "Change the ticket";
       if (change.action === "set_status")
         return `Set status ${statusText(change.status, change.project_status, names.projects)}`;
+      if (change.action === "set_ticket_type")
+        return `Set ticket type ${ticketTypeName(change.ticket_type, names.workflow)}`;
       if (change.action === "post_update")
         return `Post update “${textInWords(change.text)}”`;
       return `${change.action === "add_tag" ? "Add" : "Remove"} tag ${change.tag}`;
@@ -83,13 +94,18 @@ function stepText(step: AutomationStep, names: Names): string {
       return `Notify “${textInWords(step.text)}” and open the ${step.opens}`;
     case "if":
       return `If ${step.checks
-        .map((check) =>
-          check.kind === "tag"
-            ? `${check.has ? "has" : "lacks"} tag ${check.tag}`
-            : check.kind === "status"
-              ? `status ${check.is ? "is" : "is not"} ${check.status ? statusText(check.status, check.project_status, names.projects) : "…"}`
-              : `project ${check.is ? "is" : "is not"} ${check.project_id ?? "none"}`,
-        )
+        .map((check) => {
+          switch (check.kind) {
+            case "tag":
+              return `${check.has ? "has" : "lacks"} tag ${check.tag}`;
+            case "status":
+              return `status ${check.is ? "is" : "is not"} ${check.status ? statusText(check.status, check.project_status, names.projects) : "…"}`;
+            case "ticket_type":
+              return `ticket type ${check.is ? "is" : "is not"} ${ticketTypeName(check.ticket_type, names.workflow)}`;
+            case "project":
+              return `project ${check.is ? "is" : "is not"} ${check.project_id ?? "none"}`;
+          }
+        })
         .join(" and ")}`;
   }
 }
@@ -144,7 +160,8 @@ export function changeLines(change: ProposedChange, names: Names): Line[] {
     { label: "Starts", text: trigger(definition, names) },
     {
       label: "Conditions",
-      text: conditionsLine(definition.conditions, []) ?? "None",
+      text:
+        conditionsLine(definition.conditions, [], [], names.workflow) ?? "None",
     },
     { label: "Steps", text: stepLines(definition.steps, names).join("\n") },
   ];
