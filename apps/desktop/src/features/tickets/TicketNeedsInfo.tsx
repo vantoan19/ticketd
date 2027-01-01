@@ -220,9 +220,11 @@ export function TicketNeedsInfo({
                 readOnly={pending}
                 onChange={(event) => write(event.currentTarget.value)}
               />
-              {updatedReturn && (
+              {(updatedReturn || ticket.place?.returns_instead) && (
                 <p className="ticket-decision-byline" role="status">
-                  The return step changed. Review where your answer goes.
+                  {updatedReturn
+                    ? "The return step changed. Review where your answer goes."
+                    : "The original step is no longer available."}
                 </p>
               )}
               {failure && <FailureCaption failure={failure} showSentence />}
@@ -230,7 +232,9 @@ export function TicketNeedsInfo({
                 size="tray"
                 leading={
                   <span className="ticket-decision-byline">
-                    Goes back to {target.name}
+                    {ticket.place?.returns_instead
+                      ? `Goes to ${target.name} instead`
+                      : `Goes back to ${target.name}`}
                   </span>
                 }
                 trailing={

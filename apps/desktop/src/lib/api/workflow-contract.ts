@@ -71,6 +71,7 @@ export const ticketPlaceSchema = lazySchema(() =>
       .nullish(),
     ways: g.array(waySchema).optional(),
     returns_to: statusChoiceSchema.nullish(),
+    returns_instead: g.boolean().optional(),
     decision_basis: g.string().nullish(),
     last_decision: g
       .object({
