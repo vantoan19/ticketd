@@ -251,9 +251,8 @@ export function ArtifactsPage({
   };
   // A Design that opens without naming a version or place opens where it was.
   useResumeVersion(
-    (place.expanded || narrow) && !place.open?.version && !at
-      ? openId
-      : undefined,
+    place.expanded || narrow ? openId : undefined,
+    !!place.open?.version || !!at,
     opened,
     (version) => show(openId!, version),
   );
