@@ -833,3 +833,57 @@ fn a_project_field_is_managed_and_filled_from_the_command_line() {
         "--assigned-agent",
     );
 }
+
+#[test]
+fn create_with_an_unknown_ticket_type_refuses_without_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("w.sqlite3");
+
+    let output = run(&workspace, &["create", "Task", "--type", "Bug"], "");
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let message = stderr(&output);
+    assert!(
+        message.contains("ticket type") && message.contains("Bug"),
+        "{message}"
+    );
+    let list = run(&workspace, &["list"], "");
+    assert!(list.status.success(), "{}", stderr(&list));
+    assert_eq!(list.stdout, b"[]\n");
+}
+
+#[test]
+fn setting_and_clearing_a_type_are_mutually_exclusive() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("w.sqlite3");
+    let output = run(
+        &workspace,
+        &["change", "T-KQ1", "--type", "Bug", "--clear-type"],
+        "",
+    );
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("cannot be used with"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn ticket_type_settings_are_read_only_from_the_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("w.sqlite3");
+    let output = run(
+        &workspace,
+        &["write", "-", "--request-id", "setup"],
+        r#"{"operation":"change_setup","request":{"changes":[{"kind":"save_type","entries":{"name":"Bug"}}]}}"#,
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("in the app"),
+        "{}",
+        stderr(&output)
+    );
+    let types = run(&workspace, &["types"], "");
+    assert!(types.status.success(), "{}", stderr(&types));
+    assert_eq!(types.stdout, b"[]\n");
+}

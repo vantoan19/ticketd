@@ -59,9 +59,32 @@ Use a new ID for a changed request. Retry IDs prevent duplicated execution; they
 do not protect edits from other requests.
 
 Ticket patches accept `title`, `body`, `status`, `editing_agent`, `project_id`,
-and `plan_id`, plus the text guards. Omit fields to leave them unchanged. Explicit
-null clears project/Plan membership; an empty body clears text. Document patches
-accept title/body and their timestamp guard; null clears a Document title.
+`plan_id` and `ticket_type`, plus the guards. Omit fields to leave them unchanged.
+Explicit null clears project or Plan membership or removes the ticket type. An
+empty body clears text. Document patches accept title and body with a timestamp
+guard. Null clears a Document title.
+
+To assign one type to several tickets with one Undo, use `ticketd write` with a
+request ID and this request. `ticket_type` takes a name or ID, or null to clear it.
+
+```json
+{
+  "operation": "change_tickets",
+  "tickets": ["FIRST_REFERENCE", "SECOND_REFERENCE"],
+  "ticket_type": "Bug"
+}
+```
+
+Save the returned `value.change` receipt. To undo, send another write with a new
+request ID and the earlier receipt. The result names tickets skipped because
+they changed since the original write.
+
+```json
+{
+  "operation": "undo_change_tickets",
+  "change": "CHANGE_RECEIPT"
+}
+```
 
 ## Atomic ticket batches
 

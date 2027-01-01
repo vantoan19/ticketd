@@ -132,6 +132,25 @@ handle or ID, and `--clear-assigned-agent` removes it. JSON writes take
 with the Agent's name and whether it is still available. Assigning starts no
 work by itself: `--agent` still names who makes the change.
 
+## Ticket types
+
+```sh
+ticketd types
+ticketd types show Bug
+ticketd create "Fix the sign-in error" --type Bug
+ticketd change T-KQ1 --type Bug
+ticketd change T-KQ1 --clear-type
+```
+
+Choose a Workspace ticket type by name or ID. Add and edit definitions in
+Settings → Ticket types. A type may supply the starting description and default
+Agent on creation. Assigning an Agent starts no work. An unknown type name lists
+the choices.
+
+Before working on a typed ticket, read `type_instructions` from
+`ticketd show T-KQ1`. The JSON also includes `ticket_type` when the ticket has
+one. For plain text, use `ticketd show T-KQ1 --text`.
+
 ## Workspace and Project statuses
 
 The Workspace owns the named statuses of tickets without a Project and Projects
