@@ -203,11 +203,12 @@ export function ArtifactsPage({
     !place.open?.attempt &&
     !entry;
   const singlePane = narrow && !compactPreview;
-  const discussionWidth = compactPreview
-    ? DESIGN_BESIDE
-    : design
-      ? DESIGN_DISCUSSION_BESIDE
-      : DISCUSSION_BESIDE;
+  const showLibrary = singlePane ? !place.open : !place.expanded;
+  const discussionWidth = !design
+    ? DISCUSSION_BESIDE
+    : showLibrary
+      ? DESIGN_BESIDE
+      : DESIGN_DISCUSSION_BESIDE;
   const discussionCovers = width > 0 && width < discussionWidth;
   const panelCovers =
     width > 0 && width < (design ? DESIGN_BESIDE : PANEL_BESIDE);
@@ -344,7 +345,6 @@ export function ArtifactsPage({
       change({ history: true, details: false });
     },
   });
-  const showLibrary = singlePane ? !place.open : !place.expanded;
   const showViewer = !singlePane || Boolean(place.open);
   // A new Artifact's attempt that was saved gives way to the Artifact.
   const savedId =

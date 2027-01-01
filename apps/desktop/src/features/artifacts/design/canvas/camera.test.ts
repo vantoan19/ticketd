@@ -180,6 +180,15 @@ describe("the open screen in a small window of 480 by 600", () => {
     expect(view.x + (row[1]!.x + 195) * view.z).toBeCloseTo(390);
   });
 
+  it("shows Payment at 325 by 600 beside Discussion in a 1024px window", () => {
+    const canvas = { width: 408, height: 720, talking: true };
+    const view = openView(row[1]!, canvas, row);
+    expect(view.y).toBeCloseTo(44);
+    expect(view.z * 390).toBeCloseTo(325);
+    expect(view.z * 720).toBeCloseTo(600);
+    expect(view.x + (row[1]!.x + 195) * view.z).toBeCloseTo(204);
+  });
+
   it("centres Payment in the Chat tab without shrinking it to expose both neighbours", () => {
     const size = { width: 519, height: 744, besideChat: true };
     const view = openView(row[1]!, size, row);
