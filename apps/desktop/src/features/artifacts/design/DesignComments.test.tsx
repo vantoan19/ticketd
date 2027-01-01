@@ -1050,7 +1050,11 @@ describe("comments on a Design", () => {
     mocked = true;
     // The second thread is an earlier version's, moved onto the same part.
     backend([
-      waits({ discussion_id: "w1", locator: { ...place, selector: "h1" } }),
+      waits({
+        discussion_id: "w1",
+        // Far enough from the button that the two pins do not stand as one.
+        locator: { ...place, selector: "h1", y: 1000 },
+      }),
     ]);
     open(
       marks({

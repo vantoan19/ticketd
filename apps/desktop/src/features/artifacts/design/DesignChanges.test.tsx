@@ -496,7 +496,7 @@ describe("what a new version changed", () => {
         result: { version_id: "v2", number: 2 },
         waiting_version: null,
         comments: [
-          { discussion_id: "one", reply_entry_id: "e", general: true },
+          { discussion_id: "moved", reply_entry_id: "e", general: true },
         ],
         ask: false,
         answered_by: "Codex",
@@ -530,7 +530,7 @@ describe("what a new version changed", () => {
         height: 10,
       },
     });
-    open(marks([pinned("one", 1, "Pay button"), pinned("two", 2, "Gone")]));
+    open(marks([pinned("moved", 1, "Pay button"), pinned("lost", 2, "Gone")]));
     await answer(
       () => document.querySelector("iframe.design-probe"),
       "elements",
@@ -559,13 +559,13 @@ describe("what a new version changed", () => {
     backend();
     const showOriginal = vi.fn<(id: string) => void>();
     const gone = {
-      id: "one",
+      id: "stayed",
       number: 1,
       count: 1,
       current: false,
       versionNumber: 1,
-      ids: ["one"],
-      items: [{ id: "one", words: "What about four digits?" }],
+      ids: ["stayed"],
+      items: [{ id: "stayed", words: "What about four digits?" }],
       locator: {
         kind: "design" as const,
         screen: "payment",
@@ -595,7 +595,7 @@ describe("what a new version changed", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "View on v1" }));
 
-    expect(showOriginal).toHaveBeenCalledWith("one");
+    expect(showOriginal).toHaveBeenCalledWith("stayed");
     await waitFor(() =>
       expect(screen.queryByText("One comment stayed behind")).toBeNull(),
     );
