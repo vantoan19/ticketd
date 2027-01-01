@@ -2111,12 +2111,10 @@ fn workflow_step_and_plan_runs_use_the_shared_line_lists_and_inbox() {
             )
             .is_err()
     );
-    drop(database);
-
     for scope in [
         AutomationRunScope::All,
         AutomationRunScope::Active,
-        AutomationRunScope::Ticket(ticket.reference),
+        AutomationRunScope::Ticket(ticket.reference.clone()),
     ] {
         let listed = workspace.automation_run_summaries(&scope, 10, 0).unwrap();
         let step = listed.iter().find(|row| row.id == "step-run").unwrap();
@@ -2126,6 +2124,11 @@ fn workflow_step_and_plan_runs_use_the_shared_line_lists_and_inbox() {
             assert_eq!(plan.automation_name, "January release");
         }
     }
+    assert_eq!(workspace.all_automation_runs().unwrap().len(), 2);
+    assert_eq!(
+        workspace.ticket_automation_runs(&ticket.reference).unwrap()[0].id,
+        "step-run"
+    );
     assert_eq!(
         workspace.start_automation_runs(1).unwrap()[0].id,
         "step-run"
@@ -2150,6 +2153,25 @@ fn workflow_step_and_plan_runs_use_the_shared_line_lists_and_inbox() {
             .any(|entry| { entry.from_value == "step-run" && entry.run_needs_you })
     );
     assert!(workspace.start_automation_runs(2).unwrap().is_empty());
+    database
+        .execute(
+            "UPDATE automation_runs SET not_before = NULL WHERE id = 'plan-run'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(
+        workspace.start_automation_runs(1).unwrap()[0].id,
+        "plan-run"
+    );
+    assert_eq!(
+        workspace
+            .end_running_automation_runs(&[], "Interrupted")
+            .unwrap(),
+        1
+    );
+    assert!(workspace.inbox(10, 0).unwrap().iter().any(|entry| {
+        entry.from_value == "plan-run" && entry.run_needs_you && entry.title == "January release"
+    }));
     assert_eq!(
         workspace.automation_run_owner("step-run").unwrap(),
         ticketd_core::AutomationRunOwner::Step("checking".into())
