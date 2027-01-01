@@ -299,6 +299,8 @@ pub(crate) fn create(
         status: Status::Todo,
         project_status,
         assigned_agent: None,
+        ticket_type: None,
+        type_instructions: None,
         fields: Vec::new(),
         status_history_number: None,
         body: String::new(),
@@ -332,6 +334,7 @@ pub(crate) struct BatchContext {
     status_rows: HashMap<Option<String>, Vec<statuses::Row>>,
     field_defs: HashMap<Option<String>, Vec<fields::Def>>,
     known_empty_fields: HashSet<String>,
+    new_tickets_with_type: HashSet<String>,
     has_external_tickets: Option<bool>,
     from_command_line: Option<bool>,
     body_links_empty: Option<bool>,
@@ -487,6 +490,8 @@ pub(crate) fn create_in_batch(
         status: Status::Todo,
         project_status,
         assigned_agent: None,
+        ticket_type: None,
+        type_instructions: None,
         fields: Vec::new(),
         status_history_number: None,
         body: String::new(),
@@ -545,6 +550,7 @@ fn edit_returning_id(
     let ticket = found;
     // A refusal below rolls this back with the rest of the write.
     let reassigned = assigned_agent::change(scope, &ticket.id, reference, patch)?;
+    let type_changed = crate::workflows::change_assignment(scope, &ticket.id, patch)?;
     let initial_status = if asked.is_some()
         && (patch.project_id.is_none() || patch.expected_project_status.is_some())
     {
@@ -701,6 +707,7 @@ fn edit_returning_id(
         status_changed: moved,
         other_ticket_field_changed: values_changed
             || reassigned
+            || type_changed
             || title.is_some_and(|new| new != ticket.title)
             || patch.body.as_deref().is_some_and(|new| new != ticket.body)
             || patch
@@ -1262,7 +1269,23 @@ pub(crate) fn apply_edits(
     ctx: &mut BatchContext,
 ) -> Result<(String, PatchAutoLinkDelta), Error> {
     let agent = change.patch.editing_agent.as_deref();
-    let (id, delta) = edit_returning_id(scope, reference, &change.patch, Mode::Bulk, Some(ctx))?;
+    let mut defaults;
+    let patch = if let Some(name) = change
+        .patch
+        .ticket_type
+        .as_ref()
+        .and_then(|value| value.as_deref())
+        && names.values().any(|created| created == reference)
+        && ctx.new_tickets_with_type.insert(reference.to_owned())
+    {
+        defaults = change.patch.clone();
+        let created = read_ticket(scope, reference)?;
+        crate::workflows::apply_type_defaults(scope, name, &created, &mut defaults)?;
+        &defaults
+    } else {
+        &change.patch
+    };
+    let (id, delta) = edit_returning_id(scope, reference, patch, Mode::Bulk, Some(ctx))?;
     if !change.activities.is_empty() {
         let record_inbox = ctx.has_ticket_follows(scope)?;
         for note in &change.activities {
@@ -1428,17 +1451,47 @@ impl Workspace {
         plan_id: Option<&str>,
         fields: std::collections::BTreeMap<String, serde_json::Value>,
     ) -> Result<Ticket, Error> {
-        non_empty_title(title)?;
-        write_scope::run(&self.connection, |scope| {
-            let mut ticket = create(scope, title, project_id, plan_id)?;
-            if !fields.is_empty() {
-                let patch = TicketPatch {
+        if !fields.is_empty() {
+            return self.create_ticket_with_patch(
+                title,
+                project_id,
+                plan_id,
+                TicketPatch {
                     fields,
                     ..TicketPatch::default()
-                };
-                let _ = edit(scope, &ticket.reference, &patch, Mode::Single)?;
-                ticket = read_ticket(scope, &ticket.reference)?;
+                },
+            );
+        }
+        write_scope::run(&self.connection, |scope| {
+            let ticket = create(scope, title, project_id, plan_id)?;
+            crate::chats::auto_link::record_write(
+                scope,
+                crate::ChatLinkKind::Ticket,
+                &ticket.id,
+                Some(&ticket.reference),
+                crate::chats::auto_link::AutoWriteOp::Any,
+                plan_id.is_some(),
+                plan_id,
+            )?;
+            Ok(ticket)
+        })
+    }
+
+    /// Create a ticket with typed defaults and edits in a single transaction.
+    pub fn create_ticket_with_patch(
+        &mut self,
+        title: &str,
+        project_id: Option<&str>,
+        plan_id: Option<&str>,
+        mut patch: TicketPatch,
+    ) -> Result<Ticket, Error> {
+        write_scope::run(&self.connection, |scope| {
+            let created = create(scope, title, project_id, plan_id)?;
+            if let Some(name) = patch.ticket_type.clone().flatten() {
+                crate::workflows::apply_type_defaults(scope, &name, &created, &mut patch)?;
             }
+            edit(scope, &created.reference, &patch, Mode::Single)?;
+            let ticket = read_ticket(scope, &created.reference)?;
             crate::chats::auto_link::record_write(
                 scope,
                 crate::ChatLinkKind::Ticket,
