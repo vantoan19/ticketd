@@ -19,6 +19,7 @@ import type { TicketType } from "@/lib/api/ticket-types";
 import type { Workflow } from "@/lib/api/workflow-contract";
 import { plural } from "@/lib/format";
 import type { TicketStatus } from "@/lib/statuses";
+import { WorkflowUsage } from "./WorkflowUsage";
 import { ColorIcon, StepSettings } from "./StepPanels";
 import { PanelStarts, StatusStarts } from "./Starts";
 import { WorkflowColumn } from "./WorkflowColumn";
@@ -36,15 +37,16 @@ const KINDS: TicketStatus[] = [
   "Done",
   "Canceled",
 ];
-const EMPTY_COUNTS: Readonly<Record<string, number>> = {};
 
 export function NamedWorkflowEditor({
   workflow,
   projects,
   types,
-  counts = EMPTY_COUNTS,
+  counts,
   view,
   initiallyOpen,
+  adding,
+  onAdding,
   operation,
 }: {
   workflow: Workflow;
@@ -53,15 +55,18 @@ export function NamedWorkflowEditor({
   counts?: Readonly<Record<string, number>> | undefined;
   view: WorkflowView;
   initiallyOpen?: string | undefined;
+  adding: boolean;
+  onAdding: (adding: boolean) => void;
   operation: ReturnType<typeof useWorkflowChange>;
 }) {
   const [selected, setSelected] = useState<string | null>(
     initiallyOpen ?? null,
   );
   const [draft, setDraft] = useState<{ id: string; name: string }>();
-  const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState("");
-  const [newKind, setNewKind] = useState<TicketStatus>("Todo");
+  const [newKind, setNewKind] = useState<TicketStatus>(
+    workflow.steps.length ? "In progress" : "Todo",
+  );
   const [said, setSaid] = useState("");
   const focusName = useRef(false);
   const panel = useRef<HTMLDivElement>(null);
@@ -76,13 +81,10 @@ export function NamedWorkflowEditor({
   const steps: Step[] = workflow.steps.map((step) => ({
     ...step,
     key: step.id,
-    tickets: counts[step.id] ?? 0,
+    tickets: counts?.[step.id] ?? 0,
   }));
   const item = steps.find(({ key }) => key === selected);
   const start = workflow.steps.find((step) => step.start)?.id;
-  const users = types
-    .filter(({ workflow_id }) => workflow_id === workflow.id)
-    .map(({ name }) => name);
 
   useEffect(() => {
     if (selected)
@@ -180,7 +182,7 @@ export function NamedWorkflowEditor({
       label: "Add step",
       message: `Added ${name}`,
       onApplied: (setup) => {
-        setAdding(false);
+        closeAdding();
         setSelected(
           setup.workflows
             .find(({ id }) => id === workflow.id)
@@ -191,30 +193,27 @@ export function NamedWorkflowEditor({
   }
 
   const sameKind = item ? steps.filter(({ kind }) => kind === item.kind) : [];
+  function closeAdding() {
+    setNewName("");
+    setNewKind(workflow.steps.length ? "In progress" : "Todo");
+    onAdding(false);
+  }
   const panelAutomations = item && startsAt(automations, place(item));
   return (
     <div className="auto-editor wf-settings-status-flow">
       <div className="wf-named-overview">
         {workflow.about && <p>{workflow.about}</p>}
-        <p>
-          {users.length
-            ? new Intl.ListFormat().format(users)
-            : "No ticket types use this workflow."}
-          {" · "}
-          {plural(
-            steps.reduce((sum, step) => sum + step.tickets, 0),
-            "ticket",
-          )}
-        </p>
+        <WorkflowUsage
+          workflow={workflow}
+          projects={projects}
+          types={types}
+          total={counts && steps.reduce((sum, step) => sum + step.tickets, 0)}
+        />
         <Button
           ref={addButton}
           size="sm"
           variant="outline"
-          onClick={() => {
-            setNewName("");
-            setNewKind(steps.length ? "In progress" : "Todo");
-            setAdding(true);
-          }}
+          onClick={() => onAdding(true)}
         >
           <DesktopIcon name="Plus" size={14} />
           Add step
@@ -404,9 +403,10 @@ export function NamedWorkflowEditor({
         <DialogShell
           open={!operation.review}
           onOpenChange={(open) => {
-            if (!open) setAdding(false);
+            if (!open) closeAdding();
           }}
           title="Add step"
+          returnFocus={addButton}
           primaryLabel="Add step"
           blockedReason={newName.trim() ? null : "Enter a step name."}
           busy={operation.busy}

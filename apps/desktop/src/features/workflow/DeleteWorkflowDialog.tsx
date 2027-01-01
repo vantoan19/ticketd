@@ -19,6 +19,7 @@ export function DeleteWorkflowDialog({
   open,
   workflow,
   workflows,
+  resolveReturnFocus,
   types,
   busy,
   failure,
@@ -28,6 +29,7 @@ export function DeleteWorkflowDialog({
   open: boolean;
   workflow: Workflow;
   workflows: readonly Workflow[];
+  resolveReturnFocus?: (() => HTMLElement | null) | undefined;
   types: readonly TicketType[];
   busy: boolean;
   failure: FailureDescription | null;
@@ -53,6 +55,7 @@ export function DeleteWorkflowDialog({
         if (!next) onClose();
       }}
       title={`Delete ${workflow.name}?`}
+      {...(resolveReturnFocus && { resolveReturnFocus })}
       primaryLabel="Delete workflow"
       primaryVariant="destructive"
       blockedReason={null}

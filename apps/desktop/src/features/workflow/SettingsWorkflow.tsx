@@ -1,13 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
-import { IconButton } from "@/components/ui/icon-button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { DialogShell } from "@/components/ui/dialog-shell";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
 import { sectionMeta } from "@/features/settings/settings-sections";
@@ -17,7 +11,12 @@ import {
   useWorkflowCounts,
   useWorkflowSetup,
 } from "@/lib/workspace-reads/workflow-setup";
+import { useRead } from "@/lib/workspace-reads/use-read";
+import { statusesRead } from "./steps";
 import { DeleteWorkflowDialog } from "./DeleteWorkflowDialog";
+import { RenameWorkflowDialog } from "./RenameWorkflowDialog";
+import { WorkflowMenu, type WorkflowAction } from "./WorkflowMenu";
+import { WorkflowUsage, WorkflowUsageDetails } from "./WorkflowUsage";
 import { WorkflowName } from "./WorkflowName";
 import { FieldsStudio } from "./FieldsStudio";
 import { NamedWorkflowEditor } from "./NamedWorkflowEditor";
@@ -29,10 +28,15 @@ import { EVERYDAY, WorkflowDirectory } from "./WorkflowDirectory";
 import { WorkflowScopePicker } from "./WorkflowScopePicker";
 import type {
   StatusFlowIntent,
+  StatusReference,
   WorkflowDestination,
   WorkflowTab,
 } from "./navigation";
 import "./workflow.css";
+
+type WorkflowDialog =
+  | { action: "create"; source?: string | undefined }
+  | { action: "rename" | "usage" | "delete"; id: string };
 
 export function SettingsWorkflow({
   projects,
@@ -71,8 +75,9 @@ export function SettingsWorkflow({
   const setup = useWorkflowSetup(workspaceWorkflows).value;
   const workflows = setup?.workflows ?? [];
   const [namedId, setNamedId] = useState(initialDestination?.id);
-  const [creating, setCreating] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  const [dialog, setDialog] = useState<WorkflowDialog>();
+  const [adding, setAdding] = useState(false);
+  const dialogOpener = useRef<HTMLElement | null>(null);
   const operation = useWorkflowChange();
   const named = workspaceWorkflows
     ? workflows.find(({ id }) => id === namedId && id !== EVERYDAY_WORKFLOW_ID)
@@ -84,7 +89,9 @@ export function SettingsWorkflow({
   );
   const counts = useWorkflowCounts(
     null,
-    named !== undefined || (directory && hasNamedWorkflows),
+    named !== undefined ||
+      (directory && hasNamedWorkflows) ||
+      (dialog?.action === "usage" && dialog.id !== EVERYDAY_WORKFLOW_ID),
   ).value;
   useLayoutEffect(() => {
     const root = shell.current;
@@ -105,6 +112,73 @@ export function SettingsWorkflow({
   const sharing = projects.filter(
     ({ status_source }) => status_source === "workspace",
   );
+  const everydayDefinition = workflows.find(
+    ({ id }) => id === EVERYDAY_WORKFLOW_ID,
+  );
+  const everydayCounts = useRead(statusesRead, null, {
+    active:
+      everyday ||
+      (dialog?.action === "usage" && dialog.id === EVERYDAY_WORKFLOW_ID),
+  }).value;
+  const dialogWorkflow =
+    dialog && dialog.action !== "create"
+      ? workflows.find(({ id }) => id === dialog.id)
+      : undefined;
+  const reach = sharing.length
+    ? `Used by ${new Intl.ListFormat().format([...sharing.map(({ name, archived }) => (archived ? `${name} (archived)` : name)), "tickets without a Project"])}.`
+    : "Only tickets without a Project use these statuses.";
+
+  function totalFor(id: string) {
+    if (id === EVERYDAY_WORKFLOW_ID)
+      return everydayCounts?.statuses.reduce(
+        (total, status) => total + status.tickets,
+        0,
+      );
+    const workflow = workflows.find((item) => item.id === id);
+    return workflow && counts
+      ? workflow.steps.reduce(
+          (total, step) => total + (counts.steps[step.id] ?? 0),
+          0,
+        )
+      : undefined;
+  }
+
+  function openEditor(id: string, last?: StatusReference) {
+    returnScroll.current =
+      shell.current?.closest<HTMLElement>(".settings-page")?.scrollTop ?? 0;
+    opening.current = true;
+    if (id === EVERYDAY_WORKFLOW_ID) {
+      setWorkspaceStatusEdit(
+        last ? { action: "insert", step: last } : undefined,
+      );
+      setEverydayOpen(true);
+    } else setNamedId(id);
+  }
+
+  function activate(
+    id: string,
+    action: WorkflowAction,
+    button: HTMLButtonElement | null,
+    last?: StatusReference,
+  ) {
+    if (action === "add") {
+      if (id !== named?.id) openEditor(id, last);
+      if (id !== EVERYDAY_WORKFLOW_ID) setAdding(true);
+      return;
+    }
+    dialogOpener.current = button;
+    operation.cancelReview();
+    setDialog(
+      action === "copy" ? { action: "create", source: id } : { action, id },
+    );
+  }
+
+  function resolveReturnFocus() {
+    return dialogOpener.current?.isConnected
+      ? dialogOpener.current
+      : (shell.current?.querySelector("h1") ?? null);
+  }
+
   return (
     <div
       className="wf-settings"
@@ -134,54 +208,40 @@ export function SettingsWorkflow({
               returningId.current = named?.id;
               setEverydayOpen(false);
               setNamedId(undefined);
+              setAdding(false);
             },
           },
         })}
         endSlot={
           named ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <IconButton size="sm" label={`More for ${named.name}`}>
-                  <DesktopIcon name="Ellipsis" />
-                </IconButton>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem
-                  variant="destructive"
-                  onSelect={() => setDeleting(true)}
-                >
-                  <DesktopIcon name="Trash2" />
-                  Delete workflow…
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <WorkflowMenu
+              name={named.name}
+              onAction={(action, button) => activate(named.id, action, button)}
+            />
           ) : directory ? (
-            <>
-              {!hasNamedWorkflows && (
-                <p className="wf-workspace-reach" aria-live="polite">
-                  {sharing.length
-                    ? `Used by ${new Intl.ListFormat().format([...sharing.map(({ name, archived }) => (archived ? `${name} (archived)` : name)), "tickets without a Project"])}.`
-                    : "Only tickets without a Project use these statuses."}
-                </p>
-              )}
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setCreating(true)}
-              >
-                <DesktopIcon name="Plus" size={14} />
-                <span className="max-sm:sr-only">New workflow</span>
-              </Button>
-            </>
-          ) : (
-            everyday && (
-              <p className="wf-workspace-reach" aria-live="polite">
-                {sharing.length
-                  ? `Used by ${new Intl.ListFormat().format([...sharing.map(({ name, archived }) => (archived ? `${name} (archived)` : name)), "tickets without a Project"])}.`
-                  : "Only tickets without a Project use these statuses."}
-              </p>
-            )
-          )
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={(event) => {
+                dialogOpener.current = event.currentTarget;
+                setDialog({ action: "create" });
+              }}
+            >
+              <DesktopIcon name="Plus" size={14} />
+              <span className="max-sm:sr-only">New workflow</span>
+            </Button>
+          ) : everyday && everydayDefinition ? (
+            <WorkflowUsage
+              workflow={everydayDefinition}
+              types={setup?.ticket_types ?? []}
+              projects={projects}
+              total={totalFor(everydayDefinition.id)}
+            />
+          ) : everyday ? (
+            <p className="wf-workspace-reach" aria-live="polite">
+              {reach}
+            </p>
+          ) : undefined
         }
         titleAccessory={
           <WorkflowScopePicker
@@ -192,6 +252,7 @@ export function SettingsWorkflow({
               setWorkspaceStatusEdit(undefined);
               setEverydayOpen(false);
               setNamedId(undefined);
+              setAdding(false);
               setProjectId(id);
             }}
           />
@@ -227,22 +288,19 @@ export function SettingsWorkflow({
             opener={everydayOpener}
             restoreOpenerFor={returningId.current}
             workflows={workflows}
+            projects={projects}
             types={setup?.ticket_types ?? []}
             counts={counts?.steps}
-            onOpenWorkflow={(id) => {
-              returnScroll.current =
-                shell.current?.closest<HTMLElement>(".settings-page")
-                  ?.scrollTop ?? 0;
-              opening.current = true;
-              setNamedId(id);
-            }}
-            onOpen={() => {
-              returnScroll.current =
-                shell.current?.closest<HTMLElement>(".settings-page")
-                  ?.scrollTop ?? 0;
-              opening.current = true;
-              setEverydayOpen(true);
-            }}
+            onOpenWorkflow={openEditor}
+            onWorkflowAction={activate}
+            onOpen={() => openEditor(EVERYDAY_WORKFLOW_ID)}
+            reach={
+              !hasNamedWorkflows && (
+                <p className="wf-directory-note" aria-live="polite">
+                  {reach}
+                </p>
+              )
+            }
           />
         ) : named ? (
           <NamedWorkflowEditor
@@ -252,6 +310,8 @@ export function SettingsWorkflow({
             types={setup?.ticket_types ?? []}
             counts={counts?.steps}
             view={view}
+            adding={adding}
+            onAdding={setAdding}
             operation={operation}
             initiallyOpen={
               named.id === initialDestination?.id
@@ -303,13 +363,15 @@ export function SettingsWorkflow({
           </>
         )}
       </SettingsPage>
-      {creating && (
+      {dialog?.action === "create" && (
         <NewWorkflowDialog
           open={!operation.review}
+          initialSource={dialog.source}
+          resolveReturnFocus={resolveReturnFocus}
           workflows={workflows.filter(({ project_id }) => project_id === null)}
           failure={operation.failure}
           busy={operation.busy}
-          onClose={() => setCreating(false)}
+          onClose={() => setDialog(undefined)}
           onCreate={(name, from) =>
             void operation.apply({
               request: {
@@ -327,7 +389,7 @@ export function SettingsWorkflow({
                     item.id !== EVERYDAY_WORKFLOW_ID &&
                     item.project_id === null,
                 );
-                setCreating(false);
+                setDialog(undefined);
                 if (created) {
                   opening.current = true;
                   setNamedId(created.id);
@@ -337,39 +399,87 @@ export function SettingsWorkflow({
           }
         />
       )}
-      {deleting && named && (
+      {dialog?.action === "delete" && dialogWorkflow && (
         <DeleteWorkflowDialog
           open={!operation.review}
-          workflow={named}
+          workflow={dialogWorkflow}
+          resolveReturnFocus={resolveReturnFocus}
           workflows={workflows}
           types={setup?.ticket_types ?? []}
           busy={operation.busy}
           failure={operation.failure}
-          onClose={() => setDeleting(false)}
+          onClose={() => setDialog(undefined)}
           onDelete={(replacement) =>
             void operation.apply({
               request: {
                 changes: [
                   {
                     kind: "delete_workflow",
-                    id: named.id,
+                    id: dialogWorkflow.id,
                     types_follow: replacement,
                   },
                 ],
               },
-              title: `Delete ${named.name}?`,
+              title: `Delete ${dialogWorkflow.name}?`,
               label: "Delete workflow",
-              message: `Deleted ${named.name}`,
+              message: `Deleted ${dialogWorkflow.name}`,
               destructive: true,
               onApplied: () => {
-                setDeleting(false);
-                setNamedId(undefined);
-                returningId.current = undefined;
-                returning.current = true;
+                setDialog(undefined);
+                if (named?.id === dialogWorkflow.id) {
+                  setNamedId(undefined);
+                  returningId.current = undefined;
+                  returning.current = true;
+                }
               },
             })
           }
         />
+      )}
+      {dialog?.action === "rename" && dialogWorkflow && (
+        <RenameWorkflowDialog
+          name={dialogWorkflow.name}
+          busy={operation.busy}
+          failure={operation.failure}
+          resolveReturnFocus={resolveReturnFocus}
+          onClose={() => setDialog(undefined)}
+          onRename={(name) =>
+            void operation.apply({
+              request: {
+                changes: [
+                  { kind: "save_workflow", id: dialogWorkflow.id, name },
+                ],
+              },
+              title: `Rename ${dialogWorkflow.name}`,
+              label: "Rename",
+              message: `Renamed ${dialogWorkflow.name} to ${name}`,
+              onApplied: () => setDialog(undefined),
+            })
+          }
+        />
+      )}
+      {dialog?.action === "usage" && dialogWorkflow && (
+        <DialogShell
+          open
+          title={`Who uses ${dialogWorkflow.name}?`}
+          size="sm"
+          primaryLabel={null}
+          blockedReason={null}
+          onSubmit={() => {}}
+          cancelLabel="Close"
+          showClose={false}
+          resolveReturnFocus={resolveReturnFocus}
+          onOpenChange={(open) => {
+            if (!open) setDialog(undefined);
+          }}
+        >
+          <WorkflowUsageDetails
+            workflow={dialogWorkflow}
+            projects={projects}
+            types={setup?.ticket_types ?? []}
+            total={totalFor(dialogWorkflow.id)}
+          />
+        </DialogShell>
       )}
       {operation.review && (
         <WorkflowSetupReview
