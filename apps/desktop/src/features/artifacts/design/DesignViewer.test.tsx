@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesignBoard } from "./canvas/DesignBoard";
+import { ProposalContext } from "./canvas/proposal";
 import { PicturePaneContext } from "./canvas/picture-pane";
 import { lastDesignPlace } from "../last-place";
 import { DesignViewer } from "./DesignViewer";
@@ -674,6 +675,25 @@ describe("the canvas whatever the app does", () => {
     fireEvent.keyDown(canvas(), { key: "Escape" });
     expect(openScreens()).toEqual([]);
     expect(anyInSight()).toBe(true);
+  });
+
+  it("keeps the overview in place when another writer's notice appears", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(660);
+    backend({ ...design, states: [] });
+    const checkout = (changed: boolean) => (
+      <ProposalContext.Provider
+        value={changed ? { over: <p>Checkout changed</p> } : null}
+      >
+        {viewer()}
+      </ProposalContext.Provider>
+    );
+    const { rerender } = render(checkout(false));
+    await screen.findByRole("button", { name: "Payment" });
+    const before = glass("Payment");
+
+    rerender(checkout(true));
+    await screen.findByText("Checkout changed");
+    expect(glass("Payment")).toEqual(before);
   });
 
   it("keeps a screen in sight when a smaller room leaves it behind", async () => {

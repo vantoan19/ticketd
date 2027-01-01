@@ -460,10 +460,9 @@ function Viewed({
       marks={comments.marks}
       // The field stands for your unsaved edits too.
       slots={slots}
-      // In a narrow window the controls are a sheet along the bottom.
-      reserve={
-        !!proposal || reviewed || (tweaking !== null && window.innerWidth > 640)
-      }
+      // A newer version's notice sits above the canvas. Only its preview
+      // (the proposed board above) has a panel at the right.
+      reserve={reviewed || (tweaking !== null && window.innerWidth > 640)}
     />
   );
   return (
