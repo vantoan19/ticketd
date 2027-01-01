@@ -69,7 +69,7 @@ fn now_millis() -> i64 {
 use crate::addressed::{self, AddressSource};
 use crate::outcome::{settle, tool_state};
 use crate::subscription::ChatUpdate;
-use crate::unattended::{UnattendedChat, set_aside_first_message};
+use crate::unattended::{SavedPrompt, UnattendedChat, replay_prompt_end, set_aside_first_message};
 use crate::{
     ApprovalDecision, Capabilities, CloseOutcome, DeliveryEvidence, DispatchOutcome, EventKind,
     HarnessAdapter, HarnessRuntime, InteractionAnswer, InteractionKind, InteractionRequest,
@@ -127,8 +127,9 @@ pub(crate) enum Command {
     },
     SendUnattended {
         owner: Arc<UnattendedChat>,
+        number: Option<u32>,
         text: String,
-        reply: Reply<Instant>,
+        reply: Reply<SavedPrompt>,
     },
     Stop(Reply<()>),
     StopOrdinary(Reply<bool>),
@@ -1343,16 +1344,26 @@ impl Supervisor {
                     reply,
                 });
             }
-            Command::SendUnattended { owner, text, reply } => {
+            Command::SendUnattended {
+                owner,
+                number,
+                text,
+                reply,
+            } => {
                 if self.unattended.is_none()
                     && self.runtime.is_none()
                     && self.opening.is_none()
-                    && ticketd_core::today::is_planning_claim(&owner.settings.run_id)
+                    && (number.is_some()
+                        || ticketd_core::today::is_planning_claim(&owner.settings.run_id))
                 {
                     // The Chat may already have an idle history subscriber.
-                    self.unattended = Some(owner);
+                    self.unattended = Some(owner.clone());
                 }
-                let Some(unattended) = self.unattended.clone() else {
+                let Some(unattended) = self
+                    .unattended
+                    .clone()
+                    .filter(|current| Arc::ptr_eq(current, &owner))
+                else {
                     let _ = reply.send(Err(HostError::Quitting));
                     return;
                 };
@@ -1362,17 +1373,26 @@ impl Supervisor {
                     let chat_id = self.chat_id.clone();
                     let run_id = unattended.settings.run_id.clone();
                     self.write_unattended_command(move |core| {
-                        let message = if ticketd_core::today::is_planning_claim(&run_id) {
+                        let message = if let Some(number) = number {
+                            core.save_run_chat_prompt(&chat_id, &run_id, number, &text)
+                        } else if ticketd_core::today::is_planning_claim(&run_id) {
                             core.save_planning_prompt(&chat_id, &run_id, &text)
                         } else {
                             core.save_automation_chat_prompt(&chat_id, &run_id, &text)
                         }?;
-                        Ok((message, Instant::now()))
+                        let saved = if number.is_some()
+                            && let Some(end) = replay_prompt_end(core, &chat_id, &message)?
+                        {
+                            SavedPrompt::PreviouslySent(end)
+                        } else {
+                            SavedPrompt::Queued(Instant::now())
+                        };
+                        Ok((message, saved))
                     })
                     .await
                 }
                 .await;
-                if let Ok((message, _)) = &result {
+                if let Ok((message, SavedPrompt::Queued(_))) = &result {
                     let _ = unattended.first_message.set(message.id.clone());
                     // The run cannot drain the ordinary queue, even when older input waits.
                     if self.stop_revision == stop_revision

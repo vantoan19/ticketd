@@ -136,8 +136,8 @@ const ENTRIES: &str = "SELECT i.id, COALESCE(t.reference, ''), COALESCE(t.title,
         (i.kind = 'activity' AND NOT EXISTS (SELECT 1 FROM activities a WHERE a.id = i.from_value)),
         (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id),
         (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id),
-        EXISTS (SELECT 1 FROM automation_runs r JOIN automations a ON a.id = r.automation_id
-          WHERE i.kind = 'automation_run' AND r.id = i.from_value AND a.trashed = 0
+        EXISTS (SELECT 1 FROM automation_runs r LEFT JOIN automations a ON a.id = r.automation_id
+          WHERE i.kind = 'automation_run' AND r.id = i.from_value AND COALESCE(a.trashed, 0) = 0
           AND r.status = 'needs_attention' AND r.attention_cleared = 0) AS run_needs_you,
         i.ticket_id
    FROM inbox_entries i LEFT JOIN tickets t ON t.id = i.ticket_id
@@ -152,8 +152,8 @@ const ENTRIES_NO_PROJECT_STATUSES: &str = "SELECT i.id, COALESCE(t.reference, ''
         (i.kind = 'activity' AND NOT EXISTS (SELECT 1 FROM activities a WHERE a.id = i.from_value)),
         NULL,
         NULL,
-        EXISTS (SELECT 1 FROM automation_runs r JOIN automations a ON a.id = r.automation_id
-          WHERE i.kind = 'automation_run' AND r.id = i.from_value AND a.trashed = 0
+        EXISTS (SELECT 1 FROM automation_runs r LEFT JOIN automations a ON a.id = r.automation_id
+          WHERE i.kind = 'automation_run' AND r.id = i.from_value AND COALESCE(a.trashed, 0) = 0
           AND r.status = 'needs_attention' AND r.attention_cleared = 0) AS run_needs_you,
         i.ticket_id
    FROM inbox_entries i LEFT JOIN tickets t ON t.id = i.ticket_id";

@@ -2073,3 +2073,150 @@ fn run_summaries_and_running_runs_say_what_the_full_runs_say() {
         }
     );
 }
+
+#[test]
+fn workflow_step_and_plan_runs_use_the_shared_line_lists_and_inbox() {
+    let (dir, mut workspace) = workspace();
+    let ticket = workspace.create_ticket("Workflow ticket").unwrap();
+    let plan = workspace.create_plan("January release").unwrap();
+    let definition = AutomationDefinition {
+        name: "Check the work".into(),
+        trigger: None,
+        conditions: Vec::new(),
+        steps: Vec::new(),
+    };
+    // Saved runs from the Workflow step and Plan producers.
+    let database = rusqlite::Connection::open(dir.path().join("runs.sqlite3")).unwrap();
+    database
+        .execute(
+            "INSERT INTO automation_runs
+             (id, step_id, owner_name, event_id, event, ticket_id, definition, status)
+             VALUES ('step-run', 'checking', 'Checking', 1, 'null', ?1, ?2, 'queued')",
+            rusqlite::params![ticket.id, serde_json::to_string(&definition).unwrap()],
+        )
+        .unwrap();
+    database
+        .execute(
+            "INSERT INTO automation_runs
+             (id, plan_id, event_id, event, definition, status, not_before)
+             VALUES ('plan-run', ?1, 0, 'null', ?2, 'queued', '2099-01-01T00:00:00.000Z')",
+            rusqlite::params![plan.id, serde_json::to_string(&definition).unwrap()],
+        )
+        .unwrap();
+    assert!(
+        database
+            .execute(
+                "UPDATE automation_runs SET step_id = 'checking' WHERE id = 'plan-run'",
+                []
+            )
+            .is_err()
+    );
+    drop(database);
+
+    for scope in [
+        AutomationRunScope::All,
+        AutomationRunScope::Active,
+        AutomationRunScope::Ticket(ticket.reference),
+    ] {
+        let listed = workspace.automation_run_summaries(&scope, 10, 0).unwrap();
+        let step = listed.iter().find(|row| row.id == "step-run").unwrap();
+        assert_eq!(step.automation_name, "Checking");
+        if matches!(scope, AutomationRunScope::All | AutomationRunScope::Active) {
+            let plan = listed.iter().find(|row| row.id == "plan-run").unwrap();
+            assert_eq!(plan.automation_name, "January release");
+        }
+    }
+    assert_eq!(
+        workspace.start_automation_runs(1).unwrap()[0].id,
+        "step-run"
+    );
+    assert_eq!(workspace.running_automation_runs().unwrap().runs, 1);
+    assert_eq!(
+        workspace
+            .end_running_automation_runs(&[], "Interrupted")
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        workspace.automation_run("step-run").unwrap().status,
+        AutomationRunStatus::NeedsAttention
+    );
+    assert_eq!(needing_you(&workspace), 1);
+    assert!(
+        workspace
+            .inbox(10, 0)
+            .unwrap()
+            .iter()
+            .any(|entry| { entry.from_value == "step-run" && entry.run_needs_you })
+    );
+    assert!(workspace.start_automation_runs(2).unwrap().is_empty());
+    assert_eq!(
+        workspace.automation_run_owner("step-run").unwrap(),
+        ticketd_core::AutomationRunOwner::Step("checking".into())
+    );
+    assert_eq!(
+        workspace.automation_run_owner("plan-run").unwrap(),
+        ticketd_core::AutomationRunOwner::Plan(plan.id)
+    );
+}
+
+#[test]
+fn a_runs_numbered_prompts_replay_without_authorizing_an_ordinary_submission() {
+    let (_dir, mut workspace) = workspace();
+    triage(&mut workspace);
+    let (run, chat) = on_agent_step(&mut workspace);
+    let reserved = format!("{}:1", run.id);
+    assert!(matches!(
+        workspace.save_chat_input(Some(&reserved), &chat, "Person's message"),
+        Err(Error::RequestConflict(id)) if id == reserved
+    ));
+
+    let first = workspace
+        .save_run_chat_prompt(&chat, &run.id, 1, "Start")
+        .unwrap();
+    let second = workspace
+        .save_run_chat_prompt(&chat, &run.id, 2, "Report")
+        .unwrap();
+    assert_ne!(first.id, second.id);
+    assert_eq!(
+        workspace
+            .save_run_chat_prompt(&chat, &run.id, 1, "Start")
+            .unwrap()
+            .id,
+        first.id
+    );
+    assert!(matches!(
+        workspace.save_run_chat_prompt(&chat, &run.id, 1, "Change the start"),
+        Err(Error::RequestConflict(id)) if id == reserved
+    ));
+    assert!(
+        workspace
+            .try_record_chat_queue_submission(
+                &chat,
+                &second.id,
+                "ordinary",
+                ticketd_core::ChatSubmissionIntent::NewTurn,
+            )
+            .is_err()
+    );
+    let initial = workspace
+        .record_automation_chat_submission(&chat, &run.id, &first.id, "first-attempt")
+        .unwrap();
+    assert!(initial.is_some());
+    assert_eq!(
+        workspace
+            .record_automation_chat_submission(&chat, &run.id, &first.id, "first-attempt")
+            .unwrap(),
+        initial
+    );
+    assert!(
+        workspace
+            .record_automation_chat_submission(&chat, &run.id, &first.id, "duplicate")
+            .is_err()
+    );
+    workspace
+        .take_over_automation_run(&chat, false)
+        .unwrap()
+        .unwrap();
+    assert!(workspace.chat_queue(&chat).unwrap().is_empty());
+}

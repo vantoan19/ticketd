@@ -6,7 +6,7 @@
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use ticketd_core::{ChatItem, ChatObservation, Error, Workspace};
+use ticketd_core::{ChatItem, ChatMessage, ChatObservation, Error, Workspace};
 use tokio::sync::{Mutex, oneshot, watch};
 use tokio::time::{Instant, sleep, timeout_at};
 
@@ -25,6 +25,7 @@ pub(crate) struct UnattendedChat {
     pub(crate) prompt_fence: Arc<Mutex<()>>,
     pub(crate) turned_off: watch::Sender<bool>,
     pub(crate) turn_id: OnceLock<String>,
+    pub(crate) start_position: OnceLock<u64>,
     pub(crate) ending: OnceLock<ObservedEnd>,
     connector_denial: watch::Sender<Option<String>>,
     connector_work: watch::Sender<ConnectorWork>,
@@ -73,6 +74,7 @@ impl UnattendedChat {
             prompt_fence,
             turned_off: watch::channel(false).0,
             turn_id: OnceLock::new(),
+            start_position: OnceLock::new(),
             ending: OnceLock::new(),
             connector_denial: watch::channel(None).0,
             connector_work: watch::channel(ConnectorWork::default()).0,
@@ -218,6 +220,35 @@ impl ChatHost {
         unattended: Unattended,
         time_limit: Duration,
     ) -> Result<TurnEnd, HostError> {
+        self.run_unattended_turn(chat_id, (None, text), unattended, time_limit, None)
+            .await
+    }
+
+    /// Deliver the run's numbered Prompt and wait for its turn to end. The start
+    /// signal carries the stored Turn ID once the harness has begun its turn and
+    /// that observation is durable. A replay of a finished Prompt returns its
+    /// recorded ending without starting another turn.
+    pub async fn run_unattended_prompt(
+        &self,
+        chat_id: &str,
+        number: u32,
+        text: &str,
+        unattended: Unattended,
+        time_limit: Duration,
+        began: Option<oneshot::Sender<String>>,
+    ) -> Result<TurnEnd, HostError> {
+        self.run_unattended_turn(chat_id, (Some(number), text), unattended, time_limit, began)
+            .await
+    }
+
+    async fn run_unattended_turn(
+        &self,
+        chat_id: &str,
+        prompt: (Option<u32>, &str),
+        unattended: Unattended,
+        time_limit: Duration,
+        began: Option<oneshot::Sender<String>>,
+    ) -> Result<TurnEnd, HostError> {
         self.route_io(|host| host.refresh_journal_workspace())
             .await?;
         let generation = self.workspace_generation();
@@ -232,7 +263,7 @@ impl ChatHost {
             return Ok(TurnEnd::TakenOver);
         }
         let ended = self
-            .first_turn(chat_id, &unattended, text, time_limit)
+            .first_turn(chat_id, &unattended, prompt, time_limit, began)
             .await;
         self.stop_listening(chat_id);
         self.wait_for_takeover(chat_id, generation).await;
@@ -260,8 +291,9 @@ impl ChatHost {
         &self,
         chat_id: &str,
         unattended: &Arc<UnattendedChat>,
-        text: &str,
+        (number, text): (Option<u32>, &str),
         time_limit: Duration,
+        mut began: Option<oneshot::Sender<String>>,
     ) -> Result<TurnEnd, HostError> {
         // Subscribed before the send, so no step of the turn is missed.
         let mut changed = self.listen(chat_id);
@@ -279,6 +311,7 @@ impl ChatHost {
         let (reply, sent) = oneshot::channel();
         let first = Command::SendUnattended {
             owner: unattended.clone(),
+            number,
             text: text.to_owned(),
             reply,
         };
@@ -290,9 +323,12 @@ impl ChatHost {
             }
         };
         agent.send(first).await.map_err(|_| not_sent())?;
-        let saved_at = sent.await.map_err(|_| not_sent())??;
+        let saved_at = match sent.await.map_err(|_| not_sent())?? {
+            SavedPrompt::Queued(at) => at,
+            SavedPrompt::PreviouslySent(end) => return Ok(end),
+        };
         let deadline = saved_at + time_limit;
-        let confirmations = self.save_confirmations();
+        let mut confirmations = self.save_confirmations();
         let waiting = async {
             loop {
                 if *turned_off.borrow() {
@@ -300,6 +336,17 @@ impl ChatHost {
                 }
                 if !self.owns_unattended(chat_id, unattended) {
                     return Ok(TurnEnd::TakenOver);
+                }
+                let committed = confirmations.borrow_and_update().committed;
+                if began.is_some()
+                    && let Some(turn_id) = unattended.turn_id.get()
+                    && unattended
+                        .start_position
+                        .get()
+                        .is_some_and(|position| committed >= *position)
+                    && let Some(signal) = began.take()
+                {
+                    let _ = signal.send(turn_id.clone());
                 }
                 if let Some(detail) = connector_denial.borrow().clone() {
                     return Ok(TurnEnd::ConnectorRefused { detail });
@@ -313,7 +360,7 @@ impl ChatHost {
                     if observed
                         .position
                         .get()
-                        .is_some_and(|position| confirmations.borrow().committed >= *position)
+                        .is_some_and(|position| committed >= *position)
                     {
                         let end = recorded_end(observed.ending.clone());
                         if end != TurnEnd::Finished {
@@ -356,6 +403,7 @@ impl ChatHost {
                     result = connector_denial.changed() => result.map_err(|_| HostError::Quitting)?,
                     result = turned_off.changed() => result.map_err(|_| HostError::Quitting)?,
                     result = changed.changed() => result.map_err(|_| HostError::Quitting)?,
+                    result = confirmations.changed(), if began.is_some() => result.map_err(|_| HostError::Quitting)?,
                 }
             }
         };
@@ -415,6 +463,30 @@ impl ChatHost {
         commands.send(Command::Shutdown(why, reply)).await.ok()?;
         done.await.ok()
     }
+}
+
+pub(crate) enum SavedPrompt {
+    Queued(Instant),
+    PreviouslySent(TurnEnd),
+}
+
+pub(crate) fn replay_prompt_end(
+    workspace: &Workspace,
+    chat_id: &str,
+    prompt: &ChatMessage,
+) -> Result<Option<TurnEnd>, Error> {
+    if prompt.attempts.is_empty() {
+        return Ok(None);
+    }
+    if let Some(turn_id) = &prompt.turn_id
+        && let Some(ChatItem::Turn(turn)) = workspace.chat_history_item(chat_id, turn_id)?
+        && let Some(ending) = TurnEnding::of(&turn)
+    {
+        return Ok(Some(recorded_end(ending)));
+    }
+    Ok(Some(TurnEnd::Failed {
+        detail: "This Prompt was already submitted, and its turn's ending is unknown.".to_owned(),
+    }))
 }
 
 /// Keep the Automation's first Prompt in history without offering to send it as
