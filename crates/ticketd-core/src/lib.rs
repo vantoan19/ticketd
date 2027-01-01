@@ -438,7 +438,7 @@ pub use chats::{
     preview_clicked_chat_file, preview_clicked_chat_file_with_refresh,
     preview_local_chat_file_with_refresh, recorded_diffs, sub_agent_title,
 };
-pub use chats::{ChatGitComparison, GitChanges, GitComparisonScope};
+pub use chats::{ChatGitComparison, ChatRecording, GitChanges, GitComparisonScope};
 pub use events::{AUTOMATION_RUN_ID_VARIABLE, WorkspaceActor, WorkspaceEvent, WorkspaceEventType};
 pub use history::{HistoryEntry, Status};
 pub use project_remote::{ProjectRemoteCandidate, ProjectRemoteDetection, detect_project_remote};

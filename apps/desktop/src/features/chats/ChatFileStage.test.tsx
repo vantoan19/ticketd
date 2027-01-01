@@ -49,6 +49,44 @@ function show(tab: OwnerTab, overrides: Partial<ChatClient>, working = false) {
   );
 }
 
+test("a large Chat log keeps the tail visible while earlier lines are loaded", async () => {
+  const tab: OwnerTab = {
+    kind: "file",
+    key: "import.log",
+    title: "import.log",
+    path: "logs/import.log",
+    preview: true,
+  };
+  const refreshFile = vi.fn<ChatClient["refreshFile"]>().mockResolvedValue({
+    kind: "log",
+    start: 0,
+    total_bytes: 44,
+    text: "Earlier import record\n",
+  });
+  show(tab, {
+    previewLocalFile: async () => ({
+      kind: "log",
+      refresh_id: "receipt",
+      start: 22,
+      total_bytes: 44,
+      text: "Last import record\n",
+    }),
+    refreshFile,
+  });
+  expect(await screen.findByText("Last import record")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Show earlier lines" }));
+  expect(await screen.findByText("Earlier import record")).toBeTruthy();
+  expect(screen.getByText("Last import record")).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: "Show earlier lines" }),
+  ).toBeNull();
+  expect(refreshFile).toHaveBeenCalledExactlyOnceWith(
+    "current-chat",
+    "receipt",
+    22,
+  );
+});
+
 test("Turn Changes focuses the requested file and unfolds captured context", async () => {
   const turnChanges = vi.fn<ChatClient["turnChanges"]>().mockResolvedValue({
     files: [

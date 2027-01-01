@@ -49,18 +49,22 @@ import type { MediaPlacing } from "@/features/discussions/media-player";
 /** The largest file the app previews at all (100 MiB); a picture under it that is too large has too many pixels. */
 const PREVIEW_BYTES = 100 * 1024 * 1024;
 
-function Media({
-  file,
+export function Media({
+  name,
   mime,
   url,
   onError,
   placing,
+  active = true,
+  crossOrigin,
 }: {
   placing?: MediaPlacing | undefined;
-  file: Attachment;
+  name: string;
   mime: string;
   url: string;
   onError: () => void;
+  active?: boolean;
+  crossOrigin?: "anonymous";
 }) {
   const media = useRef<HTMLMediaElement>(null);
   const onPlayer = placing?.onPlayer;
@@ -77,8 +81,8 @@ function Media({
   // A film's size comes with its first data; until then the browser draws a small box.
   const [sized, setSized] = useState(false);
   useEffect(() => {
-    if (!visible) media.current?.pause();
-  }, [visible]);
+    if (!visible || !active) media.current?.pause();
+  }, [visible, active]);
   useEffect(() => {
     const element = media.current;
     // Strict Mode rehearses cleanup/setup; restore the source it removed. Setting a
@@ -94,10 +98,11 @@ function Media({
   }, [url]);
   const props = {
     src: url,
+    crossOrigin,
     controls: !placing?.frame,
     preload: "metadata",
     onError,
-    "aria-label": file.display_name,
+    "aria-label": name,
   } as const;
   const audio = mime.startsWith("audio/");
   const element = audio ? (
@@ -473,7 +478,7 @@ export function PreviewStage({
       body = (
         <Media
           key={mediaKey}
-          file={file}
+          name={file.display_name}
           mime={drawable.media_type}
           url={mediaUrl}
           onError={preview.mediaFailed}

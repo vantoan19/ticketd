@@ -61,9 +61,20 @@ import {
   type SearchIndex,
 } from "./text-lines";
 
-type Scope = { total_bytes: number; shown_bytes: number; partial: boolean };
+type Scope = {
+  total_bytes: number;
+  shown_bytes: number;
+  partial: boolean;
+  logStart?: number;
+};
 type Loaded =
-  | { key: string; index: SearchIndex; dropped: number; firstLine: number }
+  | {
+      key: string;
+      index: SearchIndex;
+      dropped: number;
+      firstLine: number;
+      scope: Scope;
+    }
   | { key: string; failure: FailureDescription };
 
 export type TextLineActions = {
@@ -104,6 +115,7 @@ export function TextStage({
   views,
   editedLines,
   lineActions,
+  showEarlier,
 }: StageSource<string> & {
   scope: Scope;
   /** Bumped by Retry: the text is read again. */
@@ -120,6 +132,7 @@ export function TextStage({
   views?: ReactNode;
   editedLines?: ReadonlySet<number> | undefined;
   lineActions?: TextLineActions | undefined;
+  showEarlier?: ReactNode;
 }) {
   const key = `${workspace}/${file.id}/${attempt}`;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -140,6 +153,7 @@ export function TextStage({
           index: searchIndex(shown, parseLines(shown)),
           dropped,
           firstLine,
+          scope,
         });
       },
       (reason: unknown) => {
@@ -150,7 +164,7 @@ export function TextStage({
     return () => {
       active = false;
     };
-  }, [key, workspace, content, file.id, scope.partial]);
+  }, [key, workspace, content, file.id, scope]);
   const current = loaded?.key === key ? loaded : null;
   if (!current)
     return (
@@ -171,7 +185,7 @@ export function TextStage({
       index={current.index}
       dropped={current.dropped}
       firstLine={current.firstLine}
-      scope={scope}
+      scope={current.scope}
       scrollerRef={scrollerRef}
       keysRef={keysRef}
       reachable={reachable}
@@ -181,6 +195,7 @@ export function TextStage({
       views={views}
       editedLines={editedLines}
       lineActions={lineActions}
+      showEarlier={showEarlier}
     />
   );
 }
@@ -256,6 +271,7 @@ function TextLines({
   dismissFind,
   lineJump,
   language,
+  showEarlier,
 }: {
   name: string;
   index: SearchIndex;
@@ -274,6 +290,7 @@ function TextLines({
   views?: ReactNode;
   editedLines?: ReadonlySet<number> | undefined;
   lineActions?: TextLineActions | undefined;
+  showEarlier?: ReactNode;
   /** Find was asked for from the table: it opens with the text. */
   startFinding?: boolean;
 }) {
@@ -335,7 +352,7 @@ function TextLines({
     20,
     Math.floor((size.width - gutter - RIGHT_PADDING) / charWidth),
   );
-  const layoutKey = `${wrap}/${columns}`;
+  const layoutKey = `${wrap}/${columns}/${scope.logStart ?? ""}`;
   const estimates = useMemo(
     () => estimateBlocks(lines, columns, wrap),
     [lines, columns, wrap],
@@ -349,6 +366,7 @@ function TextLines({
     0,
   );
   const appliedLayout = useRef(layoutKey);
+  const appliedLog = useRef({ start: scope.logStart, lines: lines.length });
   const heights = useMemo(() => {
     if (measured?.key !== layoutKey) return estimates;
     const result = Float64Array.from(estimates);
@@ -528,6 +546,8 @@ function TextLines({
     if (!stage) return;
     const resized = appliedLayout.current !== layoutKey;
     appliedLayout.current = layoutKey;
+    const previous = appliedLog.current;
+    appliedLog.current = { start: scope.logStart, lines: lines.length };
     // The first width measurement replaces the initial wrap estimate. A link
     // takes precedence over restoring the top line of that provisional layout.
     if (
@@ -546,7 +566,14 @@ function TextLines({
     } else {
       const anchor = layoutAnchor.current;
       if (!resized || !anchor || reveal.current) return;
-      stage.scrollTop = Math.max(0, offsetOfLine(anchor.line) - anchor.offset);
+      const added =
+        scope.logStart !== undefined && previous.start !== scope.logStart
+          ? lines.length - previous.lines
+          : 0;
+      stage.scrollTop = Math.max(
+        0,
+        offsetOfLine(anchor.line + added) - anchor.offset,
+      );
     }
     setScrollTop(stage.scrollTop);
   }, [
@@ -556,6 +583,7 @@ function TextLines({
     lineJump,
     selectedLine,
     lines.length,
+    scope.logStart,
     size.width,
   ]);
 
@@ -722,7 +750,7 @@ function TextLines({
   return (
     <>
       {note && (
-        <p
+        <div
           className="attachment-text-scope"
           style={
             size.width
@@ -731,8 +759,9 @@ function TextLines({
           }
         >
           <DesktopIcon name="Info" />
-          {note}
-        </p>
+          <span>{note}</span>
+          {showEarlier}
+        </div>
       )}
       <div
         ref={listRef}
@@ -785,6 +814,8 @@ function scopeNote(scope: Scope, shown: number, dropped: number) {
   const rest = "Open it in its app for the rest.";
   if (dropped > 0)
     return `Showing the last ${shown.toLocaleString()} lines of ${formatSize(scope.total_bytes)}. ${rest}`;
+  if (scope.partial && scope.logStart !== undefined)
+    return `Showing the last ${formatSize(scope.shown_bytes)} of ${formatSize(scope.total_bytes)}. Line numbers start at the first loaded line.`;
   if (scope.partial)
     return `Showing the last ${formatSize(scope.shown_bytes)} of ${formatSize(scope.total_bytes)}. ${rest}`;
   return null;

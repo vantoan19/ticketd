@@ -52,7 +52,7 @@ import { ImageStage } from "@/features/attachments/ImageStage";
 import { PdfStage, type StageKeys } from "@/features/attachments/PdfStage";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
 import { useHistoricalPreview } from "@/features/attachments/use-historical-preview";
-import { PreviewStage } from "@/features/attachments/PreviewStage";
+import { Media, PreviewStage } from "@/features/attachments/PreviewStage";
 import { StaticHtmlStage } from "@/features/attachments/StaticHtmlStage";
 import { SvgStage } from "@/features/attachments/SvgStage";
 import {
@@ -89,6 +89,7 @@ import {
   useChatClient,
   type ChatAttachmentPreview,
   type ChatClient,
+  type LocalFilePreview,
   type TranscriptItem,
 } from "./client";
 import "@/features/attachments/attachment-preview.css";
@@ -445,9 +446,10 @@ function SnapshotStage({
   workingFile,
   editedLines,
   lineActions,
+  showEarlier,
 }: {
   title: string;
-  preview: ChatAttachmentPreview;
+  preview: ChatAttachmentPreview | Extract<LocalFilePreview, { kind: "log" }>;
   attempt: number;
   retry: () => void;
   quickLook?: boolean | undefined;
@@ -458,6 +460,7 @@ function SnapshotStage({
   workingFile?: boolean | undefined;
   editedLines?: ReadonlySet<number> | undefined;
   lineActions?: TextLineActions | undefined;
+  showEarlier?: ReactNode;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const capturePaneSize = useRef<() => void>(null);
@@ -519,13 +522,23 @@ function SnapshotStage({
             workingFile={workingFile}
           />
         );
+      case "log":
       case "text": {
-        const size = new TextEncoder().encode(preview.text).byteLength;
+        const size =
+          preview.kind === "log"
+            ? preview.total_bytes
+            : new TextEncoder().encode(preview.text).byteLength;
+        const start = preview.kind === "log" ? preview.start : 0;
         return (
           <TextStage
             {...input}
             content={preview.text}
-            scope={{ total_bytes: size, shown_bytes: size, partial: false }}
+            scope={{
+              total_bytes: size,
+              shown_bytes: size - start,
+              partial: start > 0,
+              ...(preview.kind === "log" && { logStart: start }),
+            }}
             reachable={false}
             dismissFind={dismissFind}
             lineJump={lineJump}
@@ -533,6 +546,7 @@ function SnapshotStage({
             views={views}
             editedLines={editedLines}
             lineActions={lineActions}
+            showEarlier={showEarlier}
           />
         );
       }
@@ -553,7 +567,9 @@ function SnapshotStage({
       data-picture={picture && !broken ? "" : undefined}
       data-pdf={preview.kind === "pdf" ? "" : undefined}
       data-report={preview.kind === "html" ? "" : undefined}
-      data-text={preview.kind === "text" ? "" : undefined}
+      data-text={
+        preview.kind === "text" || preview.kind === "log" ? "" : undefined
+      }
     >
       <div className="attachment-preview-canvas">{body()}</div>
       {preview.kind === "html" && views && (
@@ -925,7 +941,7 @@ function WorkingFileStage({
     "show the file",
   );
   const file = result && "value" in result ? result.value : undefined;
-  const refreshId = file?.refresh_id;
+  const refreshId = file?.kind === "log" ? undefined : file?.refresh_id;
   const open = useContext(CurrentFileOpener);
   const { readAt, change, marked } = useWorkingFileHistory(
     client,
@@ -980,6 +996,15 @@ function WorkingFileStage({
     source: boolean;
   }>();
   const [openFailure, setOpenFailure] = useState<FailureDescription>();
+  const canOpenExternally = file !== undefined && (!current || scoped);
+  const openExternally = () => {
+    setOpenFailure(undefined);
+    void client
+      .openFile(chatId, path)
+      .catch((error: unknown) =>
+        setOpenFailure(describeFailure(error, `open “${title}”`)),
+      );
+  };
   const page = useRef<HTMLDivElement>(null);
   const retainViewFocus = useRef(false);
   const selectedView = useCallback((button: HTMLButtonElement | null) => {
@@ -1053,9 +1078,15 @@ function WorkingFileStage({
                 : ""}
             </Button>
           )}
-          {file?.size !== undefined && (
+          {(file?.size !== undefined ||
+            file?.kind === "log" ||
+            file?.kind === "recording") && (
             <span className="chat-fine">
-              {formatSize(file.size)}
+              {formatSize(
+                file.kind === "log" || file.kind === "recording"
+                  ? file.total_bytes
+                  : (file.size ?? 0),
+              )}
               {file.modified_ms !== undefined && (
                 <>
                   {" "}
@@ -1076,15 +1107,8 @@ function WorkingFileStage({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem
-                disabled={!file || Boolean(current && !scoped)}
-                onSelect={() => {
-                  setOpenFailure(undefined);
-                  void client
-                    .openFile(chatId, path)
-                    .catch((error: unknown) =>
-                      setOpenFailure(describeFailure(error, `open “${title}”`)),
-                    );
-                }}
+                disabled={!canOpenExternally}
+                onSelect={openExternally}
               >
                 <ArrowUpRight aria-hidden />
                 Open externally
@@ -1176,6 +1200,24 @@ function WorkingFileStage({
             {result.value.content.reason} Open it in its app.
           </FileUnavailable>
         )
+      ) : result.value.kind === "log" ? (
+        <WorkingLogStage
+          key={`${chatId}/${path}/${attempt}`}
+          title={title}
+          chatId={chatId}
+          firstPage={result.value}
+          retry={retry}
+          attempt={attempt}
+        />
+      ) : result.value.kind === "recording" ? (
+        <WorkingRecordingStage
+          key={result.value.recording_id}
+          title={title}
+          chatId={chatId}
+          recording={result.value}
+          active={active}
+          openExternally={canOpenExternally ? openExternally : undefined}
+        />
       ) : result.value.kind === "text" && markdown && !source ? (
         <div
           ref={page}
@@ -1227,6 +1269,170 @@ function WorkingFileStage({
         />
       )}
     </InsetStage>
+  );
+}
+
+function WorkingRecordingStage({
+  title,
+  chatId,
+  recording,
+  active,
+  openExternally,
+}: {
+  title: string;
+  chatId: string;
+  recording: Extract<LocalFilePreview, { kind: "recording" }>;
+  active: boolean;
+  openExternally: (() => void) | undefined;
+}) {
+  const client = useChatClient();
+  const id = recording.recording_id;
+  const [url, setUrl] = useState<string>();
+  const [failure, setFailure] = useState<string>();
+  const release = useCallback(() => {
+    void client.closeRecording(id).catch(() => {});
+  }, [client, id]);
+  useEffect(() => {
+    let mounted = true;
+    let opened = false;
+    // Strict Mode rehearses the effect before the one-time receipt is consumed.
+    queueMicrotask(() => {
+      if (!mounted) return;
+      opened = true;
+      void client.openRecording(chatId, id).then(
+        (source) => {
+          if (mounted) setUrl(source);
+        },
+        () => {
+          if (mounted)
+            setFailure(
+              "The recording could not be opened. Open the file again to retry.",
+            );
+        },
+      );
+    });
+    return () => {
+      mounted = false;
+      if (opened) release();
+    };
+  }, [client, chatId, id, release]);
+  if (failure)
+    return (
+      <EmptyState
+        anchor="center"
+        icon={<File aria-hidden />}
+        title="Couldn’t play the recording"
+        description={failure}
+        action={
+          openExternally && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={openExternally}
+            >
+              Open externally
+            </Button>
+          )
+        }
+      />
+    );
+  if (!url) return <PreviewLoading />;
+  return (
+    <div className="attachment-preview-stage" role="region" aria-label={title}>
+      <div className="attachment-preview-canvas">
+        <Media
+          name={title}
+          mime={recording.media_type}
+          url={url}
+          crossOrigin="anonymous"
+          active={active}
+          onError={() => {
+            release();
+            setFailure(
+              "This recording may use a codec the desktop viewer cannot play.",
+            );
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function WorkingLogStage({
+  title,
+  chatId,
+  firstPage,
+  attempt,
+  retry,
+}: {
+  title: string;
+  chatId: string;
+  firstPage: Extract<LocalFilePreview, { kind: "log" }>;
+  attempt: number;
+  retry: () => void;
+}) {
+  const client = useChatClient();
+  const [page, setPage] = useState(firstPage);
+  const [loading, setLoading] = useState(false);
+  const [failure, setFailure] = useState<FailureDescription>();
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
+  async function showEarlier() {
+    const id = firstPage.refresh_id;
+    if (!id || pending.current) return;
+    const request = new AbortController();
+    pending.current = request;
+    setLoading(true);
+    setFailure(undefined);
+    try {
+      const earlier = await client.refreshFile(chatId, id, page.start);
+      if (request.signal.aborted) return;
+      if (
+        earlier?.kind !== "log" ||
+        earlier.start >= page.start ||
+        earlier.total_bytes !== page.total_bytes
+      )
+        throw new Error("Earlier lines are unavailable.");
+      setPage({
+        ...page,
+        start: earlier.start,
+        text: earlier.text + page.text,
+      });
+    } catch (error) {
+      if (!request.signal.aborted)
+        setFailure(describeFailure(error, "read earlier lines"));
+    } finally {
+      if (!request.signal.aborted) {
+        pending.current = null;
+        setLoading(false);
+      }
+    }
+  }
+  return (
+    <>
+      {failure && <FailureState size="inline" failure={failure} />}
+      <SnapshotStage
+        title={title}
+        preview={page}
+        attempt={attempt}
+        retry={retry}
+        showEarlier={
+          page.start > 0 &&
+          firstPage.refresh_id && (
+            <Button
+              type="button"
+              size="compact"
+              variant="ghost"
+              disabled={loading}
+              onClick={() => void showEarlier()}
+            >
+              {loading ? "Reading earlier lines…" : "Show earlier lines"}
+            </Button>
+          )
+        }
+      />
+    </>
   );
 }
 

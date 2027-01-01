@@ -940,6 +940,18 @@ export const localFilePreviewSchema = lazySchema(() =>
       z.object({ kind: z.literal("image"), src: chatImageSource }),
       z.object({ kind: z.literal("svg"), text: z.string() }),
       z.object({ kind: z.literal("text"), text: z.string() }),
+      z.object({
+        kind: z.literal("log"),
+        text: z.string(),
+        start: z.number().int().nonnegative(),
+        total_bytes: z.number().int().nonnegative(),
+      }),
+      z.object({
+        kind: z.literal("recording"),
+        media_type: z.string().regex(/^(?:audio|video)\/[a-z0-9+.-]+$/),
+        recording_id: z.string().regex(/^[a-f0-9]{32}$/),
+        total_bytes: z.number().int().positive(),
+      }),
       z.object({ kind: z.literal("html"), text: z.string() }),
       z.object({ kind: z.literal("csv"), text: z.string() }),
       z
@@ -2133,7 +2145,13 @@ export interface ChatClient {
   listStepPictures(chatId: string): Promise<string[]>;
   hasLocalFile(id: string, path: string): Promise<boolean | "ask">;
   previewLocalFile(id: string, path: string): Promise<LocalFilePreview>;
-  refreshFile(id: string, refreshId: string): Promise<LocalFilePreview | null>;
+  openRecording(id: string, recordingId: string): Promise<string>;
+  closeRecording(recordingId: string): Promise<void>;
+  refreshFile(
+    id: string,
+    refreshId: string,
+    before?: number,
+  ): Promise<LocalFilePreview | null>;
   previewClickedFile(
     id: string,
     path: string,
