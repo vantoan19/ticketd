@@ -1,19 +1,24 @@
 //! Conversion through the core interface and a shared remote.
 
+use std::error::Error;
+
 use crate::support::sync_desks::Devices;
 use ticketd_core::{
     AppliedSetup, SetupAnswer, SetupRequest, SyncKind, TicketPatch, Workspace,
     sync::remote::{RemoteKey, RemoteKind},
 };
 
-fn take_tag(workspace: &mut Workspace, tag: &str, request_id: &str) -> AppliedSetup {
+fn take_tag(
+    workspace: &mut Workspace,
+    tag: &str,
+    request_id: &str,
+) -> Result<AppliedSetup, Box<dyn Error>> {
     let tag_id = workspace
-        .ticket_tag_vocabulary()
-        .unwrap()
+        .ticket_tag_vocabulary()?
         .tags
         .into_iter()
         .find(|candidate| candidate.name == tag)
-        .unwrap()
+        .ok_or_else(|| format!("missing tag {tag:?} in the conversion fixture"))?
         .id;
     let mut request: SetupRequest = serde_json::from_value(serde_json::json!({
         "changes": [{"kind":"take_tags","choices":[{
@@ -21,13 +26,12 @@ fn take_tag(workspace: &mut Workspace, tag: &str, request_id: &str) -> AppliedSe
             "decision":{"kind":"new_type","name":"Bug"}
         }]}],
         "basis":null
-    }))
-    .unwrap();
-    request.basis = Some(workspace.preview_setup(&request).unwrap().basis);
-    let SetupAnswer::Applied(result) = workspace.change_setup(request_id, &request).unwrap() else {
-        panic!("conversion should have applied");
+    }))?;
+    request.basis = Some(workspace.preview_setup(&request)?.basis);
+    let SetupAnswer::Applied(result) = workspace.change_setup(request_id, &request)? else {
+        return Err("conversion still requires review after confirming its basis".into());
     };
-    result
+    Ok(result)
 }
 
 #[test]
@@ -46,7 +50,7 @@ fn an_offline_tag_writer_keeps_its_edits_and_conversion_leaves_ticket_bytes_alon
 
     let old_key = RemoteKey::new(RemoteKind::Ticket, &old.id);
     let before = devices.desks.file(&old_key);
-    let conversion = take_tag(&mut devices.workspaces[0], "bug", "take-tags");
+    let conversion = take_tag(&mut devices.workspaces[0], "bug", "take-tags").unwrap();
     let bug = &conversion.setup.ticket_types[0].id;
     devices.sync(0);
     assert_eq!(devices.desks.file(&old_key), before);
@@ -102,37 +106,35 @@ enum Story {
 }
 
 #[test]
-fn seeded_mixed_story_keeps_one_type_and_each_clean_file() {
-    seeded_story(Story::Mixed, 1981);
+fn seeded_mixed_story_keeps_one_type_and_each_clean_file() -> Result<(), Box<dyn Error>> {
+    seeded_story(Story::Mixed, 1981)
 }
 
 #[test]
-fn seeded_type_tag_story_keeps_one_type_and_each_clean_file() {
-    seeded_story(Story::TypeTags, 5099);
+fn seeded_type_tag_story_keeps_one_type_and_each_clean_file() -> Result<(), Box<dyn Error>> {
+    seeded_story(Story::TypeTags, 5099)
 }
 
 #[test]
-fn seeded_step_story_keeps_one_type_and_each_clean_file() {
-    seeded_story(Story::Steps, 34071);
+fn seeded_step_story_keeps_one_type_and_each_clean_file() -> Result<(), Box<dyn Error>> {
+    seeded_story(Story::Steps, 34071)
 }
 
-fn seeded_story(story: Story, mut random: u64) {
+fn seeded_story(story: Story, mut random: u64) -> Result<(), Box<dyn Error>> {
     let mut devices = Devices::new(&["Studio", "Laptop", "Receives"]);
     let studio = &mut devices.workspaces[0];
-    studio
-        .create_ticket_tag_group("Type", &["bug".into()])
-        .unwrap();
+    studio.create_ticket_tag_group("Type", &["bug".into()])?;
     let tickets = (0..4)
         .map(|index| {
-            let ticket = studio.create_ticket(&format!("Sample {index}")).unwrap();
-            studio.add_tag(&ticket.reference, "bug").unwrap();
-            ticket
+            let ticket = studio.create_ticket(&format!("Sample {index}"))?;
+            studio.add_tag(&ticket.reference, "bug")?;
+            Ok(ticket)
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, ticketd_core::Error>>()?;
     for device in 0..3 {
         devices.sync(device);
     }
-    let conversion = take_tag(&mut devices.workspaces[0], "bug", "take-tags");
+    let conversion = take_tag(&mut devices.workspaces[0], "bug", "take-tags")?;
     let bug = conversion.setup.ticket_types[0].id.clone();
     for device in 0..3 {
         devices.sync(device);
@@ -154,35 +156,31 @@ fn seeded_story(story: Story, mut random: u64) {
         let workspace = &mut devices.workspaces[writer];
         model[index] = match action {
             0 => {
-                workspace.add_tag(&ticket.reference, "bug").unwrap();
+                workspace.add_tag(&ticket.reference, "bug")?;
                 true
             }
             1 => {
-                workspace.remove_tag(&ticket.reference, "bug").unwrap();
+                workspace.remove_tag(&ticket.reference, "bug")?;
                 false
             }
             2 => {
-                workspace
-                    .change_ticket(
-                        &ticket.reference,
-                        TicketPatch {
-                            ticket_type: Some(Some(bug.clone())),
-                            ..Default::default()
-                        },
-                    )
-                    .unwrap();
+                workspace.change_ticket(
+                    &ticket.reference,
+                    TicketPatch {
+                        ticket_type: Some(Some(bug.clone())),
+                        ..Default::default()
+                    },
+                )?;
                 true
             }
             3 => {
-                workspace
-                    .change_ticket(
-                        &ticket.reference,
-                        TicketPatch {
-                            body: Some(format!("Day {day}")),
-                            ..Default::default()
-                        },
-                    )
-                    .unwrap();
+                workspace.change_ticket(
+                    &ticket.reference,
+                    TicketPatch {
+                        body: Some(format!("Day {day}")),
+                        ..Default::default()
+                    },
+                )?;
                 model[index]
             }
             _ => {
@@ -192,15 +190,13 @@ fn seeded_story(story: Story, mut random: u64) {
                 } else {
                     Status::Done
                 };
-                workspace
-                    .change_ticket(
-                        &ticket.reference,
-                        TicketPatch {
-                            status: Some(next),
-                            ..Default::default()
-                        },
-                    )
-                    .unwrap();
+                workspace.change_ticket(
+                    &ticket.reference,
+                    TicketPatch {
+                        status: Some(next),
+                        ..Default::default()
+                    },
+                )?;
                 steps[index] = next;
                 model[index]
             }
@@ -220,7 +216,7 @@ fn seeded_story(story: Story, mut random: u64) {
                 );
             }
             for workspace in &devices.workspaces {
-                let current = workspace.show_ticket(&ticket.reference).unwrap();
+                let current = workspace.show_ticket(&ticket.reference)?;
                 assert_eq!(
                     current.ticket_type.as_ref().map(|kind| &kind.id),
                     model[ticket_index].then_some(&bug),
@@ -234,6 +230,7 @@ fn seeded_story(story: Story, mut random: u64) {
             }
         }
     }
+    Ok(())
 }
 
 #[test]
