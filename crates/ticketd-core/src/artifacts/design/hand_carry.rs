@@ -6,14 +6,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    ARTIFACT_DESIGN_MEMBER, CombineChoice, CombineSide, DesignEdit, DesignPosition, DesignThing,
+    CombineChoice, CombineSide, DesignEdit, DesignPosition, DesignThing,
     controls::find_property,
-    draft::{apply_one, position_of, string, value},
+    draft::{apply_one, check, position_of, string, value},
+    hand_files::HandFiles,
     hand_words::{Pages, changed},
-    list,
+    list, parse,
     words::{address_of, find_words, words_at},
 };
-use crate::artifacts::ArtifactMember;
 use crate::{Error, Workspace};
 
 pub(super) type Decisions = BTreeMap<String, CombineSide>;
@@ -35,14 +35,23 @@ enum Outcome {
     Ask(CombineChoice),
 }
 
+/// One screen's page in the newer version.
+struct Shown {
+    file: String,
+    digest: String,
+    page: Vec<u8>,
+}
+
 /// The newer version while the edits go onto it, one after another.
 struct Onto<'a> {
     workspace: &'a Workspace,
-    members: Vec<ArtifactMember>,
+    of: HandFiles,
     list: String,
     /// Of the version the draft was started on, for the names of what is gone.
     was: String,
     pages: Pages,
+    /// By screen or state: the file the newer version shows it from.
+    files: BTreeMap<String, String>,
     decisions: &'a Decisions,
     /// What `Carried` says about the questions.
     words_were: BTreeMap<String, String>,
@@ -141,15 +150,32 @@ impl Onto<'_> {
         }
     }
 
-    fn page(&self, file: &str) -> Result<Option<(&ArtifactMember, Vec<u8>)>, Error> {
-        let Some(member) = self.members.iter().find(|member| member.name == file) else {
+    /// A page of the newer version with the edits made to it so far.
+    fn page(&self, file: &str) -> Result<Option<(String, Vec<u8>)>, Error> {
+        let Some(digest) = self.of.digest(file) else {
             return Ok(None);
         };
-        let bytes = match self.pages.get(file) {
-            Some(bytes) => bytes.clone(),
-            None => self.workspace.page_bytes(member)?,
+        if let Some(bytes) = self.pages.get(file) {
+            return Ok(Some((digest, bytes.clone())));
+        }
+        // Too large, or its File was removed: as good as gone.
+        match self.of.page(self.workspace, file) {
+            Ok(bytes) => Ok(bytes.map(|bytes| (digest, bytes))),
+            Err(Error::Artifact(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The file that shows `screen` now, which may be another than the edit was made in.
+    fn shown(&self, screen: &str) -> Result<Option<Shown>, Error> {
+        let Some(file) = self.files.get(screen) else {
+            return Ok(None);
         };
-        Ok(Some((member, bytes)))
+        Ok(self.page(file)?.map(|(digest, page)| Shown {
+            file: file.clone(),
+            digest,
+            page,
+        }))
     }
 
     fn text(&mut self, edit: &DesignEdit, later: &[&DesignEdit]) -> Result<Outcome, Error> {
@@ -165,17 +191,19 @@ impl Onto<'_> {
             return Ok(Outcome::Drop);
         };
         let title = self.title_of(screen);
-        let listed = entry(&self.list, &["screens", "states"], screen).is_some();
-        let found = if listed { self.page(file)? } else { None };
-        let Some((member, page)) = found else {
+        let Some(Shown {
+            file: now_in,
+            digest,
+            page,
+        }) = self.shown(screen)?
+        else {
             let mut choice = question("text", screen, title, to, "");
             choice.screens.push(screen.clone());
             return Ok(self.ask(choice, None));
         };
-        let digest = member.sha256.clone();
         let change = |from: &str, address: String| DesignEdit::Text {
             screen: screen.clone(),
-            file: file.clone(),
+            file: now_in.clone(),
             from: from.to_owned(),
             to: to.clone(),
             address,
@@ -242,22 +270,20 @@ impl Onto<'_> {
             Some(control) => format!("{screen_title} · {control}"),
             None => screen_title,
         };
-        let listed = entry(&self.list, &["screens", "states"], screen).is_some();
-        let found = if listed { self.page(file)? } else { None };
-        let now = found.as_ref().and_then(|(member, page)| {
-            let at = find_property(page, variable)?;
-            let now = std::str::from_utf8(&page[at]).ok()?;
-            Some((member.sha256.clone(), now.to_owned()))
+        let now = self.shown(screen)?.and_then(|shown| {
+            let at = find_property(&shown.page, variable)?;
+            let now = std::str::from_utf8(&shown.page[at]).ok()?.to_owned();
+            Some((shown.file, shown.digest, now))
         });
         let mut asked = question(
             "value",
             &format!("{screen}:{variable}"),
             title,
             to,
-            now.as_ref().map_or("", |(_, now)| now),
+            now.as_ref().map_or("", |(_, _, now)| now),
         );
         asked.screens.push(screen.clone());
-        let Some((digest, now)) = now else {
+        let Some((now_in, digest, now)) = now else {
             return Ok(self.ask(asked, None));
         };
         let end = last_words(to, later, |edit, end| match edit {
@@ -275,7 +301,7 @@ impl Onto<'_> {
         }
         let mine = DesignEdit::Value {
             screen: screen.clone(),
-            file: file.clone(),
+            file: now_in,
             variable: variable.clone(),
             from: now.clone(),
             to: to.clone(),
@@ -427,16 +453,67 @@ impl Onto<'_> {
         })
     }
 
-    /// Makes a kept edit, so that the next one finds what it left.
+    /// Makes a kept edit, so that the next one finds what it left. Nothing changes
+    /// when it cannot be made.
     fn make(&mut self, edit: &DesignEdit) -> Result<(), Error> {
-        self.list = apply_one(&self.list, edit)?;
+        let list = apply_one(&self.list, edit)?;
+        check(&self.list, &list)?;
         if let DesignEdit::Text { file, .. } | DesignEdit::Value { file, .. } = edit
             && let Some((_, page)) = self.page(file)?
-            && let Ok(page) = changed(&page, edit)
         {
+            let page = changed(&page, edit)?;
             self.pages.insert(file.clone(), page);
         }
+        self.list = list;
         Ok(())
+    }
+
+    /// An edit the newer version leaves no room for: only theirs can be taken.
+    fn no_room(&self, edit: &DesignEdit) -> Outcome {
+        let thing = |keys: &[&str], id: &str, field: &str| {
+            entry(&self.list, keys, id)
+                .and_then(|now| string(&now, field))
+                .unwrap_or_default()
+        };
+        let section = |id: &str| thing(&["sections"], id, "title");
+        let note = |id: &str| thing(&["notes"], id, "text");
+        let (subject, id, yours, theirs) = match edit {
+            DesignEdit::Move { id, .. } => ("screen", id.clone(), "Moved", String::new()),
+            DesignEdit::SectionTitle { id, to, .. }
+            | DesignEdit::AddSection { id, title: to, .. } => {
+                ("title", id.clone(), to.as_str(), section(id))
+            }
+            DesignEdit::RemoveSection { id, .. } => ("title", id.clone(), "", section(id)),
+            DesignEdit::NoteText { id, to, .. } | DesignEdit::AddNote { id, text: to, .. } => {
+                ("note", id.clone(), to.as_str(), note(id))
+            }
+            DesignEdit::RemoveNote { id, .. } => ("note", id.clone(), "", note(id)),
+            DesignEdit::Text {
+                screen,
+                address,
+                to,
+                ..
+            } => (
+                "text",
+                format!("{screen}:{address}"),
+                to.as_str(),
+                String::new(),
+            ),
+            DesignEdit::Value {
+                screen,
+                variable,
+                to,
+                ..
+            } => (
+                "value",
+                format!("{screen}:{variable}"),
+                to.as_str(),
+                String::new(),
+            ),
+        };
+        let shown = id.split(':').next().unwrap_or_default();
+        let choice = question(subject, &id, self.title_of(shown), yours, &theirs);
+        self.ask(choice, None)
     }
 }
 
@@ -449,34 +526,40 @@ impl Workspace {
         steps: &[Vec<DesignEdit>],
         decisions: &Decisions,
     ) -> Result<Carried, Error> {
-        let members = self
-            .artifact(artifact_id, Some(onto_version))?
-            .version
-            .members;
-        let listed = |version: &str| -> Result<String, Error> {
-            // A version without a list has nothing the edits could go onto.
-            match self.design_list_text(artifact_id, version) {
-                Ok((text, _)) => Ok(text),
-                Err(Error::Artifact(_)) => Ok("{}".into()),
-                Err(error) => Err(error),
-            }
+        let of = self.hand_files(artifact_id, onto_version)?;
+        // A version without a list has nothing the edits could go onto.
+        let listed = |files: &HandFiles| match files.list() {
+            Err(Error::Artifact(_)) => Ok("{}".into()),
+            listed => listed,
         };
+        let list = listed(&of)?;
+        // Only for the names of what is gone, so the draft reads without it.
+        let was = self
+            .hand_files(artifact_id, from_version)
+            .and_then(|files| listed(&files))
+            .unwrap_or_else(|_: Error| "{}".into());
+        let files = parse(list.as_bytes(), None, &Default::default()).map_or_else(
+            |_| BTreeMap::new(),
+            |design| {
+                let screens = design.screens.into_iter().map(|s| (s.id, s.destination));
+                let states = design.states.into_iter().map(|s| (s.id, s.destination));
+                screens
+                    .chain(states)
+                    .map(|(id, to)| (id, of.known_as(to.file)))
+                    .collect()
+            },
+        );
         let mut onto = Onto {
             workspace: self,
-            list: listed(onto_version)?,
-            was: listed(from_version)?,
-            members,
+            list,
+            files,
+            of,
+            was,
             pages: Pages::new(),
             decisions,
             words_were: BTreeMap::new(),
             buttons: BTreeSet::new(),
         };
-        debug_assert!(
-            onto.members
-                .iter()
-                .any(|m| m.name == ARTIFACT_DESIGN_MEMBER)
-                || onto.list == "{}"
-        );
         let all: Vec<&DesignEdit> = steps.iter().flatten().collect();
         let mut at = 0;
         let mut carried = Carried {
@@ -492,11 +575,18 @@ impl Workspace {
             for (index, edit) in step.iter().enumerate() {
                 let person = index + 1 == step.len();
                 at += 1;
-                match onto.edit(edit, person, &all[at..])? {
-                    Outcome::Keep(edit) => {
-                        onto.make(&edit)?;
-                        kept.push(edit);
+                let mut outcome = onto.edit(edit, person, &all[at..])?;
+                if let Outcome::Keep(edit) = &outcome {
+                    match onto.make(edit) {
+                        Ok(()) => {}
+                        // What was only written down along with a move is let go.
+                        Err(Error::Artifact(_)) if !person => outcome = Outcome::Drop,
+                        Err(Error::Artifact(_)) => outcome = onto.no_room(edit),
+                        Err(error) => return Err(error),
                     }
+                }
+                match outcome {
+                    Outcome::Keep(edit) => kept.push(edit),
                     Outcome::Drop => lost |= person,
                     Outcome::Ask(choice) => {
                         lost |= person;
