@@ -3977,6 +3977,7 @@ export const ChatDetail = memo(function ChatDetail({
       id,
       tabs,
       beside,
+      setBesidePreview,
       mainTabs,
       layoutWidth,
       panelWidth,
