@@ -659,7 +659,7 @@ export function DesignBoard({
             onClose={() => setLeftOut(false)}
           />
         )}
-        {!leftOut && slow && waiting && !quiet && !play && (
+        {!leftOut && !reserve && slow && waiting && !quiet && !play && (
           <CanvasNotice
             sentence={`${pictured} of ${counted.length} pictures ready`}
             actions={
