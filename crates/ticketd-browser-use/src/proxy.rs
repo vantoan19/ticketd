@@ -539,8 +539,12 @@ impl Shared {
         self.report.send_modify(|report| {
             report.last += 1;
             number = report.last;
-            if report.changes.len() == KEPT_CHANGES {
-                report.changes.pop_front();
+            // A change on its way stays: its first byte asks whether it may still leave.
+            let over = |it: &Change| !matches!(it.outcome, Outcome::Waiting | Outcome::Sent);
+            if report.changes.len() >= KEPT_CHANGES
+                && let Some(oldest) = report.changes.iter().position(over)
+            {
+                report.changes.remove(oldest);
             }
             report.changes.push_back(Change {
                 number,
@@ -1383,6 +1387,21 @@ mod tests {
         job.proxy.cut();
         assert_eq!(job.outcomes(), [Outcome::Refused, Outcome::NotSent]);
         drop(checking);
+        assert_eq!(job.seen.lines(), [""; 0]);
+    }
+
+    #[tokio::test]
+    async fn a_change_that_waits_stays_known_however_many_come_after_it() {
+        let job = job(Writes::Anything).await;
+        let checking = job.proxy.shared.checked.lock().await;
+        let waiting = job.start("/a").await;
+        job.until(&[Outcome::Waiting]).await;
+        job.proxy.allow(Writes::Nothing);
+        for _ in 0..KEPT_CHANGES {
+            job.ask("POST", "/b", &[]).await;
+        }
+        drop(checking);
+        waiting.await.unwrap();
         assert_eq!(job.seen.lines(), [""; 0]);
     }
 
