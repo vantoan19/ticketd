@@ -1347,3 +1347,62 @@ fn a_file_left_out_is_neither_named_nor_copied_for_the_destination() {
             .is_empty()
     );
 }
+
+#[test]
+fn an_attachment_only_guest_reply_starts_left_out_of_the_handoff() {
+    let mut f = fixture();
+    let owner = f.agent("Builder");
+    let guest = f.agent("Security");
+    let recipient = f.agent("Reviewer");
+    let first = f.handover_to(&owner);
+    f.hand_over(&first, "Take the retry work.", &[]);
+
+    let file = ticketd_core::ChatAttachmentContent::from_data_url(
+        "trace.txt",
+        "data:text/plain;base64,dHJhY2U=",
+        100,
+    )
+    .unwrap();
+    let guest_reply = "PRIVATE-GUEST-MARKER";
+    let owner_reply = "CURRENT-OWNER-MARKER";
+    for (to, reply) in [(Some(guest.as_str()), guest_reply), (None, owner_reply)] {
+        f.said += 1;
+        let command = format!("file-only-{}", f.said);
+        f.workspace
+            .prepare_chat_input(&command, &f.chat, to, &[])
+            .unwrap();
+        let message = f
+            .workspace
+            .save_chat_input_with_attachments(
+                Some(&command),
+                &f.chat,
+                "",
+                std::slice::from_ref(&file),
+            )
+            .unwrap();
+        f.submit(&message.id, reply, Sent::Answered);
+    }
+
+    let handover = f.handover_to(&recipient);
+    let brief = f.brief(&handover);
+    assert!(!bodies(&brief).contains(&guest_reply));
+    let private = brief
+        .left_out
+        .iter()
+        .find(|left| left.section.body == guest_reply)
+        .unwrap();
+    assert_eq!(private.why, BriefOmission::Guest);
+    assert_eq!(private.section.author.as_deref(), Some("Security"));
+    let shared = brief
+        .sections
+        .iter()
+        .find(|section| section.body == owner_reply)
+        .unwrap();
+    assert_eq!(shared.author.as_deref(), Some("Builder"));
+
+    let message = f.hand_over(&handover, "Check the current state.", &[]);
+    let opening = f.opening(&message);
+    assert!(opening.contains(owner_reply));
+    assert!(!opening.contains(guest_reply));
+    assert!(!f.next_context("Any next steps?").contains(guest_reply));
+}
