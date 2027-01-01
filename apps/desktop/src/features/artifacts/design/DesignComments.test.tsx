@@ -26,6 +26,7 @@ import {
 import { ChatRequestsContext } from "@/features/chats/chat-contexts";
 import { ComposerDraft } from "@/features/chats/drafts";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import type { DesignRequest } from "@/lib/api/design-requests";
 import { ComposerDesignComments } from "./comments/ComposerDesignComments";
 import { DesignViewer } from "./DesignViewer";
 
@@ -637,7 +638,7 @@ describe("asking in the field on a Design", () => {
           note: null,
           answer: null,
           changed: [],
-        },
+        } satisfies DesignRequest,
       ],
     });
     mocked = true;
@@ -676,7 +677,7 @@ describe("an answer without a new version", () => {
           note: null,
           answer: "The card fields already have labels. I checked all three.",
           changed: [],
-        },
+        } satisfies DesignRequest,
       ],
     });
     mocked = true;
@@ -713,7 +714,7 @@ describe("an answer without a new version", () => {
           note: null,
           answer: "A newer version was saved first.",
           changed: [],
-        },
+        } satisfies DesignRequest,
       ],
     });
     mocked = true;
@@ -1294,7 +1295,7 @@ describe("comments on a Design", () => {
 
 /** What the Chat that made the Design asks about the Pay button. */
 /** A Send that carries `d1`, as the Workspace tells it. */
-const request = (patch: Record<string, unknown> = {}) => ({
+const request = (patch: Partial<DesignRequest> = {}): DesignRequest => ({
   request_id: "send",
   chat_id: "maker",
   message_id: "m",
@@ -1309,6 +1310,7 @@ const request = (patch: Record<string, unknown> = {}) => ({
   harness: "codex",
   agent_id: null,
   note: null,
+  answer: null,
   changed: [],
   ...patch,
 });
