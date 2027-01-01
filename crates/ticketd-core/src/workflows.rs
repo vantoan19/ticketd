@@ -1244,6 +1244,42 @@ pub(crate) fn change_assignment_by_tag(
     Ok(true)
 }
 
+pub(crate) fn alias_matches_ticket(
+    connection: &Connection,
+    id: &str,
+    tag: &str,
+) -> Result<bool, Error> {
+    let Some(alias) = tag_conversion::alias(connection, tag)? else {
+        return Ok(false);
+    };
+    Ok(connection
+        .prepare_cached("SELECT type_id IS ?2 FROM tickets WHERE id = ?1")?
+        .query_row(params![id, alias], |row| row.get(0))?)
+}
+
+pub(crate) fn clear_type_in_tag_group(
+    connection: &Connection,
+    id: &str,
+    group: &str,
+    agent: Option<&str>,
+) -> Result<(), Error> {
+    let (chosen, effective): (Option<String>, Option<String>) = connection
+        .prepare_cached("SELECT chosen_type, type_id FROM tickets WHERE id = ?1")?
+        .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    let Some(effective) = effective else {
+        return Ok(());
+    };
+    let aliases = tag_conversion::aliases(connection)?;
+    let tags = connection
+        .prepare_cached("SELECT tag_name FROM ticket_tag_definitions WHERE group_id = ?1")?
+        .query_map([group], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    if tags.iter().any(|tag| aliases.get(tag) == Some(&effective)) {
+        set_assignment(connection, id, chosen.as_deref(), None, agent)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn preserve_type_before_group_tag(
     connection: &Connection,
     id: &str,

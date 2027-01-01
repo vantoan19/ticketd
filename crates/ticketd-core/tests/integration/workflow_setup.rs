@@ -1066,7 +1066,7 @@ fn converting_type_tags_is_reviewed_and_undo_keeps_later_ticket_text() {
         .unwrap();
     let scope = ticketd_core::TicketTagMove {
         destination: ticketd_core::TicketTagMoveDestination::Scope {
-            id: group.id,
+            id: group.id.clone(),
             scope: [
                 ticketd_core::TagCollection::Tickets,
                 ticketd_core::TagCollection::Documents,
@@ -1137,6 +1137,16 @@ fn converting_type_tags_is_reviewed_and_undo_keeps_later_ticket_text() {
     assert_eq!(workspace.restore_points().unwrap().points.len(), 1);
     assert_eq!(workspace.document_tags(&document.id).unwrap(), ["bug"]);
     assert_eq!(workspace.attachment_tags(&file.id).unwrap(), ["bug"]);
+
+    let selection = workspace.create_ticket("Chosen by an old picker").unwrap();
+    let chosen = workspace
+        .set_ticket_tag_group_value(&selection.reference, &group.id, None, Some(&tag.id))
+        .unwrap();
+    assert_eq!(chosen.ticket_type.unwrap().id, tag.id);
+    let cleared = workspace
+        .set_ticket_tag_group_value(&selection.reference, &group.id, Some(&tag.id), None)
+        .unwrap();
+    assert!(cleared.ticket_type.is_none());
 
     workspace
         .change_ticket(
@@ -1410,4 +1420,65 @@ fn turning_a_type_back_restores_legacy_tags_and_rewrites_only_explicit_assignmen
         assert_eq!(current.ticket_type.unwrap().id, tag.id);
         assert!(current.tags.is_empty());
     }
+}
+
+#[test]
+fn a_legacy_tag_automation_watches_the_type_after_conversion() {
+    use ticketd_core::{AutomationDefinition, Condition, NotifyTarget, Step, StepAction, Trigger};
+
+    let (_dir, mut workspace) = work();
+    workspace
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let old = workspace.create_ticket("Earlier bug").unwrap();
+    workspace.add_tag(&old.reference, "bug").unwrap();
+    let automation = workspace
+        .create_automation(AutomationDefinition {
+            name: "Report bugs".into(),
+            trigger: Some(Trigger::TagAdded { tag: "bug".into() }),
+            conditions: vec![Condition::Tag {
+                tag: "bug".into(),
+                has: true,
+            }],
+            steps: vec![Step {
+                id: "notify".into(),
+                action: StepAction::Notify {
+                    text: "Bug assigned".into(),
+                    opens: NotifyTarget::Ticket,
+                    on_failure: None,
+                },
+            }],
+        })
+        .unwrap();
+    workspace
+        .set_automation_enabled(&automation.id, true)
+        .unwrap();
+    let tag = workspace.ticket_tag_vocabulary().unwrap().tags.remove(0);
+    let mut request = setup_request(serde_json::json!([
+        {"kind":"take_tags","choices":[{
+            "tag_id":tag.id, "decision":{"kind":"new_type","name":"Bug"}
+        }]}
+    ]));
+    let preview = workspace.preview_setup(&request).unwrap();
+    assert_eq!(
+        preview.tag_conversion.as_ref().unwrap().tags[0].automation_count,
+        1
+    );
+    request.basis = Some(preview.basis);
+    workspace
+        .change_setup("convert-for-automation", &request)
+        .unwrap();
+    assert_eq!(workspace.queue_automation_runs().unwrap(), 0);
+    let recent = workspace.create_ticket("Recent bug").unwrap();
+    workspace
+        .change_ticket(&recent.reference, patch(Some(&tag.id)))
+        .unwrap();
+    assert_eq!(workspace.queue_automation_runs().unwrap(), 1);
+    assert!(
+        workspace
+            .show_ticket(&recent.reference)
+            .unwrap()
+            .tags
+            .is_empty()
+    );
 }

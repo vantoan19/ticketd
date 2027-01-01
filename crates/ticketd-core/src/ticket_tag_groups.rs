@@ -188,6 +188,8 @@ impl TicketTagGroupSelection {
                 &self.group_id,
                 agent,
             )?;
+        } else if previous.is_none() {
+            crate::workflows::clear_type_in_tag_group(scope, &ticket_id, &self.group_id, agent)?;
         }
         crate::sync::ticket_tags::supersede_waiting_choice(
             scope,
@@ -482,7 +484,19 @@ impl Workspace {
             require_scoped_group(scope, group_id, TagCollection::Tickets)?;
             let previous = selected(scope, &ticket_id, group_id)?;
             if previous.as_ref().map(|tag| tag.id.as_str()) != expected_tag_id {
-                return Err(Error::TicketTagGroupValueChanged(reference.to_owned()));
+                let matches_alias = previous.is_none()
+                    && match tag_name_in_group(scope, group_id, expected_tag_id) {
+                        Ok(Some(tag)) => {
+                            crate::workflows::alias_matches_ticket(scope, &ticket_id, &tag)?
+                        }
+                        Ok(None) | Err(Error::TicketTagNotInGroup | Error::TicketTagNotFound) => {
+                            false
+                        }
+                        Err(error) => return Err(error),
+                    };
+                if !matches_alias {
+                    return Err(Error::TicketTagGroupValueChanged(reference.to_owned()));
+                }
             }
             let next = tag_name_in_group(scope, group_id, next_tag_id)?;
             if let Some(tag) = next.as_deref() {
@@ -492,6 +506,8 @@ impl Workspace {
                 crate::workflows::preserve_type_before_group_tag(
                     scope, &ticket_id, group_id, None,
                 )?;
+            } else if previous.is_none() {
+                crate::workflows::clear_type_in_tag_group(scope, &ticket_id, group_id, None)?;
             }
             crate::sync::ticket_tags::supersede_waiting_choice(
                 scope,
