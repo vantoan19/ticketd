@@ -195,7 +195,7 @@ impl Workspace {
                 }
                 let attempt = match version {
                     None if !self.only_looks(caller, &artifact_id)? => {
-                        self.working_attempt(&artifact_id, &caller.chat_id, None)?
+                        self.read_attempt(&artifact_id, &caller.chat_id, scratchpad)?
                     }
                     _ => None,
                 };

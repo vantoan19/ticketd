@@ -313,9 +313,7 @@ impl Workspace {
         scratchpad: &Path,
     ) -> Result<(), Error> {
         let mut unsaved = self.design_folder_changed(scratchpad, artifact_id);
-        if let Some(attempt) = self.working_attempt(artifact_id, &caller.chat_id, None)?
-            && attempt.state != ArtifactAttemptState::Finished
-        {
+        if let Some(attempt) = self.read_attempt(artifact_id, &caller.chat_id, scratchpad)? {
             let base = self.attempt_base(&attempt)?;
             // What `design open` put there itself is not a change.
             unsaved |= delivered_parts(&self.connection, &attempt.id)?
