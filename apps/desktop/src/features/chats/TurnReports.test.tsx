@@ -491,7 +491,11 @@ test("changed files below the response open every recorded file in one tab", asy
   expect(
     changes.getByText("The edit contents were not recorded."),
   ).toBeTruthy();
-  expect(readChanges).toHaveBeenCalledExactlyOnceWith("c1", "files-1");
+  expect(readChanges).toHaveBeenCalledExactlyOnceWith(
+    "c1",
+    "files-1",
+    undefined,
+  );
   expect(client.openedFiles).toEqual([]);
   const clicked = vi.spyOn(client, "previewClickedFile");
   const read = vi
@@ -1550,10 +1554,18 @@ test("T-AX238: assistant turn with git commit step renders Commit Receipt Card, 
       },
     },
   });
-  vi.spyOn(client, "fileDiff").mockResolvedValue({
-    path: "/repo/ticketd/src/storage.rs",
-    binary: false,
-    hunks: [],
+  const readCommit = vi.spyOn(client, "turnChanges").mockResolvedValue({
+    files: [
+      {
+        path: "src/storage.rs",
+        paths: ["src/storage.rs"],
+        from: null,
+        incomplete: false,
+        diffs: [],
+      },
+    ],
+    commands: [],
+    incomplete: false,
   });
   const openPrSpy = vi.spyOn(client, "gitOpenPr");
 
@@ -1590,7 +1602,17 @@ test("T-AX238: assistant turn with git commit step renders Commit Receipt Card, 
   const panel = await screen.findByRole("complementary", {
     name: "Tabs",
   });
-  expect(within(panel).getByRole("tab", { name: "storage.rs" })).toBeTruthy();
+  expect(
+    within(panel).getByRole("tab", { name: "Commit a4f2c91", selected: true }),
+  ).toBeTruthy();
+  expect(
+    await within(panel).findByRole("heading", { name: /storage\.rs/ }),
+  ).toBeTruthy();
+  expect(readCommit).toHaveBeenCalledWith(
+    "c-git-turn",
+    null,
+    expect.stringMatching(/^commit:a4f2c91/),
+  );
 });
 
 test("finished turn summary line uses harness name, counts failed sub-agents in red, folds finished work, keeps live/receipt/note rows, and preserves turn order (T-UB956)", async () => {
