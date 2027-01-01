@@ -4,6 +4,7 @@
  */
 import { useContext, useState } from "react";
 import type { PlaceMark } from "../preview-discussion";
+import { ChangesContext } from "./changes/context";
 import { CommentsContext } from "./comments/context";
 import { clusterPins, PIN, restZoom } from "./comments/pins";
 import { useRestView } from "./comments/use-seat";
@@ -27,10 +28,13 @@ export function DesignPins({
   const list = useContext(CommentsContext)?.list;
   const [canvas, setCanvas] = useState<Element | null>(null);
   const zoom = restZoom(useRestView(canvas));
+  // A pin marks the version in front of you, so none stands on the one before.
+  const before = useContext(ChangesContext)?.before;
   const here = pins.filter(
     ({ locator }) =>
       locator.kind === "design" && placeDestination(locator) === destination.id,
   );
+  if (before) return null;
   return clusterPins(here, destination.screen, zoom).map((pin) => (
     <button
       key={pin.id}
