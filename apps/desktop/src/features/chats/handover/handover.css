@@ -327,6 +327,11 @@
   color: var(--icon-caution);
 }
 
+/* The arrow of a waiting row is as quiet as the queue's own. */
+.takes-over-queue .chat-queue-head > svg[data-glyph="ArrowRightLeft"] {
+  color: var(--disabled-foreground);
+}
+
 /* One line in the box, one row in the queue. */
 .takes-over {
   display: flex;
@@ -402,7 +407,6 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  width: min(680px, calc(100vw - 32px));
   max-height: min(560px, var(--radix-popover-content-available-height, 60vh));
   padding: 16px;
   overflow-y: auto;

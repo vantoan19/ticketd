@@ -2308,9 +2308,7 @@ const TurnView = memo(function TurnView({
   const subAgentBranch = useContext(SubAgentsContext);
   const answering = useAskedAgent(...turn.ids);
   const ran = useContext(HandoverTranscriptContext)?.ranOn;
-  const ranOn: RanOn | undefined = turn.ids
-    .flatMap((id) => ran?.get(id) ?? [])
-    .at(-1);
+  const ranOn: RanOn | undefined = ran?.get(turn.saves?.turnId ?? "");
   const {
     adviceByAnswer,
     onAdviceChange = noop,

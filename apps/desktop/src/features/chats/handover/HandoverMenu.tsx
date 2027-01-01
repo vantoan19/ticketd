@@ -51,7 +51,7 @@ function Face({ destination }: { destination: Destination }) {
   const agent = kind === "agent" ? to.agent : undefined;
   const profile = useAgentProfile(agent ?? { id: "", name: "" });
   return agent ? (
-    <AgentFace agent={profile} />
+    <AgentFace agent={profile} size={20} />
   ) : (
     <HarnessMark
       harness={to.harness.id}

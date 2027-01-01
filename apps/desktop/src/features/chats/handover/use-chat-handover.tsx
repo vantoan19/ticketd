@@ -1,6 +1,5 @@
 /** Everything an open Chat shows and does while its next message changes hands. */
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
-import { ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -225,7 +224,6 @@ export function useChatHandover({
           <DropdownMenuTrigger asChild>
             <Button type="button" variant="secondary" size="compact">
               {words.label}
-              <ChevronDown aria-hidden />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-72">
