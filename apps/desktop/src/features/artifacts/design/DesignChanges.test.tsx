@@ -239,6 +239,7 @@ describe("what a new version changed", () => {
     );
     expect(said.hasAttribute("data-short")).toBe(true);
     expect(screen.queryByRole("button", { name: /^Resolve/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Show|screens$/ })).toBeNull();
   });
 
   it("outlines the new parts of the open screen until something is done", async () => {

@@ -90,6 +90,10 @@
 .design-field:has([data-short]) {
   justify-self: center;
 }
+/* A line measured for its container has no width of its own. */
+.design-line[data-short] {
+  container-type: normal;
+}
 .design-line[data-short] .design-brought-words {
   max-width: 220px;
 }
