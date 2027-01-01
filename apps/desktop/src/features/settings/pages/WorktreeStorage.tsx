@@ -55,6 +55,7 @@ const pageSize = 50;
 const measurementBatch = 8;
 
 type Dialog = {
+  key: number;
   open: boolean;
   rows: StorageRow[];
   initial: { item: StorageRow["item"]; depth: StorageDepth } | null;
@@ -88,6 +89,7 @@ export function WorktreeStorage() {
   const [announcement, setAnnouncement] = useState("");
   const pendingAnnouncement = useRef("");
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const dialogKey = useRef(0);
   const rowActions = useRef(new Map<string, HTMLButtonElement>());
   const opener = useRef<string | null>(null);
   const fallbacks = useRef<string[]>([]);
@@ -152,6 +154,7 @@ export function WorktreeStorage() {
     depth: StorageDepth = "everything",
   ) {
     setAnnouncement("");
+    pendingAnnouncement.current = "";
     const key = row && storageItemKey(row.item);
     opener.current = key;
     const index = ordered.findIndex(
@@ -166,6 +169,7 @@ export function WorktreeStorage() {
           ].map((candidate) => storageItemKey(candidate.item));
     openingReview.current = row !== null;
     setDialog({
+      key: ++dialogKey.current,
       open: true,
       rows: ordered,
       initial: row ? { item: row.item, depth } : null,
@@ -445,11 +449,13 @@ export function WorktreeStorage() {
       </p>
       {dialog && (
         <WorktreeRemovalDialog
+          key={dialog.key}
           rows={dialog.rows}
           initial={dialog.initial}
           open={dialog.open}
           onClose={closeReview}
           onExitComplete={() => {
+            if (dialogKey.current !== dialog.key) return;
             setDialog((previous) => (previous?.open ? previous : null));
             setAnnouncement(pendingAnnouncement.current);
             pendingAnnouncement.current = "";

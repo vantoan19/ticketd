@@ -535,3 +535,58 @@ test("Storage opens folders and a row review can be canceled and refuses stale r
   fireEvent.click(within(result).getByRole("button", { name: "Close" }));
   await waitFor(() => expect(document.activeElement).toBe(rowActions));
 });
+
+test("Storage returns focus to Worktrees when the last folder is removed", async () => {
+  let snapshot = {
+    rows: storageTestRows().slice(1),
+    bytes: 1024,
+    reclaimable_bytes: 1024,
+    unmeasured: 0,
+  };
+  vi.mocked(invoke).mockImplementation((command) => {
+    switch (command) {
+      case "storage_snapshot":
+      case "storage_measure":
+        return Promise.resolve(snapshot);
+      case "storage_review":
+        return Promise.resolve({
+          depth: "everything",
+          entries: [
+            {
+              item: scratchItem,
+              bytes: 1024,
+              removed_paths: [],
+              kept_paths: [],
+              blocker: null,
+              fingerprint: "review-final-folder",
+            },
+          ],
+        });
+      case "storage_free":
+        snapshot = { rows: [], bytes: 0, reclaimable_bytes: 0, unmeasured: 0 };
+        return Promise.resolve({
+          outcomes: [{ kind: "freed", item: scratchItem, bytes: 1024 }],
+          snapshot,
+        });
+      default:
+        return Promise.resolve({ kind: "local" });
+    }
+  });
+  render(<SettingsView selected="files" onRestore={async () => {}} />);
+  const opener = await screen.findByRole("button", {
+    name: "Actions for Short planning Chat",
+  });
+  fireEvent.keyDown(opener, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
+  const review = await screen.findByRole("dialog", {
+    name: "Review folder removal",
+  });
+  fireEvent.click(
+    await within(review).findByRole("button", { name: "Remove folders" }),
+  );
+  expect(
+    await screen.findByText("No worktrees or Chat folders yet."),
+  ).toBeTruthy();
+  const heading = screen.getByRole("heading", { name: "Worktrees" });
+  await waitFor(() => expect(document.activeElement).toBe(heading));
+});
