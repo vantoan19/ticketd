@@ -475,10 +475,10 @@ pub(crate) fn replay_prompt_end(
     chat_id: &str,
     prompt: &ChatMessage,
 ) -> Result<Option<TurnEnd>, Error> {
-    if prompt.attempts.is_empty() {
+    let Some(attempt) = prompt.attempts.last() else {
         return Ok(None);
-    }
-    if let Some(turn_id) = &prompt.turn_id
+    };
+    if let Some(turn_id) = attempt.turn_id.as_deref()
         && let Some(ChatItem::Turn(turn)) = workspace.chat_history_item(chat_id, turn_id)?
         && let Some(ending) = TurnEnding::of(&turn)
     {

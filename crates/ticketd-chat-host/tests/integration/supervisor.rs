@@ -11215,6 +11215,7 @@ async fn a_run_sends_numbered_prompts_once_and_reports_each_durable_turn_start()
     let f = Fixture::new(FakeAdapter::codex());
     let (chat_id, unattended) = f.automation_chat();
     for (number, text) in [(1, "Do the work"), (2, "Report the result")] {
+        let (_, _watching) = f.host.attach(&chat_id).await.unwrap();
         f.fake.script_submit(SubmitReply::Timeout);
         let (began, mut started) = tokio::sync::oneshot::channel();
         let run = tokio::spawn({
