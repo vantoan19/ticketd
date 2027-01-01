@@ -466,7 +466,14 @@ describe("a Design overtaken by a newer version", () => {
     ).not.toBeNull();
     await waitFor(() =>
       expect(new Set(asked)).toEqual(
-        new Set(["design_picture bag v4", "design_draft_picture done"]),
+        // The joined and unfinished pages keep their saved covers until
+        // their own previews are ready. Only pay needs a live page.
+        new Set([
+          "design_picture bag v4",
+          "design_draft_picture done",
+          "design_picture pay v4",
+          "design_picture done v4",
+        ]),
       ),
     );
   });
@@ -560,7 +567,9 @@ describe("a Design overtaken by a newer version", () => {
     );
     await screen.findByRole("button", { name: "Save version" });
     expect(
-      screen.getAllByRole("figure").map((each) => each.textContent),
+      screen
+        .getAllByRole("figure")
+        .map((each) => each.querySelector("figcaption")?.textContent),
     ).toEqual(["v4", "Designer"]);
   });
 });
