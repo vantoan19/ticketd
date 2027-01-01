@@ -317,12 +317,12 @@ const sentPin = (id: string, words: string) => ({
 function open(given: PlaceMarks, old = false) {
   if (!mocked) backend();
   const onFacts = vi.fn();
-  const viewer = (given: PlaceMarks, version = "v") => (
+  const viewer = (given: PlaceMarks, version = "v", artifactId = "a") => (
     <TestReads>
       <ChatClientContext.Provider value={chats}>
         <PreviewDiscussionContext.Provider value={{ onFacts, marks: given }}>
           <DesignViewer
-            artifactId="a"
+            artifactId={artifactId}
             name="Checkout"
             versionId={version}
             member="index.html"
@@ -336,6 +336,7 @@ function open(given: PlaceMarks, old = false) {
   return {
     marked: (next: PlaceMarks) => rerender(viewer(next)),
     arrives: (version: string) => rerender(viewer(given, version)),
+    turnsTo: (artifactId: string) => rerender(viewer(given, "v", artifactId)),
   };
 }
 
@@ -1896,6 +1897,29 @@ describe("a version that arrives while you write", () => {
     await waitFor(() =>
       expect(at.sent("design_waiting_keep").at(-1)).toEqual({
         draft: expect.objectContaining({ version_id: "v", words: "Make it" }),
+      }),
+    );
+  });
+
+  it("does not follow you to another Design, and keeps the words", async () => {
+    const at = backend();
+    mocked = true;
+    const { turnsTo } = open(marks());
+    const { words } = await boxOnPay();
+    fireEvent.change(words, { target: { value: "Make it" } });
+
+    turnsTo("b");
+
+    await waitFor(() =>
+      expect(JSON.stringify(at.sent("open_artifact_preview"))).toContain('"b"'),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(
+      screen.queryByRole("dialog", { name: /^Comment on Pay/ }),
+    ).toBeNull();
+    await waitFor(() =>
+      expect(at.sent("design_waiting_keep").at(-1)).toEqual({
+        draft: expect.objectContaining({ artifact_id: "a", words: "Make it" }),
       }),
     );
   });

@@ -346,6 +346,9 @@ function Viewed({
       over,
     ],
   );
+  // A box belongs to one Design: it does not follow to another. Its words wait.
+  const { close } = comments.context;
+  useEffect(() => close, [close, artifactId]);
   // The conversation leads to a comment once its pin is on the canvas.
   const onCurrent = discussion?.onCurrent;
   const answered = useRef(0);
