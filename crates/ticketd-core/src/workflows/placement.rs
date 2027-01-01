@@ -257,7 +257,16 @@ pub(super) fn plan_setup(
                 entry.insert(statuses::owner_of(connection, position.project.as_deref())?)
             }
         };
-        let chosen = before
+        let derived_alias = before.type_tag.is_some()
+            && before
+                .chosen
+                .as_ref()
+                .is_none_or(|id| old_types.get(id).is_none_or(|kind| kind.trashed))
+            && position
+                .type_id
+                .as_ref()
+                .is_some_and(|id| new_types.get(id).is_some_and(|kind| kind.trashed));
+        let mut chosen = before
             .chosen
             .as_ref()
             .filter(|id| new_types.get(*id).is_some_and(|ty| !ty.trashed))
@@ -269,6 +278,9 @@ pub(super) fn plan_setup(
                 .filter(|id| new_types.get(*id).is_some_and(|ty| !ty.trashed))
                 .cloned()
         });
+        if derived_alias {
+            chosen.clone_from(&before.chosen);
+        }
         let mut destination = position.clone();
         destination.type_id.clone_from(&live_type);
         let mut source_status = position.step.clone();
@@ -326,7 +338,7 @@ pub(super) fn plan_setup(
                 destination,
                 source_status,
                 group,
-                derived_alias: false,
+                derived_alias,
             });
         }
     }

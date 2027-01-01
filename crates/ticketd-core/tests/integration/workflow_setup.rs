@@ -1128,7 +1128,12 @@ fn converting_type_tags_is_reviewed_and_undo_keeps_later_ticket_text() {
     assert_eq!(converted.status, ticket.status);
     assert_eq!(converted.ticket_type.unwrap().id, tag.id);
     assert!(!converted.tags.iter().any(|tag| tag == "bug"));
-    assert_eq!(workspace.workspace_event_head().unwrap(), before);
+    assert!(
+        workspace
+            .workspace_events_after(before, 20)
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(workspace.restore_points().unwrap().points.len(), 1);
     assert_eq!(workspace.document_tags(&document.id).unwrap(), ["bug"]);
     assert_eq!(workspace.attachment_tags(&file.id).unwrap(), ["bug"]);
@@ -1383,7 +1388,7 @@ fn turning_a_type_back_restores_legacy_tags_and_rewrites_only_explicit_assignmen
         .filter(|dirty| dirty.kind == RecordKind::Ticket)
         .map(|dirty| dirty.id)
         .collect::<Vec<_>>();
-    assert_eq!(tickets, [new.id]);
+    assert_eq!(tickets.as_slice(), std::slice::from_ref(&new.id));
 
     workspace
         .undo_setup("undo-return", &returned.change)

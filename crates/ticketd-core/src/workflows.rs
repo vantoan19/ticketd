@@ -1589,8 +1589,15 @@ fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupA
         for mut moved in tickets {
             let derived = moved.destination.clone();
             placement::apply_choice(&mut moved, &preview.mappings, &request.moves)?;
-            if moved.derived_alias && moved.destination == derived {
-                continue;
+            if moved.derived_alias {
+                let (_, shown) = crate::statuses::of_ticket(connection, &moved.before.id)?;
+                let current = ticket_assignment(connection, &moved.before.id)?;
+                let already_there = current.position.as_ref().is_some_and(|position| {
+                    position.kind == moved.destination.kind && shown == moved.destination.step
+                });
+                if moved.destination == derived || already_there {
+                    continue;
+                }
             }
             let raw = tag_conversion::raw_tag(connection, &moved.before.id)?;
             let mut anchor = moved.before.clone();

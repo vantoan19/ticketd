@@ -248,8 +248,22 @@ impl Vocabulary {
             .into_iter()
             .filter_map(|choice| choice.alias.as_ref().map(|(field, _)| field.as_str()))
             .collect::<BTreeSet<_>>();
+        let explicit_is_live = |choice: &Choice| {
+            choice
+                .chosen
+                .as_deref()
+                .is_some_and(|id| self.types.get(id) == Some(&false))
+        };
+        let is_ordinary = |value: Option<&SyncValue>| !matches!(value, Some(SyncValue::Text(name)) if self.aliases.contains_key(name));
         merged.conflicts.retain(|conflict| {
-            conflict.field != TICKET_TYPE && !alias_fields.contains(conflict.field.as_str())
+            if conflict.field == TICKET_TYPE {
+                return false;
+            }
+            !alias_fields.contains(conflict.field.as_str())
+                || (explicit_is_live(&local)
+                    && explicit_is_live(&remote)
+                    && is_ordinary(conflict.local.as_ref())
+                    && is_ordinary(conflict.remote.as_ref()))
         });
 
         let mut selected = winner.unwrap_or(&local).clone();
