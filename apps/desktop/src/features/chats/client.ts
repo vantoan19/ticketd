@@ -560,12 +560,19 @@ export const ticketdCallSchema = z.object({
 });
 export type TicketdCall = z.infer<typeof ticketdCallSchema>;
 
-const stepPictureSchema = z.object({
-  id: z.string().uuid(),
-  kind: z.enum(["screenshot", "opened_image", "tool_image"]),
-  width: z.number().int().min(1).max(4096).nullable(),
-  height: z.number().int().min(1).max(4096).nullable(),
-});
+const stepPictureSchema = z
+  .object({
+    id: z.string().uuid(),
+    kind: z.enum(["screenshot", "opened_image", "tool_image"]),
+    width: z.number().int().min(1).max(4096).nullable(),
+    height: z.number().int().min(1).max(4096).nullable(),
+    source: z.literal("inline").optional(),
+  })
+  .refine(({ width, height }) =>
+    width === null || height === null
+      ? width === height
+      : width * height <= 8 * 1024 * 1024,
+  );
 export type StepPicture = z.infer<typeof stepPictureSchema>;
 
 /** The host classifies every step; the view only words it (`stepWords`). */
@@ -585,7 +592,17 @@ const stepSchema = z.object({
   /** Readable text for a step without targets: the command, tool or note. */
   target: z.string(),
   targets: z.array(stepTargetSchema).optional(),
-  pictures: z.array(stepPictureSchema).max(16).optional(),
+  pictures: z
+    .unknown()
+    .transform((value): StepPicture[] | undefined =>
+      Array.isArray(value)
+        ? value.slice(0, 16).flatMap((item) => {
+            const parsed = stepPictureSchema.safeParse(item);
+            return parsed.success ? [parsed.data] : [];
+          })
+        : undefined,
+    )
+    .optional(),
   /** Omitted file paths, with a count when the stored evidence includes it. */
   omitted_files: z
     .object({ count: z.number().int().positive().nullable() })
@@ -2067,6 +2084,7 @@ export interface ChatClient {
     id: string,
     original: boolean,
   ): Promise<Uint8Array>;
+  listStepPictures(chatId: string): Promise<string[]>;
   hasLocalFile(id: string, path: string): Promise<boolean>;
   previewLocalFile(id: string, path: string): Promise<LocalFilePreview>;
   /** One bounded unified diff, preferring the captured patch of a Step or files report. */

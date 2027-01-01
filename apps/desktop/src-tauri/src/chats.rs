@@ -7875,6 +7875,16 @@ impl Chats {
         Ok(bytes)
     }
 
+    pub fn list_step_pictures(&self, chat_id: &str) -> Outcome<Vec<String>> {
+        let Some(host) = self.started_host_with_generation() else {
+            return Ok(Vec::new());
+        };
+        let (host, generation) = host?;
+        let ids = host.list_step_pictures(chat_id);
+        self.check_restore_generation(generation)?;
+        Ok(ids)
+    }
+
     pub fn has_local_file(&self, chat_id: &str, path: &str) -> Outcome<bool> {
         Ok(self
             .workspace()?

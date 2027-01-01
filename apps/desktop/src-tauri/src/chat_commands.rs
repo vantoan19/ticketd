@@ -1198,6 +1198,14 @@ pub fn chat_file_diff(
 }
 
 #[tauri::command]
+pub fn chat_list_step_pictures(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+) -> Outcome<Vec<String>> {
+    bridge.chats.list_step_pictures(&chat_id)
+}
+
+#[tauri::command]
 pub fn chat_read_step_picture(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -2144,6 +2152,7 @@ command_family![
     chat_open_file: blocking,
     chat_read_local_image: blocking,
     chat_read_step_picture: blocking,
+    chat_list_step_pictures: blocking,
     chat_has_local_file: blocking,
     chat_preview_local_file: blocking,
     chat_file_diff: blocking,
