@@ -686,6 +686,40 @@ describe("an answer without a new version", () => {
       ),
     );
   });
+
+  it("leaves a save that waits for the person to its notice", async () => {
+    backend([], {
+      requests: [
+        {
+          request_id: "r-same",
+          chat_id: "maker",
+          message_id: "m1",
+          version_id: "v",
+          state: "answered",
+          paused: false,
+          result: null,
+          waiting_version: 4,
+          comments: [
+            { discussion_id: "d9", reply_entry_id: "e1", general: true },
+          ],
+          ask: true,
+          answered_by: "Zed",
+          harness: "zed",
+          agent_id: null,
+          note: null,
+          answer: "A newer version was saved first.",
+          changed: [],
+        },
+      ],
+    });
+    mocked = true;
+    open(marks());
+
+    // The Sends are read with the field, so they are here when it is.
+    await field();
+    await new Promise((done) => setTimeout(done, 50));
+    expect(screen.queryByText(/No new version was saved/)).toBeNull();
+  });
 });
 
 describe("the field of a narrow canvas", () => {
