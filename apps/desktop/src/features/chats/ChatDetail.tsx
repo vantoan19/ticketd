@@ -2822,6 +2822,9 @@ function Conversation({
         ? sendHandoff(handoff.send, message[0], message[1], message[2])
         : queueFromComposer(...message),
   );
+  const answeringQuestion =
+    answering && !handoff.picking ? question?.id : undefined;
+  const inlineQuestion = answeringForComposer ? answeringQuestion : undefined;
   useLayoutEffect(() => {
     if (!composerBridge) return;
     composerBridge.set(
@@ -2845,11 +2848,7 @@ function Conversation({
         },
         context,
         answering,
-        ...(answering &&
-          !handoff.picking &&
-          question?.id !== undefined && {
-            answeringQuestion: question.id,
-          }),
+        answeringQuestion,
         questionPending: !handoff.picking && Boolean(questionDraft?.pending),
         denied: denied && pending.length === 0,
         stopping: chat.stopping || unconfirmedStart,
@@ -2902,7 +2901,7 @@ function Conversation({
       steadyChangeSettingFromComposer,
     ],
   );
-  const handoffLeading = handoff.shownChat && (
+  const handoffLeading = !inlineQuestion && handoff.shownChat && (
     <MemoComposerControls
       agentName={composerAgentName}
       chat={handoff.shownChat}
@@ -3384,11 +3383,7 @@ function Conversation({
                         }
                         draft={editingBranch ? editingBranch.draft : draft}
                         allowEmptySubmit={branchHasKeptAttachments}
-                        answeringQuestion={
-                          answeringForComposer && !handoff.picking
-                            ? question?.id
-                            : undefined
-                        }
+                        answeringQuestion={inlineQuestion}
                         mentions={mentions}
                         context={context}
                         turnRecipient={turnRecipient}
@@ -3417,7 +3412,7 @@ function Conversation({
                           </>
                         }
                         controls={
-                          handingOff
+                          handingOff && !inlineQuestion
                             ? (text, hasAttachments) =>
                                 handoff.controls(text, hasAttachments) ??
                                 composerControlsFn(text, hasAttachments)

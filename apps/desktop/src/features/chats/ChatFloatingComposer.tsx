@@ -84,6 +84,7 @@ export type InspectorComposerBridge = {
         | "onSetting"
         | "placeholder"
         | "shownChat"
+        | "waitingStatus"
       >
     | undefined;
 };
@@ -233,6 +234,7 @@ export function FloatingComposerPill({
   const denied = bridge?.denied ?? false;
   const stopping = bridge?.stopping ?? chat.stopping;
   const handoff = bridge?.handoff;
+  const handoffForInput = answeringQuestion ? undefined : handoff;
   const recalledMessage = lastUserMessageText(items);
   const showStop =
     Boolean(bridge?.onStop) ||
@@ -282,26 +284,31 @@ export function FloatingComposerPill({
         inputRef={inputRef}
         placeholder={composerPlaceholder(chat, answering, denied, hasImages)}
         draft={draft}
-        {...((quotes.length > 0 || handoff?.line) && {
+        {...((quotes.length > 0 || handoff?.line || handoff?.waitingStatus) && {
           above: (
             <>
               {quotes.length > 0 && (
                 <ComposerQuotes quotes={quotes} onRemove={removeQuote} />
               )}
               {handoff?.line}
+              {handoff?.waitingStatus && (
+                <p className="chat-fine py-1" role="status">
+                  {handoff.waitingStatus}
+                </p>
+              )}
             </>
           ),
         })}
-        addressed={handoff?.addressed}
-        {...(handoff?.placeholder && {
-          placeholderFor: () => handoff.placeholder,
+        addressed={handoffForInput?.addressed}
+        {...(handoffForInput?.placeholder && {
+          placeholderFor: () => handoffForInput.placeholder,
         })}
         {...(answeringQuestion !== undefined && { answeringQuestion })}
         mentions={{ ...fallbackMentions, ...bridge?.agents }}
         context={bridge?.context}
         controls={(text, currentAttachments) => {
           const next =
-            handoff?.controls(text, currentAttachments) ??
+            handoffForInput?.controls(text, currentAttachments) ??
             composerControls(
               chat,
               text,
@@ -364,13 +371,14 @@ export function FloatingComposerPill({
         stopping={stopping}
         leading={
           <ComposerControls
-            chat={handoff?.shownChat ?? chat}
+            chat={handoffForInput?.shownChat ?? chat}
             inputRef={inputRef}
             openers={openers}
             shortcutActive={shortcutActive}
             onChange={
-              handoff?.shownChat
-                ? (setting, value) => handoff.onSetting({ [setting]: value })
+              handoffForInput?.shownChat
+                ? (setting, value) =>
+                    handoffForInput.onSetting({ [setting]: value })
                 : handleChangeSetting
             }
           />

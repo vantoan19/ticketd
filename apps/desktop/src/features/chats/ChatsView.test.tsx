@@ -34,6 +34,10 @@ import { resetNotificationPermission } from "@/lib/notification-permission";
 import { setPreference } from "@/lib/preferences";
 import { addQuote, clearQuotes, quoteDraft } from "@/features/chats/quotes";
 import { ChatsView } from "@/features/chats/ChatsView";
+import {
+  handoverSituation,
+  SITUATION_PARTIES,
+} from "@/features/chats/handover/situations";
 import * as transcript from "@/features/chats/Transcript";
 import { setTranscriptDetail } from "@/features/chats/transcript-detail";
 import { rememberHarness } from "@/features/chats/harness-selection";
@@ -2629,6 +2633,73 @@ test("a question takes an option by key inside the request, or a typed answer", 
   const { items } = await client.openChat("c1");
   expect(items.filter((item) => item.kind === "user")).toEqual([]);
 });
+
+test.each(["pointer", "enter", "numbered choice"])(
+  "answers Builder during a pending handoff by %s and leaves follow-ups queued",
+  async (method) => {
+    const handover = handoverSituation("queued", {
+      to: {
+        ...SITUATION_PARTIES.security,
+        agent: SITUATION_PARTIES.reviewer.agent,
+      },
+    });
+    const client = await open(
+      one({ id: "c1", title: "Limiter", activity: "waiting", handover }, [
+        { ...question, title: "Builder asks" },
+      ]),
+    );
+    const answer = vi.spyOn(client, "answer");
+    const queue = vi.spyOn(client, "queue");
+    const send = vi.spyOn(client, "send");
+    const sendHandover = vi.spyOn(client, "sendHandover");
+    const user = userEvent.setup();
+    const waiting = await screen.findByRole("region", {
+      name: "Handoff to Reviewer",
+    });
+    const text = "Wait up to ten seconds";
+    if (method === "numbered choice") {
+      const choice = screen.getByRole("button", { name: /Fail open/ });
+      choice.focus();
+      await user.keyboard("2");
+    } else {
+      const box = composer("Answer, or pick above");
+      fireEvent.change(box, { target: { value: text } });
+      if (method === "pointer") await user.click(button("Send"));
+      else {
+        box.focus();
+        await user.keyboard("{Enter}");
+      }
+    }
+    expect(
+      await screen.findByText(
+        method === "numbered choice"
+          ? "Answered · Fail closed"
+          : `Answered · ${text}`,
+        {},
+        { timeout: 1500 },
+      ),
+    ).toBeTruthy();
+    expect(answer).toHaveBeenCalledExactlyOnceWith(
+      "c1",
+      question.id,
+      method === "numbered choice" ? { option_id: "closed" } : { text },
+    );
+    expect(waiting.isConnected).toBe(true);
+    expect(queue).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(sendHandover).not.toHaveBeenCalled();
+    expect((await client.openChat("c1")).chat.queue).toEqual([]);
+
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "Check the retry afterward" },
+    });
+    await user.click(button("Queue"));
+    expect(queue).toHaveBeenCalledTimes(1);
+    expect((await client.openChat("c1")).chat.queue[0]?.text).toBe(
+      "Check the retry afterward",
+    );
+  },
+);
 
 test("the message box leaves a question alone while another card shows", async () => {
   const client = await open(
