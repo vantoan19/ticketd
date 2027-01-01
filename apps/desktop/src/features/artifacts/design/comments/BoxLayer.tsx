@@ -20,6 +20,12 @@ import { travel } from "./travel";
 const said = (state: CommentState | undefined, versionId: string) =>
   state && state.answeredIn !== versionId ? state.words : null;
 
+/** Somebody is at the box: the keys are in it, or words are. */
+const written = (box: HTMLElement | null) =>
+  !!box &&
+  (box.contains(document.activeElement) ||
+    [...box.querySelectorAll("textarea")].some((each) => each.value.trim()));
+
 function Box({
   comments,
   open,
@@ -88,6 +94,16 @@ function Box({
   const under =
     !open.thread && !area && nameSide(part, [], destination.screen) === "under";
   useSeat(element, screen, shown, under);
+
+  // A version that arrives closes a box only if nobody writes in it. One you walk
+  // back to takes no words, so the box goes with the version it was on.
+  const begun = useRef(comments.versionId);
+  const { versionId, old } = comments;
+  useEffect(() => {
+    if (begun.current === versionId) return;
+    begun.current = versionId;
+    if (old || !written(element)) close();
+  }, [versionId, old, element, close]);
 
   const add = async () => {
     const id = await draft.flush();
@@ -196,7 +212,13 @@ export const BoxLayer = memo(function BoxLayer({
 }) {
   const comments = useContext(CommentsContext);
   const open = comments?.open;
-  const screen = open && screens.find(({ id }) => id === open.destination.id);
+  const found = open && screens.find(({ id }) => id === open.destination.id);
+  // A newer version may not have the screen: the box stays where it was.
+  const [stood, setStood] = useState<{ key: number; screen: PlacedScreen }>();
+  if (open && found && (stood?.key !== open.key || stood.screen !== found))
+    setStood({ key: open.key, screen: found });
+  const screen =
+    found ?? (open && stood?.key === open.key ? stood.screen : undefined);
   if (!comments || !open || !screen) return null;
   return <Box key={open.key} comments={comments} open={open} screen={screen} />;
 });

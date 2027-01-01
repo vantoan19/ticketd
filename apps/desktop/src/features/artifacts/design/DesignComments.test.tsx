@@ -313,14 +313,14 @@ const sentPin = (id: string, words: string) => ({
 function open(given: PlaceMarks, old = false) {
   if (!mocked) backend();
   const onFacts = vi.fn();
-  const viewer = (given: PlaceMarks) => (
+  const viewer = (given: PlaceMarks, version = "v") => (
     <TestReads>
       <ChatClientContext.Provider value={chats}>
         <PreviewDiscussionContext.Provider value={{ onFacts, marks: given }}>
           <DesignViewer
             artifactId="a"
             name="Checkout"
-            versionId="v"
+            versionId={version}
             member="index.html"
             old={old}
           />
@@ -329,7 +329,10 @@ function open(given: PlaceMarks, old = false) {
     </TestReads>
   );
   const { rerender } = render(viewer(given));
-  return { marked: (next: PlaceMarks) => rerender(viewer(next)) };
+  return {
+    marked: (next: PlaceMarks) => rerender(viewer(next)),
+    arrives: (version: string) => rerender(viewer(given, version)),
+  };
 }
 
 /** Stands for the page's bridge: answers the request for its elements. */
@@ -1813,5 +1816,79 @@ describe("a key belongs to the canvas it was pressed on", () => {
     ctrlEnter(mine);
     await waitFor(() => expect(at.sent("design_send")).toHaveLength(1));
     other.remove();
+  });
+});
+
+describe("a version that arrives while you write", () => {
+  /** Until the canvas draws it: the new version is read after a short rest. */
+  async function drawn(at: ReturnType<typeof backend>) {
+    await waitFor(() =>
+      expect(JSON.stringify(at.sent("open_artifact_preview"))).toContain('"w"'),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+
+  it("leaves the comment box you write in, for the version you began on", async () => {
+    const at = backend();
+    mocked = true;
+    const { arrives } = open(marks());
+    const { words } = await boxOnPay();
+    fireEvent.change(words, { target: { value: "Make it" } });
+
+    arrives("w");
+    await drawn(at);
+
+    const box = screen.getByRole("dialog", {
+      name: "Comment on Pay $54.00 button",
+    });
+    const still = within(box).getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Comment",
+    });
+    expect(still.value).toBe("Make it");
+    expect(document.activeElement).toBe(still);
+    enter(still);
+    await waitFor(() =>
+      expect(at.sent("design_waiting_keep").at(-1)).toEqual({
+        draft: expect.objectContaining({ version_id: "v", words: "Make it" }),
+      }),
+    );
+  });
+
+  it("leaves a reply you started, also with the keys elsewhere", async () => {
+    const at = backend();
+    mocked = true;
+    const { arrives } = open(
+      marks({ pins: [sentPin("d1", "This button is too small.")] }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Comment 1 on Pay $54.00 button",
+      }),
+    );
+    const reply = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Reply",
+    });
+    fireEvent.change(reply, { target: { value: "Say the total" } });
+    reply.blur();
+
+    arrives("w");
+    await drawn(at);
+
+    expect(
+      screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" }).value,
+    ).toBe("Say the total");
+  });
+
+  it("closes a box nobody writes in", async () => {
+    const at = backend();
+    mocked = true;
+    const { arrives } = open(marks());
+    const { words } = await boxOnPay();
+    words.blur();
+
+    arrives("w");
+    await drawn(at);
+
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
