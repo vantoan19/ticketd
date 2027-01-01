@@ -724,6 +724,25 @@ fn work_on_a_design_names_its_chat_words_and_screens_as_they_are_handed_over() {
 }
 
 #[test]
+fn screens_are_not_named_for_a_file_they_only_share() {
+    let mut sent = sent();
+    let opened = sent.open("1");
+    let list = r#"{"screens":[
+        {"id":"bag","title":"Bag","size":{"width":390,"height":844},"file":"bag.html"},
+        {"id":"pay","title":"Pay","size":{"width":390,"height":844},"file":"bag.html","hash":"pay"}]}"#;
+    fs::write(opened.folder.join("ticketd-design.json"), list).unwrap();
+    fs::write(opened.folder.join("bag.html"), "<p>bigger</p>").unwrap();
+    sent.desk
+        .workspace
+        .take_over_design_copies(&sent.scratchpad);
+
+    let job = sent.work().remove(0);
+    assert_eq!(job.handed, ["bag", "pay"]);
+    // The comment is on the whole Design, and one File holds both screens.
+    assert_eq!(job.screens, Vec::<String>::new());
+}
+
+#[test]
 fn a_stop_in_the_chat_ends_the_unfinished_version_and_continue_goes_on() {
     let mut sent = sent();
     sent.open("1");
