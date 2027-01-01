@@ -237,13 +237,31 @@ fn a_changed_workflow_guide_holds_the_first_message_until_start() {
 
 #[test]
 fn an_end_that_went_wrong_waits_for_the_person_and_one_click_clears_it() {
-    use ChatTurnState::{Failed, Interrupted};
+    use ChatTurnState::{Failed, Interrupted, Unknown};
 
-    for (state, problem, why) in [
-        (Failed, Some("other"), HandoverWait::Failed),
-        (Failed, Some("quota_exhausted"), HandoverWait::Limit),
-        // No Stop was marked: the way the Turn ended is enough.
-        (Interrupted, None, HandoverWait::Stopped),
+    for (state, problem, ending, why) in [
+        (Failed, Some("other"), Some("failed"), HandoverWait::Failed),
+        (
+            Failed,
+            Some("quota_exhausted"),
+            Some("failed"),
+            HandoverWait::Limit,
+        ),
+        (Unknown, None, Some("contact_lost"), HandoverWait::Failed),
+        // A legacy interruption may have no saved Stop mark.
+        (Interrupted, None, None, HandoverWait::Stopped),
+        (
+            Interrupted,
+            None,
+            Some("stopped_by_ticketd:quit"),
+            HandoverWait::Reopened,
+        ),
+        (
+            Unknown,
+            None,
+            Some("stopped_by_ticketd:quit"),
+            HandoverWait::Reopened,
+        ),
     ] {
         let mut f = fixture();
         running(&mut f);
@@ -254,7 +272,7 @@ fn an_end_that_went_wrong_waits_for_the_person_and_one_click_clears_it() {
             detail: None,
             problem: problem.map(str::to_owned),
             problem_resets_at: None,
-            ending: None,
+            ending: ending.map(str::to_owned),
         }]);
         f.workspace.record_chat_release(&id).unwrap();
         assert_eq!(waits(&f, &id), Some(why));
