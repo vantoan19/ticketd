@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { useChatClient } from "@/features/chats/client-core";
@@ -34,21 +34,31 @@ export function NewDesignHoldForTab({ chatId }: { chatId: string }) {
  * A New Design that was stopped after its first screens: the work is kept, and
  * Continue asks its Chat for the rest.
  */
-export function NewDesignHold({ chatId }: { chatId: string | null }) {
+export function NewDesignHold({
+  chatId,
+  fallback = null,
+}: {
+  chatId: string | null;
+  fallback?: ReactNode;
+}) {
   const found = useRead(designNewRead, chatId ?? skip).value;
   if (!chatId || !found?.stopped || !found.attempt_id || found.artifact_id)
-    return null;
-  return <Hold chatId={chatId} screens={found.screens} />;
+    return fallback;
+  return <Hold chatId={chatId} screens={found.screens} fallback={fallback} />;
 }
 
-function Hold({ chatId, screens }: { chatId: string; screens: number }) {
+function Hold({ chatId, screens, fallback }: {
+  chatId: string;
+  screens: number;
+  fallback: ReactNode;
+}) {
   const activity = useChat(chatId).snapshot?.chat.activity;
   const chats = useChatClient();
   const statusLine = useStatusLine();
   const [sending, setSending] = useState(false);
   // Continue starts a new turn, so the one that wrote has to have ended.
   if (!activity || activity === "working" || activity === "waiting")
-    return null;
+    return fallback;
 
   async function goOn() {
     setSending(true);

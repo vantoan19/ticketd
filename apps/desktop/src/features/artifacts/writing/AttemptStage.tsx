@@ -18,6 +18,7 @@ import { useRead, useWrote } from "@/lib/workspace-reads";
 import type { CanvasSlots } from "../design/canvas/canvas-context";
 import { DesignBoard } from "../design/canvas/DesignBoard";
 import type { FrameState } from "../design/design-model";
+import { NewDesignHold } from "../new-design/NewDesignHold";
 import { WritingMark } from "../design/work/WorkMarks";
 import { DiscardDialog, NewerDialog } from "./AttemptDialogs";
 import { AttemptStrip } from "./AttemptStrip";
@@ -143,7 +144,10 @@ export function AttemptStage({
 
   return (
     <div className="attempt-stage">
-      {(calm || (detail.value && !design)) && strip}
+      {(calm || (detail.value && !design)) &&
+        (!view && !besideChat && attempt.artifact_type === "design" && calm ? (
+          <NewDesignHold chatId={attempt.chat_id} fallback={strip} />
+        ) : strip)}
       {failure && <FailureAlert size="compact" failure={failure} />}
       {detail.failure && !detail.value ? (
         <FailureState failure={detail.failure} onRetry={detail.retry} />

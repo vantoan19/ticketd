@@ -12,6 +12,9 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ChatClientContext } from "@/features/chats/client-core";
 import type { ChatClient } from "@/features/chats/client";
 import { createOwnerTabsRegistry } from "@/features/tabs/owner-tabs";
+import { useRead } from "@/lib/workspace-reads";
+import { NewAttemptViewer } from "../writing/NewAttemptViewer";
+import { artifactAttemptRead } from "../writing/writing-reads";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { NewDesignHold } from "./NewDesignHold";
 import { NewDesignStage } from "./NewDesignStage";
@@ -168,7 +171,9 @@ test.each([
   },
 );
 
-test("A New Design's screen being written carries its Agent's mark", async () => {
+test.each(["writing", "library"] as const)(
+  "A New Design has the appropriate canvas and notice in %s",
+  async (where) => {
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -200,7 +205,7 @@ test("A New Design's screen being written carries its Agent's mark", async () =>
   };
   mockIPC((command) => {
     if (command === "design_new")
-      return { ...started, asked: true, attempt_id: "try-1" };
+      return where === "library" ? stopped : { ...started, asked: true, attempt_id: "try-1" };
     if (command === "artifact_attempt")
       return {
         id: "try-1",
@@ -209,8 +214,8 @@ test("A New Design's screen being written carries its Agent's mark", async () =>
         artifact_type: "design",
         number: 1,
         starting_version_id: null,
-        state: "writing",
-        reason: null,
+        state: where === "library" ? "unfinished" : "writing",
+        reason: where === "library" ? "stopped" : null,
         error: null,
         error_code: null,
         note: null,
@@ -235,7 +240,7 @@ test("A New Design's screen being written carries its Agent's mark", async () =>
       cursor: 0,
       chat: {
         id: "chat-1",
-        activity: "working",
+        activity: where === "library" ? "idle" : "working",
         harness: { id: "codex", name: "Codex" },
       },
       items: [],
@@ -245,21 +250,49 @@ test("A New Design's screen being written carries its Agent's mark", async () =>
   render(
     <TestReads>
       <ChatClientContext value={client as unknown as ChatClient}>
-        <NewDesignStage
+        {where === "library" ? <FromLibrary /> : <NewDesignStage
           chatId="chat-1"
           onTitle={() => {}}
           onSaved={() => {}}
           onDiscarded={() => {}}
-        />
+        />}
       </ChatClientContext>
     </TestReads>,
   );
-  // Only the screen being written now, not the one still to come.
-  await waitFor(() =>
-    expect(
-      screen.getAllByRole("img", { name: "Codex is working on this screen" }),
-    ).toHaveLength(1),
-  );
+  if (where === "library") {
+    await screen.findByRole("button", { name: "Continue" });
+    expect(screen.queryByText("v1 wasn’t finished")).toBeNull();
+    expect(screen.getByText("Stopped after 2 screens")).toBeVisible();
+    await waitFor(() =>
+      expect(document.querySelector(".design-slash")?.closest("header"))
+        .toContainElement(screen.getByRole("heading", { name: "Gift cards" })),
+    );
+  } else {
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("img", { name: "Codex is working on this screen" }),
+      ).toHaveLength(1),
+    );
+  }
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+
+function FromLibrary() {
+  const detail = useRead(artifactAttemptRead, "try-1");
+  return (
+    <NewAttemptViewer
+      detail={detail}
+      narrow={false}
+      onBack={() => {}}
+      actions={{
+        onOpenCurrent: () => {},
+        onKeep: () => {},
+        onSaved: () => {},
+        onDiscarded: () => {},
+        onOpenChat: () => {},
+      }}
+    />
+  );
+}
