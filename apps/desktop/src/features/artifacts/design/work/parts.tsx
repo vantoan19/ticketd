@@ -18,7 +18,11 @@ import type { Work, WorkJob } from "./context";
 export const RequestCard = lazy(() => import("./RequestCard"));
 
 /** The Agent's face, or its harness's mark. */
-export function Mark({ job }: { job: WorkJob }) {
+export function Mark({
+  job,
+}: {
+  job: Pick<WorkJob, "agent" | "chat" | "name">;
+}) {
   if (job.agent) return <AgentFace agent={job.agent} size={18} />;
   return (
     <HarnessMark

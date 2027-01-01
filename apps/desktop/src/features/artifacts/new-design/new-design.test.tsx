@@ -167,3 +167,90 @@ test.each([
     await waitFor(() => expect(onNothingMade).toHaveBeenCalledTimes(said));
   },
 );
+
+test("A New Design's screen being written carries its Agent's mark", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1000);
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(700);
+  const at = (hash: string) => ({ file: "index.html", query: "", hash });
+  const design = {
+    screens: ["Gift card", "Delivery"].map((title) => ({
+      id: title,
+      title,
+      width: 340,
+      height: 648,
+      destination: at(title),
+      page: "",
+      position: null,
+    })),
+    states: [],
+    flows: [],
+    pages: [],
+    sections: [],
+    notes: [],
+    controls: [],
+    omitted: [],
+  };
+  mockIPC((command) => {
+    if (command === "design_new")
+      return { ...started, asked: true, attempt_id: "try-1" };
+    if (command === "artifact_attempt")
+      return {
+        id: "try-1",
+        artifact_id: null,
+        title: "Gift cards",
+        artifact_type: "design",
+        number: 1,
+        starting_version_id: null,
+        state: "writing",
+        reason: null,
+        agent: "Codex",
+        chat_id: "chat-1",
+        chat: null,
+        missing: ["Gift card", "Delivery"],
+        parts: [],
+        files: [],
+        design,
+      };
+    return command === "agents_list" ? [] : null;
+  });
+  const client = {
+    openChat: async () => ({
+      cursor: 0,
+      chat: {
+        id: "chat-1",
+        activity: "working",
+        harness: { id: "codex", name: "Codex" },
+      },
+      items: [],
+    }),
+    subscribe: () => () => {},
+  };
+  render(
+    <TestReads>
+      <ChatClientContext value={client as unknown as ChatClient}>
+        <NewDesignStage
+          chatId="chat-1"
+          onTitle={() => {}}
+          onSaved={() => {}}
+          onDiscarded={() => {}}
+        />
+      </ChatClientContext>
+    </TestReads>,
+  );
+  // Only the screen being written now, not the one still to come.
+  await waitFor(() =>
+    expect(
+      screen.getAllByRole("img", { name: "Codex is working on this screen" }),
+    ).toHaveLength(1),
+  );
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
