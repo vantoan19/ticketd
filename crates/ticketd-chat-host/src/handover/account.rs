@@ -141,11 +141,20 @@ impl AccountApprovals {
             return Err((HandoverWait::SignIn, None));
         }
         let approvals = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if current.may_confirm(target, false)
-            && approvals
-                .get(chat)
-                .is_some_and(|(id, approved)| id == handover && *approved == current)
-        {
+        let approved = approvals
+            .get(chat)
+            .filter(|(id, _)| id == handover)
+            .map(|(_, approved)| approved);
+        if target == AccountTarget::ClaudeCode && approved.is_none() {
+            // Legacy holds and reopened handovers may predate this process's account
+            // approval. Start can record an observation, even when Claude Code does
+            // not report a personal identity.
+            return Err((
+                HandoverWait::Changed,
+                Some("Review the Claude Code sign-in and start again.".to_owned()),
+            ));
+        }
+        if current.may_confirm(target, false) && approved == Some(&current) {
             Ok(
                 if target == AccountTarget::SystemCodex && current.login == LoginState::SignedIn {
                     current.identity

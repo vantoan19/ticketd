@@ -2,7 +2,7 @@
 
 use super::HandoverTo;
 use crate::chats::{Chat, invalid};
-use crate::{Error, Workspace};
+use crate::{Agent, Error, Workspace};
 
 /// What the choice comes to in this Chat.
 pub(super) struct Destination {
@@ -13,13 +13,15 @@ pub(super) struct Destination {
 }
 
 impl Workspace {
-    /// The Harness that a newly chosen destination would use.
+    /// The Harness that a newly chosen destination would use. The save still
+    /// validates the choice while it holds the Chat.
     pub fn chat_handover_destination_harness(
         &self,
         chat: &Chat,
         to: &HandoverTo,
     ) -> Result<String, Error> {
-        Ok(self.handover_destination(chat, to)?.harness)
+        let agent = self.handover_agent(to)?;
+        Ok(picked_harness(chat, to, agent.as_ref()))
     }
 
     pub(super) fn handover_destination(
@@ -41,22 +43,28 @@ impl Workspace {
         {
             return Err(invalid(&refusal));
         }
-        let agent = to
-            .agent_id
-            .as_deref()
-            .map(|id| crate::agents::read_agent(&self.connection, id))
-            .transpose()?;
-        // An Agent runs on its own Harness unless the person picked another.
-        let harness = to.harness.clone().unwrap_or_else(|| {
-            agent.as_ref().map_or_else(
-                || chat.harness.clone(),
-                |agent| agent.runs_with.harness.as_str().to_owned(),
-            )
-        });
+        let agent = self.handover_agent(to)?;
         Ok(Destination {
             from_agent,
+            harness: picked_harness(chat, to, agent.as_ref()),
             agent_name: agent.map(|agent| agent.name),
-            harness,
         })
     }
+
+    fn handover_agent(&self, to: &HandoverTo) -> Result<Option<Agent>, Error> {
+        to.agent_id
+            .as_deref()
+            .map(|id| crate::agents::read_agent(&self.connection, id))
+            .transpose()
+    }
+}
+
+/// An Agent runs on its own Harness unless the person picked another.
+fn picked_harness(chat: &Chat, to: &HandoverTo, agent: Option<&Agent>) -> String {
+    to.harness.clone().unwrap_or_else(|| {
+        agent.map_or_else(
+            || chat.harness.clone(),
+            |agent| agent.runs_with.harness.as_str().to_owned(),
+        )
+    })
 }
