@@ -7,6 +7,10 @@
   border-radius: 50%;
   position: relative;
 }
+/* A screen somebody is at reads as strongly as the open one. */
+.design-screen-name:has(> .design-agent) {
+  color: var(--foreground);
+}
 .design-agent::after {
   content: "";
   position: absolute;
@@ -16,6 +20,10 @@
   border-top-color: var(--icon-foreground);
 }
 @media (prefers-reduced-motion: no-preference) {
+  /* A screen somebody is at reads as strongly as the open one. */
+  .design-screen-name:has(> .design-agent) {
+    color: var(--foreground);
+  }
   .design-agent::after {
     animation: ui-spin var(--dur-spin) steps(36) infinite;
   }

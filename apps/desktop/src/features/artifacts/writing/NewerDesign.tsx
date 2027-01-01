@@ -54,7 +54,7 @@ export function NewerDesign({
     view.current_version_id,
     decisions,
   );
-  // The unfinished work as it is, for the notice and for "Yours".
+  // The unfinished work as it is, for the notice and for its side of a choice.
   const contents = useMemo(() => {
     const files = new Map(
       detail.files.map((file) => [file.name, file.locator]),
@@ -289,15 +289,26 @@ function Choice({
       <small>{from}</small>
     </label>
   );
-  const screen = choice.screens[0];
+  // Words are read in their rows; anything else is looked at too.
+  const words = choice.subject === "text" || choice.subject === "button text";
+  const screen = words ? undefined : choice.screens[0];
+  const now = `v${current}`;
+  const mine = agent ?? "You";
   return (
     <fieldset className="combine-choice">
       <legend>
         {choice.title} · {choice.subject}
       </legend>
-      {option("theirs", choice.theirs, `v${current}`)}
-      {option("yours", choice.yours, agent ?? "Yours")}
-      {screen && <Pictures view={view} yours={yours} screen={screen} />}
+      {option("theirs", choice.theirs, now)}
+      {option("yours", choice.yours, mine)}
+      {screen && (
+        <Pictures
+          view={view}
+          yours={yours}
+          screen={screen}
+          names={[now, mine]}
+        />
+      )}
     </fieldset>
   );
 }
@@ -307,10 +318,13 @@ function Pictures({
   view,
   yours,
   screen,
+  names,
 }: {
   view: ArtifactView;
   yours: Shown;
   screen: string;
+  /** As the rows above the pictures call the two sides. */
+  names: [string, string];
 }) {
   const { preview } = useDesignPreview(view.id, view.current_version_id);
   const theirs: Shown | null =
@@ -319,8 +333,8 @@ function Pictures({
       : null;
   return (
     <div className="combine-pictures">
-      <Picture label="Theirs" shown={theirs} screen={screen} />
-      <Picture label="Yours" shown={yours} screen={screen} />
+      <Picture label={names[0]} shown={theirs} screen={screen} />
+      <Picture label={names[1]} shown={yours} screen={screen} />
     </div>
   );
 }

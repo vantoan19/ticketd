@@ -460,6 +460,8 @@ describe("following an Agent on the canvas", () => {
         "The card fields already have labels. No new version was saved.",
       ),
     ).toBeDefined();
+    // The words and the cross, nothing to send once more.
+    expect(screen.queryByRole("button", { name: "Ask again" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     await waitFor(() =>
       expect(screen.queryByText(/No new version was saved/)).toBeNull(),

@@ -273,7 +273,7 @@ describe("a Design overtaken by a newer version", () => {
       </>
     );
   }
-  const combined = (chosen: "yours" | "theirs" | null) => ({
+  const combined = (chosen: "yours" | "theirs" | null, subject = "text") => ({
     current_version_id: "v4",
     current_number: 4,
     current_agent: "Mira",
@@ -284,7 +284,7 @@ describe("a Design overtaken by a newer version", () => {
         id: "button",
         screens: ["pay"],
         title: "Payment",
-        subject: "text",
+        subject,
         yours: "Pay $76",
         theirs: "Place order",
         can_yours: true,
@@ -334,6 +334,8 @@ describe("a Design overtaken by a newer version", () => {
     await screen.findByText("What would be saved");
     screen.getByRole("textbox", { name: "Ask" });
     const save = await screen.findByRole("button", { name: "Save version" });
+    // Words are their two rows, without pictures.
+    expect(screen.queryByRole("figure")).toBeNull();
     expect((save as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("radio", { name: /Pay \$76/ }));
     await waitFor(() =>
@@ -357,6 +359,34 @@ describe("a Design overtaken by a newer version", () => {
         decisions: { button: "yours" },
       },
     });
+  });
+
+  it("names the pictures of what is not words as its rows do", async () => {
+    mockIPC((command) => {
+      if (command === "artifact_attempt")
+        return { ...attempt, parts: [], files: [], design, chat: null };
+      if (command === "combine_artifact_attempt")
+        return combined(null, "style");
+      if (command === "artifact_design") return { status: "none" };
+      return null;
+    });
+    renderWithReads(
+      <AttemptStage
+        attempt={attempt}
+        view={{ ...view, current_version_id: "v4", current_number: 4 }}
+        {...actions}
+      >
+        <Viewer />
+      </AttemptStage>,
+    );
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Apply to current" }),
+    );
+    await screen.findByRole("button", { name: "Save version" });
+    expect(
+      screen.getAllByRole("figure").map((each) => each.textContent),
+    ).toEqual(["v4", "Designer"]);
   });
 });
 
