@@ -77,7 +77,7 @@ export function Shots({
                   at={at}
                   word="Before"
                 />
-                <DesktopIcon name="ArrowRight" />
+                <DesktopIcon name="ArrowRight" size={14} />
                 <Cut
                   versionId={change.version_id}
                   screen={screen.id}

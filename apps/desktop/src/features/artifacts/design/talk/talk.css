@@ -84,6 +84,12 @@
 .design-talk .discussion-bar .ui-segmented > [role="radio"] {
   height: 26px;
 }
+.design-talk
+  .discussion-bar
+  .ui-segmented
+  > [aria-checked="false"]:not(:hover) {
+  color: var(--muted-foreground);
+}
 .design-talk .discussion-bar h2 {
   flex: none;
 }
