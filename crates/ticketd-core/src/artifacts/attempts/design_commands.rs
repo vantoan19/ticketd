@@ -780,10 +780,10 @@ impl Workspace {
         // other reads what there is and changes nothing about it.
         let permitted = matches!(may, Ok(MaySave::Save(_)));
         let onlooker = matches!(may, Err(Refused::Run | Refused::Adviser | Refused::Trashed));
-        let known = if onlooker {
-            None
-        } else {
-            self.working_attempt(artifact_id, &caller.chat_id, asked_base.as_deref())?
+        let known = match asked_base.as_deref() {
+            _ if onlooker => None,
+            Some(base) => self.working_attempt(artifact_id, &caller.chat_id, Some(base))?,
+            None => self.read_attempt(artifact_id, &caller.chat_id, scratchpad)?,
         };
         let attempt = match known {
             Some(attempt) if permitted && attempt.state != ArtifactAttemptState::Writing => {

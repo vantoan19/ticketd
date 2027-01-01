@@ -561,8 +561,35 @@ impl Workspace {
         Ok(copy)
     }
 
-    /// Refuse where the folder is filled from another unfinished version: nothing reads it
-    /// for this one, so going on would leave what the Agent changed out, unsaid.
+    /// The unfinished version that reading a Design goes by: one that starts from current,
+    /// or else the one this Chat's folder is filled from. Never another older one, whose
+    /// work a later save has passed.
+    pub(super) fn read_attempt(
+        &self,
+        artifact_id: &str,
+        chat_id: &str,
+        scratchpad: &Path,
+    ) -> Result<Option<ArtifactAttempt>, Error> {
+        let current = self.artifact(artifact_id, None)?.current_version_id;
+        if let Some(attempt) = self.working_attempt(artifact_id, chat_id, Some(&current))? {
+            return Ok(Some(attempt));
+        }
+        let Some(kept) = read_copy_record(scratchpad, artifact_id) else {
+            return Ok(None);
+        };
+        for attempt in self.artifact_attempts(Some(artifact_id))? {
+            if attempt.id == kept.attempt
+                && attempt.chat_id.as_deref() == Some(chat_id)
+                && !revisions::waits_on(&self.connection, &attempt.id)?
+            {
+                return Ok(Some(attempt));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Refuse where the folder is filled from another version that is unfinished, or holds
+    /// changes since: nothing reads it for this one, so going on would leave them out, unsaid.
     pub(super) fn require_own_copy(
         &self,
         attempt_id: &str,
@@ -571,7 +598,12 @@ impl Workspace {
         let record = read_record(&self.connection, attempt_id)?;
         let key = key(&record.attempt);
         let another = read_copy_record(scratchpad, key)
-            .is_some_and(|kept| !kept.attempt.is_empty() && kept.attempt != attempt_id);
+            .filter(|kept| !kept.attempt.is_empty() && kept.attempt != attempt_id)
+            .is_some_and(|kept| {
+                read_record(&self.connection, &kept.attempt)
+                    .is_ok_and(|other| other.attempt.state != ArtifactAttemptState::Finished)
+                    || self.design_folder_changed(scratchpad, key)
+            });
         if another && copy_folder(scratchpad, key).is_dir() {
             return Err(invalid(format!(
                 "the folder holds another unfinished version; run `ticketd design open {key}`. \
