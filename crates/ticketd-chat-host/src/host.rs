@@ -1326,6 +1326,7 @@ impl ChatHost {
             scratchpad: None,
             ticketd_cli: None,
             taken_over: false,
+            design_tool: false,
         };
         let mut opened = adapter.open(request).await.map_err(HostError::Harness)?;
         let result = timeout(Duration::from_secs(30), async {

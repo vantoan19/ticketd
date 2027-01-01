@@ -135,7 +135,8 @@ its page and `--replace` the list. On a conflict, show the person both.
 ## Asked from the Design
 
 When the request came from the Design itself, work through the running app, in
-this order:
+this order. A `ticketd_design` tool, if you have one, runs these `design`
+commands without a permission question:
 
 1. `ticketd design open ARTIFACT_ID` puts the files in your scratchpad and says
    what is asked and whether you may save. If you may not, tell the person why;

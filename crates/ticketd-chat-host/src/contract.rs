@@ -320,6 +320,10 @@ pub struct OpenRequest {
     /// The Agent's scratchpad, which exists: the harness is let write there without
     /// asking, for this session only. `None` for an Automation that may not edit files.
     pub scratchpad: Option<PathBuf>,
+    /// A person's own Chat, not an adviser's: the session is given the tool that runs
+    /// the Design commands without a question for each (ADR 0081). An adapter that has
+    /// no way to give one leaves the Agent its shell, which asks.
+    pub design_tool: bool,
 }
 
 /// How a harness runs when nobody is there to approve: it never asks, and anything
