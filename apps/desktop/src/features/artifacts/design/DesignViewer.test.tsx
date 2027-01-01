@@ -636,8 +636,10 @@ describe("the canvas whatever the app does", () => {
     const resized = new Set<() => void>();
     window.ResizeObserver = class {
       constructor(private told: ResizeObserverCallback) {}
-      observe() {
-        resized.add(() => this.told([], this));
+      observe(element: Element) {
+        // React Flow's own observer of its nodes needs what jsdom lacks.
+        if (!element.classList.contains("react-flow__node"))
+          resized.add(() => this.told([], this));
       }
       unobserve() {}
       disconnect() {}
