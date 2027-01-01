@@ -8,6 +8,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import { createPortal } from "react-dom";
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { setSelectionMenuHandler } from "@/lib/context-menu-policy";
@@ -192,6 +193,20 @@ describe("ContextMenuTarget", () => {
     } finally {
       window.removeEventListener("contextmenu", window$);
     }
+  });
+
+  it("leaves a dialog opened from inside the record alone", () => {
+    render(
+      <Row>
+        {createPortal(<button type="button">Play</button>, document.body)}
+      </Row>,
+    );
+    const play = screen.getByRole("button", { name: "Play" });
+    fireEvent.contextMenu(play);
+    fireEvent.keyDown(play, { key: "ContextMenu" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    fireEvent.contextMenu(row());
+    expect(screen.getByRole("menu", { name: "T-1 actions" })).toBeTruthy();
   });
 
   it("a disabled target falls through to the guard, which suppresses it", () => {

@@ -196,7 +196,7 @@ export function focusableRecordTarget(
 }
 
 /**
- * The window-level guard (install once in the shell, bubble phase): runs after
+ * The window-level guard (install once per window, bubble phase): runs after
  * every handler, so a ContextMenuTarget that opened its menu has already
  * prevented the event. What is left is blank chrome (suppress) or a selection
  * outside any target.
@@ -211,6 +211,8 @@ export function guardContextMenu(event: MouseEvent, dev: boolean) {
     selectionText: selectedProse(window.getSelection(), target),
   });
   if (route.kind === "selection") {
+    // A window with no selection menu keeps the engine's own, for Copy.
+    if (!hasSelectionMenuHandler()) return;
     event.preventDefault();
     openSelectionMenu(event, route.text);
   } else if (route.kind === "suppress") {
