@@ -343,6 +343,7 @@ export function useTicketCommands({
       const destination =
         projects.find((project) => project.id === value)?.name ?? "No project";
       const requestId = crypto.randomUUID();
+      const previousStatus = statusWord(subject);
       close();
       async function moveTicket() {
         try {
@@ -358,8 +359,8 @@ export function useTicketCommands({
             (item) => item.reference === reference,
           );
           const message =
-            written && statusWord(written) !== statusWord(subject)
-              ? `Moved to ${destination}. ${statusWord(subject)} is now ${statusWord(written)}.`
+            written && statusWord(written) !== previousStatus
+              ? `Moved to ${destination}. ${previousStatus} is now ${statusWord(written)}.`
               : `Moved ${reference} to ${destination}`;
           line.show({
             message,

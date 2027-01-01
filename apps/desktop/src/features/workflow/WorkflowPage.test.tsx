@@ -1723,17 +1723,13 @@ test("clicking a workflow name renames it, and deleting it lets its types choose
   await user.click(
     await screen.findByRole("button", { name: "Open Bug Fixing" }),
   );
-  await user.click(
-    screen.getByRole("button", { name: "Bug Fixing", exact: true }),
-  );
+  await user.click(screen.getByRole("button", { name: "Bug Fixing" }));
   const name = screen.getByRole("textbox", { name: "Workflow name" });
   await user.clear(name);
   await user.type(name, "Repair{Enter}");
   expect(await screen.findByRole("heading", { name: "Repair" })).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "More for Repair" }));
-  await user.click(
-    await screen.findByRole("menuitem", { name: "Delete workflow…" }),
-  );
+  await user.click(await screen.findByRole("menuitem", { name: "Delete…" }));
   const dialog = screen.getByRole("dialog", { name: "Delete Repair?" });
   await user.click(
     within(dialog).getByRole("combobox", {
@@ -1758,4 +1754,128 @@ test("clicking a workflow name renames it, and deleting it lets its types choose
       },
     },
   ]);
+});
+
+test("a workflow row offers the scoped actions and shows who uses it", async () => {
+  const user = userEvent.setup();
+  const todo = { ...status("Needs triage", "Todo"), id: "triage", start: true };
+  const done = { ...status("Fixed", "Done"), id: "fixed", start: false };
+  const bugs = {
+    id: "bugs",
+    name: "Bug Fixing",
+    about: "",
+    project_id: null,
+    copy_of: null,
+    steps: [todo, done],
+  };
+  const bug = {
+    id: "bug",
+    name: "Bug",
+    color: "red",
+    icon: "",
+    about: "",
+    description: "",
+    instructions: "",
+    agent_id: null,
+    workflow_id: bugs.id,
+  };
+  const everyday = {
+    ...bugs,
+    id: "00000000-0000-4000-8000-000000000001",
+    name: "Everyday",
+    steps: [],
+  };
+  let setup = { ticket_types: [bug], workflows: [bugs, everyday] };
+  bridge.answer = (command, args) => {
+    if (command === "workspace_statuses") return statuses;
+    if (command === "workflow_setup") return setup;
+    if (command === "workflow_counts")
+      return {
+        ticket_types: {},
+        steps: { triage: args.project == null ? 3 : 2 },
+      };
+    if (command === "change_setup") {
+      const change = (args.request as { changes: { name: string }[] })
+        .changes[0]!;
+      setup = {
+        ...setup,
+        workflows: [{ ...bugs, name: change.name }, everyday],
+      };
+      return { kind: "applied", change: "rename", setup, affected_tickets: 0 };
+    }
+    return undefined;
+  };
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <SettingsWorkflow projects={[project]} />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  const more = await screen.findByRole("button", {
+    name: "More for Bug Fixing",
+  });
+  await user.click(more);
+  const menu = screen.getByRole("menu");
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent?.trim()),
+  ).toEqual([
+    "Add a step",
+    "Rename…",
+    "New workflow from this one…",
+    "Who uses this workflow?",
+    "Delete…",
+  ]);
+  await user.click(
+    within(menu).getByRole("menuitem", { name: "Who uses this workflow?" }),
+  );
+  const usage = await screen.findByRole("dialog", {
+    name: "Who uses Bug Fixing?",
+  });
+  expect(within(usage).getByText("Bug", { exact: true })).toBeTruthy();
+  expect(await within(usage).findByText("Marketing")).toBeTruthy();
+  expect(await within(usage).findByText("2 tickets")).toBeTruthy();
+  expect(await within(usage).findByText("No project")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  expect(document.activeElement).toBe(more);
+
+  await user.click(more);
+  await user.click(
+    screen.getByRole("menuitem", { name: "New workflow from this one…" }),
+  );
+  const copy = await screen.findByRole("dialog", { name: "New workflow" });
+  expect(
+    within(copy)
+      .getByRole("radio", { name: "Bug Fixing" })
+      .getAttribute("aria-checked"),
+  ).toBe("true");
+  await user.keyboard("{Escape}");
+
+  await user.click(more);
+  await user.click(screen.getByRole("menuitem", { name: "Rename…" }));
+  const rename = await screen.findByRole("dialog", {
+    name: "Rename Bug Fixing",
+  });
+  const name = within(rename).getByRole("textbox", { name: "Name" });
+  await user.clear(name);
+  await user.type(name, "Repair");
+  await user.click(within(rename).getByRole("button", { name: "Rename" }));
+  expect(
+    await screen.findByRole("button", { name: "Open Repair" }),
+  ).toBeTruthy();
+  expect(bridge.calls).toContainEqual([
+    "change_setup",
+    {
+      requestId: expect.any(String),
+      request: {
+        changes: [{ kind: "save_workflow", id: bugs.id, name: "Repair" }],
+      },
+    },
+  ]);
+
+  await user.click(screen.getByRole("button", { name: "More for Everyday" }));
+  expect(screen.queryByRole("menuitem", { name: "Delete…" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "Rename…" })).toBeNull();
 });

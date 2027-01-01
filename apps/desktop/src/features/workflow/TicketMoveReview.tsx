@@ -107,7 +107,7 @@ export function useTicketMoveController() {
       );
       if (pending.current !== attempt) return;
       if (response.kind === "asks") {
-        attempt.confirmation = undefined;
+        delete attempt.confirmation;
         setReview({ move: attempt.move, answer: response });
       } else {
         setReview(undefined);
