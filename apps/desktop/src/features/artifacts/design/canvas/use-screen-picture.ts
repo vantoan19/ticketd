@@ -22,6 +22,7 @@ export function useScreenPicture(
   screen: string,
   width: number | null,
   earlier: ScreenSource | null = null,
+  savedOnly = false,
 ) {
   const of = { screen, width: width ?? 0, discardWhenUnused: true };
   // Pictures of screens out of sight are not kept in memory.
@@ -29,26 +30,32 @@ export function useScreenPicture(
     width ? source : null,
     of,
   );
-  const [decoded, setDecoded] = useState<string | null>(null);
+  const [decoded, setDecoded] = useState<{ url: string; unfinished: boolean } | null>(null);
   const before = useDesignPicture(
     width && !url && !decoded ? earlier : null,
     of,
   );
   const next = url ?? before.url;
+  const unfinished = !!url && !!source && "attemptId" in source;
   useEffect(() => {
     if (!next) return;
     let wanted = true;
-    const show = () => wanted && setDecoded(next);
+    const show = () => wanted && setDecoded({ url: next, unfinished });
     const image = new Image();
     image.src = next;
     void Promise.resolve(image.decode?.()).then(show, show);
     return () => {
       wanted = false;
     };
-  }, [next]);
+  }, [next, unfinished]);
   // A picture stays until the next one is there. Walking past a version draws
   // none, and there the picture of another version does not stand in.
   const gone = missing && !earlier && (unavailable || !!source?.stored);
   if ((!width || gone) && decoded !== null) setDecoded(null);
-  return { url: width ? decoded : null, unavailable, why, warning };
+  return {
+    url: width && !(savedOnly && decoded?.unfinished) ? (decoded?.url ?? null) : null,
+    unavailable,
+    why,
+    warning,
+  };
 }

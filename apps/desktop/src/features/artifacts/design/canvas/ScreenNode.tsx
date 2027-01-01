@@ -33,6 +33,7 @@ import { ScreenMissing } from "./Missing";
 import { ScreenWords } from "../hand/ScreenWords";
 import { ScreenValues } from "../tweaks/ScreenValues";
 import { WorkContext } from "../work/context";
+import { TimeLineContext } from "../versions/context";
 import { busy, phaseOf } from "../work/phase";
 import { CanvasContext } from "./canvas-context";
 import { PicturePaneContext } from "./picture-pane";
@@ -80,11 +81,13 @@ function words(state: FrameState) {
 
 function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
   const { item, here, state, session, comments, marks } = data;
+  const savedOnly = !!useContext(TimeLineContext)?.open;
   // Dimmed while an Agent changes it, until its new page is handed over.
+  const work = useContext(WorkContext);
   const changing =
-    !!useContext(WorkContext)?.jobs.some(
-      (job) => busy(phaseOf(job)) && job.screens.includes(item.id),
-    ) && !data.handed;
+    !savedOnly &&
+    !!work?.jobs.some((job) => busy(phaseOf(job)) && job.screens.includes(item.id)) &&
+    !data.handed;
   const canvas = useContext(CanvasContext)!;
   const inPane = !!useContext(PicturePaneContext);
   const ready = state === "ready";
@@ -93,6 +96,7 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
     item.id,
     data.width,
     data.earlier,
+    savedOnly,
   );
   const { unavailable, why, warning } = picture;
   // A picture holds the version's page, so it is not shown over a changed one.
@@ -101,10 +105,11 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
   const frameRef = useMemo(() => ({ current: frame }), [frame]);
   /** The page being written in, which stays whatever arrives meanwhile. */
-  const [held, setHeld] = useState<{
+  const [writing, setHeld] = useState<{
     key: string;
     session: HtmlPreviewSession;
   } | null>(null);
+  const held = savedOnly ? null : writing;
   const liveKey = held?.key ?? data.liveKey;
   const liveSession = held?.session ?? session;
   /** Where the page of the open screen was right-clicked, in its own pixels. */

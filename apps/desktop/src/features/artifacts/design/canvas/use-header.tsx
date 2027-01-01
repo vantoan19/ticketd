@@ -8,19 +8,21 @@ import type { CanvasHeader } from "./header";
 export function useCanvasHeader() {
   const [path, setPath] = useState<HTMLElement | null>(null);
   const [actions, setActions] = useState<HTMLElement | null>(null);
+  const [state, setState] = useState<HTMLElement | null>(null);
   const [all, setAll] = useState<{ run: () => void } | null>(null);
   const bindAll = useCallback(
     (run: (() => void) | null) => setAll(run && { run }),
     [],
   );
   const header = useMemo<CanvasHeader>(
-    () => ({ path, actions, bindAll }),
-    [path, actions, bindAll],
+    () => ({ path, actions, state, bindAll }),
+    [path, actions, state, bindAll],
   );
   return {
     header,
     all: all?.run,
     path: <span className="design-path" ref={setPath} />,
     actions: <span className="design-header-actions" ref={setActions} />,
+    state: <span className="design-header-state" ref={setState} />,
   };
 }

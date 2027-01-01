@@ -6,6 +6,8 @@ export type CanvasHeader = {
   path: HTMLElement | null;
   /** Before the header's own buttons: Play. */
   actions: HTMLElement | null;
+  /** The state of the work shown on the canvas. */
+  state: HTMLElement | null;
   /** Lets the header's title show all screens; null while no canvas is open. */
   bindAll: (all: (() => void) | null) => void;
 };

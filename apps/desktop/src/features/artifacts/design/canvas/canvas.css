@@ -727,6 +727,16 @@
 }
 
 /* The path to a screen, in the header. */
+.design-header-state {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  white-space: nowrap;
+}
+.design-header-state:empty {
+  display: none;
+}
+
 .design-path {
   display: inline-flex;
   align-items: center;

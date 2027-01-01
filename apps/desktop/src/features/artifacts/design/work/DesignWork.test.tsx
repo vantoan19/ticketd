@@ -15,7 +15,27 @@ import {
   PreviewDiscussionContext,
   type PlaceMarks,
 } from "../../preview-discussion";
+import { useState } from "react";
+import { CanvasHeaderContext } from "../canvas/header";
+import { useCanvasHeader } from "../canvas/use-header";
+import { TimeLineContext } from "../versions/context";
 import { DesignViewer } from "../DesignViewer";
+
+function ReviewableDesign({ solo }: { solo?: string | undefined }) {
+  const canvas = useCanvasHeader();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(!open)}>Versions</button>
+      {canvas.state}
+      <CanvasHeaderContext.Provider value={canvas.header}>
+        <TimeLineContext.Provider value={{ open, close: () => setOpen(false), setPlace: () => {} }}>
+          <DesignViewer artifactId="a" versionId="v" member="index.html" solo={solo} />
+        </TimeLineContext.Provider>
+      </CanvasHeaderContext.Provider>
+    </>
+  );
+}
 
 window.ResizeObserver = class {
   observe() {}
@@ -232,12 +252,7 @@ function open(client: ChatClient, solo?: string, shown: PlaceMarks = marks) {
         <PreviewDiscussionContext.Provider
           value={{ onFacts: vi.fn(), marks: shown }}
         >
-          <DesignViewer
-            artifactId="a"
-            versionId="v"
-            member="index.html"
-            solo={solo}
-          />
+          <ReviewableDesign solo={solo} />
         </PreviewDiscussionContext.Provider>
       </ChatClientContext>
     </TestReads>,
@@ -299,11 +314,16 @@ describe("following an Agent on the canvas", () => {
       "c2F2ZWQ=",
     ],
     ["the picture of the work once it is drawn", "ready", "d29yaw=="],
+    ["unfinished work outside the time line", "stopped", "d29yaw=="],
   ])(
     "shows a screen that was changed and not saved as %s",
     async (_, status, png) => {
       backend(
-        [job({ attempt_id: "attempt", handed: ["payment"] })],
+        [job({
+          attempt_id: "attempt",
+          handed: ["payment"],
+          ...(status === "stopped" && { state: "stopped", turn_state: "interrupted" }),
+        })],
         {
           id: "attempt",
           artifact_id: "a",
@@ -354,20 +374,28 @@ describe("following an Agent on the canvas", () => {
         (command) =>
           command === "design_picture"
             ? { status: "ready", url: "data:image/png;base64,c2F2ZWQ=" }
-            : status === "ready"
-              ? { status, url: "data:image/png;base64,d29yaw==" }
+            : status !== "later"
+              ? { status: "ready", url: "data:image/png;base64,d29yaw==" }
               : { status },
       );
       const { client } = chats();
       open(client);
 
-      await waitFor(() =>
-        expect(
-          document
-            .querySelector('[data-screen="payment"] img')
-            ?.getAttribute("src"),
-        ).toBe(`data:image/png;base64,${png}`),
-      );
+      const image = () =>
+        document.querySelector('[data-screen="payment"] img')?.getAttribute("src");
+      await waitFor(() => expect(image()).toBe(`data:image/png;base64,${png}`));
+      if (status === "stopped") {
+        expect(screen.getByText("Unfinished")).toBeVisible();
+        fireEvent.click(screen.getByRole("button", { name: "Versions" }));
+        expect(screen.queryByText("Unfinished")).toBeNull();
+        await waitFor(() =>
+          expect(image()).toBe("data:image/png;base64,c2F2ZWQ="),
+        );
+        fireEvent.click(screen.getByRole("button", { name: "Versions" }));
+        await waitFor(() =>
+          expect(image()).toBe("data:image/png;base64,d29yaw=="),
+        );
+      }
     },
   );
 
