@@ -23,6 +23,10 @@ export type CanvasSlots = {
   bottomLeft?: ReactNode;
   /** Over the canvas at the right, such as a `CanvasPanel`. */
   overRight?: ReactNode;
+  /** Left of Play, for the screen the person is at. */
+  beforePlay?: (at: string | null, closeOthers: () => void) => ReactNode;
+  /** A panel for that screen; `taken` while another stands in its place. */
+  overRightAt?: (at: string | null, taken: boolean) => ReactNode;
 };
 
 /** "unsupported" is the computer's word; "unavailable" is one screen's. */

@@ -22,7 +22,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
 import type { PlaceMarks } from "../../preview-discussion";
-import type { DesignTextEdit } from "@/lib/api/design-hand";
+import type { DesignTextEdit, DesignValueEdit } from "@/lib/api/design-hand";
 import { CommentSurface, type Target } from "../CommentSurface";
 import { DesignPins } from "../DesignPins";
 import {
@@ -32,6 +32,7 @@ import {
 } from "../design-model";
 import { ScreenMissing } from "./Missing";
 import { ScreenWords } from "../hand/ScreenWords";
+import { ScreenValues } from "../tweaks/ScreenValues";
 import { CanvasContext } from "./canvas-context";
 import { PicturePaneContext } from "./picture-pane";
 import { ScreenMenuRows } from "./screen-menu";
@@ -56,6 +57,8 @@ export type ScreenData = {
   marks: PlaceMarks | undefined;
   /** The draft's changes to the words of this screen's page. */
   texts: readonly DesignTextEdit[];
+  /** And to the values its controls turn. */
+  values: readonly DesignValueEdit[];
 };
 export type ScreenNodeType = Node<ScreenData, "screen">;
 
@@ -117,8 +120,8 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
     data.width,
   );
   const { unavailable, why } = picture;
-  // A picture holds the version's words, so it is not shown over changed ones.
-  const outdated = data.texts.length > 0;
+  // A picture holds the version's page, so it is not shown over a changed one.
+  const outdated = data.texts.length + data.values.length > 0;
   const url = outdated ? null : picture.url;
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
   const frameRef = useMemo(() => ({ current: frame }), [frame]);
@@ -241,7 +244,7 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
           <span className="design-screen-blank">
             {outdated && !data.live ? (
               <span className="design-screen-words" data-keep-size="">
-                Text changed
+                {data.values.length ? "Changed" : "Text changed"}
               </span>
             ) : ready && none ? (
               <>
@@ -308,11 +311,21 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
             board={canvas.words}
           />
         )}
+        {data.live && ready && session && frame && (
+          <ScreenValues
+            session={session}
+            frame={frame}
+            file={item.location.file}
+            values={data.values}
+          />
+        )}
         {/* The canvas hands a screen its data a moment after its context. */}
         {data.commenting && canvas.comment && here && session && frame && (
           <CommentSurface
             // New words on the page: its parts are asked for again.
-            key={data.texts.map((text) => text.to).join("\n")}
+            key={[...data.texts, ...data.values]
+              .map((edit) => edit.to)
+              .join("\n")}
             session={session}
             destination={item}
             frame={frameRef}

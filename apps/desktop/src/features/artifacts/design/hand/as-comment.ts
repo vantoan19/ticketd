@@ -42,7 +42,9 @@ export async function keepAsComment(
     words:
       choice.yours === "Moved"
         ? `Move ${choice.title} as I had it.`
-        : `On ${choice.title}, write “${choice.yours}”.`,
+        : choice.subject === "value"
+          ? `Set ${choice.title} to ${choice.yours}.`
+          : `On ${choice.title}, write “${choice.yours}”.`,
     note: false,
     revision: 0,
   });

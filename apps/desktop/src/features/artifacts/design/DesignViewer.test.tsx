@@ -228,6 +228,7 @@ describe("a Design on its canvas", () => {
             pages: [],
             sections: [],
             notes: [],
+            controls: [],
             omitted: [],
           }}
           session={null}

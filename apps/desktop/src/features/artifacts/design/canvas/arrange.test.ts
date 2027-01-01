@@ -39,6 +39,7 @@ const of = (parts: Partial<ArtifactDesign>): ArtifactDesign => ({
   pages: [],
   sections: [],
   notes: [],
+  controls: [],
   omitted: [],
   ...parts,
 });

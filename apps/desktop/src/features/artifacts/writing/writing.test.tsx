@@ -123,6 +123,7 @@ describe("a Design while it is written", () => {
       pages: [],
       sections: [],
       notes: [],
+      controls: [],
       omitted: [],
     };
     const board = (states: Record<string, FrameState>) => (
@@ -208,6 +209,7 @@ describe("a Design overtaken by a newer version", () => {
     pages: [],
     sections: [],
     notes: [],
+    controls: [],
     omitted: [],
   };
   const combined = (chosen: "yours" | "theirs" | null) => ({

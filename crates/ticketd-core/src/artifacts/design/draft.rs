@@ -122,6 +122,15 @@ pub enum DesignEdit {
         // Of the file in the version the edit is made on.
         digest: String,
     },
+    // A control turned: the value of one CSS property of a screen's own page.
+    Value {
+        screen: String,
+        file: String,
+        variable: String,
+        from: String,
+        to: String,
+        digest: String,
+    },
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -316,9 +325,10 @@ impl Workspace {
         let before = applied(&text, &carried.steps)?;
         let after = apply(&before, &edits)?;
         check(&before, &after)?;
+        offered(&after, &edits)?;
         if edits
             .iter()
-            .any(|edit| matches!(edit, DesignEdit::Text { .. }))
+            .any(|edit| matches!(edit, DesignEdit::Text { .. } | DesignEdit::Value { .. }))
         {
             let version = self.artifact(artifact_id, Some(version_id))?.version;
             debug_assert_eq!(version.members.len(), members.len());
@@ -338,6 +348,30 @@ impl Workspace {
         })?;
         self.design_hand(artifact_id)?
             .ok_or_else(|| refused("the change was not kept"))
+    }
+
+    /// Takes these steps out of the draft wherever they stand, and nothing else: what
+    /// Cancel in the panel of controls does.
+    pub fn drop_design_hand(
+        &mut self,
+        artifact_id: &str,
+        edits: &[DesignEdit],
+    ) -> Result<Option<DesignHand>, Error> {
+        write_scope::run(&self.connection, |tx| {
+            let Some(mut draft) = row(tx, artifact_id)? else {
+                return Ok(());
+            };
+            draft.steps.truncate(draft.done);
+            for edit in edits.iter().rev() {
+                let of_it = |step: &Vec<DesignEdit>| step.as_slice() == std::slice::from_ref(edit);
+                if let Some(at) = draft.steps.iter().rposition(of_it) {
+                    draft.steps.remove(at);
+                }
+            }
+            draft.done = draft.steps.len();
+            write(tx, artifact_id, &draft)
+        })?;
+        self.design_hand(artifact_id)
     }
 
     /// Undo with `back`, or redo. A step that a newer version holds already is passed
@@ -576,6 +610,29 @@ fn check(before: &str, after: &str) -> Result<(), Error> {
     }
 }
 
+/// A value may only be set where the list offers a control that takes it.
+fn offered(list: &str, edits: &[DesignEdit]) -> Result<(), Error> {
+    for edit in edits {
+        let DesignEdit::Value {
+            screen,
+            variable,
+            to,
+            ..
+        } = edit
+        else {
+            continue;
+        };
+        let design = parse(list.as_bytes(), None, &Default::default())?;
+        let takes = design.controls.iter().any(|control| {
+            control.screen == *screen && control.variable == *variable && control.takes(to)
+        });
+        if !takes {
+            return Err(refused("no control of this screen takes this value"));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn applied(text: &str, steps: &[Vec<DesignEdit>]) -> Result<String, Error> {
     steps
         .iter()
@@ -795,7 +852,8 @@ pub(super) fn apply_one(text: &str, edit: &DesignEdit) -> Result<String, Error> 
             })?;
             unsectioned(&without, id)
         }
-        DesignEdit::Text { .. } => Ok(text.to_owned()),
+        // These change a screen's page, not the list.
+        DesignEdit::Text { .. } | DesignEdit::Value { .. } => Ok(text.to_owned()),
         DesignEdit::RemoveNote { id, from } => with_entry(text, "notes", id, |entry| {
             expect_words(entry, "text", from)?;
             Ok(None)
