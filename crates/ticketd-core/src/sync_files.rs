@@ -732,7 +732,9 @@ const TICKET_TYPE_RECORD: &[Field] = &[
     ("icon", Type::Text, false),
     (
         "color",
-        Type::Choice(&["neutral", "red", "orange", "yellow", "green", "teal", "purple"]),
+        Type::Choice(&[
+            "neutral", "red", "orange", "yellow", "green", "teal", "purple",
+        ]),
         true,
     ),
     ("position", Type::Text, true),
@@ -959,6 +961,13 @@ fn workflow_field(block: Block, name: &str) -> Option<Type> {
     match (block, name) {
         (Block::Record(SyncKind::ProjectStatus), "workflow")
         | (Block::Record(SyncKind::RecordOrigin), "agent") => Some(Type::Id),
+        (Block::Record(SyncKind::TicketType), "workflow") => Some(Type::Id),
+        (Block::Record(SyncKind::TicketType), "took_tags") => Some(Type::Tags),
+        (Block::Record(SyncKind::TicketType), name)
+            if name.strip_prefix("in_").is_some_and(is_guid) =>
+        {
+            Some(Type::Name)
+        }
         (Block::Record(SyncKind::Project), "typed_tickets") => Some(Type::Choice(&["types"])),
         (Block::Record(SyncKind::ProjectStatus), "about" | "says")
         | (Block::Record(SyncKind::RecordOrigin), "revision") => Some(Type::Text),
@@ -2390,6 +2399,23 @@ fn readable_name(title: &str) -> String {
     format!("{}…", kept.trim_end())
 }
 
+/// A chosen type waits for its definition. A tombstone is a known definition:
+/// it keeps the chosen ID portable while the Ticket displays no type.
+pub(crate) fn missing_ticket_type<'a>(
+    connection: &Connection,
+    record: &'a SyncRecord,
+) -> Result<Option<&'a str>, Error> {
+    if record.kind == SyncKind::Ticket
+        && let Some(id) = text(&record.fields, TICKET_TYPE)
+        && !connection
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM ticket_types WHERE id = ?1)")?
+            .query_row([id], |row| row.get::<_, bool>(0))?
+    {
+        return Ok(Some(id));
+    }
+    Ok(None)
+}
+
 impl SyncRecord {
     /// A path for the record's file that never changes, by kind and GUID. The
     /// storage does not use it: there a file carries a readable name
@@ -2449,7 +2475,7 @@ impl SyncRecord {
         if self.kind != SyncKind::Ticket {
             return None;
         }
-        if self.fields.contains_key("type") {
+        if self.fields.contains_key(TICKET_TYPE) {
             return Some(FILE_FORMAT_WITH_WORKFLOWS);
         }
         if workspace_status_fence(self.kind, &self.fields) {
@@ -2762,24 +2788,41 @@ impl SyncRecord {
         if self.kind == SyncKind::TicketType {
             let key = text(&self.fields, "key").unwrap_or_default();
             let valid_name = |name: &str| {
-                !name.is_empty() && name.trim() == name && name.chars().count() <= 80
+                !name.is_empty()
+                    && name.trim() == name
+                    && name.chars().count() <= 80
                     && !name.chars().any(char::is_control)
             };
-            if key.is_empty() || key.chars().any(char::is_control) || crate::workflows::name_key(key) != key
-                || crate::workflows::type_id(key) != self.id
+            let converted_tag = set(&self.fields, "took_tags").contains(key)
+                && crate::ticket_tag_groups::id_for_name(key) == self.id;
+            if key.is_empty()
+                || key.chars().any(char::is_control)
+                || crate::workflows::name_key(key) != key
+                || (!converted_tag && crate::workflows::type_id(key) != self.id)
             {
-                return Err(bad("a ticket type's id must match its original lowercase name"));
+                return Err(bad(
+                    "a ticket type's id must match its original lowercase name",
+                ));
             }
             if !text(&self.fields, "name").is_some_and(valid_name) {
-                return Err(bad("a ticket type's name must be 1 to 80 characters on one line"));
+                return Err(bad(
+                    "a ticket type's name must be 1 to 80 characters on one line",
+                ));
             }
             if let Some(icon) = text(&self.fields, "icon").filter(|icon| !icon.is_empty()) {
                 crate::TicketTagGlyph::new(icon).map_err(bad)?;
             }
-            if ["about", "description", "instructions"].iter().any(|field| {
-                text(&self.fields, field).is_some_and(|value| value.len() > 64 * 1024)
-            }) {
+            if ["about", "description", "instructions"]
+                .iter()
+                .any(|field| text(&self.fields, field).is_some_and(|value| value.len() > 64 * 1024))
+            {
                 return Err(bad("ticket type text must be at most 64 KiB"));
+            }
+            if self.fields.iter().any(|(field, value)| {
+                field.starts_with("in_")
+                    && !matches!(value, SyncValue::Text(target) if target == "own" || is_guid(target))
+            }) {
+                return Err(bad("a ticket type's Project override must name a Workflow or say 'own'"));
             }
             if crate::ordered_names::read_position(text(&self.fields, "position")).is_none() {
                 return Err(bad("field 'position' must be a whole number"));
@@ -4443,7 +4486,7 @@ impl Apply<'_> {
                 | SyncKind::Artifact
                 | SyncKind::Project
                 | SyncKind::ProjectStatus
-            | SyncKind::TicketType
+                | SyncKind::TicketType
                 | SyncKind::TicketField
                 | SyncKind::TicketFieldOption
                 | SyncKind::ProjectField
@@ -4511,7 +4554,10 @@ impl Apply<'_> {
             }
             (SyncKind::ProjectField, "field") => put(c, table, "field_id", id, &value)?,
             (
-                SyncKind::ProjectStatus | SyncKind::TicketType | SyncKind::TicketFieldOption | SyncKind::ProjectField,
+                SyncKind::ProjectStatus
+                | SyncKind::TicketType
+                | SyncKind::TicketFieldOption
+                | SyncKind::ProjectField,
                 "position",
             ) => {
                 let position = crate::ordered_names::read_position(value)
@@ -5286,7 +5332,8 @@ impl Apply<'_> {
             }
         }
         if record.kind == SyncKind::TicketType
-            && (created || present(&current.fields, "trashed") != present(&record.fields, "trashed"))
+            && (created
+                || present(&current.fields, "trashed") != present(&record.fields, "trashed"))
         {
             let active = record.fields.get("trashed") != Some(&SyncValue::Flag(true));
             c.prepare_cached(
@@ -5312,7 +5359,7 @@ impl Apply<'_> {
                 | SyncKind::Board
                 | SyncKind::Note
                 | SyncKind::ProjectStatus
-            | SyncKind::TicketType
+                | SyncKind::TicketType
                 | SyncKind::TicketField
                 | SyncKind::TicketFieldOption
                 | SyncKind::ProjectField
@@ -5792,6 +5839,12 @@ impl Workspace {
             ));
         }
         crate::write_scope::run(&self.connection, |transaction| {
+            if let Some(id) = missing_ticket_type(transaction, record)? {
+                return Ok(vec![MissingTarget {
+                    field: TICKET_TYPE.into(),
+                    id: id.into(),
+                }]);
+            }
             if crate::today::sync::owns(record.kind) {
                 crate::today::sync::apply(transaction, record)?;
                 return Ok(Vec::new());
@@ -6312,7 +6365,9 @@ review_decision: dismissed changed_at deferred_until
                 .filter(|kind| *kind != SyncKind::WorkspaceInstructions || format >= 6)
                 .filter(|kind| *kind != SyncKind::AgentMemory || format >= 14)
                 .filter(|kind| *kind != SyncKind::Discussion || format >= 16)
-                .filter(|kind| *kind != SyncKind::TicketType || format >= FILE_FORMAT_WITH_WORKFLOWS)
+                .filter(|kind| {
+                    *kind != SyncKind::TicketType || format >= FILE_FORMAT_WITH_WORKFLOWS
+                })
                 .filter(|kind| *kind != SyncKind::Artifact || format >= FILE_FORMAT_WITH_ARTIFACTS)
                 .filter(|kind| {
                     !matches!(

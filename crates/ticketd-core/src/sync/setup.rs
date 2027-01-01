@@ -619,7 +619,8 @@ pub(crate) fn workflow_compatibility_devices(
     });
     let cutoff = chrono::Utc::now() - chrono::Duration::days(30);
     Ok(peers.into_iter().partition(|device| {
-        device.last_synced_at
+        device
+            .last_synced_at
             .as_deref()
             .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
             .is_none_or(|last| last >= cutoff)
@@ -1260,7 +1261,9 @@ impl Workspace {
     /// Other computers with a cached reader older than the ticket type format.
     /// The first list is recent or unknown, and the second has its last change
     /// more than 30 days ago.
-    pub fn workflow_compatibility_devices(&self) -> Result<(Vec<SyncDevice>, Vec<SyncDevice>), Error> {
+    pub fn workflow_compatibility_devices(
+        &self,
+    ) -> Result<(Vec<SyncDevice>, Vec<SyncDevice>), Error> {
         workflow_compatibility_devices(&self.connection)
     }
 

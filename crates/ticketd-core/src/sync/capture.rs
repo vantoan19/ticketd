@@ -510,7 +510,7 @@ pub(crate) fn append_deferred_sql(
         let changed = statement
             .query_map([], |row| row.get::<_, String>(0))?
             .filter(|column| !matches!(column, Ok(column) if column == "type_id"))
-        .map(|column| column.map(|column| format!("OLD.\"{column}\" IS NOT NEW.\"{column}\"")))
+            .map(|column| column.map(|column| format!("OLD.\"{column}\" IS NOT NEW.\"{column}\"")))
             .collect::<Result<Vec<_>, _>>()?
             .join(" OR ");
         drop(statement);

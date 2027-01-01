@@ -61,9 +61,10 @@ impl SyncRecord {
         self.kind == SyncKind::Ticket
             && self.fields.iter().any(|(name, value)| match name.as_str() {
                 "status" => text(&self.fields, name).is_none_or(|s| s.parse::<Status>().is_err()),
-                PROJECT_STATUS | DUPLICATE_RESTORE_PROJECT_STATUS | ASSIGNED_AGENT | TICKET_TYPE => {
-                    text(&self.fields, name).is_none_or(|id| !is_guid(id))
-                }
+                PROJECT_STATUS
+                | DUPLICATE_RESTORE_PROJECT_STATUS
+                | ASSIGNED_AGENT
+                | TICKET_TYPE => text(&self.fields, name).is_none_or(|id| !is_guid(id)),
                 _ => name.strip_prefix(FIELD_PREFIX).is_some_and(|key| {
                     !is_guid(key)
                         || matches!(value, SyncValue::Set(ids) if ids.iter().any(|id| !is_guid(id)))
@@ -108,8 +109,8 @@ pub(crate) fn resolve_ticket_names(
     if let Some(choice) = text(&record.fields, TICKET_TYPE)
         && !is_guid(choice)
     {
-        let ticket_type = crate::workflows::resolve(c, choice)
-            .map_err(|error| line(TICKET_TYPE, error))?;
+        let ticket_type =
+            crate::workflows::resolve(c, choice).map_err(|error| line(TICKET_TYPE, error))?;
         set_field(
             &mut record.fields,
             TICKET_TYPE.into(),

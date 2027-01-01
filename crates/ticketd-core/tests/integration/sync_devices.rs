@@ -81,7 +81,12 @@ fn the_first_type_warning_names_older_devices_and_separates_inactive_ones() {
     let key = RemoteKey::new(RemoteKind::Devices, "devices");
     let (version, bytes) = devices.desks.file(&key);
     let mut registry: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    let mine = registry["devices"].as_object_mut().unwrap().values_mut().next().unwrap();
+    let mine = registry["devices"]
+        .as_object_mut()
+        .unwrap()
+        .values_mut()
+        .next()
+        .unwrap();
     mine.as_object_mut().unwrap().remove("reads");
     let recent = chrono::Utc::now().to_rfc3339();
     registry["devices"]["format-24"] = serde_json::json!({
@@ -96,29 +101,47 @@ fn the_first_type_warning_names_older_devices_and_separates_inactive_ones() {
     registry["devices"]["newer"] = serde_json::json!({
         "name": "Updated laptop", "code": "UL", "reads": 25
     });
-    devices.remote.write(
-        &devices.folder,
-        &key,
-        "devices.json",
-        Some(&version),
-        &mut Cursor::new(serde_json::to_vec(&registry).unwrap()),
-    ).unwrap();
+    devices
+        .remote
+        .write(
+            &devices.folder,
+            &key,
+            "devices.json",
+            Some(&version),
+            &mut Cursor::new(serde_json::to_vec(&registry).unwrap()),
+        )
+        .unwrap();
 
     assert_eq!(devices.sync(0).uploaded, 0);
     let workspace = &devices.workspaces[0];
     let (older, inactive) = workspace.workflow_compatibility_devices().unwrap();
-    assert_eq!(older.iter().map(|peer| peer.name.as_str()).collect::<Vec<_>>(),
-        ["Travel laptop", "Guest computer"]);
-    assert_eq!(inactive.iter().map(|peer| peer.name.as_str()).collect::<Vec<_>>(),
-        ["Old desktop"]);
+    assert_eq!(
+        older
+            .iter()
+            .map(|peer| peer.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Travel laptop", "Guest computer"]
+    );
+    assert_eq!(
+        inactive
+            .iter()
+            .map(|peer| peer.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Old desktop"]
+    );
 
-    let preview = workspace.preview_setup(&ticketd_core::SetupRequest {
-        changes: vec![ticketd_core::SetupChange::SaveType {
-            id: None,
-            entries: ticketd_core::TypeEntries { name: Some("Bug".into()), ..Default::default() },
-        }],
-        basis: None,
-    }).unwrap();
+    let preview = workspace
+        .preview_setup(&ticketd_core::SetupRequest {
+            changes: vec![ticketd_core::SetupChange::SaveType {
+                id: None,
+                entries: ticketd_core::TypeEntries {
+                    name: Some("Bug".into()),
+                    ..Default::default()
+                },
+            }],
+            basis: None,
+        })
+        .unwrap();
     assert_eq!(preview.older_devices, older);
     assert_eq!(preview.inactive_devices, inactive);
 }
