@@ -2,4 +2,10 @@
 import type { ToolChoice } from "./ToolChoice";
 import type { ToolKind } from "./ToolKind";
 
-export type ConnectorToolSetting = { description: string, choice: ToolChoice, review: string | null, always_at: string | null, connector: string, tool: string, kind: ToolKind, revision: string, };
+export type ConnectorToolSetting = { description: string, choice: ToolChoice, review: string | null, always_at: string | null,
+/**
+ * The service changed this tool since the person connected, so agents
+ * can't use it until they connect again. Known only to the process that
+ * lists the service's tools, so storage never sets it.
+ */
+service_changed: boolean, connector: string, tool: string, kind: ToolKind, revision: string, };

@@ -210,6 +210,15 @@ After seven days, a review moves under **Reviews older than seven days** and no 
   unconfirmed change, another change by the same tool at the same place needs
   fresh approval. Choices stay on this computer, survive signing in again,
   and are cleared by Disconnect.
+- **When a service changes a tool:** ticketd saves each tool's definition when you
+  connect. For Jira and Confluence, Linear and Notion, where ticketd writes the
+  whole request itself, a tool stays on if the service only rewords it or
+  changes options ticketd never fills in. A change to an input ticketd sends, a
+  new required input, or a tool that no longer says it only reads turns it off,
+  and every request is checked against the live definition before it is sent.
+  Settings then says "Atlassian changed 1 tool" and offers **Connect again**.
+  Any tool whose request an agent shapes, including every plugin you added,
+  turns off at any difference.
 - **Approval preview:** A page or comment request shows its destination and a
   formatted preview. **Exact text** shows the full input. Preview links and
   images are inert. The card points out hidden characters and omitted content

@@ -3,6 +3,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::{sync::watch, time::Instant};
+use uuid::Uuid;
 
 use ticketd_core::connector_setup::ConnectorCredentialError;
 
@@ -23,6 +24,9 @@ struct Slot {
     session: Option<Arc<Session>>,
     generation: u64,
     disconnecting: usize,
+    /// The reviewed tools the last live listing refused, for Settings to say so.
+    /// Memory only, and only for the saved connection it was learned from.
+    refused: Option<(Uuid, Vec<String>)>,
 }
 
 pub(in crate::reads) struct Disconnecting(Arc<HostedSessions>);
@@ -59,11 +63,27 @@ impl HostedSessions {
             let mut slot = lock(&self.slot);
             slot.generation = slot.generation.wrapping_add(1);
             slot.disconnecting += 1;
+            slot.refused = None;
             slot.session.take()
         };
         // Only the admitted leases keep the retired line alive.
         drop(session);
         Disconnecting(self.clone())
+    }
+
+    /// Replace what the last live listing refused.
+    pub(in crate::reads) fn note_listing(&self, connection: Uuid, refused: Vec<String>) {
+        lock(&self.slot).refused = Some((connection, refused));
+    }
+
+    /// The reviewed tools the last live listing refused for this saved connection.
+    pub(in crate::reads) fn refused_tools(&self, connection: Uuid) -> Vec<String> {
+        lock(&self.slot)
+            .refused
+            .as_ref()
+            .filter(|(noted, _)| *noted == connection)
+            .map(|(_, tools)| tools.clone())
+            .unwrap_or_default()
     }
 
     pub(super) async fn acquire(
