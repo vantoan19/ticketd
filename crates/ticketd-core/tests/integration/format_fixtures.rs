@@ -823,7 +823,9 @@ fn rebuilding_automation_runs_keeps_all_five_states_and_existing_inbox_attention
     let database = Connection::open(&path).unwrap();
     database
         .execute_batch(
-            "INSERT INTO automations (id, name, definition) VALUES ('triage', 'Triage', '{}');
+            "INSERT INTO tickets (id, reference, title, status)
+         VALUES ('ticket', 'T-FX1', 'Review my ticket', 'Todo');
+         INSERT INTO automations (id, name, definition) VALUES ('triage', 'Triage', '{}');
          INSERT INTO chats (id, title, harness, execution_folder, automation_run_id)
          VALUES ('active-chat', 'Active chat', 'codex', '/', 'running');",
         )
@@ -855,10 +857,12 @@ fn rebuilding_automation_runs_keeps_all_five_states_and_existing_inbox_attention
         ).unwrap();
     }
     database.execute_batch(
-        "INSERT INTO automation_run_steps (run_id, position, step_id, status, chat_id)
+        "UPDATE automation_runs SET ticket_id = 'ticket' WHERE id = 'needs_attention';
+         INSERT INTO automation_run_steps (run_id, position, step_id, status, chat_id)
          VALUES ('running', 0, 'inspect', 'running', 'active-chat');
-         INSERT INTO inbox_entries (person, kind, from_value, to_value, timestamp, editing_agent)
-         VALUES ('local-person', 'automation_run', 'needs_attention', 'Time limit', '2026-12-27T00:00:02.000Z', 'Triage');",
+         INSERT INTO inbox_entries (person, ticket_id, kind, from_value, to_value, timestamp, editing_agent)
+         VALUES ('local-person', 'ticket', 'automation_run', 'needs_attention', 'Time limit',
+                 '2026-12-27T00:00:02.000Z', 'Triage');",
     ).unwrap();
     drop(database);
 
