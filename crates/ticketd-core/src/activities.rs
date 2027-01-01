@@ -681,6 +681,7 @@ pub(crate) fn feed(
     let activity_origin = provenance::projection(Kind::Activity, "a.id", "a.ticket_id");
     let status_origin = provenance::projection(Kind::Status, "page.origin_id", "?1");
     let field = crate::fields::history_sql("page");
+    let type_names = crate::history::type_names_sql("page");
     let mut statement = conn.prepare_cached(&format!(
         "WITH page AS MATERIALIZED (
             SELECT * FROM (
@@ -748,7 +749,8 @@ pub(crate) fn feed(
                CASE WHEN page.is_activity = 0 AND page.kind = 'assigned_agent' THEN
                    (SELECT name FROM automation_agents ag WHERE ag.id = page.to_value)
                END,
-               CASE WHEN page.is_activity = 0 THEN {field} END
+               CASE WHEN page.is_activity = 0 THEN {field} END,
+               {type_names}
           FROM page
           LEFT JOIN activities a ON page.is_activity = 1 AND a.number = page.seq
          ORDER BY page.reported_at DESC, page.is_activity DESC, page.seq DESC"
@@ -785,6 +787,8 @@ pub(crate) fn feed(
                             from_agent: row.get(13)?,
                             to_agent: row.get(14)?,
                             field: row.get(15)?,
+                            from_type: row.get(16)?,
+                            to_type: row.get(17)?,
                         },
                     })
                 }

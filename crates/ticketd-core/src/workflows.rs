@@ -947,7 +947,11 @@ fn undo_setup(connection: &Connection, change: &str) -> Result<SetupUndone, Erro
 
 // Assignments from sync may reference a definition that is absent or deleted. Restoring
 // the definition recovers their meaning locally, without changing their synced choice.
-fn refresh_effective_type(connection: &Connection, id: &str, live: bool) -> Result<(), Error> {
+pub(crate) fn refresh_effective_type(
+    connection: &Connection,
+    id: &str,
+    live: bool,
+) -> Result<(), Error> {
     let effective = live.then_some(id);
     connection
         .prepare_cached(
