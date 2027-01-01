@@ -5,17 +5,30 @@
 }
 .wf-preview-heading {
   grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px 12px;
   padding-block: 8px;
 }
-.wf-preview-heading > button {
-  max-inline-size: min(200px, 42vw);
-}
 .wf-preview-heading .wf-scope-note {
+  flex: 1 1 min(100%, 288px);
   margin: 0;
+}
+.wf-preview-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  max-inline-size: 100%;
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.wf-preview-choice > button {
+  max-inline-size: min(200px, 42vw);
 }
 @container cfg-column (width < 680px) {
   .flow-body.wf-studio {
