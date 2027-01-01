@@ -9,6 +9,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import {
   PreviewDiscussionContext,
@@ -157,9 +158,9 @@ const marks: PlaceMarks = {
 };
 
 /** The Design at its one screen, with its page live. */
-async function atScreen() {
+async function atScreen(signal = fakeChangeSignal()) {
   render(
-    <TestReads>
+    <TestReads signal={signal}>
       <PreviewDiscussionContext.Provider value={{ onFacts: vi.fn(), marks }}>
         <DesignViewer
           artifactId="a"
@@ -221,6 +222,45 @@ async function doubleClick(
 }
 
 describe("fixing a word by hand", () => {
+  it("keeps what you write while the Workspace changes under you", async () => {
+    // A draft with a move: every read of it makes the list of screens anew.
+    const desk = backend({
+      steps: [
+        [
+          {
+            kind: "move",
+            thing: "screen",
+            id: "payment",
+            from: null,
+            to: { x: 40, y: 0 },
+          },
+        ],
+      ],
+    });
+    const signal = fakeChangeSignal();
+    const shown = await atScreen(signal);
+    await doubleClick(shown, "Pay now");
+    const edit = await shown.got("words-edit");
+
+    const reads = desk.sent("design_hand").length;
+    act(() => signal.change());
+    await waitFor(() =>
+      expect(desk.sent("design_hand").length).toBeGreaterThan(reads),
+    );
+    await act(async () => {});
+    shown.says({
+      type: "words-done",
+      requestId: edit.requestId,
+      words: "Place order",
+    });
+
+    await waitFor(() =>
+      expect(desk.sent("design_hand_keep").at(-1)).toMatchObject({
+        edits: [{ kind: "text", screen: "payment", to: "Place order" }],
+      }),
+    );
+  });
+
   it("writes in the page once core says it can, and keeps it in the draft", async () => {
     const desk = backend();
     const shown = await atScreen();

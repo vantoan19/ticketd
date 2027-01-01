@@ -57,9 +57,9 @@ export function ScreenWords({
   board: WordsBoard | undefined;
 }) {
   const comments = useContext(CommentsContext);
-  const latest = useRef({ here, texts, board, comments });
+  const latest = useRef({ here, texts, board, comments, item });
   useEffect(() => {
-    latest.current = { here, texts, board, comments };
+    latest.current = { here, texts, board, comments, item };
   });
   const post = useRef<(message: object) => void>(() => {});
   useEffect(() => {
@@ -123,6 +123,8 @@ export function ScreenWords({
       answered: Extract<DesignWords, { status: "editable" }>,
     ) => {
       latest.current.comments?.close();
+      // The screen as it was when the writing began.
+      const screen = latest.current.item.id;
       page.setAttribute("data-writing", "");
       frame.removeAttribute("inert");
       frame.removeAttribute("aria-hidden");
@@ -132,7 +134,7 @@ export function ScreenWords({
           latest.current.board?.keep([
             {
               kind: "text",
-              screen: item.id,
+              screen,
               file: answered.file,
               from: words,
               to,
@@ -157,14 +159,16 @@ export function ScreenWords({
       asked = ({ selector, words }) => {
         asked = null;
         if (!selector || !words) return;
-        void board.ask(item.id, words, selector).then((answered) => {
-          if (answered.status === "editable")
-            return write(selector, words, answered);
-          latest.current.comments?.reword(
-            `Change “${quoted(words)}” to `,
-            WHY[answered.why],
-          );
-        });
+        void board
+          .ask(latest.current.item.id, words, selector)
+          .then((answered) => {
+            if (answered.status === "editable")
+              return write(selector, words, answered);
+            latest.current.comments?.reword(
+              `Change “${quoted(words)}” to `,
+              WHY[answered.why],
+            );
+          });
       };
       post.current({ type: "words-at", requestId: request, x, y });
     };
@@ -175,7 +179,7 @@ export function ScreenWords({
     const doubled = (event: globalThis.MouseEvent) => {
       if (!wasHere || !latest.current.here) return;
       const box = frame.getBoundingClientRect();
-      const scale = box.width / item.screen.width || 1;
+      const scale = box.width / latest.current.item.screen.width || 1;
       start(
         (event.clientX - box.left) / scale,
         (event.clientY - box.top) / scale,
@@ -201,7 +205,9 @@ export function ScreenWords({
       page.removeEventListener("design-write", keyed);
       rest();
     };
-  }, [frame, session, item]);
+    // The list is read anew with every change of the Workspace: only another
+    // screen ends what is being written.
+  }, [frame, session, item.id]);
 
   return null;
 }
