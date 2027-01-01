@@ -15,7 +15,7 @@ import type { HtmlPreviewSession } from "@/lib/api/attachments";
 import { frameSource, type Destination } from "../design-model";
 import { useScreenPicture } from "../canvas/use-screen-picture";
 import { ChangesContext, type Changes } from "./context";
-import { newParts } from "./compare";
+import { framed, newParts } from "./compare";
 
 const WIDTH = 800;
 /** Room around a new part, in the page's pixels. */
@@ -108,7 +108,9 @@ function Compared({
     before.screen.height === item.screen.height;
   const outlines =
     changes.flash && !changes.before && sameSize && was && now
-      ? newParts(was, now)
+      ? newParts(was, now).flatMap(
+          (part) => framed(part, item.screen, ROOM) ?? [],
+        )
       : [];
   return (
     <>
@@ -120,17 +122,8 @@ function Compared({
           onFrame={setOldFrame}
         />
       )}
-      {outlines.map((part, at) => (
-        <span
-          key={at}
-          className="design-change-new"
-          style={{
-            left: part.x - ROOM,
-            top: part.y - ROOM,
-            width: part.width + 2 * ROOM,
-            height: part.height + 2 * ROOM,
-          }}
-        />
+      {outlines.map((place, at) => (
+        <span key={at} className="design-change-new" style={place} />
       ))}
     </>
   );

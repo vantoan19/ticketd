@@ -40,6 +40,32 @@ export function newParts(before: HtmlPreviewPart[], after: HtmlPreviewPart[]) {
 }
 
 /**
+ * Where a part's outline stands, with `room` around it: cut at the edges of the
+ * screen, and none for a part that is wholly outside it.
+ */
+export function framed(
+  part: { x: number; y: number; width: number; height: number },
+  screen: { width: number; height: number },
+  room: number,
+) {
+  if (
+    part.x >= screen.width ||
+    part.y >= screen.height ||
+    part.x + part.width <= 0 ||
+    part.y + part.height <= 0
+  )
+    return null;
+  const left = Math.max(0, part.x - room);
+  const top = Math.max(0, part.y - room);
+  return {
+    left,
+    top,
+    width: Math.min(screen.width, part.x + part.width + room) - left,
+    height: Math.min(screen.height, part.y + part.height + room) - top,
+  };
+}
+
+/**
  * The one part on this page that a pin's address and words fit, or none when there
  * is no such part or more than one.
  */
