@@ -135,7 +135,7 @@ const chatWorkflowGuidePreviewRead = read({
     chatWorkflowGuidePreviewSchema.parse(
       await invoke("preview_chat_workflow_guide", scope),
     ),
-  failure: "preview the Chat’s Workflow guide",
+  failure: "preview the Chat’s Agent guide",
 });
 
 export function useChatWorkflowGuidePreview(scope: ChatWorkflowGuideScope) {

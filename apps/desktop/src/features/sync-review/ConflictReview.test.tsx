@@ -653,7 +653,7 @@ test.each(["ticket", "document", "attachment_tags"] as const)(
   },
 );
 
-test("workflow guide review names both choices and saves the one chosen", async () => {
+test("agent guide review names both choices and saves the one chosen", async () => {
   const guide: Conflict = {
     ...conflict,
     kind: "workspace_instructions",
@@ -673,6 +673,7 @@ test("workflow guide review names both choices and saves the one chosen", async 
   vi.mocked(syncReview.conflict).mockResolvedValue(guide);
   vi.mocked(syncReview.conflicts).mockResolvedValue([guideSummary]);
   render(<ConflictReview conflict={guideSummary} onClose={onClose} />);
+  expect(await screen.findByText("Agent guide")).toBeTruthy();
 
   const other = await screen.findByRole("radio", {
     name: "Guide in use from Studio desktop: Everyday (in Trash)",
@@ -697,7 +698,7 @@ test.each([
     kind: "project" as const,
     title: "Billing",
     field: "workflow_guide",
-    label: "Workflow guide",
+    label: "Agent guide",
     local: "No guide",
     remote: "No guide",
     detail: "Overrides Workspace default",
@@ -732,7 +733,7 @@ test.each([
     );
     expect(screen.getByText(detail)).toBeTruthy();
     if (kind === "project")
-      expect(screen.getByText("Saved workflow guide")).toBeTruthy();
+      expect(screen.getByText("Saved agent guide")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(syncReview.resolve).toHaveBeenCalledWith(
       { kind, id: conflict.id },

@@ -223,7 +223,7 @@ impl Workspace {
             let mut text = format!(
                 "You are answering as the person's saved Agent {} (@{}). \
                  These are its current, editable defaults. The person's request comes first, \
-                 then current topic instructions and the Chat's workflow guide.",
+                 then current topic instructions and the Chat's agent guide.",
                 agent.name, agent.handle
             );
             for (label, value) in [

@@ -9,10 +9,20 @@ const BODY_LABELS: Partial<Record<RecordKind, string>> = {
   ticket_tag_layout: "Groups and membership",
 };
 
+export function syncRecordTitle({
+  kind,
+  title,
+}: {
+  kind: RecordKind;
+  title: string;
+}): string {
+  return kind === "workspace_instructions" ? "Agent guide" : title;
+}
+
 export function fieldLabel(kind: RecordKind, field: string): string {
   if (kind === "workspace_instructions" && field === "guide")
     return "Guide in use";
-  if (kind === "project" && field === "workflow_guide") return "Workflow guide";
+  if (kind === "project" && field === "workflow_guide") return "Agent guide";
   if (kind === "discussion" && field === "anchor") return "Passage";
   if (kind === "discussion" && field === "resolved_at") return "Resolved";
   if (kind === "discussion" && field === "pinned") return "Location in File";

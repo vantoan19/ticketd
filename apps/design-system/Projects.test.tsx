@@ -36,6 +36,6 @@ it("inspects checkouts and switches to an archived project with read-only instru
     screen.getByRole("button", { name: "Reactivate Prototype" }),
   ).toBeTruthy();
   expect(
-    screen.queryByRole("button", { name: "Change Workflow guide" }),
+    screen.queryByRole("button", { name: "Change Agent guide" }),
   ).toBeNull();
 }, 30000);

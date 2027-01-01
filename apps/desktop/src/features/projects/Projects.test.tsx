@@ -366,9 +366,9 @@ test("an edit failure after external archive stays out of the next Project dialo
 });
 
 test("a new project waits for a folder, fills its name from it, then saves", async () => {
-  vi.spyOn(workspaceClient, "chooseFolder").mockResolvedValue(
-    "/Users/me/src/mobile-app",
-  );
+  const chooseFolder = vi
+    .spyOn(workspaceClient, "chooseFolder")
+    .mockResolvedValue("/Users/me/src/mobile-app");
   const create = vi.spyOn(client, "createProject").mockResolvedValue(project);
   const onChange = vi.fn().mockResolvedValue(undefined);
   render(<Projects {...props} onChange={onChange} />);
@@ -378,8 +378,10 @@ test("a new project waits for a folder, fills its name from it, then saves", asy
     name: "Create project",
   });
   expect(create_).toHaveProperty("disabled", true);
+  expect(within(dialog).getByText("Folder")).toBeTruthy();
   expect(within(dialog).getByText("No folder chosen")).toBeTruthy();
   fireEvent.click(within(dialog).getByRole("button", { name: "Choose…" }));
+  expect(chooseFolder).toHaveBeenCalledWith({ title: "Choose the folder" });
   await waitFor(() =>
     expect(
       within(dialog).getByRole("button", { name: "Change…" }),
@@ -934,7 +936,7 @@ test("archived Project instructions remain inspectable in the expanded row", asy
   await screen.findByText("Show the migration checklist");
   expect(screen.getByText("Replaces Workspace")).toBeTruthy();
   expect(
-    screen.queryByRole("button", { name: "Change Workflow guide" }),
+    screen.queryByRole("button", { name: "Change Agent guide" }),
   ).toBeNull();
   expect(
     screen.getByRole("button", { name: "Reactivate Original" }),

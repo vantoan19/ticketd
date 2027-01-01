@@ -236,7 +236,7 @@ async function instructionsLayout(page) {
     .filter({ has: heading(page, "Instructions") });
   const header = await box(instructions.locator(".settings-page-header"));
   const contentWidth = await scroller.evaluate((node) => node.clientWidth);
-  const guide = named(instructions, "region", "Workflow guide");
+  const guide = named(instructions, "region", "Agent guide");
   const topics = named(instructions, "region", "For specific work");
   const guideBounds = await box(guide);
   const topicBounds = await box(topics);
@@ -332,20 +332,20 @@ async function emptyInstructions(page, capture) {
   await openNavigation(page);
   await page.getByRole("button", { name: /^Settings\b/ }).click();
   await settings(page, "Instructions");
-  await text(page, "No workflow guide yet").waitFor();
+  await text(page, "No agent guide yet").waitFor();
   await button(page, "Write a guide").waitFor();
   await capture("I-Empty");
   await instructionsLayout(page);
 
-  const group = named(page, "region", "Workflow guide");
-  const guide = named(page, "dialog", "Workflow guide");
+  const group = named(page, "region", "Agent guide");
+  const guide = named(page, "dialog", "Agent guide");
   await button(group, "Write a guide").click();
-  await text(guide, "Active workflow guide").waitFor();
-  await button(guide, "Workflow guide actions").click();
+  await text(guide, "Active agent guide").waitFor();
+  await button(guide, "Agent guide actions").click();
   await named(page, "menuitem", "Move to Trash").click();
   await button(group, "Restore").waitFor();
   await button(group, "New guide").click();
-  await text(guide, "Active workflow guide").waitFor();
+  await text(guide, "Active agent guide").waitFor();
 }
 
 async function keepsGuideMenuOpenWhileEditorLoads(
@@ -357,9 +357,9 @@ async function keepsGuideMenuOpenWhileEditorLoads(
 ) {
   try {
     await button(group, "Open").click();
-    await text(guide, "Active workflow guide").waitFor();
+    await text(guide, "Active agent guide").waitFor();
     const body = named(guide, "textbox", "Your thought rich text");
-    const actions = button(guide, "Workflow guide actions");
+    const actions = button(guide, "Agent guide actions");
     await actions.click();
     await menu.waitFor();
     const focusedAction = await menu.evaluate((node) => {
@@ -409,7 +409,7 @@ async function currentInstructions(page, capture, release) {
   await capture("I-Agents");
   await settings(page, "Instructions");
 
-  const group = named(page, "region", "Workflow guide");
+  const group = named(page, "region", "Agent guide");
   const newGuide = button(group, "New guide");
   await text(group, "Everyday workflow").waitFor();
   await capture("I-Try");
@@ -436,11 +436,11 @@ async function currentInstructions(page, capture, release) {
   assert.equal(
     await change.evaluate((node) => getComputedStyle(node).backgroundColor),
     restingFill,
-    "The open workflow guide trigger keeps its outline surface away from the pointer",
+    "The open agent guide trigger keeps its outline surface away from the pointer",
   );
   await fontSmoothing(menu);
   const picker = await box(menu);
-  pixels(picker.width, 220, "Workflow guide picker width");
+  pixels(picker.width, 220, "Agent guide picker width");
   if (width === 1280) {
     const trigger = await box(change);
     pixels(
@@ -479,14 +479,14 @@ async function currentInstructions(page, capture, release) {
   await choose.click();
   await named(menu, "menuitemradio", "Everyday workflow").click();
 
-  const guide = named(page, "dialog", "Workflow guide");
+  const guide = named(page, "dialog", "Agent guide");
   const topic = named(page, "dialog", "Instructions");
   await keepsGuideMenuOpenWhileEditorLoads(page, group, guide, menu, release);
   await button(group, "Open").click();
-  await text(guide, "Active workflow guide").waitFor();
+  await text(guide, "Active agent guide").waitFor();
   await text(guide, "Ticket types").waitFor();
   await capture("I-Guide-popup");
-  await editor(page, "Workflow guide");
+  await editor(page, "Agent guide");
   await captureBackdropDims(page);
   await dot(guide);
   await focusedEditorFrame(page, guide, capture);
@@ -508,7 +508,7 @@ async function currentInstructions(page, capture, release) {
   await text(guide, "Ticket types").waitFor();
 
   // The menu board shows the inactive guide after it was stopped.
-  const guideActions = button(guide, "Workflow guide actions");
+  const guideActions = button(guide, "Agent guide actions");
   await guideActions.click();
   await named(menu, "menuitem", "Stop using this guide").click();
   await button(guide, "Use this guide").waitFor();
@@ -576,7 +576,7 @@ async function currentInstructions(page, capture, release) {
   await newGuide.click();
   await text(guide, "Tags").waitFor();
   await capture("I-New-guide");
-  await editor(page, "Workflow guide");
+  await editor(page, "Agent guide");
   assert.equal(
     await named(guide, "textbox", "Title").inputValue(),
     "Untitled guide",
@@ -601,7 +601,7 @@ async function currentInstructions(page, capture, release) {
   await topic.waitFor({ state: "hidden" });
 
   await button(group, "Open").click();
-  await text(guide, "Active workflow guide").waitFor();
+  await text(guide, "Active agent guide").waitFor();
   await guideActions.click();
   await trash.click();
   await button(group, "Restore").waitFor();
@@ -609,7 +609,7 @@ async function currentInstructions(page, capture, release) {
   await named(menu, "menuitemradio", "Revised workflow").click();
   await text(group, "Revised workflow").waitFor();
   await button(group, "Open").click();
-  await text(guide, "Active workflow guide").waitFor();
+  await text(guide, "Active agent guide").waitFor();
   await guideActions.click();
   await named(menu, "menuitem", "Stop using this guide").click();
   await button(guide, "Use this guide").waitFor();
@@ -631,7 +631,7 @@ async function documentsAndChat(page, capture) {
   assert((await box(instructions)).y < (await box(unlinked)).y);
   await button(page, "Everyday workflow").click();
   const meta = page.locator(".document-meta");
-  await text(meta, "Active workflow guide").waitFor();
+  await text(meta, "Active agent guide").waitFor();
   await heading(page, "Ticket types").waitFor();
   await capture("I-Documents");
   if (width === 1280) {
@@ -668,7 +668,7 @@ async function documentsAndChat(page, capture) {
   if (narrow) await button(page, "New Chat").click();
   const guideChip = button(page, "Guide: Everyday workflow");
   await guideChip.click();
-  const popup = named(page, "dialog", "Workflow guide");
+  const popup = named(page, "dialog", "Agent guide");
   const openGuide = button(popup, "Open guide");
   const openInstructions = button(popup, "Open Instructions");
   await openGuide.waitFor();
@@ -677,7 +677,7 @@ async function documentsAndChat(page, capture) {
     pixels((await box(popup)).width, 320, "New Chat guide popover width");
   await text(
     popup,
-    "Workflow guide, sent with your first message. It isn't shown in the Chat.",
+    "Agent guide, sent with your first message. It isn't shown in the Chat.",
   ).waitFor();
   assert.equal(await openGuide.getAttribute("data-variant"), "default");
   assert.equal(await openGuide.getAttribute("data-size"), "compact");
@@ -699,10 +699,10 @@ async function documentsAndChat(page, capture) {
     "New Chat guide buttons share a row",
   );
   await openGuide.click();
-  await text(popup, "Active workflow guide").waitFor();
+  await text(popup, "Active agent guide").waitFor();
   await text(popup, "Ticket types").waitFor();
   await capture("I-Chat-guide");
-  await editor(page, "Workflow guide");
+  await editor(page, "Agent guide");
   await dot(popup);
   await button(popup, "Close").click();
   await popup.waitFor({ state: "hidden" });
@@ -713,11 +713,11 @@ async function documentsAndChat(page, capture) {
     .click();
   await page.getByRole("button", { name: /^Context window:/ }).click();
   const context = named(page, "dialog", "Chat context");
-  const contextGuide = named(context, "region", "Workflow guide");
+  const contextGuide = named(context, "region", "Agent guide");
   await text(contextGuide, "Everyday workflow").waitFor();
   await text(
     contextGuide,
-    "Workflow guide, sent with the first message.",
+    "Agent guide, sent with the first message.",
   ).waitFor();
   await capture("I-Chat-context");
   const actions = await context.getByRole("button").allTextContents();
@@ -846,8 +846,8 @@ async function projectInstructions(page, capture) {
   await billing.and(page.locator(":focus")).waitFor();
   await billing.press("Enter");
 
-  const guide = named(page, "region", "Workflow guide");
-  const change = button(guide, "Change Workflow guide");
+  const guide = named(page, "region", "Agent guide");
+  const change = button(guide, "Change Agent guide");
   const topicRows = named(page, "region", "Topic instructions");
   await guide.getByText(/^Selected for this Project/).waitFor();
   await text(topicRows, ticketPreview).waitFor();
@@ -889,8 +889,8 @@ async function projectInstructions(page, capture) {
 
   async function trashProjectGuide() {
     await button(guide, "Open").click();
-    const capture = await editor(page, "Workflow guide");
-    await button(capture, "Workflow guide actions").click();
+    const capture = await editor(page, "Agent guide");
+    await button(capture, "Agent guide actions").click();
     await named(menu, "menuitem", "Move to Trash").click();
     await capture.waitFor({ state: "hidden" });
     await text(guide, "Off for this Project").waitFor();
@@ -947,13 +947,13 @@ async function projectInstructions(page, capture) {
   const projects = named(page, "list", "Projects");
   await projects.getByRole("button", { name: /^Billing/ }).click();
   const instructions = named(page, "region", "Instructions");
-  const projectGuide = named(instructions, "region", "Workflow guide");
+  const projectGuide = named(instructions, "region", "Agent guide");
   const projectTopics = named(instructions, "region", "Topic instructions");
   await text(projectGuide, "Off for this Project").waitFor();
   await assertInstructionActions(
     projectGuide,
     text(projectGuide, "Off for this Project"),
-    [button(projectGuide, "Change Workflow guide")],
+    [button(projectGuide, "Change Agent guide")],
   );
   await text(projectTopics, ticketPreview).waitFor();
   await assertProjectTopics(
@@ -1041,7 +1041,7 @@ async function projectInstructions(page, capture) {
     ),
     "The archived Project name fits beside or above its actions",
   );
-  assert.equal(await button(instructions, "Change Workflow guide").count(), 0);
+  assert.equal(await button(instructions, "Change Agent guide").count(), 0);
   await text(projectTopics, "Replaces Workspace").waitFor();
   await text(
     projectTopics,
@@ -1057,10 +1057,7 @@ async function projectInstructions(page, capture) {
   await button(projectGuide, "Open").click();
   const archivedGuide = named(page, "dialog", "Revised workflow");
   await archivedGuide.waitFor();
-  assert.equal(
-    await button(archivedGuide, "Workflow guide actions").count(),
-    0,
-  );
+  assert.equal(await button(archivedGuide, "Agent guide actions").count(), 0);
   await button(archivedGuide, "Close").click();
   await archivedGuide.waitFor({ state: "hidden" });
 
@@ -1113,7 +1110,7 @@ async function projectInstructions(page, capture) {
   await button(page, "Link a record").click();
   await page.getByRole("option", { name: /Billing/ }).click();
   await button(page, "Guide: None · Billing").click();
-  const popover = named(page, "dialog", "Workflow guide");
+  const popover = named(page, "dialog", "Agent guide");
   await text(popover, "Billing · Matched by linked Project").waitFor();
   await capture("Project-New-chat");
 }

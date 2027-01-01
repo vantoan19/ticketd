@@ -102,7 +102,7 @@ export function ProjectGuideRow({
                     size="sm"
                     disabled={blocked || !workspace}
                     busy={busy}
-                    aria-label="Change Workflow guide"
+                    aria-label="Change Agent guide"
                   >
                     Change
                     <DesktopIcon
@@ -159,7 +159,7 @@ export function ProjectGuideRow({
                       <span className="flex min-w-0 flex-col">
                         <span>No guide</span>
                         <span className="text-xs text-muted-foreground">
-                          Send no workflow guide for {project.project_name}
+                          Send no agent guide for {project.project_name}
                         </span>
                       </span>
                     </DropdownMenuRadioItem>
