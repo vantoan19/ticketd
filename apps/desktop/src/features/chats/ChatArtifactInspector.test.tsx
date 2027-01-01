@@ -836,6 +836,70 @@ test("the small composer over a maximized inspector hands off as the main one do
   expect(send).not.toHaveBeenCalled();
 });
 
+test.each(["Reviewer", "Codex"])(
+  "the Full access alert in a maximized inspector names %s",
+  async (recipient) => {
+    const user = userEvent.setup();
+    const { client } = setup(inspectorChat());
+    await openChat("Inspector conversation", 1600);
+    const rail = await screen.findByRole("complementary", {
+      name: "Chat details",
+    });
+    await user.click(
+      within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
+    );
+    const inspector = await screen.findByRole("complementary", {
+      name: "Tabs",
+    });
+    await user.click(
+      within(inspector).getByRole("button", { name: "Expand Tabs" }),
+    );
+
+    const choices = await client.handoverChoices!("chat-insp");
+    const plain = recipient === "Codex";
+    const from = plain ? { ...choices.from, agent: undefined } : choices.from;
+    const to = plain
+      ? { ...choices.harnesses[0]!.to, agent: undefined }
+      : choices.agents[0]!.to;
+    act(() => pickHandover(client, "chat-insp", to, from));
+
+    const pill = within(
+      inspector.querySelector<HTMLElement>(".floating-composer-pill")!,
+    );
+    const normalPermission = plain ? "Codex settings" : "Ask before edits";
+    const permission = await pill.findByRole("button", {
+      name: new RegExp(`^Permissions: ${normalPermission}`),
+    });
+    fireEvent.keyDown(permission, { key: "Enter" });
+    fireEvent.click(
+      await screen.findByRole("menuitemradio", { name: /^Full access/ }),
+    );
+    const alert = await screen.findByRole("alertdialog", {
+      name: "Allow full access?",
+    });
+    expect
+      .soft(alert.textContent)
+      .toContain(
+        `${recipient} could change files and run commands without asking`,
+      );
+    fireEvent.click(
+      within(alert).getByRole("button", { name: "Allow full access" }),
+    );
+    expect(
+      await pill.findByRole("button", { name: /^Permissions: Full access/ }),
+    ).toBeTruthy();
+
+    // Even on the same Harness, the next destination needs its own approval.
+    const other = { ...to, agent: choices.agents[1]!.to.agent };
+    act(() => pickHandover(client, "chat-insp", other, from));
+    expect(
+      await pill.findByRole("button", {
+        name: new RegExp(`^Permissions: ${normalPermission}`),
+      }),
+    ).toBeTruthy();
+  },
+);
+
 test.each([false, true])(
   "a maximized Artifact inspector keeps the unsent draft during recovery (can restore: %s)",
   async (canRestore) => {

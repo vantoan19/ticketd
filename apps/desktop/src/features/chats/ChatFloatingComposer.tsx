@@ -80,6 +80,7 @@ export type InspectorComposerBridge = {
         ReturnType<typeof useChatHandover>,
         | "addressed"
         | "controls"
+        | "destinationName"
         | "line"
         | "onSetting"
         | "placeholder"
@@ -371,6 +372,7 @@ export function FloatingComposerPill({
         stopping={stopping}
         leading={
           <ComposerControls
+            agentName={handoffForInput?.destinationName}
             chat={handoffForInput?.shownChat ?? chat}
             inputRef={inputRef}
             openers={openers}
