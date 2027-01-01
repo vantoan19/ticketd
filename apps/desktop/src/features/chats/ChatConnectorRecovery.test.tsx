@@ -538,24 +538,30 @@ test.each([
         />
       </ChatClientContext>,
     );
-    const steps = connectorId === "atlassian" ? 2 : 1;
-    const commands = await screen.findByRole("button", {
-      name: `Used ${name} · ${steps} ${recovery ? outcome.toLowerCase() : "failed"}`,
-    });
-    expect(commands.getAttribute("aria-description")).toMatch(
-      /worked.*steps?/i,
-    );
-    expect(commands.getAttribute("aria-expanded")).toBe("false");
     if (recovery) {
       expect(screen.getByRole("button", { name: action })).toBeTruthy();
     }
-    fireEvent.click(commands);
-    if (!recovery) {
-      fireEvent.click(
-        screen.getByRole("button", {
-          name: `Read Launch checklist in ${name}, Failed`,
-        }),
+    const steps = connectorId === "atlassian" ? 2 : 1;
+    const status = recovery ? outcome : "Failed";
+    const summary = { name: `Used ${name} · ${steps} ${status.toLowerCase()}` };
+    if (custom || connectorId === "atlassian") {
+      const commands = await screen.findByRole("button", summary);
+      expect(commands.getAttribute("aria-description")).toMatch(
+        /worked.*steps?/i,
       );
+      expect(commands.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(commands);
+    } else {
+      expect(screen.queryByRole("button", summary)).toBeNull();
+    }
+    const step = screen.getAllByRole("button", {
+      name: `Read Launch checklist in ${name}, ${status}`,
+    })[0]!;
+    expect(step.textContent).toContain(`Read Launch checklist in ${name}`);
+    expect(step.textContent).toContain(status);
+    expect(step.getAttribute("aria-expanded")).toBe("false");
+    if (!recovery) {
+      fireEvent.click(step);
       expect(screen.queryByRole("button", { name: action })).toBeNull();
       expect(screen.getByText("The service is busy.")).toBeTruthy();
       expect(invoke).not.toHaveBeenCalled();
@@ -579,9 +585,6 @@ test.each([
         }),
       ).toBeTruthy();
     }
-    const step = screen.getAllByRole("button", {
-      name: `Read Launch checklist in ${name}, ${outcome}`,
-    })[0]!;
     fireEvent.click(step);
     expect(screen.getByText("The sign-in ended.")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: action })).toHaveLength(1);
@@ -722,16 +725,11 @@ test("only a later successful Step for the same connector clears its recovery", 
 
   view.rerender(transcript({ ...pending, state: "done" }));
   expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
-  const failedCommands = screen.getByRole("button", {
-    name: "Used Notion · 1 not signed in",
-  });
-  expect(failedCommands.getAttribute("aria-description")).toMatch(
-    /worked.*1 step/i,
-  );
-  fireEvent.click(failedCommands);
   const failed = screen.getByRole("button", {
     name: "Read Launch checklist in Notion, Not signed in",
+    expanded: false,
   });
+  expect(failed.textContent).toContain("Read Launch checklist in Notion");
   fireEvent.click(failed);
   expect(screen.getByText("The sign-in ended.")).toBeTruthy();
 });
