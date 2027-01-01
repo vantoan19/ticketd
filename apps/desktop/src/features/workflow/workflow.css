@@ -961,6 +961,26 @@
   gap: 4px 8px;
 }
 
+.wf-mapping-row .wf-mapping-destination {
+  inline-size: 100%;
+  block-size: auto;
+  min-block-size: var(--control-height);
+  text-align: start;
+}
+.wf-mapping-destination > [data-slot="select-value"] {
+  min-inline-size: 0;
+  overflow: visible;
+  white-space: normal;
+}
+.wf-mapping-choice {
+  min-inline-size: 0;
+  white-space: normal;
+}
+.wf-mapping-choice > span {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
 .wf-title-name {
   padding: 0;
   background: none;
@@ -983,6 +1003,10 @@
   }
 }
 @media (max-width: 479px) {
+  .wf-mapping-row {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 4px;
+  }
   .wf-settings[data-directory] .settings-panel-bar > nav {
     flex-basis: calc(100% - 42px);
   }
