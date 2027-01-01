@@ -1639,8 +1639,13 @@ async fn a_handoff_runtime_checks_the_approved_account_again_before_the_prompt()
         lines[..4].join("\n"),
         lines[4..].join("\n").replace(r#""id":2"#, r#""id":3"#),
     );
-    let (mut peer, opened) = crate::handover::account::OPENING_CODEX_ACCOUNT
-        .scope(Some(key), open_with(&handshake, SessionStart::New))
+    use crate::handover::account::{OPENING_ACCOUNT, OpeningAccount};
+
+    let (mut peer, opened) = OPENING_ACCOUNT
+        .scope(
+            Some(OpeningAccount::SystemCodex(key)),
+            open_with(&handshake, SessionStart::New),
+        )
         .await;
     let mut opened = opened.unwrap();
     let _ = seen(&mut opened.events).await;

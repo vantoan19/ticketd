@@ -134,6 +134,77 @@ async fn submit(
     outcome
 }
 
+#[tokio::test(start_paused = true)]
+async fn handoff_opening_requires_the_actual_claude_account_before_dispatch() {
+    use crate::handover::account::{CLAUDE_ACCOUNT_CHANGED, OPENING_ACCOUNT, OpeningAccount};
+
+    let approved = "a@example.test";
+    for (known, actual, signed_out, expected_problem) in [
+        (
+            Some(approved),
+            Some("b@example.test"),
+            false,
+            Some(ProblemKind::Other),
+        ),
+        (Some(approved), None, false, Some(ProblemKind::Other)),
+        (Some(approved), None, true, Some(ProblemKind::LoginRequired)),
+        (Some(approved), Some(approved), false, None),
+        (None, None, false, None),
+    ] {
+        let observed = json!({"email": actual, "signed_out": signed_out});
+        let handshake = fixture!("handshake")
+            .replace(
+                r#""cmd":"open""#,
+                r#""cmd":"open","read_opening_account":true"#,
+            )
+            .replace(
+                r#""event":"session_initialized""#,
+                &format!(r#""event":"session_initialized","opening_account":{observed}"#),
+            );
+        let expected = OpeningAccount::ClaudeCode {
+            identity: known.map(crate::device_usage_identity),
+        };
+        let (mut peer, opened) = OPENING_ACCOUNT
+            .scope(Some(expected), open_with(&handshake, SessionStart::New))
+            .await;
+
+        if let Some(kind) = expected_problem {
+            let Err(problem) = opened else {
+                panic!("opened a runtime that could send to an unapproved account")
+            };
+            assert_eq!(problem.kind, kind);
+            assert!(problem.detail.is_none());
+            if kind == ProblemKind::Other {
+                assert_eq!(problem.message, CLAUDE_ACCOUNT_CHANGED);
+            }
+            assert!(peer.stdin_closed().await);
+            continue;
+        }
+
+        let OpenedRuntime {
+            runtime,
+            events: _events,
+            ..
+        } = opened.expect("the authorized session opens");
+        let submission = Submission {
+            context: vec!["private background".to_owned()],
+            ..start_turn("opening", "begin the handoff")
+        };
+        let (outcome, ()) = tokio::join!(runtime.submit(submission), async {
+            let written = peer.written().await;
+            assert_eq!(written["cmd"], "submit");
+            assert_eq!(written["text"], "begin the handoff");
+            assert_eq!(written["context"], json!(["private background"]));
+            peer.send(
+                "{\"v\":1,\"event\":\"input_handed_to_sdk\",\"generation\":7,\"submission_id\":\"opening\"}\n",
+            )
+            .await;
+        });
+        assert_eq!(outcome, DispatchOutcome::Written);
+        peer.assert_nothing_written().await;
+    }
+}
+
 #[tokio::test]
 async fn a_file_only_message_keeps_the_snapshot_readable_until_claude_closes() {
     let (mut peer, runtime, _events) = open().await;

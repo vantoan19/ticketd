@@ -14,7 +14,10 @@ use super::{
     Command, DispatchProgress, Done, INTERRUPT_TIMEOUT, QUEUE_READ_RETRY, Reply, StopState,
     Supervisor,
 };
-use crate::handover::{account::ACCOUNT_CHANGED, destination_name};
+use crate::handover::{
+    account::{ACCOUNT_CHANGED, CLAUDE_ACCOUNT_CHANGED, OpeningAccount},
+    destination_name,
+};
 use crate::host::{HostLifecycle, is_refusal};
 use crate::turn_ending::StopReason;
 use crate::{
@@ -34,7 +37,7 @@ pub(crate) struct OpeningRequest {
     pub(crate) to: HandoverTarget,
     /// The Chat's Stops when the person continued. A later one keeps it unsent.
     pub(crate) stop_epoch: u64,
-    pub(crate) approved_codex_account: Option<String>,
+    pub(crate) approved_account: Option<OpeningAccount>,
 }
 
 /// The destination's message, from the request until the write of its attempt has been
@@ -48,7 +51,7 @@ pub(super) struct HandoverOpening {
     pub(super) attempt: Option<String>,
     /// The Chat's Stops when the person continued.
     pub(super) stop_epoch: u64,
-    pub(super) approved_codex_account: Option<String>,
+    pub(super) approved_account: Option<OpeningAccount>,
     reason: Option<(HandoverWait, Option<String>)>,
     chat_id: String,
     lifecycle: Arc<HostLifecycle>,
@@ -131,7 +134,7 @@ impl Supervisor {
                 message_id: request.message_id,
                 attempt: None,
                 stop_epoch: request.stop_epoch,
-                approved_codex_account: request.approved_codex_account,
+                approved_account: request.approved_account,
                 reason: None,
                 chat_id: self.chat_id.clone(),
                 lifecycle: Arc::clone(&self.lifecycle),
@@ -178,7 +181,10 @@ impl Supervisor {
 
     /// The destination's start failed. A sign-in it lacks is the person's to fix first.
     pub(super) fn fail_opening_with(&mut self, problem: &Problem) {
-        if problem.message == ACCOUNT_CHANGED {
+        if matches!(
+            problem.message.as_str(),
+            ACCOUNT_CHANGED | CLAUDE_ACCOUNT_CHANGED
+        ) {
             self.end_opening(HandoverWait::Changed, Some(problem.message.clone()));
         } else if matches!(
             problem.kind,

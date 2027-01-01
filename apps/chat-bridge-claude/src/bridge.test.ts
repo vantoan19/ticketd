@@ -850,7 +850,7 @@ describe("open", () => {
     [undefined, false],
     [undefined, true],
   ])(
-    "reports the opened session's account (%s, signed out: %s) before it can receive input",
+    "reports the opened session's account (%s, signed out: %s) before reporting initialization",
     async (email, signedOut) => {
       const preflight = {
         email: "a@example.test",
@@ -860,8 +860,11 @@ describe("open", () => {
       const opened = signedOut
         ? { tokenSource: "none" }
         : { tokenSource: "oauth", ...(email !== undefined && { email }) };
-      const answer = Promise.withResolvers<typeof opened>();
-      const queryAccount = vi.fn(() => answer.promise);
+      let sendAccount!: (account: typeof opened) => void;
+      const answer = new Promise<typeof opened>((resolve) => {
+        sendAccount = resolve;
+      });
+      const queryAccount = vi.fn(() => answer);
       const h = harness(undefined, (fake) =>
         Object.assign(fake, {
           accountInfo:
@@ -883,7 +886,7 @@ describe("open", () => {
       expect(fake.options.settingSources).toEqual(["user", "project", "local"]);
       expect(queryAccount).toHaveBeenCalledOnce();
       expect(h.named("session_initialized")).toHaveLength(0);
-      answer.resolve(opened);
+      sendAccount(opened);
       await settle();
 
       expect(h.named("session_initialized")).toMatchObject([
