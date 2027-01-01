@@ -274,7 +274,10 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         sync_commands::SettingsChange,
     );
 
-    export!(crate::handover_access::HandoverAccessView);
+    export!(
+        crate::handover_access::HandoverAccessView,
+        crate::chats::HandoverSentView
+    );
     export!(core::BriefEdit, core::HandoverSent);
     export!(
         crate::chats::HandoverChoices,

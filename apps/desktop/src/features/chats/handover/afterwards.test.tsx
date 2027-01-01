@@ -66,7 +66,9 @@ async function open(
     items?: TranscriptItem[];
     client?: Partial<ChatClient>;
     goToSettings?: ContextType<typeof SettingsNavigation>;
-    harnesses?: Parameters<typeof createMockChatClient>[0]["harnesses"];
+    harnesses?: NonNullable<
+      Parameters<typeof createMockChatClient>[0]
+    >["harnesses"];
   } = {},
 ) {
   const mock = createMockChatClient({
@@ -348,3 +350,69 @@ test.each([
     expect(startHandover).toHaveBeenCalledWith(WAITING_HANDOFF.id);
   },
 );
+
+test("the first message retains the access list recorded at Send", async () => {
+  const reviewer = party("mock-reviewer", "Reviewer");
+  const reply = {
+    sections: [{ id: "guide", label: "Workflow guide", text: "Write a test." }],
+    access: {
+      folder: { path: "/tmp/synthetic", available: true, worktree: null },
+      records: [
+        {
+          kind: "plan" as const,
+          id: "plan",
+          title: "Omitted plan",
+          reference: null,
+        },
+      ],
+      terminals: [
+        {
+          id: "term",
+          title: "Planning terminal",
+          shell_name: "sh",
+          running: true,
+        },
+      ],
+      services: [],
+      unknown: [],
+    },
+  };
+  const handoverSent = vi.fn(async () => reply);
+  const { user } = await open(
+    {},
+    {
+      client: { handoverSent },
+      items: [
+        {
+          kind: "handover",
+          id: "handover:handoff-1",
+          handover_id: "handoff-1",
+          at: "2027-01-01T10:48:00Z",
+          from: BUILDER,
+          to: reviewer,
+          parts: 1,
+        },
+        {
+          kind: "user",
+          id: "m1",
+          at: "2027-01-01T10:48:01Z",
+          text: "Check for duplicate charges.",
+          delivery: "delivered",
+        },
+      ],
+    },
+  );
+
+  await user.click(
+    screen.getByRole("button", { name: "1 thing sent with this" }),
+  );
+  const access = await screen.findByRole(
+    "region",
+    { name: "Access when sent" },
+    { timeout: 2000 },
+  );
+  expect(access.textContent).toContain("Omitted plan");
+  expect(access.textContent).toContain("Planning terminal");
+  expect(screen.getByText("Write a test.")).toBeTruthy();
+  expect(handoverSent).toHaveBeenCalledWith("handoff-1");
+});

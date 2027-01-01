@@ -38,6 +38,7 @@ fn message(f: &Fixture, request: &str) -> SendHandover {
         left_out: Vec::new(),
         edits: Vec::new(),
         account: None,
+        desktop_access: Default::default(),
     }
 }
 
@@ -477,4 +478,39 @@ fn a_repeated_send_compares_the_original_choices_after_take_over_and_claim() {
         f.workspace.send_chat_handover(&changed),
         Err(Error::RequestConflict(_))
     ));
+}
+
+#[test]
+fn the_access_list_keeps_records_and_desktop_metadata_as_they_were_at_send() {
+    use ticketd_core::{ChatLink, ChatLinkKind, HandoverTerminal};
+
+    let mut f = fixture();
+    let plan = f.workspace.create_plan("Retry rollout").unwrap();
+    let linked = ChatLink {
+        kind: ChatLinkKind::Plan,
+        id: plan.id.clone(),
+    };
+    f.workspace
+        .set_chat_link(&f.chat, linked.clone(), true)
+        .unwrap();
+    let mut sent = message(&f, "one");
+    sent.desktop_access.terminals = Some(vec![HandoverTerminal {
+        id: "terminal".to_owned(),
+        title: "Planning terminal".to_owned(),
+        shell_name: "sh".to_owned(),
+        running: true,
+    }]);
+    let id = f.workspace.send_chat_handover(&sent).unwrap().id;
+    f.workspace.set_chat_link(&f.chat, linked, false).unwrap();
+
+    let reopened = Workspace::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+    let (_, snapshot) = reopened.chat_handover_sent_details(&id).unwrap();
+    let snapshot = snapshot.unwrap();
+    assert_eq!(snapshot.records.len(), 1);
+    assert_eq!(snapshot.records[0].id, plan.id);
+    assert_eq!(
+        snapshot.desktop.terminals.unwrap()[0].title,
+        "Planning terminal"
+    );
+    assert!(reopened.chat_linked_records(&f.chat).unwrap().is_empty());
 }

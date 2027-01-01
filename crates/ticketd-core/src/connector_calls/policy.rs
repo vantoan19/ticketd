@@ -124,7 +124,7 @@ impl ReviewedConnectorTool {
 
 /// What holds for every tool of one kind in a service.
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum KindChoice {
     Allow,
@@ -136,7 +136,7 @@ pub enum KindChoice {
 
 /// The choice for each kind of tool. A kind the service has no tool of is empty.
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolKindChoices {
     pub read: Option<KindChoice>,
     pub send: Option<KindChoice>,

@@ -207,7 +207,7 @@ export function mockHandovers(host: HandoverHost) {
       handover_id: state.id,
       from: state.from,
       to: state.to,
-      parts: sentWith.get(state.id)?.length ?? 0,
+      parts: sentWith.get(state.id)?.sections.length ?? 0,
     });
     host.push(chatId, {
       id: `${state.id}-message`,
@@ -294,7 +294,10 @@ export function mockHandovers(host: HandoverHost) {
       const running = host.turnRuns(chat);
       const id = `handover-${input.request_id}`;
       claimed.set(input.request_id, id);
-      sentWith.set(id, mockSent(what, input.left_out));
+      sentWith.set(id, {
+        sections: mockSent(what, input.left_out),
+        access: what.access,
+      });
       open.set(id, {
         input,
         chatId: chat.id,

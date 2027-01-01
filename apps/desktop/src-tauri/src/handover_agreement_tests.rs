@@ -365,6 +365,7 @@ async fn what_is_listed_is_what_the_calls_answer_and_the_agent_before_gets_nothi
             left_out: vec![plan_record],
             edits: Vec::new(),
             account: None,
+            desktop_access: Default::default(),
         })
         .await
         .unwrap()

@@ -8,8 +8,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    BeginHandover, BriefEdit, ChatHandover, ContinueHandover, HandoverAccess, HandoverBrief,
-    HandoverPhase, HandoverReview, HandoverTiming, HandoverTo, PartVersion, brief, draft, kinds,
+    BeginHandover, BriefEdit, ChatHandover, ContinueHandover, HandoverAccess,
+    HandoverAccessSnapshot, HandoverBrief, HandoverDesktopAccess, HandoverPhase, HandoverReview,
+    HandoverTiming, HandoverTo, PartVersion, brief, draft, kinds,
     review::{fingerprint, pending},
 };
 use crate::chats::{
@@ -53,6 +54,8 @@ pub struct SendHandover {
     pub edits: Vec<BriefEdit>,
     /// The destination's sign-in, when it isn't the Chat's own.
     pub account: Option<CodexAccount>,
+    /// Observed access information to retain for the person reading the history.
+    pub desktop_access: HandoverDesktopAccess,
 }
 
 /// What a destination would get for a handover that does not exist yet.
@@ -225,10 +228,17 @@ impl Workspace {
                     ],
                 )?;
             }
+            let chat = read_chat(&workspace.connection, &handover.chat_id)?;
+            let access = workspace.access_of(&chat)?;
+            let snapshot = HandoverAccessSnapshot {
+                folder: access.folder,
+                records: access.records,
+                desktop: request.desktop_access.clone(),
+            };
             // Sending cancels the planned restart the person agreed to lose.
             workspace.connection.execute(
                 "UPDATE chat_handovers SET draft = ?2, left_out = ?3, sign_in = ?4, sent = ?5,
-                     continue_at = NULL
+                     continue_at = NULL, access_snapshot = ?6
                  WHERE id = ?1",
                 params![
                     id,
@@ -240,6 +250,7 @@ impl Workspace {
                         .map(serde_json::to_string)
                         .transpose()?,
                     sent,
+                    serde_json::to_string(&snapshot)?,
                 ],
             )?;
             let handover = pending(workspace, id)?;

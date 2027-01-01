@@ -31,7 +31,7 @@ describe("a handoff through the mock client", () => {
     expect(chat.handover).toBeUndefined();
     expect(items.map((item) => item.kind)).toEqual(["handover", "user"]);
     const sent = await host.handoverSent!(id);
-    expect(sent.map((part) => part.label)).toContain("Your request");
+    expect(sent.sections.map((part) => part.label)).toContain("Your request");
   });
 
   it("waits for the Turn, and for a click after the person's own Stop", async () => {

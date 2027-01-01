@@ -56,8 +56,8 @@ use crate::ticket_agents::{self, TicketAgentView};
 #[cfg(test)]
 pub(crate) use handover::BeginHandoverInput;
 pub(crate) use handover::{
-    HandoverCheck, HandoverChoices, HandoverPreviewView, HandoverSetAside, HandoverStopFacts,
-    HandoverTakenBack, PreviewHandoverInput, SendHandoverInput, stop_facts,
+    HandoverCheck, HandoverChoices, HandoverPreviewView, HandoverSentView, HandoverSetAside,
+    HandoverStopFacts, HandoverTakenBack, PreviewHandoverInput, SendHandoverInput, stop_facts,
 };
 pub(crate) use held::{HeldMessage, SendHeldInput};
 pub use participation::{

@@ -156,7 +156,7 @@ export function mockPreview(
 export function mockSent(
   preview: HandoverPreview,
   leftOut: readonly string[],
-): HandoverSent {
+): HandoverSent["sections"] {
   const sent = preview.sections.filter((one) => !leftOut.includes(one.id));
   const records = sent.filter((one) => one.group === "record");
   return [

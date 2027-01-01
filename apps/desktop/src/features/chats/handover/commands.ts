@@ -13,7 +13,7 @@ import type { BriefEdit } from "@/lib/api/bindings/BriefEdit";
 import type { HandoverCheck as WireCheck } from "@/lib/api/bindings/HandoverCheck";
 import type { HandoverChoices as WireChoices } from "@/lib/api/bindings/HandoverChoices";
 import type { HandoverPreviewView as WirePreview } from "@/lib/api/bindings/HandoverPreviewView";
-import type { HandoverSent as WireSent } from "@/lib/api/bindings/HandoverSent";
+import type { HandoverSentView as WireSent } from "@/lib/api/bindings/HandoverSentView";
 import type { HandoverSetAside as WireSetAside } from "@/lib/api/bindings/HandoverSetAside";
 import type { HandoverTakenBack as WireTakenBack } from "@/lib/api/bindings/HandoverTakenBack";
 import type { HandoverToInput } from "@/lib/api/bindings/HandoverToInput";
@@ -231,9 +231,12 @@ const sentPartSchema = z
   });
 
 /** One thing that went with the first message of a handoff, as it was sent. */
-export const handoverSentSchema = z.array(sentPartSchema);
+export const handoverSentSchema = z.object({
+  sections: z.array(sentPartSchema),
+  access: handoverAccessSchema.nullable(),
+});
 
-export type HandoverSent = ValidatedWire<typeof handoverSentSchema, WireSent[]>;
+export type HandoverSent = ValidatedWire<typeof handoverSentSchema, WireSent>;
 
 /** `accepted`: a receipt was saved first, and the handoff stands. */
 export const handoverSetAsideSchema = z.object({

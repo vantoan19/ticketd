@@ -404,7 +404,7 @@ function StillOpen({
       access={preview.access}
       heading={`${name} can also open`}
       links={chat.links}
-      branch={branch?.kind === "branch" ? branch.name : ""}
+      branch={branch?.kind === "branch" ? (branch.name ?? "") : ""}
       changed={git ? git.dirty_count + git.staged_count : 0}
     />
   );
