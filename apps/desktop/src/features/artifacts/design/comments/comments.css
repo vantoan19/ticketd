@@ -283,6 +283,7 @@
   min-width: 0;
   max-width: 100%;
   color: var(--foreground);
+  font-weight: 400;
 }
 .design-box kbd {
   color: color-mix(in srgb, currentColor 75%, transparent);
@@ -598,6 +599,21 @@
   .design-field-row > [data-attach] {
     margin-left: auto;
   }
+}
+/* The name is read like your words; grey only while an Agent works. */
+.design-field-row [data-who] {
+  color: var(--foreground);
+  font-weight: 400;
+}
+.design-field-row [data-who] > svg {
+  color: var(--icon-foreground);
+}
+.design-field-row [data-who]:disabled {
+  background: transparent;
+  color: var(--muted-foreground);
+}
+.design-field-row [data-who]:disabled > svg {
+  opacity: 0;
 }
 [data-who] > span:not(.harness-mark, .agent-face) {
   overflow: hidden;
