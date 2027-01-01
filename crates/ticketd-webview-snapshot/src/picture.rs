@@ -506,11 +506,9 @@ mod platform {
 #[allow(unsafe_code)]
 mod platform {
     use tauri::{Runtime, WebviewWindow};
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
-        ICoreWebView2_8, ICoreWebView2_13,
-    };
-    use windows::core::Interface;
+    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8;
+    use windows::core::{HSTRING, Interface};
 
     use super::Shot;
     use crate::{Reply, send};
@@ -556,24 +554,32 @@ mod platform {
         window
             .set_zoom(f64::from(shot.width) / (f64::from(viewport_width.max(1)) * scale))
             .map_err(|error| error.to_string())?;
-        let dark = shot.dark;
+        // The profile's preferred color scheme never reached the pages of this private
+        // window, so the engine is told to emulate it.
+        let scheme = if shot.dark { "dark" } else { "light" };
+        let media =
+            format!(r#"{{"features":[{{"name":"prefers-color-scheme","value":"{scheme}"}}]}}"#);
         window
             .with_webview(move |platform| {
-                let themed = (|| -> windows::core::Result<()> {
-                    // SAFETY: as in `prepare`.
-                    unsafe {
-                        platform
-                            .controller()
-                            .CoreWebView2()?
-                            .cast::<ICoreWebView2_13>()?
-                            .Profile()?
-                            .SetPreferredColorScheme(if dark {
-                                COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK
-                            } else {
-                                COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT
-                            })
-                    }
-                })();
+                let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
+                    |result: windows::core::Result<()>, _| {
+                        if let Err(error) = result {
+                            tracing::warn!(%error, "could not set the picture window's theme");
+                        }
+                        Ok(())
+                    },
+                ));
+                // SAFETY: as in `prepare`; both strings outlive the call, which
+                // copies them.
+                let themed = unsafe {
+                    platform.controller().CoreWebView2().and_then(|core| {
+                        core.CallDevToolsProtocolMethod(
+                            &HSTRING::from("Emulation.setEmulatedMedia"),
+                            &HSTRING::from(media),
+                            &done,
+                        )
+                    })
+                };
                 if let Err(error) = themed {
                     tracing::warn!(%error, "could not set the picture window's theme");
                 }

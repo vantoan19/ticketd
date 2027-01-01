@@ -3,7 +3,9 @@
 //! loopback interface only and touches no Workspace.
 
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, TcpListener};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use tauri::{Manager, Url, test};
@@ -104,6 +106,10 @@ fn main() {
 
 fn run() -> i32 {
     let base = serve();
+    // The exit code of a Tauri app does not reach the test on Windows, and an app
+    // that quits early would end with success: only a finished check passes.
+    let passed = Arc::new(AtomicBool::new(false));
+    let done = Arc::clone(&passed);
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.activate_ignoring_other_apps(false);
@@ -113,20 +119,20 @@ fn run() -> i32 {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let app = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                let code = match check(&app, &base).await {
-                    Ok(()) => 0,
-                    Err(failure) => {
-                        eprintln!("{failure}");
-                        1
-                    }
-                };
-                app.exit(code);
+                match check(&app, &base).await {
+                    Ok(()) => done.store(true, Ordering::SeqCst),
+                    Err(failure) => eprintln!("{failure}"),
+                }
+                app.exit(0);
             });
             Ok(())
         })
         .build(test::mock_context(test::noop_assets()));
     match built {
-        Ok(app) => app.run_return(|_, _| {}),
+        Ok(app) => {
+            app.run_return(|_, _| {});
+            i32::from(!passed.load(Ordering::SeqCst))
+        }
         Err(error) => {
             eprintln!("could not start: {error}");
             1
@@ -267,46 +273,50 @@ fn serve() -> String {
         .local_addr()
         .map(|address| format!("http://{address}"))
         .unwrap_or_default();
+    // One thread for each connection: one opened ahead of need stalls no other.
     std::thread::spawn(move || {
-        let mut held: Vec<TcpStream> = Vec::new();
         for mut stream in listener.incoming().filter_map(Result::ok) {
-            let mut head = [0; 2048];
-            let read = stream.read(&mut head).unwrap_or(0);
-            let head = String::from_utf8_lossy(&head[..read]);
-            let path = head.split_whitespace().nth(1);
-            if path == Some("/gone.png") {
+            std::thread::spawn(move || {
+                let mut head = [0; 2048];
+                let read = stream.read(&mut head).unwrap_or(0);
+                let head = String::from_utf8_lossy(&head[..read]);
+                let path = head.split_whitespace().nth(1);
+                if path == Some("/gone.png") {
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+                    );
+                    return;
+                }
+                let broken = BROKEN.map(|(name, page, _)| (name, page));
+                let listed = path.and_then(|path| {
+                    broken
+                        .iter()
+                        .chain(&GOOD)
+                        .find(|(name, _)| path.strip_prefix('/') == Some(name))
+                });
+                let body = match path {
+                    Some("/page") => PAGE,
+                    Some("/unfinished") => UNFINISHED,
+                    Some("/hung") => HUNG,
+                    Some("/reloads") => RELOADS,
+                    Some("/leaves") => LEAVES,
+                    Some("/never") => {
+                        // Held open: the file never comes.
+                        loop {
+                            std::thread::park();
+                        }
+                    }
+                    _ => listed.map_or("", |(_, page)| page),
+                };
                 let _ = write!(
                     stream,
-                    "HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
-                );
-                continue;
-            }
-            let broken = BROKEN.map(|(name, page, _)| (name, page));
-            let listed = path.and_then(|path| {
-                broken
-                    .iter()
-                    .chain(&GOOD)
-                    .find(|(name, _)| path.strip_prefix('/') == Some(name))
-            });
-            let body = match path {
-                Some("/page") => PAGE,
-                Some("/unfinished") => UNFINISHED,
-                Some("/hung") => HUNG,
-                Some("/reloads") => RELOADS,
-                Some("/leaves") => LEAVES,
-                Some("/never") => {
-                    held.push(stream);
-                    continue;
-                }
-                _ => listed.map_or("", |(_, page)| page),
-            };
-            let _ = write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\
                  Content-Security-Policy: default-src 'self' 'unsafe-inline' data:\r\n\
                  Content-Length: {}\r\n\r\n{body}",
-                body.len()
-            );
+                    body.len()
+                );
+            });
         }
     });
     base
