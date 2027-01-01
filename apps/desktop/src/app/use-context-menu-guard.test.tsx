@@ -43,3 +43,11 @@ it("suppresses blank chrome, and only blank chrome and unhandled selections", ()
   unmount();
   expect(fireEvent.contextMenu(document.body)).toBe(true);
 });
+
+it("keeps the engine's menu on selected text in a window with no menu for it", () => {
+  render(<Shell />);
+  const text = screen.getByText("Chrome");
+  window.getSelection()!.selectAllChildren(text);
+  expect(fireEvent.contextMenu(text)).toBe(true);
+  window.getSelection()!.removeAllRanges();
+});
