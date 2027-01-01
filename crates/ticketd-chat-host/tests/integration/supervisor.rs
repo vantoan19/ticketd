@@ -11209,3 +11209,82 @@ async fn an_ordinary_chat_sends_without_reading_any_agent() {
 
     assert_eq!(f.wait_for_submissions(1).await[0].text, "hello");
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_run_sends_numbered_prompts_once_and_reports_each_durable_turn_start() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let (chat_id, unattended) = f.automation_chat();
+    let native_session = NativeSessionId::new("step-chat");
+    for (number, text) in [(1, "Do the work"), (2, "Report the result")] {
+        let (_, _watching) = f.host.attach(&chat_id).await.unwrap();
+        f.fake.script_submit(SubmitReply::Timeout);
+        let (began, mut started) = tokio::sync::oneshot::channel();
+        let run = tokio::spawn({
+            let host = f.host.clone();
+            let chat_id = chat_id.clone();
+            let unattended = unattended.clone();
+            async move {
+                host.run_unattended_prompt(
+                    &chat_id,
+                    number,
+                    text,
+                    unattended,
+                    Duration::from_secs(60),
+                    Some(began),
+                )
+                .await
+            }
+        });
+        settle(&f.host).await;
+        let submits = f.submits();
+        assert_eq!(submits.len(), number as usize);
+        assert_eq!(submits.last().unwrap().text, text);
+        if number == 1 {
+            f.emit(EventKind::SessionIdentified {
+                native_session: native_session.clone(),
+            })
+            .await;
+        } else {
+            assert_eq!(
+                f.fake.opens()[1].session,
+                SessionStart::Resume(native_session.clone())
+            );
+        }
+        assert!(matches!(
+            started.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+        f.emit(EventKind::TurnStarted {
+            turn: turn_1(),
+            origin: None,
+        })
+        .await;
+        let turn_id = started.await.unwrap();
+        assert!(matches!(
+            f.core().chat_history_item(&chat_id, &turn_id).unwrap(),
+            Some(ChatItem::Turn(_))
+        ));
+        f.emit(EventKind::TurnEnded {
+            turn: turn_1(),
+            outcome: TurnOutcome::Completed,
+            submissions: vec![submits.last().unwrap().submission.clone()],
+        })
+        .await;
+        assert_eq!(run.await.unwrap().unwrap(), TurnEnd::Finished);
+    }
+    assert_eq!(
+        f.host
+            .run_unattended_prompt(
+                &chat_id,
+                1,
+                "Do the work",
+                unattended,
+                Duration::from_secs(60),
+                None
+            )
+            .await
+            .unwrap(),
+        TurnEnd::Finished
+    );
+    assert_eq!(f.submits().len(), 2);
+}
