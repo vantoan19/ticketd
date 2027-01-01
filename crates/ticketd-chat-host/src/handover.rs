@@ -19,7 +19,10 @@ use crate::host::{HostLifecycle, is_refusal};
 use crate::supervisor::{Command, OpeningRequest};
 use crate::{ChatHost, HarnessTarget, HostError, Inspection, LoginState};
 
+pub(crate) mod account;
 mod recovery;
+
+use account::{AccountApprovals, is_system_destination};
 
 /// How long the destination is asked whether it is signed in. No answer is no reason
 /// to make the message wait.
@@ -109,6 +112,7 @@ pub(crate) struct HandoverSignals {
     receive: Mutex<Option<mpsc::UnboundedReceiver<String>>>,
     /// Why a destination's message was never tried, by handover, until it is saved.
     reasons: Mutex<HashMap<String, Reason>>,
+    accounts: AccountApprovals,
     /// Chats given back whose supervisor still belongs to the destination.
     stale: Mutex<HashSet<String>>,
     /// The handover, by Chat, that a Stop of the person found waiting.
@@ -122,6 +126,7 @@ impl Default for HandoverSignals {
             send,
             receive: Mutex::new(Some(receive)),
             reasons: Mutex::default(),
+            accounts: AccountApprovals::default(),
             stale: Mutex::default(),
             stopped: Mutex::default(),
         }
@@ -212,6 +217,7 @@ impl HostLifecycle {
         let open = workspace.open_chat_handovers()?;
         // No supervisor outlives what made the marks be read again.
         self.handovers.stale().clear();
+        self.handovers.accounts.clear();
         for handover in &open {
             self.handovers.look_at(&handover.chat_id);
         }
@@ -247,12 +253,35 @@ impl ChatHost {
                 ))
                 .into());
             }
+            let begin = request.begin.clone();
+            let approve_account = host
+                .route_io(move |host| {
+                    let workspace = host.workspace()?;
+                    let chat = workspace.chat(&begin.chat_id)?;
+                    let harness = begin.to.harness.as_deref().unwrap_or(&chat.harness);
+                    Ok(
+                        is_system_destination(&chat, harness, begin.to.account_id.as_deref())
+                            && !workspace.chat_handover_requested(&begin.request_id)?,
+                    )
+                })
+                .await?;
             // Before the save, so nothing slips out while it is on its way.
             host.advice_stops()
                 .hold_unless_held(&chat, &request.begin.request_id);
+            let account = if approve_account {
+                Some(host.observe_system_codex().await)
+            } else {
+                None
+            };
             let saved = host
                 .route_io(move |host| Ok(host.workspace()?.send_chat_handover(&request)?))
                 .await;
+            if let (Ok(saved), Some(account)) = (&saved, account) {
+                host.inner_lifecycle()
+                    .handovers
+                    .accounts
+                    .remember(&chat, &saved.id, account);
+            }
             host.sync_hold(&chat).await;
             host.tell_supervisor(&chat).await;
             if let Ok(saved) = &saved
@@ -275,6 +304,7 @@ impl ChatHost {
     async fn change_handover<T: Send + 'static>(
         &self,
         id: &str,
+        reapprove_sign_in: bool,
         change: impl FnOnce(&mut Workspace, &str) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, HostError> {
         self.serving()?;
@@ -288,9 +318,21 @@ impl ChatHost {
                 .await?;
             let _turn = host.handover_turns().take(&chat).await;
             host.replace_stale(&chat).await?;
+            let account = if reapprove_sign_in && host.can_reapprove_system_codex(&id).await? {
+                Some(host.observe_system_codex().await)
+            } else {
+                None
+            };
+            let lookup = id.clone();
             let changed = host
-                .route_io(move |host| Ok(change(&mut *host.workspace()?, &id)?))
+                .route_io(move |host| Ok(change(&mut *host.workspace()?, &lookup)?))
                 .await;
+            if let (Ok(_), Some(account)) = (&changed, account) {
+                host.inner_lifecycle()
+                    .handovers
+                    .accounts
+                    .remember(&chat, &id, account);
+            }
             host.sync_hold(&chat).await;
             host.tell_supervisor(&chat).await;
             // A row that could not be read back is read again.
@@ -299,6 +341,29 @@ impl ChatHost {
         })
         .await
         .map_err(|_| HostError::Quitting)?
+    }
+
+    async fn can_reapprove_system_codex(&self, id: &str) -> Result<bool, HostError> {
+        let id = id.to_owned();
+        self.route_io(move |host| {
+            let workspace = host.workspace()?;
+            let handover = workspace.chat_handover(&id)?;
+            if handover.waits.is_none()
+                || !matches!(
+                    handover.phase,
+                    HandoverPhase::Waiting | HandoverPhase::Review
+                )
+            {
+                return Ok(false);
+            }
+            let chat = workspace.chat(&handover.chat_id)?;
+            Ok(is_system_destination(
+                &chat,
+                &handover.to.harness,
+                handover.to.account_id.as_deref(),
+            ))
+        })
+        .await
     }
 
     /// The person's click on a waiting message. Clicking twice sends once.
@@ -313,7 +378,7 @@ impl ChatHost {
         desktop_access: HandoverDesktopAccess,
     ) -> Result<ChatHandover, HostError> {
         let host = self.clone();
-        self.change_handover(id, move |workspace, id| {
+        self.change_handover(id, true, move |workspace, id| {
             let chat = workspace.chat_handover(id)?.chat_id;
             let signals = &host.inner_lifecycle().handovers;
             let stopped = signals.noted_stop(&chat);
@@ -330,8 +395,10 @@ impl ChatHost {
 
     /// Cancels a handover that has not been sent and returns its message.
     pub async fn take_back_handover(&self, id: &str) -> Result<TakenBack, HostError> {
-        self.change_handover(id, |workspace, id| workspace.take_back_chat_handover(id))
-            .await
+        self.change_handover(id, false, |workspace, id| {
+            workspace.take_back_chat_handover(id)
+        })
+        .await
     }
 
     /// Stops the outgoing Turn instead of waiting for it to end.
@@ -443,14 +510,36 @@ impl ChatHost {
                 .wait_for_person(chat_id, &id, HandoverWait::Folder, None)
                 .await;
         }
-        if let Some(problem) = self
-            .destination_problem(&chat, handover, request.account.as_ref())
-            .await
-        {
-            return self
-                .wait_for_person(chat_id, &id, HandoverWait::SignIn, Some(&problem))
-                .await;
-        }
+        let approved_codex_account = if is_system_destination(
+            &chat,
+            &handover.to.harness,
+            handover.to.account_id.as_deref(),
+        ) {
+            let current = self.observe_system_codex().await;
+            match self
+                .inner_lifecycle()
+                .handovers
+                .accounts
+                .check(chat_id, &id, current)
+            {
+                Ok(approved) => approved,
+                Err((why, sentence)) => {
+                    return self
+                        .wait_for_person(chat_id, &id, why, sentence.as_deref())
+                        .await;
+                }
+            }
+        } else {
+            if let Some(problem) = self
+                .destination_problem(&chat, handover, request.account.as_ref())
+                .await
+            {
+                return self
+                    .wait_for_person(chat_id, &id, HandoverWait::SignIn, Some(&problem))
+                    .await;
+            }
+            None
+        };
         // Refused before anything is written, when the source's can't be replaced.
         match self.ask(chat_id, Command::Replaceable).await {
             // Nothing would look again by itself once what stands in the way is gone.
@@ -463,7 +552,10 @@ impl ChatHost {
             replaceable => replaceable?,
         }
         request.request_id = uuid::Uuid::new_v4().to_string();
-        match self.claim_and_open(chat_id, request, stop_epoch).await {
+        match self
+            .claim_and_open(chat_id, request, stop_epoch, approved_codex_account)
+            .await
+        {
             Err(HostError::Core(Error::HandoverWaits { why, message })) => {
                 let sentence = matches!(
                     why,
@@ -541,6 +633,7 @@ impl ChatHost {
         chat_id: &str,
         request: ContinueHandover,
         stop_epoch: u64,
+        approved_codex_account: Option<String>,
     ) -> Result<(), HostError> {
         let chat = chat_id.to_owned();
         let claimed = self
@@ -571,6 +664,7 @@ impl ChatHost {
             message_id,
             to: claimed.to.clone(),
             stop_epoch,
+            approved_codex_account,
         };
         let started = match self.replace_supervisor(chat_id).await {
             Ok(fresh) => {
@@ -842,8 +936,10 @@ impl ChatHost {
 
     /// Releases the hold. The Queue stays paused.
     pub async fn cancel_handover(&self, id: &str) -> Result<ChatHandover, HostError> {
-        self.change_handover(id, |workspace, id| workspace.cancel_chat_handover(id))
-            .await
+        self.change_handover(id, false, |workspace, id| {
+            workspace.cancel_chat_handover(id)
+        })
+        .await
     }
 
     /// Whether a handover holds this Chat, by its saved row. A read that fails says it
@@ -865,6 +961,10 @@ impl ChatHost {
         let chat = chat_id.to_owned();
         self.route_io(move |host| {
             let open = host.workspace()?.open_chat_handover(&chat)?;
+            host.inner_lifecycle()
+                .handovers
+                .accounts
+                .retain(&chat, open.as_ref().map(|handover| handover.id.as_str()));
             Ok(host
                 .advice_stops()
                 .set_hold(&chat, open.map(|handover| handover.id)))

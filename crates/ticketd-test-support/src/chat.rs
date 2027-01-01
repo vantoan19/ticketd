@@ -16,10 +16,10 @@ use tokio::sync::{mpsc, oneshot, watch};
 use ticketd_chat_host::test_hooks::ScriptedRuntimeState;
 use ticketd_chat_host::{
     Capabilities, Capability, CloseOutcome, DispatchOutcome, EVENT_BUFFER, EventKind, Harness,
-    HarnessAdapter, HarnessOptions, HarnessRuntime, Inspection, InteractionResponse,
+    HarnessAdapter, HarnessOptions, HarnessRuntime, HarnessUsage, Inspection, InteractionResponse,
     InterruptOutcome, InterruptRequest, LoginState, NativeTurnId, OpenRequest, OpenedRuntime,
     Problem, Refusal, RespondOutcome, RuntimeEvent, RuntimeGeneration, SettingChange,
-    SettingOutcome, SteeringBehavior, Submission, SubmissionKind,
+    SettingOutcome, SteeringBehavior, Submission, SubmissionKind, UsageState,
 };
 
 /// What the fake harness does with a submission after it was written.
@@ -64,6 +64,7 @@ pub struct FakeAdapter {
 #[derive(Debug)]
 struct State {
     inspection: Inspection,
+    usage_identity: Option<String>,
     capabilities: Capabilities,
     attachment_refusal: Option<Refusal>,
     image_input: Option<bool>,
@@ -168,6 +169,7 @@ impl FakeAdapter {
             runtime_dropped: watch::channel(()).0,
             state: Arc::new(Mutex::new(State {
                 inspection,
+                usage_identity: None,
                 capabilities,
                 attachment_refusal: None,
                 image_input: None,
@@ -243,6 +245,10 @@ impl FakeAdapter {
                 },
             },
         )
+    }
+
+    pub fn set_usage_identity(&self, identity: Option<&str>) {
+        self.state().usage_identity = identity.map(str::to_owned);
     }
 
     pub fn set_inspection(&self, inspection: Inspection) {
@@ -568,6 +574,13 @@ impl HarnessAdapter for FakeAdapter {
 
     async fn inspect(&self) -> Inspection {
         self.state().inspection.clone()
+    }
+
+    async fn read_usage(&self) -> HarnessUsage {
+        HarnessUsage {
+            identity: self.state().usage_identity.clone(),
+            ..HarnessUsage::empty(UsageState::NotReported)
+        }
     }
 
     async fn options(&self) -> Result<HarnessOptions, String> {

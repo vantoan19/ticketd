@@ -1612,6 +1612,65 @@ fn named_protocol(script: &str) -> String {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_handoff_runtime_checks_the_approved_account_again_before_the_prompt() {
+    let mut usage = fixture!("usage").lines().skip(4);
+    let account_read = usage.next().unwrap();
+    let account_a = usage.next().unwrap();
+    let approved = serde_json::from_str::<serde_json::Value>(account_a).unwrap();
+    let key = super::usage::handover_identity(&approved["server"]["result"]).unwrap();
+
+    let lines: Vec<_> = fixture!("handshake").lines().collect();
+    let handshake = format!(
+        "{}\n{account_read}\n{account_a}\n{}",
+        lines[..4].join("\n"),
+        lines[4..].join("\n").replace(r#""id":2"#, r#""id":3"#),
+    );
+    let (mut peer, opened) = crate::handover::account::OPENING_CODEX_ACCOUNT
+        .scope(Some(key), open_with(&handshake, SessionStart::New))
+        .await;
+    let mut opened = opened.unwrap();
+    let _ = seen(&mut opened.events).await;
+
+    let account_b = account_a.replace("private-account-id", "another-account");
+    let signed_out = r#"{"server":{"id":4,"result":{"account":null,"requiresOpenaiAuth":true}}}"#;
+    let second_read = |reply: &str| {
+        format!(
+            "{}\n{}",
+            account_read.replace(r#""id":2"#, r#""id":4"#),
+            reply
+        )
+    };
+    peer.load(&second_read(&account_b.replace(r#""id":2"#, r#""id":4"#)));
+    let submission = Submission {
+        submission: SubmissionId::new("handoff"),
+        generation: GENERATION,
+        kind: SubmissionKind::StartTurn,
+        text: "Approved handoff message".into(),
+        context: Vec::new(),
+        attachments: Vec::new(),
+    };
+    let (outcome, ()) = tokio::join!(opened.runtime.submit(submission.clone()), peer.play());
+    assert_eq!(
+        outcome,
+        DispatchOutcome::NotSent(Refusal::SystemCodexAccountChanged)
+    );
+    assert!(peer.try_written().await.unwrap().is_none());
+
+    // A failed recheck never removes the approval for a later attempt.
+    peer.load(&format!(
+        "{}\n{}",
+        account_read.replace(r#""id":2"#, r#""id":5"#),
+        signed_out.replace(r#""id":4"#, r#""id":5"#)
+    ));
+    let (outcome, ()) = tokio::join!(opened.runtime.submit(submission), peer.play());
+    assert_eq!(
+        outcome,
+        DispatchOutcome::NotSent(Refusal::SystemCodexAccountChanged)
+    );
+    assert!(peer.try_written().await.unwrap().is_none());
+}
+
+#[tokio::test(start_paused = true)]
 async fn canceling_named_verification_closes_stdin_even_during_account_read() {
     for lines in [2, 5] {
         let (mut peer, io) = pipes();

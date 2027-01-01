@@ -586,6 +586,8 @@ pub enum Refusal {
     RuntimeClosed,
     /// The named Codex account must be checked before accepting new input.
     CodexAccountUnavailable,
+    /// The login approved for an opening handoff could not be verified.
+    SystemCodexAccountChanged,
     /// The Automation has lost ownership at the write boundary.
     AutomationPromptNotAllowed,
     /// The Host could not read Automation ownership at the write boundary.
@@ -613,6 +615,9 @@ impl Refusal {
             Self::RuntimeClosed => "the harness session had closed",
             Self::CodexAccountUnavailable => {
                 "the original Codex account must be checked in Settings"
+            }
+            Self::SystemCodexAccountChanged => {
+                "the system Codex login changed or could not be verified"
             }
             Self::Held => "a handoff is waiting in this Chat",
             Self::AutomationPromptNotAllowed => "the Automation no longer had confirmed ownership",
@@ -1686,6 +1691,20 @@ pub trait HarnessAdapter: Send + Sync {
             usage,
             options: None,
         }
+    }
+
+    /// Observes the system login for a handoff. The identity is opaque and may
+    /// only be compared within this process. An adapter whose account observation
+    /// can go stale should make a fresh one here.
+    async fn probe_handover_account(&self) -> (LoginState, Option<String>) {
+        let found = self
+            .probe_target(HarnessTarget::system(self.harness().key.as_str()))
+            .await;
+        let login = match found.inspection {
+            Inspection::Installed { login, .. } => login,
+            _ => LoginState::Unknown,
+        };
+        (login, found.usage.and_then(|usage| usage.identity))
     }
 
     /// Probes installation and login state for `target`.
