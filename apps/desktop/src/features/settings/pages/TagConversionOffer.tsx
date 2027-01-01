@@ -159,14 +159,13 @@ export function TagConversionOffer({
       let reviewed = preview;
       if (!reviewed.tag_conversion?.ready || Object.keys(edits).length > 0) {
         reviewed = await ticketTypesClient.preview(request);
-        const oldImpact = rows.map(
-          ({ decision: _decision, ...impact }) => impact,
-        );
-        const newImpact = reviewed.tag_conversion?.tags.map(
-          ({ decision: _decision, ...impact }) => impact,
-        );
+        const expected = rows.map((row, index) => ({
+          ...row,
+          decision: choices[index]?.decision ?? row.decision,
+        }));
         const impactChanged =
-          JSON.stringify(oldImpact) !== JSON.stringify(newImpact) ||
+          JSON.stringify(expected) !==
+            JSON.stringify(reviewed.tag_conversion?.tags) ||
           JSON.stringify(preview.older_devices) !==
             JSON.stringify(reviewed.older_devices) ||
           JSON.stringify(preview.inactive_devices) !==
@@ -218,31 +217,29 @@ export function TagConversionOffer({
   return (
     <>
       {offer && (
-        <Alert
-          presentation="callout"
-          role="status"
-          className="tag-conversion-offer"
-        >
-          <div className="tag-conversion-offer-layout">
-            <Tag size={16} />
-            <p className="tag-conversion-offer-text">
-              Your tag group <strong>{offer.group_name}</strong> already sorts{" "}
-              {plural(offer.ticket_count, "ticket")}.{" "}
-              {offer.tag_count === 1
-                ? "Its tag can become a ticket type."
-                : `Its ${offer.tag_count} tags can become ticket types.`}
-            </p>
-            <Button
-              ref={reviewButton}
-              data-focus-target=""
-              size="sm"
-              variant="outline"
-              onClick={() => void loadReview(offer.group_name)}
-            >
-              Review…
-            </Button>
-          </div>
-        </Alert>
+        <div className="tag-conversion-offer">
+          <Alert presentation="callout" role="status">
+            <div className="tag-conversion-offer-layout">
+              <Tag size={16} />
+              <p className="tag-conversion-offer-text">
+                Your tag group <strong>{offer.group_name}</strong> already sorts{" "}
+                {plural(offer.ticket_count, "ticket")}.{" "}
+                {offer.tag_count === 1
+                  ? "Its tag can become a ticket type."
+                  : `Its ${offer.tag_count} tags can become ticket types.`}
+              </p>
+              <Button
+                ref={reviewButton}
+                data-focus-target=""
+                size="sm"
+                variant="outline"
+                onClick={() => void loadReview(offer.group_name)}
+              >
+                Review…
+              </Button>
+            </div>
+          </Alert>
+        </div>
       )}
       {group && (
         <DialogShell
@@ -330,14 +327,13 @@ export function TagConversionOffer({
               {preview &&
                 preview.mappings.length > 0 &&
                 Object.keys(edits).length === 0 && (
-                  <section className="grid gap-2">
-                    <h3 className="text-sm text-muted-foreground">
+                  <fieldset className="grid gap-2" disabled={busy}>
+                    <legend className="text-sm text-muted-foreground">
                       Where tickets go
-                    </h3>
+                    </legend>
                     <StatusMappingRows
                       mappings={preview.mappings}
                       moves={moves}
-                      disabled={busy}
                       onChange={(key, status) => {
                         setMoves((current) => ({ ...current, [key]: status }));
                         setFailure(null);
@@ -346,7 +342,7 @@ export function TagConversionOffer({
                         workflows.find((workflow) => workflow.id === id)?.name
                       }
                     />
-                  </section>
+                  </fieldset>
                 )}
               {preview && <CompatibilityWarning preview={preview} />}
             </>

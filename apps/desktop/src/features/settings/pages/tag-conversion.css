@@ -1,5 +1,8 @@
-.tag-conversion-offer[data-slot="alert"] {
+.tag-conversion-offer {
   margin-block: -8px 16px;
+}
+
+.tag-conversion-offer > [data-slot="alert"] {
   padding: 10px 12px 10px 14px;
 }
 
@@ -49,6 +52,17 @@
 .tag-conversion-details {
   grid-column: 1 / -1;
   padding-inline-start: 22px;
+}
+
+/* The Select chevron uses muted text. The type glyph keeps its tag color. */
+.tag-conversion-row [data-slot="select-value"] .ticket-tag-marker > svg {
+  color: inherit;
+}
+
+@media (max-width: 767px) {
+  .tag-conversion-offer {
+    margin-block-start: 8px;
+  }
 }
 
 @media (max-width: 479px) {

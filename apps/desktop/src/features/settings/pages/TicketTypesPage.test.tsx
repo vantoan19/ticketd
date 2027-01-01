@@ -479,8 +479,8 @@ test("the selected color stays named and checked after choosing another color an
 });
 
 test("only a used Type tag group offers a conversion review without writing", async () => {
-  let offer:
-    { group_name: string; ticket_count: number; tag_count: number } | undefined;
+  const offer = { group_name: "Type", ticket_count: 3, tag_count: 1 };
+  let usedOnTickets = false;
   invoke.mockImplementation(async (command) => {
     switch (command) {
       case "ticket_tag_vocabulary":
@@ -488,7 +488,10 @@ test("only a used Type tag group offers a conversion review without writing", as
       case "workflow_setup":
         return { ticket_types: [] };
       case "workflow_counts":
-        return { ticket_types: {}, tag_conversion_offer: offer };
+        return {
+          ticket_types: {},
+          ...(usedOnTickets && { tag_conversion_offer: offer }),
+        };
       case "preview_setup":
         return {
           basis: "review",
@@ -529,7 +532,7 @@ test("only a used Type tag group offers a conversion review without writing", as
   expect(screen.queryByRole("button", { name: "Review…" })).toBeNull();
   empty.unmount();
 
-  offer = { group_name: "Type", ticket_count: 3, tag_count: 1 };
+  usedOnTickets = true;
   renderPage();
   const review = await screen.findByRole("button", { name: "Review…" });
   expect(screen.getByText(/already sorts 3 tickets/)).toBeTruthy();

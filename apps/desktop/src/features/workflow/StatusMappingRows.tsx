@@ -14,12 +14,10 @@ export function StatusMappingRows({
   moves,
   onChange,
   workflowName,
-  disabled,
 }: {
   mappings: readonly MappingGroup[];
   moves: StatusMoves;
   onChange: (key: string, status: string) => void;
-  disabled?: boolean;
   workflowName?: (id: string) => string | undefined;
 }) {
   if (!mappings.length) return null;
@@ -39,7 +37,6 @@ export function StatusMappingRows({
                 </span>
               </span>
               <Select
-                disabled={disabled ?? false}
                 value={moves[key] ?? suggested.id}
                 onValueChange={(next) => onChange(key, next)}
               >
