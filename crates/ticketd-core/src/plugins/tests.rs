@@ -1764,17 +1764,14 @@ fi
                 .registry
                 .program_stopped("local.program", "server", Purpose::Tools)
         );
-        let message = tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                if let Some(message) = said(Purpose::Tools) {
-                    break message;
-                }
+        // Its two lines can arrive apart, so the first may show for a moment.
+        let last_line = tokio::time::timeout(Duration::from_secs(5), async {
+            while said(Purpose::Tools).as_deref() != Some("Cannot open [redacted]") {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
-        .await
-        .unwrap();
-        assert_eq!(message, "Cannot open [redacted]");
+        .await;
+        assert!(last_line.is_ok(), "{:?}", said(Purpose::Tools));
         assert_eq!(said(Purpose::Tickets), None);
 
         fixture
