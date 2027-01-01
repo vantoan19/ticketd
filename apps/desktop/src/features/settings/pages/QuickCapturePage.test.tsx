@@ -31,6 +31,7 @@ function makeClient(
       activeProjectId: null,
       uploadLimit: 100 * 1024 * 1024,
       interactiveCaptureSupported: true,
+      displayCaptureSupported: false,
       platform: "macos",
     })),
     projects: vi.fn(async () => []),
@@ -42,6 +43,8 @@ function makeClient(
     setBlurGuard: vi.fn(async () => {}),
     resize: vi.fn(async () => {}),
     captureScreenshot: vi.fn(async () => ({ status: "cancelled" as const })),
+    captureDisplay: vi.fn(async () => null),
+    recordDisplay: vi.fn(async () => null),
     screenCapturePermission: vi.fn(async () => ({
       supported: true,
       status: "denied" as const,

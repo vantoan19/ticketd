@@ -13,9 +13,21 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QuickCaptureApp } from "./QuickCaptureApp";
 
+/** Gives a staged video an address to preview from, which jsdom cannot. */
+function stubObjectUrls() {
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL = () => "blob:recording";
+      static revokeObjectURL = vi.fn();
+    },
+  );
+}
+
 afterEach(() => {
   cleanup();
   clearMocks();
+  vi.unstubAllGlobals();
 });
 import type {
   QuickCaptureClient,
@@ -31,6 +43,7 @@ function makeClient(
       activeProjectId: "proj-1",
       uploadLimit: 100 * 1024 * 1024,
       interactiveCaptureSupported: true,
+      displayCaptureSupported: false,
       platform: "macos",
     })),
     projects: vi.fn(async () => [
@@ -82,6 +95,8 @@ function makeClient(
       dataBase64: "iVBORw0KGgo=",
       byteSize: 2048,
     })),
+    captureDisplay: vi.fn(async () => null),
+    recordDisplay: vi.fn(async () => null),
     screenCapturePermission: vi.fn(async () => ({
       supported: true,
       status: "granted" as const,
@@ -104,7 +119,187 @@ function makeClient(
   };
 }
 
+/** Quick Capture on Windows, where the page captures the screen itself. */
+const onWindows: Partial<QuickCaptureClient> = {
+  context: vi.fn(async () => ({
+    activeProjectId: null,
+    uploadLimit: 100 * 1024 * 1024,
+    interactiveCaptureSupported: false,
+    displayCaptureSupported: true,
+    platform: "windows",
+  })),
+};
+
 describe("QuickCaptureApp", () => {
+  it("records the screen from a small bar and attaches the recording to the kept draft", async () => {
+    stubObjectUrls();
+    const user = userEvent.setup();
+    let finish: (reachedLimit: boolean) => void = () => {};
+    const stop = vi.fn(() => finish(false));
+    const client = makeClient({
+      ...onWindows,
+      recordDisplay: vi.fn(async () => ({
+        stop,
+        finished: new Promise<{ file: File; reachedLimit: boolean }>((done) => {
+          finish = (reachedLimit) =>
+            done({
+              file: new File(["film"], "recording-1.webm", {
+                type: "video/webm",
+              }),
+              reachedLimit,
+            });
+        }),
+      })),
+    });
+    render(<QuickCaptureApp client={client} />);
+    await user.type(screen.getByRole("textbox", { name: "Note" }), "It jumps");
+    await user.click(await screen.findByRole("button", { name: "Record" }));
+
+    const stopButton = await screen.findByRole("button", { name: "Stop" });
+    fireEvent.keyDown(stopButton, { key: "Escape" });
+    expect(client.hide).not.toHaveBeenCalled();
+    // fireEvent answers false when the page keeps the engine from acting on it.
+    expect(fireEvent.keyDown(stopButton, { key: "F5" })).toBe(false);
+    expect(fireEvent.keyDown(stopButton, { key: "r", ctrlKey: true })).toBe(
+      false,
+    );
+    expect(fireEvent.contextMenu(stopButton)).toBe(false);
+    expect(fireEvent.keyDown(stopButton, { key: "Enter" })).toBe(true);
+    await user.click(stopButton);
+    await screen.findByRole("button", { name: "Preview recording-1.webm" });
+    // Blank space offers no engine menu, and so no Refresh; a text field does.
+    expect(fireEvent.contextMenu(document.body)).toBe(false);
+    expect(
+      fireEvent.contextMenu(screen.getByRole("textbox", { name: "Note" })),
+    ).toBe(true);
+    // Stopping gives the keyboard back, and the recording is not saved yet.
+    expect(fireEvent.keyDown(document.body, { key: "F5" })).toBe(false);
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    await user.click(
+      screen.getByRole("button", { name: "Save to Scratchpad" }),
+    );
+
+    await waitFor(() => expect(client.submit).toHaveBeenCalled());
+    expect(vi.mocked(client.submit).mock.calls[0]![0]).toMatchObject({
+      body: "It jumps",
+      images: [{ filename: "recording-1.webm", dataBase64: btoa("film") }],
+    });
+    await waitFor(() =>
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:recording"),
+    );
+  });
+
+  it("attaches a recording that stopped at the limit and says so", async () => {
+    stubObjectUrls();
+    const user = userEvent.setup();
+    const client = makeClient({
+      ...onWindows,
+      recordDisplay: vi.fn(async () => ({
+        stop: vi.fn(),
+        finished: Promise.resolve({
+          file: new File(["film"], "recording-1.webm", { type: "video/webm" }),
+          reachedLimit: true,
+        }),
+      })),
+    });
+    render(<QuickCaptureApp client={client} />);
+    await user.click(await screen.findByRole("button", { name: "Record" }));
+    expect((await screen.findByRole("status")).textContent).toContain("limit");
+    screen.getByText("recording-1.webm");
+  });
+
+  it.each(["Screenshot", "Record"])(
+    "keeps the draft when no screen is chosen for %s",
+    async (action) => {
+      const user = userEvent.setup();
+      const client = makeClient(onWindows);
+      render(<QuickCaptureApp client={client} />);
+      const note = screen.getByRole<HTMLTextAreaElement>("textbox", {
+        name: "Note",
+      });
+      await user.type(note, "Keep me");
+      await user.click(await screen.findByRole("button", { name: action }));
+      expect((await screen.findByRole("status")).textContent).toContain(
+        "No screen or window was chosen",
+      );
+      expect(note.value).toBe("Keep me");
+      expect(client.captureScreenshot).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["Screenshot", "Record"])("says why %s failed", async (action) => {
+    const user = userEvent.setup();
+    const fails = vi.fn(async () => {
+      throw new Error("The screen gave no picture.");
+    });
+    const client = makeClient({
+      ...onWindows,
+      captureDisplay: fails,
+      recordDisplay: fails,
+    });
+    render(<QuickCaptureApp client={client} />);
+    await user.click(await screen.findByRole("button", { name: action }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "The screen gave no picture.",
+    );
+  });
+
+  it("keeps the web engine's own wording out of a failure", async () => {
+    const user = userEvent.setup();
+    const fails = vi.fn(async () => {
+      throw new DOMException("Could not start source", "NotReadableError");
+    });
+    const client = makeClient({ ...onWindows, recordDisplay: fails });
+    render(<QuickCaptureApp client={client} />);
+    await user.click(await screen.findByRole("button", { name: "Record" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(
+      "The system could not start the capture.",
+    );
+    expect(alert.textContent).not.toContain("Could not start source");
+  });
+
+  it("attaches only videos ticketd can play", async () => {
+    stubObjectUrls();
+    render(<QuickCaptureApp client={makeClient()} />);
+    fireEvent.change(screen.getByLabelText("Attach images or videos"), {
+      target: {
+        files: [
+          new File(["a"], "clip.mkv", { type: "video/x-matroska" }),
+          new File(["b"], "phone.mov", { type: "video/quicktime" }),
+        ],
+      },
+    });
+    await screen.findByRole("button", { name: "Preview phone.mov" });
+    expect(screen.queryByText("clip.mkv")).toBeNull();
+  });
+
+  it("lays No preview under a staged video, for when the engine draws nothing", async () => {
+    stubObjectUrls();
+    render(<QuickCaptureApp client={makeClient()} />);
+    fireEvent.change(screen.getByLabelText("Attach images or videos"), {
+      target: {
+        files: [new File(["b"], "phone.mov", { type: "video/quicktime" })],
+      },
+    });
+    const card = await screen.findByRole("button", {
+      name: "Preview phone.mov",
+    });
+    const video = card.querySelector("video")!;
+    // What makes WebKit draw the first frame.
+    expect(video.getAttribute("preload")).toBe("auto");
+    expect(video.getAttribute("src")).toBe("blob:recording");
+    // The words wait, so a video that is still loading does not flash them.
+    expect(card.textContent).toBe("");
+    await waitFor(() => expect(card.textContent).toBe("No preview"));
+  });
+
+  it("offers Record only where the page can capture the screen", async () => {
+    render(<QuickCaptureApp client={makeClient()} />);
+    await screen.findByRole("button", { name: "Screenshot" });
+    expect(screen.queryByRole("button", { name: "Record" })).toBeNull();
+  });
+
   it("offers tags under # in a note and sends the chosen one", async () => {
     const user = userEvent.setup();
     const client = makeClient({

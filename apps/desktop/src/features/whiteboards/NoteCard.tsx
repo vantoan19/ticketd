@@ -1,9 +1,10 @@
-import { memo } from "react";
+import { memo, type SyntheticEvent } from "react";
 import ReactMarkdown, {
   defaultUrlTransform,
   type Components,
 } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { AttachmentLink } from "@/features/attachments/AttachmentLink";
 import { boldOnly } from "@/features/markdown/bold-only";
 import { htmlAsText } from "@/features/markdown/html-as-text";
 import { useInlineImage } from "@/features/markdown/use-inline-image";
@@ -108,7 +109,7 @@ function NotePicture({ uri, alt }: { uri: string; alt: string }) {
   );
 }
 
-const components: Components = {
+const components = {
   img: ({ src, alt }) => (
     <NotePicture uri={String(src ?? "")} alt={alt ?? ""} />
   ),
@@ -118,6 +119,22 @@ const components: Components = {
       {String(children) === href ? href.replace(/^https?:\/\//, "") : children}
     </u>
   ),
+} satisfies Components;
+
+const stop = (event: SyntheticEvent) => event.stopPropagation();
+
+/** On an open board a file's link does open it: a recording is only a link. */
+const openComponents: Components = {
+  ...components,
+  a: ({ href, children }) =>
+    href?.startsWith("ticketd://attachment/") ? (
+      // The card's own click selects the note.
+      <span className="nodrag nopan" onClick={stop} onDoubleClick={stop}>
+        <AttachmentLink uri={href}>{children}</AttachmentLink>
+      </span>
+    ) : (
+      components.a({ href, children })
+    ),
 };
 
 /**
@@ -127,16 +144,19 @@ const components: Components = {
 const NoteText = memo(function NoteText({
   body,
   mark,
+  opens = false,
 }: {
   body: string;
   mark?: string | undefined;
+  /** Files open from their links. */
+  opens?: boolean;
 }) {
   return (
     <ReactMarkdown
       remarkPlugins={
         mark ? [...remarkPlugins, markedWords(mark)] : remarkPlugins
       }
-      components={components}
+      components={opens ? openComponents : components}
       urlTransform={urlTransform}
     >
       {body}
@@ -192,7 +212,9 @@ export function NoteCard({
       style={{ left: note.x, top: note.y, width: note.width }}
     >
       <div className="wb-md">
-        {writer ?? <NoteText body={note.body} mark={mark} />}
+        {writer ?? (
+          <NoteText body={note.body} mark={mark} opens={Boolean(onOpenLink)} />
+        )}
       </div>
       {Boolean(note.tags?.length || links?.length || note.author) && (
         <footer className="wb-note-foot">

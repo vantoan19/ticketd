@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  startDisplayRecording,
+  takeDisplayPicture,
+  type DisplayRecording,
+} from "./display-capture";
 import { invoke } from "@/lib/api/bridge-failure";
 import { client as ticketClient, type Project } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
@@ -27,6 +32,7 @@ export const QuickCaptureContextSchema = z.object({
   activeProjectId: z.string().nullable(),
   uploadLimit: z.number(),
   interactiveCaptureSupported: z.boolean(),
+  displayCaptureSupported: z.boolean(),
   platform: z.string(),
 });
 export type QuickCaptureContext = z.infer<typeof QuickCaptureContextSchema>;
@@ -105,6 +111,10 @@ export type QuickCaptureClient = {
   setBlurGuard: (suppressed: boolean) => Promise<void>;
   resize: (height: number) => Promise<void>;
   captureScreenshot: () => Promise<ScreenCaptureResult>;
+  /** A picture of the screen or window the person picks, or null if they pick none. */
+  captureDisplay: () => Promise<File | null>;
+  /** Records what the person picks until it is stopped or reaches the upload limit. */
+  recordDisplay: (uploadLimit: number) => Promise<DisplayRecording | null>;
   screenCapturePermission: () => Promise<ScreenCapturePermission>;
   openScreenCaptureSettings: () => Promise<void>;
   settings: () => Promise<QuickCaptureSettings>;
@@ -119,6 +129,10 @@ export type QuickCaptureClient = {
 function hasTauri(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
+
+/** Readies the native window for the web engine's screen capture, or puts it back. */
+const setDisplayCapture = (stage: "idle" | "picking" | "recording") =>
+  invoke<void>("quick_capture_set_display_capture", { stage });
 
 export const defaultQuickCaptureClient: QuickCaptureClient = {
   async context() {
@@ -156,6 +170,34 @@ export const defaultQuickCaptureClient: QuickCaptureClient = {
     if (!hasTauri()) return { status: "unsupported" };
     const raw = await invoke<unknown>("quick_capture_screenshot");
     return ScreenCaptureResultSchema.parse(raw);
+  },
+  async captureDisplay() {
+    try {
+      await setDisplayCapture("picking");
+      return await takeDisplayPicture();
+    } finally {
+      await setDisplayCapture("idle");
+    }
+  },
+  async recordDisplay(uploadLimit) {
+    let recording: DisplayRecording | null = null;
+    try {
+      await setDisplayCapture("picking");
+      recording = await startDisplayRecording(uploadLimit);
+      if (!recording) {
+        await setDisplayCapture("idle");
+        return null;
+      }
+      await setDisplayCapture("recording");
+    } catch (reason) {
+      recording?.stop();
+      await setDisplayCapture("idle");
+      throw reason;
+    }
+    return {
+      stop: recording.stop,
+      finished: recording.finished.finally(() => setDisplayCapture("idle")),
+    };
   },
   async screenCapturePermission() {
     if (!hasTauri()) return { supported: false, status: "unknown" };
