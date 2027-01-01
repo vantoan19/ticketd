@@ -1,5 +1,6 @@
 //! Reviewed Jira and Confluence calls. All I/O and approvals belong to the broker.
 
+mod blocks;
 mod projection;
 #[cfg(test)]
 mod tests;
@@ -7,7 +8,9 @@ mod tests;
 use serde_json::{Value, json};
 use ticketd_core::{
     connector_calls::{ConnectorApprovalPreview, ConnectorChangePassage},
-    connector_setup::{ATLASSIAN_TOOLS, ConnectorId, PluginConnectorId, ToolKind, atlassian_tool},
+    connector_setup::{
+        ATLASSIAN_TOOLS, ConnectorId, PluginConnectorId, ToolKind, accepts_requests, atlassian_tool,
+    },
 };
 
 use super::{
@@ -15,13 +18,14 @@ use super::{
 };
 use crate::reads::{
     ComparisonSource, Input, ItemName, PreparedChange, PreparedRead, ReadAnswer, ReadError,
-    ReadTool, heading_above, named,
+    ReadTool, named,
     remote::{RemoteConnector, SessionProbeError},
 };
 
 const JIRA_SEARCH: &str = "searchJiraIssuesUsingJql";
 const JIRA_ISSUE: &str = "getJiraIssue";
 const JIRA_COMMENTS: &str = "listJiraIssueComments";
+const JIRA_STATUSES: &str = "listJiraIssueTransitions";
 const JIRA_CREATE: &str = "createJiraIssue";
 const JIRA_EDIT: &str = "editJiraIssue";
 const JIRA_STATUS: &str = "transitionJiraIssue";
@@ -32,7 +36,7 @@ const CONFLUENCE_COMMENTS: &str = "listConfluenceComments";
 const CONFLUENCE_CREATE: &str = "createConfluenceContent";
 const CONFLUENCE_EDIT: &str = "updateConfluenceContent";
 const CONFLUENCE_COMMENT: &str = "createConfluenceComment";
-const MAX_PASSAGES: usize = 32;
+const MAX_BLOCKS: usize = 32;
 
 impl RemoteConnector for Atlassian {
     fn id(&self) -> ConnectorId {
@@ -128,7 +132,15 @@ impl RemoteConnector for Atlassian {
                 let key = required_issue(&input)?;
                 (issue_link(&site, key), format!("comments on {key}"))
             }
-            CONFLUENCE_PAGE => (page()?, "a page".to_owned()),
+            JIRA_STATUSES => {
+                let key = required_issue(&input)?;
+                (issue_link(&site, key), format!("next statuses of {key}"))
+            }
+            CONFLUENCE_PAGE => {
+                let page = (page()?, "a page".to_owned());
+                input.entry("format").or_insert_with(|| json!("markdown"));
+                page
+            }
             CONFLUENCE_COMMENTS => (page()?, "comments on a page".to_owned()),
             JIRA_SEARCH => (site, "issues".to_owned()),
             CONFLUENCE_SEARCH => (site, "pages".to_owned()),
@@ -140,6 +152,28 @@ impl RemoteConnector for Atlassian {
             target,
             input,
         })
+    }
+
+    fn read_arguments(&self, tool: &str, _: &Value, mut input: Input) -> Result<Input, ReadError> {
+        match tool {
+            // An edit is compared with these, so don't rely on the default view.
+            JIRA_ISSUE => {
+                input.insert("fields".into(), json!(["summary", "status", "description"]));
+            }
+            CONFLUENCE_PAGE => {
+                for (field, wire) in [("pageId", "contentId"), ("format", "content_format")] {
+                    let value = input.remove(field).ok_or_else(invalid)?;
+                    input.insert(wire.into(), value);
+                }
+                input.insert("detail".into(), json!("full"));
+            }
+            CONFLUENCE_COMMENTS => {
+                let page = input.remove("pageId").ok_or_else(invalid)?;
+                input.insert("content-id".into(), page);
+            }
+            _ => {}
+        }
+        Ok(input)
     }
 
     fn prepare_change(&self, tool: &str, input: Input) -> Result<PreparedChange, ReadError> {
@@ -173,26 +207,27 @@ impl RemoteConnector for Atlassian {
         let comparison = related_read
             .map(|(tool, key)| {
                 let target = input.get(key).cloned().ok_or_else(invalid)?;
+                let mut read = Input::from_iter([
+                    ("cloudId".into(), Value::String(site.clone())),
+                    (key.into(), target),
+                ]);
+                if tool == CONFLUENCE_PAGE {
+                    read.insert("format".into(), json!("html"));
+                }
                 Ok::<_, ReadError>(ComparisonSource {
                     snapshot_fields: Vec::new(),
+                    names_only: false,
                     tool: tool.into(),
-                    input: Input::from_iter([
-                        ("cloudId".into(), Value::String(site.clone())),
-                        (key.into(), target),
-                    ]),
+                    input: read,
                 })
             })
             .transpose()?;
-        if tool == CONFLUENCE_EDIT {
-            let edits = input.remove("passages").ok_or_else(invalid)?;
-            unique_passage_edits(&edits)?;
-            input.insert("contentUpdates".into(), edits);
-        }
         let preview = if comparison.is_none() {
             Some(change_preview(tool, &input)?)
         } else {
             None
         };
+        let input = wire_change(tool, input)?;
         Ok(PreparedChange {
             action: match tool {
                 JIRA_CREATE => "create an issue",
@@ -215,7 +250,7 @@ impl RemoteConnector for Atlassian {
 
     fn compared_item(&self, change: &PreparedChange, current: &ReadAnswer) -> Option<ItemName> {
         let item: Value = serde_json::from_str(&current.text).ok()?;
-        if change.input.contains_key("contentUpdates") {
+        if change.input.contains_key("edits") {
             ItemName::titled(value_text(item.get("title"))?)
         } else {
             ItemName::keyed(value_text(item.get("summary"))?)
@@ -231,7 +266,7 @@ impl RemoteConnector for Atlassian {
             return Err(incomplete());
         }
         let current: Value = serde_json::from_str(&current.text).map_err(|_| incomplete())?;
-        if change.input.contains_key("contentUpdates") {
+        if change.input.contains_key("edits") {
             compare_page(change, &current)
         } else {
             compare_issue(change, &current)
@@ -245,10 +280,10 @@ impl RemoteConnector for Atlassian {
     fn project_change(
         &self,
         call: &PreparedChange,
-        approved: &[ConnectorChangePassage],
+        _: &[ConnectorChangePassage],
         result: Value,
     ) -> Result<ReadAnswer, ReadError> {
-        projection::change(call, approved, result)
+        projection::change(call, result)
     }
 }
 
@@ -290,40 +325,61 @@ fn schema(tool: &str) -> Value {
     let required = match tool {
         JIRA_SEARCH => add(&mut fields, &["jql"]),
         CONFLUENCE_SEARCH => add(&mut fields, &["cql"]),
-        JIRA_ISSUE | JIRA_COMMENTS => add(&mut fields, &["issueIdOrKey"]),
-        CONFLUENCE_PAGE | CONFLUENCE_COMMENTS => add(&mut fields, &["pageId"]),
+        JIRA_ISSUE | JIRA_COMMENTS | JIRA_STATUSES => add(&mut fields, &["issueIdOrKey"]),
+        CONFLUENCE_PAGE => {
+            fields.insert("format".into(), json!({
+                "type":"string","enum":["markdown","html"],
+                "description":"Use html before changing the page. It shows the ID of each block. Without it, the page comes as Markdown."
+            }));
+            add(&mut fields, &["pageId"])
+        }
+        CONFLUENCE_COMMENTS => add(&mut fields, &["pageId"]),
         JIRA_CREATE => {
             fields.insert("description".into(), text());
-            add(&mut fields, &["projectKey", "issueTypeName", "summary"])
+            add(&mut fields, &["projectKey", "issueType", "summary"])
         }
         JIRA_EDIT => {
             let mut issue_fields = object(json!({"summary":text(),"description":text()}), &[]);
             issue_fields["minProperties"] = json!(1);
             fields.insert("fields".into(), issue_fields);
+            fields.insert("contentFormat".into(), json!({
+                "type":"string","enum":["markdown","html"],
+                "description":"The description's format. Use html when the issue's own description is HTML."
+            }));
             let mut required = add(&mut fields, &["issueIdOrKey"]);
             required.push("fields");
             required
         }
         JIRA_STATUS => {
-            fields.insert("transition".into(), object(json!({"id":text()}), &["id"]));
-            let mut required = add(&mut fields, &["issueIdOrKey"]);
-            required.push("transition");
+            let required = add(&mut fields, &["issueIdOrKey", "status"]);
+            fields["status"]["description"] = json!(
+                "The name of the status to move to. listJiraIssueTransitions gives the choices."
+            );
             required
         }
         JIRA_COMMENT => add(&mut fields, &["issueIdOrKey", "commentBody"]),
         CONFLUENCE_CREATE => add(&mut fields, &["spaceId", "title", "body"]),
         CONFLUENCE_EDIT => {
-            fields.insert("version".into(), json!({"type":"integer","minimum":1}));
             fields.insert(
-                "passages".into(),
+                "blocks".into(),
                 json!({
-                    "type":"array","minItems":1,"maxItems":MAX_PASSAGES,"items":object(
-                        json!({"old":text(),"new":{"type":"string"}}), &["old","new"]
-                    )
+                    "type":"array","minItems":1,"maxItems":MAX_BLOCKS,"items":object(json!({
+                        "id":{
+                            "type":"string","pattern":"^[A-Za-z0-9-]{1,64}$",
+                            "description":"The data-local-id of the block to change."
+                        },
+                        "html":{
+                            "type":"string",
+                            "description":"The whole block as it should be. Keep its data-local-id. Leave this empty to remove the block, or add a new block after it to insert one."
+                        }
+                    }), &["id","html"])
                 }),
             );
-            let mut required = add(&mut fields, &["pageId"]);
-            required.extend(["version", "passages"]);
+            let mut required = add(&mut fields, &["pageId", "snapshot"]);
+            fields["snapshot"]["description"] = json!(
+                "The snapshot from reading the page as html. Another edit makes it out of date."
+            );
+            required.push("blocks");
             required
         }
         CONFLUENCE_COMMENT => add(&mut fields, &["pageId", "commentBody"]),
@@ -349,48 +405,49 @@ fn comparison_read(tool: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
+/// A live tool must take a full request exactly as ticketd would send it.
 pub(super) fn supports(tool: &str, schema: &Value) -> bool {
-    let visible = self::schema(tool);
-    let Some(fields) = visible.get("properties").and_then(Value::as_object) else {
-        return false;
-    };
-    let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
-        return false;
-    };
     schema.get("type").and_then(Value::as_str) == Some("object")
-        && fields.keys().all(|field| {
-            let wire = if field == "passages" {
-                "contentUpdates"
-            } else {
-                field
-            };
-            let expected = fields[field].get("type");
-            properties.get(wire).and_then(|actual| actual.get("type")) == expected
-        })
-        && (tool != CONFLUENCE_EDIT
-            || ["old", "new"].into_iter().all(|key| {
-                properties["contentUpdates"]
-                    .pointer(&format!("/items/properties/{key}/type"))
-                    .and_then(Value::as_str)
-                    == Some("string")
-            }))
-        && comparison_input_supported(tool, schema)
+        && sample_request(tool)
+            .is_ok_and(|request| accepts_requests(schema, &[Value::Object(request)]))
 }
 
-fn comparison_input_supported(tool: &str, schema: &Value) -> bool {
-    let (key, target) = match tool {
-        JIRA_ISSUE => ("issueIdOrKey", "TEAM-12"),
-        CONFLUENCE_PAGE => ("pageId", "718"),
-        _ => return true,
+/// A request with every field ticketd can fill in for this tool.
+fn sample_request(tool: &str) -> Result<Input, ReadError> {
+    let mut input = match tool {
+        JIRA_SEARCH => json!({"jql": "project = TEAM"}),
+        CONFLUENCE_SEARCH => json!({"cql": "type = page"}),
+        JIRA_ISSUE | JIRA_COMMENTS | JIRA_STATUSES => json!({"issueIdOrKey": "TEAM-12"}),
+        CONFLUENCE_PAGE | CONFLUENCE_COMMENTS => json!({"pageId": "718"}),
+        JIRA_CREATE => json!({
+            "projectKey": "TEAM", "issueType": "Task", "summary": "Title", "description": "Text"
+        }),
+        JIRA_EDIT => json!({
+            "issueIdOrKey": "TEAM-12", "fields": {"summary": "Title", "description": "Text"}
+        }),
+        JIRA_STATUS => json!({"issueIdOrKey": "TEAM-12", "status": "Done"}),
+        JIRA_COMMENT => json!({"issueIdOrKey": "TEAM-12", "commentBody": "Text"}),
+        CONFLUENCE_CREATE => json!({"spaceId": "65", "title": "Title", "body": "Text"}),
+        CONFLUENCE_EDIT => json!({
+            "pageId": "718", "snapshot": "v:4", "blocks": [
+                {"id": "839168a7-9cc1", "html": "<p>Text</p>"}, {"id": "a61945bc-d732", "html": ""}
+            ]
+        }),
+        CONFLUENCE_COMMENT => json!({"pageId": "718", "commentBody": "Text"}),
+        _ => return Err(invalid()),
     };
-    let input = Input::from_iter([
-        ("cloudId".into(), json!("https://sample.atlassian.net")),
-        (key.into(), json!(target)),
-    ]);
-    Atlassian.prepare_read(tool, input).is_ok_and(|prepared| {
-        jsonschema::validator_for(schema)
-            .is_ok_and(|validator| validator.is_valid(&Value::Object(prepared.input)))
-    })
+    input["cloudId"] = json!("https://sample.atlassian.net");
+    let Value::Object(input) = input else {
+        return Err(invalid());
+    };
+    if Atlassian.kind(tool) == ToolKind::Read {
+        let read = Atlassian.prepare_read(tool, input)?;
+        Atlassian.read_arguments(tool, &Value::Null, read.input)
+    } else {
+        Atlassian
+            .prepare_change(tool, input)
+            .map(|change| change.input)
+    }
 }
 
 fn validate(tool: &str, input: &Input) -> Result<(), ReadError> {
@@ -466,7 +523,7 @@ fn change_preview(tool: &str, input: &Input) -> Result<ConnectorApprovalPreview,
     };
     match tool {
         JIRA_CREATE => {
-            let kind = get("issueTypeName")?;
+            let kind = get("issueType")?;
             let description = value_text(input.get("description")).unwrap_or_default();
             Ok(ConnectorApprovalPreview::Page {
                 title: get("summary")?,
@@ -484,52 +541,48 @@ fn change_preview(tool: &str, input: &Input) -> Result<ConnectorApprovalPreview,
     }
 }
 
-fn unique_passage_edits(edits: &Value) -> Result<(), ReadError> {
-    let edits = edits.as_array().ok_or_else(invalid)?;
-    let mut anchors = std::collections::HashSet::new();
-    for edit in edits {
-        let old = value_text(edit.get("old")).ok_or_else(invalid)?;
-        let new = value_text(edit.get("new")).ok_or_else(invalid)?;
-        if old.trim().is_empty() || old == new || !anchors.insert(old) {
-            return Err(invalid());
-        }
-    }
-    Ok(())
-}
-
 fn compare_page(
     change: &PreparedChange,
     current: &Value,
 ) -> Result<Vec<ConnectorChangePassage>, ReadError> {
-    if current.get("version") != change.input.get("version") {
+    // Atlassian refuses an edit with an outdated token as well. Checking it here
+    // keeps the person from approving one.
+    if current.get("snapshot") != change.input.get("snapshotToken") {
         return Err(incomplete());
     }
-    let markdown = value_text(current.get("markdown")).ok_or_else(incomplete)?;
+    let html = value_text(current.get("html")).ok_or_else(incomplete)?;
+    let page = blocks::Page::new(html).ok_or_else(incomplete)?;
     let edits = change
         .input
-        .get("contentUpdates")
+        .get("edits")
         .and_then(Value::as_array)
         .ok_or_else(incomplete)?;
-    let mut touched = Vec::new();
+    let mut touched: Vec<std::ops::Range<usize>> = Vec::new();
     edits
         .iter()
         .map(|edit| {
-            let old = value_text(edit.get("old")).ok_or_else(incomplete)?;
-            let new = value_text(edit.get("new")).ok_or_else(incomplete)?;
-            let start = markdown.find(old).ok_or_else(incomplete)?;
-            let end = start + old.len();
-            // An overlapping second match still makes this anchor ambiguous.
-            let next = start + old.chars().next().ok_or_else(incomplete)?.len_utf8();
-            if markdown[next..].contains(old)
-                || touched.iter().any(|(from, to)| start < *to && *from < end)
+            let block = value_text(edit.get("localId"))
+                .and_then(|id| page.block(id))
+                .ok_or_else(incomplete)?;
+            if touched
+                .iter()
+                .any(|other| block.start < other.end && other.start < block.end)
             {
-                return Err(incomplete());
+                return Err(ReadError::invalid(
+                    "Change each block once, and not together with a block inside it.",
+                ));
             }
-            touched.push((start, end));
+            touched.push(block.clone());
+            let after = value_text(edit.get("value")).unwrap_or_default();
+            let label = page.heading_above(block.start);
+            let (before, after) = blocks::shown(&html[block], after);
+            if before == after {
+                return Err(ReadError::invalid("The block already reads that way."));
+            }
             Ok(ConnectorChangePassage {
-                label: heading_above(markdown, start),
-                before: old.into(),
-                after: new.into(),
+                label,
+                before,
+                after,
             })
         })
         .collect()
@@ -539,55 +592,122 @@ fn compare_issue(
     change: &PreparedChange,
     issue: &Value,
 ) -> Result<Vec<ConnectorChangePassage>, ReadError> {
-    if let Some(fields) = change.input.get("fields").and_then(Value::as_object) {
-        return fields
-            .iter()
-            .map(|(field, proposed)| {
-                let old = issue.get(field).ok_or_else(incomplete)?;
-                let display = |value: &Value| -> Result<String, ReadError> {
-                    match value {
-                        Value::Null if field == "description" => Ok(String::new()),
-                        Value::String(text) => Ok(text.clone()),
-                        _ => Err(incomplete()),
-                    }
-                };
-                Ok(ConnectorChangePassage {
-                    label: Some(
-                        if field == "description" {
-                            "Description"
-                        } else {
-                            "Summary"
-                        }
-                        .into(),
-                    ),
-                    before: display(old)?,
-                    after: display(proposed)?,
-                })
-            })
-            .collect();
+    if let Some(status) = change.input.get("targetStatus") {
+        let before = value_text(issue.get("status")).ok_or_else(incomplete)?;
+        let after = value_text(status.get("name")).ok_or_else(invalid)?;
+        if same_status(before, after) {
+            return Err(ReadError::invalid("The issue already has that status."));
+        }
+        return Ok(vec![ConnectorChangePassage {
+            label: Some("Status".into()),
+            before: before.into(),
+            after: after.into(),
+        }]);
     }
-    let after = change
+    let fields = change
         .input
-        .get("transition")
-        .and_then(|value| value_text(value.get("id")))
-        .filter(|id| numeric_id(id))
+        .get("fields")
+        .and_then(Value::as_array)
         .ok_or_else(invalid)?;
-    let current = issue
-        .get("status")
-        .ok_or_else(incomplete)?
-        .as_str()
-        .ok_or_else(incomplete)?;
-    // A transition ID alone does not identify its resulting status. Require the
-    // issue snapshot to establish the exact available transition and new value.
-    let label = issue
-        .get("transitions")
-        .and_then(|transitions| value_text(transitions.get(after)))
-        .ok_or_else(incomplete)?;
-    Ok(vec![ConnectorChangePassage {
-        label: Some("Status".into()),
-        before: current.into(),
-        after: label.into(),
-    }])
+    fields
+        .iter()
+        .map(|field| {
+            let name = value_text(field.get("id")).ok_or_else(invalid)?;
+            let label = match name {
+                "description" => {
+                    // Markdown would silently drop what only HTML can hold.
+                    if issue.get("contentFormat") == Some(&json!("html"))
+                        && change.input.get("contentFormat") != Some(&json!("html"))
+                    {
+                        return Err(rich_description());
+                    }
+                    "Description"
+                }
+                "summary" => "Summary",
+                _ => return Err(invalid()),
+            };
+            let before = match issue.get(name).ok_or_else(incomplete)? {
+                Value::Null if name == "description" => "",
+                Value::String(text) => text,
+                _ => return Err(incomplete()),
+            };
+            Ok(ConnectorChangePassage {
+                label: Some(label.into()),
+                before: before.into(),
+                after: value_text(field.get("value")).ok_or_else(invalid)?.into(),
+            })
+        })
+        .collect()
+}
+
+/// Atlassian finds a status by its name in any case.
+fn same_status(one: &str, other: &str) -> bool {
+    one.to_lowercase() == other.to_lowercase()
+}
+
+/// The request Atlassian takes for a checked change.
+fn wire_change(tool: &str, mut input: Input) -> Result<Input, ReadError> {
+    match tool {
+        JIRA_CREATE if input.contains_key("description") => {
+            input.insert("contentFormat".into(), json!("markdown"));
+        }
+        JIRA_EDIT => {
+            let Some(Value::Object(fields)) = input.remove("fields") else {
+                return Err(invalid());
+            };
+            if fields.contains_key("description") {
+                input
+                    .entry("contentFormat")
+                    .or_insert_with(|| json!("markdown"));
+            } else {
+                input.remove("contentFormat");
+            }
+            let fields: Vec<_> = fields
+                .into_iter()
+                .map(|(id, value)| json!({"id": id, "value": value}))
+                .collect();
+            input.insert("fields".into(), fields.into());
+        }
+        JIRA_STATUS => {
+            let name = input.remove("status").ok_or_else(invalid)?;
+            input.insert("targetStatus".into(), json!({"name": name}));
+        }
+        CONFLUENCE_CREATE => {
+            let space = input.remove("spaceId").ok_or_else(invalid)?;
+            let text = input.remove("body").ok_or_else(invalid)?;
+            input.insert("parent".into(), json!({"spaceId": space}));
+            input.insert("contentType".into(), json!("page"));
+            input.insert("body".into(), json!({"format": "markdown", "value": text}));
+        }
+        CONFLUENCE_EDIT => {
+            let Some(Value::Array(blocks)) = input.remove("blocks") else {
+                return Err(invalid());
+            };
+            let edits: Vec<_> = blocks
+                .iter()
+                .map(|block| match value_text(block.get("html")) {
+                    Some(html) if !html.trim().is_empty() => {
+                        json!({"name": "replaceNode", "localId": block["id"], "value": html})
+                    }
+                    _ => json!({"name": "deleteNode", "localId": block["id"]}),
+                })
+                .collect();
+            for (field, wire) in [("pageId", "contentId"), ("snapshot", "snapshotToken")] {
+                let value = input.remove(field).ok_or_else(invalid)?;
+                input.insert(wire.into(), value);
+            }
+            input.insert("edits".into(), edits.into());
+        }
+        CONFLUENCE_COMMENT => {
+            let page = input.remove("pageId").ok_or_else(invalid)?;
+            let text = input.remove("commentBody").ok_or_else(invalid)?;
+            input.insert("contentId".into(), page);
+            input.insert("commentType".into(), json!("footer"));
+            input.insert("body".into(), json!({"format": "markdown", "value": text}));
+        }
+        _ => {}
+    }
+    Ok(input)
 }
 
 fn invalid() -> ReadError {
@@ -601,6 +721,15 @@ fn incomplete() -> ReadError {
         code: "atlassian_comparison_unavailable",
         why: "The current Jira or Confluence content does not match the proposed change.".into(),
         next: "Read the item again and prepare a fresh change.",
+    }
+}
+
+fn rich_description() -> ReadError {
+    ReadError {
+        code: "atlassian_rich_description",
+        why: "This description holds content that Markdown would drop, such as a panel. Nothing was sent."
+            .into(),
+        next: "Read the issue again and send its description as HTML, with contentFormat set to html.",
     }
 }
 

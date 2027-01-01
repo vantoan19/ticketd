@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use ticketd_core::connector_setup::{
-    ATLASSIAN_ADDRESS, ATLASSIAN_RESOURCE, BrowserGrant, BrowserSignInError,
+    ATLASSIAN_ADDRESS, ATLASSIAN_RESOURCE, ATLASSIAN_TOOLS, BrowserGrant, BrowserSignInError,
     CheckedConnectorSignIn, PendingBrowserSignIn, PluginConnectorId, atlassian_tool,
 };
 use url::Url;
@@ -67,6 +67,14 @@ impl Atlassian {
         }
         let SignIn { account, tools } =
             setup_mcp::check_browser(verify(Self::ADDRESS, &grant.access_token)).await?;
+        let missing: Vec<_> = ATLASSIAN_TOOLS
+            .iter()
+            .map(|reviewed| reviewed.name)
+            .filter(|name| !tools.iter().any(|tool| tool.name == *name))
+            .collect();
+        if !missing.is_empty() {
+            tracing::warn!(tools = ?missing, "Atlassian no longer offers these tools as reviewed");
+        }
         pending.check_with_account(Self::ADDRESS, grant, account, tools)
     }
 }
@@ -145,9 +153,9 @@ struct Identity {
     name: String,
 }
 
-// Only the setup and session probes opt into this envelope. A change receipt
-// must still be checked in full, including any errors outside its data.
-fn setup_payload(result: &Value) -> Option<Value> {
+// Atlassian puts a reply in `data`. Anything beside it, or an error inside it, is
+// a failure: a refused edit still arrives as a successful call.
+fn reply_data(result: &Value) -> Option<Value> {
     let mut payload = mcp_payload(result)?;
     if payload.get("data").is_some() {
         let fields = payload.as_object_mut()?;
@@ -160,7 +168,7 @@ fn setup_payload(result: &Value) -> Option<Value> {
 }
 
 fn identity_from_reply(result: &Value) -> Option<Identity> {
-    let payload = setup_payload(result)?;
+    let payload = reply_data(result)?;
     if let Some(id) = payload.get("accountId") {
         if payload.as_object()?.len() != 1 {
             return None;
@@ -254,7 +262,7 @@ fn normalize_products(products: &mut [Value]) -> Option<()> {
 }
 
 pub(super) fn sites(result: &Value) -> Option<BTreeMap<String, Site>> {
-    let payload = setup_payload(result)?;
+    let payload = reply_data(result)?;
     let entries = payload
         .as_array()
         .or_else(|| payload.get("resources")?.as_array())?;

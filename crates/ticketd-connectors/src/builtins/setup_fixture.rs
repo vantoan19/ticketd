@@ -14,6 +14,16 @@ pub(super) const NOTIFY: &str = "notifications/initialized";
 pub(super) const LIST: &str = "tools/list";
 pub(super) const ACCOUNT: &str = "account";
 
+/// Atlassian's own definitions of these tools, recorded from its service.
+pub(super) fn atlassian_tools(names: &[&str]) -> Vec<Value> {
+    let mut tools: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../builtins/atlassian/adapter/calls/current_tools.json"
+    ))
+    .unwrap();
+    tools.retain(|tool| names.iter().any(|name| tool["name"] == *name));
+    tools
+}
+
 #[derive(Clone)]
 pub(super) enum Response {
     Initialize,
@@ -123,18 +133,25 @@ pub(super) async fn fixture_with(
                     )
                 }
                 Response::AtlassianTools => {
-                    let site = json!({"type":"string"});
-                    let schema = |target: &str| json!({"type":"object","properties":{"cloudId":site,(target):{"type":"string"}}});
-                    ("200 OK", "application/json", String::new(), rpc(json!({"tools":[
-                        {"name":"getAccessibleAtlassianResources","inputSchema":{"type":"object"}},
-                        {"name":"atlassianUserInfo","inputSchema":{"type":"object"}},
-                        {"name":"getJiraIssue","inputSchema":schema("issueIdOrKey")},
-                        {"name":"getConfluenceContent","inputSchema":schema("pageId")},
-                        {"name":"updateConfluenceContent","inputSchema":{"type":"object","properties":{"cloudId":site,"pageId":site,"body":site}}},
-                        {"name":"executeWrite","inputSchema":{"type":"object"}},
-                        {"name":"enrichedSearch","inputSchema":{"type":"object"}},
-                        {"name":"deleteJiraIssue","inputSchema":{"type":"object"}}
-                    ]})))
+                    let mut tools = atlassian_tools(&[
+                        "getAccessibleAtlassianResources", "atlassianUserInfo", "getJiraIssue",
+                        "getConfluenceContent",
+                    ]);
+                    // An edit that replaces a whole page, and tools outside the reviewed list.
+                    tools.extend([
+                        json!({"name":"updateConfluenceContent","inputSchema":{"type":"object","properties":{
+                            "cloudId":{"type":"string"},"contentId":{"type":"string"},"body":{"type":"string"}
+                        }}}),
+                        json!({"name":"executeWrite","inputSchema":{"type":"object"}}),
+                        json!({"name":"enrichedSearch","inputSchema":{"type":"object"}}),
+                        json!({"name":"deleteJiraIssue","inputSchema":{"type":"object"}}),
+                    ]);
+                    (
+                        "200 OK",
+                        "application/json",
+                        String::new(),
+                        rpc(json!({"tools": tools})),
+                    )
                 }
                 Response::AtlassianRead(tool, text) => {
                     assert_eq!(request["params"]["name"], tool);

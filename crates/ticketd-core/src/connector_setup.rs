@@ -19,7 +19,9 @@ pub(crate) use builtins::linear::shared_source::{
     linear_publication_enabled, linear_publication_tool_on,
 };
 pub use builtins::linear::tools::{
-    LINEAR_CHANGES, LINEAR_CREATE_ISSUE, LINEAR_MCP_ADDRESS, LinearChangeTool, linear_change_tool,
+    LINEAR_CHANGES, LINEAR_CREATE_ISSUE, LINEAR_ISSUE_READS, LINEAR_MCP_ADDRESS,
+    LINEAR_READ_COMMENTS, LINEAR_READ_ISSUE, LINEAR_RETRIEVE, LinearAction, LinearChangeTool,
+    LinearIssueRead, linear_change_tool, linear_issue_read,
 };
 pub use builtins::notion::tools::{NotionTool, notion_tool};
 pub(crate) use credentials::BINDING_UNAVAILABLE;
@@ -918,6 +920,8 @@ fn seed_connector_tools(
     let mut inventory: Vec<_> = tools
         .iter()
         .filter_map(|tool| match connector {
+            // Reviewed below, one narrow read at a time.
+            PluginConnectorId::Linear if tool.name == LINEAR_RETRIEVE => None,
             PluginConnectorId::Linear if tool.kind == ToolKind::Read => {
                 Some(crate::connector_calls::ReviewedConnectorTool::new(
                     connector.as_str(),
@@ -939,6 +943,25 @@ fn seed_connector_tools(
         })
         .collect();
     if connector == PluginConnectorId::Linear {
+        if let Some(shape) = tools
+            .iter()
+            .find(|tool| tool.name == LINEAR_RETRIEVE && tool.kind == ToolKind::Read)
+        {
+            inventory.extend(
+                LINEAR_ISSUE_READS
+                    .iter()
+                    .filter(|read| read.supports(&shape.input))
+                    .map(|read| {
+                        crate::connector_calls::ReviewedConnectorTool::new(
+                            connector.as_str(),
+                            read.name,
+                            read.description,
+                            shape.kind,
+                            &shape.input,
+                        )
+                    }),
+            );
+        }
         inventory.extend(
             LINEAR_CHANGES
                 .iter()
@@ -947,6 +970,25 @@ fn seed_connector_tools(
     }
     crate::connector_calls::policy::review(db, connector.as_str(), &inventory, rotate_revision)?;
     Ok(())
+}
+
+/// Whether a tool's schema names every field of these requests and accepts each of them.
+pub fn accepts_requests(schema: &serde_json::Value, requests: &[serde_json::Value]) -> bool {
+    let Some(properties) = schema
+        .get("properties")
+        .and_then(serde_json::Value::as_object)
+    else {
+        return false;
+    };
+    let Ok(validator) = jsonschema::validator_for(schema) else {
+        return false;
+    };
+    requests.iter().all(|request| {
+        request
+            .as_object()
+            .is_some_and(|fields| fields.keys().all(|field| properties.contains_key(field)))
+            && validator.is_valid(request)
+    })
 }
 
 fn connector_workspace_path(db: &rusqlite::Connection) -> Result<PathBuf, Error> {

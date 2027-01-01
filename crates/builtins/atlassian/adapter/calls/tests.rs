@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use super::*;
+use crate::builtins::setup_fixture::atlassian_tools;
 
 const SITE: &str = "https://mori.atlassian.net";
 
@@ -12,49 +13,100 @@ fn mcp(value: Value) -> Value {
     json!({"content": [{"type": "text", "text": value.to_string()}]})
 }
 
+/// The service's own envelope around every reply.
+fn reply(value: Value) -> Value {
+    mcp(json!({"data": value}))
+}
+
+/// Reads an issue as the service answers now, with one description format.
+fn issue(summary: &str, status: &str, description: &str, format: &str) -> ReadAnswer {
+    let read = Atlassian
+        .prepare_read(
+            JIRA_ISSUE,
+            args(json!({"cloudId": SITE, "issueIdOrKey": "APP-21"})),
+        )
+        .unwrap();
+    Atlassian
+        .project_read(
+            &read,
+            reply(json!({
+                "appliedContentFormat": format, "id": "10018", "key": "APP-21",
+                "fields": {
+                    "summary": summary, "description": description,
+                    "status": {"name": status, "statusCategory": {"name": "To Do"}}
+                }
+            })),
+        )
+        .unwrap()
+}
+
+fn read(tool: &str, input: Value) -> PreparedRead {
+    let mut input = args(input);
+    input.insert("cloudId".into(), json!(SITE));
+    Atlassian.prepare_read(tool, input).unwrap()
+}
+
+/// Reads a page the way a change is compared with it.
+fn page(snapshot: &str, html: &str) -> ReadAnswer {
+    let read = read(CONFLUENCE_PAGE, json!({"pageId":"718","format":"html"}));
+    Atlassian
+        .project_read(
+            &read,
+            reply(json!({
+                "id":"718","type":"page","title":"Keyboard launch","status":"current","spaceId":"65",
+                "snapshotToken":snapshot,"detail":"full","body":{"format":"html","value":html},
+                "metadata":{"version":{"by":{"displayName":"Private Person"}}}
+            })),
+        )
+        .unwrap()
+}
+
+const PAGE: &str = concat!(
+    r#"<h1 data-local-id="c1d1">Plan</h1><p data-local-id="a5e1">Ship focus first.</p>"#,
+    r#"<ul data-local-id="b2f4"><li data-local-id="b3a0"><p data-local-id="b4c9">Menu</p></li></ul>"#,
+    r#"<h2 data-local-id="d7e2">Dates</h2><p data-local-id="e8f3">Release: June.</p>"#,
+);
+
+fn change(tool: &str, input: Value) -> PreparedChange {
+    let mut input = args(input);
+    input.insert("cloudId".into(), json!(SITE));
+    Atlassian.prepare_change(tool, input).unwrap()
+}
+
 #[test]
 fn jira_comments_supply_ticket_text_and_the_approved_reply_has_a_link() {
     let connector = Atlassian;
     let read = connector
         .prepare_read(
-            "listJiraIssueComments",
-            args(json!({
-                "cloudId": SITE, "issueIdOrKey": "APP-21"
-            })),
+            JIRA_COMMENTS,
+            args(json!({"cloudId": SITE, "issueIdOrKey": "APP-21"})),
         )
         .unwrap();
-    let source = connector.project_read(&read, mcp(json!({
-        "comments":[{"id":"101","body":"Add a keyboard shortcut.","author":{"emailAddress":"private@example.test"}}],
-        "startAt":0,"total":1
+    let source = connector.project_read(&read, reply(json!({
+        "startAt":0,"maxResults":1,"total":2,"isLast":false,"appliedContentFormat":"markdown",
+        "comments":[{"id":"101","body":"Add a keyboard shortcut.","author":{"displayName":"Private Person"}}]
     }))).unwrap();
     assert!(source.text.contains("Add a keyboard shortcut."));
-    assert!(!source.text.contains("private@example.test"));
+    assert!(source.text.contains(r#""hasMore": true"#));
+    assert!(!source.text.contains("Private Person"));
     assert_eq!(
         source.link.as_deref(),
         Some("https://mori.atlassian.net/browse/APP-21")
     );
 
-    let reply = connector.prepare_change("addOrEditJiraIssueComment", args(json!({
-        "cloudId": SITE, "issueIdOrKey": "APP-21", "commentBody": "Shipped in the keyboard update."
-    }))).unwrap();
-    assert_eq!(
-        reply.input,
-        args(json!({
-            "cloudId": SITE, "issueIdOrKey": "APP-21", "commentBody": "Shipped in the keyboard update."
-        }))
-    );
-    assert!(connector.prepare_change("addOrEditJiraIssueComment", args(json!({
+    let input =
+        json!({"issueIdOrKey": "APP-21", "commentBody": "Shipped in the *keyboard* update."});
+    let comment = change(JIRA_COMMENT, input);
+    assert!(connector.prepare_change(JIRA_COMMENT, args(json!({
         "cloudId": SITE, "issueIdOrKey": "APP-21", "commentBody": "Overwrite", "commentId": "101"
     }))).is_err());
-    let result = connector
-        .project_change(
-            &reply,
-            &[],
-            mcp(json!({
-                "id":"102","body":"Shipped in the keyboard update."
-            })),
-        )
-        .unwrap();
+    // Jira returns the text in its own Markdown.
+    let made = reply(json!({
+        "message":"Comment added to APP-21 successfully","commentId":"102",
+        "body":"Shipped in the _keyboard_ update.","appliedContentFormat":"markdown",
+        "jsmCommentType":"publicComment"
+    }));
+    let result = connector.project_change(&comment, &[], made).unwrap();
     assert_eq!(
         result.link.as_deref(),
         Some("https://mori.atlassian.net/browse/APP-21?focusedCommentId=102")
@@ -62,71 +114,227 @@ fn jira_comments_supply_ticket_text_and_the_approved_reply_has_a_link() {
 }
 
 #[test]
-fn confluence_compares_unique_passages_and_requires_the_fresh_version() {
+fn confluence_shows_each_changed_block_and_requires_the_same_snapshot() {
     let connector = Atlassian;
-    let change = connector
-        .prepare_change(
-            "updateConfluenceContent",
-            args(json!({
-                "cloudId": SITE,"pageId":"718","version":4,
-                "passages":[{"old":"Ship focus first.","new":"Ship focus and shortcuts first."},
-                            {"old":"Release: June.","new":"Release: July."}]
-            })),
+    let edit = |blocks: Value| {
+        change(
+            CONFLUENCE_EDIT,
+            json!({"pageId":"718","snapshot":"v:4","blocks":blocks}),
         )
-        .unwrap();
-    let read = connector
-        .prepare_read(
-            "getConfluenceContent",
-            args(json!({
-                "cloudId": SITE, "pageId": "718"
-            })),
-        )
-        .unwrap();
-    let snapshot = |version, markdown| {
-        connector
-            .project_read(
-                &read,
-                mcp(json!({
-                    "id":"718","title":"Keyboard launch","version":{"number":version},
-                    "body":{"markdown":{"value":markdown}}
-                })),
-            )
-            .unwrap()
     };
-    let markdown = "# Plan\n\nShip focus first.\n\nRelease: June.";
+    let approved = edit(json!([
+        {"id":"a5e1","html":r#"<p data-local-id="a5e1">Ship focus and shortcuts first.</p>"#},
+        {"id":"e8f3","html":""}
+    ]));
     assert_eq!(
-        connector.compare(&change, snapshot(4, markdown)).unwrap(),
-        vec![
-            ConnectorChangePassage {
-                label: Some("Plan".into()),
-                before: "Ship focus first.".into(),
-                after: "Ship focus and shortcuts first.".into()
-            },
-            ConnectorChangePassage {
-                label: Some("Plan".into()),
-                before: "Release: June.".into(),
-                after: "Release: July.".into()
-            },
+        approved.input,
+        args(json!({
+            "cloudId":SITE,"contentId":"718","snapshotToken":"v:4","edits":[
+                {"name":"replaceNode","localId":"a5e1",
+                 "value":r#"<p data-local-id="a5e1">Ship focus and shortcuts first.</p>"#},
+                {"name":"deleteNode","localId":"e8f3"}
+            ]
+        }))
+    );
+    assert_eq!(
+        connector.compare(&approved, page("v:4", PAGE)).unwrap(),
+        [
+            (
+                "Plan",
+                "Ship focus first.",
+                "Ship focus and shortcuts first."
+            ),
+            ("Dates", "Release: June.", ""),
         ]
+        .map(|(label, before, after)| ConnectorChangePassage {
+            label: Some(label.into()),
+            before: before.into(),
+            after: after.into(),
+        })
     );
-    assert!(connector.compare(&change, snapshot(5, markdown)).is_err());
-    assert!(
-        connector
-            .compare(
-                &change,
-                snapshot(4, "Ship focus first. Ship focus first. Release: June.")
-            )
-            .is_err()
+    assert!(connector.compare(&approved, page("v:5", PAGE)).is_err());
+    for blocks in [
+        json!([{"id":"missing","html":"<p>New</p>"}]),
+        json!([{"id":"a5e1","html":"<p>Ship focus first.</p>"}]),
+        json!([{"id":"a5e1","html":"<p>One</p>"},{"id":"a5e1","html":"<p>Two</p>"}]),
+        // The second block is inside the first.
+        json!([{"id":"b2f4","html":""},{"id":"b4c9","html":"<p>New</p>"}]),
+    ] {
+        let edit = edit(blocks);
+        assert!(connector.compare(&edit, page("v:4", PAGE)).is_err());
+    }
+
+    let sent = |value| connector.project_change(&approved, &[], reply(value));
+    let content = |id: &str, status: &str| {
+        json!({
+            "ok":true,"content":{"id":id,"type":"page","title":"Keyboard launch","status":status,"version":{"number":5}},
+            "snapshot":{"token":"v:5"}
+        })
+    };
+    let made = sent(content("718", "current")).unwrap();
+    assert!(made.text.contains(r#""snapshot": "v:5""#));
+    assert_eq!(made.link, Some(approved.place.clone()));
+    let mut live_doc = content("718", "draft");
+    live_doc["content"]["type"] = json!("live_doc");
+    assert!(sent(live_doc).is_ok());
+    for wrong in [
+        content("719", "current"),
+        content("718", "draft"),
+        // A refused edit still arrives as a successful call.
+        json!({"ok":false,"reason":"snapshot_stale","currentSnapshotToken":"v:5"}),
+    ] {
+        assert!(sent(wrong).is_err());
+    }
+}
+
+#[test]
+fn confluence_reads_name_their_page_and_leave_out_people() {
+    let connector = Atlassian;
+    let plain = read(CONFLUENCE_PAGE, json!({"pageId":"718"}));
+    let sent = connector
+        .read_arguments(CONFLUENCE_PAGE, &Value::Null, plain.input.clone())
+        .unwrap();
+    assert_eq!(
+        sent,
+        args(json!({"cloudId":SITE,"contentId":"718","content_format":"markdown","detail":"full"}))
     );
-    assert!(
-        connector
-            .project_change(
-                &change,
-                &[],
-                mcp(json!({"id":"718","version":{"number":5}}))
-            )
-            .is_err()
+    let answer = |id: &str, format: &str| {
+        connector.project_read(
+            &plain,
+            reply(json!({
+                "id":id,"type":"page","title":"Keyboard launch","spaceId":"65","snapshotToken":"v:4",
+                "body":{"format":format,"value":"# Plan"}
+            })),
+        )
+    };
+    assert!(answer("718", "markdown").unwrap().text.contains("# Plan"));
+    assert!(answer("719", "markdown").is_err());
+    assert!(answer("718", "html").is_err());
+    assert!(!page("v:4", PAGE).text.contains("Private Person"));
+
+    let comments = read(CONFLUENCE_COMMENTS, json!({"pageId":"718"}));
+    let listed = |page: &str| {
+        connector.project_read(
+            &comments,
+            reply(json!({
+                "ok":true,"nextCursor":"next","comments":[{
+                    "id":"901","commentType":"footer","parentContentId":page,
+                    "authorAccountId":"private-person","body":{"format":"markdown","value":"Looks **good**."}
+                }]
+            })),
+        )
+    };
+    let found = listed("718").unwrap().text;
+    assert!(found.contains("Looks **good**."));
+    assert!(found.contains(r#""hasMore": true"#));
+    assert!(found.contains("pageId=718&focusedCommentId=901"));
+    assert!(!found.contains("private-person"));
+    assert!(listed("719").is_err());
+
+    let search = read(CONFLUENCE_SEARCH, json!({"cql":"text ~ focus"}));
+    let found = connector
+        .project_read(
+            &search,
+            reply(json!({
+                "results":[
+                    {"id":"718","type":"page","title":"Keyboard launch","excerpt":"Ship focus"},
+                    {"id":"902","type":"attachment","title":"focus.png"}
+                ],
+                "totalSize":4,"hasMore":true,"cursor":"next"
+            })),
+        )
+        .unwrap()
+        .text;
+    assert_eq!(
+        serde_json::from_str::<Value>(&found).unwrap(),
+        json!({
+            "results":[{
+                "id":"718","title":"Keyboard launch",
+                "url":"https://mori.atlassian.net/wiki/pages/viewpage.action?pageId=718"
+            }],
+            "nextPageToken":null,"hasMore":true
+        })
     );
+}
+
+#[test]
+fn confluence_creates_only_the_approved_page_and_comment() {
+    let connector = Atlassian;
+    let new = change(
+        CONFLUENCE_CREATE,
+        json!({"spaceId":"65","title":"Plan","body":"One **line**."}),
+    );
+    assert_eq!(
+        new.input,
+        args(json!({
+            "cloudId":SITE,"parent":{"spaceId":"65"},"contentType":"page","title":"Plan",
+            "body":{"format":"markdown","value":"One **line**."}
+        }))
+    );
+    let made = |title: &str, space: &str| {
+        connector.project_change(
+            &new,
+            &[],
+            reply(json!({
+                "ok":true,"contentType":"page","snapshot":{"token":"v:1"},
+                "content":{"id":"720","type":"page","title":title,"status":"current","spaceId":space}
+            })),
+        )
+    };
+    let page = made("Plan", "65").unwrap();
+    assert!(page.link.unwrap().ends_with("pageId=720"));
+    // Confluence numbers a title that is already taken. The answer gives the real one.
+    assert!(made("Plan (2)", "65").unwrap().text.contains("Plan (2)"));
+    assert!(made("Plan (draft)", "65").is_err());
+    assert!(made("Other", "65").is_err());
+    assert!(made("Plan", "66").is_err());
+
+    let comment = change(
+        CONFLUENCE_COMMENT,
+        json!({"pageId":"718","commentBody":"Looks good."}),
+    );
+    assert_eq!(
+        comment.input,
+        args(json!({
+            "cloudId":SITE,"contentId":"718","commentType":"footer",
+            "body":{"format":"markdown","value":"Looks good."}
+        }))
+    );
+    let made = |page: &str| {
+        let value = json!({
+            "ok":true,"comment":{"id":"901","commentType":"footer","parentContentId":page}
+        });
+        connector.project_change(&comment, &[], reply(value))
+    };
+    let link = made("718").unwrap().link.unwrap();
+    assert!(link.ends_with("pageId=718&focusedCommentId=901"));
+    assert!(made("719").is_err());
+}
+
+#[test]
+fn every_reviewed_tool_fits_the_service_and_a_changed_one_is_refused() {
+    for entry in ATLASSIAN_TOOLS {
+        let [tool] = &atlassian_tools(&[entry.name])[..] else {
+            panic!("{} was not recorded", entry.name)
+        };
+        let schema = &tool["inputSchema"];
+        assert!(supports(entry.name, schema), "{}", entry.name);
+
+        let mut extra = schema.clone();
+        extra["required"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("workspace"));
+        assert!(!supports(entry.name, &extra), "{}", entry.name);
+
+        for field in sample_request(entry.name).unwrap().keys() {
+            let mut renamed = schema.clone();
+            let fields = renamed["properties"].as_object_mut().unwrap();
+            let old = fields.remove(field).unwrap();
+            fields.insert(format!("{field}New"), old);
+            assert!(!supports(entry.name, &renamed), "{} {field}", entry.name);
+        }
+    }
 }
 
 #[test]
@@ -184,113 +392,168 @@ fn an_atlassian_probe_checks_the_same_sites_and_identifies_silent_expiry() {
 #[test]
 fn jira_shows_old_and_new_values_from_the_same_site_and_issue() {
     let connector = Atlassian;
-    let edit = connector
-        .prepare_change(
-            "editJiraIssue",
-            args(json!({
-                "cloudId":SITE,"issueIdOrKey":"APP-21","fields":{"summary":"New keyboard shortcuts"}
-            })),
-        )
-        .unwrap();
-    let issue = connector
-        .prepare_read(
-            "getJiraIssue",
-            args(json!({
-                "cloudId":SITE,"issueIdOrKey":"APP-21"
-            })),
-        )
-        .unwrap();
-    let snapshot = connector
-        .project_read(
-            &issue,
-            mcp(json!({
-                "key":"APP-21","fields":{"summary":"Keyboard draft","status":{"name":"Open"}}
-            })),
+    let edit = change(
+        JIRA_EDIT,
+        json!({"issueIdOrKey":"APP-21","fields":{"description":"New *text*.","summary":"New keyboard shortcuts"}}),
+    );
+    assert_eq!(
+        edit.input,
+        args(json!({
+            "cloudId":SITE,"issueIdOrKey":"APP-21","contentFormat":"markdown","fields":[
+                {"id":"description","value":"New *text*."},
+                {"id":"summary","value":"New keyboard shortcuts"}
+            ]
+        }))
+    );
+    let passages = connector
+        .compare(
+            &edit,
+            issue("Keyboard draft", "To Do", "Old text.", "markdown"),
         )
         .unwrap();
     assert_eq!(
-        connector.compare(&edit, snapshot).unwrap(),
-        vec![ConnectorChangePassage {
-            label: Some("Summary".into()),
-            before: "Keyboard draft".into(),
-            after: "New keyboard shortcuts".into()
-        }]
+        passages,
+        [
+            ("Description", "Old text.", "New *text*."),
+            ("Summary", "Keyboard draft", "New keyboard shortcuts"),
+        ]
+        .map(|(label, before, after)| ConnectorChangePassage {
+            label: Some(label.into()),
+            before: before.into(),
+            after: after.into(),
+        })
     );
-    assert!(
-        connector
-            .project_read(
-                &issue,
-                mcp(json!({"key":"APP-22","fields":{"summary":"Other issue"}}))
-            )
-            .is_err()
-    );
+
+    let edited = |key, summary| {
+        reply(json!({
+            "id":"10018","key":key,"appliedContentFormat":"markdown","fields":{
+                "summary":summary,"description":"New _text_.","status":{"name":"To Do"},
+                "reporter":{"emailAddress":"private@example.test"}
+            }
+        }))
+    };
+    let made = connector
+        .project_change(&edit, &passages, edited("APP-21", "New keyboard shortcuts"))
+        .unwrap();
+    assert!(!made.text.contains("private@example.test"));
+    for wrong in [
+        edited("APP-22", "New keyboard shortcuts"),
+        edited("APP-21", "Keyboard draft"),
+        // A refused edit still arrives as a successful call.
+        reply(json!({
+            "error":"EDIT_FAILED","status":400,"message":"Jira rejected the edit request.",
+            "problems":[{"field":"summary"}]
+        })),
+    ] {
+        assert!(connector.project_change(&edit, &passages, wrong).is_err());
+    }
 }
 
 #[test]
-fn jira_reports_a_transition_only_when_its_approved_status_is_returned() {
+fn jira_creates_an_issue_only_in_the_approved_project() {
     let connector = Atlassian;
-    let input = args(json!({
-        "cloudId":SITE,"issueIdOrKey":"APP-21","transition":{"id":"31"}
-    }));
-    let change = connector.prepare_change(JIRA_STATUS, input).unwrap();
+    let new = change(
+        JIRA_CREATE,
+        json!({"projectKey":"APP","issueType":"Task","summary":"Shortcuts","description":"One **line**."}),
+    );
+    assert_eq!(
+        new.input,
+        args(json!({
+            "cloudId":SITE,"projectKey":"APP","issueType":"Task","summary":"Shortcuts",
+            "description":"One **line**.","contentFormat":"markdown"
+        }))
+    );
+    let made = |value| connector.project_change(&new, &[], reply(value));
+    assert_eq!(
+        made(json!({"id":"10018","key":"APP-22"}))
+            .unwrap()
+            .link
+            .as_deref(),
+        Some("https://mori.atlassian.net/browse/APP-22")
+    );
+    assert!(made(json!({"id":"10018","key":"OTHER-22"})).is_err());
+    assert!(made(json!({"error":"CREATE_FAILED","status":400,"key":"APP-22"})).is_err());
+}
+
+#[test]
+fn jira_asks_for_html_when_markdown_would_drop_part_of_a_description() {
+    let rich = r#"<div data-type="panel-info"><p>In a panel</p></div>"#;
+    let edit = |format: Option<&str>| {
+        let mut input = json!({"issueIdOrKey":"APP-21","fields":{"description":"<p>New text</p>"}});
+        if let Some(format) = format {
+            input["contentFormat"] = json!(format);
+        }
+        change(JIRA_EDIT, input)
+    };
+    let compare = |change: &PreparedChange| {
+        Atlassian.compare(change, issue("Keyboard draft", "To Do", rich, "html"))
+    };
+    assert_eq!(
+        compare(&edit(None)).unwrap_err().code,
+        "atlassian_rich_description"
+    );
+    assert_eq!(compare(&edit(Some("html"))).unwrap()[0].before, rich);
+    // The summary holds no formatting, so it can still change on its own.
+    let summary = change(
+        JIRA_EDIT,
+        json!({"issueIdOrKey":"APP-21","fields":{"summary":"New"}}),
+    );
+    assert!(!summary.input.contains_key("contentFormat"));
+    assert_eq!(compare(&summary).unwrap().len(), 1);
+}
+
+#[test]
+fn jira_reports_a_status_change_only_when_its_approved_status_is_returned() {
+    let connector = Atlassian;
     let read = connector
         .prepare_read(
-            JIRA_ISSUE,
-            change.comparison.as_ref().unwrap().input.clone(),
+            JIRA_STATUSES,
+            args(json!({"cloudId":SITE,"issueIdOrKey":"APP-21"})),
         )
         .unwrap();
-    let issue = connector
-        .project_read(
-            &read,
-            mcp(json!({
-                "key":"APP-21","fields":{"summary":"Keyboard draft","status":{"name":"Open"}},
-                "transitions":[{"id":"31","to":{"name":"Done"}}]
-            })),
-        )
-        .unwrap();
-    let approved = connector.compare(&change, issue).unwrap();
-    let reply = |status| {
-        mcp(json!({
-            "key":"APP-21","fields":{"summary":"Keyboard draft","status":{"name":status}},
-            "transition":{"id":"31"}
-        }))
+    let choices = connector.project_read(&read, reply(json!({"transitions":[
+        {"id":"11","name":"Start","to":{"name":"In Progress","statusCategory":{"key":"indeterminate"}}},
+        {"id":"31","name":"Finish","to":{"name":"Done","statusCategory":{"key":"done"}}}
+    ]}))).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&choices.text).unwrap(),
+        json!({"statuses":["In Progress","Done"]})
+    );
+
+    let finish = change(
+        JIRA_STATUS,
+        json!({"issueIdOrKey":"APP-21","status":"done"}),
+    );
+    assert_eq!(
+        finish.input,
+        args(json!({"cloudId":SITE,"issueIdOrKey":"APP-21","targetStatus":{"name":"done"}}))
+    );
+    let now = |status| issue("Keyboard draft", status, "", "markdown");
+    let approved = connector.compare(&finish, now("To Do")).unwrap();
+    assert_eq!(approved[0].before, "To Do");
+    assert!(connector.compare(&finish, now("Done")).is_err());
+
+    let moved = |status| {
+        let value = json!({
+            "message":"Issue APP-21 transitioned successfully","transitionId":31,"statusName":status
+        });
+        connector.project_change(&finish, &approved, reply(value))
     };
-    assert!(
-        connector
-            .project_change(&change, &approved, reply("Open"))
-            .is_err()
-    );
-    assert!(
-        connector
-            .project_change(&change, &approved, reply("Done"))
-            .is_ok()
-    );
+    assert!(moved("In Progress").is_err());
+    assert!(moved("Done").unwrap().text.contains(r#""status": "Done""#));
 }
 
 #[test]
 fn jira_comparisons_distinguish_no_description_from_the_word_empty() {
-    let connector = Atlassian;
-    let change = connector
-        .prepare_change(
-            JIRA_EDIT,
-            args(json!({
-                "cloudId":SITE,"issueIdOrKey":"APP-21","fields":{"description":"New text"}
-            })),
-        )
-        .unwrap();
-    let read = connector
-        .prepare_read(
-            JIRA_ISSUE,
-            change.comparison.as_ref().unwrap().input.clone(),
-        )
-        .unwrap();
+    let edit = change(
+        JIRA_EDIT,
+        json!({"issueIdOrKey":"APP-21","fields":{"description":"New text"}}),
+    );
     let compare = |description| {
-        let before = connector.project_read(&read, mcp(json!({
-            "key":"APP-21","fields":{"summary":"Keyboard draft","status":{"name":"Open"},"description":description}
-        }))).unwrap();
-        connector.compare(&change, before).unwrap()
+        let current = issue("Keyboard draft", "To Do", description, "markdown");
+        Atlassian.compare(&edit, current).unwrap()
     };
-    assert_ne!(compare(Value::Null), compare(json!("Empty")));
+    assert_ne!(compare(""), compare("Empty"));
 }
 
 #[test]
@@ -331,58 +594,23 @@ fn atlassian_rechecks_product_access_without_depending_on_product_order() {
 #[test]
 fn a_change_names_the_page_by_its_title_and_the_issue_by_the_key_it_was_asked_with() {
     let connector = Atlassian;
-    let page_edit = connector
-        .prepare_change(
-            "updateConfluenceContent",
-            args(json!({
-                "cloudId": SITE,"pageId":"718","version":4,
-                "passages":[{"old":"Ship focus first.","new":"Ship focus and shortcuts first."}]
-            })),
-        )
+    let page_edit = change(
+        CONFLUENCE_EDIT,
+        json!({"pageId":"718","snapshot":"v:4","blocks":[{"id":"a5e1","html":"<p>New</p>"}]}),
+    );
+    let named = connector
+        .compared_item(&page_edit, &page("v:4", PAGE))
         .unwrap();
-    let page = connector
-        .prepare_read(
-            "getConfluenceContent",
-            args(json!({"cloudId": SITE, "pageId": "718"})),
-        )
-        .unwrap();
-    let page_now = connector
-        .project_read(
-            &page,
-            mcp(json!({
-                "id":"718","title":"Keyboard launch","version":{"number":4},
-                "body":{"markdown":{"value":"# Plan\n\nShip focus first."}}
-            })),
-        )
-        .unwrap();
-    let named = connector.compared_item(&page_edit, &page_now).unwrap();
     assert_eq!(named.title, "Keyboard launch");
     assert_eq!(named.target.as_deref(), Some("“Keyboard launch”"));
 
-    let issue_edit = connector
-        .prepare_change(
-            "editJiraIssue",
-            args(json!({
-                "cloudId":SITE,"issueIdOrKey":"APP-21","fields":{"summary":"New keyboard shortcuts"}
-            })),
-        )
-        .unwrap();
+    let issue_edit = change(
+        JIRA_EDIT,
+        json!({"issueIdOrKey":"APP-21","fields":{"summary":"New keyboard shortcuts"}}),
+    );
     assert_eq!(issue_edit.target, "APP-21");
-    let issue = connector
-        .prepare_read(
-            "getJiraIssue",
-            args(json!({"cloudId":SITE,"issueIdOrKey":"APP-21"})),
-        )
-        .unwrap();
-    let issue_now = connector
-        .project_read(
-            &issue,
-            mcp(json!({
-                "key":"APP-21","fields":{"summary":"Keyboard draft","status":{"name":"Open"}}
-            })),
-        )
-        .unwrap();
-    let named = connector.compared_item(&issue_edit, &issue_now).unwrap();
+    let now = issue("Keyboard draft", "Open", "", "markdown");
+    let named = connector.compared_item(&issue_edit, &now).unwrap();
     assert_eq!(named.title, "Keyboard draft");
     assert_eq!(named.target, None);
 }
