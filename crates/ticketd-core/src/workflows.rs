@@ -1666,6 +1666,9 @@ pub struct TicketPlace {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub returns_to: Option<StatusChoice>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub returns_instead: bool,
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision_basis: Option<String>,
@@ -1735,15 +1738,16 @@ pub(crate) fn ticket_place(
     };
     let visit = outcomes::visit(connection, ticket)?;
     let ways = outcomes::ways(connection, owner.as_deref(), &steps, &step)?;
-    let returns_to = if waiting {
-        outcomes::returns_to(connection, ticket, &visit, id, &steps)?
+    let (returns_to, returns_instead) = if waiting {
+        outcomes::waiting_return(connection, ticket, &visit, id, &steps)?
+            .map_or((None, false), |(target, instead)| (Some(target), instead))
     } else if step.kind == crate::Status::InReview
         && !step.outcomes.is_empty()
         && !ways.iter().any(|way| way.way == OutcomeWay::Back)
     {
-        Some(back_fallback(&steps))
+        (Some(back_fallback(&steps)), false)
     } else {
-        None
+        (None, false)
     };
     let decision_basis = if let Some(returns_to) = &returns_to {
         Some(outcomes::decision_basis(&(
@@ -1751,6 +1755,7 @@ pub(crate) fn ticket_place(
             &step.id,
             &returns_to.id,
             returns_to.kind,
+            returns_instead,
         ))?)
     } else if step.kind == crate::Status::InReview && !step.outcomes.is_empty() {
         let fallback = back_fallback(&steps);
@@ -1774,6 +1779,7 @@ pub(crate) fn ticket_place(
         visit: Some(visit),
         ways,
         returns_to,
+        returns_instead,
         decision_basis,
         last_decision,
     }))
