@@ -1207,3 +1207,14 @@ fn a_design_saved_from_the_command_line_here_has_no_chat_to_miss() {
 
     assert_eq!(found.away, None);
 }
+
+#[test]
+fn comments_answered_without_opening_the_design_changed_nothing() {
+    let mut sent = sent();
+
+    sent.say_and_end("1", "The total is big enough.", ChatTurnState::Completed);
+
+    let job = sent.work().remove(0);
+    assert!(job.unchanged);
+    assert_eq!(job.answer.as_deref(), Some("The total is big enough."));
+}
