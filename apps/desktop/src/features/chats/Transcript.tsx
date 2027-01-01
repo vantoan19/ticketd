@@ -229,6 +229,7 @@ import {
 } from "@/features/chats/use-chat-search";
 import {
   isContextInjectionStep,
+  STEP_TOOL_SEARCH_PREFIX,
   visibleStepCount,
   type ChatSearchMatch,
 } from "@/features/chats/chat-transcript-tools";
@@ -1043,10 +1044,12 @@ function StepDetail({
   id,
   step,
   harness,
+  toolNameSearchAnchor,
 }: {
   id: string;
   step: ViewStep;
   harness: string;
+  toolNameSearchAnchor?: string | undefined;
 }) {
   const client = useChatClient();
   const webLink = useWebLinkNavigation();
@@ -1306,7 +1309,7 @@ function StepDetail({
             )
           )}
           {step.kind === "other" && step.description && (
-            <code>{step.target}</code>
+            <code data-chat-search={toolNameSearchAnchor}>{step.target}</code>
           )}
           {output && <pre className="chat-out">{plainOutput(output)}</pre>}
         </>
@@ -1373,7 +1376,20 @@ export const StepRow = memo(function StepRow({
   check?: { result: string; failed: boolean };
   seen?: string | undefined;
 }) {
-  const [open, setOpen] = useState(check?.failed ?? false);
+  const [manuallyOpen, setOpen] = useState(check?.failed ?? false);
+  const activeMatch = useContext(ChatSearchContext)?.active;
+  const source = step.sourceKeys?.[0];
+  const toolNameMatch =
+    !check &&
+    source !== undefined &&
+    activeMatch?.anchor === STEP_TOOL_SEARCH_PREFIX + source
+      ? activeMatch
+      : undefined;
+  const [dismissedMatch, setDismissedMatch] = useState<ChatSearchMatch>();
+  if (dismissedMatch && dismissedMatch !== toolNameMatch) {
+    setDismissedMatch(undefined);
+  }
+  const open = manuallyOpen || Boolean(toolNameMatch && !dismissedMatch);
   const reading = useReading();
   const id = useId();
   const described = useId();
@@ -1602,6 +1618,7 @@ export const StepRow = memo(function StepRow({
       onClick={(event) => {
         reading.keep(event.currentTarget, open ? undefined : id);
         setOpen(!open);
+        setDismissedMatch(open ? toolNameMatch : undefined);
       }}
     >
       {line}
@@ -1663,7 +1680,12 @@ export const StepRow = memo(function StepRow({
         (call?.connector && (call.receipt || step.state !== "done") ? (
           <ConnectorStepDetails id={id} call={call} result={step.result} />
         ) : (
-          <StepDetail id={id} step={namedStep} harness={harness} />
+          <StepDetail
+            id={id}
+            step={namedStep}
+            harness={harness}
+            toolNameSearchAnchor={toolNameMatch?.anchor}
+          />
         ))}
     </>
   );

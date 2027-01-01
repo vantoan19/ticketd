@@ -9731,6 +9731,69 @@ test("finds folded Steps and messages, wraps with Enter and restores focus on Es
   expect(button("Stop")).toBeTruthy();
 });
 
+test("Find opens a Step's hidden tool name and marks the name itself", async () => {
+  const tool = "mcp__browser__snapshot";
+  await open(
+    one({ id: "step-tool-find", title: "Inspect a browser page" }, [
+      youSaid,
+      turnTiming("completed", "2026-11-10T10:00:30Z"),
+      inTurn({
+        id: "tool",
+        at,
+        kind: "steps",
+        steps: [
+          npmBuild,
+          {
+            kind: "other",
+            state: "done",
+            target: tool,
+            description: "Read the browser page",
+          },
+        ],
+      }),
+      inTurn(reply("reply", "Page inspected.")),
+    ]),
+  );
+
+  openMenu("Chat actions");
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: /Find in Chat/ }),
+  );
+  const find = await screen.findByRole("searchbox", { name: "Find in Chat" });
+  expect(conversation().queryByText(tool)).toBeNull();
+  fireEvent.change(find, { target: { value: tool } });
+  expect(screen.getByText("1 of 1")).toBeTruthy();
+  const name = conversation().getByText(tool, { selector: "code" });
+  expect(name.hasAttribute("data-chat-active-match")).toBe(true);
+
+  fireEvent.change(find, { target: { value: "browser" } });
+  expect(screen.getByText("1 of 1")).toBeTruthy();
+  const step = conversation().getByRole("button", {
+    name: "Read the browser page",
+    expanded: false,
+  });
+  expect(step.hasAttribute("data-chat-active-match")).toBe(true);
+  expect(conversation().queryByText(tool)).toBeNull();
+  fireEvent.click(step);
+  expect(conversation().getByText(tool, { selector: "code" })).toBeTruthy();
+
+  fireEvent.change(find, { target: { value: tool } });
+  expect(
+    conversation().getByText(tool).hasAttribute("data-chat-active-match"),
+  ).toBe(true);
+  fireEvent.click(step);
+  expect(conversation().queryByText(tool)).toBeNull();
+  fireEvent.click(step);
+  await waitFor(() =>
+    expect(
+      conversation().getByText(tool).hasAttribute("data-chat-active-match"),
+    ).toBe(true),
+  );
+  fireEvent.change(find, { target: { value: "browser" } });
+  expect(conversation().getByText(tool, { selector: "code" })).toBeTruthy();
+  expect(screen.getByText("1 of 1")).toBeTruthy();
+});
+
 test("finds and marks visible Step wording instead of tooltip-only path segments", async () => {
   const path = "/tooltip-only-prefix/more/nested/source/sample.txt";
   await open(

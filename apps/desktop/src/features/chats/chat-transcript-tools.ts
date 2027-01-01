@@ -39,6 +39,8 @@ export type ChatSearchMatch = {
   stretch?: string;
 };
 
+export const STEP_TOOL_SEARCH_PREFIX = "step-tool:";
+
 const markdown = unified().use(remarkParse).use(remarkGfm);
 const responseText = new WeakMap<ItemOf<"response">, string>();
 const blockTypes = new Set([
@@ -171,7 +173,10 @@ export function findChatMatches(
         row.step.kind === "other" &&
         row.step.description
       ) {
-        add(row.step.target, target);
+        add(row.step.target, {
+          ...target,
+          anchor: STEP_TOOL_SEARCH_PREFIX + row.key,
+        });
       }
     }
     if (row.kind === "progress") add(replyText(row.item), target);
