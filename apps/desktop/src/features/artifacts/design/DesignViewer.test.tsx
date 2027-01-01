@@ -304,6 +304,7 @@ describe("a Design on its canvas", () => {
   it.each([
     ["unavailable", "No picture of this screen."],
     ["stuck", "This page stopped responding. Play still runs it."],
+    ["leaves", "This page leaves by itself. Play still runs it."],
     ["absent", "Not available on this computer"],
   ])(
     "says of a screen that is %s so, and starts no page by itself",
@@ -319,6 +320,18 @@ describe("a Design on its canvas", () => {
       expect(pages()).toEqual([]);
     },
   );
+
+  it("shows a picture the disk did not take, and says why", async () => {
+    const warning = "ticketd can't keep pictures: the disk is full.";
+    backend(design, {
+      status: "ready",
+      url: "data:image/png;base64,AAAA",
+      warning,
+    });
+    render(viewer());
+
+    await screen.findByText(warning);
+  });
 
   it("runs at most four pages where there are no pictures", async () => {
     const many = {

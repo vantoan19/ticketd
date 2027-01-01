@@ -72,6 +72,8 @@ pub struct ArtifactHtmlSession {
     /// The members the bundle reads.
     files: Vec<HeldFile>,
     revoked: AtomicBool,
+    /// A File of the version could not be read when it was asked for.
+    lost: AtomicBool,
 }
 
 /// One member of an open preview.
@@ -243,6 +245,7 @@ impl Workspace {
             bundle,
             files,
             revoked: AtomicBool::new(false),
+            lost: AtomicBool::new(false),
         };
         Ok((pages, session))
     }
@@ -496,15 +499,19 @@ impl ArtifactHtmlSession {
     pub fn read(&self, path: &str) -> Result<AttachmentHtmlEntry, Error> {
         let held = self.held(path)?;
         drop(self.authorize(held)?);
-        let (snapshot, stamp) = held
-            .checked
-            .as_ref()
-            .ok_or_else(|| unavailable(&held.member))?;
-        let file = File::open(snapshot).map_err(|_| unavailable(&held.member))?;
+        let opened = held.checked.as_ref().and_then(|(snapshot, stamp)| {
+            let file = File::open(snapshot).ok()?;
+            Some((snapshot, stamp, file))
+        });
+        let Some((snapshot, stamp, file)) = opened else {
+            self.lost.store(true, Ordering::Release);
+            return Err(unavailable(&held.member));
+        };
         if let Bundle::Zip(zip) = &self.bundle {
             return zip.read(snapshot, &file, path);
         }
         if FileStamp::read(&file)? != *stamp {
+            self.lost.store(true, Ordering::Release);
             return Err(self.changed());
         }
         if held.member.size_bytes > HTML_PREVIEW_BYTES {
@@ -564,6 +571,12 @@ impl ArtifactHtmlSession {
         let written = write_ready();
         drop(gate);
         Ok(written)
+    }
+
+    /// Whether a File this session was asked for could not be read, so that what was
+    /// drawn from its pages may lack it.
+    pub(super) fn lost_a_file(&self) -> bool {
+        self.lost.load(Ordering::Acquire)
     }
 
     /// Whether `path` names a File of this version that is held here.

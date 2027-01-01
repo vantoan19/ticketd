@@ -40,6 +40,8 @@ export type CanvasActions = {
   /** What screens of an imported canvas lack, by the screen's ID. */
   missing?: ReadonlyMap<string, DesignMissing> | undefined;
   report: (id: string, picture: PictureReport) => void;
+  /** Says why pictures are not written to disk. */
+  warn?: ((warning: string) => void) | undefined;
   open: (id: string) => void;
   /** Told of every move of the view and of its coming to rest. */
   watch?: ((watcher: Watcher) => () => void) | undefined;

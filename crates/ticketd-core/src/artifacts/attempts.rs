@@ -2181,11 +2181,15 @@ impl Workspace {
             .map(|chat_id| self.attempt_chat(chat_id))
             .transpose()?
             .flatten();
+        let design = record.design.map(|mut design| {
+            design.missing = self.converted_lacks(&held, &design);
+            design
+        });
         Ok(ArtifactAttemptDetail {
             attempt: record.attempt,
             parts,
             files,
-            design: record.design,
+            design,
             chat,
         })
     }

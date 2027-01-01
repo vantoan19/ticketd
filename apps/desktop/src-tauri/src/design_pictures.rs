@@ -40,7 +40,13 @@ const LARGEST_VIEWPORT: u32 = 4096;
 #[serde(tag = "status", rename_all = "snake_case")]
 pub(crate) enum DesignPicture {
     // The url is a `data:` address of the PNG.
-    Ready { url: String },
+    // `warning` says why the picture was not written to disk.
+    Ready {
+        url: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        warning: Option<String>,
+    },
     // There is none yet: ask again later.
     Later,
     // This screen has none to give: the Design has no page for it, or it was released
@@ -50,16 +56,19 @@ pub(crate) enum DesignPicture {
     Unsupported,
     // Its page never answered twice, so ticketd does not run it by itself.
     Stuck,
+    // Its page reloaded or went to a website twice, so ticketd does not run it again.
+    Leaves,
     // The version holds its page, but the File cannot be read on this computer.
     Absent,
 }
 
 const PNG_URL: &str = "data:image/png;base64,";
 
-fn ready(png: &[u8]) -> DesignPicture {
+fn ready(png: &[u8], warning: Option<&str>) -> DesignPicture {
     let data = base64::engine::general_purpose::STANDARD.encode(png);
     DesignPicture::Ready {
         url: format!("{PNG_URL}{data}"),
+        warning: warning.map(str::to_owned),
     }
 }
 
@@ -160,14 +169,32 @@ pub(crate) struct Pictures {
     queue: Mutex<Queue>,
     more: Notify,
     previews: PreviewHost,
-    /// How often the page of a version's screen never answered, until ticketd restarts.
-    silent: Mutex<HashMap<(String, String), u8>>,
+    /// How often the page of a version's screen hung or left by itself, until ticketd
+    /// restarts.
+    gave_up: Mutex<HashMap<(String, String), GaveUp>>,
     /// Names the next window. A closed window's name is free only once it is gone.
     windows: AtomicUsize,
 }
 
-/// This many times without an answer and a page is not drawn again.
-const STUCK: u8 = 2;
+/// This many times and a page is not drawn again.
+const GIVE_UP: u8 = 2;
+
+#[derive(Default, Clone, Copy)]
+struct GaveUp {
+    silent: u8,
+    left: u8,
+}
+
+impl GaveUp {
+    /// What its screen gets from now on, if the page is not drawn again.
+    fn answer(self) -> Option<DesignPicture> {
+        if self.left >= GIVE_UP {
+            Some(DesignPicture::Leaves)
+        } else {
+            (self.silent >= GIVE_UP).then_some(DesignPicture::Stuck)
+        }
+    }
+}
 
 impl Default for Pictures {
     fn default() -> Self {
@@ -175,7 +202,7 @@ impl Default for Pictures {
             queue: Mutex::default(),
             more: Notify::new(),
             previews: PreviewHost::for_pictures(),
-            silent: Mutex::default(),
+            gave_up: Mutex::default(),
             windows: AtomicUsize::new(0),
         }
     }
@@ -186,30 +213,26 @@ impl Pictures {
         self.queue.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn silences(&self) -> MutexGuard<'_, HashMap<(String, String), u8>> {
-        self.silent.lock().unwrap_or_else(PoisonError::into_inner)
+    fn gave_up(&self) -> MutexGuard<'_, HashMap<(String, String), GaveUp>> {
+        self.gave_up.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Whether the screen's page is one that never answers.
-    fn stuck(&self, job: &Job) -> bool {
+    /// What the screen gets instead, if its page is one that is not drawn again.
+    fn given_up(&self, job: &Job) -> Option<DesignPicture> {
         let page = (job.version.clone(), job.key.screen.clone());
-        self.silences()
-            .get(&page)
-            .is_some_and(|count| *count >= STUCK)
+        self.gave_up().get(&page).copied().and_then(GaveUp::answer)
     }
 
     /// What a screen gets when no picture was taken of it.
     fn missed(&self, job: &Job, missed: &Missed) -> DesignPicture {
         tracing::debug!(%missed, "no picture yet");
-        if *missed == Missed::NotDrawn("no answer") {
-            let page = (job.version.clone(), job.key.screen.clone());
-            *self.silences().entry(page).or_default() += 1;
+        let page = (job.version.clone(), job.key.screen.clone());
+        match missed {
+            Missed::NotDrawn("no answer") => self.gave_up().entry(page).or_default().silent += 1,
+            Missed::NotDrawn("left") => self.gave_up().entry(page).or_default().left += 1,
+            _ => {}
         }
-        if self.stuck(job) {
-            DesignPicture::Stuck
-        } else {
-            DesignPicture::Later
-        }
+        self.given_up(job).unwrap_or(DesignPicture::Later)
     }
 
     /// Opens the window that draws, with a name no window has had.
@@ -369,6 +392,10 @@ pub(crate) async fn design_picture(
             return Ok((None, None));
         };
         let kept = workspace.design_picture(&job.artifact, &job.version, &job.key)?;
+        let kept = match kept {
+            Some(png) => Some((png, workspace.design_pictures_not_kept()?)),
+            None => None,
+        };
         Ok::<_, ticketd_core::Error>((Some(job), kept))
     })
     .await
@@ -379,12 +406,12 @@ pub(crate) async fn design_picture(
         Err(_) => return Ok(unread(open_workspace, of.0, of.1).await),
     };
     let job = match found {
-        (_, Some(png)) => return Ok(ready(&png)),
+        (_, Some((png, warning))) => return Ok(ready(&png, warning)),
         (Some(job), None) => job,
         (None, None) => return Ok(DesignPicture::Unavailable),
     };
-    if app.state::<Pictures>().stuck(&job) {
-        return Ok(DesignPicture::Stuck);
+    if let Some(instead) = app.state::<Pictures>().given_up(&job) {
+        return Ok(instead);
     }
     // Walking past a version draws nothing: it is asked for again where you stop.
     if stored == Some(true) {
@@ -511,7 +538,7 @@ async fn draw(app: AppHandle, number: usize) {
                     Ok(picture) => {
                         if matches!(picture, DesignPicture::Ready { .. }) {
                             let page = (job.version.clone(), job.key.screen.clone());
-                            pictures.silences().remove(&page);
+                            pictures.gave_up().remove(&page);
                         }
                         picture
                     }
@@ -625,8 +652,15 @@ async fn take(
     let session = Arc::clone(session);
     let key = job.key.clone();
     let kept = blocking(move || {
-        let kept = session.keep_picture(&*open_workspace()?, &key, &png)?;
-        Ok::<_, ticketd_core::Error>(kept.then(|| ready(&png)))
+        let workspace = open_workspace()?;
+        match session.keep_picture(&workspace, &key, &png) {
+            Ok(kept) => Ok::<_, ticketd_core::Error>(kept.then(|| ready(&png, None))),
+            // A picture the disk did not take is shown all the same.
+            Err(error) => match workspace.design_pictures_not_kept()? {
+                Some(warning) => Ok(Some(ready(&png, Some(warning)))),
+                None => Err(error),
+            },
+        }
     })
     .await;
     match kept {
@@ -650,7 +684,7 @@ pub(crate) async fn save_design_picture(
     destination: String,
 ) -> Result<bool, BridgeFailure> {
     let picture = design_picture(app, artifact_id, version_id, screen, width, dark, None).await?;
-    let DesignPicture::Ready { url } = picture else {
+    let DesignPicture::Ready { url, .. } = picture else {
         return Ok(false);
     };
     blocking(move || write_picture(&url, destination.as_ref()))
@@ -798,17 +832,30 @@ mod tests {
             let slow = Missed::NotDrawn("hidden");
             assert_eq!(pictures.missed(&job, &slow), DesignPicture::Later);
         }
-        assert!(!pictures.stuck(&job));
+        assert_eq!(pictures.given_up(&job), None);
 
         assert_eq!(pictures.missed(&job, &silent), DesignPicture::Stuck);
 
-        assert!(pictures.stuck(&job));
-        assert!(!pictures.stuck(&wanted("pay")));
+        assert_eq!(pictures.given_up(&job), Some(DesignPicture::Stuck));
+        assert_eq!(pictures.given_up(&wanted("pay")), None);
         let changed = Job {
             version: "next".into(),
             ..job
         };
-        assert!(!pictures.stuck(&changed));
+        assert_eq!(pictures.given_up(&changed), None);
+    }
+
+    #[test]
+    fn a_page_that_leaves_by_itself_twice_is_not_drawn_again() {
+        let pictures = Pictures::default();
+        let job = wanted("bag");
+        let left = Missed::NotDrawn("left");
+
+        assert_eq!(pictures.missed(&job, &left), DesignPicture::Later);
+        assert_eq!(pictures.missed(&job, &left), DesignPicture::Leaves);
+
+        assert_eq!(pictures.given_up(&job), Some(DesignPicture::Leaves));
+        assert_eq!(pictures.given_up(&wanted("pay")), None);
     }
 
     #[tokio::test]
