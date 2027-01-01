@@ -19,6 +19,7 @@ use super::r#continue::{antigravity, problem};
 use super::{Fixture, host_with, recorded, settings, settle, turn};
 
 mod agents;
+mod kinds;
 mod limit;
 
 /// A Chat on the first Harness, with the two others installed beside it.

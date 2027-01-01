@@ -73,6 +73,7 @@ mod chat_handover_continue;
 mod chat_handover_draft;
 mod chat_handover_harness;
 mod chat_handover_held;
+mod chat_handover_kinds;
 mod chat_handover_recovery;
 mod chat_handover_replies;
 mod chat_handover_switch;

@@ -3,8 +3,8 @@
 
 use rusqlite::{OptionalExtension, params};
 
-use super::{ChatHandover, HandoverPhase, HandoverTo, read_one, review::pending};
-use crate::chats::{Chat, invalid, log, owns_running_chat, trim};
+use super::{ChatHandover, HandoverPhase, HandoverTo, kinds, read_one, review::pending};
+use crate::chats::{Chat, invalid, log, trim};
 use crate::{Error, Workspace};
 
 /// What the choice comes to in this Chat.
@@ -113,19 +113,20 @@ impl Workspace {
             if chat.trashed {
                 return Err(Error::ChatTrashed(chat_id.to_owned()));
             }
-            let run: Option<String> = connection.query_row(
-                "SELECT automation_run_id FROM chats WHERE id = ?1",
-                [chat_id],
-                |row| row.get(0),
-            )?;
-            if let Some(run) = run
-                && owns_running_chat(connection, chat_id, &run)?
-            {
-                return Err(invalid(
-                    "An Automation is running this Chat. Stop it before you hand off.",
-                ));
-            }
             let chosen = workspace.handover_destination(&chat, to)?;
+            let taker = kinds::Taker {
+                agent_id: to.agent_id.as_deref(),
+                agent_name: chosen.agent_name.as_deref(),
+                harness: &chosen.harness,
+                permission: to.permission.as_deref(),
+            };
+            let live = kinds::live_at_begin(connection, handover_id)?;
+            if let Some(refusal) = workspace
+                .kind_rule(chat_id, Some(&taker), Some(&live))?
+                .refusal
+            {
+                return Err(invalid(&refusal.message));
+            }
             connection.execute(
                 "UPDATE chat_handovers SET
                      to_agent_id = ?2, to_agent_name = ?3, to_participant = NULL,

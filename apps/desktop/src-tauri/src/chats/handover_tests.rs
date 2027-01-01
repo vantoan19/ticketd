@@ -8,6 +8,9 @@ use ticketd_core::{AgentChanges, AgentHarness, NewChat, RunsWith};
 use super::*;
 use crate::chats::harness_status;
 
+#[path = "handover_tests/kinds.rs"]
+mod kinds;
+
 struct Fixture {
     _dir: tempfile::TempDir,
     workspace: Workspace,

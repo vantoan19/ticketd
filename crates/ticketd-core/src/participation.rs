@@ -1833,6 +1833,21 @@ impl Workspace {
         self.any_memory_withdrawn(&to_check, project_id)
     }
 
+    /// For whoever a handover gave the Chat to, or a message was already written for.
+    /// An Agent in their own Home is still at home there, not a guest.
+    fn handed_addressing(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+        to: chat::Recipient,
+    ) -> Result<Addressing, Error> {
+        if self.home_chat_agent(chat_id)?.as_ref() == Some(&to.agent_id) {
+            self.address_home_input(chat_id, message_id)
+        } else {
+            self.guest_addressing(chat_id, message_id, to, None)
+        }
+    }
+
     /// An Agent's Home Chat is addressed to it for its saved facts; its defaults are
     /// sent by the host with every Turn.
     fn address_home_input(&self, chat_id: &str, message_id: &str) -> Result<Addressing, Error> {
@@ -1845,7 +1860,12 @@ impl Workspace {
         let project = self
             .resolve_chat_project(chat_id)?
             .map(|project| project.id);
-        let excluded = self.left_out(chat_id, message_id)?;
+        let mut excluded = self.left_out(chat_id, message_id)?;
+        excluded.extend(crate::chats::handover::not_passed_on(
+            &self.connection,
+            chat_id,
+            Some(&agent_id),
+        )?);
         let sections = self.home_memory_sections(
             &agent_id,
             project.as_deref(),
@@ -1886,7 +1906,7 @@ impl Workspace {
                         agent_id,
                         agent_name: to.agent_name.unwrap_or_default(),
                     };
-                    return workspace.guest_addressing(chat_id, message_id, to, None);
+                    return workspace.handed_addressing(chat_id, message_id, to);
                 }
                 let harness = workspace.chat(chat_id)?.harness;
                 return Ok(if to.harness == harness {
@@ -1907,7 +1927,7 @@ impl Workspace {
                     agent_id,
                     agent_name: last.agent_name.unwrap_or_default(),
                 };
-                return workspace.guest_addressing(chat_id, message_id, to, None);
+                return workspace.handed_addressing(chat_id, message_id, to);
             }
             let Some(discussion_id) = workspace.chat_discussion(chat_id)? else {
                 return match workspace.chat_started_for(chat_id)? {

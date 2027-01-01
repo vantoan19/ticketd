@@ -1585,10 +1585,21 @@ impl Supervisor {
                 });
             }
             Command::SendUnattended { owner, text, reply } => {
-                if self.unattended.is_none()
+                let planning = ticketd_core::today::is_planning_claim(&owner.settings.run_id);
+                // A handover opens a planning Chat as an ordinary program, which waits idle
+                // after its Turn. The next planning Turn starts its own.
+                if planning
+                    && self.unattended.is_none()
+                    && self.runtime.is_some()
+                    && self.active.is_none()
+                    && self.sub_agents.is_empty()
+                {
+                    self.stop_runtime(StopReason::ExplicitResume).await;
+                }
+                if planning
+                    && self.unattended.is_none()
                     && self.runtime.is_none()
                     && self.opening.is_none()
-                    && ticketd_core::today::is_planning_claim(&owner.settings.run_id)
                 {
                     // The Chat may already have an idle history subscriber.
                     self.unattended = Some(owner);
@@ -3352,6 +3363,7 @@ impl Supervisor {
         let workspace_generation = self.workspace_generation;
         let open_workspace = self.open_workspace.clone();
         let admission_chat = chat.clone();
+        let request_harness = chat.harness.clone();
         let worker = tokio::spawn(
             async move {
                 let ordinary_chat = request.unattended.is_none();
@@ -3366,8 +3378,12 @@ impl Supervisor {
                         ));
                     }
                     let planning = workspace.is_today_planning_chat(&admission_chat.id)?;
+                    // The opening of a handover is a planning Turn the person asked for.
                     if planning
                         && ordinary_chat
+                        && workspace
+                            .handover_planning_turn(&admission_chat.id)?
+                            .is_none()
                         && (admission_chat.harness != "antigravity"
                             || workspace
                                 .working_planning_turn(&admission_chat.id)?
@@ -3474,7 +3490,10 @@ impl Supervisor {
                 request.working_directory = folder;
                 request.taken_over = taken_over;
                 if planning && ordinary_chat {
-                    request.settings.permission = Some("default".to_owned());
+                    request.settings.permission =
+                        ticketd_core::harnesses::descriptor(request_harness.as_str())
+                            .and_then(ticketd_core::harnesses::HarnessDescriptor::asking_permission)
+                            .map(str::to_owned);
                     request.recorded_settings = None;
                 }
                 request.ticketd_cli = ticketd_cli.ok().flatten();
@@ -4330,7 +4349,11 @@ impl Supervisor {
                 continue;
             }
             if self.runtime.is_none() {
-                if self.unattended.is_some() {
+                // A run's Chat says which Harness it may start. A planning Chat belongs
+                // to no run: its Turn's claim is what allows it.
+                if self.unattended.as_ref().is_some_and(|run| {
+                    !ticketd_core::today::is_planning_claim(&run.settings.run_id)
+                }) {
                     let has_harness = match prefetched_automation_harness.take() {
                         Some(present) => present,
                         None => {
@@ -5440,7 +5463,10 @@ impl Supervisor {
                 if !native_only {
                     // Codex can identify a session before it saves a first turn.
                     // After an early Automation takeover, there may be no history to resume.
-                    if !core.chat_ran_an_automation_agent(&chat_id)? {
+                    // A handover's session holds what was handed over: never replace it.
+                    if !core.chat_ran_an_automation_agent(&chat_id)?
+                        || core.chat_program_position(&chat_id)? > 0
+                    {
                         return Ok(None);
                     }
                     const COMPLETED_TURN_SEARCH_WINDOW: usize = 200;

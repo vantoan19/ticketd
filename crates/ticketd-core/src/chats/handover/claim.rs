@@ -6,13 +6,14 @@ use rusqlite::{Connection, OptionalExtension, params};
 use super::{
     ChatHandover, HandoverPhase, draft,
     held::{self, Holding},
-    read_one,
+    kinds, read_one,
     review::{PartVersion, pending},
 };
 use crate::chats::{
     CodexAccount, UNSENT_CHAT_INPUT, addressing::set_participant, delete_user_input, log, name,
-    owns_running_chat, read_chat, trim,
+    read_chat, trim,
 };
+use crate::today::{begin_planning_opening, fail_planning_opening};
 use crate::{ChatMessage, ContextSection, Error, Workspace};
 
 /// The person's Continue: the instruction, what they left out, and the review they read.
@@ -129,6 +130,7 @@ pub(super) fn give_back(connection: &Connection, handover: &ChatHandover) -> Res
         return Ok(());
     }
     write_binding(connection, handover, Binding::Source)?;
+    fail_planning_opening(connection, &handover.id)?;
     // What was written since Continue is for the destination, never for the source.
     held::hold(connection, handover, Holding::ForDestination)?;
     if let Some(message) = &handover.message_id {
@@ -212,15 +214,19 @@ impl Workspace {
                 return Err(Error::RequestConflict(request.request_id.clone()));
             }
             let chat_id = handover.chat_id.as_str();
-            let run: Option<String> = workspace.connection.query_row(
-                "SELECT automation_run_id FROM chats WHERE id = ?1",
-                [chat_id],
-                |row| row.get(0),
-            )?;
-            if let Some(run) = run
-                && owns_running_chat(&workspace.connection, chat_id, &run)?
-            {
-                return refused("An Automation is running this Chat. Stop it before you hand off.");
+            // Asked again in this write, whatever the person reviewed: the work may have
+            // been taken back since.
+            let (agent_name, harness) = (handover.to.agent_name.clone(), &handover.to.harness);
+            let taker = kinds::Taker {
+                agent_id: handover.to.agent_id.as_deref(),
+                agent_name: agent_name.as_deref(),
+                harness,
+                permission: handover.to.permission.as_deref(),
+            };
+            let live = kinds::live_at_begin(&workspace.connection, id)?;
+            let rule = workspace.kind_rule(chat_id, Some(&taker), Some(&live))?;
+            if let Some(blocker) = rule.blocker(&live) {
+                return refused(&blocker.message);
             }
 
             let review = workspace.review_of(&handover, &request.text)?;
@@ -282,13 +288,30 @@ impl Workspace {
                  WHERE id = ?1",
                 params![id, chat_id],
             )?;
-            let (receipt, _) = workspace.save_chat_input_with_change(
-                Some(&request.request_id),
-                chat_id,
-                &request.text,
-                &files,
-                None,
-            )?;
+            // The opening of a planning Chat is itself a planning Turn, which the
+            // person's Continue asks for.
+            let planning =
+                begin_planning_opening(&workspace.connection, chat_id, request.text.trim())?;
+            let receipt = match &planning {
+                Some(claim) => workspace.save_planning_opening(
+                    &request.request_id,
+                    claim,
+                    chat_id,
+                    &request.text,
+                    &files,
+                )?,
+                None => {
+                    workspace
+                        .save_chat_input_with_change(
+                            Some(&request.request_id),
+                            chat_id,
+                            &request.text,
+                            &files,
+                            None,
+                        )?
+                        .0
+                }
+            };
             let connection = &workspace.connection;
             // Saving the message clears a scheduled restart, the kept one included.
             connection.execute(
@@ -296,7 +319,7 @@ impl Workspace {
                      continue_at = ?12, phase = ?2, message_id = ?3, sections = ?4, claim_request_id = ?5,
                      left_out = ?6, draft = ?7, to_participant = ?8, to_model = ?9,
                      to_account = ?10, refusal = NULL, attempt_id = NULL, stopped = 0,
-                     told_links = NULL, told_links_seq = NULL,
+                     told_links = NULL, told_links_seq = NULL, planning_claim = ?13,
                      sessions_through =
                          (SELECT COALESCE(MAX(position), 0) FROM chat_sessions WHERE chat_id = ?11)
                  WHERE id = ?1",
@@ -313,6 +336,7 @@ impl Workspace {
                     review.destination.account_id,
                     chat_id,
                     handover.continue_at,
+                    planning,
                 ],
             )?;
             let claimed = pending(workspace, id)?;
@@ -345,6 +369,7 @@ impl Workspace {
             }
             let chat_id = handover.chat_id.as_str();
             move_binding(connection, &handover, Binding::Source)?;
+            fail_planning_opening(connection, handover_id)?;
             held::hold(connection, &handover, Holding::ForDestination)?;
             if let Some(message) = &handover.message_id {
                 delete_user_input(connection, message)?;
@@ -355,7 +380,8 @@ impl Workspace {
                      phase = ?2, message_id = NULL, attempt_id = NULL, sections = NULL,
                      sessions_through = NULL,
                      released_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
-                     refusal = COALESCE(refusal, ?3), told_links = NULL, told_links_seq = NULL
+                     refusal = COALESCE(refusal, ?3), told_links = NULL, told_links_seq = NULL,
+                     planning_claim = NULL
                  WHERE id = ?1",
                 params![handover_id, name(HandoverPhase::Review)?, reason],
             )?;

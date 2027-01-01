@@ -1,0 +1,301 @@
+//! Each kind of Chat changes hands and what it owes goes where it belongs, once.
+
+use std::time::Duration;
+
+use ticketd_chat_host::{EventKind, SessionStart, TurnEnd, TurnOutcome, Unattended};
+use ticketd_core::today::{TodayAction, TodayBucket, TodayTarget};
+use ticketd_core::{
+    AutomationAgentTools, BeginHandover, HandoverPhase, HandoverTiming, HandoverTo, WriteRequest,
+    WriteResult,
+};
+
+use super::super::settle;
+use super::agents::to;
+use super::{Three, submissions, turn, words};
+
+impl Three {
+    fn sql(&self, sql: &str) {
+        rusqlite::Connection::open(&self.f.path)
+            .unwrap()
+            .execute_batch(&format!(
+                "PRAGMA foreign_keys = OFF; {}",
+                sql.replace("{chat}", &self.f.chat)
+            ))
+            .unwrap();
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_chat_taken_over_from_a_run_is_handed_over_in_each_harness_asking_mode() {
+    for (destination, asks) in [
+        ("claude-code", "default"),
+        ("antigravity", "default"),
+        // Codex has no mode of its own that asks: the person's settings decide.
+        ("codex", "own"),
+    ] {
+        let from = if destination == "codex" {
+            "claude-code"
+        } else {
+            "codex"
+        };
+        let h = Three::new(from);
+        h.sql(
+            "INSERT INTO automation_run_steps (run_id, position, step_id, status, chat_id)
+             VALUES ('run', 0, 'step', 'done', '{chat}')",
+        );
+        h.says(from, "Build the refund page.").await;
+
+        let id = h
+            .hands(
+                "handover",
+                HandoverTo {
+                    harness: Some(destination.into()),
+                    ..HandoverTo::default()
+                },
+                destination,
+            )
+            .await;
+
+        assert_eq!(h.phase(&id), HandoverPhase::Accepted, "{destination}");
+        let open = h.fake(destination).opens().pop().unwrap();
+        assert!(open.taken_over, "{destination}");
+        assert_eq!(
+            open.settings.permission.as_deref(),
+            Some(asks),
+            "{destination}"
+        );
+        assert_eq!(submissions(h.fake(destination)).len(), 1, "{destination}");
+    }
+}
+
+impl Three {
+    /// A to-do on Today's list, given to this Chat.
+    fn given_a_todo(&self) -> String {
+        let mut core = self.f.core();
+        let WriteResult::Today(added) = core
+            .write(
+                None,
+                WriteRequest::Today {
+                    action: TodayAction::Add {
+                        target: TodayTarget::Text {
+                            words: "Check the receipts".into(),
+                        },
+                        note: None,
+                        day: Some(TodayBucket::Later),
+                        tomorrow: false,
+                    },
+                },
+            )
+            .unwrap()
+        else {
+            panic!("a to-do");
+        };
+        let (row, request) = (added.todo.id, uuid::Uuid::new_v4());
+        core.save_today_chat_start(request, &row, "{}", &added.todo.revision)
+            .unwrap();
+        core.bind_today_chat_start(request, &self.f.chat).unwrap();
+        core.record_today_delegation(request, &row, None, "Codex")
+            .unwrap();
+        row
+    }
+
+    /// What a refresh of the desktop does with a Chat's to-do, and who it names then.
+    fn refreshed(&self, row: &str) -> Option<(String, bool)> {
+        let mut core = self.f.core();
+        core.settle_stopped_today_delegations().unwrap();
+        let turn = core.chat_latest_turn(&self.f.chat).unwrap().unwrap();
+        core.settle_today_delegation(row, &self.f.chat, Some(&turn.id), false)
+            .unwrap();
+        let listed = core.today_list(TodayBucket::Later).unwrap();
+        let listed = listed.into_iter().find(|listed| listed.todo.id == row)?;
+        listed
+            .todo
+            .delegation
+            .map(|owner| (owner.agent_label, owner.answered))
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_todo_is_answered_once_by_whoever_holds_the_chat_after_a_handoff_and_a_switch() {
+    let mut h = Three::new("codex");
+    let reviewer = h.agent("Reviewer", "claude-code", "REVIEWER");
+    let row = h.given_a_todo();
+    h.says("codex", "Check the receipts.").await;
+    assert_eq!(h.refreshed(&row), Some(("Codex".into(), true)));
+
+    // To another Agent, then the same Agent on another Harness.
+    h.hands("handover", to(&reviewer, None), "claude-code")
+        .await;
+    assert_eq!(h.refreshed(&row), Some(("Reviewer".into(), true)));
+    h.hands("switch", to(&reviewer, Some("antigravity")), "antigravity")
+        .await;
+    h.restart();
+    assert_eq!(h.refreshed(&row), Some(("Reviewer".into(), true)));
+    assert_eq!(submissions(h.fake("claude-code")).len(), 1);
+    assert_eq!(submissions(h.fake("antigravity")).len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_a_separate_stop_returns_a_todo_while_its_chat_changes_hands() {
+    for separately in [false, true] {
+        let h = Three::new("codex");
+        let reviewer = h.agent("Reviewer", "claude-code", "REVIEWER");
+        let row = h.given_a_todo();
+        h.f.send("Check the receipts.").await;
+        h.takes("codex").await;
+        let id =
+            h.f.host
+                .begin_handover(BeginHandover {
+                    cancel_restart: None,
+                    request_id: "stop".into(),
+                    chat_id: h.f.chat.clone(),
+                    to: to(&reviewer, None),
+                    timing: HandoverTiming::Stop,
+                })
+                .await
+                .unwrap()
+                .id;
+        settle(&h.f.host).await;
+        // The person's own Stop, while the Turn is still ending, cancels the handoff.
+        if separately {
+            h.f.host.stop(&h.f.chat).await.unwrap();
+        }
+        h.emit(
+            "codex",
+            EventKind::TurnEnded {
+                turn: turn("turn-1"),
+                outcome: TurnOutcome::Interrupted,
+                submissions: Vec::new(),
+            },
+        )
+        .await;
+        if !separately {
+            assert!(h.refreshed(&row).is_some(), "the handoff's own Stop");
+            h.f.host.cancel_handover(&id).await.unwrap();
+        }
+        settle(&h.f.host).await;
+        assert_eq!(h.phase(&id), HandoverPhase::Cancelled);
+        assert_eq!(h.refreshed(&row), None, "separately: {separately}");
+    }
+}
+
+/// A planning Chat goes on planning with whoever took it over: the opening is their
+/// planning Turn, and the next one reaches them too.
+#[tokio::test(start_paused = true)]
+async fn a_planning_chat_is_handed_over_as_a_planning_turn_in_the_asking_mode() {
+    for destination in ["claude-code", "antigravity"] {
+        let h = Three::new("codex");
+        h.says("codex", "Plan my week.").await;
+        h.sql(
+            "INSERT INTO today_planning_chats (chat_id, day, helper)
+             VALUES ('{chat}', '2999-01-01', '{\"kind\":\"app\",\"id\":\"codex\"}')",
+        );
+
+        let id = h
+            .hands(
+                "handover",
+                HandoverTo {
+                    harness: Some(destination.into()),
+                    ..HandoverTo::default()
+                },
+                destination,
+            )
+            .await;
+
+        assert_eq!(h.phase(&id), HandoverPhase::Accepted, "{destination}");
+        let open = h.fake(destination).opens().pop().unwrap();
+        assert_eq!(
+            open.settings.permission.as_deref(),
+            Some("default"),
+            "{destination}"
+        );
+        assert_eq!(submissions(h.fake(destination)).len(), 1, "{destination}");
+        // The planning Turn that opened it is the new helper's to finish.
+        let mut core = h.f.core();
+        let opening = core.handover_planning_turn(&h.f.chat).unwrap().unwrap();
+        core.finish_planning_turn(&opening, "finished").unwrap();
+        // Antigravity plans in the program it has; others start one for each Turn.
+        if destination == "antigravity" {
+            continue;
+        }
+        let claim = core.begin_planning_turn(&h.f.chat).unwrap();
+        let running = tokio::spawn({
+            let (host, chat) = (h.f.host.clone(), h.f.chat.clone());
+            async move {
+                host.run_unattended(
+                    &chat,
+                    "And tomorrow?",
+                    planning(claim),
+                    Duration::from_secs(60),
+                )
+                .await
+            }
+        });
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            h.fake(destination).wait_for_submissions(2),
+        )
+        .await
+        .expect("the next planning Turn reaches the helper");
+        settle(&h.f.host).await;
+        let number = h.takes(destination).await;
+        h.ends(destination, number).await;
+        assert_eq!(running.await.unwrap().unwrap(), TurnEnd::Finished);
+    }
+}
+
+/// A planning Turn as the desktop starts one.
+fn planning(claim: String) -> Unattended {
+    Unattended {
+        run_id: claim,
+        agent: None,
+        model: None,
+        tools: AutomationAgentTools {
+            read_files: false,
+            edit_files: false,
+            use_web: false,
+            run_commands: false,
+            any_command: false,
+            allowed_commands: Vec::new(),
+        },
+        turn_limit: 12,
+    }
+}
+
+/// An Agent's Home Chat is still theirs on another Harness, with their Home defaults,
+/// and another Agent who takes it over is given none of them.
+#[tokio::test(start_paused = true)]
+async fn a_home_chat_keeps_its_agents_defaults_only_while_they_hold_it() {
+    let mut h = Three::new("codex");
+    let builder = h.agent("Builder", "codex", "BUILDER");
+    let reviewer = h.agent("Reviewer", "claude-code", "REVIEWER");
+    h.sql(&format!(
+        "INSERT INTO agent_home_chats (chat_id, agent_id) VALUES ('{{chat}}', '{builder}')"
+    ));
+    h.says("codex", "Build the refund page.").await;
+
+    h.hands("move", to(&builder, Some("claude-code")), "claude-code")
+        .await;
+    h.says("claude-code", "And the totals.").await;
+    h.restart();
+    h.says("claude-code", "And the receipts.").await;
+    let sent = submissions(&h.claude);
+    for message in &sent[1..] {
+        let given = words(message);
+        assert!(given.contains("BUILDER-DEFAULTS"), "{given}");
+    }
+    // One session: the one the opening began is the one resumed.
+    assert!(
+        h.claude
+            .opens()
+            .iter()
+            .skip(1)
+            .all(|open| open.session != SessionStart::New)
+    );
+
+    h.hands("review", to(&reviewer, None), "claude-code").await;
+    h.says("claude-code", "And the dates.").await;
+    let given = words(submissions(&h.claude).last().unwrap());
+    assert!(given.contains("REVIEWER-DEFAULTS"), "{given}");
+    assert!(!given.contains("BUILDER-DEFAULTS"), "{given}");
+}

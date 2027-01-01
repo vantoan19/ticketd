@@ -1007,6 +1007,37 @@ async fn a_chat_taken_over_before_its_session_exists_opens_with_new_chats_defaul
     assert!(opened.is_ok(), "the session opens");
 }
 
+/// A Chat taken over from a run and then handed over opens with the mode that asks
+/// first, whatever Claude Code's own `defaultMode` says.
+#[tokio::test(start_paused = true)]
+async fn a_taken_over_chat_handed_over_to_claude_code_asks_first() {
+    let (mut peer, io) = pipes();
+    peer.load(fixture!("takeover_fresh"));
+    let request = OpenRequest {
+        secret: None,
+        generation: GENERATION,
+        chat_id: "chat-1".into(),
+        working_directory: PathBuf::from("/work/chat-1"),
+        session: SessionStart::New,
+        unattended: None,
+        ticketd_cli: None,
+        codex_account: None,
+        taken_over: true,
+        isolate_memory: false,
+        recorded_settings: None,
+        // What a handover writes for its destination.
+        settings: StartSettings {
+            permission: Some("default".into()),
+            forget_recorded_model: true,
+            ..StartSettings::default()
+        },
+    };
+    let opening = open_over(io, &request, Path::new(CLAUDE), Options::default());
+    let (opened, ()) = tokio::join!(opening, peer.play());
+
+    assert!(opened.is_ok(), "the session opens");
+}
+
 /// #408: Claude Code resumes a session's history but not its model or permission
 /// mode. A person's Chat resumed after a restart opens with what it last reported in
 /// effect, not with Claude Code's own `defaultMode`.

@@ -476,6 +476,8 @@ export type MockChatClient = ChatClient & {
       problem?: ProblemInput | null;
     },
   ): void;
+  /** The work a Chat owes ends while its handoff is open. */
+  endHandoverWork(id: string, sentence: string): void;
   /** Loses the next `count` changes on the way to subscribers. */
   dropChanges(id: string, count: number): void;
   setHarnesses(harnesses: HarnessInput[]): void;

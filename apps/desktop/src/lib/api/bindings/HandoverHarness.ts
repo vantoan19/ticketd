@@ -20,4 +20,8 @@ permissions: Array<PermissionChoice>,
 /**
  * Absent when there is room left.
  */
-usage?: HandoverUsage, };
+usage?: HandoverUsage, 
+/**
+ * What the person should know before they choose it, in sentences.
+ */
+notes: Array<string>, };

@@ -3107,6 +3107,35 @@ async fn a_taken_over_thread_is_resumed_with_its_configuration_read_first() {
     );
 }
 
+/// Codex has no mode of its own that asks: a handover to it starts with what the
+/// person's configuration says, as a New Chat does, and with nothing more.
+#[tokio::test(start_paused = true)]
+async fn a_taken_over_chat_handed_over_to_codex_gets_what_a_new_chat_gets() {
+    let (mut peer, io) = pipes();
+    peer.load(fixture!("handover_taken_over"));
+    let request = OpenRequest {
+        secret: None,
+        generation: GENERATION,
+        chat_id: "chat-1".into(),
+        working_directory: PathBuf::from("/work/chat-1"),
+        session: SessionStart::New,
+        unattended: None,
+        ticketd_cli: None,
+        codex_account: None,
+        taken_over: true,
+        isolate_memory: false,
+        recorded_settings: None,
+        settings: StartSettings {
+            permission: Some("own".into()),
+            forget_recorded_model: true,
+            ..StartSettings::default()
+        },
+    };
+    let (opened, ()) = tokio::join!(open_over(io, &request, options()), peer.play());
+
+    assert!(opened.is_ok(), "the thread starts");
+}
+
 /// The thread of a run keeps the ticketd tool Codex was given, so the Chat the person
 /// took over still answers it, without declaring anything on resume.
 #[tokio::test(start_paused = true)]

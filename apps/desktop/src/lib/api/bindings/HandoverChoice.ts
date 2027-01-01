@@ -12,4 +12,8 @@ blocker?: HandoverRefusal,
  * What keeps their Harness from being used on this computer, when it is not the
  * Chat's own.
  */
-needs?: Problem, };
+needs?: Problem, 
+/**
+ * What the person should know before they choose it, in sentences.
+ */
+notes: Array<string>, };

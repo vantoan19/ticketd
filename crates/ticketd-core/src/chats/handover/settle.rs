@@ -6,7 +6,7 @@ use rusqlite::{Connection, params};
 use super::{
     ChatHandover, HandoverPhase, draft,
     held::{self, Holding},
-    open,
+    kinds, open,
 };
 use crate::chats::{background_tasks, log, name, sub_agents, trim};
 use crate::{ContextSection, Error};
@@ -135,6 +135,7 @@ fn accept(
     )?;
     draft::discard_files(connection, &handover.id)?;
     close_sessions(connection, handover)?;
+    kinds::accepted(connection, handover)?;
     // Facts told to an earlier session of this Agent are not in the new one.
     if let Some(participant) = &handover.to.participant {
         connection.execute(

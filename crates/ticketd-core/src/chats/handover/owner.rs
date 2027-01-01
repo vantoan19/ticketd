@@ -3,13 +3,13 @@
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use super::{HandoverTo, open};
+use super::{HandoverTo, kinds::Taker, open};
 use crate::chats::{background_tasks, read_chat};
 use crate::{Chat, Error, Workspace};
 
-/// Said of a Chat a run still owns: the person takes it over by replying in it.
+/// Said of a Chat a run that has ended still owns: replying in it takes it over.
 pub(super) const AUTOMATIONS_CHAT: &str =
-    "An Automation runs this Chat, so it cannot be handed off.";
+    "This Chat belongs to an Automation. Reply in it to take it over, then hand it off.";
 
 /// Who the Chat shows as responsible. It is not always who is running right now: a
 /// guest answers in between without taking the Chat over.
@@ -40,6 +40,8 @@ pub enum HandoverBlockerCode {
     Discussion,
     Advice,
     Pending,
+    /// The work that was live when the handoff began is over.
+    AssignmentOver,
     AgentUnavailable,
     SameAgent,
     OtherHarness,
@@ -101,7 +103,7 @@ pub(super) fn running(connection: &Connection, chat_id: &str) -> Result<bool, Er
         .any(|task| task.state.is_live()))
 }
 
-fn exists(connection: &Connection, sql: &str, chat_id: &str) -> Result<bool, Error> {
+pub(super) fn exists(connection: &Connection, sql: &str, chat_id: &str) -> Result<bool, Error> {
     Ok(
         connection.query_row(&format!("SELECT EXISTS({sql})"), [chat_id], |row| {
             row.get(0)
@@ -274,43 +276,15 @@ impl Workspace {
                     "Restore this Chat from Trash to hand it off.",
                 );
             }
-            if exists(
-                connection,
-                "SELECT 1 FROM chats WHERE id = ?1 AND automation_run_id IS NOT NULL",
-                chat_id,
-            )? {
-                return blocked(Code::Automation, AUTOMATIONS_CHAT);
-            }
-            for (code, sql, message) in [
-                (
-                    Code::Home,
-                    "SELECT 1 FROM agent_home_chats WHERE chat_id = ?1",
-                    "An Agent's Home Chat cannot be handed off yet.",
-                ),
-                (
-                    Code::Today,
-                    "SELECT 1 FROM today_chat_starts WHERE chat_id = ?1",
-                    "A Chat started from Today cannot be handed off yet.",
-                ),
-                (
-                    Code::Planning,
-                    "SELECT 1 FROM today_planning_chats WHERE chat_id = ?1",
-                    "A planning Chat cannot be handed off yet.",
-                ),
-                (
-                    Code::Discussion,
-                    "SELECT 1 FROM discussion_chats WHERE chat_id = ?1",
-                    "A Discussion's Chat cannot be handed off yet.",
-                ),
-                (
-                    Code::Advice,
-                    "SELECT 1 FROM advice_attempts WHERE chat_id = ?1",
-                    "A Chat that gives advice cannot be handed off yet.",
-                ),
-            ] {
-                if exists(connection, sql, chat_id)? {
-                    return blocked(code, message);
-                }
+            let (name, harness) = workspace.taker_of(&chat, to)?;
+            let taker = Taker {
+                agent_id: to.agent_id.as_deref(),
+                agent_name: name.as_deref(),
+                harness: &harness,
+                permission: to.permission.as_deref(),
+            };
+            if let Some(refusal) = workspace.kind_rule(chat_id, Some(&taker), None)?.refusal {
+                return Ok(Some(refusal));
             }
             if !changing && open(connection, chat_id)?.is_some() {
                 return blocked(

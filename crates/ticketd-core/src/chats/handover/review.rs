@@ -4,9 +4,12 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{ChatHandover, HandoverPhase, HandoverTarget, read_one, record_section};
+use super::{
+    ChatHandover, HandoverBlocker, HandoverPhase, HandoverTarget, kinds, read_one, record_section,
+};
 use crate::chats::{addressing::quoted, journal::workspace_generation, read_chat, workflow_guide};
 use crate::participation::{kind_word, profile_section, record_line};
+use crate::today::planning_section;
 use crate::{Agent, ContextSection, ContextSectionKind, Error, Workspace};
 
 /// One part of what will be sent.
@@ -59,9 +62,16 @@ pub struct HandoverReview {
     pub sections: Vec<HandoverSection>,
     /// Characters the excerpts are over what one handoff can carry.
     pub over: usize,
+    /// What the person should know first, as it stands now.
+    pub notes: Vec<String>,
+    /// Why Continue would be refused as things stand. The bridge words it as it does a
+    /// choice that cannot be made.
+    #[serde(skip)]
+    #[cfg_attr(feature = "desktop-bindings", ts(skip))]
+    pub blocker: Option<HandoverBlocker>,
     /// Everything that can change, each with its own version: `destination`,
-    /// `account`, `folder`, each section, each linked record and each connected
-    /// service. Continue names the ones that were read.
+    /// `account`, `folder`, `assignment`, each section, each linked record and each
+    /// connected service. Continue names the ones that were read.
     pub parts: Vec<PartVersion>,
     /// Changes when any part does.
     pub version: String,
@@ -122,7 +132,18 @@ impl Workspace {
         let agent = self.destination_agent(handover)?;
         // `None` in a plain Chat switching Harness: no role, memory or Agents to ask.
         let scope = match &agent {
-            Some(agent) => Some(self.guest_scope(chat_id, agent, &[])?),
+            Some(agent) => {
+                let (participant, project) = self.guest_scope(chat_id, agent, &[])?;
+                // In their own Home an Agent is no guest: what follows the opening goes
+                // to the session their Home Turns use.
+                let at_home = self.home_chat_agent(chat_id)?.as_deref() == Some(agent.id.as_str());
+                let participant = if at_home {
+                    agent.id.clone()
+                } else {
+                    participant
+                };
+                Some((participant, project))
+            }
             None => None,
         };
 
@@ -161,6 +182,10 @@ impl Workspace {
                 format!("{name} {}", record.title),
                 true,
             ));
+        }
+        // The opening is a planning Turn, and who takes over has not seen how one is done.
+        if let Some(section) = planning_section(&self.connection, chat_id)? {
+            sections.push(HandoverSection::new(section, "How to plan this day", false));
         }
         if let (Some(agent), Some((_, project))) = (&agent, &scope) {
             let mut opening = format!("You are {}.", agent.name);
@@ -244,6 +269,17 @@ impl Workspace {
                 ),
             )?,
         ];
+        let live = kinds::live_at_begin(&self.connection, &handover.id)?;
+        let taker = kinds::Taker {
+            agent_id: handover.to.agent_id.as_deref(),
+            agent_name: handover.to.agent_name.as_deref(),
+            harness: &handover.to.harness,
+            permission: handover.to.permission.as_deref(),
+        };
+        let rule = self.kind_rule(chat_id, Some(&taker), Some(&live))?;
+        if !rule.assignments.is_empty() {
+            parts.push(PartVersion::of("assignment", &rule.assignments)?);
+        }
         parts.extend(sections.iter().map(|section| PartVersion {
             id: section.id.clone(),
             version: section.version.clone(),
@@ -269,6 +305,8 @@ impl Workspace {
             folder: chat.execution_folder,
             sections,
             over: brief.room.over,
+            blocker: rule.blocker(&live),
+            notes: rule.notes,
             parts,
             version,
         })

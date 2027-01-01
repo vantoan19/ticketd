@@ -49,6 +49,8 @@ export function mockHandovers(host: HandoverHost) {
     draft: string;
     files: { id: string; name: string; media_type: string }[];
     revision: number;
+    /** Why the work the Chat owes is over, once a test ends it. */
+    over?: string;
   }
   const open = new Map<string, Saved>();
   const sides = (chat: ChatState) => {
@@ -119,6 +121,10 @@ export function mockHandovers(host: HandoverHost) {
       folder: "/work/app",
       sections,
       over: 0,
+      blocker: saved.over
+        ? { code: "assignment_over", sentence: saved.over }
+        : undefined,
+      notes: [],
       parts: [
         { id: "destination", version: "1" },
         ...sections.map(({ id, version }) => ({ id, version })),
@@ -133,6 +139,14 @@ export function mockHandovers(host: HandoverHost) {
     return state.outstanding;
   };
   return {
+    /** The work the Chat owes ends while its handoff is open. */
+    endHandoverWork(chatId: string, sentence: string) {
+      const state = host.chat(chatId).handover;
+      const saved = state && open.get(state.id);
+      if (!saved)
+        throw new ChatError("stale", "That handoff is no longer open.");
+      saved.over = sentence;
+    },
     async handoverChoices(chatId: string) {
       const chat = host.chat(chatId);
       const { from, reviewer } = sides(chat);
@@ -145,8 +159,9 @@ export function mockHandovers(host: HandoverHost) {
               code: "other_harness",
               sentence: "This Agent runs with another Harness.",
             },
+            notes: [],
           },
-          { to: reviewer },
+          { to: reviewer, notes: [] },
         ],
         harnesses: [],
         queued: chat.queue.length,
@@ -373,6 +388,7 @@ export function mockHandovers(host: HandoverHost) {
       const { saved, state } = found(input.handover_id);
       if (state.phase !== "review")
         throw new ChatError("stale", "This handoff isn’t ready to continue.");
+      if (saved.over) throw new ChatError("failed", saved.over);
       const changed = review(input.handover_id)
         .parts.filter(
           (part) =>

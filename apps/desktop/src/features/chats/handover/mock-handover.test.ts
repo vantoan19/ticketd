@@ -83,4 +83,33 @@ describe("a handoff through the mock client", () => {
 
     expect((await client.openChat("c1")).chat.continue_at).toBe(restart_at);
   });
+
+  it("says that Continue would be refused once the work it owes has ended", async () => {
+    const client = createMockChatClient({
+      chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+    });
+    const id = await client.beginHandover!({
+      request_id: "r1",
+      chat_id: "c1",
+      to: { agent_id: "mock-reviewer" },
+      timing: "now",
+    });
+    client.endHandoverWork("c1", "The to-do was taken back.");
+    const review = await client.handoverReview!(id);
+    expect(review.blocker).toEqual({
+      code: "assignment_over",
+      sentence: "The to-do was taken back.",
+    });
+    await expect(
+      client.continueHandover!({
+        request_id: "r2",
+        handover_id: id,
+        text: "Check the retry.",
+        draft_revision: review.draft_revision,
+        left_out: [],
+        access: [],
+        seen: review.parts,
+      }),
+    ).rejects.toThrow("The to-do was taken back.");
+  });
 });

@@ -221,6 +221,13 @@ impl Workspace {
             let Some(agent_id) = home_agent_of(connection, chat_id)? else {
                 return Ok(None);
             };
+            // Whoever a handover gave the Chat to gets none of these.
+            if crate::chats::handover::accepted_owner(connection, chat_id)?
+                .and_then(|owner| owner.agent_id)
+                .is_some_and(|owner| owner != agent_id)
+            {
+                return Ok(None);
+            }
             let agent = crate::agents::read_agent(connection, &agent_id)?;
             // Writing to a String cannot fail.
             let mut text = format!(

@@ -3173,7 +3173,7 @@ fn read_input_receipt(
         }
         // A historical receipt can recover ordinary input but cannot authorize a Prompt.
         (None, InputSource::AutomationPrompt(_) | InputSource::PlanningPrompt(_)) => false,
-        (None, InputSource::Person) => true,
+        (None, InputSource::Person | InputSource::PlanningOpening(_)) => true,
         // A lost takeover reply can be retried through the now ordinary Chat.
         (Some(saved), InputSource::Person) if saved == "automation_reply" => {
             crate::automation_runs::chat_owner(connection, chat_id)?.is_none()
@@ -3202,12 +3202,14 @@ enum InputSource<'a> {
     AutomationReply,
     AutomationPrompt(&'a str),
     PlanningPrompt(&'a str),
+    /// The person's own words, which open a handover as a planning Turn.
+    PlanningOpening(&'a str),
 }
 
 impl InputSource<'_> {
     fn receipt_name(self) -> &'static str {
         match self {
-            Self::Person => "person",
+            Self::Person | Self::PlanningOpening(_) => "person",
             Self::AutomationReply => "automation_reply",
             Self::AutomationPrompt(_) => "automation_prompt",
             Self::PlanningPrompt(_) => "planning_prompt",
@@ -6121,6 +6123,26 @@ impl Workspace {
         .into_message()
     }
 
+    /// Saves the opening of a handover in a planning Chat under the planning Turn it is.
+    pub(crate) fn save_planning_opening(
+        &mut self,
+        command_id: &str,
+        claim: &str,
+        chat_id: &str,
+        text: &str,
+        files: &[ChatAttachmentContent],
+    ) -> Result<ChatInputReceipt, Error> {
+        let (receipt, _, _) = self.save_input(
+            Some(command_id),
+            chat_id,
+            text,
+            files,
+            InputReplacement::default(),
+            InputSource::PlanningOpening(claim),
+        )?;
+        Ok(receipt)
+    }
+
     /// Save the prompt under its own trusted planning claim.
     pub fn save_planning_prompt(
         &mut self,
@@ -6256,7 +6278,9 @@ impl Workspace {
                 || crate::today::planning_chat(connection, chat_id)?
             {
                 let claim = match source {
-                    InputSource::PlanningPrompt(claim) => Some(claim),
+                    InputSource::PlanningPrompt(claim) | InputSource::PlanningOpening(claim) => {
+                        Some(claim)
+                    }
                     InputSource::Person if read_chat(connection, chat_id)?.harness == "antigravity" => command_id,
                     _ => None,
                 };

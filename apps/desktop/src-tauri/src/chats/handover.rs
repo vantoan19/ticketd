@@ -10,8 +10,8 @@ use ticketd_chat_host::{
 use ticketd_core::harnesses::{PermissionChoice, descriptor};
 use ticketd_core::{
     AdviceState, Agent, BeginHandover, ChatAttachment, CodexAccount, ContinueHandover,
-    HandoverBlockerCode, HandoverDraft, HandoverPhase, HandoverReview, HandoverTiming, HandoverTo,
-    PartVersion, Workspace,
+    HandoverBlocker, HandoverBlockerCode, HandoverDraft, HandoverPhase, HandoverReview,
+    HandoverTiming, HandoverTo, PartVersion, Workspace,
 };
 use uuid::Uuid;
 
@@ -80,6 +80,8 @@ pub struct HandoverChoice {
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub needs: Option<chat_view::Problem>,
+    /// What the person should know before they choose it, in sentences.
+    pub notes: Vec<String>,
 }
 
 /// A Harness to switch to, from what is already known of it: nothing is started to ask.
@@ -100,6 +102,8 @@ pub struct HandoverHarness {
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<HandoverUsage>,
+    /// What the person should know before they choose it, in sentences.
+    pub notes: Vec<String>,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -162,6 +166,15 @@ pub struct HandoverRefusal {
     pub sentence: String,
 }
 
+impl From<HandoverBlocker> for HandoverRefusal {
+    fn from(blocker: HandoverBlocker) -> Self {
+        Self {
+            code: blocker.code,
+            sentence: blocker.message,
+        }
+    }
+}
+
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -202,6 +215,10 @@ pub struct HandoverToInput {
 pub struct HandoverReviewView {
     #[serde(flatten)]
     pub review: HandoverReview,
+    /// Why Continue would be refused as things stand.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocker: Option<HandoverRefusal>,
     pub to: HandoverParty,
     pub draft: String,
     #[cfg_attr(test, ts(type = "number"))]
@@ -303,10 +320,7 @@ fn blocker(
     } else {
         workspace.chat_handover_blocker(chat_id, to)?
     };
-    Ok(blocked.map(|blocker| HandoverRefusal {
-        code: blocker.code,
-        sentence: blocker.message,
-    }))
+    Ok(blocked.map(HandoverRefusal::from))
 }
 
 fn model_and_permission(party: &mut HandoverParty, agent: &Agent) {
@@ -385,7 +399,13 @@ fn choices(
         };
         let blocker = blocker(workspace, chat_id, &wanted, pending)?;
         let needs = needs(harness);
-        agents.push(HandoverChoice { to, blocker, needs });
+        let notes = workspace.chat_handover_notes(chat_id, &wanted)?;
+        agents.push(HandoverChoice {
+            to,
+            blocker,
+            needs,
+            notes,
+        });
     }
     agents.sort_by_key(|choice| {
         choice
@@ -428,6 +448,7 @@ fn choices(
         };
         harnesses.push(HandoverHarness {
             to,
+            notes: workspace.chat_handover_notes(chat_id, &wanted)?,
             blocker: blocker(workspace, chat_id, &wanted, pending)?,
             needs: known.needs(),
             permissions: known.descriptor.permissions,
@@ -597,6 +618,7 @@ fn review(
     let (_, mut to) = handover_view::parties(workspace, &chat, &handover, account_name)?;
     handover_view::label(&mut to, &chat, &live(&chat.id));
     Ok(HandoverReviewView {
+        blocker: review.blocker.clone().map(HandoverRefusal::from),
         review,
         to,
         draft: handover.draft,
@@ -842,9 +864,10 @@ impl Chats {
     ) -> Outcome<HandoverContinued> {
         let host = self.host_async().await?;
         let chats = Arc::clone(self);
-        let request = blocking(move || -> Outcome<ContinueHandover> {
+        let (request, chat_id, earlier) = blocking(move || {
             let workspace = chats.workspace()?;
             let handover = workspace.chat_handover(&input.handover_id)?;
+            let earlier = workspace.chat_latest_turn(&handover.chat_id)?;
             text_byte_limit(&input.text, "The message")?;
             // Core takes the Chat's own sign-in by itself; another one it needs named.
             let account: Option<CodexAccount> = handover
@@ -856,7 +879,7 @@ impl Chats {
                     cached_local_codex_accounts(&chats.codex_accounts)
                         .and_then(|accounts| accounts.binding(id).ok().flatten())
                 });
-            Ok(ContinueHandover {
+            let request = ContinueHandover {
                 handover_id: input.handover_id,
                 request_id: input.request_id,
                 text: input.text,
@@ -866,10 +889,18 @@ impl Chats {
                 seen: input.seen,
                 seen_elsewhere: input.access,
                 found_elsewhere: access_now,
-            })
+            };
+            Ok::<_, ChatFailure>((request, handover.chat_id, earlier.map(|turn| turn.id)))
         })
         .await
         .map_err(|error| failed(error.to_string()))??;
-        continued(host.continue_handover(request).await)
+        let sent = host.continue_handover(request).await;
+        // The opening of a planning Chat is a planning Turn, followed like any other.
+        if sent.is_ok()
+            && let Some(claim) = self.workspace()?.handover_planning_turn(&chat_id)?
+        {
+            self.follow_planning_opening(chat_id, claim, earlier);
+        }
+        continued(sent)
     }
 }

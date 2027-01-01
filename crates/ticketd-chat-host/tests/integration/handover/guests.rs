@@ -149,10 +149,7 @@ async fn an_automations_chat_is_refused_however_the_handoff_is_asked_for() {
             .to_string();
     settle(&h.f.host).await;
 
-    assert!(
-        refused.contains("An Automation runs this Chat"),
-        "{refused}"
-    );
+    assert!(refused.contains("belongs to an Automation"), "{refused}");
     assert_eq!(h.f.core().open_chat_handover(&h.f.chat).unwrap(), None);
     assert_eq!(h.f.core().chat(&h.f.chat).unwrap(), before);
     assert!(!h.f.live().await.held);

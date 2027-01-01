@@ -194,9 +194,15 @@ impl ChatHost {
             let chat = request.chat_id.clone();
             let _turn = host.handover_turns().take(&chat).await;
             if host.is_unattended(&chat) {
-                return Err(Error::Chat(
-                    "An Automation is running this Chat. Stop it before you hand off.".into(),
-                )
+                // A planning Turn runs unattended too, and core words why.
+                let (id, to) = (chat.clone(), request.to.clone());
+                let refusal = host
+                    .route_io(move |host| Ok(host.workspace()?.chat_handover_blocker(&id, &to)?))
+                    .await?;
+                return Err(Error::Chat(refusal.map_or_else(
+                    || "An Automation is running this Chat. Stop it before you hand off.".into(),
+                    |refusal| refusal.message,
+                ))
                 .into());
             }
             // Before the save, so nothing slips out while it is on its way.

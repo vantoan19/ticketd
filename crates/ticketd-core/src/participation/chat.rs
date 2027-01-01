@@ -221,7 +221,14 @@ impl Workspace {
             let unnamed = match recipient {
                 Some(_) => None,
                 None => match workspace.chat_owner(chat_id)? {
-                    owner if owner.handover_id.is_some() => owner.agent.map(|agent| agent.id),
+                    // The Home's own Agent is read as their Home below.
+                    owner if owner.handover_id.is_some() => {
+                        let home = workspace.home_chat_agent(chat_id)?;
+                        owner
+                            .agent
+                            .map(|agent| agent.id)
+                            .filter(|agent| Some(agent) != home.as_ref())
+                    }
                     _ => workspace.chat_started_for(chat_id)?.map(|to| to.agent_id),
                 },
             };
@@ -272,12 +279,18 @@ impl Workspace {
             };
             let agent = workspace.agent(&agent_id)?;
             let project = workspace.resolve_chat_project_with(chat_id, adding)?;
+            let mut excluded = excluded.to_vec();
+            excluded.extend(crate::chats::handover::not_passed_on(
+                &workspace.connection,
+                chat_id,
+                Some(&agent_id),
+            )?);
             let sections = workspace.home_memory_sections(
                 &agent_id,
                 project.as_ref().map(|project| project.id.as_str()),
                 &chat.harness,
                 text,
-                excluded,
+                &excluded,
             )?;
             let mut sent = workspace.home_turn_sections(&agent)?;
             sent.extend(workspace.as_sent(chat_id, agent_id, sections)?);
@@ -385,7 +398,10 @@ impl Workspace {
                 if answering.as_deref() == Some(choice.id.as_str()) {
                     agents.answering = Some(choice.clone());
                 }
-                if current_home_owner == Some(choice.id.as_str()) {
+                // A Home's Agent is not asked into it, until another holds it.
+                if current_home_owner == Some(choice.id.as_str())
+                    && !answering.as_ref().is_some_and(|held| held != &choice.id)
+                {
                     continue;
                 }
                 let harness = agent.harness.as_str();

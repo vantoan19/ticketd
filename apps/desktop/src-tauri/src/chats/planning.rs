@@ -181,6 +181,12 @@ impl Chats {
                     links: Vec::new(),
                 },
             )?;
+            // A handover may have moved the day's Chat to another Harness than the helper's own.
+            let harness = chat.harness.clone();
+            if automatic && harness == "antigravity" {
+                return Ok(String::new());
+            }
+            self.check_agent_app(&harness)?;
             std::fs::create_dir_all(&chat.execution_folder)
                 .map_err(|error| failed(error.to_string()))?;
 
@@ -254,7 +260,7 @@ impl Chats {
                 return Err(error.into());
             }
             let agent_id = agent.as_ref().map(|agent| agent.id.clone());
-            let model = agent.and_then(|agent| agent.runs_with.model);
+            let model = agent.and_then(|agent| agent.model_on(&harness));
             (chat, claim, prompt, agent_id, model, harness)
         };
         let service = self.clone();
@@ -286,39 +292,49 @@ impl Chats {
                 )
                 .await
             };
-            let state = match result {
-                Ok(TurnEnd::Finished) => "finished",
-                Ok(TurnEnd::Stopped(Some(ticketd_chat_host::StopReason::Quit)))
-                | Err(HostError::Quitting) => "interrupted",
-                Ok(TurnEnd::TakenOver | TurnEnd::Stopped(_)) => "stopped",
-                Err(HostError::Harness(problem)) if problem.kind == ProblemKind::QuotaExhausted => {
-                    "limit"
-                }
-                _ => match service
-                    .workspace()
-                    .and_then(|workspace| Ok(workspace.chat_latest_turn(&chat.id)?))
-                {
-                    Ok(Some(turn)) if turn.problem.as_deref() == Some("quota_exhausted") => "limit",
-                    _ => "failed",
-                },
-            };
-            if state == "finished"
-                && let Err(error) = service.dispatch_planning_actions(&chat.id, &claim).await
-            {
-                tracing::warn!(
-                    error_kind = error.code,
-                    "could not carry out the planning requests"
-                );
-            }
-            if let Ok(mut workspace) = service.workspace()
-                && let Err(error) = workspace.finish_planning_turn(&claim, state)
-            {
-                tracing::warn!(%error, "could not save the planning outcome");
-            }
-            crate::wake::CHANGED.notify();
+            service.settle_planning(&chat.id, &claim, result).await;
         });
         crate::wake::CHANGED.notify();
         Ok(started)
+    }
+
+    /// Saves how a planning Turn ended, after what it asked for is carried out.
+    async fn settle_planning(
+        self: &Arc<Self>,
+        chat_id: &str,
+        claim: &str,
+        result: Result<TurnEnd, HostError>,
+    ) {
+        let state = match result {
+            Ok(TurnEnd::Finished) => "finished",
+            Ok(TurnEnd::Stopped(Some(ticketd_chat_host::StopReason::Quit)))
+            | Err(HostError::Quitting) => "interrupted",
+            Ok(TurnEnd::TakenOver | TurnEnd::Stopped(_)) => "stopped",
+            Err(HostError::Harness(problem)) if problem.kind == ProblemKind::QuotaExhausted => {
+                "limit"
+            }
+            _ => match self
+                .workspace()
+                .and_then(|workspace| Ok(workspace.chat_latest_turn(chat_id)?))
+            {
+                Ok(Some(turn)) if turn.problem.as_deref() == Some("quota_exhausted") => "limit",
+                _ => "failed",
+            },
+        };
+        if state == "finished"
+            && let Err(error) = self.dispatch_planning_actions(chat_id, claim).await
+        {
+            tracing::warn!(
+                error_kind = error.code,
+                "could not carry out the planning requests"
+            );
+        }
+        if let Ok(mut workspace) = self.workspace()
+            && let Err(error) = workspace.finish_planning_turn(claim, state)
+        {
+            tracing::warn!(%error, "could not save the planning outcome");
+        }
+        crate::wake::CHANGED.notify();
     }
 
     async fn dispatch_planning_actions(self: &Arc<Self>, chat: &str, claim: &str) -> Outcome<()> {
@@ -392,6 +408,35 @@ impl Chats {
         .await?;
         host.send(chat_id, Some(claim), prompt, SendMode::Auto)
             .await?;
+        self.planning_turn_end(host, chat_id, claim, latest.map(|turn| turn.id))
+            .await
+    }
+
+    /// Follows the planning Turn that the opening of a handover is, as one the person
+    /// wrote on Antigravity is followed. `earlier` is the Chat's last Turn before it.
+    pub(super) fn follow_planning_opening(
+        self: &Arc<Self>,
+        chat_id: String,
+        claim: String,
+        earlier: Option<String>,
+    ) {
+        let service = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let Ok(host) = service.host() else { return };
+            let result = service
+                .planning_turn_end(&host, &chat_id, &claim, earlier)
+                .await;
+            service.settle_planning(&chat_id, &claim, result).await;
+        });
+    }
+
+    async fn planning_turn_end(
+        &self,
+        host: &ticketd_chat_host::ChatHost,
+        chat_id: &str,
+        claim: &str,
+        earlier: Option<String>,
+    ) -> Result<TurnEnd, HostError> {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(180);
         loop {
             let workspace = self.workspace().map_err(planning_host_error)?;
@@ -399,7 +444,7 @@ impl Chats {
                 return Ok(TurnEnd::TakenOver);
             }
             if let Some(turn) = workspace.chat_latest_turn(chat_id)?
-                && latest.as_ref().is_none_or(|earlier| earlier.id != turn.id)
+                && earlier.as_ref() != Some(&turn.id)
             {
                 match turn.state {
                     ChatTurnState::Active => {}

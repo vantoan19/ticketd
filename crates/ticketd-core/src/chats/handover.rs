@@ -13,7 +13,7 @@ pub use release::ChatReleaseRecords;
 
 use super::{
     ChatContextRecord, addressing, invalid, journal::workspace_generation, log, name, named,
-    owns_running_chat, read_chat, set_queue_paused, trim,
+    read_chat, set_queue_paused, trim,
 };
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 use crate::{Addressing, Error, Workspace};
@@ -24,6 +24,7 @@ mod claim;
 mod destination;
 mod draft;
 mod held;
+mod kinds;
 mod owner;
 mod recovery;
 mod review;
@@ -100,7 +101,10 @@ pub(crate) const STORAGE: Storage = Storage {
                     destination_request_id TEXT,
                     started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
                     settled_at TEXT,
-                    set_aside_at TEXT
+                    set_aside_at TEXT,
+                    assignments TEXT NOT NULL DEFAULT '[]',
+                    -- The planning Turn that the opening of this handover is.
+                    planning_claim TEXT
                 );
                 CREATE UNIQUE INDEX chat_handovers_open ON chat_handovers(chat_id)
                     WHERE settled_at IS NULL;
@@ -731,17 +735,16 @@ impl Workspace {
             if chat.trashed {
                 return Err(Error::ChatTrashed(chat_id.to_owned()));
             }
-            let run: Option<String> = connection.query_row(
-                "SELECT automation_run_id FROM chats WHERE id = ?1",
-                [chat_id],
-                |row| row.get(0),
-            )?;
-            if let Some(run) = run {
-                return Err(invalid(if owns_running_chat(connection, chat_id, &run)? {
-                    "An Automation is running this Chat. Stop it before you hand off."
-                } else {
-                    owner::AUTOMATIONS_CHAT
-                }));
+            let (name_of_taker, taker_harness) = workspace.taker_of(&chat, to)?;
+            let taker = kinds::Taker {
+                agent_id: to.agent_id.as_deref(),
+                agent_name: name_of_taker.as_deref(),
+                harness: &taker_harness,
+                permission: to.permission.as_deref(),
+            };
+            let rule = workspace.kind_rule(chat_id, Some(&taker), None)?;
+            if let Some(refusal) = &rule.refusal {
+                return Err(invalid(&refusal.message));
             }
             require_unheld(connection, chat_id)?;
             // One that ran or was cancelled meanwhile needs no agreement any more.
@@ -787,9 +790,10 @@ impl Workspace {
                     id, chat_id, request_id, generation, phase, timing,
                     from_agent_id, from_agent_name, from_participant, from_harness, from_account,
                     from_settings, to_agent_id, to_agent_name, to_harness, to_account, to_model,
-                    to_effort, to_permission, continue_at, to_harness_picked, cancel_restart)
+                    to_effort, to_permission, continue_at, to_harness_picked, cancel_restart,
+                    assignments)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                    ?17, ?18, ?19, ?20, ?21, ?22)",
+                    ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
                 params![
                     id,
                     chat_id,
@@ -813,6 +817,7 @@ impl Workspace {
                     continue_at,
                     to.harness.is_some(),
                     request.cancel_restart,
+                    serde_json::to_string(&rule.live())?,
                 ],
             )?;
             draft::carry(connection, chat_id, &id)?;
@@ -871,7 +876,8 @@ impl Workspace {
     /// Releases the hold. The Queue stays paused, and the scheduled restart comes back
     /// only while its time is still ahead: cancelling never starts work.
     pub fn cancel_chat_handover(&mut self, id: &str) -> Result<ChatHandover, Error> {
-        self.chat_write(|connection| {
+        self.in_immediate_write(|workspace| {
+            let connection = &workspace.connection;
             let missing = || invalid("that handoff was not found");
             let handover = read_one(connection, "id = ?1", [id])?.ok_or_else(missing)?;
             match handover.phase {
@@ -902,7 +908,8 @@ impl Workspace {
             )?;
             log(connection, chat_id, "chat", chat_id)?;
             trim(connection, chat_id)?;
-            read_one(connection, "id = ?1", [id])?.ok_or_else(missing)
+            kinds::cancelled(workspace, chat_id)?;
+            read_one(&workspace.connection, "id = ?1", [id])?.ok_or_else(missing)
         })
     }
 }

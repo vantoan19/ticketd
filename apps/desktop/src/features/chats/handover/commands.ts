@@ -26,6 +26,8 @@ const handoverHarnessSchema = z.object({
   blocker: refusalSchema.optional(),
   /** What keeps it from being used on this computer, as New Chat words it. */
   needs: problemSchema.optional(),
+  /** What to know before choosing it, in sentences. */
+  notes: z.array(z.string()),
   /** Everything but the one `to` names must be chosen on purpose. */
   permissions: harnessInfoSchema.shape.permissions,
   /** Absent when there is room left. */
@@ -50,6 +52,8 @@ export const handoverChoicesSchema = z.object({
       blocker: refusalSchema.optional(),
       /** What keeps their Harness from being used, when it is not the Chat's. */
       needs: problemSchema.optional(),
+      /** What to know before choosing this one, in sentences. */
+      notes: z.array(z.string()),
     }),
   ),
   /** The other Harnesses, with whoever is responsible. */
@@ -116,6 +120,10 @@ export const handoverReviewSchema = z.object({
     effort: z.string().nullable(),
     permission: z.string().nullable(),
   }),
+  /** Why Continue would be refused as things stand. */
+  blocker: refusalSchema.optional(),
+  /** What to know first, as it stands now. */
+  notes: z.array(z.string()),
   /** The destination had a session here before; it starts fresh all the same. */
   returning: z.boolean(),
   folder: z.string(),

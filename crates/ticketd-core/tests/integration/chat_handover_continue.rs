@@ -770,20 +770,6 @@ fn a_chat_that_cannot_change_hands_says_why() {
     use HandoverBlockerCode as Code;
     let kinds = [
         (
-            Code::Home,
-            "INSERT INTO agent_home_chats (chat_id, agent_id) VALUES ('{chat}', 'a')",
-        ),
-        (
-            Code::Today,
-            "INSERT INTO today_chat_starts (request_id, todo_id, plan, chat_id)
-             VALUES ('r', 't', '{}', '{chat}')",
-        ),
-        (
-            Code::Planning,
-            "INSERT INTO today_planning_chats (chat_id, day, helper)
-             VALUES ('{chat}', '2027-01-01', 'h')",
-        ),
-        (
             Code::Discussion,
             "INSERT INTO discussion_chats (discussion_id, harness, chat_id)
              VALUES ('d', 'claude-code', '{chat}')",
