@@ -30,4 +30,8 @@ instruction?: string,
 /**
  * The usage-limit restart the hold keeps.
  */
-restart_at?: string, since: string, sent_at?: string, };
+restart_at?: string, since: string, sent_at?: string,
+/**
+ * The person set it aside, and the destination's program has yet to end.
+ */
+set_aside?: boolean, };

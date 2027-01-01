@@ -18,6 +18,9 @@ use ticketd_test_support::chat::{FakeAdapter, SubmitReply, Written, chat_host_wi
 
 use super::{Fixture, opener, recorded, settings, settle, turn};
 
+#[path = "recovery.rs"]
+mod recovery;
+
 pub(super) fn problem(message: &str) -> Problem {
     Problem {
         kind: ProblemKind::Other,

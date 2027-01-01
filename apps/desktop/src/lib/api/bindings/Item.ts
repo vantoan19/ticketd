@@ -7,6 +7,7 @@ import type { ChatStep } from "./ChatStep";
 import type { ConnectorApprovalView } from "./ConnectorApprovalView";
 import type { FileView } from "./FileView";
 import type { HandoverParty } from "./HandoverParty";
+import type { HandoverUnconfirmed } from "./HandoverUnconfirmed";
 import type { PlanStepView } from "./PlanStepView";
 import type { RequestOption } from "./RequestOption";
 import type { RequestPart } from "./RequestPart";
@@ -24,7 +25,11 @@ steer: boolean,
 /**
  * What ticketd added for the harness, when it did.
  */
-note?: ChatMessageNote, } | { "kind": "response", id: string, at: string, text: string, state: string, turn_id: string | null,
+note?: ChatMessageNote,
+/**
+ * Set when a handoff sent this and nobody knows whether it arrived.
+ */
+handoff?: HandoverUnconfirmed, } | { "kind": "response", id: string, at: string, text: string, state: string, turn_id: string | null,
 /**
  * The sub-agent whose words these are; absent for the main agent's.
  */

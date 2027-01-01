@@ -56,7 +56,8 @@ fn settle(connection: &Connection, chat_id: &str, evidence: Evidence<'_>) -> Res
         [&handover.id],
         |row| row.get(0),
     )?;
-    let Some(sent) = sent else {
+    // Given up on: a receipt is still kept on the message, and moves nothing.
+    let Some(sent) = sent.filter(|_| handover.set_aside_at.is_none()) else {
         return Ok(());
     };
     let ours = |attempt: &str| {

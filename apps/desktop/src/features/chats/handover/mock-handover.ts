@@ -7,6 +7,7 @@ import {
   handoverChoicesSchema,
   handoverContinuedSchema,
   handoverReviewSchema,
+  handoverSetAsideSchema,
 } from "@/features/chats/handover/commands";
 import type { HeldMessage, SendHeld } from "@/features/chats/handover/held";
 import type { HandoverParty } from "@/features/chats/handover/party";
@@ -214,6 +215,23 @@ export function mockHandovers(host: HandoverHost) {
       const { saved } = found(handoverId);
       open.delete(handoverId);
       host.set(saved.chatId, undefined);
+    },
+    /** Only a handoff nobody can confirm: the message stays, with that said of it. */
+    async setAsideHandover(handoverId: string) {
+      const { saved, state } = found(handoverId);
+      if (state.phase !== "unknown")
+        throw new ChatError("failed", "There is nothing to set aside.");
+      host.push(saved.chatId, {
+        id: `${handoverId}-message`,
+        at: host.now,
+        kind: "user",
+        text: state.instruction ?? "",
+        delivery: "set_aside",
+        handoff: { to: state.to, set_aside: true },
+      });
+      open.delete(handoverId);
+      host.set(saved.chatId, undefined);
+      return handoverSetAsideSchema.parse({ outcome: "set_aside" });
     },
     async sendHeld(input: SendHeld) {
       const held = host.chat(input.chat_id).held ?? [];

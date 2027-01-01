@@ -15,6 +15,8 @@ use crate::host::{HostLifecycle, is_refusal};
 use crate::supervisor::{Command, OpeningRequest};
 use crate::{ChatHost, HostError};
 
+mod recovery;
+
 /// The words for a message that was never tried because ticketd ended.
 pub(crate) const CLOSED_BEFORE_SENT: &str = "ticketd closed before it was sent.";
 
@@ -329,6 +331,9 @@ impl ChatHost {
                     self.give_chat_back(&handover).await?;
                 }
                 Ok(found)
+            }
+            HandoverPhase::Sending | HandoverPhase::Unknown => {
+                self.step_unconfirmed(&handover).await
             }
             _ => Ok(Release::default()),
         }

@@ -29,7 +29,7 @@ use crate::chat_reports::{self, ContextView, FileView, PlanStepView, Report, Set
 use crate::chat_ticketd::{self, Call};
 use crate::chats::HeldMessage;
 use crate::folder_probe::Branch;
-use crate::handover_view::{self, HandoverParty, HandoverState};
+use crate::handover_view::{self, HandoverParty, HandoverState, HandoverUnconfirmed};
 use ticketd_chat_host::{ApprovalOptionKind, step_kind};
 
 pub fn harness_name(id: &str) -> &str {
@@ -435,6 +435,10 @@ pub enum Item {
         /// What ticketd added for the harness, when it did.
         #[serde(skip_serializing_if = "Option::is_none")]
         note: Option<ChatMessageNote>,
+        /// Set when a handoff sent this and nobody knows whether it arrived.
+        #[cfg_attr(test, ts(optional))]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        handoff: Option<Box<HandoverUnconfirmed>>,
     },
     Response {
         id: String,
@@ -3495,6 +3499,7 @@ pub fn item(
                     .last()
                     .is_some_and(|attempt| attempt.intent == ChatSubmissionIntent::Steer),
                 note: message.note.clone(),
+                handoff: handover_view::unconfirmed(message),
             }
         }
         // A sub-agent's message is one of its run's, and complete when it was said.
@@ -4052,7 +4057,7 @@ pub fn items(
         ChatItem::Message(message) if shown.is_some() => message
             .handover
             .as_deref()
-            .map(|handover| handover_view::divider(message, handover)),
+            .and_then(|handover| handover_view::divider(message, handover)),
         _ => None,
     };
     timing.into_iter().chain(handover).chain(shown).collect()

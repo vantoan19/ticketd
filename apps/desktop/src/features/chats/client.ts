@@ -16,6 +16,7 @@ import type {
   HandoverChoices,
   HandoverContinued,
   HandoverReview,
+  HandoverSetAside,
 } from "@/features/chats/handover/commands";
 import {
   heldMessageSchema,
@@ -1026,6 +1027,10 @@ export const transcriptItemSchema = z.discriminatedUnion("kind", [
     attachments: z.array(chatAttachmentSchema).optional(),
     /** What ticketd added to this message, shown under it ("With a note on 2 lost sub-agents"). */
     note: messageNoteSchema.nullish(),
+    /** Set when a handoff sent this and nobody knows whether it arrived. */
+    handoff: z
+      .object({ to: handoverPartySchema, set_aside: z.boolean() })
+      .optional(),
   }),
   z.object({
     ...item,
@@ -1950,6 +1955,8 @@ export interface ChatClient {
   /** Looks again at what the outgoing side still has running. Safe to repeat. */
   checkHandover?(chatId: string): Promise<HandoverCheck>;
   cancelHandover?(handoverId: string): Promise<void>;
+  /** Gives up on a message nobody can say arrived. It is never sent again. */
+  setAsideHandover?(handoverId: string): Promise<HandoverSetAside>;
   /** Everything that will be sent to the destination. Reads only. */
   handoverReview?(handoverId: string): Promise<HandoverReview>;
   /** Keeps what the person has written for the destination so far. */

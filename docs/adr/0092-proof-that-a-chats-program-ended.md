@@ -45,3 +45,16 @@ declare it finished by hand. After a restart the person can check again.
 
 A new way of starting a program for a Chat has to mark it, or release will not
 know about it.
+
+## Amendment, 2027-01-01: setting a delivery aside
+
+When nobody can say whether the destination got the opening message, the person
+may set it aside. The decision is saved first: from then on no receipt makes the
+destination responsible, and the message is never sent again. It no longer
+counts as outstanding. The release still has to succeed after that decision, and
+only then does the source have the Chat again. A receipt saved before the
+decision wins, and the handover is accepted.
+
+A handover left at `sending` with nobody sending, as after a supervisor's task
+ended without a shutdown, records lost contact and becomes `unknown`. Looking
+again never starts, resumes or prompts a program.

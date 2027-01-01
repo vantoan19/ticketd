@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use serde::Serialize;
 use ticketd_chat_host::{ChatLive, OutstandingKind, OutstandingWork};
 use ticketd_core::{
-    Chat, ChatHandover, ChatItem, ChatMessage, CodexAccount, Error, HandoverDivider, HandoverPhase,
-    HandoverSide, HandoverTiming, Workspace, harnesses::descriptor,
+    Chat, ChatHandover, ChatItem, ChatMessage, CodexAccount, Error, HandoverDivider,
+    HandoverOutcome, HandoverPhase, HandoverSide, HandoverTiming, Workspace, harnesses::descriptor,
 };
 use uuid::Uuid;
 
@@ -118,6 +118,20 @@ pub struct HandoverState {
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sent_at: Option<String>,
+    /// The person set it aside, and the destination's program has yet to end.
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub set_aside: bool,
+}
+
+/// On a message a handoff sent, when nobody knows whether it arrived.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HandoverUnconfirmed {
+    /// Whom it was meant for.
+    pub to: HandoverParty,
+    /// The person set it aside; otherwise the Trash or a restore ended the handoff.
+    pub set_aside: bool,
 }
 
 /// Something the outgoing side has not finished.
@@ -286,6 +300,7 @@ pub fn pending(
         restart_at: handover.continue_at,
         since: handover.started_at,
         sent_at,
+        set_aside: handover.set_aside_at.is_some(),
     })))
 }
 
@@ -301,16 +316,27 @@ pub fn now(saved: &HandoverState, chat: &Chat, live: &ChatLive) -> Box<HandoverS
 
 const DIVIDER: &str = "handover:";
 
-/// The transcript item that stands right before the handoff's message.
-pub fn divider(message: &ChatMessage, divider: &HandoverDivider) -> Item {
-    Item::Handover {
+/// The transcript item that stands right before the message of an accepted handoff.
+pub fn divider(message: &ChatMessage, divider: &HandoverDivider) -> Option<Item> {
+    (divider.outcome == HandoverOutcome::Accepted).then(|| Item::Handover {
         id: format!("{DIVIDER}{}", message.id),
         at: divider.at.clone(),
         handover_id: divider.handover_id.clone(),
         from: Box::new(HandoverParty::of_side(&divider.from)),
         to: Box::new(HandoverParty::of_side(&divider.to)),
         parts: divider.sections,
-    }
+    })
+}
+
+/// What a message says of the handoff that sent it without being accepted.
+pub fn unconfirmed(message: &ChatMessage) -> Option<Box<HandoverUnconfirmed>> {
+    let divider = message.handover.as_deref()?;
+    (divider.outcome != HandoverOutcome::Accepted).then(|| {
+        Box::new(HandoverUnconfirmed {
+            to: HandoverParty::of_side(&divider.to),
+            set_aside: divider.outcome == HandoverOutcome::SetAside,
+        })
+    })
 }
 
 /// The stored record a transcript item was read from: a divider belongs to its message.

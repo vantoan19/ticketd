@@ -62,6 +62,7 @@ fn said(id: &str, position: i64, handover: Option<HandoverDivider>) -> ChatItem 
 fn to_reviewer() -> HandoverDivider {
     HandoverDivider {
         handover_id: "h".into(),
+        outcome: ticketd_core::HandoverOutcome::Accepted,
         at: "2027-01-01T00:00:01.000Z".into(),
         from: HandoverSide {
             agent_id: None,
@@ -107,6 +108,22 @@ fn the_line_where_the_work_changed_hands_stands_right_before_its_message() {
     assert_eq!(message.id(), "m");
     // Reading through the line reads through the message it belongs to.
     assert_eq!(record_of(divider.id()), "m");
+}
+
+#[test]
+fn a_message_nobody_can_confirm_says_so_and_gets_no_line() {
+    let (_dir, chat) = chat();
+    let mut divider = to_reviewer();
+    divider.outcome = ticketd_core::HandoverOutcome::SetAside;
+
+    let shown = rows(&said("m", 3, Some(divider)), &chat);
+
+    let [message] = shown.as_slice() else {
+        panic!("expected only the message, got {shown:?}");
+    };
+    let message = serde_json::to_value(message).unwrap();
+    assert_eq!(message["handoff"]["set_aside"], true);
+    assert_eq!(message["handoff"]["to"]["agent"]["name"], "Reviewer");
 }
 
 #[test]

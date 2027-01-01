@@ -14,6 +14,8 @@ use crate::host::{HostLifecycle, is_refusal};
 use crate::turn_ending::StopReason;
 use crate::{HostError, OutstandingKind, OutstandingWork, Release, SessionStart, StartSettings};
 
+mod recovery;
+
 /// The host asks a fresh supervisor to open the destination and give it the message.
 pub(crate) struct OpeningRequest {
     pub(crate) handover_id: String,

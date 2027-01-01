@@ -248,6 +248,7 @@ export type BridgeCommand =
   | "chat_worktree_branch_choices"
   | "chat_worktree_folders"
   | "check_chat_handover"
+  | "set_aside_chat_handover"
   | "check_cli"
   | "check_drive_reference"
   | "check_drive_upload"

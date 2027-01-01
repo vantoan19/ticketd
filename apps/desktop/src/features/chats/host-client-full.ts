@@ -13,6 +13,7 @@ import {
   handoverChoicesSchema,
   handoverContinuedSchema,
   handoverReviewSchema,
+  handoverSetAsideSchema,
 } from "@/features/chats/handover/commands";
 import {
   ChatError,
@@ -503,6 +504,10 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
     cancelHandover: async (handoverId) => {
       await call("cancel_chat_handover", { handoverId });
     },
+    setAsideHandover: async (handoverId) =>
+      handoverSetAsideSchema.parse(
+        await call("set_aside_chat_handover", { handoverId }),
+      ),
     handoverReview: async (handoverId) =>
       handoverReviewSchema.parse(
         await call("chat_handover_review", { handoverId }),

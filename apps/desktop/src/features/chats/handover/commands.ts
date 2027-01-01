@@ -12,6 +12,7 @@ import type { HandoverCheck as WireCheck } from "@/lib/api/bindings/HandoverChec
 import type { HandoverChoices as WireChoices } from "@/lib/api/bindings/HandoverChoices";
 import type { HandoverContinued as WireContinued } from "@/lib/api/bindings/HandoverContinued";
 import type { HandoverReviewView as WireReview } from "@/lib/api/bindings/HandoverReviewView";
+import type { HandoverSetAside as WireSetAside } from "@/lib/api/bindings/HandoverSetAside";
 import type { ValidatedWire } from "@/lib/api/validated-wire";
 
 const refusalSchema = z.object({ code: z.string(), sentence: z.string() });
@@ -125,6 +126,16 @@ export type HandoverReview = ValidatedWire<
 export type ContinueHandover = Omit<ContinueHandoverInput, "attachments"> & {
   attachments?: ChatAttachmentInput[];
 };
+
+/** `accepted`: a receipt was saved first, and the handoff stands. */
+export const handoverSetAsideSchema = z.object({
+  outcome: z.enum(["accepted", "set_aside"]),
+});
+
+export type HandoverSetAside = ValidatedWire<
+  typeof handoverSetAsideSchema,
+  WireSetAside
+>;
 
 export const handoverContinuedSchema = z.discriminatedUnion("outcome", [
   z.object({ outcome: z.literal("sent") }),

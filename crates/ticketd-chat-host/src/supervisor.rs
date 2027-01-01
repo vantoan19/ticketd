@@ -224,6 +224,8 @@ pub(crate) enum Command {
     HandoverChanged(Reply<()>),
     /// Proves the held Chat's work has ended, closing its program once it can.
     Release(Reply<crate::Release>),
+    /// Settles what can be known of a delivery nobody is sure of, without sending.
+    LookAgain(Reply<crate::Release>),
     /// Open the handover's destination and give it the reviewed message.
     SendOpening(Box<OpeningRequest>, Reply<()>),
     /// Whether a fresh supervisor may take this one's place.
@@ -1502,6 +1504,7 @@ impl Supervisor {
             | Command::PrepareFirstSend { .. }
             | Command::HandoverChanged(_)
             | Command::Release(_)
+            | Command::LookAgain(_)
             | Command::Replaceable(_)
             | Command::SendOpening(..)
             | Command::Retire(_)
@@ -1535,6 +1538,13 @@ impl Supervisor {
                     self.handover.outstanding.clone_from(&found.outstanding);
                 }
                 let _ = reply.send(release);
+            }
+            Command::LookAgain(reply) => {
+                let looked = self.look_again().await;
+                if let Ok(found) = &looked {
+                    self.handover.outstanding.clone_from(&found.outstanding);
+                }
+                let _ = reply.send(looked);
             }
             Command::Attach {
                 start,

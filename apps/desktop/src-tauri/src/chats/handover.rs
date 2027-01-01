@@ -10,7 +10,8 @@ use ticketd_chat_host::{
 use ticketd_core::harnesses::{PermissionChoice, descriptor};
 use ticketd_core::{
     Agent, BeginHandover, ChatAttachmentContent, CodexAccount, ContinueHandover,
-    HandoverBlockerCode, HandoverReview, HandoverTiming, HandoverTo, PartVersion, Workspace,
+    HandoverBlockerCode, HandoverPhase, HandoverReview, HandoverTiming, HandoverTo, PartVersion,
+    Workspace,
 };
 use uuid::Uuid;
 
@@ -201,6 +202,16 @@ pub enum HandoverContinued {
     Sent,
     // Nothing was sent: these parts differ from what the person read.
     Changed { changed: Vec<String> },
+}
+
+// The receipt can have won; a handoff that only waits for the program to end shows in
+// the Chat's state.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum HandoverSetAside {
+    Accepted,
+    SetAside,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -520,6 +531,19 @@ impl Chats {
         Ok(HandoverCheck {
             outstanding: release.outstanding.iter().map(Into::into).collect(),
             lost_turn: release.lost_turn,
+        })
+    }
+
+    pub(crate) async fn set_aside_handover(
+        self: &Arc<Self>,
+        handover_id: &str,
+    ) -> Outcome<HandoverSetAside> {
+        let host = self.host_async().await?;
+        let handover = host.set_aside_handover(handover_id).await?;
+        host.notify_changed(&handover.chat_id).await?;
+        Ok(match handover.phase {
+            HandoverPhase::Accepted => HandoverSetAside::Accepted,
+            _ => HandoverSetAside::SetAside,
         })
     }
 

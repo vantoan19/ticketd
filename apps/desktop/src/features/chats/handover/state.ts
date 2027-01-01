@@ -37,6 +37,8 @@ export const handoverStateSchema = z.object({
   restart_at: z.string().optional(),
   since: z.string(),
   sent_at: z.string().optional(),
+  /** The person set it aside, and the destination's program has yet to end. */
+  set_aside: z.boolean().optional(),
 });
 
 export type HandoverOutstanding = z.infer<typeof handoverOutstandingSchema>;

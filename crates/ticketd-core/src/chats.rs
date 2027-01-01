@@ -4258,6 +4258,7 @@ fn decide(
     message: &ChatMessage,
     decision: ChatDeliveryDecision,
 ) -> Result<i64, Error> {
+    handover::require_not_closed_opening(connection, &message.id)?;
     let attempt = message
         .open_question()
         .filter(|_| message.awaits_decision())
@@ -4803,6 +4804,7 @@ impl Workspace {
             "worktree_id": worktree_id,
         });
         self.chat_write(|connection| {
+            handover::require_not_closed_opening(connection, source_message_id)?;
             let created =
                 create_chat_with_request(connection, Some(command_id), chat, request, codex_account)?;
             connection.execute(
@@ -4917,17 +4919,19 @@ impl Workspace {
                 prev_by_turn.insert(&turn.id, previous);
                 previous = Some(turn);
             }
-            let mut msg_stmt = connection.prepare_cached(
+            let mut msg_stmt = connection.prepare_cached(&format!(
                 "SELECT id, turn_id
-                   FROM chat_messages
+                   FROM chat_messages m
                   WHERE chat_id = ?1
+                    AND NOT {CLOSED_OPENING}
                     AND position > ?2
                     AND role = 'user'
                     AND sub_agent_id IS NULL
                     AND queue_position IS NULL
                     AND editing = 0
                   ORDER BY position ASC",
-            )?;
+                CLOSED_OPENING = handover::CLOSED_OPENING
+            ))?;
             let messages: Vec<(String, Option<String>)> = msg_stmt
                 .query_map(params![chat_id, since], |row| {
                     Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
@@ -7002,6 +7006,7 @@ impl Workspace {
                 return Err(invalid("the Chat no longer needs an answer"));
             }
             let message = require_input(connection, chat_id, message_id)?;
+            handover::require_not_closed_opening(connection, message_id)?;
             let attempt = message
                 .open_question()
                 .filter(|attempt| attempt.decision == Some(ChatDeliveryDecision::Discarded))

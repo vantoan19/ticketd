@@ -23,6 +23,7 @@ mod brief;
 mod claim;
 mod held;
 mod owner;
+mod recovery;
 mod review;
 mod settle;
 
@@ -37,6 +38,7 @@ pub use held::{HeldChatMessage, HeldMessageKind};
 pub(crate) use held::{held_ids, saved_recipient};
 pub(crate) use owner::accepted_owner;
 pub use owner::{ChatResponsible, HandoverBlocker, HandoverBlockerCode, ResponsibleAgent};
+pub(crate) use recovery::{CLOSED_OPENING, require_not_closed_opening};
 pub use review::{HandoverReview, HandoverSection, PartVersion};
 pub(crate) use settle::{Evidence, settle_opening};
 
@@ -91,7 +93,8 @@ pub(crate) const STORAGE: Storage = Storage {
                     told_links_seq INTEGER,
                     stopped INTEGER NOT NULL DEFAULT 0,
                     started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-                    settled_at TEXT
+                    settled_at TEXT,
+                    set_aside_at TEXT
                 );
                 CREATE UNIQUE INDEX chat_handovers_open ON chat_handovers(chat_id)
                     WHERE settled_at IS NULL;
@@ -236,6 +239,9 @@ pub struct ChatHandover {
     pub left_out: Vec<String>,
     pub started_at: String,
     pub settled_at: Option<String>,
+    /// When the person gave up on a message that may have arrived. The handover stays
+    /// open until the destination's program is proven gone.
+    pub set_aside_at: Option<String>,
 }
 
 /// One side of a handover, under the names it had then.
@@ -247,10 +253,24 @@ pub struct HandoverSide {
     pub harness: String,
 }
 
-/// An accepted handover as the history shows it, right before the message it is on.
+/// What became of the handover a message was sent with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HandoverOutcome {
+    /// The destination has the message and the Chat.
+    Accepted,
+    /// Nobody knows whether the message arrived, and the person set it aside.
+    SetAside,
+    /// Nobody knows, and the handover ended with the Chat in the Trash or restored.
+    NotConfirmed,
+}
+
+/// The handover a message was sent with, as the history shows it on that message. An
+/// accepted one is a line right before it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandoverDivider {
     pub handover_id: String,
+    pub outcome: HandoverOutcome,
     pub at: String,
     pub from: HandoverSide,
     pub to: HandoverSide,
@@ -285,9 +305,10 @@ pub(crate) fn dividers(
     let mut statement = connection.prepare_cached(
         "SELECT message_id, id, settled_at, from_agent_id, from_agent_name, from_harness,
                 to_agent_id, to_agent_name, to_harness,
-                COALESCE(json_array_length(sections), 0)
+                COALESCE(json_array_length(sections), 0), phase
          FROM chat_handovers
-         WHERE phase = 'accepted' AND message_id IN (SELECT value FROM json_each(?1))",
+         WHERE phase IN ('accepted', 'set_aside', 'cancelled')
+           AND message_id IN (SELECT value FROM json_each(?1))",
     )?;
     Ok(statement
         .query_map([serde_json::to_string(message_ids)?], |row| {
@@ -295,6 +316,11 @@ pub(crate) fn dividers(
                 row.get(0)?,
                 Box::new(HandoverDivider {
                     handover_id: row.get(1)?,
+                    outcome: match named(row, 10)? {
+                        HandoverPhase::Accepted => HandoverOutcome::Accepted,
+                        HandoverPhase::SetAside => HandoverOutcome::SetAside,
+                        _ => HandoverOutcome::NotConfirmed,
+                    },
                     at: row.get(2)?,
                     from: HandoverSide {
                         agent_id: row.get(3)?,
@@ -375,7 +401,7 @@ impl Workspace {
     }
 }
 
-const COLUMNS: &str = "id, request_id, chat_id, generation, phase, timing, from_agent_id, from_agent_name, from_participant, from_harness, from_account, from_settings, to_agent_id, to_agent_name, to_participant, to_harness, to_account, to_model, to_effort, to_permission, continue_at, released_at, draft, message_id, refusal, accepted_turn_id, started_at, settled_at, left_out";
+const COLUMNS: &str = "id, request_id, chat_id, generation, phase, timing, from_agent_id, from_agent_name, from_participant, from_harness, from_account, from_settings, to_agent_id, to_agent_name, to_participant, to_harness, to_account, to_model, to_effort, to_permission, continue_at, released_at, draft, message_id, refusal, accepted_turn_id, started_at, settled_at, left_out, set_aside_at";
 
 fn from_row(row: &Row<'_>) -> rusqlite::Result<ChatHandover> {
     Ok(ChatHandover {
@@ -412,6 +438,7 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<ChatHandover> {
         started_at: row.get(26)?,
         settled_at: row.get(27)?,
         left_out: serde_json::from_str(&row.get::<_, String>(28)?).unwrap_or_default(),
+        set_aside_at: row.get(29)?,
     })
 }
 
@@ -514,11 +541,17 @@ pub(super) fn cancel_for_chat(connection: &Connection, chat_id: &str) -> Result<
     if let Some(pending) = open(connection, chat_id)? {
         claim::give_back(connection, &pending)?;
     }
+    // One the person had already set aside keeps that as its end.
     connection.execute(
         "UPDATE chat_handovers
-         SET phase = ?2, settled_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         SET phase = CASE WHEN set_aside_at IS NULL THEN ?2 ELSE ?3 END,
+             settled_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
          WHERE chat_id = ?1 AND settled_at IS NULL",
-        params![chat_id, name(HandoverPhase::Cancelled)?],
+        params![
+            chat_id,
+            name(HandoverPhase::Cancelled)?,
+            name(HandoverPhase::SetAside)?
+        ],
     )?;
     Ok(())
 }
@@ -541,10 +574,13 @@ pub(crate) fn end_restored(staged: &Connection) -> Result<(), Error> {
         }
         staged.execute(
             "UPDATE chat_handovers
-             SET phase = ?1, continue_at = NULL,
-                 settled_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+             SET phase = CASE WHEN set_aside_at IS NULL THEN ?1 ELSE ?2 END,
+                 continue_at = NULL, settled_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
              WHERE settled_at IS NULL",
-            [name(HandoverPhase::Cancelled)?],
+            [
+                name(HandoverPhase::Cancelled)?,
+                name(HandoverPhase::SetAside)?,
+            ],
         )?;
     }
     Ok(())

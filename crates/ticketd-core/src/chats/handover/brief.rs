@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::{ChatHandover, HandoverPhase, invalid, read_one, workspace_generation};
+use super::{ChatHandover, HandoverPhase, invalid, read_one, recovery, workspace_generation};
 use crate::chats::addressing::{final_words, quoted};
 use crate::harnesses::{HARNESS_DESCRIPTORS, find_descriptor};
 use crate::participation::THREAD_CHARS;
@@ -1066,6 +1066,26 @@ impl Workspace {
         }
         let earlier = self.earlier_requests(&chat)?;
         let records = chat.records()?;
+        // Said first, and not the person's to remove: the work may be half done.
+        if let Some((earlier, at)) = recovery::unconfirmed_request(&self.connection, &handover)? {
+            let name = handover.to.agent_name.clone().unwrap_or_else(|| {
+                crate::harnesses::descriptor(&handover.to.harness)
+                    .map_or_else(|| handover.to.harness.clone(), |h| h.name.to_owned())
+            });
+            let mut note = Excerpt::new(
+                format!("unconfirmed:{earlier}"),
+                BriefKind::Effect,
+                "Unconfirmed request",
+                format!(
+                    "An earlier request may have reached {name}; nobody knows whether it did. \
+                     Check what was already done before doing it again."
+                ),
+            );
+            note.section.at = at;
+            note.section.caution = true;
+            filling.taken.insert(note.section.id.clone());
+            filling.put(RECORD, &note);
+        }
         // What the person included takes its room before anything fills the rest.
         let placed = earlier
             .iter()

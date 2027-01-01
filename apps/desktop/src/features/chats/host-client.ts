@@ -307,6 +307,7 @@ const LAZY_ASYNC_METHODS = [
   "beginHandover",
   "checkHandover",
   "cancelHandover",
+  "setAsideHandover",
   "handoverReview",
   "saveHandoverDraft",
   "continueHandover",

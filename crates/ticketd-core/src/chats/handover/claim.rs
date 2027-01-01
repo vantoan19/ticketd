@@ -10,8 +10,8 @@ use super::{
     review::{PartVersion, pending},
 };
 use crate::chats::{
-    CodexAccount, addressing::set_participant, delete_user_input, log, name, owns_running_chat,
-    read_chat, trim,
+    CodexAccount, UNSENT_CHAT_INPUT, addressing::set_participant, delete_user_input, log, name,
+    owns_running_chat, read_chat, trim,
 };
 use crate::{ChatAttachmentContent, ChatMessage, ContextSection, Error, Workspace};
 
@@ -125,12 +125,20 @@ pub(super) fn give_back(connection: &Connection, handover: &ChatHandover) -> Res
     // What was written since Continue is for the destination, never for the source.
     held::hold(connection, handover, Holding::ForDestination)?;
     if let Some(message) = &handover.message_id {
-        let kept = connection.execute(
+        connection.execute(
             "UPDATE chat_submission_attempts SET decision = 'discarded'
              WHERE message_id = ?1 AND delivery IN ('possible', 'uncertain') AND turn_id IS NULL",
             [message],
         )?;
-        if kept == 0 {
+        // Also not one that was set aside and then turned out to have arrived.
+        let unsent: bool = connection.query_row(
+            &format!(
+                "SELECT EXISTS(SELECT 1 FROM chat_messages m WHERE m.id = ?1 AND {UNSENT_CHAT_INPUT})"
+            ),
+            [message],
+            |row| row.get(0),
+        )?;
+        if unsent {
             delete_user_input(connection, message)?;
         }
         log(connection, &handover.chat_id, "message", message)?;
