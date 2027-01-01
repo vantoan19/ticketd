@@ -20,6 +20,7 @@ const sample: TicketType[] = [
     instructions:
       "Reproduce the reported behavior. Find the cause and verify the fix against the same steps.",
     agent_id: "folio",
+    workflow_id: null,
   },
   {
     id: "feature",
@@ -30,6 +31,7 @@ const sample: TicketType[] = [
     description: "",
     instructions: "",
     agent_id: null,
+    workflow_id: null,
   },
   {
     id: "task",
@@ -40,6 +42,7 @@ const sample: TicketType[] = [
     description: "",
     instructions: "",
     agent_id: null,
+    workflow_id: null,
   },
   {
     id: "qa",
@@ -50,6 +53,7 @@ const sample: TicketType[] = [
     description: "",
     instructions: "",
     agent_id: null,
+    workflow_id: null,
   },
   {
     id: "design",
@@ -60,6 +64,7 @@ const sample: TicketType[] = [
     description: "",
     instructions: "",
     agent_id: null,
+    workflow_id: null,
   },
 ];
 
@@ -177,6 +182,7 @@ function Settings({ firstType = false }: { firstType?: boolean }) {
                   description: "",
                   instructions: "",
                   agent_id: null,
+                  workflow_id: null,
                 },
               ];
             }

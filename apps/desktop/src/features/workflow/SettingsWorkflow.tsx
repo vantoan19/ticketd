@@ -71,7 +71,7 @@ export function SettingsWorkflow({
   const [view, setView] = useState<WorkflowView>("board");
   const returning = useRef(false);
   const opening = useRef(!!initialDestination);
-  const returningId = useRef<string | undefined>(undefined);
+  const [returningId, setReturningId] = useState<string>();
   const [workspaceField, setWorkspaceField] = useState(initialField);
   const [workspaceStatusEdit, setWorkspaceStatusEdit] =
     useState(initialStatusEdit);
@@ -352,7 +352,7 @@ export function SettingsWorkflow({
             parent: "Workflow",
             onBack: () => {
               returning.current = true;
-              returningId.current = named?.id;
+              setReturningId(named?.id);
               setEverydayOpen(false);
               setKeptOpen(false);
               setNamedId(undefined);
@@ -483,7 +483,7 @@ export function SettingsWorkflow({
         {directory ? (
           <WorkflowDirectory
             opener={everydayOpener}
-            restoreOpenerFor={returningId.current}
+            restoreOpenerFor={returningId}
             workflows={workflows}
             projects={projects}
             types={setup?.ticket_types ?? []}
@@ -657,7 +657,7 @@ export function SettingsWorkflow({
                 setDialog(undefined);
                 if (named?.id === dialogWorkflow.id) {
                   setNamedId(undefined);
-                  returningId.current = undefined;
+                  setReturningId(undefined);
                   returning.current = true;
                 }
               },

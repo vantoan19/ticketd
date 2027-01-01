@@ -17,9 +17,9 @@ pub(crate) enum Entry {
         modified: Option<(i64, u32)>,
         contents: Option<[u8; 32]>,
     },
-    Symlink,
+    Link(PathBuf),
     #[cfg(windows)]
-    ReparsePoint,
+    Junction(PathBuf),
     Mount,
     Special,
     Unreadable,
@@ -178,6 +178,12 @@ mod native {
                 continue;
             }
             let mut kind = classify(&dir, name, boundary).unwrap_or(Entry::Unreadable);
+            if matches!(kind, Entry::Link(_)) {
+                kind = fs::readlinkat(&*dir, name, Vec::new())
+                    .map_or(Entry::Unreadable, |target| {
+                        Entry::Link(PathBuf::from(OsStr::from_bytes(target.to_bytes())))
+                    });
+            }
             if let Entry::File {
                 bytes,
                 ref mut contents,
@@ -210,6 +216,48 @@ mod native {
         let name = CString::new(name.as_bytes())?;
         let parent = std::fs::File::from(fs::open(parent, DIRECTORY_FLAGS, Mode::empty())?);
         Ok(child_directory(&parent, &name, &root_mount(&parent)?)?.is_some())
+    }
+
+    pub(super) fn remove_tree(root: &Path, relative: &Path) -> io::Result<()> {
+        let (parent, name) = super::parent_and_name(root)?;
+        let parent = File::from(fs::open(parent, DIRECTORY_FLAGS, Mode::empty())?);
+        let name = CString::new(name.as_bytes())?;
+        let mount = root_mount(&parent)?;
+        let root = child_directory(&parent, &name, &mount)?
+            .ok_or_else(|| io::Error::other("the folder crosses a mount"))?;
+        let mut directory = root;
+        let mut names = relative.iter().peekable();
+        while let Some(component) = names.next() {
+            let name = CString::new(component.as_bytes())?;
+            if names.peek().is_none() {
+                return remove_child_tree(&directory, &name, &mount);
+            }
+            directory = child_directory(&directory, &name, &mount)?
+                .ok_or_else(|| io::Error::other("the folder crosses a mount"))?;
+        }
+        Err(io::Error::other("expected a child folder"))
+    }
+
+    fn remove_child_tree(parent: &File, name: &CStr, mount: &Mount) -> io::Result<()> {
+        let dir = child_directory(parent, name, mount)?
+            .ok_or_else(|| io::Error::other("the folder crosses a mount"))?;
+        for entry in Dir::read_from(&dir)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if matches!(name.to_bytes(), b"." | b"..") {
+                continue;
+            }
+            if name.to_bytes().eq_ignore_ascii_case(b".git") {
+                return Err(io::Error::other("nested Git metadata appeared"));
+            }
+            match classify(&dir, name, mount)? {
+                Entry::Directory => remove_child_tree(&dir, name, mount)?,
+                Entry::File { .. } | Entry::Link(_) => fs::unlinkat(&dir, name, AtFlags::empty())?,
+                _ => return Err(io::Error::other("an unsupported filesystem entry appeared")),
+            }
+        }
+        fs::unlinkat(parent, name, AtFlags::REMOVEDIR)?;
+        Ok(())
     }
 
     const FILE_FLAGS: OFlags = OFlags::RDONLY
@@ -322,7 +370,7 @@ mod native {
             },
             FileType::RegularFile => Entry::Unreadable,
             FileType::Directory => Entry::Directory,
-            FileType::Symlink => Entry::Symlink,
+            FileType::Symlink => Entry::Link(PathBuf::new()),
             _ => Entry::Special,
         })
     }
@@ -388,7 +436,7 @@ mod native {
                     .map(|nanos| (stat.st_mtime, nanos)),
             },
             FileType::Directory => Entry::Directory,
-            FileType::Symlink => Entry::Symlink,
+            FileType::Symlink => Entry::Link(PathBuf::new()),
             _ => Entry::Special,
         })
     }
@@ -458,6 +506,28 @@ mod native {
         Ok(volume(parent)? == volume(root)?)
     }
 
+    pub(super) fn remove_tree(root: &Path, relative: &Path) -> io::Result<()> {
+        let (parent, _) = super::parent_and_name(root)?;
+        let _parent = open_directory(parent)?;
+        let _root = open_directory(root)?;
+        if volume(root)? != volume(parent)? {
+            return Err(io::Error::other("the folder crosses a mounted volume"));
+        }
+        let path = root.join(relative);
+        let mut ancestors = Vec::new();
+        let mut current = root.to_owned();
+        let mut components = relative.components().peekable();
+        while let Some(component) = components.next() {
+            current.push(component);
+            if components.peek().is_some() {
+                ancestors.push(open_directory(&current)?);
+            }
+        }
+        // The Windows implementation of remove_dir_all opens each child without
+        // following reparse points. The open ancestors pin the path to that child.
+        fs::remove_dir_all(path)
+    }
+
     fn open_directory(path: &Path) -> io::Result<File> {
         const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
         const FILE_SHARE_WRITE: u32 = 2;
@@ -487,11 +557,23 @@ mod native {
         Ok(file)
     }
 
-    fn classify(metadata: &Metadata) -> Entry {
-        if metadata.file_type().is_symlink() {
-            Entry::Symlink
-        } else if metadata.file_attributes() & REPARSE_POINT != 0 {
-            Entry::ReparsePoint
+    fn classify(path: &Path, metadata: &Metadata) -> Entry {
+        if metadata.file_attributes() & REPARSE_POINT != 0 {
+            match fs::read_link(path) {
+                // Volume mounts use a volume GUID. Ordinary NTFS junctions and
+                // symlinks are safe to unlink without entering their targets.
+                Ok(target) => {
+                    let name = target.to_string_lossy().to_ascii_lowercase();
+                    if name.starts_with(r"\\?\volume{") || name.starts_with(r"\??\volume{") {
+                        Entry::Mount
+                    } else if metadata.file_type().is_symlink() {
+                        Entry::Link(target)
+                    } else {
+                        Entry::Junction(target)
+                    }
+                }
+                Err(_) => Entry::Unreadable,
+            }
         } else if metadata.is_dir() {
             Entry::Directory
         } else if metadata.is_file() {
@@ -535,7 +617,11 @@ mod native {
             if !include(&child) {
                 continue;
             }
-            match fs::symlink_metadata(entry.path()).as_ref().map(classify) {
+            let entry_path = entry.path();
+            match fs::symlink_metadata(&entry_path)
+                .as_ref()
+                .map(|metadata| classify(&entry_path, metadata))
+            {
                 Ok(Entry::Directory) => {
                     out.push((child.clone(), Entry::Directory));
                     children.push(DirTask {
@@ -664,4 +750,16 @@ fn parent_and_name(root: &Path) -> io::Result<(&Path, &std::ffi::OsStr)> {
 /// An owned checkout can itself become a mount after its initial registration.
 pub(crate) fn is_on_parent_mount(root: &Path) -> io::Result<bool> {
     native::is_on_parent_mount(root)
+}
+
+/// Removes a reviewed child without following links during traversal.
+pub(crate) fn remove_tree(root: &Path, relative: &Path) -> io::Result<()> {
+    if relative.as_os_str().is_empty()
+        || relative
+            .components()
+            .any(|entry| !matches!(entry, std::path::Component::Normal(_)))
+    {
+        return Err(io::Error::other("expected a relative child folder"));
+    }
+    native::remove_tree(root, relative)
 }

@@ -780,10 +780,7 @@ fn folder_argument(path: &str) -> Outcome<String> {
 }
 
 pub(crate) fn managed_chat_folders(workspace: &Workspace) -> Result<PathBuf, ticketd_core::Error> {
-    Ok(PathBuf::from(format!(
-        "{}.chats",
-        workspace.workspace_info()?.path
-    )))
+    workspace.managed_chat_folders()
 }
 
 /// The number in a harness's version output ("codex-cli 0.150.0", "2.1.322 (Claude Code)"),
