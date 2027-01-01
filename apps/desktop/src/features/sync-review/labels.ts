@@ -1,4 +1,5 @@
 import { formatTime, startOfLocalDay } from "@/lib/format";
+import type { SyncPendingItem } from "@/lib/sync-api";
 import type { ConflictField, RecordKind } from "@/lib/sync-review-api";
 
 /** What the text after a record's header is called: a ticket's is its Description. */
@@ -12,10 +13,7 @@ const BODY_LABELS: Partial<Record<RecordKind, string>> = {
 export function syncRecordTitle({
   kind,
   title,
-}: {
-  kind: RecordKind;
-  title: string;
-}): string {
+}: Pick<SyncPendingItem, "kind" | "title">): string {
   return kind === "workspace_instructions" ? "Agent guide" : title;
 }
 
