@@ -41,7 +41,7 @@ export type CanvasComments = {
   /** Reads what waits again. */
   reload: () => void;
   /** Opens what a pin stands for: a comment that waits, or what was said. */
-  openPin: (discussionId: string, travel?: boolean) => void;
+  openPin: (discussionId: string, travel?: boolean) => boolean;
   /** The comments behind one pin, while their list is open. */
   listing: { items: PinItem[]; name: string | null } | null;
   list: (items: PinItem[]) => void;
@@ -53,7 +53,7 @@ export type CanvasComments = {
   /** Where the box goes as a sheet in a small window. */
   sheet: HTMLElement | null;
   setSheet: (element: HTMLElement | null) => void;
-  show: (waiting: DesignWaiting) => void;
+  show: (waiting: DesignWaiting) => boolean;
   close: () => void;
   /** Starts the open box again with `words`, saying `why` it takes them. */
   reword: (words: string, why: string) => void;

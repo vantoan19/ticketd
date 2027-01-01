@@ -51,6 +51,14 @@
 .design-talk .discussion-bar-actions {
   gap: 8px;
 }
+/* Each filter is as wide as its words, so a large count cuts none of them. */
+.design-talk .discussion-bar .ui-segmented {
+  grid-auto-columns: auto;
+  flex: none;
+}
+.design-talk .discussion-bar h2 {
+  flex: none;
+}
 
 /* A chapter: what this version changed. It stays in sight while you read in it. */
 .design-talk h3 {
