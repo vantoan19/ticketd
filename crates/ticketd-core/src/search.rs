@@ -1978,9 +1978,9 @@ mod tests {
             let instructions = Arc::new(AtomicUsize::new(0));
             let counter = Arc::clone(&instructions);
             workspace.connection.progress_handler(
-                100,
+                1,
                 Some(move || {
-                    counter.fetch_add(100, Ordering::Relaxed);
+                    counter.fetch_add(1, Ordering::Relaxed);
                     false
                 }),
             );
@@ -2042,6 +2042,10 @@ mod tests {
         trace.assert_sql_absent("FROM workflows");
         trace.assert_sql_absent("JOIN workflows");
         trace.assert_sql_absent("workflow_steps");
+        let (_, rename_trace) =
+            inspect_query_plans(&workspace, |workspace| workspace.preview_setup(&rename)).unwrap();
+        rename_trace.assert_sql_absent("FROM tickets");
+        rename_trace.assert_sql_absent("JOIN tickets");
         assert!(
             page < 9_000 && page <= small_page + small_page / 10,
             "a 50-row page used {small_page} SQLite instructions at 50 tickets and {page} at 10,000"
