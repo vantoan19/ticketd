@@ -1,3 +1,4 @@
+import type { WorkflowSetup } from "@/lib/api/ticket-types";
 import { useWorkspaceStatusColumns } from "@/features/tickets/workspace-statuses";
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import { useEffect, useRef, useState } from "react";
@@ -192,6 +193,7 @@ export function RunCanvas({
   run,
   agents,
   projects,
+  workflow,
   only,
   selected,
   onSelect,
@@ -200,6 +202,7 @@ export function RunCanvas({
   agents: AutomationAgent[];
   /** Named on the cards, once they are read. */
   projects?: Project[] | undefined;
+  workflow?: WorkflowSetup | undefined;
   /** The line the conditions add to the trigger's card. */
   only?: string | undefined;
   /** The card whose panel is open: a step's id, or the trigger's. */
@@ -220,12 +223,17 @@ export function RunCanvas({
     const { trigger, steps } = run.definition;
     const states = stepStates(run);
     const cards = new Map([
-      [TRIGGER_ID, triggerCard(trigger, only, projects, workspaceStatuses)],
+      [
+        TRIGGER_ID,
+        triggerCard(trigger, only, projects, workspaceStatuses, { workflow }),
+      ],
       ...everyStep(steps).map(
         (step) =>
           [
             step.id,
-            stepCard(step, agents, projects, catalog, workspaceStatuses),
+            stepCard(step, agents, projects, catalog, workspaceStatuses, {
+              workflow,
+            }),
           ] as const,
       ),
     ]);

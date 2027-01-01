@@ -353,7 +353,7 @@ const WorkflowPage = lazyView(() =>
 );
 const AutomationsView = lazyView(() =>
   import("@/features/automations/AutomationsView").then(
-    (module) => module.AutomationsView,
+    (module) => module.WorkspaceAutomationsView,
   ),
 );
 const CreateTicketDialog = lazyView(() =>

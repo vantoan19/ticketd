@@ -10,6 +10,7 @@ import {
   projectName,
   scheduleText,
   statusText,
+  typeText,
   textInWords,
 } from "@/features/automations/automation-text";
 import { TRIGGER_ID } from "@/features/automations/canvas-layout";
@@ -20,6 +21,7 @@ import {
   type AutomationStep,
   type AutomationTrigger,
 } from "@/features/automations/client";
+import type { WorkflowSetup } from "@/lib/api/ticket-types";
 import type { Project, ProjectStatusColumn } from "@/lib/api/client";
 
 /* What the cards of a flow say, for the editor and for a run alike. */
@@ -28,6 +30,7 @@ export const TRIGGER_KINDS: Record<AutomationTrigger["kind"], string> = {
   ticket_created: "When a ticket is created",
   ticket_updated: "When a ticket is updated",
   status_changed: "When the status changes",
+  ticket_type_changed: "When the ticket type changes",
   tag_added: "When a tag is added",
   tag_removed: "When a tag is removed",
   activity_created: "When an update is posted",
@@ -75,11 +78,17 @@ export type Card = {
  * `only` is the line its conditions add (see `conditionsLine`); `projects` names a
  * Project status, where the list is at hand.
  */
+export type CardNames = {
+  workflow?: WorkflowSetup | undefined;
+  deletedStatuses?: Readonly<Record<string, string>> | undefined;
+};
+
 export function triggerCard(
   trigger: AutomationDefinition["trigger"],
   only?: string,
   projects?: Project[],
   workspaceStatuses?: readonly ProjectStatusColumn[],
+  names?: CardNames,
 ): Card {
   if (!trigger)
     return {
@@ -100,6 +109,7 @@ export function triggerCard(
         trigger.to_project_status,
         projects,
         workspaceStatuses,
+        names?.deletedStatuses,
       );
     const from =
       trigger.from &&
@@ -108,6 +118,7 @@ export function triggerCard(
         trigger.from_project_status,
         projects,
         workspaceStatuses,
+        names?.deletedStatuses,
       );
     return {
       id: TRIGGER_ID,
@@ -125,6 +136,19 @@ export function triggerCard(
       ...detail,
       icon: "trigger",
       unset: !to,
+      menu: "change-trigger",
+    };
+  }
+  if (trigger.kind === "ticket_type_changed") {
+    const to = typeText(trigger.to, names?.workflow);
+    return {
+      id: TRIGGER_ID,
+      kind,
+      title: trigger.to ? `To ${to}` : to,
+      words: { kind: "Ticket type changes to", title: to },
+      ...detail,
+      icon: "trigger",
+      unset: !trigger.to,
       menu: "change-trigger",
     };
   }
@@ -188,6 +212,7 @@ export function stepCard(
   projects?: Project[],
   catalog?: readonly HarnessInfo[],
   workspaceStatuses?: readonly ProjectStatusColumn[],
+  names?: CardNames,
 ): Card {
   const kind = STEP_KINDS[step.kind];
   if (step.kind === "change_ticket") {
@@ -205,12 +230,19 @@ export function stepCard(
             : ["Remove a tag", false]
           : change?.action === "set_status"
             ? [
-                `Set status to ${statusText(change.status, change.project_status, projects, workspaceStatuses)}`,
+                `Set status to ${statusText(change.status, change.project_status, projects, workspaceStatuses, names?.deletedStatuses)}`,
                 true,
               ]
-            : change?.action === "post_update"
-              ? ["Post an update", change.text.trim() !== ""]
-              : ["Choose a change", false];
+            : change?.action === "set_ticket_type"
+              ? [
+                  change.ticket_type
+                    ? `Set ticket type to ${typeText(change.ticket_type, names?.workflow)}`
+                    : "Set the ticket type",
+                  Boolean(change.ticket_type),
+                ]
+              : change?.action === "post_update"
+                ? ["Post an update", change.text.trim() !== ""]
+                : ["Choose a change", false];
     const detail =
       change?.action === "post_update" ? textInWords(change.text) : "";
     return {
@@ -236,7 +268,7 @@ export function stepCard(
     };
   }
   if (step.kind === "if") {
-    const asked = ifTitle(step.checks, projects, workspaceStatuses);
+    const asked = ifTitle(step.checks, projects, workspaceStatuses, names);
     return {
       id: step.id,
       kind,
@@ -273,6 +305,7 @@ export function checkWords(
   check: AutomationCheck,
   projects?: Project[],
   workspaceStatuses?: readonly ProjectStatusColumn[],
+  names?: CardNames,
 ): string {
   if (check.kind === "tag")
     return check.tag.trim()
@@ -280,7 +313,11 @@ export function checkWords(
       : "";
   if (check.kind === "status")
     return check.status
-      ? `status ${check.is ? "is" : "is not"} ${statusText(check.status, check.project_status, projects, workspaceStatuses)}`
+      ? `status ${check.is ? "is" : "is not"} ${statusText(check.status, check.project_status, projects, workspaceStatuses, names?.deletedStatuses)}`
+      : "";
+  if (check.kind === "ticket_type")
+    return check.ticket_type
+      ? `type ${check.is ? "is" : "is not"} ${typeText(check.ticket_type, names?.workflow)}`
       : "";
   if (check.project_id === undefined) return "";
   if (check.project_id === null)
@@ -297,9 +334,10 @@ function ifTitle(
   checks: AutomationCheck[],
   projects?: Project[],
   workspaceStatuses?: readonly ProjectStatusColumn[],
+  names?: CardNames,
 ): string {
   const words = checks
-    .map((check) => checkWords(check, projects, workspaceStatuses))
+    .map((check) => checkWords(check, projects, workspaceStatuses, names))
     .filter(Boolean);
   return words.length > 0 ? `Ticket ${words.join(" and ")}` : "";
 }
