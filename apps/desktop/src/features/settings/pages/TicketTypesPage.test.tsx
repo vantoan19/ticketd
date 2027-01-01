@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -7,8 +13,13 @@ import { TicketTypesPage } from "./TicketTypesPage";
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+Element.prototype.hasPointerCapture ??= () => false;
+Element.prototype.scrollIntoView ??= () => {};
 
-afterEach(() => invoke.mockReset());
+afterEach(() => {
+  cleanup();
+  invoke.mockReset();
+});
 
 test("a first type names older computers before creation and offers Undo", async () => {
   const bug = {
@@ -274,4 +285,115 @@ test("a type changes the Workspace field placement with one undoable write", asy
       checked: false,
     }),
   ).toBeTruthy();
+});
+
+test("a new type can create and follow a new workflow in one setup write", async () => {
+  const bug = {
+    id: "bugs",
+    name: "Bug",
+    about: "",
+    icon: "",
+    color: "neutral",
+    description: "",
+    instructions: "",
+    agent_id: null,
+    workflow_id: null,
+  };
+  const setup = { ticket_types: [], workflows: [] };
+  invoke.mockImplementation(async (command, args) => {
+    switch (command) {
+      case "workflow_setup":
+        return setup;
+      case "workflow_counts":
+        return { ticket_types: {}, steps: {} };
+      case "preview_setup":
+        return {
+          basis: "new-type-with-workflow",
+          affected_tickets: 0,
+          requires_review: false,
+          older_devices: [],
+          inactive_devices: [],
+          mappings: [],
+          automations_paused: 0,
+        };
+      case "change_setup": {
+        const newWorkflow = args.request.changes.find(
+          ({ kind }: { kind: string }) => kind === "save_workflow",
+        );
+        return {
+          kind: "applied",
+          change: "created-bug",
+          affected_tickets: 0,
+          setup: {
+            ticket_types: [{ ...bug, workflow_id: newWorkflow?.id }],
+            workflows: [
+              {
+                id: newWorkflow?.id,
+                name: "Bug Fixing",
+                about: "",
+                steps: [],
+                project_id: null,
+                copy_of: null,
+              },
+            ],
+          },
+        };
+      }
+      case "agent_list":
+      case "workspace_fields":
+        return [];
+      default:
+        throw new Error(`Unexpected command ${command}`);
+    }
+  });
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <TicketTypesPage />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "New type" }));
+  const dialog = screen.getByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText("Name"), {
+    target: { value: "Bug" },
+  });
+  fireEvent.keyDown(
+    within(dialog).getByRole("combobox", { name: "Workflow" }),
+    { key: "Enter" },
+  );
+  fireEvent.click(await screen.findByRole("option", { name: "New workflow…" }));
+  fireEvent.change(within(dialog).getByLabelText("Workflow name"), {
+    target: { value: "Bug Fixing" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create type" }));
+  await screen.findByRole("heading", { name: "Bug", level: 1 });
+  const writes = invoke.mock.calls.filter(
+    ([command]) => command === "change_setup",
+  );
+  expect(writes).toHaveLength(1);
+  const changes = writes[0]?.[1].request.changes;
+  const workflow = changes.find(
+    ({ kind }: { kind: string }) => kind === "save_workflow",
+  );
+  expect(workflow).toMatchObject({
+    id: expect.any(String),
+    name: "Bug Fixing",
+  });
+  expect(changes).toEqual(
+    expect.arrayContaining([
+      { kind: "save_type", id: null, entries: { name: "Bug" } },
+      {
+        kind: "save_step",
+        workflow: workflow.id,
+        entries: { name: "Todo", kind: "Todo", start: true },
+      },
+      {
+        kind: "save_step",
+        workflow: workflow.id,
+        entries: { name: "Done", kind: "Done" },
+      },
+      { kind: "follow", ticket_type: "Bug", workflow: workflow.id },
+    ]),
+  );
 });

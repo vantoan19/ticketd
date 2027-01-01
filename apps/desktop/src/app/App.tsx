@@ -1,3 +1,4 @@
+import { TicketMoveProvider } from "@/features/workflow/TicketMoveReview";
 import { planningClient, todayClient } from "@/lib/api/today";
 import { TodayQueueHint } from "@/features/today/TodayQueueHint";
 import { describeFailure } from "@/lib/api/describe-failure";
@@ -236,6 +237,7 @@ import {
   type NavigateWorkflow,
   type StatusFlowIntent,
   type WorkflowTab,
+  type WorkflowDestination,
 } from "@/features/workflow/navigation";
 import { useAutomationNotifications } from "@/features/automations/useAutomationNotifications";
 import { useChatRequests } from "@/features/chats/chat-contexts";
@@ -514,7 +516,9 @@ function UpdateShell() {
     >
       <WorkspaceStatusColumns value={columns.value}>
         <WorkspaceFieldColumns value={fields.value}>
-          <AppContent />
+          <TicketMoveProvider>
+            <AppContent />
+          </TicketMoveProvider>
         </WorkspaceFieldColumns>
       </WorkspaceStatusColumns>
     </UpdatesProvider>
@@ -654,6 +658,8 @@ function AppContent() {
   const [workflowStatusEdit, setWorkflowStatusEdit] =
     useState<StatusFlowIntent>();
   const [workflowStatusVisit, setWorkflowStatusVisit] = useState(0);
+  const [workflowDestination, setWorkflowDestination] =
+    useState<WorkflowDestination>();
   // A page asked for by an old name opens the page that replaced it.
   const setSettingsSection = useCallback(
     (page: SettingsPageId | LegacySettingsPageId, target?: SettingsTarget) => {
@@ -662,6 +668,7 @@ function AppContent() {
       setWorkflowTab(undefined);
       setWorkflowField(undefined);
       setWorkflowStatusEdit(undefined);
+      setWorkflowDestination(undefined);
       setSyncSetupProvider(undefined);
       setSourceControlTarget(
         nextPage === "source-control" && target && "githubHost" in target
@@ -811,7 +818,9 @@ function AppContent() {
       setWorkflowTab(target.tab);
       setWorkflowField(target.field);
       setWorkflowStatusEdit(target.statusEdit);
-      if (target.statusEdit) setWorkflowStatusVisit((visit) => visit + 1);
+      setWorkflowDestination(target.destination);
+      if (target.statusEdit || target.destination)
+        setWorkflowStatusVisit((visit) => visit + 1);
       return;
     }
     const projectId = target;
@@ -2668,6 +2677,9 @@ function AppContent() {
                                                   workflowProjects={projects}
                                                   workflowTab={workflowTab}
                                                   workflowField={workflowField}
+                                                  workflowDestination={
+                                                    workflowDestination
+                                                  }
                                                   workflowStatusEdit={
                                                     workflowStatusEdit
                                                   }

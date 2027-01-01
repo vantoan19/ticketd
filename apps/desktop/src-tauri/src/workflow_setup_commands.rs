@@ -2,8 +2,9 @@
 
 use crate::{BridgeFailure, open_workspace};
 use ticketd_core::{
-    ChangeTicketsRequest, ChangedTickets, SetupAnswer, SetupPreview, SetupRequest, SetupUndone,
-    UndoneTickets, WorkflowCounts, WorkflowSetup,
+    ChangeTicketsRequest, ChangedTickets, ReviewedTicketsAnswer, ReviewedTicketsRequest,
+    SetupAnswer, SetupPreview, SetupRequest, SetupUndone, UndoneTickets, WorkflowCounts,
+    WorkflowSetup,
 };
 
 #[tauri::command]
@@ -41,14 +42,35 @@ fn undo_setup(request_id: String, change: String) -> Result<SetupUndone, BridgeF
         .map_err(BridgeFailure::from)
 }
 
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum TicketChangeRequest {
+    Reviewed(ReviewedTicketsRequest),
+    Legacy(ChangeTicketsRequest),
+}
+
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+enum TicketChangeAnswer {
+    Reviewed(ReviewedTicketsAnswer),
+    Legacy(ChangedTickets),
+}
+
 #[tauri::command]
 fn change_tickets(
     request_id: String,
-    request: ChangeTicketsRequest,
-) -> Result<ChangedTickets, BridgeFailure> {
-    open_workspace()
-        .and_then(|mut w| w.change_tickets(&request_id, &request))
-        .map_err(BridgeFailure::from)
+    request: TicketChangeRequest,
+) -> Result<TicketChangeAnswer, BridgeFailure> {
+    let mut workspace = open_workspace()?;
+    match request {
+        TicketChangeRequest::Reviewed(request) => workspace
+            .reviewed_change_tickets(&request_id, &request)
+            .map(TicketChangeAnswer::Reviewed),
+        TicketChangeRequest::Legacy(request) => workspace
+            .change_tickets(&request_id, &request)
+            .map(TicketChangeAnswer::Legacy),
+    }
+    .map_err(BridgeFailure::from)
 }
 
 #[tauri::command]

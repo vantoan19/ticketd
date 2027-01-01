@@ -1,3 +1,4 @@
+import { ticketPlaceSchema } from "./workflow-contract";
 import { ticketTypeRefSchema } from "./ticket-type-ref";
 import { projectStatusRefSchema } from "./project-status-ref";
 import { latestUpdateSchema } from "./progress";
@@ -183,6 +184,7 @@ export const ticketSchema = lazySchema(() =>
   g.object({
     assigned_agent: assignedAgentSchema.optional(),
     ticket_type: ticketTypeRefSchema.optional(),
+    place: ticketPlaceSchema.nullish(),
     type_instructions: g.string().optional(),
     fields: g.array(fieldValueSchema).optional(),
     id: g.string(),
@@ -340,6 +342,7 @@ const ticketRowSchema = lazySchema(() =>
   ticketMetadataSchema.extend({
     assigned_agent: ticketSchema.shape.assigned_agent,
     ticket_type: ticketSchema.shape.ticket_type,
+    place: ticketSchema.shape.place,
     fields: ticketSchema.shape.fields,
     /** What a list sorted by a field ends this row with. */
     sort_value: g.string().optional(),

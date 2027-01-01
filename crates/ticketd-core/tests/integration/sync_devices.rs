@@ -101,6 +101,9 @@ fn the_first_type_warning_names_older_devices_and_separates_inactive_ones() {
     registry["devices"]["newer"] = serde_json::json!({
         "name": "Updated laptop", "code": "UL", "reads": 25
     });
+    registry["devices"]["named-workflows"] = serde_json::json!({
+        "name": "Workflow desktop", "code": "WD", "reads": 25, "named_workflows": true
+    });
     devices
         .remote
         .write(
@@ -140,8 +143,36 @@ fn the_first_type_warning_names_older_devices_and_separates_inactive_ones() {
                 },
             }],
             basis: None,
+            moves: Default::default(),
         })
         .unwrap();
     assert_eq!(preview.older_devices, older);
     assert_eq!(preview.inactive_devices, inactive);
+
+    let workflow = workspace
+        .preview_setup(&ticketd_core::SetupRequest {
+            changes: vec![ticketd_core::SetupChange::SaveWorkflow {
+                id: None,
+                from: None,
+                name: Some("Bug Fixing".into()),
+                about: None,
+            }],
+            basis: None,
+            moves: Default::default(),
+        })
+        .unwrap();
+    assert!(workflow.requires_review);
+    assert!(
+        workflow
+            .older_devices
+            .iter()
+            .any(|peer| peer.name == "Updated laptop")
+    );
+    assert!(
+        !workflow
+            .older_devices
+            .iter()
+            .any(|peer| peer.name == "Workflow desktop")
+    );
+    assert_eq!(workflow.inactive_devices, inactive);
 }

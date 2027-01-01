@@ -21,6 +21,7 @@ const SYNC_RECORD_KINDS = [
   "plan",
   "project",
   "project_status",
+  "workflow",
   "ticket_type",
   "automation_agent",
   "agent_memory",

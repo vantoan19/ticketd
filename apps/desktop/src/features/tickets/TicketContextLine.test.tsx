@@ -12,6 +12,7 @@ import { CheckCheck, FileText, Paperclip } from "lucide-react";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { client, type Project, type Ticket } from "@/lib/api/client";
+import { TicketMoveProvider } from "@/features/workflow/TicketMoveReview";
 import { ticketTypesClient } from "@/lib/api/ticket-types";
 import type { Plan } from "@/lib/api/plans";
 import { TestOpenTicket } from "./open-ticket/testing";
@@ -103,22 +104,24 @@ test("a projectless ticket can clear its type without replacing its description"
       : null,
   );
   const change = vi
-    .spyOn(ticketTypesClient, "changeTickets")
+    .spyOn(ticketTypesClient, "moveTickets")
     .mockImplementation(async () => {
       current = cleared;
-      return { change: "type-change", tickets: [cleared] };
+      return { kind: "applied", change: "type-change", tickets: [cleared] };
     });
   render(
     <TestOpenTicket ticket={original}>
-      <StatusLineRegion>
-        <TicketContextLine
-          projects={[]}
-          plans={[]}
-          work={makeWork(original)}
-          select={vi.fn()}
-          onOpenSubtickets={vi.fn()}
-        />
-      </StatusLineRegion>
+      <TicketMoveProvider>
+        <StatusLineRegion>
+          <TicketContextLine
+            projects={[]}
+            plans={[]}
+            work={makeWork(original)}
+            select={vi.fn()}
+            onOpenSubtickets={vi.fn()}
+          />
+        </StatusLineRegion>
+      </TicketMoveProvider>
     </TestOpenTicket>,
   );
 
@@ -129,7 +132,7 @@ test("a projectless ticket can clear its type without replacing its description"
   ).toBeTruthy();
   expect(change).toHaveBeenCalledExactlyOnceWith(expect.any(String), {
     tickets: [original.reference],
-    ticket_type: null,
+    to: { kind: "type", id: null },
   });
   expect(current.body).toBe("My own description");
 });

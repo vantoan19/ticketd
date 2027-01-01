@@ -34,7 +34,11 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Open Ticket**: The Ticket currently shown in the detail pane; says nothing about its status or external issue state.
 
-**Ticket status**: The name a ticket shows for its status kind. A Workspace or Project can supply that name. Otherwise the ticket shows the built-in name. Status changes never cascade automatically to related tickets.
+**Workflow**: A named set of statuses, with a start for new tickets. **Everyday** is the Workspace's original set. A **Ticket type** can choose another Workflow. A Project that keeps its own or built-in statuses uses those first. _Avoid_: process, Automation.
+
+**Step**: A named place in a **Workflow**. It is a ticket's **Ticket status** while the ticket is there. _Avoid_: stage, column.
+
+**Ticket status**: The name a ticket shows for its status kind. A Workflow or Project can supply that name. Otherwise the ticket shows the built-in name. Status changes never cascade automatically to related tickets.
 
 **Status kind**: One of `Todo`, `In progress`, `In review`, `Done`, `Canceled`, or `Duplicate`. Ready, Blocked, Plan progress, review requests and source closure read the kind. _Avoid_: category, state.
 

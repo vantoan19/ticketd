@@ -1,6 +1,6 @@
 # Sync file format
 
-Workspace sync writes every ticket, Document, Plan, project, Project status, Ticket Type, ticket field, field option, Project field, board, note, Automation, Automation agent and saved Agent memory as one Markdown file. A Workspace with tag groups or customized tags also writes its group layout and individual tag appearance files. A managed Attachment with tags has a separate assignment record. The Workspace's agent guide choice and recorded creation origins have their own files. Today to-dos, ticks, and decisions about review cycles each have separate files. This page is the convention for those files. The converter is `crates/ticketd-core/src/sync_files.rs`; it reads and writes files as text and knows nothing about where they are stored.
+Workspace sync writes every ticket, Document, Plan, project, Project status, Workflow, Ticket Type, ticket field, field option, Project field, board, note, Automation, Automation agent and saved Agent memory as one Markdown file. A Workspace with tag groups or customized tags also writes its group layout and individual tag appearance files. A managed Attachment with tags has a separate assignment record. The Workspace's agent guide choice and recorded creation origins have their own files. Today to-dos, ticks, and decisions about review cycles each have separate files. This page is the convention for those files. The converter is `crates/ticketd-core/src/sync_files.rs`; it reads and writes files as text and knows nothing about where they are stored.
 
 ## Files
 
@@ -12,6 +12,7 @@ Workspace sync writes every ticket, Document, Plan, project, Project status, Tic
 | Plan                    | `plans/`                  | The name                                              |
 | Project                 | `projects/`               | The name                                              |
 | Project status          | `project_statuses/`       | The name                                              |
+| Workflow                | `workflows/`              | The name                                              |
 | Ticket Type             | `ticket_types/`           | The name                                              |
 | Ticket field            | `ticket_fields/`          | The name                                              |
 | Field option            | `ticket_field_options/`   | The name                                              |
@@ -118,21 +119,25 @@ A file that disappears from the folder is not a deletion. The next sync run of a
 
 ## Workflow format 25
 
-The format-25 reader release preserves Workflow entries in the last-synced copy until the Workspace can store them. Upgrading that Workspace adopts the saved Ticket Type choice without creating an upload. Format 25 applies to a paged Ticket's root as well as its record.
+Format 25 applies to a paged Ticket's root as well as its record. The first format-25 reader preserved workflow entries it could read in the last-synced copy. Upgrading adopts saved type choices, type-to-workflow links and step starts without creating an upload. A device that can store named Workflows advertises `named_workflows: true` in the device registry, independently of its maximum readable file format.
 
 | File          | Format-25 entries                                                                                                                                                                                                                         |
 | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Ticket        | `type` for a chosen Ticket Type GUID. A type inferred from a tag adds no entry.                                                                                                                                                           |
 | Project       | `typed_tickets: types` limits Project statuses to tickets without a type.                                                                                                                                                                 |
-| Status        | `workflow` names the owning Workflow by GUID. `start`, `about`, `says`, `only_outcomes` and `always_asks` are individual values. `who` keeps the Agent, start and access together. Each `outcome_<GUID>` keeps one outcome together.      |
+| Status        | `workflow` names the owning Workflow by GUID. `start` is an explicit Boolean. Its absence keeps the inherited start behavior.                                                                                                             |
 | Record origin | `outcome` keeps the ID and name together. `agent` is a saved Agent GUID, `revision` is text, `looked_at` records what the Agent reviewed, and `waited_for` lists blocking ticket GUIDs. An Activity origin can carry `work_action: stop`. |
 | Automation    | Definition schema 3 requires format 25. A reader checks the schema version before trying to interpret the definition.                                                                                                                     |
 
-A Ticket Type definition uses `kind: ticket_type` and lives under `ticket_types/`. Its GUID is derived from the immutable lowercase name recorded in `key`. Two desktops that create the same type independently share one identity. `name` carries its current name. `about`, `icon`, `color`, `position`, `description`, `agent` and `instructions` travel with the definition. Deleting it retains the record with `trashed: true`. Tickets that still name a trashed definition display no type.
+A Workflow definition uses `kind: workflow` in `workflows/`. It carries a required `name` and optional `about`, `project`, `copy_of`, `position` and `trashed`. The Project and original Workflow use GUIDs. Deleting a Workflow keeps its file with `trashed: true`. Each field merges independently. Everyday needs no Workflow file until its definition changes.
+
+A Ticket Type definition uses `kind: ticket_type` and lives under `ticket_types/`. Its GUID is derived from the immutable lowercase name recorded in `key`. Two desktops that create the same type independently share one identity. `name` carries its current name. `about`, `icon`, `color`, `position`, `description`, `agent` and `instructions` travel with the definition. `workflow` holds the GUID of the named Workflow it follows. An absent `workflow` means Everyday. Deleting it retains the record with `trashed: true`. Tickets that still name a trashed definition display no type.
 
 Sync applies Type definitions before Tickets. A Ticket with a chosen Type waits for its definition if it arrives first. A person editing the Ticket file by hand can use the type's name. Sync checks the name and writes its GUID. Competing assignments to one Ticket go to Needs review. When the chosen type is cleared, the Ticket returns to its earlier format if no other field requires format 25.
 
-Structured values in `who`, `outcome_<GUID>`, `outcome` and `looked_at` use YAML values representable in JSON. A reader that cannot display a Workflow-owned status leaves the entire file in place. New Workflow, Ticket Type and Plan review records use format 25 in their own folders (`workflows/`, `ticket_types/` and `plan_reviews/`), which the reader release leaves in place.
+Readers preserve reserved step fields `about`, `says`, `only_outcomes`, `always_asks`, `who` and `outcome_<GUID>` in their last-synced copy. Structured values in `who`, `outcome_<GUID>`, `outcome` and `looked_at` use YAML values representable in JSON. A reader that cannot display a Workflow-owned status leaves the whole file in place.
+
+A sync pass applies Workflow, step and type definitions before dependent tickets. A Workflow-owned step waits for its owner to arrive. A ticket with a chosen type waits for the type, its named Workflow and any explicit step definition. A known but incompatible step remains the ticket's intended choice. The receiving desktop displays that kind in the effective Workflow and uses the original step again when it becomes valid. That display reconciliation creates neither an upload nor an Automation event.
 
 The device registry advertises the highest supported record format as `reads`. An entry without `reads` is from a reader of format 24 or earlier. Publishing the capability does not rewrite ordinary records.
 
@@ -522,7 +527,7 @@ The body is the note's Markdown. When two desktops change `board`, `x`, `y`, `wi
 
 ### Project status
 
-One file per status. A Project owns a format 1 definition. A Workspace owns a format 21 definition with `workspace: true`. The two owners are mutually exclusive. A legacy definition with neither owner stays dormant. An existing owned status keeps its owner across sync.
+One file per status. A Project owns a format 1 definition. The Workspace owns a format 21 definition with `workspace: true`. A named Workflow owns a format 25 definition with its GUID in `workflow`. An explicit `start` also requires format 25. The owner fields are mutually exclusive. A legacy definition without an owner stays dormant. An existing owned status keeps its owner across sync.
 
 | Field         | Value                                                     |
 | ------------- | --------------------------------------------------------- |

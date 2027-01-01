@@ -1062,6 +1062,14 @@ enum Command {
         #[command(subcommand)]
         command: Option<TypesCommand>,
     },
+    /// List Workflows or read one with `workflows show NAME`
+    Workflows {
+        /// Scope the list to this Project
+        #[arg(long, global = true)]
+        project: Option<String>,
+        #[command(subcommand)]
+        command: Option<WorkflowsCommand>,
+    },
     /// Create a ticket with a title
     Create {
         title: String,
@@ -1987,6 +1995,12 @@ enum ProposalCommand {
 #[derive(Subcommand)]
 enum TypesCommand {
     /// Show a ticket type by name or ID, including its description and instructions
+    Show { name: String },
+}
+
+#[derive(Subcommand)]
+enum WorkflowsCommand {
+    /// Show a Workflow by name or ID, including its statuses and start
     Show { name: String },
 }
 
@@ -3141,6 +3155,7 @@ impl Command {
             Self::List { .. }
                 | Self::Show { .. }
                 | Self::Types { .. }
+                | Self::Workflows { .. }
                 | Self::Search { .. }
                 | Self::Context { .. }
                 | Self::Graph { .. }
@@ -4009,6 +4024,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 | Command::List { .. }
                 | Command::Search { .. }
                 | Command::Types { .. }
+                | Command::Workflows { .. }
                 | Command::Show { .. },
             ) => conversation,
             _ => false,
@@ -5671,6 +5687,9 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         },
         Command::Types { command } => {
             return ticket_types::run(command, &workspace, output);
+        }
+        Command::Workflows { project, command } => {
+            return ticket_types::workflows(command, &workspace, project.as_deref(), output);
         }
         Command::Show { reference, text } => {
             let ticket = workspace.show_ticket(&reference)?;

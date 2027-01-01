@@ -240,7 +240,7 @@ fn every_record_kind_round_trips_into_an_empty_workspace() {
         SyncKind::ALL.map(|kind| source.sync_record_ids(kind).unwrap().len()),
         // Vocabulary, Agents and Automations round-trip in their own integration tests.
         [
-            0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 3, 1, 0, 1, 1, 0, 4, 0, 0, 10, 0, 0, 0, 0
+            0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 3, 1, 0, 1, 1, 0, 4, 0, 0, 10, 0, 0, 0, 0
         ]
     );
 
