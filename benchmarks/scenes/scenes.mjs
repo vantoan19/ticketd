@@ -1321,6 +1321,26 @@ export async function runWorkflowBoardScene({
       `${board} ${card}`,
     );
 
+    if (
+      await page.evaluate(() =>
+        Boolean(
+          document.querySelector('[aria-label="Display"][data-state="open"]'),
+        ),
+      )
+    ) {
+      await page.send("Input.dispatchKeyEvent", {
+        type: "keyDown",
+        key: "Escape",
+        code: "Escape",
+        windowsVirtualKeyCode: 27,
+      });
+      await page.send("Input.dispatchKeyEvent", {
+        type: "keyUp",
+        key: "Escape",
+        code: "Escape",
+        windowsVirtualKeyCode: 27,
+      });
+    }
     await clickElement(page, "[data-ticket-filters-trigger]");
     await ready('[data-filters-menu] [aria-haspopup="menu"]');
     await clickElement(

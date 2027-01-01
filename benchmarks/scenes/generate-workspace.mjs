@@ -286,9 +286,6 @@ function ensureScratchRepo(repoDir) {
   return repoDir;
 }
 
-/**
- * Generates a complete, deterministic, zero-real-data ticketd Workspace.
- */
 function seedBoardWorkflows(db, rng) {
   const workflow = db.prepare(
     "INSERT INTO workflows (id, name, position) VALUES (?, ?, ?)",
@@ -366,6 +363,9 @@ function seedBoardWorkflows(db, rng) {
   return { types, workflow: workflows[0], firstStep: labels[0] };
 }
 
+/**
+ * Generates a complete, deterministic, zero-real-data ticketd Workspace.
+ */
 export async function generateWorkspace({
   outDir,
   cliPath,
@@ -639,13 +639,13 @@ export async function generateWorkspace({
       ];
       if (boardFixture && insertTypedTicket) {
         const slot =
-          (i + Math.floor(i / projectIds.length)) %
+          ((i % projectIds.length) + Math.floor(i / projectIds.length)) %
           (boardFixture.types.length + 1);
         const chosen = boardFixture.types[slot];
         const destinations =
           chosen?.steps.filter((step) => step.kind === status) ?? [];
         const exact =
-          i % 3 !== 0 ? destinations[i % destinations.length] : null;
+          i % 4 !== 0 ? destinations[i % destinations.length] : null;
         insertTypedTicket.run(
           ...fields,
           chosen?.id ?? null,

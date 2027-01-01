@@ -917,7 +917,11 @@ export function TicketBoard({
           const spec = columnSpec(column);
           const { id: status, kind, name, color } = spec;
           const canAdd =
-            onAdd && kind !== "Duplicate" && !spec.unmapped && !spec.waiting;
+            onAdd &&
+            kind !== "Duplicate" &&
+            !spec.unmapped &&
+            !spec.waiting &&
+            (!source.namedWorkflow || workspace.typeFilter?.ids.length === 1);
           // The card's own column is not refused, only not a place to drop.
           const allowed =
             drag && status !== source.columnOf(drag.ticket)

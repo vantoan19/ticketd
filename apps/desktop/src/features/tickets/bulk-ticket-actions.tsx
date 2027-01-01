@@ -80,7 +80,8 @@ export function BulkActions({
   } = useMenuParts();
   const { selection } = bulk;
   const count = selection.length;
-  const types = useWorkflowSetup(count > 0).value?.ticket_types ?? [];
+  const setup = useWorkflowSetup(count > 0).value;
+  const types = setup?.ticket_types ?? [];
   const statusLine = useStatusLine();
   const ownerEnding = useOwnerEndingGuard();
   const changed = useTicketChanged();
@@ -146,6 +147,7 @@ export function BulkActions({
     count,
     projects,
     useWorkspaceStatusColumns(),
+    setup?.workflows,
   );
   const selectedStatus =
     statuses.choices.find((choice) => statuses.having(choice) === count)?.id ??

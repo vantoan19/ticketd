@@ -1,3 +1,4 @@
+import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
 import { tagVocabularyForCollection } from "@/lib/api/ticket-tag-groups";
 import "./bulk-controls.css";
 import { useEffect, useRef, useState } from "react";
@@ -185,11 +186,15 @@ export function BulkControls({
     const ticket = asRead?.[reference] ?? listed.get(reference);
     return ticket ? [ticket] : [];
   });
+  const workflows = useWorkflowSetup(
+    selectedTickets.some((ticket) => ticket.ticket_type),
+  ).value?.workflows;
   const statuses = bulkStatusOptions(
     selectedTickets,
     count,
     projects,
     useWorkspaceStatusColumns(),
+    workflows,
   );
   const activePlans = plans.filter((item) => !item.archived);
   const inPlan = (id: string) =>
