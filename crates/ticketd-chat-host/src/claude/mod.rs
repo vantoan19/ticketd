@@ -36,9 +36,9 @@ use crate::install::parse_version;
 use crate::install::{LaunchEnvironment, Os};
 use crate::stdio::{Serving, spawn, spawn_configured};
 use crate::{
-    Capabilities, Capability, Harness, HarnessAdapter, HarnessOptions, HarnessUsage, Inspection,
-    LoginState, OpenRequest, OpenedRuntime, Problem, ProblemKind, ProviderDetail, Refusal, Setting,
-    SteeringBehavior, Unattended, UsageState,
+    Capabilities, Capability, HandoverAccountProbe, Harness, HarnessAdapter, HarnessOptions,
+    HarnessUsage, Inspection, LoginState, OpenRequest, OpenedRuntime, Problem, ProblemKind,
+    ProviderDetail, Refusal, Setting, SteeringBehavior, Unattended, UsageState,
 };
 
 use runtime::Options;
@@ -247,9 +247,9 @@ impl HarnessAdapter for ClaudeAdapter {
         }
     }
 
-    async fn probe_handover_account(&self) -> (LoginState, Option<String>) {
+    async fn probe_handover_account(&self, nonce: uuid::Uuid) -> HandoverAccountProbe {
         let Some(executable) = self.executable().await else {
-            return (LoginState::Unknown, None);
+            return HandoverAccountProbe::without_binding(LoginState::Unknown, None);
         };
         // Same account observation as the cached preview, without requesting quota.
         let Ok(io) = spawn_configured(
@@ -262,9 +262,9 @@ impl HarnessAdapter for ClaudeAdapter {
                 command.stderr(Stdio::null());
             },
         ) else {
-            return (LoginState::Unknown, None);
+            return HandoverAccountProbe::without_binding(LoginState::Unknown, None);
         };
-        runtime::probe_handover_account(io, &executable, self.options.clone()).await
+        runtime::probe_handover_account(io, &executable, self.options.clone(), nonce).await
     }
 
     async fn inspect(&self) -> Inspection {

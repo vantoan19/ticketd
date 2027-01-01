@@ -1,13 +1,16 @@
-//! Process-local approval of a destination login. Named Codex profiles already
-//! have their own binding. A restarted host has no account approval until Start.
+//! A handoff's destination login. Verified logins also have a single-use
+//! comparison proof, so reopening can distinguish the original account.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
-use ticketd_core::{Chat, HandoverWait};
+use ticketd_core::{
+    Chat, HandoverAccountBinding, HandoverPhase, HandoverWait, handover_has_broader_permission,
+};
+use uuid::Uuid;
 
 use super::{Reason, SIGN_IN_CHECK_LIMIT};
-use crate::{ChatHost, LoginState};
+use crate::{ChatHost, HandoverAccountProbe, HostError, LoginState};
 
 pub(crate) const ACCOUNT_CHANGED: &str = "The system Codex login changed or could not be verified. Review the destination and start again.";
 
@@ -68,13 +71,28 @@ impl AccountTarget {
     }
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone)]
 pub(super) struct Observation {
     login: LoginState,
     identity: Option<String>,
+    pub(super) binding: Option<HandoverAccountBinding>,
 }
 
+impl PartialEq for Observation {
+    fn eq(&self, other: &Self) -> bool {
+        self.login == other.login && self.identity == other.identity
+    }
+}
+
+impl Eq for Observation {}
+
 impl Observation {
+    fn matches_binding(&self, saved: &HandoverAccountBinding) -> bool {
+        self.binding
+            .as_ref()
+            .is_some_and(|current| current.nonce == saved.nonce && current.proof == saved.proof)
+    }
+
     pub(super) fn matches_preview(&self, identity: &str) -> bool {
         self.login == LoginState::SignedIn && self.identity.as_deref() == Some(identity)
     }
@@ -144,6 +162,7 @@ impl AccountApprovals {
         handover: &str,
         target: AccountTarget,
         current: Observation,
+        binding: Option<&HandoverAccountBinding>,
     ) -> Result<Option<OpeningAccount>, Reason> {
         if current.login == LoginState::SignedOut {
             return Err((HandoverWait::SignIn, None));
@@ -153,7 +172,7 @@ impl AccountApprovals {
             .get(chat)
             .filter(|(id, _)| id == handover)
             .map(|(_, approved)| approved);
-        if target == AccountTarget::ClaudeCode && approved.is_none() {
+        if target == AccountTarget::ClaudeCode && approved.is_none() && binding.is_none() {
             // Legacy holds and reopened handovers may predate this process's account
             // approval. Start can record an observation, even when Claude Code does
             // not report a personal identity.
@@ -162,7 +181,11 @@ impl AccountApprovals {
                 Some("Review the Claude Code sign-in and start again.".to_owned()),
             ));
         }
-        if current.may_confirm(target, false) && approved == Some(&current) {
+        let matches = binding.map_or_else(
+            || approved == Some(&current),
+            |saved| current.matches_binding(saved),
+        );
+        if current.may_confirm(target, false) && matches {
             Ok(match (target, current.login) {
                 (AccountTarget::SystemCodex, LoginState::SignedIn) => {
                     current.identity.map(OpeningAccount::SystemCodex)
@@ -182,18 +205,90 @@ impl AccountApprovals {
 }
 
 impl ChatHost {
-    pub(super) async fn observe_handover_account(&self, target: AccountTarget) -> Observation {
+    pub(super) async fn require_account_review(
+        &self,
+        handover: &ticketd_core::ChatHandover,
+        target: AccountTarget,
+    ) -> Result<(), HostError> {
+        let handover = handover.clone();
+        let provider = match target {
+            AccountTarget::SystemCodex => "system Codex",
+            AccountTarget::ClaudeCode => "Claude Code",
+        };
+        let sentence = format!(
+            "Ticketd could not confirm the approved {provider} login. Edit the message to review the account and choose access again."
+        );
+        self.route_io(move |host| {
+            Ok(host
+                .workspace()?
+                .require_chat_handover_account_review(&handover, &sentence)?)
+        })
+        .await
+    }
+
+    pub(super) async fn check_account_for_start(&self, id: &str) -> Result<(), HostError> {
+        let lookup = id.to_owned();
+        let (row, target, binding) = self
+            .route_io(move |host| {
+                let workspace = host.workspace()?;
+                let row = workspace.chat_handover(&lookup)?;
+                let chat = workspace.chat(&row.chat_id)?;
+                let target = AccountTarget::for_destination(
+                    &chat,
+                    &row.to.harness,
+                    row.to.account_id.as_deref(),
+                );
+                let binding = workspace.chat_handover_account_binding(&lookup)?;
+                Ok((row, target, binding))
+            })
+            .await?;
+        let Some(target) = target else {
+            return Ok(());
+        };
+        if !matches!(row.phase, HandoverPhase::Waiting | HandoverPhase::Review)
+            || row.waits.is_none()
+            || row.waits == Some(HandoverWait::AccountReview)
+        {
+            return Ok(());
+        }
+        let approvals = &self.inner_lifecycle().handovers.accounts;
+        let in_process = approvals.contains(&row.chat_id, id);
+        if in_process && !handover_has_broader_permission(&row.to) {
+            return Ok(());
+        }
+        let confirmed = if let Some(binding) = binding {
+            self.observe_handover_account(target, binding.nonce)
+                .await
+                .matches_binding(&binding)
+        } else {
+            false
+        };
+        if !confirmed {
+            self.require_account_review(&row, target).await?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn observe_handover_account(
+        &self,
+        target: AccountTarget,
+        nonce: Uuid,
+    ) -> Observation {
         let observed = if let Some(adapter) = self.adapter(target.harness()) {
-            tokio::time::timeout(SIGN_IN_CHECK_LIMIT, adapter.probe_handover_account())
+            tokio::time::timeout(SIGN_IN_CHECK_LIMIT, adapter.probe_handover_account(nonce))
                 .await
                 .ok()
         } else {
             None
         };
-        let (login, identity) = observed.unwrap_or((LoginState::Unknown, None));
+        let observed = observed
+            .unwrap_or_else(|| HandoverAccountProbe::without_binding(LoginState::Unknown, None));
         Observation {
-            login,
-            identity: identity.filter(|identity| !identity.trim().is_empty()),
+            login: observed.login,
+            identity: observed
+                .identity
+                .filter(|identity| !identity.trim().is_empty()),
+            binding: observed.binding,
         }
     }
 }

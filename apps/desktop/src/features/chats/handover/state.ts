@@ -41,6 +41,7 @@ export const handoverWaitSchema = z.enum([
   "sign_in",
   "folder",
   "changed",
+  "account_review",
   "gone",
   "refused",
 ]);

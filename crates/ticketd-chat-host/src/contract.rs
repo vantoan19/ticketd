@@ -252,6 +252,57 @@ pub(crate) fn device_usage_identity(value: impl std::hash::Hash) -> String {
     )
 }
 
+pub type HandoverAccountNonce = uuid::Uuid;
+
+/// A fresh login check. The process identity still matches the displayed preview
+/// and live session. The proof only compares fresh observations for one handoff.
+pub struct HandoverAccountProbe {
+    pub login: LoginState,
+    pub identity: Option<String>,
+    pub binding: Option<ticketd_core::HandoverAccountBinding>,
+}
+
+impl HandoverAccountProbe {
+    pub fn without_binding(login: LoginState, identity: Option<String>) -> Self {
+        Self {
+            login,
+            identity,
+            binding: None,
+        }
+    }
+
+    pub fn with_binding(
+        login: LoginState,
+        identity: Option<String>,
+        nonce: uuid::Uuid,
+        account: &[Option<&str>],
+    ) -> Self {
+        use sha2::{Digest, Sha256};
+        let binding = (login == LoginState::SignedIn
+            && identity.is_some()
+            && account
+                .first()
+                .is_some_and(|first| first.is_some_and(|id| !id.trim().is_empty())))
+        .then(|| {
+            let encoded = serde_json::json!(account).to_string();
+            let digest = Sha256::new()
+                .chain_update(b"ticketd:handoff:account:v1")
+                .chain_update(nonce.as_bytes())
+                .chain_update(encoded)
+                .finalize();
+            ticketd_core::HandoverAccountBinding {
+                nonce,
+                proof: format!("{digest:x}"),
+            }
+        });
+        Self {
+            login,
+            identity,
+            binding,
+        }
+    }
+}
+
 /// Effective support for one operation, with the behavior it has and why we believe it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Capability<B> {
@@ -1707,7 +1758,7 @@ pub trait HarnessAdapter: Send + Sync {
     /// Observes the system login for a handoff. The identity is opaque and may
     /// only be compared within this process. An adapter whose account observation
     /// can go stale should make a fresh one here.
-    async fn probe_handover_account(&self) -> (LoginState, Option<String>) {
+    async fn probe_handover_account(&self, _nonce: uuid::Uuid) -> HandoverAccountProbe {
         let found = self
             .probe_target(HarnessTarget::system(self.harness().key.as_str()))
             .await;
@@ -1715,7 +1766,7 @@ pub trait HarnessAdapter: Send + Sync {
             Inspection::Installed { login, .. } => login,
             _ => LoginState::Unknown,
         };
-        (login, found.usage.and_then(|usage| usage.identity))
+        HandoverAccountProbe::without_binding(login, found.usage.and_then(|usage| usage.identity))
     }
 
     /// Probes installation and login state for `target`.

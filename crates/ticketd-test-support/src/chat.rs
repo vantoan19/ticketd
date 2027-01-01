@@ -15,11 +15,12 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use ticketd_chat_host::test_hooks::ScriptedRuntimeState;
 use ticketd_chat_host::{
-    Capabilities, Capability, CloseOutcome, DispatchOutcome, EVENT_BUFFER, EventKind, Harness,
-    HarnessAdapter, HarnessOptions, HarnessRuntime, HarnessUsage, Inspection, InteractionResponse,
-    InterruptOutcome, InterruptRequest, LoginState, NativeTurnId, OpenRequest, OpenedRuntime,
-    Problem, Refusal, RespondOutcome, RuntimeEvent, RuntimeGeneration, SettingChange,
-    SettingOutcome, SteeringBehavior, Submission, SubmissionKind, UsageState,
+    Capabilities, Capability, CloseOutcome, DispatchOutcome, EVENT_BUFFER, EventKind,
+    HandoverAccountNonce, HandoverAccountProbe, Harness, HarnessAdapter, HarnessOptions,
+    HarnessRuntime, HarnessUsage, Inspection, InteractionResponse, InterruptOutcome,
+    InterruptRequest, LoginState, NativeTurnId, OpenRequest, OpenedRuntime, Problem, Refusal,
+    RespondOutcome, RuntimeEvent, RuntimeGeneration, SettingChange, SettingOutcome,
+    SteeringBehavior, Submission, SubmissionKind, UsageState,
 };
 
 /// What the fake harness does with a submission after it was written.
@@ -590,14 +591,19 @@ impl HarnessAdapter for FakeAdapter {
         }
     }
 
-    async fn probe_handover_account(&self) -> (LoginState, Option<String>) {
+    async fn probe_handover_account(&self, nonce: HandoverAccountNonce) -> HandoverAccountProbe {
         let mut state = self.state();
         state.handover_account_probes += 1;
         let login = match state.inspection {
             Inspection::Installed { login, .. } => login,
             _ => LoginState::Unknown,
         };
-        (login, state.usage_identity.clone())
+        HandoverAccountProbe::with_binding(
+            login,
+            state.usage_identity.clone(),
+            nonce,
+            &[state.usage_identity.as_deref()],
+        )
     }
 
     async fn options(&self) -> Result<HarnessOptions, String> {

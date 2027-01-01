@@ -28,13 +28,13 @@ use crate::install::parse_version;
 use crate::stdio::{Io, Line, opening_worktree_use};
 use crate::{
     BackgroundTaskKind, BackgroundTaskStart, Capabilities, CloseOutcome, DeliveryEvidence,
-    DispatchOutcome, EVENT_BUFFER, EventKind, EventStream, HarnessOptions, HarnessRuntime,
-    HarnessUsage, Inspection, InteractionResponse, InterruptOutcome, InterruptRequest, LoginState,
-    NativeRequestId, NoticeKind, OpenRequest, OpenedRuntime, Problem, ProblemKind, PromptAdmission,
-    ProviderDetail, Refusal, RespondOutcome, RuntimeEvent, RuntimeGeneration, SessionStart,
-    SettingChange, SettingKey, SettingOutcome, StartSettings, StopBackgroundTaskOutcome,
-    StopBackgroundTaskRequest, StopSubAgentOutcome, StopSubAgentRequest, Submission, SubmissionId,
-    SubmissionKind, UsageState, UsageWindow,
+    DispatchOutcome, EVENT_BUFFER, EventKind, EventStream, HandoverAccountProbe, HarnessOptions,
+    HarnessRuntime, HarnessUsage, Inspection, InteractionResponse, InterruptOutcome,
+    InterruptRequest, LoginState, NativeRequestId, NoticeKind, OpenRequest, OpenedRuntime, Problem,
+    ProblemKind, PromptAdmission, ProviderDetail, Refusal, RespondOutcome, RuntimeEvent,
+    RuntimeGeneration, SessionStart, SettingChange, SettingKey, SettingOutcome, StartSettings,
+    StopBackgroundTaskOutcome, StopBackgroundTaskRequest, StopSubAgentOutcome, StopSubAgentRequest,
+    Submission, SubmissionId, SubmissionKind, UsageState, UsageWindow,
 };
 
 use super::attachment_refusal;
@@ -1309,13 +1309,22 @@ pub(super) async fn probe_handover_account(
     io: Io,
     claude: &Path,
     options: Options,
-) -> (LoginState, Option<String>) {
+    nonce: uuid::Uuid,
+) -> HandoverAccountProbe {
     let (inspection, usage, _) = probe_account_and_options(io, claude, options, false).await;
     let login = match inspection {
         Inspection::Installed { login, .. } => login,
         _ => LoginState::Unknown,
     };
-    (login, usage.and_then(|usage| usage.identity))
+    match usage {
+        Some(usage) => HandoverAccountProbe::with_binding(
+            login,
+            usage.identity,
+            nonce,
+            &[usage.account.as_deref()],
+        ),
+        None => HandoverAccountProbe::without_binding(login, None),
+    }
 }
 
 async fn probe_account_and_options(
