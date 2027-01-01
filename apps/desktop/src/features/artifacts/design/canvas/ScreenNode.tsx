@@ -52,6 +52,8 @@ export type ScreenData = {
   live: boolean;
   /** An Agent's new page for it is here, before the version is. */
   handed: boolean;
+  /** It arrived while you looked and was not opened yet. */
+  unseen: boolean;
   /** Names what a live page draws; it stays loaded while this holds. */
   liveKey: string;
   session: HtmlPreviewSession | null;
@@ -217,6 +219,9 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
         <Tooltip content={item.title} overflowOnly>
           <b>{item.title}</b>
         </Tooltip>
+        {data.unseen && (
+          <i className="design-screen-new" role="img" aria-label="New" />
+        )}
         {canvas.slots.besideName?.(item.id)}
       </div>
       {/* Apart from the name, so that it stays at the corner in every frame. */}

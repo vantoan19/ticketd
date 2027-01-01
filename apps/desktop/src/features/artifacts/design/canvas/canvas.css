@@ -880,3 +880,11 @@
 .design-viewer:has(.canvas-notice:not([data-count])) .canvas-notice[data-count] {
   display: none;
 }
+
+.design-screen-new {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--status-unread);
+}

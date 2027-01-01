@@ -396,6 +396,25 @@ export function DesignBoard({
   const unpictured =
     !pictures || Object.values(arrived).includes("unsupported");
 
+  // Screens that arrived while you look: all stay in view if all were, and each
+  // carries a dot until you open it.
+  const known = useRef<Set<string> | null>(null);
+  const showingAll = useRef(false);
+  const [unseen, setUnseen] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    const before = known.current;
+    known.current = new Set(destinations.keys());
+    if (!before || pictures?.stored) return;
+    const added = [...destinations.keys()].filter((id) => !before.has(id));
+    if (!added.length) return;
+    setUnseen((now) => new Set([...now, ...added]));
+    if (showingAll.current) camera.fit();
+  }, [destinations, pictures?.stored, camera]);
+  useEffect(() => {
+    showingAll.current = !camera.canShowAll();
+  });
+  if (here && unseen.has(here))
+    setUnseen(new Set([...unseen].filter((id) => id !== here)));
   const rest = camera.rest;
   const liveHere = useSettled(here);
   const near = rest ? visible(rest, laid.screens, size, 0.5) : null;
@@ -492,6 +511,7 @@ export function DesignBoard({
       width: made ? null : widthOf(id, item.screen.width),
       live: made ? !!near?.has(id) : live.has(id),
       handed: !!made,
+      unseen: unseen.has(id),
       liveKey: made
         ? handed!.keyOf(id)
         : (frameKeyOf?.(id) ?? session?.token ?? ""),
