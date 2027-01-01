@@ -9,6 +9,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import type { DesignWorkJob } from "@/lib/api/design-work";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import {
@@ -77,7 +78,7 @@ function backend({
   choices = [] as object[],
   steps = [] as object[][],
   /** An Agent's work on the Design, once it has handed a screen over. */
-  handed = { jobs: [] as object[] },
+  handed = { jobs: [] as DesignWorkJob[] },
   /** What a Send is refused with. */
   refusal = undefined as string | undefined,
 } = {}) {
@@ -258,7 +259,7 @@ async function doubleClick(
 
 describe("fixing a word by hand", () => {
   it("leaves the page you write in when an Agent hands it over", async () => {
-    const handed = { jobs: [] as object[] };
+    const handed = { jobs: [] as DesignWorkJob[] };
     const desk = backend({ handed });
     const signal = fakeChangeSignal();
     const shown = await atScreen(signal);
@@ -279,6 +280,7 @@ describe("fixing a word by hand", () => {
         words: [],
         screens: ["payment"],
         handed: ["payment"],
+        again: false,
         attempt_id: "attempt",
         unchanged: false,
         answer: null,
