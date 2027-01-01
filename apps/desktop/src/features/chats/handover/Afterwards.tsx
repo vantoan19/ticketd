@@ -183,6 +183,30 @@ interface ReadReply {
 // The host gives a reply once: what was read stays until it is closed.
 const opened = new WeakMap<ChatClient, Map<string, ReadReply[]>>();
 
+/** A reply arrived while the handoff waits. Its recipient is still undecided. */
+export function HeldReplyStatus({ chat }: { chat: ChatState }) {
+  const waiting = chat.handover?.replies?.some(
+    (reply) => reply.standing.kind === "held",
+  );
+  // Keep the status mounted so a screen reader can announce an incoming reply.
+  return (
+    <div
+      role="status"
+      className={
+        waiting ? "chat-line chat-continue-line handover-line" : undefined
+      }
+      data-continue-scheduled={waiting ? "" : undefined}
+    >
+      {waiting && (
+        <>
+          <DesktopIcon name="Lock" size={14} />
+          <span>A private reply is waiting.</span>
+        </>
+      )}
+    </div>
+  );
+}
+
 /** Answers the next Agent may not have. Only the person can read them. */
 export function PrivateReplies({
   chat,
