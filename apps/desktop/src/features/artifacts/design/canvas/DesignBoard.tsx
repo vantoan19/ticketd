@@ -737,18 +737,16 @@ export function DesignBoard({
               onPicture={picture?.open}
               slots={{
                 ...slots,
-                between: picture
-                  ? []
-                  : [
-                      (screens: PlacedScreen[]) => (
-                        <ArrowLayer
-                          flows={design.flows}
-                          screens={screens}
-                          zoom={rest?.z ?? 1}
-                        />
-                      ),
-                      ...(slots.between ?? []),
-                    ],
+                between: [
+                  (screens: PlacedScreen[]) => (
+                    <ArrowLayer
+                      flows={design.flows}
+                      screens={screens}
+                      zoom={rest?.z ?? 1}
+                    />
+                  ),
+                  ...(slots.between ?? []),
+                ],
                 overRight: (
                   <>
                     {slots.overRight}

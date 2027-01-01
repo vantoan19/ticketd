@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesignBoard } from "./canvas/DesignBoard";
+import { PicturePaneContext } from "./canvas/picture-pane";
 import { lastDesignPlace } from "../last-place";
 import { DesignViewer } from "./DesignViewer";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
@@ -434,6 +435,14 @@ const paged = {
     { id: "n", text: "Test with <b>five</b> shoppers.", page: "trouble" },
   ],
 };
+/** Two screens of one page, one leading to the other. */
+const flowing = {
+  screens: [placed("Bag", "shop"), placed("Declined", "shop")],
+  states: [],
+  flows: [{ id: "f", title: "Fail", steps: ["Bag", "Declined"] }],
+  pages: [{ id: "shop", title: "Shop" }],
+  notes: [],
+};
 const stood = () =>
   [...document.querySelectorAll("[data-screen]")].map((each) =>
     each.getAttribute("data-screen"),
@@ -587,6 +596,27 @@ describe("a Design with pages", () => {
     );
     screen.getByRole("searchbox");
     expect(screen.queryByRole("region", { name: "Refused" })).toBeNull();
+  });
+});
+
+describe("the preview beside the library", () => {
+  beforeEach(room);
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("draws where the screens lead", async () => {
+    backend(flowing);
+    render(
+      <PicturePaneContext.Provider value={{ open: () => {} }}>
+        {viewer()}
+      </PicturePaneContext.Provider>,
+    );
+
+    await waitFor(() =>
+      expect(document.querySelector("[data-arrow]")).not.toBeNull(),
+    );
   });
 });
 
