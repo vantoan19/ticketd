@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -8,7 +15,10 @@ import { TicketTypesPage } from "./TicketTypesPage";
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
-afterEach(() => invoke.mockReset());
+afterEach(() => {
+  cleanup();
+  invoke.mockReset();
+});
 
 test("a first type names older computers before creation and offers Undo", async () => {
   const bug = {
@@ -92,7 +102,10 @@ test("a first type names older computers before creation and offers Undo", async
       changes: [{ kind: "save_type", id: null, entries: { name: "Bug" } }],
     },
   });
-  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  const undo = await screen.findByRole("button", { name: "Undo" });
+  await act(async () => {
+    fireEvent.click(undo);
+  });
   expect(
     await screen.findByRole("heading", { name: "Ticket types", level: 1 }),
   ).toBeTruthy();
@@ -185,7 +198,10 @@ test("deleting a type refreshes the review when usage changes and preserves a ne
   ).toBeTruthy();
   fireEvent.click(deleteType);
   expect(await screen.findByText("No ticket types yet.")).toBeTruthy();
-  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  const undo = await screen.findByRole("button", { name: "Undo" });
+  await act(async () => {
+    fireEvent.click(undo);
+  });
   expect(
     await screen.findByRole("button", { name: "Open Design" }),
   ).toBeTruthy();
@@ -267,7 +283,10 @@ test("a type changes the Workspace field placement with one undoable write", asy
       checked: true,
     }),
   ).toBeTruthy();
-  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  const undo = await screen.findByRole("button", { name: "Undo" });
+  await act(async () => {
+    fireEvent.click(undo);
+  });
   expect(
     await screen.findByRole("switch", {
       name: "Bug has Severity",
