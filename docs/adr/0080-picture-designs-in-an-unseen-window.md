@@ -15,8 +15,8 @@ fully transparent, on the screen, above other windows, lets the mouse through, i
 every Space and is not hidden with ticketd. A hidden or off-screen window answers a
 snapshot request without an error although its page never drew, so it is not used. On
 Windows it stands off the screen with occlusion detection off. Neither ever takes the
-focus. It is closed after a few idle seconds, and a second view opens only while many
-pictures wait and are slow to draw.
+focus. It is closed after a few idle seconds, and a second view opens when many pictures
+wait behind a slow page or a visible screen waits behind slow background work.
 
 A picture is kept only after the page itself reports that it loaded, decoded its fonts
 and images and rendered two animation frames. A window the system does not draw gets no

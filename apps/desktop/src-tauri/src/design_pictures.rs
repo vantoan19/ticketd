@@ -79,6 +79,8 @@ pub(crate) fn ready(png: &[u8], warning: Option<&str>) -> DesignPicture {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Job {
     artifact: String,
+    /// A cover near the library or Chat viewport, not a named canvas screen.
+    cover: bool,
     pub(crate) version: String,
     pub(crate) key: DesignPictureKey,
     pub(crate) destination: DesignDestination,
@@ -110,6 +112,7 @@ enum Work {
 #[derive(Default)]
 pub(crate) struct Queue {
     waiting: Vec<Job>,
+    cover_drawing: bool,
     /// Who waits for each picture, the one being drawn included.
     asked: Vec<((String, DesignPictureKey), Vec<Answer>)>,
     windows: usize,
@@ -128,15 +131,17 @@ pub(crate) struct Queue {
 impl Queue {
     pub(crate) fn ask(&mut self, job: Job, answer: Answer) {
         let id = (job.version.clone(), job.key.clone());
+        let same = |other: &Job| other.version == job.version && other.key == job.key;
         for (_, screens) in &mut self.ahead {
-            screens.retain(|ahead| *ahead != job);
+            screens.retain(|ahead| !same(ahead));
         }
         if let Some((_, answers)) = self.asked.iter_mut().find(|(asked, _)| *asked == id) {
             answers.push(answer);
             // Not yet being drawn: it moves to the front.
-            if let Some(at) = self.waiting.iter().position(|waiting| *waiting == job) {
-                self.waiting.remove(at);
-                self.waiting.push(job);
+            if let Some(at) = self.waiting.iter().position(same) {
+                let mut waiting = self.waiting.remove(at);
+                waiting.cover &= job.cover;
+                self.waiting.push(waiting);
             }
             return;
         }
@@ -145,7 +150,15 @@ impl Queue {
     }
 
     fn take(&mut self) -> Option<Work> {
+        // Do not put both windows behind slow covers when a canvas opens.
+        if let Some(at) = self.waiting.iter().rposition(|job| !job.cover) {
+            return Some(Work::Screen(self.waiting.remove(at)));
+        }
+        if self.cover_drawing {
+            return None;
+        }
         if let Some(job) = self.waiting.pop() {
+            self.cover_drawing = true;
             return Some(Work::Screen(job));
         }
         if self.agent_drawing {
@@ -205,6 +218,9 @@ impl Queue {
     }
 
     fn has_work(&self) -> bool {
+        if self.cover_drawing {
+            return self.waiting.iter().any(|job| !job.cover);
+        }
         let ahead = !self.ahead_drawing && !self.ahead.is_empty();
         !self.waiting.is_empty() || (!self.agent_drawing && (!self.agent.is_empty() || ahead))
     }
@@ -212,12 +228,18 @@ impl Queue {
     /// The number of the window to open beside window `number`, when one would help.
     /// It is the other of the two, since window `number` still has its label.
     fn second_window(&mut self, number: usize) -> Option<usize> {
-        let helps = self.windows == 1 && self.waiting.len() > SECOND_WINDOW_QUEUE;
+        let background = self.agent_drawing || self.ahead_drawing || self.cover_drawing;
+        let helps = self.windows == 1
+            && self.waiting.iter().any(|job| !job.cover)
+            && (self.waiting.len() > SECOND_WINDOW_QUEUE || background);
         self.windows += usize::from(helps);
         helps.then_some(1 - number)
     }
 
     fn answer(&mut self, job: &Job, picture: &DesignPicture) {
+        if job.cover {
+            self.cover_drawing = false;
+        }
         let id = (job.version.clone(), job.key.clone());
         if let Some(at) = self.asked.iter().position(|(asked, _)| *asked == id) {
             for answer in self.asked.swap_remove(at).1 {
@@ -359,6 +381,7 @@ pub(crate) fn job(
         let file = page.filter(|_| screen.is_none())?;
         return Some(Job {
             artifact,
+            cover: true,
             version,
             key: DesignPictureKey {
                 // No screen of a list has an empty ID.
@@ -375,6 +398,7 @@ pub(crate) fn job(
             draft: None,
         });
     };
+    let cover = screen.is_none();
     let (screen, destination) = match screen {
         None => {
             let first = design.screens.first()?;
@@ -398,6 +422,7 @@ pub(crate) fn job(
     };
     Some(Job {
         artifact,
+        cover,
         version,
         key: DesignPictureKey {
             screen: id,
@@ -654,49 +679,54 @@ async fn draw(app: AppHandle, number: usize) {
             close(&pictures.previews, versions);
             return;
         };
-        let open = || pictures.open_window(&app);
-        let mut tried = false;
-        match work {
-            Work::Screen(job) => {
-                let drawing = screen(&app, &mut window, &mut versions, &mut unsaved, &job);
-                tokio::pin!(drawing);
-                let picture = tokio::select! {
-                    picture = &mut drawing => picture,
-                    helper = pictures.help_for_slow_picture(number) => {
-                        if let Some(other) = helper {
-                            tauri::async_runtime::spawn(draw_second(app.clone(), other));
-                        }
-                        drawing.await
-                    }
-                };
-                pictures.queue().answer(&job, &picture);
-            }
-            Work::Ahead(job) => {
-                let picture = match pictures.given_up(&job) {
-                    Some(instead) => instead,
-                    None => screen(&app, &mut window, &mut versions, &mut unsaved, &job).await,
-                };
-                let mut queue = pictures.queue();
-                queue.answer(&job, &picture);
-                queue.drawn_ahead(&picture);
-            }
-            Work::Agent(AgentShot { drawing, answer }) => {
-                let looked = loop {
-                    let looked = match window.for_design(&drawing.design, open) {
-                        Some(window) => {
-                            only_served(window.look(&drawing.shot).await, &drawing.served)
-                        }
-                        None => Err(Missed::Failed(
-                            "The window that draws could not be opened.".to_owned(),
-                        )),
+        let drawing = async {
+            match work {
+                Work::Screen(job) => {
+                    let picture =
+                        screen(&app, &mut window, &mut versions, &mut unsaved, &job).await;
+                    pictures.queue().answer(&job, &picture);
+                }
+                Work::Ahead(job) => {
+                    let picture = match pictures.given_up(&job) {
+                        Some(instead) => instead,
+                        None => screen(&app, &mut window, &mut versions, &mut unsaved, &job).await,
                     };
-                    if !window.try_again(&looked, &mut tried) {
-                        break looked;
-                    }
-                };
-                let _ = answer.send(looked);
-                pictures.queue().agent_drawing = false;
-                pictures.more.notify_one();
+                    let mut queue = pictures.queue();
+                    queue.answer(&job, &picture);
+                    queue.drawn_ahead(&picture);
+                }
+                Work::Agent(AgentShot { drawing, answer }) => {
+                    let open = || pictures.open_window(&app);
+                    let mut tried = false;
+                    let looked = loop {
+                        let looked = match window.for_design(&drawing.design, open) {
+                            Some(window) => {
+                                only_served(window.look(&drawing.shot).await, &drawing.served)
+                            }
+                            None => Err(Missed::Failed(
+                                "The window that draws could not be opened.".to_owned(),
+                            )),
+                        };
+                        if !window.try_again(&looked, &mut tried) {
+                            break looked;
+                        }
+                    };
+                    let _ = answer.send(looked);
+                    pictures.queue().agent_drawing = false;
+                    pictures.more.notify_one();
+                }
+            }
+        };
+        // A background picture or an Agent's look can also be the slow one.
+        // Give a visible screen its own window without cancelling that work.
+        tokio::pin!(drawing);
+        tokio::select! {
+            () = &mut drawing => {}
+            helper = pictures.help_for_slow_picture(number) => {
+                if let Some(other) = helper {
+                    tauri::async_runtime::spawn(draw_second(app.clone(), other));
+                }
+                drawing.await;
             }
         }
     }
@@ -892,6 +922,7 @@ mod tests {
 
     fn wanted(screen: &str) -> Job {
         Job {
+            cover: false,
             artifact: "artifact".into(),
             version: "version".into(),
             key: DesignPictureKey {
@@ -1064,6 +1095,50 @@ mod tests {
             Some(Some(1))
         );
         assert_eq!(pictures.queue().windows, 2);
+    }
+
+    #[test]
+    fn two_slow_library_covers_leave_a_window_for_a_newly_opened_canvas() {
+        let mut queue = Queue {
+            windows: 1,
+            ..Queue::default()
+        };
+        let cover = |screen| Job {
+            cover: true,
+            ..wanted(screen)
+        };
+        queue.ask(cover("one"), oneshot::channel().0);
+        queue.ask(cover("two"), oneshot::channel().0);
+        let first = taken(&mut queue);
+        assert_eq!(first.key.screen, "two");
+        assert_eq!(queue.second_window(0), None);
+        assert!(queue.take().is_none());
+        assert!(!queue.has_work());
+        queue.ask(wanted("payment"), oneshot::channel().0);
+        assert_eq!(queue.second_window(0), Some(1));
+        assert_eq!(taken(&mut queue).key.screen, "payment");
+        queue.answer(&first, &DesignPicture::Later);
+        assert_eq!(taken(&mut queue).key.screen, "one");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_visible_screen_does_not_wait_for_background_work() {
+        for agent in [false, true] {
+            let pictures = Pictures::default();
+            {
+                let mut queue = pictures.queue();
+                queue.windows = 1;
+                queue.agent_drawing = agent;
+                queue.ahead_drawing = !agent;
+                queue.ask(wanted("visible"), oneshot::channel().0);
+            }
+            let helper =
+                tokio::time::timeout(SLOW_PICTURE * 2, pictures.help_for_slow_picture(0)).await;
+            assert_eq!(helper.ok(), Some(Some(1)));
+            let mut queue = pictures.queue();
+            assert_eq!(next(&mut queue).as_deref(), Some("visible"));
+            assert_eq!(queue.windows, 2);
+        }
     }
 
     #[test]
