@@ -717,8 +717,12 @@ pub(crate) fn convert(
                     }
                     text.into_bytes()
                 }
-                None if canvas.is_board(path) => canvas.placeholder(path),
-                None => read(path)?,
+                None => match read(path) {
+                    // As it is: a screen that is not UTF-8 is still the person's page.
+                    Some(bytes) => bytes,
+                    None if canvas.is_board(path) => canvas.placeholder(path),
+                    None => return None,
+                },
             };
             let role = if canvas.is_board(path) {
                 "page"
