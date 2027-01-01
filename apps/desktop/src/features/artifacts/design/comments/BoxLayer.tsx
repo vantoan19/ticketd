@@ -120,6 +120,10 @@ function Box({
       ref={setElement}
       inSheet={inSheet}
       id={open.thread}
+      question={comments.questions.find(
+        (each) => each.discussion_id === open.thread,
+      )}
+      onAnswer={(question, words) => comments.answer(question, words)}
       name={place.words || place.title}
       draft={draft}
       pulling={pulling}

@@ -1,0 +1,55 @@
+/* Ready answers. Your own words always work too. */
+.design-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.design-line .design-answers {
+  flex-wrap: nowrap;
+  gap: 4px;
+  margin: 0;
+}
+.design-question > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.design-own-words {
+  display: block;
+  width: 100%;
+  resize: none;
+  border: 0;
+  background: transparent;
+  padding: 12px 14px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  field-sizing: content;
+}
+.design-question > .design-own-words {
+  margin-top: 8px;
+  padding-inline: 0;
+}
+.design-reply-own {
+  border-top: 1px solid var(--hairline);
+}
+
+/* An Agent's own pin carries its mark, not a number. */
+.design-canvas .design-anchor[data-asks]:not([aria-current]) {
+  background: var(--popover);
+  box-shadow:
+    inset 0 0 0 1.5px var(--tag-purple-glyph),
+    0 2px 5px color-mix(in srgb, var(--tooltip) 22%, transparent);
+  color: var(--foreground);
+}
+.design-anchor[data-asks] > * {
+  width: 16px;
+  height: 16px;
+}
+.design-question-link {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  vertical-align: bottom;
+}

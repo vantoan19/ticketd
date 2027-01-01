@@ -2,6 +2,7 @@
 import { createContext } from "react";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import type { DesignWaiting } from "@/lib/api/design-waiting";
+import type { DesignQuestion } from "@/lib/api/design-questions";
 import type { Destination } from "../design-model";
 import type { DraftStart } from "./use-draft";
 import type { DesignPlace } from "../design-comments";
@@ -30,6 +31,10 @@ export type CanvasComments = {
   waiting: DesignWaiting[];
   open: OpenBox | null;
   send: Send;
+  /** What Agents ask about this Design, answered or not. */
+  questions: DesignQuestion[];
+  /** Answers one; true once the words are away. */
+  answer: (question: DesignQuestion, words: string) => Promise<boolean>;
   removed: DesignWaiting | null;
   /** Reads what waits again. */
   reload: () => void;

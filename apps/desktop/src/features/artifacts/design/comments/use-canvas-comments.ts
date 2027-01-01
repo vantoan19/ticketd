@@ -16,6 +16,8 @@ import {
 } from "../../discussion/design-states";
 import type { PinItem } from "./pins";
 import { toSend, useSend } from "./use-send";
+import { useDesignQuestions } from "../questions/use-questions";
+import type { DesignQuestion } from "@/lib/api/design-questions";
 import { useWaiting } from "./use-waiting";
 
 /** The waiting comments as pins, together with the shared ones at the same part. */
@@ -58,6 +60,30 @@ function pinsWith(
     });
   }
   return [...pins.values()];
+}
+
+/**
+ * A pin that holds only a question carries its asker's mark. It takes no number,
+ * so yours count on without a gap.
+ */
+function askedPins(pins: PlaceMark[], questions: DesignQuestion[]) {
+  const asked = (pin: PlaceMark) =>
+    (pin.items?.length ?? 0) <= 1 && !pin.waits
+      ? questions.find(
+          (each) =>
+            each.open && each.discussion_id === (pin.items?.[0]?.id ?? pin.id),
+        )
+      : undefined;
+  const theirs = pins.filter(asked).map((pin) => pin.number);
+  return pins.map((pin) => {
+    const question = asked(pin);
+    return question
+      ? { ...pin, asker: question.asked_by }
+      : {
+          ...pin,
+          number: pin.number - theirs.filter((n) => n < pin.number).length,
+        };
+  });
 }
 
 /** The replies of Agents that were not read here yet, kept on this computer. */
@@ -127,6 +153,7 @@ export function useCanvasComments({
   const read = marks && design ? artifactId : null;
   const { waiting, reload } = useWaiting(read);
   const send = useSend(read, versionId);
+  const questions = useDesignQuestions(read);
   const [open, setOpen] = useState<OpenBox | null>(null);
   const [removed, setRemoved] = useState<DesignWaiting | null>(null);
   const [sheet, setSheet] = useState<HTMLElement | null>(null);
@@ -277,7 +304,10 @@ export function useCanvasComments({
   const merged: PlaceMarks | undefined = marks && {
     ...marks,
     // An earlier version takes no words, so nothing waits on it.
-    pins: pinsWith(marks.pins, old ? [] : waiting, current).map((pin) => ({
+    pins: askedPins(
+      pinsWith(marks.pins, old ? [] : waiting, current),
+      questions,
+    ).map((pin) => ({
       ...pin,
       fresh: !!pin.items?.some((item) => fresh.isFresh(item.id)),
     })),
@@ -317,6 +347,8 @@ export function useCanvasComments({
     waiting,
     open,
     send,
+    questions,
+    answer: (question, words) => send.send([], words, undefined, question),
     removed,
     reload,
     openPin,
