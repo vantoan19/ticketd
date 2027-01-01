@@ -24,9 +24,12 @@ import {
   NO_ATTACHMENTS,
 } from "@/features/chats/composer-attachments";
 import { ChatRequestsContext } from "@/features/chats/chat-contexts";
+import { Composer } from "@/features/chats/Composer";
 import { ComposerDraft } from "@/features/chats/drafts";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import type { DesignRequest } from "@/lib/api/design-requests";
 import { ComposerDesignComments } from "./comments/ComposerDesignComments";
+import { showBeside } from "./comments/beside";
 import { DesignViewer } from "./DesignViewer";
 
 window.ResizeObserver = class {
@@ -151,6 +154,8 @@ function backend(
     refuses?: number;
     /** A Send takes what it carries from what waits, as the Workspace does. */
     takes?: boolean;
+    /** What the Workspace numbers each comment. */
+    numbers?: Record<string, number>;
   } = {},
 ) {
   const kept = [...waiting];
@@ -161,6 +166,7 @@ function backend(
     if (command === "artifact_design") return { status: "ready", design };
     if (command === "open_artifact_preview") return session;
     if (command === "design_waiting") return [...kept];
+    if (command === "design_comment_numbers") return stands.numbers ?? {};
     if (command === "design_requests")
       return {
         requests: stands.requests ?? [],
@@ -395,6 +401,17 @@ async function field() {
 const enter = (at: Element) => fireEvent.keyDown(at, { key: "Enter" });
 
 describe("asking in the field on a Design", () => {
+  it("takes the first letter typed right after the Design opened", async () => {
+    mocked = true;
+    backend();
+    open(marks());
+    const words = await field();
+    // Opening from the library leaves the focus on what holds the canvas.
+    (document.activeElement as HTMLElement | null)?.blur();
+    fireEvent.keyDown(document.body, { key: "M" });
+    expect(document.activeElement).toBe(words);
+  });
+
   it("sends the words once, with what was in front of you", async () => {
     const at = backend();
     mocked = true;
@@ -637,7 +654,7 @@ describe("asking in the field on a Design", () => {
           note: null,
           answer: null,
           changed: [],
-        },
+        } satisfies DesignRequest,
       ],
     });
     mocked = true;
@@ -676,7 +693,7 @@ describe("an answer without a new version", () => {
           note: null,
           answer: "The card fields already have labels. I checked all three.",
           changed: [],
-        },
+        } satisfies DesignRequest,
       ],
     });
     mocked = true;
@@ -713,7 +730,7 @@ describe("an answer without a new version", () => {
           note: null,
           answer: "A newer version was saved first.",
           changed: [],
-        },
+        } satisfies DesignRequest,
       ],
     });
     mocked = true;
@@ -942,28 +959,38 @@ describe("comments on a Design", () => {
     });
   });
 
-  it("sends what waits from the box of the Chat beside the Design", async () => {
+  it("sends what waits with the Send of the Chat's own box, words or none", async () => {
     const at = backend([waits({})]);
     mocked = true;
+    const box = new ComposerDraft(NO_ATTACHMENTS);
+    const onSend = vi.fn(async () => {});
+    const stops = showBeside(box, {
+      chatId: "beside",
+      artifactId: "a",
+      versionId: "v",
+      title: "Checkout",
+    });
     render(
       <TestReads>
-        <ComposerDesignComments
-          box={new ComposerDraft(NO_ATTACHMENTS)}
-          design={{
-            chatId: "beside",
-            artifactId: "a",
-            versionId: "v",
-            title: "Checkout",
-          }}
+        <Composer
+          draft={box}
+          placeholder="Message"
+          controls={(text, hasAttachments) => ({
+            send: "send",
+            enabled: text.trim() !== "" || hasAttachments,
+          })}
+          onSend={onSend}
         />
       </TestReads>,
     );
     const tray = await screen.findByRole("group", {
       name: "Comments on Checkout",
     });
-    expect(tray.textContent).toContain("Make it wider");
+    // The words first, then the part they are about.
+    expect(tray.textContent).toContain(`Make it wider ${place.words}`);
+    expect(screen.queryByRole("button", { name: /^Send comment/ })).toBeNull();
     const send = screen.getByRole<HTMLButtonElement>("button", {
-      name: "Send comment",
+      name: "Send",
     });
     await waitFor(() => expect(send.disabled).toBe(false));
     fireEvent.click(send);
@@ -975,6 +1002,8 @@ describe("comments on a Design", () => {
         chat_id: "beside",
       }),
     });
+    expect(onSend).not.toHaveBeenCalled();
+    stops();
   });
 
   it("lets a click made before the page answered take the part it hit", async () => {
@@ -1215,20 +1244,23 @@ describe("comments on a Design", () => {
   it("counts two comments on one part in one pin, beside a new one's number", async () => {
     mocked = true;
     // The second thread is an earlier version's, moved onto the same part.
-    backend([
-      waits({
-        discussion_id: "w1",
-        // Far enough from the button that the two pins do not stand as one.
-        locator: { ...place, selector: "h1", y: 1000 },
-      }),
-    ]);
+    backend(
+      [
+        waits({
+          discussion_id: "w1",
+          // Far enough from the button that the two pins do not stand as one.
+          locator: { ...place, selector: "h1", y: 1000 },
+        }),
+      ],
+      // The third is resolved or elsewhere: its number stays taken.
+      { numbers: { d1: 1, d2: 2, w1: 4 } },
+    );
     open(
       marks({
         pins: [
           sentPin("d1", "Make it wider"),
           { ...sentPin("d2", "Say the total"), number: 2 },
         ],
-        places: 3,
       }),
     );
     await screen.findByRole("button", {
@@ -1259,11 +1291,74 @@ describe("comments on a Design", () => {
     await act(async () => {});
     screen.getByRole("button", waiting);
     // Listed: the same pin, filled.
-    marked(marks({ pins: [sentPin("w1", "Make it wider")], places: 1 }));
+    marked(marks({ pins: [sentPin("w1", "Make it wider")] }));
     await screen.findByRole("button", {
       name: "Comment 1 on Pay $54.00 button",
     });
     expect(screen.queryByRole("button", waiting)).toBeNull();
+  });
+
+  it("sends the newest words of an open box with the field's Send, and closes the box", async () => {
+    mocked = true;
+    const at = backend([waits({})], { takes: true });
+    open(marks());
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Comment 1 on Pay $54.00 button. Waits for Send",
+      }),
+    );
+    const box = await screen.findByRole("dialog");
+    // Typed a moment ago, not kept yet.
+    fireEvent.change(within(box).getByRole("textbox"), {
+      target: { value: "Make it full width" },
+    });
+    const field = screen.getByRole("textbox", { name: "Ask" }).closest("form")!;
+    const send = within(field).getByRole("button", { name: "Send" });
+    await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(send);
+
+    // It is gone with the words it had, so a second press cannot send it again.
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const order = at.calls
+      .map(([command]) => command)
+      .filter((command) =>
+        ["design_waiting_keep", "design_send"].includes(command),
+      );
+    expect(order).toEqual(["design_waiting_keep", "design_send"]);
+    expect(at.sent("design_waiting_keep")[0]).toMatchObject({
+      draft: { words: "Make it full width" },
+    });
+  });
+
+  it("draws the pin of a comment that came back as one that waits", async () => {
+    mocked = true;
+    backend([], { held: [{ discussion_id: "d1", words: "Make it wider" }] });
+    open(marks({ pins: [sentPin("d1", "Make it wider")] }));
+
+    const pin = await screen.findByRole("button", {
+      name: "Comment 1 on Pay $54.00 button. Waits for Send",
+    });
+    expect(pin.hasAttribute("data-waits")).toBe(true);
+  });
+
+  it("takes a comment that came back along also while a note waits on it", async () => {
+    mocked = true;
+    const at = backend(
+      [waits({ discussion_id: "d1", reply: true, note: true })],
+      { held: [{ discussion_id: "d1", words: "Make it wider" }] },
+    );
+    open(marks({ pins: [sentPin("d1", "Make it wider")] }));
+    const field = (await screen.findByRole("textbox", { name: "Ask" })).closest(
+      "form",
+    )!;
+    const send = within(field).getByRole("button", { name: "Send" });
+    await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(send);
+
+    await waitFor(() => expect(at.sent("design_send")).toHaveLength(1));
+    expect(at.sent("design_send")[0]).toMatchObject({
+      send: { discussion_ids: ["d1"] },
+    });
   });
 
   it("shows no waiting pin on an earlier version", async () => {
@@ -1294,7 +1389,7 @@ describe("comments on a Design", () => {
 
 /** What the Chat that made the Design asks about the Pay button. */
 /** A Send that carries `d1`, as the Workspace tells it. */
-const request = (patch: Record<string, unknown> = {}) => ({
+const request = (patch: Partial<DesignRequest> = {}): DesignRequest => ({
   request_id: "send",
   chat_id: "maker",
   message_id: "m",
@@ -1309,6 +1404,7 @@ const request = (patch: Record<string, unknown> = {}) => ({
   harness: "codex",
   agent_id: null,
   note: null,
+  answer: null,
   changed: [],
   ...patch,
 });
@@ -1564,7 +1660,13 @@ describe("a design question", () => {
   it("is answered by one of its ready answers above the field", async () => {
     const at = asking();
     open(marks());
-    fireEvent.click(await screen.findByRole("button", { name: "Yes, add it" }));
+    const yes = await screen.findByRole("button", { name: "Yes, add it" });
+    // Pressed with the keyboard: its button leaves with the question.
+    yes.focus();
+    fireEvent.click(yes);
+    expect(document.activeElement).toBe(
+      screen.getByRole("textbox", { name: "Ask" }),
+    );
     await waitFor(() => expect(at.sent("design_send")).toHaveLength(1));
     expect(at.sent("design_send")[0]).toMatchObject({
       send: {

@@ -4,6 +4,7 @@ import type { DesignQuestion } from "@/lib/api/design-questions";
 import { BesideChatContext } from "../comments/beside";
 import { CommentsContext } from "../comments/context";
 import { FieldLine } from "../comments/FieldLine";
+import { keepFocusInField } from "../comments/focus";
 import { AskerMark } from "./AskerMark";
 import { ReadyAnswers } from "./QuestionAnswers";
 import { spokenQuestion } from "./use-questions";
@@ -56,7 +57,10 @@ export function useQuestionLine() {
         <ReadyAnswers
           question={question}
           disabled={comments.send.busy}
-          onAnswer={(words) => void comments.answer(question, words)}
+          onAnswer={(words) => {
+            keepFocusInField();
+            void comments.answer(question, words);
+          }}
         />
       }
     >

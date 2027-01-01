@@ -6,6 +6,8 @@
   position: absolute;
   inset: 0;
   z-index: 2;
+  /* The keyboard's ring goes round the screen's own corners. */
+  border-radius: var(--radius-tray);
   cursor: crosshair;
   touch-action: none;
 }
@@ -589,7 +591,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.design-tray li span {
+.design-tray li span,
+.design-tray-part {
   color: var(--muted-foreground);
 }
 

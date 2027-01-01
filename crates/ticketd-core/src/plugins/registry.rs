@@ -86,6 +86,11 @@ impl PreparedPlugin {
     pub fn is_bundle(&self) -> bool {
         self.bundle_origin.is_some()
     }
+
+    /// The images of the staged copy, which is what approval would keep.
+    pub fn logos(&self) -> super::PluginLogos {
+        super::logo::of_folder(self.copy.path(), &self.folder)
+    }
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -119,11 +124,20 @@ pub struct ApprovedPlugin {
     pub(crate) connector_rebinds: BTreeMap<String, Uuid>,
     #[serde(skip)]
     pub installed: PathBuf,
+    /// The approved copy, even when `installed` is a folder in development.
+    #[serde(skip)]
+    approved_copy: PathBuf,
     #[serde(skip)]
     pub(crate) generation: Uuid,
 }
 
 impl ApprovedPlugin {
+    /// The images of this plugin, read from its approved copy and never from
+    /// the folder it came from. One that is gone or broken is left out.
+    pub fn logos(&self) -> super::PluginLogos {
+        super::logo::of_folder(&self.approved_copy, &self.folder)
+    }
+
     pub(crate) fn server_connection_fingerprint(&self, server: &ServerEntry) -> [u8; 32] {
         connection_fingerprint(server)
     }
@@ -238,6 +252,7 @@ impl Removal {
                 version: None,
                 servers: Vec::new(),
                 warnings: Vec::new(),
+                logo: None,
             },
             Self::Legacy(folder) => (**folder).clone(),
         }
@@ -446,6 +461,10 @@ impl PluginRegistry {
         let mut review = PluginReview::between(
             before,
             &prepared.folder,
+            (
+                &package.join(super::store::PACKAGE_DIR),
+                prepared.copy.path(),
+            ),
             changed_files,
             &record.connection_fingerprints,
         );
@@ -698,8 +717,9 @@ impl PluginRegistry {
             installed: if record.development && !changes_pending {
                 record.origin.clone()
             } else {
-                installed
+                installed.clone()
             },
+            approved_copy: installed,
             origin: record.origin,
             bundle: record.bundle,
             revision: record.revision,
@@ -1511,8 +1531,9 @@ impl PluginRegistry {
             installed: if record.development && !changes_pending {
                 record.origin.clone()
             } else {
-                installed
+                installed.clone()
             },
+            approved_copy: installed,
             origin: record.origin,
             bundle: record.bundle,
             revision: record.revision,

@@ -138,7 +138,7 @@ export function CommentField({
             </li>
           ))}
           {held.map((each) => (
-            <li key={each.discussion_id}>
+            <li key={`held-${each.discussion_id}`}>
               <DesktopIcon name="MessageSquare" size={14} />
               <button
                 type="button"

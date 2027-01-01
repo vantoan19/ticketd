@@ -176,13 +176,16 @@ pub struct DesignScreenFile {
 pub struct DesignComment {
     /// The comment's discussion.
     pub id: String,
+    /// The number the person sees it by; none for one without a pin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
     pub words: String,
     pub screen: Option<String>,
     /// The part of the screen it points at, in that part's own words.
     pub part: Option<String>,
-    /// Where on the screen it points: x, y, width and height.
+    /// Where on the screen it points, in pixels of the screen or as a share of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub place: Option<[u32; 4]>,
+    pub place: Option<String>,
     /// What was said in the comment after its first words, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub earlier: Vec<String>,
@@ -855,18 +858,20 @@ impl Workspace {
             }
         };
         let mut asked = Vec::new();
+        let numbers = crate::design_waiting::numbers(&self.connection, artifact_id)?;
         for &at in mine {
             match &requests[at] {
                 Asking::Request(request) => asked.push(self.design_comment(
                     request.asked.discussion_id(),
                     request.question.clone(),
                     &design,
+                    &numbers,
                 )?),
                 Asking::Send(sent) => {
                     for (comment, words) in sent.comments(&self.connection)? {
                         let id = &comment.discussion_id;
                         if crate::discussions::exists(&self.connection, id)? {
-                            asked.push(self.design_comment(id, words, &design)?);
+                            asked.push(self.design_comment(id, words, &design, &numbers)?);
                         }
                     }
                 }
@@ -930,6 +935,7 @@ impl Workspace {
         id: &str,
         words: String,
         design: &ArtifactDesign,
+        numbers: &HashMap<String, u32>,
     ) -> Result<DesignComment, Error> {
         let thread = self.discussion(id, 20, 0)?;
         let pinned = thread.discussion.file.map(|file| file.pinned);
@@ -952,11 +958,18 @@ impl Workspace {
                     width,
                     height,
                     ..
-                } => (
-                    Some(screen),
-                    Some(if words.is_empty() { title } else { words }),
-                    Some([x, y, width, height]),
-                ),
+                } => {
+                    let place = crate::design_messages::area(
+                        &design.screens,
+                        &screen,
+                        [x, y, width, height],
+                    );
+                    (
+                        Some(screen),
+                        Some(if words.is_empty() { title } else { words }),
+                        Some(place),
+                    )
+                }
                 FileLocator::HtmlPassage { page, quote, .. } => (on_page(&page), Some(quote), None),
                 _ => (
                     pinned.artifact.and_then(|spot| on_page(&spot.member)),
@@ -967,6 +980,7 @@ impl Workspace {
         };
         Ok(DesignComment {
             id: id.to_owned(),
+            number: numbers.get(id).copied(),
             words,
             screen,
             part,

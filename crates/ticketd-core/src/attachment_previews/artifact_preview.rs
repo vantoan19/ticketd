@@ -43,6 +43,10 @@ impl ClaudeZip {
         self.zip.canvas()
     }
 
+    pub(crate) fn names(&self) -> Vec<String> {
+        self.zip.names().map(str::to_owned).collect()
+    }
+
     pub(crate) fn has(&self, path: &str) -> bool {
         self.zip.has(path)
     }
@@ -113,6 +117,18 @@ impl Workspace {
     fn archive_snapshot(&self, member: &ArtifactMember) -> Result<(PathBuf, File), Error> {
         let target = self.member_target(member)?;
         open_snapshot(&self.connection, &target).map_err(|failure| named(member, &failure.message))
+    }
+
+    /// What the ZIP a version opens with holds, while its File is still there.
+    pub(crate) fn claude_zip_digest(
+        &self,
+        version: &ArtifactVersion,
+    ) -> Result<Option<String>, Error> {
+        let Some(member) = primary_archive(version) else {
+            return Ok(None);
+        };
+        self.member_target(member)?;
+        Ok(Some(member.sha256.clone()))
     }
 
     /// The Claude Design ZIP a version opens with, if that is what it is.

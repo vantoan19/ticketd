@@ -695,9 +695,18 @@ fn refresh_with_changed_approval(case: RefreshCase) {
             RefreshCase::Unreadable => {
                 let mut damaged = tempfile::NamedTempFile::new_in(root.join("extensions")).unwrap();
                 std::io::Write::write_all(&mut damaged, b"invalid record").unwrap();
-                damaged
-                    .persist(root.join("extensions/fixture.json"))
-                    .unwrap();
+                // Windows refuses to replace the record while the refresh reads it.
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while let Err(refused) = damaged.persist(root.join("extensions/fixture.json")) {
+                    assert!(
+                        cfg!(windows)
+                            && refused.error.kind() == std::io::ErrorKind::PermissionDenied
+                            && Instant::now() < deadline,
+                        "{refused}"
+                    );
+                    damaged = refused.file;
+                    thread::sleep(Duration::from_millis(10));
+                }
             }
         }
         if case == RefreshCase::Newer {

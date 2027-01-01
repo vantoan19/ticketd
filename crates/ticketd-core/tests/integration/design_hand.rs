@@ -5,9 +5,10 @@
 use std::{fs, io::Read as _, path::Path};
 
 use ticketd_core::{
-    Artifact, ArtifactAttemptTarget, ArtifactRevision, ArtifactSource, ArtifactType, CombineSide,
-    DesignEdit, DesignHand, DesignHandSave, DesignPosition, DesignThing, DesignWords, NewArtifact,
-    NewArtifactAttempt, NewArtifactMember, WordsRefused, Workspace,
+    Artifact, ArtifactAttemptAdd, ArtifactAttemptFinish, ArtifactAttemptTarget, ArtifactRevision,
+    ArtifactSource, ArtifactType, CombineSide, DesignEdit, DesignHand, DesignHandSave,
+    DesignPosition, DesignThing, DesignWords, NewArtifact, NewArtifactAttempt, NewArtifactMember,
+    WordsRefused, Workspace,
 };
 
 /// Written unevenly on purpose: a save must keep every byte it does not change.
@@ -252,6 +253,7 @@ fn an_edit_that_no_longer_fits_the_list_is_refused() {
     assert_eq!(desk.steps(), Vec::<Vec<DesignEdit>>::new());
 }
 
+const BUTTON_ONLY: &str = "body > button:nth-of-type(1)";
 const PAY: &str = "<p>pay</p>\r\n<p>pay</p>\r\n<button>Pay now</button>\r\n";
 
 /// An Agent saves a version with these pages and this list on top of the current one.
@@ -370,6 +372,11 @@ fn what_both_changed_waits_for_the_person() {
             choice.can_yours
         ),
         ("Payment", "Place order", "Pay $76", true)
+    );
+    // The panel says what happened to the very words.
+    assert_eq!(
+        waiting.was.get(&choice.id).map(String::as_str),
+        Some("Pay now")
     );
     assert!(
         desk.workspace
@@ -631,4 +638,280 @@ fn a_send_waits_for_a_choice_that_is_open() {
     assert_eq!(desk.current().version.id, seen);
     // The edit still waits for its answer.
     assert_eq!(hand(&desk).choices.len(), 1);
+}
+
+/// `LIST` with more sections after "buy".
+fn with_section(section: &str) -> String {
+    LIST.replace(
+        "\"tone\": \"calm\" }]",
+        &format!("\"tone\": \"calm\" }}, {section}]"),
+    )
+}
+
+#[test]
+fn removing_a_title_that_a_newer_version_filled_asks_instead_of_failing() {
+    let mut desk = desk();
+    let empty = with_section(r#"{ "id": "later", "title": "Later" }"#);
+    agent_saves(&mut desk, "one", PAY, &empty);
+    desk.keep(vec![DesignEdit::RemoveSection {
+        id: "later".into(),
+        from: "Later".into(),
+    }]);
+    let filled = with_section(r#"{ "id": "later", "title": "Later", "screens": ["pay"] }"#);
+    let newer = agent_saves(&mut desk, "two", PAY, &filled);
+
+    let waiting = hand(&desk);
+    let [choice] = waiting.choices.as_slice() else {
+        panic!("{:?}", waiting.choices);
+    };
+    assert_eq!(
+        (choice.can_yours, choice.can_theirs, choice.theirs.as_str()),
+        (false, true, "Later")
+    );
+    let choice = choice.id.clone();
+    desk.workspace
+        .step_design_hand(&desk.design.id, true)
+        .unwrap();
+    desk.workspace
+        .step_design_hand(&desk.design.id, false)
+        .unwrap();
+    desk.workspace
+        .decide_design_hand(&desk.design.id, &choice, CombineSide::Theirs)
+        .unwrap();
+    let sent = desk
+        .workspace
+        .design_hand_for_send("send", &desk.design.id, &newer.version.id)
+        .unwrap();
+    assert_eq!(sent, newer.version.id);
+}
+
+#[test]
+fn a_section_written_down_with_a_move_gives_way_to_the_newer_versions_own() {
+    let mut desk = desk();
+    desk.keep(vec![
+        DesignEdit::AddSection {
+            id: "later".into(),
+            title: "Later".into(),
+            page: String::new(),
+            position: at(0, -80),
+        },
+        moved("pay", Some(at(470, 0)), at(900, 0)),
+    ]);
+    let list = with_section(r#"{ "id": "later", "title": "Their own" }"#);
+    agent_saves(&mut desk, "one", PAY, &list);
+
+    let waiting = hand(&desk);
+    assert!(waiting.choices.is_empty(), "{:?}", waiting.choices);
+    assert_eq!(
+        waiting.steps,
+        [vec![moved("pay", Some(at(470, 0)), at(900, 0))]]
+    );
+    let saved = save(&mut desk);
+    assert_eq!(
+        desk.contents(&saved, "ticketd-design.json"),
+        list.replace("{ \"x\": 470, \"y\": 0 }", "{ \"x\": 900, \"y\": 0 }")
+    );
+}
+
+#[test]
+fn words_follow_a_screen_that_a_newer_version_moved_to_another_file() {
+    let mut desk = desk();
+    let edit = text_edit(&desk, "pay", "Pay now", "Place order");
+    desk.keep(vec![edit]);
+    let next = PAY.replace("<button>", "<button class=\"big\">");
+    let members = vec![
+        page(desk.dir.path(), "shop.html", "<p>shop</p>"),
+        page(desk.dir.path(), "pay.html", PAY),
+        page(desk.dir.path(), "pay-v2.html", &next),
+        page(
+            desk.dir.path(),
+            "ticketd-design.json",
+            &LIST.replace("\"pay.html\"", "\"pay-v2.html\""),
+        ),
+    ];
+    let expected = desk.current().version.id;
+    desk.workspace
+        .revise_artifact(
+            "one",
+            &desk.design.id,
+            ArtifactRevision {
+                expected_version_id: expected,
+                members,
+                primary: None,
+                agent: None,
+                note: None,
+            },
+        )
+        .unwrap();
+
+    assert!(hand(&desk).choices.is_empty(), "{:?}", hand(&desk).choices);
+    let saved = save(&mut desk);
+    assert_eq!(
+        desk.contents(&saved, "pay-v2.html"),
+        next.replace("Pay now", "Place order")
+    );
+    assert_eq!(desk.contents(&saved, "pay.html"), PAY);
+}
+
+#[test]
+fn a_no_break_space_in_changed_words_stays_one() {
+    let mut desk = desk();
+    let price = "<p>12&nbsp;000&nbsp;€</p>";
+    agent_saves(&mut desk, "one", price, LIST);
+    let version = desk.current().version.id;
+    let from = "12\u{a0}000\u{a0}€";
+    let address = "body > p:nth-of-type(1)";
+    let DesignWords::Editable { file, digest, .. } = desk
+        .workspace
+        .design_words(&desk.design.id, &version, "pay", from, address)
+        .unwrap()
+    else {
+        panic!("not editable");
+    };
+    let edit = DesignEdit::Text {
+        screen: "pay".into(),
+        file,
+        from: from.into(),
+        to: " 13\u{a0}500\u{a0}€  net ".into(),
+        address: address.into(),
+        digest,
+    };
+    desk.keep(vec![edit]);
+    let saved = save(&mut desk);
+    assert_eq!(
+        desk.contents(&saved, "pay.html"),
+        "<p>13\u{a0}500\u{a0}€ net</p>"
+    );
+}
+
+/// A Design of one page and no list, as every Design before the canvas could be.
+fn one_page(desk: &mut Desk) -> Artifact {
+    let members = vec![page(
+        desk.dir.path(),
+        "index.html",
+        "<button>Pay now</button>",
+    )];
+    desk.workspace
+        .save_artifact(
+            "one-page",
+            NewArtifact {
+                title: "Gift card".into(),
+                summary: None,
+                artifact_type: ArtifactType::Design,
+                members,
+                primary: None,
+                agent: None,
+                alternative_of: None,
+                note: None,
+            },
+        )
+        .unwrap()
+}
+
+#[test]
+fn the_words_of_a_single_page_change_by_hand_and_the_first_save_writes_its_list() {
+    let mut desk = desk();
+    let first = one_page(&mut desk);
+    let DesignWords::Editable { file, digest, .. } = desk
+        .workspace
+        .design_words(&first.id, &first.version.id, "page", "Pay now", BUTTON_ONLY)
+        .unwrap()
+    else {
+        panic!("not editable");
+    };
+    let edit = DesignEdit::Text {
+        screen: "page".into(),
+        file,
+        from: "Pay now".into(),
+        to: "Place order".into(),
+        address: BUTTON_ONLY.into(),
+        digest,
+    };
+    desk.workspace
+        .keep_design_hand(&first.id, &first.version.id, vec![edit])
+        .unwrap();
+    desk.workspace
+        .save_design_hand("save", &first.id, "Mine")
+        .unwrap();
+
+    desk.design = desk.workspace.artifact(&first.id, None).unwrap();
+    let now = desk.current();
+    assert_eq!(
+        desk.contents(&now, "index.html"),
+        "<button>Place order</button>"
+    );
+    let list = desk.contents(&now, "ticketd-design.json");
+    assert!(list.contains("\"id\": \"page\""), "{list}");
+    assert_eq!(first.version.members.len(), 1);
+    let changes = desk
+        .workspace
+        .design_changes(&first.id, &now.version.id)
+        .unwrap()
+        .unwrap();
+    assert!(changes.comparable);
+}
+
+#[test]
+fn an_agent_opens_and_saves_a_single_page_like_any_other_design() {
+    let mut desk = desk();
+    let first = one_page(&mut desk);
+    let attempt = desk
+        .workspace
+        .start_artifact_attempt(
+            "open",
+            NewArtifactAttempt {
+                target: ArtifactAttemptTarget::Artifact {
+                    artifact_id: first.id.clone(),
+                    expected_version_id: None,
+                },
+                design: None,
+                unit: None,
+                total: None,
+                primary: None,
+                note: None,
+                agent: None,
+            },
+        )
+        .unwrap();
+    let folder = desk
+        .workspace
+        .fill_design_copy(&attempt.id, &desk.dir.path().join("scratchpad"))
+        .unwrap()
+        .folder;
+    assert_eq!(
+        fs::read_to_string(folder.join("index.html")).unwrap(),
+        "<button>Pay now</button>"
+    );
+    let list = fs::read_to_string(folder.join("ticketd-design.json")).unwrap();
+    assert!(list.contains("\"title\": \"Gift card\""), "{list}");
+    assert!(
+        desk.workspace
+            .design_part_page(&first.id, "page")
+            .unwrap()
+            .is_some()
+    );
+
+    let changed = page(desk.dir.path(), "index.html", "<button>Buy</button>");
+    desk.workspace
+        .add_artifact_attempt_part(
+            &attempt.id,
+            ArtifactAttemptAdd {
+                screen: Some("page".into()),
+                members: vec![changed],
+                done: None,
+            },
+        )
+        .unwrap();
+    let saved = desk
+        .workspace
+        .finish_artifact_attempt("finish", &attempt.id, ArtifactAttemptFinish::default())
+        .unwrap()
+        .artifact;
+
+    assert_eq!(saved.version.number, 2);
+    assert_eq!(desk.contents(&saved, "index.html"), "<button>Buy</button>");
+    assert_eq!(
+        desk.contents(&first, "index.html"),
+        "<button>Pay now</button>"
+    );
 }

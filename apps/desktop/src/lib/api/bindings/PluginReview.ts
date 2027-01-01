@@ -2,4 +2,8 @@
 import type { PluginIdentity } from "./PluginIdentity";
 import type { ServerChanges } from "./ServerChanges";
 
-export type PluginReview = { previous?: PluginIdentity, changed_files: number, servers: Array<ServerChanges>, };
+export type PluginReview = { previous?: PluginIdentity, changed_files: number,
+/**
+ * The plugin's own logo was added, replaced or removed.
+ */
+logo_changed?: boolean, servers: Array<ServerChanges>, };

@@ -57,6 +57,9 @@ import {
   afterSourceWrite,
   isExtensionLatched,
   SIGNED_OUT,
+  sourceItems,
+  sourceName,
+  withArticle,
 } from "@/features/settings/sources/source-rows";
 import { SourcePreview } from "@/features/settings/sources/SourcePreview";
 import { useNow } from "@/lib/use-now";
@@ -76,7 +79,6 @@ type Busy = "previewing" | "saving" | "credentials" | null;
 
 /** What each command did not do, for its failure title. */
 const STEP = {
-  previewing: "preview matching issues",
   saving: "save the configuration",
   credentials: "load the saved connection",
 } as const;
@@ -266,6 +268,7 @@ export function SourceCard({
   const now = useNow();
   const { source } = entry;
   const { presentation, provider } = source;
+  const items = sourceItems(source);
   const programMissing = missingProgramRecovery !== undefined;
   const approvalRevision =
     entry.plugin_approval_revision ?? entry.extension?.approval_revision;
@@ -765,7 +768,7 @@ export function SourceCard({
           preview: outcome.preview,
         });
         setNotice(
-          "Saved. Matching issues are imported on the next sync, then kept up to date automatically.",
+          `Saved. Matching ${items.many} are imported on the next sync, then kept up to date automatically.`,
         );
       },
     );
@@ -801,17 +804,22 @@ export function SourceCard({
     : notice
       ? notice
       : ready
-        ? "Preview is current. Saving turns discovery on; matching issues are imported on the next sync."
+        ? `Preview is current. Saving turns discovery on; matching ${items.many} are imported on the next sync.`
         : status === "unsaved"
-          ? "Unsaved changes. Preview the matching issues before saving."
+          ? `Unsaved changes. Preview the matching ${items.many} before saving.`
           : status === "saved"
-            ? "These rules are saved. Matching issues are kept up to date automatically."
-            : `Not configured. ${targetField?.add ?? "Enter discovery rules"}, then preview the matching issues.`;
+            ? `These rules are saved. Matching ${items.many} are kept up to date automatically.`
+            : `Not configured. ${targetField?.add ?? "Enter discovery rules"}, then preview the matching ${items.many}.`;
   // A failure that is not about one field is said where the next step is: the
   // save bar. Field problems stay under their fields (set SR-05).
   const barFailure =
     failure && failure.fields.length === 0
-      ? describeFailure(failure, STEP[failedStep])
+      ? describeFailure(
+          failure,
+          failedStep === "previewing"
+            ? `preview matching ${items.many}`
+            : STEP[failedStep],
+        )
       : null;
 
   const discard = () => {
@@ -954,11 +962,7 @@ export function SourceCard({
     <SettingsDrillIn
       parent="ticket-sources"
       onBack={adding ? adding.onCancel : (onBack ?? (() => {}))}
-      label={
-        adding
-          ? `Add ${source.name} connection`
-          : (entry.saved?.name ?? source.name)
-      }
+      label={adding ? `Add ${source.name} connection` : sourceName(entry)}
       icon={CircleDot}
       iconContent={<SourceIcon svg={presentation?.icon_svg} />}
       titleAccessory={
@@ -970,7 +974,7 @@ export function SourceCard({
       }
       lede={
         entry.plugin_name
-          ? `From ${entry.plugin_name}. Bring matching issues into this workspace as tickets.`
+          ? `From ${entry.plugin_name}. Bring matching ${items.many} into this workspace as tickets.`
           : `Bring matching ${source.name} issues into this workspace. Their ${syncedFields} sync inward; ${source.name} stays the place to edit them.`
       }
       endSlot={
@@ -1119,7 +1123,7 @@ export function SourceCard({
       </SettingsSection>
       <SettingsSection
         title="Discovery"
-        caption={`Choose the open issues to discover. Matching issues are imported as tickets on the next sync. Nothing is changed in ${source.name}.`}
+        caption={`Choose the open ${items.many} to discover. Matching ${items.many} are imported as tickets on the next sync. Nothing is changed in ${source.name}.`}
       >
         <SettingsList>
           <SettingsRow variant="stacked">
@@ -1178,6 +1182,7 @@ export function SourceCard({
           {preview && (
             <SourcePreview
               preview={preview}
+              items={items}
               discoveryNote={presentation?.discovery_note}
               refresh={() => void previewMatches()}
               busy={working}
@@ -1268,7 +1273,7 @@ export function SourceCard({
                         ? ` and every ${Math.max(1, Math.round(schedule.intervalSecs / 60))} minutes while it is open`
                         : " and periodically while it is open"
                     }.`
-            } An issue that stops matching stays in your workspace and keeps syncing.`}
+            } ${withArticle(items.one)} that stops matching stays in your workspace and keeps syncing.`}
           />
           {(syncFailure || outcome?.cancelError) && (
             <SettingsRow

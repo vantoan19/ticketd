@@ -19,6 +19,18 @@ carried_from: number | null,
  */
 choices: Array<CombineChoice>,
 /**
+ * Who saved the current version; absent for a person.
+ */
+by: string | null,
+/**
+ * By choice: the words as they were before both changes, where words were changed.
+ */
+was: { [key in string]: string },
+/**
+ * The choices that are about the words of a button.
+ */
+buttons: Array<string>,
+/**
  * The steps in effect, oldest first.
  */
 steps: Array<Array<DesignEdit>>,

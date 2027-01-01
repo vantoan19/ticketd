@@ -44,7 +44,11 @@ vi.mock("@/lib/api/design-conversation", () => ({
   designConversation: { page: vi.fn() },
 }));
 vi.mock("@/lib/api/design-waiting", () => ({
-  designWaiting: { list: vi.fn(), changed: vi.fn(async () => () => {}) },
+  designWaiting: {
+    list: vi.fn(),
+    numbers: vi.fn(),
+    changed: vi.fn(async () => () => {}),
+  },
 }));
 vi.mock("@/lib/api/advice", () => ({
   adviceClient: { asked: vi.fn(async () => []) },
@@ -258,6 +262,7 @@ beforeEach(() => {
   vi.mocked(agentsClient.list).mockResolvedValue([]);
   vi.mocked(agentRequests.list).mockResolvedValue([]);
   vi.mocked(designWaiting.list).mockResolvedValue([]);
+  vi.mocked(designWaiting.numbers).mockResolvedValue({});
   // Nothing of the conversation has answered: the button counts the Discussions.
   vi.mocked(designConversation.page).mockRejectedValue(new Error("unread"));
 });

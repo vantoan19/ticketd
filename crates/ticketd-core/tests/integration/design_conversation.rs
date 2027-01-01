@@ -3,9 +3,11 @@
 
 #![allow(clippy::panic, clippy::unwrap_used)] // Test setup and assertions.
 
+use ticketd_core::sync::AttachmentDownload;
+use ticketd_core::sync::remote::*;
 use ticketd_core::{
-    DesignTalkBody, DesignTalkEntry, DesignTalkFilter, DesignTalkMessage, DesignTalkPage,
-    DesignTalkQuery, FileLocator,
+    DesignCommand, DesignTalkBody, DesignTalkEntry, DesignTalkFilter, DesignTalkMessage,
+    DesignTalkPage, DesignTalkQuery, FileLocator, Workspace,
 };
 
 use super::design_messages::{Sent, sent};
@@ -221,4 +223,62 @@ fn the_words_of_a_new_design_stand_in_the_chapter_of_its_first_version() {
         message.words.as_deref(),
         Some("Let people send a gift card")
     );
+}
+
+#[test]
+fn another_computer_without_the_chat_reads_each_version_its_note_and_the_synced_comments() {
+    let mut sent = sent();
+    let opened = sent.open("1");
+    std::fs::write(opened.folder.join("bag.html"), "<p>bigger</p>").unwrap();
+    let design = sent.design.id.clone();
+    sent.command(
+        "1",
+        DesignCommand::Save {
+            design,
+            note: Some("A bigger total".into()),
+            request_id: "save-1".into(),
+        },
+    )
+    .unwrap();
+    sent.say_and_end("1", "It is bigger now.", ChatTurnState::Completed);
+    sent.note("A first note");
+    // One sync through storage, which carries the Design's files as well as the records.
+    let remote = FakeRemote::new();
+    let connect = |workspace: &mut Workspace, name: &str| {
+        workspace
+            .set_sync_settings(name, 60, AttachmentDownload::Automatic)
+            .unwrap();
+        workspace
+            .sync_connect("connection-1", "person@example.com")
+            .unwrap();
+    };
+    connect(&mut sent.desk.workspace, "Studio desktop");
+    sent.desk
+        .workspace
+        .sync_upload_workspace(&remote, "Designs")
+        .unwrap();
+    sent.desk.workspace.sync_now(&remote).unwrap();
+    let folder = remote.folders().unwrap().remove(0).id;
+    let there = tempfile::tempdir().unwrap();
+    let mut reader = Workspace::open(there.path().join("workspace.sqlite3")).unwrap();
+    connect(&mut reader, "Reader desktop");
+    let (mut other, _) = reader.sync_download_workspace(&remote, &folder).unwrap();
+    let status = other.sync_now(&remote).unwrap();
+    assert_eq!(status.recovery, None, "{:?}", status.recovery_message);
+
+    let query = DesignTalkQuery {
+        artifact_id: sent.design.id.clone(),
+        ..DesignTalkQuery::default()
+    };
+    let page = other.design_conversation(&query).unwrap();
+
+    let here = sent.talk(query);
+    assert_eq!(page.chapters, here.chapters);
+    assert_eq!(page.chapters.len(), 2);
+    assert_eq!(page.chapters[1].note.as_deref(), Some("A bigger total"));
+    // No Chat is there, so no message: what synced stands on its own.
+    assert_eq!(messages(&page.entries), []);
+    let mut said = comments(&page.entries);
+    said.sort_unstable();
+    assert_eq!(said, ["A first note", "Make the total bigger"]);
 }

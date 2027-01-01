@@ -94,7 +94,7 @@ fn space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c')
 }
 
-fn collapsed(text: &str) -> String {
+pub(super) fn collapsed(text: &str) -> String {
     text.split(space)
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
@@ -514,10 +514,11 @@ impl Page {
         let mut steps = Vec::new();
         while element != 0 {
             let Element { name, parent, .. } = &self.elements[element];
+            let name = live(name);
             let place = (1..=element)
                 .filter(|e| {
                     let e = &self.elements[*e];
-                    e.parent == *parent && e.name == *name
+                    e.parent == *parent && live(&e.name) == name
                 })
                 .count();
             steps.push(format!("{name}:nth-of-type({place})"));
@@ -547,12 +548,18 @@ impl Page {
             element = (1..self.elements.len())
                 .filter(|e| {
                     let e = &self.elements[*e];
-                    e.parent == element && e.name.eq_ignore_ascii_case(name)
+                    e.parent == element && live(&e.name).eq_ignore_ascii_case(name)
                 })
                 .nth(place.checked_sub(1)?)?;
         }
         Some(element)
     }
+}
+
+/// What the live page calls an element: ticketd's script puts a `div` in the place of a
+/// canvas's `x-dc` (`claude/dc-runtime.js`).
+fn live(name: &str) -> &str {
+    if name == "x-dc" { "div" } else { name }
 }
 
 #[cfg(test)]
