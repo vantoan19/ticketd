@@ -1210,3 +1210,66 @@ fn approved_access_is_checked_again_during_harness_start() {
         assert!(f.workspace.chat_handover_to_claim(&id).unwrap().is_none());
     }
 }
+
+#[test]
+fn start_after_stop_or_reopen_surfaces_each_new_link_change_first() {
+    use ticketd_core::{Addressing, ChatLink, ChatLinkKind};
+
+    for wait in [HandoverWait::Stopped, HandoverWait::Reopened] {
+        let mut f = fixture();
+        let first = f.workspace.create_plan("ORIGINAL-PLAN").unwrap();
+        let second = f.workspace.create_plan("NEW-PLAN").unwrap();
+        let original = ChatLink {
+            kind: ChatLinkKind::Plan,
+            id: first.id,
+        };
+        let new = ChatLink {
+            kind: ChatLinkKind::Plan,
+            id: second.id,
+        };
+        f.workspace
+            .set_chat_link(&f.chat, original.clone(), true)
+            .unwrap();
+        running(&mut f);
+        let id = send(&mut f, "sent");
+        if wait == HandoverWait::Stopped {
+            f.workspace
+                .hold_chat_handover(&id, HandoverWait::Stopped, None)
+                .unwrap();
+        } else {
+            f.workspace = Workspace::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+            f.workspace.reopen_chat_handovers().unwrap();
+        }
+        released(&mut f, &id);
+        assert_eq!(waits(&f, &id), Some(wait));
+
+        for (link, present) in [(original, false), (new, true)] {
+            f.workspace.set_chat_link(&f.chat, link, present).unwrap();
+            let waiting = f.workspace.start_chat_handover(&id).unwrap();
+            assert_eq!(waiting.waits, Some(HandoverWait::Changed));
+            assert_eq!(
+                waiting.refusal.as_deref(),
+                Some("The Chat's linked records changed since you sent this.")
+            );
+            assert_eq!(waiting.draft, WORDS);
+            assert_eq!(names(&f, &id), ["notes.txt"]);
+            assert!(waiting.message_id.is_none());
+            assert!(f.workspace.chat_handover_to_claim(&id).unwrap().is_none());
+        }
+
+        assert_eq!(f.workspace.start_chat_handover(&id).unwrap().waits, None);
+        let opening = claim(&mut f, &id, "reviewed");
+        let Addressing::Addressed(input) =
+            f.workspace.address_chat_input(&f.chat, &opening).unwrap()
+        else {
+            panic!("the reviewed opening is addressed");
+        };
+        assert!(input.sections.iter().any(|s| s.body.contains("NEW-PLAN")));
+        assert!(
+            input
+                .sections
+                .iter()
+                .all(|s| !s.body.contains("ORIGINAL-PLAN"))
+        );
+    }
+}
