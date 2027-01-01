@@ -152,6 +152,8 @@ function backend(
     questions?: unknown[];
     /** How many Sends fail before one leaves. */
     refuses?: number;
+    /** Every Send waits for this before it leaves. */
+    leaves?: Promise<void>;
     /** A Send takes what it carries from what waits, as the Workspace does. */
     takes?: boolean;
     /** What the Workspace numbers each comment. */
@@ -185,6 +187,8 @@ function backend(
           message: "Chat attachments could not be sent.",
         };
       }
+      if (stands.leaves)
+        return stands.leaves.then(() => ({ chat_id: "maker" }));
       if (stands.takes) {
         const { discussion_ids } = args.send as { discussion_ids: string[] };
         for (const id of discussion_ids)
@@ -1985,5 +1989,32 @@ describe("an earlier version sends nothing", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     expect(at.sent("design_send")).toEqual([]);
+  });
+});
+
+describe("a Send that is still on its way", () => {
+  it("sends once, and its words are gone from a field opened meanwhile", async () => {
+    let leave = () => {};
+    const at = backend([], {
+      leaves: new Promise<void>((resolve) => (leave = resolve)),
+    });
+    mocked = true;
+    open(marks());
+    const words = await field();
+    await screen.findByRole("button", { name: /^Sending to Bag page/ });
+    fireEvent.change(words, { target: { value: "Make the total bigger" } });
+    enter(words);
+    await waitFor(() => expect(at.sent("design_send")).toHaveLength(1));
+
+    cleanup();
+    open(marks());
+    const again = await field();
+    await screen.findByRole("button", { name: /^Sending to Bag page/ });
+    enter(again);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(at.sent("design_send")).toHaveLength(1);
+
+    await act(async () => leave());
+    await waitFor(() => expect(again.value).toBe(""));
   });
 });

@@ -23,6 +23,7 @@ import type { ChatAttachmentInput } from "@/features/chats/composer-attachments"
 import { WorkContext, type WorkJob } from "../work/context";
 import { busy as atWork, phaseOf, shownJob } from "../work/phase";
 import { BesideChatContext } from "./beside";
+import { doneSending, startSending, useSending } from "./on-the-way";
 import { keepOpenBoxes, leftWith } from "./open-boxes";
 
 /** What a Send takes: not notes, and nothing gone or already on its way. */
@@ -157,7 +158,8 @@ export function useSend(
   const found = useAnswerers(artifactId, menu || boxMenu);
   const { found: sent } = useDesignRequests(artifactId, !!artifactId);
   const [picked, setPicked] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  // A Send of this Design from anywhere, also by a field that is gone since.
+  const busy = useSending(artifactId);
   /** Why the last Send did not leave. */
   const [why, setWhy] = useState<string | null>(null);
   // Beside a Chat, its own box is the field, and it answers.
@@ -195,7 +197,6 @@ export function useSend(
     files: ChatAttachmentInput[];
     id: string;
   } | null>(null);
-  const sending = useRef(false);
 
   const choose = (value: string) => {
     setPicked(value);
@@ -212,7 +213,7 @@ export function useSend(
   ) => {
     // An answer goes to the Chat that asked, while that one can be reached.
     const to = answers?.chat_id ? CHAT + answers.chat_id : chosen;
-    if (!artifactId || !to || sending.current) return false;
+    if (!artifactId || !to) return false;
     if (!ids.length && !words) return false;
     const same = JSON.stringify([
       versionId,
@@ -228,8 +229,7 @@ export function useSend(
       files.some((file, index) => file !== last.files[index])
     )
       request.current = { key: same, files, id: crypto.randomUUID() };
-    sending.current = true;
-    setBusy(true);
+    if (!startSending(artifactId)) return false;
     for (const id of ids) leaving.add(id);
     try {
       const done = await designRequests.send({
@@ -264,8 +264,7 @@ export function useSend(
       for (const id of ids) leaving.delete(id);
       return false;
     } finally {
-      sending.current = false;
-      setBusy(false);
+      doneSending(artifactId);
     }
   };
 
