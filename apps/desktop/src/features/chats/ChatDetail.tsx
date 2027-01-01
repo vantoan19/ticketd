@@ -1411,6 +1411,11 @@ function Conversation({
   const paused =
     issue.paused ??
     (discussion && pending.length === 0 ? agentParts.paused : undefined);
+  const interruptedRecovery =
+    chat.activity === "interrupted" &&
+    problem?.kind === "failed" &&
+    problem.past === true;
+  const pausedForAdvice = paused === "Interrupted" && interruptedRecovery;
   let newestAnswer: string | undefined;
   // Results wait for a running turn to end; an answer that broke has its card.
   if (discussion && chat.activity !== "failed" && !chat.turn_running)
@@ -2453,9 +2458,6 @@ function Conversation({
     follow();
     if (fromKeyboard) messageBox.current?.focus();
   });
-  // Let styles read the composer mode without matching :has() across the
-  // transcript whenever the textarea changes.
-  const showComposer = !picked && !trashed && chat.has_composer && !paused;
   const openDockAsker = useSteady((agent: SubAgent, opener: string) =>
     showSubAgent(agent.id, opener),
   );
@@ -2657,6 +2659,17 @@ function Conversation({
       setFailure(chatFailure(reason, "change the folder")),
   });
   const handingOff = handoff.picking || handoff.held;
+  const composerPaused = paused && !(pausedForAdvice && handingOff);
+  // Let styles read the composer mode without matching :has() across the
+  // transcript whenever the textarea changes.
+  const showComposer =
+    !picked && !trashed && chat.has_composer && !composerPaused;
+  const pausedCard = useRef<HTMLDivElement>(null);
+  const wasPickingFromPause = useRef(false);
+  useEffect(() => {
+    if (wasPickingFromPause.current && !handingOff) pausedCard.current?.focus();
+    wasPickingFromPause.current = pausedForAdvice && handoff.picking;
+  }, [handingOff, handoff.picking, pausedForAdvice]);
   const heldForMenu = handoff.held || Boolean(editingBranch) || trashed;
   const handoverChat = useMemo(
     () => ({ chatId: id, held: heldForMenu }),
@@ -3081,20 +3094,29 @@ function Conversation({
                       folderPicker={folderPicker}
                     />
                   )
-                ) : paused ? (
-                  <Card variant="composer" data-agent-paused="">
+                ) : composerPaused ? (
+                  <Card
+                    variant="composer"
+                    data-agent-paused=""
+                    {...(pausedForAdvice && { ref: pausedCard, tabIndex: -1 })}
+                  >
                     <span>{paused}</span>
-                    {onDiscussion && (
-                      <Button
-                        type="button"
-                        variant="edge"
-                        size="control"
-                        onClick={onDiscussion}
-                      >
-                        <DesktopIcon name="MessageSquare" />
-                        Comment only
-                      </Button>
-                    )}
+                    <div className="flex flex-wrap justify-end gap-2">
+                      {pausedForAdvice && (
+                        <SwitchHarnessButton chatId={id} size="compact" />
+                      )}
+                      {onDiscussion && (
+                        <Button
+                          type="button"
+                          variant="edge"
+                          size="control"
+                          onClick={onDiscussion}
+                        >
+                          <DesktopIcon name="MessageSquare" />
+                          Comment only
+                        </Button>
+                      )}
+                    </div>
                   </Card>
                 ) : (
                   // One composed tray (CH-22): the problem notice, the request, the
@@ -3304,11 +3326,7 @@ function Conversation({
                             onAction={onNotice}
                             resumeButton={resumeButton}
                             canStop={canStopFromComposer}
-                            interrupted={
-                              chat.activity === "interrupted" &&
-                              problem.kind === "failed" &&
-                              problem.past === true
-                            }
+                            interrupted={interruptedRecovery}
                             folderPicker={folderPicker}
                             {...((problem.kind === "usage_limit" ||
                               problem.kind === "failed") && {
