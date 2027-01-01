@@ -75,6 +75,8 @@ function backend({
   } as object,
   choices = [] as object[],
   steps = [] as object[][],
+  /** What a Send is refused with. */
+  refusal = undefined as string | undefined,
 } = {}) {
   const kept = [...steps];
   let open = choices;
@@ -110,6 +112,28 @@ function backend({
     if (command === "design_requests")
       return { requests: [], maker: { chat_id: "maker", title: null } };
     if (command === "agent_list") return [];
+    if (command === "design_answerers")
+      return {
+        list: [
+          {
+            value: "chat:c",
+            kind: "chat",
+            name: "Codex",
+            about: "",
+            harness: "codex",
+            agent_id: null,
+            uses: null,
+            off: null,
+          },
+        ],
+        default: "chat:c",
+        continues: null,
+        away: null,
+      };
+    if (command === "design_send") {
+      const error = { code: "failed", message: refusal };
+      throw error;
+    }
     return null;
   });
   const sent = (command: string) =>
@@ -296,5 +320,38 @@ describe("fixing a word by hand", () => {
     expect(desk.sent("design_hand_decide")).toEqual([
       { artifactId: "a", choice: "c", side: "yours" },
     ]);
+  });
+
+  it("says Send saves edits first, and why nothing left", async () => {
+    backend({
+      steps: [
+        [
+          {
+            kind: "text",
+            screen: "payment",
+            file: "index.html",
+            from: "Pay now",
+            to: "Place order",
+            address: BUTTON,
+            digest: "d",
+          },
+        ],
+      ],
+      refusal: "decide the edit that needs review before you send",
+    });
+    await atScreen();
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Ask",
+    });
+    fireEvent.change(field, { target: { value: "Make it green" } });
+    const send = screen.getByRole("button", { name: "Send" });
+    await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
+    expect(send.title).toBe("Saves your change first");
+    fireEvent.click(send);
+
+    await screen.findByText(
+      /^Not sent\. Decide the edit that needs review before you send\./,
+    );
+    expect(field.value).toBe("Make it green");
   });
 });

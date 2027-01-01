@@ -12,6 +12,8 @@ export type HandLineState =
 export type HandActions = {
   line: HandLineState | null;
   saving: boolean;
+  /** Edits a Send would save first. */
+  unsaved: number;
   undo: () => void;
   redo: () => void;
   save: () => void;

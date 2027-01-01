@@ -192,6 +192,7 @@ export function useHand({
           "keep this choice",
         ),
       saving,
+      unsaved: spent ? 0 : steps.length,
       undo: () => step(true),
       redo: () => step(false),
       save: () => {
@@ -235,6 +236,7 @@ export function useHand({
       reviewing,
       question,
       spent,
+      steps,
       versionId,
     ],
   );

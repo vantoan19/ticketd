@@ -40,7 +40,7 @@ export function useFailedLine() {
   if (!comments?.send.failed) return null;
   return (
     <FieldLine mark={<DesktopIcon name="TriangleAlert" size={14} />}>
-      Not sent. What you wrote is still here.
+      Not sent. {comments.send.why} What you wrote is still here.
     </FieldLine>
   );
 }

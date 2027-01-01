@@ -497,11 +497,8 @@ impl Workspace {
             write_scope::run(&self.connection, |tx| forget(tx, artifact_id))?;
             return Ok(current);
         }
-        let saved = self.save_design_hand(
-            &format!("{request_id}.hand"),
-            artifact_id,
-            "Edited by hand",
-        )?;
+        let saved =
+            self.save_design_hand(&format!("{request_id}.hand"), artifact_id, "Edited by hand")?;
         match saved {
             DesignHandSave::Saved { version_id, .. } => Ok(version_id),
             DesignHandSave::Newer => Err(refused(

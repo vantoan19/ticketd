@@ -10,6 +10,7 @@ import {
   type DesignAnswerers,
   type DesignLooking,
 } from "@/lib/api/design-requests";
+import { describeFailure } from "@/lib/api/describe-failure";
 import type { DesignWaiting } from "@/lib/api/design-waiting";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { useDesignRequests } from "../../discussion/design-states";
@@ -73,7 +74,8 @@ export function useSend(artifactId: string | null, versionId: string) {
   const { found: sent } = useDesignRequests(artifactId, !!artifactId);
   const [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  /** Why the last Send did not leave. */
+  const [why, setWhy] = useState<string | null>(null);
   // Beside a Chat, its own box is the field, and it answers.
   const beside = useContext(BesideChatContext)?.chatId;
   const list = found?.list ?? [];
@@ -90,7 +92,7 @@ export function useSend(artifactId: string | null, versionId: string) {
 
   const choose = (value: string) => {
     setPicked(value);
-    setFailed(false);
+    setWhy(null);
     if (artifactId) keep(artifactId, value);
   };
 
@@ -127,12 +129,12 @@ export function useSend(artifactId: string | null, versionId: string) {
         ...(pick?.permission && { permission: pick.permission }),
       });
       request.current = null;
-      setFailed(false);
+      setWhy(null);
       // The new Chat answers from now on, not one more new one.
       if (!beside && kind !== "chat") choose(CHAT + done.chat_id);
       return true;
-    } catch {
-      setFailed(true);
+    } catch (error) {
+      setWhy(describeFailure(error, "send this").sentence);
       return false;
     } finally {
       sending.current = false;
@@ -152,7 +154,8 @@ export function useSend(artifactId: string | null, versionId: string) {
     requests: sent?.requests ?? [],
     send,
     busy,
-    failed,
+    failed: why !== null,
+    why,
   };
 }
 

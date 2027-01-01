@@ -5,9 +5,9 @@
 use std::{fs, io::Read as _, path::Path};
 
 use ticketd_core::{
-    Artifact, ArtifactAttemptTarget, ArtifactRevision, ArtifactSource, ArtifactType, CombineSide, DesignEdit, DesignHand,
-    DesignHandSave, DesignPosition, DesignThing, DesignWords, NewArtifact, NewArtifactAttempt, NewArtifactMember,
-    WordsRefused, Workspace,
+    Artifact, ArtifactAttemptTarget, ArtifactRevision, ArtifactSource, ArtifactType, CombineSide,
+    DesignEdit, DesignHand, DesignHandSave, DesignPosition, DesignThing, DesignWords, NewArtifact,
+    NewArtifactAttempt, NewArtifactMember, WordsRefused, Workspace,
 };
 
 /// Written unevenly on purpose: a save must keep every byte it does not change.
@@ -600,12 +600,7 @@ fn a_send_waits_for_a_choice_that_is_open() {
     let mut desk = desk();
     let edit = text_edit(&desk, "pay", "Pay now", "Place order");
     desk.keep(vec![edit]);
-    agent_saves(
-        &mut desk,
-        "agent",
-        &PAY.replace("Pay now", "Buy"),
-        LIST,
-    );
+    agent_saves(&mut desk, "agent", &PAY.replace("Pay now", "Buy"), LIST);
     let seen = desk.current().version.id;
 
     let refused = desk

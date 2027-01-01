@@ -1,14 +1,16 @@
 /**
  * The field at the bottom of the canvas: who answers, what waits, your words and Send.
  */
-import { useCallback, useState, useSyncExternalStore } from "react";
+import { useCallback, useContext, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { ArrowUp } from "@/lib/icons";
 import { destinationsOf } from "../design-model";
+import { HandContext } from "../hand/context";
 import type { CanvasComments } from "./context";
 import { lookingAt } from "./looking";
+import { savesFirst } from "./saves-first";
 import { toSend } from "./use-send";
 import { WhoAnswers } from "./WhoAnswers";
 
@@ -50,6 +52,7 @@ export function CommentField({
     [],
   );
   const here = useHere(viewer);
+  const unsaved = useContext(HandContext)?.unsaved ?? 0;
   const { waiting, send, design, artifactId } = comments;
   const write = (value: string) => {
     typed.set(artifactId, value);
@@ -146,6 +149,7 @@ export function CommentField({
           size="control"
           variant={ready ? "default" : "secondary"}
           data-field-send=""
+          title={savesFirst(unsaved, send.requests)}
           disabled={!ready}
         >
           {count > 1 ? `Send ${count}` : "Send"}
