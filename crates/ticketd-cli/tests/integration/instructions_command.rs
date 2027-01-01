@@ -253,7 +253,7 @@ fn the_overview_prints_the_guide_then_the_topics_agents_can_read() {
     let text = run(&path, &["instructions"]);
     let (header, content) = text.split_once("\n\n").unwrap();
     assert!(
-        header.starts_with("Everyday workflow · the workflow guide in use · saved "),
+        header.starts_with("Everyday workflow · the agent guide in use · saved "),
         "{header}"
     );
     assert_eq!(
@@ -352,7 +352,7 @@ fn topic_instructions_are_available_without_a_guide_in_use() {
 
     assert_eq!(
         run(&path, &["instructions"]),
-        "No workflow guide in use.\n\nInstructions for specific work: updates\nRead one with: ticketd instructions <topic>\n"
+        "No agent guide in use.\n\nInstructions for specific work: updates\nRead one with: ticketd instructions <topic>\n"
     );
     let text = run(&path, &["instructions", "updates"]);
     let (header, content) = text.split_once('\n').unwrap();
@@ -559,7 +559,7 @@ fn an_absent_topic_or_an_ordinary_document_cannot_be_edited_as_instructions() {
     command_refused(&path, &args, "instruction target is missing or has changed");
     let mut args = edit_args(&current, file.to_str().unwrap());
     args.push("--guide");
-    command_refused(&path, &args, "is not a workflow guide");
+    command_refused(&path, &args, "is not an agent guide");
     assert_eq!(
         workspace.show_document(&ordinary.id).unwrap().body,
         ordinary.body

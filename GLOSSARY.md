@@ -116,13 +116,13 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Activity details**: A Document created as supporting detail for an authored Activity; initially hidden from ordinary Documents browsing until explicitly kept, designated as a Plan spec, or orphaned by Activity deletion.
 
-**Workflow guide**: A Document describing a Workspace's conventions and agent reporting workflow. For its new Chats, including those an Automation starts, each Project can use the Workspace default, choose a saved guide, or choose No guide.
+**Agent guide**: A Document that says how Agents work in this Workspace. For its new Chats, including those an Automation starts, each Project can use the Workspace default, choose a saved guide, or choose No guide.
 
-**Instructions**: Per-topic Documents (`tickets`, `updates`, `documents`, `files`, `evidence`, `plans`, `whiteboards`) that agents read before that work. The person's request comes first, then Project topic instructions, Workspace instructions when included, and the Workflow guide.
+**Instructions**: Per-topic Documents (`tickets`, `updates`, `documents`, `files`, `evidence`, `plans`, `whiteboards`) that agents read before that work. The person's request comes first, then Project topic instructions, Workspace instructions when included, and the Agent guide.
 
 **Project topic instructions**: Instructions scoped to a Project, one Document per topic (kept for an Archived Project too). Add to Workspace (`append`) places Project guidance after the Workspace's; Replace Workspace (`replace`) uses the Project's alone.
 
-**Current work**: Default Documents view grouping ordinary Documents by Active Plan or open non-trashed ticket (Plan spec first, then newest). The **Instructions** group follows and holds Workflow guides, Workspace topics and active Project topic instructions; **Finished work** (which also holds archived Projects' topics) and **No Plan or ticket** load on demand.
+**Current work**: Default Documents view grouping ordinary Documents by Active Plan or open non-trashed ticket (Plan spec first, then newest). The **Instructions** group follows and holds Agent guides, Workspace topics and active Project topic instructions; **Finished work** (which also holds archived Projects' topics) and **No Plan or ticket** load on demand.
 
 **Implementation evidence**: Named proof of work or verification (PR, commit, branch, worktree, verification output) attached to one ticket or one Plan, subject to Zero mixing.
 

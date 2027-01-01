@@ -20,7 +20,7 @@ import {
   type Resolution,
 } from "@/lib/sync-review-api";
 import { FieldValue } from "./FieldValue";
-import { conflictLabel, dayTime } from "./labels";
+import { conflictLabel, dayTime, syncRecordTitle } from "./labels";
 import { useConflicts } from "./use-conflicts";
 import { useRequestIds } from "./use-request-ids";
 import { foldLines } from "./text-diff";
@@ -47,7 +47,7 @@ function choiceDescription(
     case "none":
       return "Overrides Workspace default";
     case "guide":
-      return "Saved workflow guide";
+      return "Saved agent guide";
   }
   return undefined;
 }
@@ -258,7 +258,7 @@ export function ConflictReview({
         if (!open) onClose();
       }}
       title="Review changes"
-      description={[summary.reference, summary.title]
+      description={[summary.reference, syncRecordTitle(summary)]
         .filter(Boolean)
         .join(" · ")}
       primaryLabel={
