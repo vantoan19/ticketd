@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChatsView } from "@/features/chats/ChatsView";
@@ -146,9 +152,15 @@ test("a handoff that was set aside leaves its mark and the words", async () => {
       ],
     },
   );
-  expect(screen.getByRole("separator").textContent).toContain(
-    "Handoff to Reviewer set aside. It may have arrived",
-  );
+  expect(
+    screen
+      .getAllByRole("separator")
+      .filter((one) =>
+        one.textContent?.includes(
+          "Handoff to Reviewer set aside. It may have arrived",
+        ),
+      ),
+  ).toHaveLength(1);
   expect(screen.getByText("Check for duplicate charges.")).toBeTruthy();
   expect(screen.queryByText("Not confirmed · set aside")).toBeNull();
 });
@@ -166,15 +178,27 @@ test("an Automation's Chat offers neither an Agent nor another Harness", async (
       harnesses: choices.harnesses.map((one) => ({ ...one, blocker })),
     };
   });
-  const { user } = await open({}, { client: { handoverChoices } });
-  await user.click(screen.getByRole("button", { name: "Chat actions" }));
-  await screen.findByRole("menu");
-  await waitFor(() => expect(handoverChoices).toHaveBeenCalled());
-  expect(
-    screen.queryByRole("menuitem", {
-      name: /Hand off to Agent|Switch Harness/,
-    }),
-  ).toBeNull();
+  await open({}, { client: { handoverChoices } });
+  // By keyboard, as handoff.test.tsx opens its menu. A Chat that is still
+  // arriving takes the cursor, which closes a menu: open it again then.
+  await waitFor(() => {
+    if (!screen.queryByRole("menu"))
+      fireEvent.keyDown(screen.getByRole("button", { name: "Chat actions" }), {
+        key: "Enter",
+      });
+    expect(handoverChoices).toHaveBeenCalled();
+    expect(screen.getByRole("menuitem", { name: "Rename…" })).toBeTruthy();
+  });
+  // Not before the choices have been answered, or the rows are only not there yet.
+  await handoverChoices.mock.results[0]!.value;
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("menuitem", {
+        name: /Hand off to Agent|Switch Harness/,
+      }),
+    ).toBeNull(),
+  );
+  expect(screen.getByRole("menuitem", { name: "Rename…" })).toBeTruthy();
 });
 
 test("a fresh session of a handed over Chat offers only what came since", () => {
