@@ -14,10 +14,13 @@ import { nameOfId } from "@/features/settings/sources/source-rows";
 import type {
   PluginFolder,
   PluginFolderServer,
+  PluginLogos,
   PluginProgram,
 } from "@/lib/api/plugin-folders";
 
+import { connectorLogo } from "./connector-logos";
 import { PluginChanges, type PluginChangeSet } from "./PluginChanges";
+import { LogoMark } from "./PluginsPicture";
 import {
   CodeText,
   PluginPart,
@@ -30,9 +33,11 @@ import {
   connectorSummary,
   destinations,
   downloadSource,
+  itemNames,
   leftOut,
   programWarning,
   serviceName,
+  sourceTitle,
   toolGroups,
 } from "./plugin-folder-words";
 import { programCommand } from "./plugin-program-command";
@@ -59,8 +64,11 @@ export function PluginFolderReview({
   origin,
   bundle = false,
   changes,
+  logos,
 }: {
   folder: PluginFolder;
+  /** The plugin's images, when it has any. */
+  logos?: PluginLogos | undefined;
   /** Where the files are. Left out when only the changes need a review. */
   origin?: string;
   bundle?: boolean | undefined;
@@ -72,7 +80,11 @@ export function PluginFolderReview({
       <div className="plugin-folder-summary">
         <div className="plugin-folder-identity">
           <IconTile>
-            <DesktopIcon name="Package" size={20} />
+            <LogoMark
+              logo={logos?.plugin}
+              size={22}
+              fallback={<DesktopIcon name="Package" size={20} />}
+            />
           </IconTile>
           <div className="min-w-0 wrap-anywhere">
             <p className="font-medium">{folder.display_name}</p>
@@ -99,7 +111,7 @@ export function PluginFolderReview({
           </Alert>
         )}
       </div>
-      {changes && <PluginChanges folder={folder} {...changes} />}
+      {changes && <PluginChanges folder={folder} logos={logos} {...changes} />}
       {origin !== undefined && (
         <>
           <SettingsSection level={3} title="It brings">
@@ -109,6 +121,7 @@ export function PluginFolderReview({
                   key={server.name}
                   folder={folder}
                   server={server}
+                  logos={logos}
                 />
               ))}
             </PluginParts>
@@ -142,6 +155,7 @@ export function PluginFolderContents({
   lastMessage,
   stopped = false,
   componentLinks,
+  logos,
   bundleAction,
   allowBundleReplacement = true,
   controls,
@@ -159,6 +173,7 @@ export function PluginFolderContents({
   allowBundleReplacement?: boolean;
   controls?: ReactNode;
   componentLinks?: (server: PluginFolderServer) => PluginComponentLinks;
+  logos?: PluginLogos | undefined;
 }) {
   return (
     <div className="plugin-folder-contents">
@@ -171,6 +186,7 @@ export function PluginFolderContents({
               server={server}
               stopped={stopped}
               links={componentLinks?.(server)}
+              logos={logos}
             />
           ))}
         </SettingsList>
@@ -235,9 +251,11 @@ export function PluginProgramWarning({
 function ServerParts({
   folder,
   server,
+  logos,
 }: {
   folder: PluginFolder;
   server: PluginFolderServer;
+  logos: PluginLogos | undefined;
 }) {
   const { reads, asks } = toolGroups(server.tools);
   const undeclared = reads.length + asks.length === 0;
@@ -245,6 +263,12 @@ function ServerParts({
     <>
       <PluginPart
         icon="Plug"
+        mark={
+          <LogoMark
+            logo={connectorLogo(logos, server.name)}
+            fallback={<DesktopIcon name="Plug" size={14} />}
+          />
+        }
         name={serviceName(folder, server)}
         kind="Connector"
       >
@@ -267,11 +291,15 @@ function ServerParts({
       {server.tickets && (
         <PluginPart
           icon="CircleDot"
-          name={nameOfId(server.tickets.id)}
+          name={
+            server.tickets.items
+              ? sourceTitle(server.tickets)
+              : nameOfId(server.tickets.id)
+          }
           kind="Ticket source"
         >
           <PluginPartLine icon="Inbox">
-            New issues come in as tickets
+            {`New ${itemNames(server.tickets).many} come in as tickets`}
           </PluginPartLine>
         </PluginPart>
       )}
@@ -284,11 +312,13 @@ function ServerRows({
   server,
   stopped,
   links,
+  logos,
 }: {
   folder: PluginFolder;
   server: PluginFolderServer;
   stopped: boolean;
   links: PluginComponentLinks | undefined;
+  logos: PluginLogos | undefined;
 }) {
   const status = stopped && <StatusLabel tone="neutral">Stopped</StatusLabel>;
   const { connector, source } = links ?? {};
@@ -299,7 +329,11 @@ function ServerRows({
         title={connector?.name ?? serviceName(folder, server)}
         leading={
           <SettingsRowTile>
-            <DesktopIcon name="Plug" size={14} />
+            <LogoMark
+              logo={connectorLogo(logos, server.name)}
+              size={14}
+              fallback={<DesktopIcon name="Plug" size={14} />}
+            />
           </SettingsRowTile>
         }
         description={connectorSummary(folder, server)}
@@ -318,7 +352,12 @@ function ServerRows({
       {server.tickets && (
         <SettingsRow
           className="plugin-component-row"
-          title={source?.name ?? nameOfId(server.tickets.id)}
+          title={
+            source?.name ??
+            (server.tickets.items
+              ? sourceTitle(server.tickets)
+              : nameOfId(server.tickets.id))
+          }
           leading={
             <SettingsRowTile>
               <DesktopIcon name="CircleDot" size={14} />

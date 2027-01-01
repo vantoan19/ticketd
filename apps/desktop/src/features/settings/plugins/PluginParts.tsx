@@ -18,12 +18,15 @@ export function PluginParts({ children }: { children: ReactNode }) {
 
 export function PluginPart({
   icon,
+  mark,
   name,
   badge,
   kind,
   children,
 }: {
   icon: DesktopIconName;
+  /** A plugin's own image in the tile, drawn in place of the icon. */
+  mark?: ReactNode;
   name: ReactNode;
   badge?: string | false | undefined;
   /** What the row stands for: Connector, Tool, Network. */
@@ -33,9 +36,7 @@ export function PluginPart({
 }) {
   return (
     <li>
-      <IconTile>
-        <DesktopIcon name={icon} size={14} />
-      </IconTile>
+      <IconTile>{mark ?? <DesktopIcon name={icon} size={14} />}</IconTile>
       <div className="plugin-folder-part-text">
         <div className="plugin-folder-part-name">
           <div className="plugin-folder-part-title">

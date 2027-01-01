@@ -187,7 +187,11 @@ test("the Plugins filter searches the connector and ticket source labels shown i
         ...harborFolder,
         servers: harborFolder.servers.map((server) => ({
           ...server,
-          tickets: { id: "crm-queue", place: "Customer requests" },
+          tickets: {
+            id: "crm-queue",
+            place: "Queue",
+            items: { one: "customer request", many: "customer requests" },
+          },
         })),
       },
       connectors: { crm: { id: "plugin:harbor:crm", name: "Harbor Inbox" } },
@@ -210,8 +214,92 @@ test("the Plugins filter searches the connector and ticket source labels shown i
     expect(screen.getByRole("button", { name: "Open Harbor" })).toBeTruthy();
   }
 
+  // The place is the container, not what the source brings in.
+  fireEvent.change(query, { target: { value: "queue" } });
+  expect(screen.getByText("No plugins match “queue”")).toBeTruthy();
+
   fireEvent.change(query, { target: { value: "Office" } });
   expect(screen.getByText("No plugins match “Office”")).toBeTruthy();
+});
+
+const logo = {
+  light: "data:image/svg+xml;base64,TElHSFQ=",
+  dark: null,
+};
+const pictured = (from: Partial<InstalledPlugin> = {}): InstalledPlugin => ({
+  folder: {
+    ...harborFolder,
+    servers: harborFolder.servers.map((server) => ({
+      ...server,
+      tickets: {
+        id: "crm-queue",
+        place: "Queue",
+        items: { one: "customer request", many: "customer requests" },
+      },
+    })),
+  },
+  connectors: { crm: { id: "plugin:harbor:crm", name: "Harbor CRM", logo } },
+  logos: { plugin: logo, servers: {} },
+  origin: "/fixtures/harbor",
+  revision: "harbor-added",
+  approval_id: "harbor-added@approved-generation",
+  development: false,
+  changes_pending: false,
+  removal_pending: false,
+  ...from,
+});
+const harborConnector = {
+  ...linear,
+  id: "plugin:harbor:crm",
+  name: "Harbor CRM",
+  plugin_name: "harbor",
+  plugin_display_name: "Harbor",
+  server_name: "crm",
+};
+const imageOf = (button: HTMLElement) =>
+  button.querySelector("image")?.getAttribute("href");
+
+test("a plugin's logo marks its row, its connector and its chips, and its items name the ticket source", async () => {
+  vi.mocked(invoke).mockResolvedValue([harborConnector]);
+  vi.mocked(pluginFoldersClient.list).mockResolvedValue([pictured()]);
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+  const row = await screen.findByRole("button", { name: "Open Harbor" });
+  expect(imageOf(row)).toBe(logo.light);
+  expect(imageOf(screen.getByRole("button", { name: "Harbor CRM" }))).toBe(
+    logo.light,
+  );
+  const brings = screen.getByRole("group", { name: "Brings" });
+  expect(brings.querySelector("image")?.getAttribute("href")).toBe(logo.light);
+  expect(within(brings).getByText("Customer requests")).toBeTruthy();
+  expect(within(brings).queryByText("Queue")).toBeNull();
+});
+
+test("a plugin without a logo or names for its items keeps its icon and says issues", async () => {
+  vi.mocked(invoke).mockResolvedValue([harborConnector]);
+  const bare = pictured();
+  vi.mocked(pluginFoldersClient.list).mockResolvedValue([
+    {
+      ...bare,
+      folder: {
+        ...bare.folder,
+        servers: bare.folder.servers.map((server) => ({
+          ...server,
+          tickets: { id: "crm-queue", place: "Queue" },
+        })),
+      },
+      connectors: { crm: { id: "plugin:harbor:crm", name: "Harbor CRM" } },
+      logos: { plugin: null, servers: {} },
+    },
+  ]);
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+  const row = await screen.findByRole("button", { name: "Open Harbor" });
+  expect(row.querySelector("image")).toBeNull();
+  expect(row.querySelector("svg")).toBeTruthy();
+  const brings = screen.getByRole("group", { name: "Brings" });
+  expect(within(brings).getByText("Issues")).toBeTruthy();
+  expect(within(brings).queryByText("Queue")).toBeNull();
 });
 
 test("a stopped connector offers recovery when its package could not load", async () => {
