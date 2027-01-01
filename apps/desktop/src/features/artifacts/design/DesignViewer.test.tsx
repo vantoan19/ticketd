@@ -355,7 +355,6 @@ describe("a Design on its canvas", () => {
     const fromList = world();
     // Where a click puts it, with no search over the canvas.
     fireEvent.keyDown(canvas(), { key: "Escape" });
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     fireEvent.click(screen.getByRole("button", { name: "Screen 37" }));
     expect(world()).toBe(fromList);
   });
