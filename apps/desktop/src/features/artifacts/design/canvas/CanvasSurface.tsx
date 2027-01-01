@@ -248,6 +248,24 @@ const NODE_TYPES = { screen: ScreenNode, title: TitleNode, note: NoteNode };
 /** What a press on does not count as a press on the empty desk. */
 const ON_THE_DESK = ".design-note, .design-section-title";
 
+/** Whether something from `from` up to the canvas has more than it shows. */
+function scrolls(from: Element, canvas: Element) {
+  for (let at: Element | null = from; at && at !== canvas;) {
+    const down = at.scrollHeight > at.clientHeight;
+    const across = at.scrollWidth > at.clientWidth;
+    if (down || across) {
+      const { overflowX, overflowY } = getComputedStyle(at);
+      if (
+        (down && /auto|scroll/.test(overflowY)) ||
+        (across && /auto|scroll/.test(overflowX))
+      )
+        return true;
+    }
+    at = at.parentElement;
+  }
+  return false;
+}
+
 export function CanvasSurface({
   camera,
   screens,
@@ -297,14 +315,9 @@ export function CanvasSurface({
       const zooms = event.ctrlKey || event.metaKey;
       // A panel over the canvas scrolls its own list.
       if (target.closest(".canvas-panel")) return;
-      // So does what floats over it: a thread, the field, the time line. What a
-      // screen carries with it moves with the canvas.
-      if (
-        !zooms &&
-        target.closest("[data-float]") &&
-        !target.closest(".react-flow__node")
-      )
-        return;
+      // So does whatever else has something to scroll, such as a thread or the
+      // time line, up to its end. Over anything else the canvas moves.
+      if (!zooms && scrolls(target, element)) return;
       event.preventDefault();
       event.stopPropagation();
       if (zooms) {
