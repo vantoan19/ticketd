@@ -101,6 +101,13 @@ import type { Agent } from "@/features/agents/client";
 import { useAgentRecords } from "@/features/chats/use-agent-records";
 import { useAgentFilter } from "@/features/agents/use-agent-filter";
 import { useChatRequests, useChatList } from "@/features/chats/use-chats";
+import { useStatusLine } from "@/components/ui/use-status-line";
+import { NewDesignPane } from "@/features/artifacts/new-design/NewDesignPane";
+import {
+  newDesignTarget,
+  NOTHING_MADE,
+} from "@/features/artifacts/new-design/new-design-tab";
+import { useOptionalMainObjectTabs } from "@/features/tabs/main-object-tabs-context";
 
 /** The title names the scope once and is its menu's trigger (CH-04). */
 const SCOPES: { id: Retention; title: string }[] = [
@@ -542,6 +549,8 @@ export function ChatsView({
   const [seenRequest, setSeenRequest] = useState(0);
   /** Rises when New Chat is asked for: its message box takes focus. */
   const [newFocus, setNewFocus] = useState(0);
+  const statusLine = useStatusLine();
+  const mainTabs = useOptionalMainObjectTabs();
   const [failure, setFailure] = useState<ChatFailureNotice | null>(null);
   // A clicked notification opens its Chat under its own list, title focused.
   // The screen mounts on its first visit, so a request present at mount is the
@@ -1249,6 +1258,11 @@ export function ChatsView({
         onCreated={(id) => {
           setScope("active");
           show({ kind: "chat", id });
+          // Its tab "New Design" goes on beside the Chat it just made.
+          if (open?.start && "design" in open.start)
+            mainTabs?.registry
+              .forOwner({ kind: "chat", id })
+              .open(newDesignTarget(id), { keep: true });
         }}
       />
     );
@@ -1328,6 +1342,17 @@ export function ChatsView({
                     <div ref={chatContainerRef} className="chat-beside-chat">
                       {detailPane}
                     </div>
+                    {!stacked &&
+                      open?.kind === "new" &&
+                      open.start &&
+                      "design" in open.start && (
+                        <NewDesignPane
+                          onClose={() => {
+                            show({ kind: "new" });
+                            statusLine.show({ message: NOTHING_MADE });
+                          }}
+                        />
+                      )}
                     {externalBeside && beside && active && (
                       <ChatTicketPane
                         reference={beside}

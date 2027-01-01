@@ -75,5 +75,66 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  flex: 1;
+}
+
+.new-design-intro h2 {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  margin: 0 0 10px;
+}
+
+.new-design-intro p {
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.new-design-intro button {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 20px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 11px 14px;
+  background: var(--background);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.new-design-intro button:hover {
+  background: var(--muted);
+}
+
+.new-design-intro button svg {
+  margin-top: 2px;
+  color: var(--muted-foreground);
+}
+
+.new-design-pane {
+  flex: 0 0 clamp(320px, 46%, 760px);
+  border-inline-start: 1px solid var(--hairline);
+}
+
+.new-design-tabs {
+  display: flex;
+  min-height: 48px;
+  align-items: center;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.new-design-tabs span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 2px 4px 2px 10px;
+  font-size: 13px;
 }

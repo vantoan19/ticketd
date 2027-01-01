@@ -42,3 +42,24 @@ export function useChatAboutTicket(
   };
   return () => requestChat({ kind: "new", start: { ticket: record, folder } });
 }
+
+/**
+ * "New Design" on a ticket: New Chat beside an empty canvas, with the ticket
+ * linked and the Project's folder chosen. Null as "Chat about this ticket" is.
+ */
+export function useNewDesignForTicket(
+  ticket: ChatTicket | undefined,
+  folder: string | null,
+) {
+  const { requestChat } = useChatRequests();
+  if (!ticket || ticket.trashed) return null;
+  const record: TicketRecord = {
+    kind: "ticket",
+    id: ticket.id,
+    reference: ticket.reference,
+    title: ticket.title,
+    status: ticket.status,
+  };
+  return () =>
+    requestChat({ kind: "new", start: { design: { record }, folder } });
+}
