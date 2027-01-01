@@ -1,5 +1,5 @@
 import { useWorkspaceStatusColumns } from "@/features/tickets/workspace-statuses";
-import { Check, CircleDot, Folder, Tag, X } from "@/lib/icons";
+import { Check, CircleDot, Folder, Shapes, Tag, X } from "@/lib/icons";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { Button } from "@/components/ui/button";
 import {
@@ -20,8 +20,12 @@ import type {
   AutomationCheck,
   AutomationCondition,
 } from "@/features/automations/client";
-import { checkWords } from "@/features/automations/flow-cards";
-import { NamedStatusGroups, Pick } from "@/features/automations/TriggerPanel";
+import { checkWords, type CardNames } from "@/features/automations/flow-cards";
+import {
+  NamedStatusGroups,
+  Pick,
+  TypeTargetPick,
+} from "@/features/automations/TriggerPanel";
 import type { Project } from "@/lib/api/client";
 import { ticketStatuses } from "@/lib/statuses";
 
@@ -41,12 +45,22 @@ const ADDABLE: { label: string; note: string; blank: AutomationCheck }[] = [
     blank: { kind: "status", status: null, is: true },
   },
   {
+    label: "Ticket type",
+    note: "Is, or is not, a ticket type you choose",
+    blank: { kind: "ticket_type", ticket_type: null, is: true },
+  },
+  {
     label: "Project",
     note: "Is, or is not, a project you choose",
     blank: { kind: "project", is: true },
   },
 ];
-const LABELS = { tag: "Tag", status: "Status", project: "Project" };
+const LABELS = {
+  tag: "Tag",
+  status: "Status",
+  project: "Project",
+  ticket_type: "Ticket type",
+};
 const NO_PROJECT = "No project";
 
 /** Chooses between a check and its opposite. */
@@ -86,9 +100,11 @@ export function IfFields({
   checks,
   projects,
   conditions = [],
+  names,
   onChange,
 }: {
   checks: AutomationCheck[];
+  names?: CardNames | undefined;
   projects: Project[];
   conditions?: AutomationCondition[];
   onChange: (checks: AutomationCheck[]) => void;
@@ -103,7 +119,8 @@ export function IfFields({
       {checks.map((check, index) => {
         const label = LABELS[check.kind];
         const words =
-          checkWords(check, projects, workspaceStatuses) || label.toLowerCase();
+          checkWords(check, projects, workspaceStatuses, names) ||
+          label.toLowerCase();
         const project =
           check.kind === "project" &&
           (check.project_id === undefined
@@ -118,6 +135,7 @@ export function IfFields({
                 check.project_status,
                 projects,
                 workspaceStatuses,
+                names?.deletedStatuses,
               )
             : "Choose a status";
         return (
@@ -160,7 +178,16 @@ export function IfFields({
                     value={check.is}
                     onChange={(is) => set(index, { ...check, is })}
                   />
-                  {check.kind === "status" ? (
+                  {check.kind === "ticket_type" ? (
+                    <TypeTargetPick
+                      label="Ticket type"
+                      value={check.ticket_type}
+                      workflow={names?.workflow}
+                      onChange={(ticket_type) =>
+                        set(index, { ...check, ticket_type })
+                      }
+                    />
+                  ) : check.kind === "status" ? (
                     <Pick
                       name={`Status is: ${status}`}
                       text={status}
@@ -258,13 +285,19 @@ export function IfFields({
           className="w-70"
           aria-label="Add check"
         >
-          {ADDABLE.map(({ label, note, blank }) => {
+          {ADDABLE.filter(
+            ({ blank }) =>
+              blank.kind !== "ticket_type" ||
+              names?.workflow?.ticket_types.length,
+          ).map(({ label, note, blank }) => {
             const Icon =
               blank.kind === "tag"
                 ? Tag
                 : blank.kind === "status"
                   ? CircleDot
-                  : Folder;
+                  : blank.kind === "ticket_type"
+                    ? Shapes
+                    : Folder;
             return (
               <DropdownMenuItem
                 key={label}

@@ -453,3 +453,240 @@ fn typed_tickets_survive_backup_and_keep_their_type_in_exports() {
         ticket.ticket_type
     );
 }
+
+#[test]
+fn type_groups_have_full_counts_and_order_across_pages() {
+    use ticketd_core::{TicketOrder, TicketTypeFilter};
+
+    let (_dir, mut workspace) = work();
+    let bug = applied(workspace.change_setup("bug", &named("Bug")).unwrap())
+        .setup
+        .ticket_types[0]
+        .id
+        .clone();
+    let feature = applied(
+        workspace
+            .change_setup("feature", &named("Feature"))
+            .unwrap(),
+    )
+    .setup
+    .ticket_types
+    .into_iter()
+    .find(|kind| kind.name == "Feature")
+    .unwrap()
+    .id;
+    let oldest_bug = workspace.create_ticket("Printed Bug").unwrap();
+    workspace
+        .change_ticket(&oldest_bug.reference, patch(Some(&bug)))
+        .unwrap();
+    let other = workspace.create_ticket("Printed Feature").unwrap();
+    workspace
+        .change_ticket(&other.reference, patch(Some(&feature)))
+        .unwrap();
+    let untyped = workspace.create_ticket("Printed labels").unwrap();
+    let newest_bug = workspace.create_ticket("Printed Bug again").unwrap();
+    workspace
+        .change_ticket(&newest_bug.reference, patch(Some(&bug)))
+        .unwrap();
+
+    let mut filter = TicketFilter {
+        ticket_types: Some(TicketTypeFilter {
+            ids: vec![bug.clone(), "deleted".into()],
+            include_empty: true,
+        }),
+        query: "Printed".into(),
+        order: TicketOrder::Type,
+        limit: 1,
+        ..TicketFilter::default()
+    };
+    let totals = workspace.count_ticket_types(&filter).unwrap();
+    assert_eq!(totals.len(), 2);
+    assert_eq!(totals[0].ticket_type.as_ref().unwrap().id, bug);
+    assert_eq!(totals[0].count, 2);
+    assert_eq!(totals[1].ticket_type, None);
+    assert_eq!(totals[1].count, 1);
+    for expected in [
+        newest_bug.reference,
+        oldest_bug.reference,
+        untyped.reference,
+    ] {
+        assert_eq!(
+            workspace.find_ticket_rows(&filter).unwrap()[0].reference,
+            expected
+        );
+        assert_eq!(
+            workspace.find_tickets(&filter).unwrap()[0].reference,
+            expected
+        );
+        filter.offset += 1;
+    }
+    assert!(workspace.find_ticket_rows(&filter).unwrap().is_empty());
+    filter.ticket_types = Some(TicketTypeFilter {
+        ids: vec!["deleted".into()],
+        include_empty: false,
+    });
+    assert_eq!(workspace.count_tickets(&filter).unwrap().todo, 4);
+}
+
+#[test]
+fn type_automation_matches_assignment_and_undo_restores_its_switch_without_a_run() {
+    use ticketd_core::{AutomationDefinition, Condition, NotifyTarget, Step, StepAction, Trigger};
+
+    let (_dir, mut workspace) = work();
+    let bug = applied(workspace.change_setup("bug", &named("Bug")).unwrap())
+        .setup
+        .ticket_types[0]
+        .id
+        .clone();
+    let automation = workspace
+        .create_automation(AutomationDefinition {
+            name: "Watch Bugs".into(),
+            trigger: Some(Trigger::TicketTypeChanged {
+                to: Some(bug.clone()),
+            }),
+            conditions: vec![Condition::TicketType {
+                any_of: vec![bug.clone()],
+            }],
+            steps: vec![Step {
+                id: "notify".into(),
+                action: StepAction::Notify {
+                    text: "Bug assigned".into(),
+                    opens: NotifyTarget::Ticket,
+                    on_failure: None,
+                },
+            }],
+        })
+        .unwrap();
+    workspace
+        .set_automation_enabled(&automation.id, true)
+        .unwrap();
+    let ticket = workspace.create_ticket("Printed too faintly").unwrap();
+    workspace
+        .change_ticket(&ticket.reference, patch(Some(&bug)))
+        .unwrap();
+    workspace
+        .change_ticket(&ticket.reference, patch(Some(&bug)))
+        .unwrap();
+    assert_eq!(workspace.queue_automation_runs().unwrap(), 1);
+    assert_eq!(workspace.queue_automation_runs().unwrap(), 0);
+
+    let mut delete = SetupRequest {
+        changes: vec![SetupChange::DeleteType { id: bug }],
+        basis: None,
+    };
+    let preview = workspace.preview_setup(&delete).unwrap();
+    assert_eq!(preview.affected_automations, Some(1));
+    delete.basis = Some(preview.basis);
+    let removed = applied(workspace.change_setup("delete", &delete).unwrap());
+    let paused = workspace.automation(&automation.id).unwrap();
+    assert!(!paused.enabled);
+    assert_eq!(
+        paused.problems[0].message,
+        "The ticket type Bug was deleted"
+    );
+    assert_eq!(workspace.queue_automation_runs().unwrap(), 0);
+    workspace.undo_setup("undo", &removed.change).unwrap();
+    assert!(workspace.automation(&automation.id).unwrap().enabled);
+    assert_eq!(workspace.queue_automation_runs().unwrap(), 0);
+}
+
+#[test]
+fn an_automation_can_check_and_set_type_without_starting_another_automation() {
+    use ticketd_core::{
+        AutomationDefinition, Check, NotifyTarget, Step, StepAction, StepChange, Trigger,
+    };
+
+    let (_dir, mut workspace) = work();
+    let bug = applied(workspace.change_setup("bug", &named("Bug")).unwrap())
+        .setup
+        .ticket_types[0]
+        .id
+        .clone();
+    let feature = applied(
+        workspace
+            .change_setup("feature", &named("Feature"))
+            .unwrap(),
+    )
+    .setup
+    .ticket_types
+    .into_iter()
+    .find(|kind| kind.name == "Feature")
+    .unwrap()
+    .id;
+    let watch = workspace
+        .create_automation(AutomationDefinition {
+            name: "Watch Features".into(),
+            trigger: Some(Trigger::TicketTypeChanged {
+                to: Some(feature.clone()),
+            }),
+            conditions: vec![],
+            steps: vec![Step {
+                id: "notify".into(),
+                action: StepAction::Notify {
+                    text: "Feature assigned".into(),
+                    opens: NotifyTarget::Ticket,
+                    on_failure: None,
+                },
+            }],
+        })
+        .unwrap();
+    let reclassify = workspace
+        .create_automation(AutomationDefinition {
+            name: "Reclassify Bugs".into(),
+            trigger: Some(Trigger::TicketTypeChanged {
+                to: Some(bug.clone()),
+            }),
+            conditions: vec![],
+            steps: vec![Step {
+                id: "check".into(),
+                action: StepAction::If {
+                    checks: vec![Check::TicketType {
+                        ticket_type: Some(bug.clone()),
+                        is: true,
+                    }],
+                    yes: vec![Step {
+                        id: "set".into(),
+                        action: StepAction::ChangeTicket {
+                            change: Some(StepChange::SetTicketType {
+                                ticket_type: feature.clone(),
+                            }),
+                            on_failure: None,
+                        },
+                    }],
+                    no: vec![],
+                },
+            }],
+        })
+        .unwrap();
+    workspace.set_automation_enabled(&watch.id, true).unwrap();
+    workspace
+        .set_automation_enabled(&reclassify.id, true)
+        .unwrap();
+    let ticket = workspace.create_ticket("Printed too faintly").unwrap();
+    workspace
+        .change_ticket(&ticket.reference, patch(Some(&bug)))
+        .unwrap();
+    assert_eq!(workspace.queue_automation_runs().unwrap(), 1);
+    let run = workspace.start_automation_runs(1).unwrap().remove(0);
+    assert_eq!(run.automation_id, reclassify.id);
+    let seen = workspace.workspace_event_head().unwrap();
+    workspace.advance_automation_run(&run.id, None).unwrap();
+    assert_eq!(
+        workspace
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .ticket_type
+            .unwrap()
+            .id,
+        feature
+    );
+    assert!(
+        workspace
+            .workspace_events_after(seen, 10)
+            .unwrap()
+            .iter()
+            .any(|event| event.kind == WorkspaceEventType::TicketUpdated
+                && event.actor == WorkspaceActor::Automation)
+    );
+    assert_eq!(workspace.queue_automation_runs().unwrap(), 0);
+}

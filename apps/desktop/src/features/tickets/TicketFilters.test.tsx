@@ -236,3 +236,48 @@ test("tag group submenu gives every option and clearing row a leading icon separ
   }
   expect(within(sub).getAllByRole("separator")).toHaveLength(1);
 });
+
+test("the type filter keeps a deleted selection until removed and applies live types and No type together", async () => {
+  const setTypeFilter = vi.fn();
+  render(
+    <TicketFilters
+      {...props()}
+      types={[{ id: "bug", name: "Bug", icon: "Bug", color: "red" }]}
+      typeFilter={{ ids: ["missing"], include_empty: false }}
+      setTypeFilter={setTypeFilter}
+    />,
+  );
+  expect(screen.getByLabelText("Active filters").textContent).toContain(
+    "Deleted",
+  );
+  fireEvent.keyDown(screen.getByRole("button", { name: "Filters, 1 active" }), {
+    key: "Enter",
+  });
+  await act(async () => {});
+  fireEvent.keyDown(screen.getByRole("menuitem", { name: /^Type/ }), {
+    key: "ArrowRight",
+  });
+  await act(async () => {});
+
+  const deleted = screen.getByRole("menuitemcheckbox", { name: "Deleted" });
+  expect(deleted.getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(deleted);
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Bug" }));
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "No type" }));
+
+  expect(setTypeFilter).not.toHaveBeenCalled();
+  for (
+    let tries = 0;
+    tries < 3 && screen.queryAllByRole("menu").length;
+    tries++
+  ) {
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
+    await act(async () => {});
+  }
+  expect(setTypeFilter).toHaveBeenCalledWith({
+    ids: ["bug"],
+    include_empty: true,
+  });
+});

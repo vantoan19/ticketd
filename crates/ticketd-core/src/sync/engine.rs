@@ -5221,7 +5221,7 @@ impl Workspace {
             self.clear_dirty(dirty)?;
             return Ok(PreparedUpload::Skipped);
         };
-        if kind == SyncKind::Ticket {
+        if matches!(kind, SyncKind::Ticket | SyncKind::Automation) {
             let pending_type = stored
                 .wanted
                 .as_ref()

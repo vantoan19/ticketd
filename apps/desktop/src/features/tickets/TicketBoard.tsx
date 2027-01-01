@@ -276,6 +276,7 @@ export function TicketBoard({
     workspace.query ||
     workspace.tags ||
     workspace.tagGroups.length ||
+    workspace.typeFilterActive ||
     workspace.family ||
     workspace.plan !== workspace.navigation.plan ||
     workspace.availability,

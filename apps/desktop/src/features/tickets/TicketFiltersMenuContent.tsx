@@ -30,7 +30,9 @@ import {
   client,
   type ProjectField,
   type TicketTagGroupFilter,
+  type TicketTypeFilter,
 } from "@/lib/api/client";
+import { TypeFilterSub } from "./TypeFilterSub";
 import { FieldFilterSub } from "./FieldFilterSub";
 import type { FieldChoice, TicketFieldCondition } from "./field-views";
 import {
@@ -61,6 +63,7 @@ export function TicketFiltersMenuContent(
     plan: applied.plan,
     tags: applied.tags,
     tagGroups: applied.tagGroups,
+    typeFilter: applied.typeFilter,
     family: applied.family,
     fieldChoices: applied.fieldChoices,
   };
@@ -78,6 +81,8 @@ export function TicketFiltersMenuContent(
     if (draft.tags !== applied.tags) applied.setTags(draft.tags);
     if (draft.tagGroups !== applied.tagGroups)
       applied.setTagGroups(draft.tagGroups);
+    if (draft.typeFilter !== applied.typeFilter)
+      applied.setTypeFilter?.(draft.typeFilter);
     if (draft.family !== applied.family) applied.setFamily(draft.family);
     if (draft.fieldChoices !== applied.fieldChoices)
       applied.setFieldChoices(draft.fieldChoices);
@@ -112,6 +117,8 @@ export function TicketFiltersMenuContent(
     setPlan: (value: string) => stage("plan", value),
     setTags: (value: string) => stage("tags", value),
     setTagGroups: (value: TicketTagGroupFilter[]) => stage("tagGroups", value),
+    setTypeFilter: (value: TicketTypeFilter | undefined) =>
+      stage("typeFilter", value),
     setFamily: (value: string) => stage("family", value),
     setFieldChoices: (value: FieldChoice[]) => stage("fieldChoices", value),
     resetPaging: () => {},
@@ -339,7 +346,27 @@ export function TicketFiltersMenuContent(
           </DropdownMenuSubContent>
         </DropdownMenuSub>
       )}
+      {Boolean(p.types?.length || p.typeFilter) && (
+        <TypeFilterSub
+          types={p.types}
+          filter={p.typeFilter}
+          onChange={p.setTypeFilter}
+          sub={sub("Type")}
+          meta={valueMeta(
+            p.typeFilter
+              ? String(
+                  p.typeFilter.ids.length + Number(p.typeFilter.include_empty),
+                )
+              : undefined,
+          )}
+          onFocusOutside={keepSubmenuOnParentFocus}
+        />
+      )}
       {p.tagVocabulary?.groups.map((group) => {
+        const label =
+          group.name === "Type" && (p.types?.length || p.typeFilter)
+            ? "Type tags"
+            : group.name;
         const tags =
           p.tagVocabulary?.tags.filter((tag) => tag.group_id === group.id) ??
           [];
@@ -372,11 +399,11 @@ export function TicketFiltersMenuContent(
           <DropdownMenuSub key={group.id} {...sub(groupDimension(group.id))}>
             <DropdownMenuSubTrigger>
               <Shapes aria-hidden="true" />
-              <span className="truncate">{group.name}</span>
+              <span className="truncate">{label}</span>
               {valueMeta(count ? String(count) : undefined)}
             </DropdownMenuSubTrigger>
             <DropdownMenuSubContent
-              aria-label={group.name}
+              aria-label={label}
               className="max-h-80"
               onFocusOutside={keepSubmenuOnParentFocus}
             >

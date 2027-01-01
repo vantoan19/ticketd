@@ -159,6 +159,16 @@ impl Workspace {
                     )
                 })
                 .map(drop),
+            StepChange::SetTicketType { ticket_type } => self
+                .change_ticket(
+                    reference,
+                    TicketPatch {
+                        ticket_type: Some(Some(ticket_type.clone())),
+                        editing_agent: Some(name.to_owned()),
+                        ..TicketPatch::default()
+                    },
+                )
+                .map(drop),
             StepChange::PostUpdate { text } => self
                 .run_fields(run)
                 .and_then(|fields| {
@@ -219,17 +229,18 @@ impl Workspace {
             String,
             Option<String>,
             Option<crate::ProjectStatusRef>,
+            Option<String>,
         )> = self
             .connection
             .prepare_cached(&format!(
-                "SELECT t.id, t.status, t.project_id, {} FROM tickets t WHERE t.reference = ?1",
+                "SELECT t.id, t.status, t.project_id, {}, t.type_id FROM tickets t WHERE t.reference = ?1",
                 statuses::ref_sql("t")
             ))?
             .query_row([&ticket.reference], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
             })
             .optional()?;
-        let (ticket_id, status_text, project_id, project_status) =
+        let (ticket_id, status_text, project_id, project_status, ticket_type) =
             row.ok_or_else(|| Error::NotFound(ticket.reference.clone()))?;
         let ticket_status: Status = status_text.parse()?;
         let tags: Option<std::collections::HashSet<String>> = if checks
@@ -258,6 +269,12 @@ impl Workspace {
                 Some(id) => (project_status.as_ref().map(|shown| &shown.id) == Some(id)) == *is,
                 None => status.is_some_and(|status| (ticket_status == status) == *is),
             },
+            Check::TicketType {
+                ticket_type: wanted,
+                is,
+            } => wanted
+                .as_ref()
+                .is_some_and(|id| (ticket_type.as_ref() == Some(id)) == *is),
             Check::Project {
                 project_id: wanted_project,
                 is,

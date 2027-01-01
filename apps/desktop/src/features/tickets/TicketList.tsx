@@ -65,7 +65,7 @@ import {
 } from "./open-ticket/use-ticket-record";
 import { useStickyRows } from "./use-sticky-rows";
 import { revealAfterLayout } from "./reveal-after-layout";
-import { groupTickets } from "./ticket-groups";
+import { groupTickets, groupTicketsByType } from "./ticket-groups";
 import type { BoardColumnSource } from "./board-columns";
 import { statusWord } from "@/lib/statuses";
 import {
@@ -324,6 +324,7 @@ type TicketListRowProps = {
   selectable: boolean;
   selectionDisabled: boolean;
   grouped: boolean;
+  typeInHeader: boolean;
   headerSaysWord: boolean;
   unreadUpdate: boolean;
   scope: RowScope;
@@ -439,6 +440,7 @@ const TicketListRow = memo(function TicketListRow({
   selectable,
   selectionDisabled,
   grouped,
+  typeInHeader,
   headerSaysWord,
   unreadUpdate,
   scope,
@@ -612,6 +614,7 @@ const TicketListRow = memo(function TicketListRow({
             <RowFace
               {...details}
               grouped={grouped}
+              typeInHeader={typeInHeader}
               headerSaysWord={headerSaysWord}
               unreadUpdate={unreadUpdate}
             />
@@ -689,6 +692,7 @@ export function TicketList({
   hideSharedContext = false,
   rowAction,
   grouping,
+  typeGrouping,
   singleStatus = false,
   trashView = false,
   simple = true,
@@ -749,6 +753,10 @@ export function TicketList({
    * Group the rows by status, with the counts of the whole result and an Add
    * action per group. Without it the list is flat and each row names its status.
    */
+  typeGrouping?: {
+    counts: NonNullable<StatusCounts["ticket_types"]>;
+    onAdd?: (type: string | null, trigger: HTMLButtonElement) => void;
+  };
   grouping?: {
     counts: StatusCounts;
     /** One Project's statuses, when the list is of that Project. */
@@ -881,29 +889,42 @@ export function TicketList({
   // Groups and rows share one list so a row that changes group keeps its
   // element and the list keeps its scroll position.
   const groupingCounts = grouping?.counts;
+  const typeCounts = typeGrouping?.counts;
   const groupingSource = grouping?.source;
   const groupingDoneOpen = grouping?.done?.open;
   const entries = useMemo<
     (
-      | { header: ReturnType<typeof groupTickets>[number] }
+      | {
+          header: ReturnType<
+            typeof groupTickets | typeof groupTicketsByType
+          >[number];
+        }
       | { ticket: BrowseTicket }
     )[]
   >(
     () =>
-      groupingCounts && !singleStatus
-        ? groupTickets(
-            sticky.tickets,
-            groupingCounts,
-            sticky.placed,
-            groupingSource,
-          ).flatMap((group) => [
-            { header: group },
-            ...(group.kind === "Done" && groupingDoneOpen === false
-              ? []
-              : group.tickets.map((ticket) => ({ ticket }))),
-          ])
-        : sticky.tickets.map((ticket) => ({ ticket })),
+      typeCounts
+        ? groupTicketsByType(sticky.tickets, typeCounts, sticky.placed).flatMap(
+            (group) => [
+              { header: group },
+              ...group.tickets.map((ticket) => ({ ticket })),
+            ],
+          )
+        : groupingCounts && !singleStatus
+          ? groupTickets(
+              sticky.tickets,
+              groupingCounts,
+              sticky.placed,
+              groupingSource,
+            ).flatMap((group) => [
+              { header: group },
+              ...(group.kind === "Done" && groupingDoneOpen === false
+                ? []
+                : group.tickets.map((ticket) => ({ ticket }))),
+            ])
+          : sticky.tickets.map((ticket) => ({ ticket })),
     [
+      typeCounts,
       groupingCounts,
       groupingSource,
       groupingDoneOpen,
@@ -1125,7 +1146,9 @@ export function TicketList({
       {/* Once the last rows are leaving, the list's own padding closes with them. */}
       <ul
         className="ticket-rows"
-        data-grouped={Boolean(grouping && !singleStatus) || undefined}
+        data-grouped={
+          Boolean(typeGrouping || (grouping && !singleStatus)) || undefined
+        }
         data-empty={entries.length === 0 || undefined}
         data-primary-artwork={primaryHasIcons || undefined}
         data-trash={trashView || undefined}
@@ -1165,6 +1188,8 @@ export function TicketList({
                 count,
                 tickets: shown,
               } = entry.header;
+              const groupType =
+                "type" in entry.header ? entry.header.type : undefined;
               const done = kind === "Done" ? grouping?.done : undefined;
               const fallback = grouping?.source?.columns.some(
                 (column) => column.id === status && column.unmapped,
@@ -1207,7 +1232,15 @@ export function TicketList({
                       </h2>
                     ) : (
                       <>
-                        <StatusIcon status={kind} color={color} decorative />
+                        {kind ? (
+                          <StatusIcon status={kind} color={color} decorative />
+                        ) : groupType ? (
+                          <span aria-hidden="true">
+                            <TicketTypeMark type={groupType} iconOnly />
+                          </span>
+                        ) : (
+                          <DesktopIcon name="CircleDashed" size={14} />
+                        )}
                         <h2>{name}</h2>
                         {/* Always the group's total, never the part shown (list R-09). */}
                         {/* The noun sits outside Count so the number alone crossfades. */}
@@ -1221,6 +1254,26 @@ export function TicketList({
                     {kind === "Todo" && shown.length === count && (
                       <span className="ticket-group-meta">
                         <CrossfadeText>{`· ${ready} ready`}</CrossfadeText>
+                      </span>
+                    )}
+                    {typeGrouping?.onAdd && groupType !== undefined && (
+                      <span className="ticket-group-add">
+                        <IconButton
+                          label={
+                            groupType
+                              ? `Add ${name} ticket`
+                              : "Add ticket without a type"
+                          }
+                          data-project-add=""
+                          onClick={(event) =>
+                            typeGrouping.onAdd?.(
+                              groupType?.id ?? null,
+                              event.currentTarget,
+                            )
+                          }
+                        >
+                          <DesktopIcon name="Plus" />
+                        </IconButton>
                       </span>
                     )}
                     {grouping?.onAdd && !fallback && (
@@ -1285,6 +1338,7 @@ export function TicketList({
                 selectable={selectable}
                 selectionDisabled={selectionDisabled}
                 grouped={Boolean(grouping && !singleStatus)}
+                typeInHeader={Boolean(typeGrouping)}
                 headerSaysWord={Boolean(
                   grouping?.source?.defaultColumn &&
                   !singleStatus &&
@@ -1392,6 +1446,8 @@ type RowFaceProps = {
   ticket: BrowseTicket;
   /** The group header names the status, so the row's glyph has no tooltip. */
   grouped: boolean;
+  /** The group header already shows the ticket type. */
+  typeInHeader: boolean;
   /** The group header already names the ticket's own status. */
   headerSaysWord: boolean;
   unreadUpdate: boolean;
@@ -1417,6 +1473,7 @@ type RowFaceProps = {
 const RowFace = memo(function RowFace({
   ticket,
   grouped,
+  typeInHeader,
   headerSaysWord,
   unreadUpdate,
   ...details
@@ -1467,7 +1524,12 @@ const RowFace = memo(function RowFace({
             <StatusDot tone="unread" size={6} />
           </span>
         )}
-        {ticket.ticket_type && <TicketTypeMark type={ticket.ticket_type} />}
+        {ticket.ticket_type &&
+          (typeInHeader ? (
+            <span className="sr-only">{ticket.ticket_type.name}</span>
+          ) : (
+            <TicketTypeMark type={ticket.ticket_type} />
+          ))}
         <SourcePill ticket={ticket} showOnRowFocus={!details.prAttention} />
       </span>
       {details.navigator ? (
