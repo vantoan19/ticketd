@@ -6,7 +6,7 @@ use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
 use super::ChatHandover;
-use super::review::{fingerprint, pending};
+use super::review::{PartVersion, fingerprint, pending};
 use crate::chats::read_chat;
 use crate::connector_calls::{ConnectorToolKey, ToolChoice, ToolKindChoices, policy};
 use crate::terminal_ipc::TerminalOwner;
@@ -89,7 +89,16 @@ pub struct HandoverDesktopAccess {
     pub terminal_observations: Option<Vec<(TerminalOwner, HandoverTerminal)>>,
 }
 
+pub(super) const TERMINALS_PART: &str = "terminals";
+
+pub(super) const TERMINAL_ACCESS_UNAVAILABLE: &str =
+    "Terminal access could not be checked. Review what goes along before sending again.";
+
 impl HandoverDesktopAccess {
+    pub(super) fn terminals_observed(&self) -> bool {
+        self.terminal_observations.is_some() || self.terminals.is_some()
+    }
+
     pub fn for_chat(mut self, chat_id: &str, records: &[ChatLinkedRecord]) -> Self {
         if let Some(observed) = self.terminal_observations.take() {
             let owners = TerminalOwner::chat_scope(chat_id, records);
@@ -138,6 +147,47 @@ impl Workspace {
             params![handover.id, serde_json::to_string(&snapshot)?],
         )?;
         Ok(())
+    }
+
+    /// Compare readable IDs only. Titles and running status can change without
+    /// changing access. Use every linked record, including those left out of the brief.
+    pub(super) fn handover_terminal_parts(
+        &self,
+        handover: &ChatHandover,
+        current: &HandoverDesktopAccess,
+    ) -> Result<Option<(PartVersion, PartVersion)>, Error> {
+        let saved: Option<String> = self.connection.query_row(
+            "SELECT access_snapshot FROM chat_handovers WHERE id = ?1",
+            [&handover.id],
+            |row| row.get(0),
+        )?;
+        let approved = saved
+            .as_deref()
+            .map(serde_json::from_str::<HandoverAccessSnapshot>)
+            .transpose()?
+            .and_then(|saved| saved.desktop.terminals);
+        if approved.is_none() && !current.terminals_observed() {
+            return Ok(None);
+        }
+        let records = self.chat_linked_records(&handover.chat_id)?;
+        let observed = current
+            .clone()
+            .for_chat(&handover.chat_id, &records)
+            .terminals;
+        let version = |terminals: Option<Vec<HandoverTerminal>>| {
+            let ids = terminals.map(|terminals| {
+                let mut ids: Vec<_> = terminals.into_iter().map(|terminal| terminal.id).collect();
+                ids.sort_unstable();
+                ids.dedup();
+                ids
+            });
+            PartVersion::of(TERMINALS_PART, &ids)
+        };
+        let approved = version(approved)?;
+        let observed = version(observed)?;
+        // An unchanged terminal set adds nothing to the wait's revision. A notice
+        // about another part can be acknowledged using the revision it showed.
+        Ok((approved != observed).then_some((approved, observed)))
     }
 
     pub(super) fn access_of(&self, chat: &Chat) -> Result<HandoverAccess, Error> {

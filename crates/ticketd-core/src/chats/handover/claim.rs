@@ -4,7 +4,9 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{
-    ChatHandover, HandoverPhase, HandoverWait, draft, not_passed_on, read_one,
+    ChatHandover, HandoverDesktopAccess, HandoverPhase, HandoverWait,
+    access::{TERMINAL_ACCESS_UNAVAILABLE, TERMINALS_PART},
+    draft, not_passed_on, read_one,
     review::{PartVersion, pending},
     send,
 };
@@ -137,6 +139,15 @@ impl Workspace {
         &mut self,
         request: &ContinueHandover,
     ) -> Result<ChatHandover, Error> {
+        self.claim_chat_handover_with_access(request, None)
+    }
+
+    /// The terminal registry is observed before opening the Workspace write.
+    pub fn claim_chat_handover_with_access(
+        &mut self,
+        request: &ContinueHandover,
+        desktop_access: Option<&HandoverDesktopAccess>,
+    ) -> Result<ChatHandover, Error> {
         if request.request_id.trim().is_empty() {
             return Err(Error::EmptyRequestId);
         }
@@ -203,10 +214,24 @@ impl Workspace {
                 Err(why) => return waits(why),
             };
             let listed = workspace.listed(&handover, &checked.review, &request.left_out)?;
-            let now = workspace.agreed_parts_for(&handover, &checked.review, &request.left_out)?;
-            if let Some(why) = send::difference(&request.agreed, &now) {
+            let no_desktop = HandoverDesktopAccess::default();
+            let observed = desktop_access.unwrap_or(&no_desktop);
+            let terminal_parts = workspace.handover_terminal_parts(&handover, observed)?;
+            if (desktop_access.is_some() || terminal_parts.is_some()) && !observed.terminals_observed() {
+                return waits((HandoverWait::Changed, TERMINAL_ACCESS_UNAVAILABLE.to_owned()));
+            }
+            let mut now =
+                workspace.agreed_parts_for(&handover, &checked.review, &request.left_out)?;
+            let mut agreed = request.agreed.clone();
+            if let Some((approved, observed)) = terminal_parts {
+                agreed.push(approved);
+                now.push(observed);
+            }
+            if let Some(why) = send::difference(&agreed, &now) {
                 return waits(why);
             }
+            // Desktop observations remain in the device-local access snapshot.
+            now.retain(|part| part.id != TERMINALS_PART);
             let mut left_out = request.left_out.clone();
             let record = format!("chat:{chat_id}:record:");
             for omitted in not_passed_on(&workspace.connection, chat_id, None)? {
@@ -356,7 +381,7 @@ impl Workspace {
             )?;
             let returned = read_one(connection, "id = ?1", [handover_id])?.ok_or_else(missing)?;
             if let Some(why) = returned.waits {
-                self.note_approval_change(&returned, why, returned.refusal.as_deref())?;
+                self.note_approval_change(&returned, why, returned.refusal.as_deref(), None)?;
             }
             trim(connection, chat_id)?;
             Ok(returned)

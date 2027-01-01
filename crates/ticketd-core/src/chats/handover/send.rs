@@ -10,7 +10,9 @@ use uuid::Uuid;
 use super::{
     BeginHandover, BriefEdit, ChatHandover, ContinueHandover, HandoverAccess,
     HandoverAccountBinding, HandoverBrief, HandoverDesktopAccess, HandoverPhase, HandoverReview,
-    HandoverTiming, HandoverTo, PartVersion, account, brief, draft, kinds,
+    HandoverTiming, HandoverTo, PartVersion,
+    access::{TERMINAL_ACCESS_UNAVAILABLE, TERMINALS_PART},
+    account, brief, draft, kinds,
     review::{fingerprint, pending, workflow_guide_section},
 };
 use crate::chats::{
@@ -473,8 +475,31 @@ impl Workspace {
                 }
                 return Ok((pending(workspace, id)?, false));
             }
-            let current = workspace.agreed_parts(&handover)?;
-            if let Some(mut agreed) = read_agreement(connection, id)? {
+            let terminal_parts = workspace.handover_terminal_parts(&handover, &desktop_access)?;
+            if !desktop_access.terminals_observed()
+                && (terminal_parts.is_some()
+                    || handover.refusal.as_deref() == Some(TERMINAL_ACCESS_UNAVAILABLE))
+            {
+                if handover.waits != Some(HandoverWait::Changed)
+                    || handover.refusal.as_deref() != Some(TERMINAL_ACCESS_UNAVAILABLE)
+                {
+                    connection.execute(
+                        "UPDATE chat_handovers SET waits = 'changed', refusal = ?2,
+                             noticed_agreement = NULL WHERE id = ?1",
+                        params![id, TERMINAL_ACCESS_UNAVAILABLE],
+                    )?;
+                    log(connection, chat_id, "chat", chat_id)?;
+                    trim(connection, chat_id)?;
+                }
+                return Ok((pending(workspace, id)?, false));
+            }
+            let mut current = workspace.agreed_parts(&handover)?;
+            let mut agreed = read_agreement(connection, id)?;
+            if let Some((approved, observed)) = terminal_parts {
+                agreed.get_or_insert_with(|| current.clone()).push(approved);
+                current.push(observed);
+            }
+            if let Some(mut agreed) = agreed {
                 // Choosing another folder is the remedy already offered for this wait.
                 if handover.waits == Some(HandoverWait::Folder) {
                     agreed.retain(|part| part.id != "folder");
@@ -511,6 +536,7 @@ impl Workspace {
                      since_turn = ?2 WHERE id = ?1",
                 params![id, ended_turn(connection, chat_id)?],
             )?;
+            current.retain(|part| part.id != TERMINALS_PART);
             save_agreement(connection, id, &current)?;
             if let Some(binding) = binding {
                 account::save_binding(connection, id, binding)?;
@@ -590,6 +616,16 @@ impl Workspace {
         why: HandoverWait,
         sentence: Option<&str>,
     ) -> Result<(), Error> {
+        self.hold_chat_handover_with_access(id, why, sentence, None)
+    }
+
+    pub fn hold_chat_handover_with_access(
+        &mut self,
+        id: &str,
+        why: HandoverWait,
+        sentence: Option<&str>,
+        desktop_access: Option<&HandoverDesktopAccess>,
+    ) -> Result<(), Error> {
         self.chat_write(|connection| {
             let handover = super::read_one(connection, "id = ?1", [id])?
                 .ok_or_else(|| invalid("that handoff was not found"))?;
@@ -598,7 +634,7 @@ impl Workspace {
                 super::drop_restart(connection, &handover.chat_id)?;
             }
             if hold(connection, id, why, sentence)? {
-                self.note_approval_change(&handover, why, sentence)?;
+                self.note_approval_change(&handover, why, sentence, desktop_access)?;
                 log(connection, &handover.chat_id, "chat", &handover.chat_id)?;
                 trim(connection, &handover.chat_id)?;
             }
@@ -771,13 +807,21 @@ impl Workspace {
         handover: &ChatHandover,
         why: HandoverWait,
         sentence: Option<&str>,
+        desktop_access: Option<&HandoverDesktopAccess>,
     ) -> Result<(), Error> {
         let mut noticed = None;
         if why == HandoverWait::Changed
             && let Some(sentence) = sentence
-            && let Some(agreed) = read_agreement(&self.connection, &handover.id)?
+            && let Some(mut agreed) = read_agreement(&self.connection, &handover.id)?
         {
-            let current = self.agreed_parts(handover)?;
+            let mut current = self.agreed_parts(handover)?;
+            if let Some(desktop_access) = desktop_access
+                && let Some((approved, observed)) =
+                    self.handover_terminal_parts(handover, desktop_access)?
+            {
+                agreed.push(approved);
+                current.push(observed);
+            }
             if difference(&agreed, &current)
                 .is_some_and(|(changed, message)| changed == why && message == sentence)
             {
@@ -957,7 +1001,7 @@ pub(super) fn difference(
             "service" => "what a connected service allows",
             "defaults" => "the destination Agent’s role and instructions",
             "memory" => "saved memory",
-            "terminals" => "terminal access",
+            TERMINALS_PART => "terminal access",
             _ => "something",
         };
         if !subjects.contains(&subject) {

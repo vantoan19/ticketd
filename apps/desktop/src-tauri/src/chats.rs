@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -2165,6 +2165,7 @@ pub struct Chats {
     worktree_creations: tokio::sync::RwLock<()>,
     restore_owner: tokio::sync::Mutex<()>,
     host: Mutex<Option<ChatHost>>,
+    terminals: OnceLock<Weak<crate::terminal::TerminalRegistry>>,
     /// Per Chat, the failed turn after which "Check again" found the harness usable.
     // ponytail: kept for this run of ticketd only; after a restart the last turn's
     // failure is told again, as past. Store it if that proves annoying.
@@ -2280,6 +2281,7 @@ impl Chats {
             followed_openings: Mutex::default(),
             restore_owner: tokio::sync::Mutex::new(()),
             host: Mutex::new(None),
+            terminals: OnceLock::new(),
             checked: Mutex::new(HashMap::new()),
             feeds: Mutex::new(HashMap::new()),
             next_feed: AtomicU64::new(1),
@@ -2434,6 +2436,10 @@ impl Chats {
         Ok(())
     }
 
+    pub(crate) fn set_handover_terminals(&self, registry: &Arc<crate::terminal::TerminalRegistry>) {
+        let _ = self.terminals.set(Arc::downgrade(registry));
+    }
+
     /// The one host, started if it has not been yet.
     pub fn automation_host(&self) -> Result<ChatHost, HostError> {
         self.automation_host_with_generation().map(|(host, _)| host)
@@ -2455,6 +2461,11 @@ impl Chats {
             self.context.clone(),
             Arc::clone(&self.locator),
         )?;
+        if let Some(registry) = self.terminals.get() {
+            started.set_handover_terminal_source(crate::handover_access::terminal_source(
+                registry.clone(),
+            ));
+        }
         // Which saved inputs are addressed to an Agent, and what to supply with them.
         started.set_addressing(ticketd_chat_host::with_advice(Arc::new(
             |workspace, chat, message| {
