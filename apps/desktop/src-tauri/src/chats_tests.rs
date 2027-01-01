@@ -3011,6 +3011,7 @@ async fn back_up_now_waits_for_accepted_chat_history_while_the_chat_keeps_runnin
 async fn an_installed_restore_with_a_sync_warning_reconciles_chats_and_dispatches_nothing() {
     let f = Fixture::new().await;
     let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     let (_, seen) = f.open(&id).await;
     assert_eq!(f.chats.working(), 1);
 
@@ -3066,6 +3067,17 @@ async fn an_installed_restore_with_a_sync_warning_reconciles_chats_and_dispatche
     );
     assert_eq!(opened.snapshot.chat.queue.len(), 1);
     assert_eq!(f.fake.opens().len(), 1, "opening the view started nothing");
+
+    f.chats
+        .resolve_uncertain(&id, &flying.id, UncertainDecision::Discard)
+        .await
+        .unwrap();
+    let (opened, _) = f.open(&id).await;
+    let recovery = opened.snapshot.chat.problem.unwrap();
+    assert!(recovery.past);
+    assert_eq!(recovery.title, "Stopped when a backup was restored");
+    assert!(opened.snapshot.chat.queue_paused);
+    assert_eq!(f.submitted(), ["first"]);
 }
 
 #[tokio::test]
@@ -5321,18 +5333,21 @@ async fn checking_again_recovers_chat_storage_without_sending_input() {
     assert!(!opened.snapshot.chat.saving_history);
 
     f.chats.check_again(&id).await.unwrap();
-    wait_until("the open view clears the storage problem", || {
-        seen.lock()
-            .unwrap()
-            .iter()
-            .any(|update| update["kind"] == "chat" && update["chat"]["problem"].is_null())
-    })
+    wait_until(
+        "the interrupted Turn's recovery card replaces the live storage problem",
+        || {
+            seen.lock()
+                .unwrap()
+                .iter()
+                .any(|update| update["kind"] == "chat" && update["chat"]["problem"]["past"] == true)
+        },
+    )
     .await;
     let (opened, _) = f.open(&id).await;
-    assert!(
-        opened.snapshot.chat.problem.is_none(),
-        "the storage notice should clear"
-    );
+    let recovery = opened.snapshot.chat.problem.unwrap();
+    assert!(recovery.past);
+    assert!(!recovery.blocks_send);
+    assert_eq!(recovery.title, "Stopped when Chat storage failed");
     assert_eq!(opened.snapshot.chat.queue[0].text, "queued");
     assert_eq!(f.submitted(), ["first"]);
     assert_eq!(f.fake.opens().len(), 1);

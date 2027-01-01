@@ -264,6 +264,88 @@ test("offers to resume only the advice of the answer that was cut off", async ()
   ).toHaveLength(1);
 });
 
+test.each([
+  ["answered", "Yes.", "Resume with reply"],
+  ["interrupted", null, "Resume"],
+])(
+  "offers a Harness switch while Discussion advice is %s",
+  async (state, answer, resume) => {
+    reads.set("chat_source", {
+      discussion_id: "discussion-1",
+      source: { kind: "ticket", id: "ticket-1" },
+      ticket_reference: "T-1",
+    });
+    reads.set("chat_advice", [
+      {
+        id: "advice-1",
+        lead_chat_id: "c1",
+        lead_message_id: "u1",
+        discussion_request_id: null,
+        lead_agent_id: reviewer.id,
+        adviser_id: "agent-payments",
+        adviser_name: "Payments",
+        question: "Is it idempotent?",
+        chat_id: "advice-chat",
+        attempt: 1,
+        state,
+        answer,
+        stop_unconfirmed: false,
+        with_next_message: false,
+      },
+    ]);
+    const { send } = await open(
+      {
+        chat: chatState({
+          id: "c1",
+          title: "Checkout",
+          activity: "interrupted",
+          problem: { kind: "failed", title: "Turn interrupted", past: true },
+        }),
+        items: [
+          {
+            id: "u1",
+            at,
+            kind: "user",
+            text: "Is it safe?",
+            delivery: "delivered",
+          },
+        ],
+      },
+      [input("u1")],
+      { answering: reviewer },
+    );
+    await screen.findByRole("button", { name: "Comment only" });
+    expect(screen.queryByRole("textbox", { name: /^Message / })).toBeNull();
+    await screen.findByRole("button", { name: resume });
+
+    fireEvent.keyDown(
+      await screen.findByRole("button", { name: "Switch Harness" }),
+      {
+        key: "Enter",
+      },
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: /^Claude Code/ }),
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message Claude Code",
+    });
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    expect(box.value).toBe("Continue from where you stopped.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Stay with Codex" }));
+    const comment = await screen.findByRole("button", { name: "Comment only" });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        comment.closest("[data-agent-paused]"),
+      ),
+    );
+    expect(screen.queryByRole("textbox", { name: /^Message / })).toBeNull();
+    expect(screen.getByRole("button", { name: resume })).toBeTruthy();
+    expect(send).not.toHaveBeenCalled();
+  },
+);
+
 test("editing a queued message keeps who it was for", async () => {
   await open(
     {
