@@ -1,0 +1,235 @@
+use std::path::PathBuf;
+
+use chrono::{DateTime, Utc};
+use rusqlite::{Row, params};
+use serde::Serialize;
+use uuid::Uuid;
+
+use super::{StorageItem, scratch};
+use crate::{Error, Workspace, WorktreeRemovalBlocker, managed_worktrees::error};
+
+#[derive(Debug, Serialize)]
+pub struct StorageSnapshot {
+    pub rows: Vec<StorageRow>,
+    pub bytes: u64,
+    pub reclaimable_bytes: u64,
+    pub unmeasured: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct StorageRow {
+    pub item: StorageItem,
+    pub owner: String,
+    pub branch: Option<String>,
+    pub path: PathBuf,
+    pub bytes: Option<u64>,
+    pub measured_at: Option<DateTime<Utc>>,
+    pub last_file_edit: Option<DateTime<Utc>>,
+    pub reclaimable_bytes: u64,
+    pub blocker: Option<WorktreeRemovalBlocker>,
+}
+
+pub(crate) struct Inspection {
+    pub(crate) bytes: Option<u64>,
+    pub(crate) last_file_edit: Option<DateTime<Utc>>,
+    pub(crate) reclaimable_bytes: u64,
+    pub(crate) blocker: Option<WorktreeRemovalBlocker>,
+}
+
+impl Inspection {
+    pub(crate) fn blocked(bytes: Option<u64>, blocker: WorktreeRemovalBlocker) -> Self {
+        Self {
+            bytes,
+            last_file_edit: None,
+            reclaimable_bytes: 0,
+            blocker: Some(blocker),
+        }
+    }
+}
+
+struct Record {
+    id: String,
+    owner: String,
+    branch: Option<String>,
+    path: PathBuf,
+    bytes: Option<u64>,
+    measured_at: Option<String>,
+    last_file_edit: Option<String>,
+    reclaimable_bytes: u64,
+    blocker: Option<String>,
+}
+
+impl Record {
+    fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            owner: row.get(1)?,
+            branch: row.get(2)?,
+            path: row.get::<_, String>(3)?.into(),
+            bytes: row.get(4)?,
+            measured_at: row.get(5)?,
+            last_file_edit: row.get(6)?,
+            reclaimable_bytes: row.get::<_, Option<u64>>(7)?.unwrap_or_default(),
+            blocker: row.get(8)?,
+        })
+    }
+
+    fn into_row(self, item: StorageItem) -> Result<StorageRow, Error> {
+        let measured_at = self
+            .measured_at
+            .map(|timestamp| {
+                timestamp
+                    .parse()
+                    .map_err(|_| error("invalid Storage measurement time"))
+            })
+            .transpose()?;
+        let blocker = self
+            .blocker
+            .map(|value| serde_json::from_str(&value))
+            .transpose()?;
+        Ok(StorageRow {
+            item,
+            owner: self.owner,
+            branch: self.branch,
+            path: self.path,
+            bytes: self.bytes,
+            measured_at,
+            last_file_edit: self
+                .last_file_edit
+                .map(|timestamp| {
+                    timestamp
+                        .parse()
+                        .map_err(|_| error("invalid Storage edit time"))
+                })
+                .transpose()?,
+            reclaimable_bytes: self.reclaimable_bytes,
+            blocker,
+        })
+    }
+}
+
+impl Workspace {
+    /// Renders the first view from saved state with no Git, disk walk, or usage-lock lookup.
+    pub fn storage(&self) -> Result<StorageSnapshot, Error> {
+        self.read(|workspace| {
+            let connection = &workspace.connection;
+            let mut worktrees = connection.prepare_cached(
+                "SELECT w.id,
+                    CASE w.owner_kind
+                      WHEN 'ticket' THEN COALESCE(t.reference || ' · ' || t.title, 'Ticket')
+                      WHEN 'plan' THEN COALESCE(p.name, 'Plan')
+                      WHEN 'delegate' THEN 'Delegated Agent'
+                      ELSE COALESCE(c.title, 'Untitled Chat')
+                    END,
+                    w.branch, w.path, m.bytes, m.measured_at, m.last_file_edit, m.reclaimable_bytes, m.blocker
+                 FROM managed_worktrees w
+                 LEFT JOIN tickets t ON w.owner_kind = 'ticket' AND t.id = w.owner_id
+                 LEFT JOIN plans p ON w.owner_kind = 'plan' AND p.id = w.owner_id
+                 LEFT JOIN chats c ON w.owner_kind = 'chat' AND c.id = w.owner_id
+                 LEFT JOIN disk_storage_measurements m ON m.kind = 'worktree' AND m.id = w.id
+                 WHERE w.ready != 0 AND json_extract(w.creation, '$.removed_branch') IS NULL
+                 ORDER BY w.id",
+            )?;
+            let mut rows = worktrees
+                .query_map([], Record::read)?
+                .map(|record| {
+                    let record = record?;
+                    let id = Uuid::parse_str(&record.id).map_err(|_| error("invalid worktree ID"))?;
+                    record.into_row(StorageItem::Worktree(id))
+                })
+                .collect::<Result<Vec<_>, Error>>()?;
+            let root = self.managed_chat_folders()?;
+            let prefix = format!("{}{}", root.display(), std::path::MAIN_SEPARATOR);
+            let mut scratch = connection.prepare_cached(
+                "WITH folders AS (
+                  SELECT c.execution_folder AS path, c.title,
+                    substr(c.execution_folder, length(?1) + 1) AS id,
+                    row_number() OVER (
+                      PARTITION BY c.execution_folder ORDER BY c.created_at, c.id
+                    ) AS position
+                  FROM chats c
+                  WHERE c.folder_managed != 0 AND length(c.execution_folder) = length(?1) + 36
+                    AND substr(c.execution_folder, 1, length(?1)) = ?1
+                )
+                SELECT f.id, COALESCE(f.title, 'Untitled Chat'), NULL, f.path,
+                    m.bytes, m.measured_at, m.last_file_edit, m.reclaimable_bytes, m.blocker
+                FROM folders f
+                LEFT JOIN disk_storage_measurements m ON m.kind = 'chat_folder' AND m.id = f.id
+                WHERE f.position = 1 AND COALESCE(m.blocker, '') != json_quote('removed')
+                ORDER BY f.id",
+            )?;
+            for record in scratch.query_map([prefix], Record::read)? {
+                let record = record?;
+                if let Some(id) = scratch::scratch_id(&root, &record.path) {
+                    rows.push(record.into_row(StorageItem::ChatFolder(id))?);
+                }
+            }
+            let mut snapshot = StorageSnapshot {
+                rows,
+                bytes: 0,
+                reclaimable_bytes: 0,
+                unmeasured: 0,
+            };
+            for row in &snapshot.rows {
+                if !matches!(row.blocker, Some(WorktreeRemovalBlocker::Missing
+                    | WorktreeRemovalBlocker::Moved | WorktreeRemovalBlocker::Unverified
+                    | WorktreeRemovalBlocker::Removed))
+                {
+                    snapshot.bytes = snapshot.bytes.saturating_add(row.bytes.unwrap_or_default());
+                    snapshot.reclaimable_bytes = snapshot.reclaimable_bytes
+                        .saturating_add(row.reclaimable_bytes);
+                    snapshot.unmeasured += usize::from(row.measured_at.is_none() && row.blocker.is_none());
+                }
+            }
+            Ok(snapshot)
+        })
+    }
+
+    /// Refresh a bounded number of folders. Filesystem work happens in autocommit,
+    /// with one short write per completed inspection.
+    pub fn measure_storage(&self, items: &[StorageItem]) -> Result<(), Error> {
+        if items.len() > 8 {
+            return Err(error("measure at most eight Storage folders at a time"));
+        }
+        for &item in items {
+            let inspection = match item {
+                StorageItem::Worktree(id) => self.inspect_worktree_storage(id)?,
+                StorageItem::ChatFolder(id) => self.inspect_chat_storage(id)?,
+            };
+            if let Some(inspection) = inspection {
+                self.save_storage_inspection(item, inspection)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn save_storage_inspection(
+        &self,
+        item: StorageItem,
+        inspection: Inspection,
+    ) -> Result<(), Error> {
+        let (kind, id) = match item {
+            StorageItem::Worktree(id) => ("worktree", id),
+            StorageItem::ChatFolder(id) => ("chat_folder", id),
+        };
+        let measured = inspection.bytes.map(|_| Utc::now().to_rfc3339());
+        self.connection.execute(
+            "INSERT INTO disk_storage_measurements (kind, id, bytes, measured_at, last_file_edit, reclaimable_bytes, blocker)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT (kind, id) DO UPDATE SET
+                bytes = COALESCE(excluded.bytes, disk_storage_measurements.bytes),
+                measured_at = COALESCE(excluded.measured_at, disk_storage_measurements.measured_at),
+                last_file_edit = COALESCE(excluded.last_file_edit, disk_storage_measurements.last_file_edit),
+                reclaimable_bytes = excluded.reclaimable_bytes,
+                blocker = excluded.blocker
+             WHERE COALESCE(disk_storage_measurements.blocker, '') != json_quote('removed')",
+            params![
+                kind, id.to_string(), inspection.bytes.and_then(|bytes| i64::try_from(bytes).ok()),
+                measured, inspection.last_file_edit.map(|date| date.to_rfc3339()),
+                i64::try_from(inspection.reclaimable_bytes).unwrap_or(i64::MAX),
+                inspection.blocker.map(|blocker| serde_json::to_string(&blocker)).transpose()?,
+            ],
+        )?;
+        Ok(())
+    }
+}

@@ -216,7 +216,12 @@ pub use graph::{DependencyGraph, GraphEdge, GraphNode};
 mod git;
 #[doc(hidden)]
 pub use git::{Hooks, command as git_command};
+mod disk_storage;
 mod managed_worktrees;
+pub use disk_storage::{
+    StorageDepth, StorageEntryReview, StorageFreed, StorageItem, StorageReview, StorageRow,
+    StorageSnapshot,
+};
 mod worktree_storage;
 pub use managed_worktrees::{
     ManagedWorktree, ManagedWorktreeChild, ManagedWorktreeRemovalClaim, ManagedWorktreeUse,

@@ -1,11 +1,9 @@
-import { Count } from "@/components/ui/count";
-import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
@@ -16,62 +14,51 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { writeClipboard } from "@/lib/clipboard";
 import { formatDateTime } from "@/lib/format";
-import { worktreeName } from "@/lib/worktree-name";
 import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import {
-  worktreeStorage,
-  type StorageMeasurement,
-  type StorageWorktree,
+  storageApi,
+  type StorageBlocker,
+  type StorageDepth,
+  type StorageOutcome,
+  type StorageRow,
+  type StorageSnapshot,
 } from "@/lib/api/worktree-storage";
 import { SettingsSection } from "../layout/SettingsSection";
 import { formatBytes, lineFailure } from "../settings-format";
-import { WorktreeRemovalDialog } from "./WorktreeRemovalDialog";
+import { storageItemKey, WorktreeRemovalDialog } from "./WorktreeRemovalDialog";
 import "./worktree-storage.css";
 
-type Sort = "size" | "last_edit";
-type CompleteValues = Pick<StorageMeasurement, "size_bytes" | "last_file_edit">;
-type Reading = {
-  worktree: StorageWorktree;
-  measurement?: StorageMeasurement | null;
-  previous?: CompleteValues;
+const folderState: Record<StorageBlocker, string> = {
+  active_use: "In use",
+  local_changes: "Has unsaved changes",
+  unverified: "Folder unverified",
+  missing: "Folder unavailable",
+  moved: "Folder moved",
+  removed: "Removed",
+  partial_removal: "Files remain after removal",
+  detached_head: "Detached from branch",
+  git_locked: "Locked by Git",
+  git_operation: "Git operation in progress",
+  unsupported_submodule: "Contains a nested repository",
+  hidden_index_changes: "Git is skipping files",
+  filesystem_boundary: "Contains unverified files",
+  git_unavailable: "Git unavailable",
+  ignored_files: "Has ignored files",
+  no_build_files: "No build files",
 };
-const lastCompleted = new Map<
-  string,
-  { path: string; values: CompleteValues }
->();
 
-function values(reading: Reading) {
-  const { measurement, previous } = reading;
-  if (reading.worktree.availability !== "available" || measurement === null)
-    return { bytes: null, edit: null, partial: false, stale: false };
-  const oldSize = measurement?.size_complete ? undefined : previous?.size_bytes;
-  const oldEdit = measurement?.edit_complete
-    ? undefined
-    : previous?.last_file_edit;
-  return {
-    bytes: oldSize ?? measurement?.size_bytes ?? null,
-    edit: oldEdit ?? measurement?.last_file_edit ?? null,
-    partial: measurement?.size_complete === false && oldSize == null,
-    stale: oldSize != null || oldEdit != null,
-  };
-}
+type Sort = "size" | "last_edit";
+const pageSize = 50;
+const measurementBatch = 8;
 
-function sortRows(readings: Reading[], sort: Sort) {
-  return [...readings].sort((left, right) => {
-    const a = values(left);
-    const b = values(right);
-    const order =
-      sort === "size"
-        ? (b.bytes ?? -1) - (a.bytes ?? -1)
-        : (b.edit?.slice(0, -1) ?? "").localeCompare(
-            a.edit?.slice(0, -1) ?? "",
-          );
-    return order || left.worktree.branch.localeCompare(right.worktree.branch);
-  });
-}
+type Dialog = {
+  open: boolean;
+  rows: StorageRow[];
+  initial: { item: StorageRow["item"]; depth: StorageDepth } | null;
+};
 
 function DateValue({ edit }: { edit: string | null }) {
   if (!edit) return <span className="worktree-storage-muted">—</span>;
@@ -91,115 +78,63 @@ function DateValue({ edit }: { edit: string | null }) {
   );
 }
 
-function folderStatus(reading: Reading) {
-  switch (reading.worktree.availability) {
-    case "moved":
-      return "Folder moved";
-    case "unverified":
-      return "Folder unverified";
-    case "missing":
-      return "Folder unavailable";
-    case "available":
-      return reading.measurement === null ? "Folder unavailable" : null;
-  }
-}
-
-function measurementStatus(reading: Reading, pending: boolean) {
-  if (pending) return null;
-  if (values(reading).stale) return "Previous reading";
-  if (!reading.measurement) return null;
-  if (reading.measurement.size_bytes === null) return "Measurement unavailable";
-  if (!reading.measurement.size_complete) return "Partial measurement";
-  if (!reading.measurement.edit_complete) return "Edit time unavailable";
-  return null;
-}
-
 export function WorktreeStorage() {
-  const [readings, setReadings] = useState<Reading[]>([]);
+  const [snapshot, setSnapshot] = useState<StorageSnapshot | null>(null);
   const [sort, setSort] = useState<Sort>("size");
+  const [visible, setVisible] = useState(pageSize);
   const [refresh, setRefresh] = useState(0);
   const [pending, setPending] = useState(true);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
-  const [actionFailure, setActionFailure] = useState<FailureDescription | null>(
-    null,
-  );
-  const [copied, setCopied] = useState(false);
-  const [removed, setRemoved] = useState<{
-    branch: string;
-    focusId: string | null;
-  } | null>(null);
-  const [removal, setRemoval] = useState<{
-    worktree: StorageWorktree;
-    open: boolean;
-    key: number;
-  } | null>(null);
-  const removedIds = useRef(new Set<string>());
+  const [announcement, setAnnouncement] = useState("");
+  const [dialog, setDialog] = useState<Dialog | null>(null);
   const rowActions = useRef(new Map<string, HTMLButtonElement>());
+  const opener = useRef<string | null>(null);
+  const fallbacks = useRef<string[]>([]);
   const openingReview = useRef(false);
-  const focusRow = useRef<string | null>(null);
-  const empty = useRef<HTMLDivElement>(null);
-  const ordered = sortRows(readings, sort);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const free = useRef<HTMLButtonElement>(null);
+  const measurementRun = useRef(0);
+
+  const ordered = [...(snapshot?.rows ?? [])].sort((first, second) => {
+    const order =
+      sort === "size"
+        ? (second.bytes ?? -1) - (first.bytes ?? -1)
+        : (second.last_file_edit ?? "").localeCompare(
+            first.last_file_edit ?? "",
+          );
+    return order || first.owner.localeCompare(second.owner);
+  });
 
   useEffect(() => {
+    const run = ++measurementRun.current;
     let current = true;
-    void worktreeStorage
-      .list()
-      .then(async (worktrees) => {
-        if (!current) return;
-        const rows = worktrees
-          .filter(({ id }) => !removedIds.current.has(id))
-          .map((worktree): Reading => {
-            const cached = lastCompleted.get(worktree.id);
-            return {
-              worktree,
-              ...(cached?.path === worktree.path && {
-                previous: cached.values,
-              }),
-            };
-          });
-        setReadings(rows);
-        const ids = rows
-          .filter(({ worktree }) => worktree.availability === "available")
-          .map(({ worktree }) => worktree.id);
-        const results = ids.length ? await worktreeStorage.measure(ids) : [];
-        if (!current) return;
-        const byId = new Map(
-          results.map(({ id, measurement }) => [id, measurement]),
-        );
-        setReadings(
-          rows
-            .filter(({ worktree }) => !removedIds.current.has(worktree.id))
-            .map((row) => {
-              const { id, path } = row.worktree;
-              if (!byId.has(id)) return row;
-              const measurement = byId.get(id) ?? null;
-              if (
-                measurement &&
-                (measurement.size_complete || measurement.edit_complete)
-              ) {
-                lastCompleted.set(id, {
-                  path,
-                  values: {
-                    size_bytes: measurement.size_complete
-                      ? measurement.size_bytes
-                      : (row.previous?.size_bytes ?? null),
-                    last_file_edit: measurement.edit_complete
-                      ? measurement.last_file_edit
-                      : (row.previous?.last_file_edit ?? null),
-                  },
-                });
-              }
-              return { ...row, measurement };
-            }),
-        );
-      })
-      .catch((reason: unknown) => {
-        if (current)
-          setFailure(describeFailure(reason, "measure worktree storage"));
-      })
-      .finally(() => {
-        if (current) setPending(false);
-      });
+    let action = "load Storage";
+    void (async () => {
+      try {
+        const first = await storageApi.snapshot();
+        if (!current || measurementRun.current !== run) return;
+        setSnapshot(first);
+        action = "measure Storage";
+        for (
+          let index = 0;
+          index < first.rows.length;
+          index += measurementBatch
+        ) {
+          if (!current || measurementRun.current !== run) return;
+          const batch = first.rows.slice(index, index + measurementBatch);
+          const updated = await storageApi.measure(
+            batch.map((row) => row.item),
+          );
+          if (!current || measurementRun.current !== run) return;
+          setSnapshot(updated);
+        }
+      } catch (reason) {
+        if (current && measurementRun.current === run)
+          setFailure(describeFailure(reason, action));
+      } finally {
+        if (current && measurementRun.current === run) setPending(false);
+      }
+    })();
     return () => {
       current = false;
     };
@@ -208,72 +143,87 @@ export function WorktreeStorage() {
   function refreshStorage() {
     setPending(true);
     setFailure(null);
-    setActionFailure(null);
-    setCopied(false);
-    setRemoved(null);
-    setRefresh((count) => count + 1);
+    setRefresh((previous) => previous + 1);
   }
 
-  async function openFolder(id: string) {
-    setActionFailure(null);
-    setCopied(false);
+  function openReview(
+    row: StorageRow | null,
+    depth: StorageDepth = "everything",
+  ) {
+    setAnnouncement("");
+    const key = row && storageItemKey(row.item);
+    opener.current = key;
+    const index = ordered.findIndex(
+      (candidate) => storageItemKey(candidate.item) === key,
+    );
+    fallbacks.current =
+      index < 0
+        ? []
+        : [
+            ...ordered.slice(index + 1, visible),
+            ...ordered.slice(0, index).reverse(),
+          ].map((candidate) => storageItemKey(candidate.item));
+    openingReview.current = row !== null;
+    setDialog({
+      open: true,
+      rows: ordered,
+      initial: row ? { item: row.item, depth } : null,
+    });
+  }
+
+  function closeReview() {
+    setDialog((previous) => previous && { ...previous, open: false });
+  }
+
+  function acceptResults(next: StorageSnapshot, outcomes: StorageOutcome[]) {
+    measurementRun.current += 1;
+    setSnapshot(next);
+    const freed = outcomes.filter((outcome) => outcome.kind === "freed");
+    const bytes = freed.reduce((sum, outcome) => sum + outcome.bytes, 0);
+    if (freed.length) setAnnouncement(`${formatBytes(bytes)} freed.`);
+    refreshStorage();
+  }
+
+  function returnFocus() {
+    if (opener.current) {
+      for (const key of [opener.current, ...fallbacks.current]) {
+        const button = rowActions.current.get(key);
+        if (button) return button;
+      }
+    }
+    return free.current?.disabled
+      ? heading.current
+      : (free.current ?? heading.current);
+  }
+
+  async function showFolder(row: StorageRow) {
+    setFailure(null);
     try {
-      await worktreeStorage.openFolder(id);
+      await storageApi.openFolder(row.item);
     } catch (reason) {
-      setActionFailure(describeFailure(reason, "open the worktree folder"));
+      setFailure(describeFailure(reason, "open the folder"));
     }
   }
 
-  async function copyPath(path: string) {
-    setActionFailure(null);
-    setCopied(false);
-    const reason = await writeClipboard(path);
-    if (reason)
-      setActionFailure(
-        lineFailure(`Couldn’t copy the worktree path. ${reason}.`),
-      );
-    else setCopied(true);
-  }
-
-  function openRemoval(worktree: StorageWorktree) {
-    setCopied(false);
-    setRemoved(null);
-    setActionFailure(null);
-    openingReview.current = true;
-    focusRow.current = worktree.id;
-    setRemoval((current) => ({
-      worktree,
-      open: true,
-      key: (current?.key ?? 0) + 1,
-    }));
-  }
-
-  function closeRemoval() {
-    setRemoval((current) => (current ? { ...current, open: false } : null));
-  }
-
-  function finishRemoval(id: string, branch: string) {
-    const index = ordered.findIndex(({ worktree }) => worktree.id === id);
-    focusRow.current =
-      ordered[index + 1]?.worktree.id ??
-      ordered[index - 1]?.worktree.id ??
-      null;
-    removedIds.current.add(id);
-    lastCompleted.delete(id);
-    setReadings((rows) => rows.filter(({ worktree }) => worktree.id !== id));
-    setRemoved({ branch, focusId: focusRow.current });
-    closeRemoval();
+  async function copyPath(row: StorageRow) {
+    setFailure(null);
+    try {
+      await writeClipboard(row.path);
+      setAnnouncement("Path copied.");
+    } catch (reason) {
+      setFailure(lineFailure(reason, "copy the folder path"));
+    }
   }
 
   return (
     <SettingsSection
       title="Worktrees"
       className="worktree-section"
-      headingDetails={readings.length > 0 && <Count>{readings.length}</Count>}
-      caption="Created by ticketd on this computer."
+      headingRef={heading}
+      focusTarget
       actions={
         <IconButton
-          label="Refresh worktrees"
+          label="Refresh storage"
           disabled={pending}
           onClick={refreshStorage}
         >
@@ -281,20 +231,44 @@ export function WorktreeStorage() {
         </IconButton>
       }
     >
-      <div role="status" className="worktree-storage-caption">
-        {pending ? "Measuring worktrees…" : copied ? "Path copied." : ""}
-      </div>
-      {readings.length > 0 && (
-        <div className="worktree-storage-scroll">
+      {snapshot && (
+        <div className="storage-summary">
+          <dl className="storage-totals">
+            <div>
+              <dt>Used on this computer</dt>
+              <dd aria-label="Used on this computer">
+                {snapshot.unmeasured > 0 && "≥ "}
+                {formatBytes(snapshot.bytes)}
+              </dd>
+            </div>
+            <div>
+              <dt>Can be freed now</dt>
+              <dd aria-label="Can be freed now">
+                {formatBytes(snapshot.reclaimable_bytes)}
+              </dd>
+            </div>
+          </dl>
+          <Button
+            ref={free}
+            disabled={ordered.length === 0}
+            onClick={() => openReview(null)}
+          >
+            Free up space…
+          </Button>
+        </div>
+      )}
+      {pending && !snapshot && <p role="status">Loading Storage…</p>}
+      {ordered.length > 0 && (
+        <div className="worktree-storage-scroll q-scroll">
           <table
             role="table"
             className="worktree-storage-table"
-            aria-label="Worktrees"
+            aria-label="Worktrees and Chat folders"
           >
             <thead role="rowgroup">
               <tr role="row">
                 <th role="columnheader" scope="col">
-                  Worktree
+                  Folder
                 </th>
                 <th
                   role="columnheader"
@@ -307,8 +281,7 @@ export function WorktreeStorage() {
                     size="sm"
                     onClick={() => setSort("size")}
                   >
-                    <DesktopIcon name="ArrowDown" size={14} />
-                    Size
+                    <DesktopIcon name="ArrowDown" size={14} /> Size
                   </Button>
                 </th>
                 <th
@@ -323,96 +296,70 @@ export function WorktreeStorage() {
                       size="sm"
                       onClick={() => setSort("last_edit")}
                     >
-                      <DesktopIcon name="ArrowDown" size={14} />
-                      Last file edit
+                      <DesktopIcon name="ArrowDown" size={14} /> Last file edit
                     </Button>
                   </div>
                 </th>
               </tr>
             </thead>
             <tbody role="rowgroup">
-              {ordered.map((reading) => {
-                const { worktree } = reading;
-                const { bytes, edit, partial } = values(reading);
-                const folderUnavailable = folderStatus(reading);
-                const usage =
-                  worktree.in_use === true
-                    ? "In use"
-                    : worktree.in_use === null && !folderUnavailable
-                      ? "Usage unknown"
-                      : null;
-                const status = [
-                  worktree.project_name,
-                  worktree.project_archived ? "Archived" : null,
-                  usage,
-                  folderUnavailable ?? measurementStatus(reading, pending),
-                ]
-                  .filter(Boolean)
-                  .join(" · ");
+              {ordered.slice(0, visible).map((row) => {
+                const { blocker } = row;
+                const key = storageItemKey(row.item);
+                const unavailable =
+                  blocker === "missing" ||
+                  blocker === "moved" ||
+                  blocker === "unverified" ||
+                  blocker === "removed";
+                const state = blocker
+                  ? folderState[blocker]
+                  : row.measured_at
+                    ? "Can be removed"
+                    : pending
+                      ? "Measuring…"
+                      : "Size unavailable";
                 return (
-                  <tr
-                    key={worktree.id}
-                    role="row"
-                    data-worktree={worktree.branch}
-                  >
-                    <th role="rowheader" scope="row">
-                      <Tooltip
-                        content={
-                          <>
-                            <div>{worktree.branch}</div>
-                            <div>{worktree.path}</div>
-                          </>
-                        }
-                      >
+                  <tr key={key} role="row">
+                    <th scope="row" role="rowheader">
+                      <Tooltip content={row.path}>
                         <div className="worktree-storage-branch" tabIndex={0}>
-                          <DesktopIcon name="GitBranch" size={14} />
-                          <span>{worktreeName(worktree.branch)}</span>
+                          <DesktopIcon
+                            name={row.branch ? "GitBranch" : "FolderOpen"}
+                            size={14}
+                          />
+                          <span>{row.owner}</span>
                         </div>
                       </Tooltip>
-                      {status && (
-                        <Tooltip content={status} overflowOnly>
-                          <div className="worktree-storage-label worktree-storage-caption">
-                            {status}
-                          </div>
-                        </Tooltip>
-                      )}
+                      <div className="worktree-storage-label worktree-storage-caption">
+                        {row.branch ?? "Chat folder"}
+                      </div>
+                      <div className="worktree-storage-label worktree-storage-caption">
+                        {state}
+                      </div>
                     </th>
                     <td role="cell">
-                      {bytes === null ? (
+                      {row.bytes === null || unavailable ? (
                         <span className="worktree-storage-muted">—</span>
                       ) : (
                         <Tooltip
-                          content={`${partial ? "At least " : ""}${bytes.toLocaleString()} bytes`}
+                          content={`${row.bytes.toLocaleString()} bytes`}
                         >
-                          <span tabIndex={0}>
-                            {partial && "≥ "}
-                            {formatBytes(
-                              bytes,
-                              bytes >= 1024 ** 3 ? 2 : undefined,
-                              partial,
-                            )}
-                          </span>
+                          <span tabIndex={0}>{formatBytes(row.bytes)}</span>
                         </Tooltip>
                       )}
                     </td>
                     <td role="cell">
                       <div className="worktree-storage-edit">
-                        <DateValue edit={edit} />
+                        <DateValue edit={row.last_file_edit} />
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <IconButton
-                              ref={(element) => {
-                                if (element)
-                                  rowActions.current.set(worktree.id, element);
-                                else rowActions.current.delete(worktree.id);
+                              ref={(button) => {
+                                if (button) rowActions.current.set(key, button);
+                                else rowActions.current.delete(key);
                               }}
-                              data-focus-target={
-                                removed?.focusId === worktree.id
-                                  ? ""
-                                  : undefined
-                              }
-                              label={`Actions for ${worktree.branch}`}
-                              tooltipLabel="Worktree actions"
+                              label={`Actions for ${row.owner}${row.branch ? ` · ${row.branch}` : ""}`}
+                              tooltipLabel="Folder actions"
                               tooltipSide="top"
                             >
                               <DesktopIcon name="Ellipsis" />
@@ -421,34 +368,37 @@ export function WorktreeStorage() {
                           <DropdownMenuContent
                             align="end"
                             onCloseAutoFocus={(event) => {
-                              if (!openingReview.current) return;
-                              event.preventDefault();
-                              openingReview.current = false;
+                              if (openingReview.current) {
+                                event.preventDefault();
+                                openingReview.current = false;
+                              }
                             }}
                           >
-                            <DropdownMenuGroup>
-                              <DropdownMenuItem
-                                disabled={folderUnavailable !== null}
-                                reason={folderUnavailable}
-                                onSelect={() => void openFolder(worktree.id)}
-                              >
-                                <DesktopIcon name="FolderOpen" />
-                                Open folder
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onSelect={() => void copyPath(worktree.path)}
-                              >
-                                <DesktopIcon name="Copy" />
-                                Copy path
-                              </DropdownMenuItem>
-                            </DropdownMenuGroup>
+                            <DropdownMenuItem
+                              disabled={unavailable}
+                              {...(unavailable && { reason: state })}
+                              onSelect={() => void showFolder(row)}
+                            >
+                              <DesktopIcon name="FolderOpen" /> Open folder
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onSelect={() => void copyPath(row)}
+                            >
+                              <DesktopIcon name="Copy" /> Copy path
+                            </DropdownMenuItem>
                             <DropdownMenuSeparator />
+                            {row.item.kind === "worktree" && (
+                              <DropdownMenuItem
+                                onSelect={() => openReview(row, "build_files")}
+                              >
+                                Remove build files
+                              </DropdownMenuItem>
+                            )}
                             <DropdownMenuItem
                               variant="destructive"
-                              onSelect={() => openRemoval(worktree)}
+                              onSelect={() => openReview(row)}
                             >
-                              <DesktopIcon name="Trash2" />
-                              Review removal…
+                              <DesktopIcon name="Trash2" /> Remove
                             </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
@@ -461,34 +411,50 @@ export function WorktreeStorage() {
           </table>
         </div>
       )}
-      {readings.length > 0 && (
-        <p className="worktree-storage-caption">Size includes ignored files.</p>
-      )}
-      {removed && (
-        <p role="status" className="worktree-storage-caption">
-          Removed {removed.branch}. Branch kept.
-        </p>
-      )}
-      {(!pending || removed) && !failure && readings.length === 0 && (
-        <div ref={empty} tabIndex={-1} data-focus-target="">
-          <EmptyState size="inline" description="No worktrees yet." />
+      {ordered.length > visible && (
+        <div className="storage-more">
+          <Button
+            variant="ghost"
+            onClick={(event) => {
+              setVisible((previous) => previous + pageSize);
+              const next = ordered[visible];
+              const previous = event.currentTarget;
+              if (next)
+                requestAnimationFrame(() =>
+                  (
+                    rowActions.current.get(storageItemKey(next.item)) ??
+                    previous
+                  ).focus(),
+                );
+            }}
+          >
+            Show more folders
+          </Button>
         </div>
       )}
-      {removal && (
+      {snapshot && ordered.length === 0 && (
+        <EmptyState
+          size="inline"
+          description="No worktrees or Chat folders yet."
+        />
+      )}
+      <p role="status" className="worktree-storage-caption">
+        {announcement}
+      </p>
+      {dialog && (
         <WorktreeRemovalDialog
-          key={removal.key}
-          worktree={removal.worktree}
-          open={removal.open}
-          onClose={closeRemoval}
-          onRemoved={(branch) => finishRemoval(removal.worktree.id, branch)}
-          resolveReturnFocus={() =>
-            (focusRow.current && rowActions.current.get(focusRow.current)) ||
-            empty.current
+          rows={dialog.rows}
+          initial={dialog.initial}
+          open={dialog.open}
+          onClose={closeReview}
+          onExitComplete={() =>
+            setDialog((previous) => (previous?.open ? previous : null))
           }
+          onFreed={acceptResults}
+          resolveReturnFocus={returnFocus}
         />
       )}
       {failure && <FailureAlert size="compact" failure={failure} />}
-      {actionFailure && <FailureAlert size="compact" failure={actionFailure} />}
     </SettingsSection>
   );
 }

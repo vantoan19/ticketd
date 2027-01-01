@@ -479,7 +479,7 @@ fn removal_recovers_after_git_succeeds_before_the_receipt_is_saved() {
     );
 }
 
-fn removal_fixture(temp: &TempDir) -> (Workspace, std::path::PathBuf, ManagedWorktree) {
+pub(super) fn removal_fixture(temp: &TempDir) -> (Workspace, std::path::PathBuf, ManagedWorktree) {
     let source = temp.path().join("removal-source");
     repository(&source);
     let mut workspace = Workspace::open(temp.path().join("removal.sqlite3")).unwrap();

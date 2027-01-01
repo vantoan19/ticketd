@@ -2,123 +2,124 @@ import { z } from "zod";
 import { invoke } from "@/lib/api/bridge-failure";
 import { lazySchema } from "@/lib/api/lazy-schema";
 
-const rowSchema = lazySchema(() =>
+const storageItemSchema = lazySchema(() =>
+  z.object({ kind: z.enum(["worktree", "chat_folder"]), id: z.uuid() }),
+);
+
+const storageBlockerSchema = lazySchema(() =>
+  z.enum([
+    "active_use",
+    "local_changes",
+    "unverified",
+    "missing",
+    "moved",
+    "removed",
+    "partial_removal",
+    "detached_head",
+    "git_locked",
+    "git_operation",
+    "unsupported_submodule",
+    "hidden_index_changes",
+    "filesystem_boundary",
+    "git_unavailable",
+    "ignored_files",
+    "no_build_files",
+  ]),
+);
+
+const storageRowSchema = lazySchema(() =>
   z.object({
-    id: z.uuid(),
-    branch: z.string(),
+    item: storageItemSchema,
+    owner: z.string(),
+    branch: z.string().nullable(),
     path: z.string(),
-    availability: z.enum(["available", "missing", "moved", "unverified"]),
-    project_name: z.string().nullable(),
-    project_archived: z.boolean(),
-    in_use: z.boolean().nullable(),
+    bytes: z.number().nonnegative().nullable(),
+    measured_at: z.iso.datetime({ offset: true }).nullable(),
+    last_file_edit: z.iso.datetime({ offset: true }).nullable(),
+    reclaimable_bytes: z.number().nonnegative(),
+    blocker: storageBlockerSchema.nullable(),
   }),
 );
-const measurementSchema = lazySchema(() =>
+
+const storageSnapshotSchema = lazySchema(() =>
   z.object({
-    size_bytes: z.number().nonnegative().nullable(),
-    size_complete: z.boolean(),
-    last_file_edit: z.iso.datetime().nullable(),
-    edit_complete: z.boolean(),
+    rows: z.array(storageRowSchema),
+    bytes: z.number().nonnegative(),
+    reclaimable_bytes: z.number().nonnegative(),
+    unmeasured: z.number().int().nonnegative(),
   }),
 );
-const listSchema = lazySchema(() => z.array(rowSchema));
-const measurementsSchema = lazySchema(() =>
-  z.array(
-    z.object({ id: z.uuid(), measurement: measurementSchema.nullable() }),
-  ),
+
+const storageDepthSchema = lazySchema(() =>
+  z.enum(["build_files", "everything"]),
 );
 
-export type StorageWorktree = z.infer<typeof rowSchema>;
-export type StorageMeasurement = z.infer<typeof measurementSchema>;
-
-export const worktreeStorage = {
-  async list() {
-    return listSchema.parse(await invoke("worktree_storage_list"));
-  },
-  async measure(ids: string[]) {
-    return measurementsSchema.parse(
-      await invoke("worktree_storage_measure", { ids }),
-    );
-  },
-  async previewRemoval(id: string) {
-    return previewSchema.parse(
-      await invoke("worktree_storage_preview_removal", { id }),
-    );
-  },
-  async remove(
-    id: string,
-    review: string,
-    acknowledgeIgnored: boolean,
-    closeRunningTerminals = false,
-  ) {
-    return removalSchema.parse(
-      await invoke("worktree_storage_remove", {
-        id,
-        review,
-        acknowledgeIgnored,
-        closeRunningTerminals,
+const storageReviewSchema = lazySchema(() =>
+  z.object({
+    depth: storageDepthSchema,
+    entries: z.array(
+      z.object({
+        item: storageItemSchema,
+        bytes: z.number().nonnegative().nullable(),
+        removed_paths: z.array(z.string()),
+        kept_paths: z.array(z.string()),
+        blocker: storageBlockerSchema.nullable(),
+        fingerprint: z.string().nullable(),
       }),
+    ),
+  }),
+);
+
+const storageFreeSchema = lazySchema(() =>
+  z.object({
+    outcomes: z.array(
+      z.discriminatedUnion("kind", [
+        z.object({
+          kind: z.literal("freed"),
+          item: storageItemSchema,
+          bytes: z.number().nonnegative(),
+        }),
+        z.object({
+          kind: z.literal("stayed"),
+          item: storageItemSchema,
+          blocker: storageBlockerSchema,
+        }),
+        z.object({ kind: z.literal("review_again"), item: storageItemSchema }),
+        z.object({ kind: z.literal("failed"), item: storageItemSchema }),
+      ]),
+    ),
+    snapshot: storageSnapshotSchema,
+  }),
+);
+
+export type StorageItem = z.infer<typeof storageItemSchema>;
+export type StorageRow = z.infer<typeof storageRowSchema>;
+export type StorageSnapshot = z.infer<typeof storageSnapshotSchema>;
+export type StorageDepth = z.infer<typeof storageDepthSchema>;
+export type StorageBlocker = z.infer<typeof storageBlockerSchema>;
+export type StorageReview = z.infer<typeof storageReviewSchema>;
+export type StorageOutcome = z.infer<
+  typeof storageFreeSchema
+>["outcomes"][number];
+
+export const storageApi = {
+  async openFolder(item: StorageItem) {
+    await invoke("storage_open_folder", { item });
+  },
+  async snapshot() {
+    return storageSnapshotSchema.parse(await invoke("storage_snapshot"));
+  },
+  async measure(items: StorageItem[]) {
+    return storageSnapshotSchema.parse(
+      await invoke("storage_measure", { items }),
     );
   },
-  async openFolder(id: string) {
-    await invoke("worktree_storage_open_folder", { id });
+  async review(items: StorageItem[], depth: StorageDepth) {
+    return storageReviewSchema.parse(
+      await invoke("storage_review", { items, depth }),
+    );
+  },
+  async free(review: StorageReview) {
+    return storageFreeSchema.parse(await invoke("storage_free", { review }));
   },
 };
-
-const runningTerminalOwnerSchema = lazySchema(() =>
-  z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("chat"), id: z.string() }),
-    z.object({ kind: z.literal("ticket"), id: z.string() }),
-    z.object({ kind: z.literal("plan"), id: z.string() }),
-  ]),
-);
-const runningTerminalSchema = lazySchema(() =>
-  z.object({
-    id: z.string(),
-    title: z.string(),
-    shell_name: z.string(),
-    owner: runningTerminalOwnerSchema,
-  }),
-);
-const previewSchema = lazySchema(() =>
-  z.object({
-    path: z.string(),
-    branch: z.string().nullable(),
-    commit: z.string().nullable(),
-    size_bytes: z.number().nonnegative().nullable(),
-    clean: z.boolean().nullable(),
-    ignored_paths: z.array(z.string()),
-    related_chats: z.array(z.string()),
-    blocker: z
-      .enum([
-        "active_use",
-        "local_changes",
-        "unverified",
-        "missing",
-        "moved",
-        "removed",
-        "partial_removal",
-        "detached_head",
-        "git_locked",
-        "git_operation",
-        "unsupported_submodule",
-        "hidden_index_changes",
-        "filesystem_boundary",
-        "git_unavailable",
-      ])
-      .nullable(),
-    review: z.string().nullable(),
-    running_terminals: z.array(runningTerminalSchema).default([]),
-  }),
-);
-const removalSchema = lazySchema(() =>
-  z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("removed"), branch: z.string() }),
-    z.object({ kind: z.literal("review_again") }),
-    z.object({ kind: z.literal("git_refused"), details: z.string() }),
-    z.object({ kind: z.literal("partial_removal"), details: z.string() }),
-  ]),
-);
-
-export type WorktreeRunningTerminal = z.infer<typeof runningTerminalSchema>;
-export type WorktreeRemovalPreview = z.infer<typeof previewSchema>;

@@ -119,7 +119,7 @@ export const SETTINGS_SECTIONS = [
     label: "Storage",
     group: "Workspace",
     icon: HardDrive,
-    job: "Local worktrees and attachment storage.",
+    job: "Local worktrees, Chat folders and attachment storage.",
   },
   {
     id: "backups-export",
