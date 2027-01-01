@@ -4,8 +4,8 @@
 
 use rusqlite::{Connection, params};
 use ticketd_core::{
-    AgentChanges, AgentHarness, BackgroundTaskKind, BeginHandover, BriefEdit, BriefKind,
-    BriefOmission, ChatObservation, ChatOwner, ChatSessionOrigin, ChatSubmissionIntent,
+    Addressing, AgentChanges, AgentHarness, BackgroundTaskKind, BeginHandover, BriefEdit, BriefKind,
+    BriefOmission, BriefSource, ChatObservation, ChatOwner, ChatSessionOrigin, ChatSubmissionIntent,
     ChatToolState, ChatTurnState, HandoverBrief, HandoverTiming, HandoverTo, MemoryScope,
     NewAgentMemory, NewChat, RunsWith, Workspace,
 };
@@ -169,7 +169,14 @@ impl Fixture {
 
     /// Hands the Chat to `agent` as the host would: released, continued with
     /// `instruction` and acknowledged.
-    fn hand_over(&mut self, handover: &str, instruction: &str, left_out: &[String]) {
+    fn hand_over(&mut self, handover: &str, instruction: &str, left_out: &[String]) -> String {
+        let message = self.claim(handover, instruction, left_out);
+        self.said += 1;
+        self.submit(&message, "Taken over.", Sent::Answered);
+        message
+    }
+
+    fn claim(&mut self, handover: &str, instruction: &str, left_out: &[String]) -> String {
         // The source's program being gone is the host's to find out.
         self.database()
             .execute(
@@ -187,14 +194,19 @@ impl Fixture {
             instruction,
         );
         request.left_out = left_out.to_vec();
-        let message = self
-            .workspace
+        self.workspace
             .claim_chat_handover(&request)
             .unwrap()
             .message_id
-            .unwrap();
-        self.said += 1;
-        self.submit(&message, "Taken over.", Sent::Answered);
+            .unwrap()
+    }
+
+    fn opening(&self, message: &str) -> String {
+        let addressed = self.workspace.address_chat_input(&self.chat, message).unwrap();
+        let Addressing::Addressed(input) = addressed else {
+            panic!("expected an addressed opening, got {addressed:?}");
+        };
+        input.sections.into_iter().map(|section| section.body).collect::<Vec<_>>().join("\n")
     }
 
     fn agent(&mut self, name: &str) -> String {
@@ -417,6 +429,38 @@ fn only_delivered_messages_and_completed_answers_are_offered() {
     }
     // A stopped Turn's message was still received.
     assert!(bodies(&brief).contains(&"ASKED-THEN-STOPPED"));
+}
+
+#[test]
+fn an_interrupted_text_only_turn_is_recorded_in_the_opening_and_sent_details() {
+    for earlier in [false, true] {
+        let mut f = fixture();
+        if earlier {
+            f.said("Check the first case", "EARLIER-COMPLETED-ANSWER");
+        }
+        f.send("Check the new case", "INCOMPLETE-ANSWER", Sent::Interrupted);
+        let interrupted = BriefSource::Turn(format!("turn-{}", f.said));
+        let reviewer = f.agent("Reviewer");
+        let handover = f.handover_to(&reviewer);
+        let message = f.claim(&handover, "Pick up the check", &[]);
+
+        let opening = f.opening(&message);
+        let sent = f.workspace.chat_handover_sent(&handover).unwrap();
+        let stopped = sent.iter().find(|section| {
+            section.source.as_ref() == Some(&interrupted)
+                && section.text.to_lowercase().contains("stopped")
+        }).expect("the sent details identify the stopped Turn");
+
+        assert!(opening.contains(&stopped.text), "{opening}");
+        assert!(!opening.contains("INCOMPLETE-ANSWER"), "{opening}");
+        assert!(
+            !f.brief(&handover).sections.iter().any(|section| {
+                section.kind == BriefKind::Answer
+                    && section.body.contains("EARLIER-COMPLETED-ANSWER")
+            }),
+            "the earlier answer must not stand in for the interrupted Turn"
+        );
+    }
 }
 
 #[test]
@@ -1004,6 +1048,69 @@ fn the_request_reviewed_at_the_last_handoff_is_offered_again_and_not_added_by_it
 }
 
 #[test]
+fn the_separately_reviewed_correction_is_offered_for_explicit_inclusion() {
+    let mut f = fixture();
+    f.said("Write about the retry path", "Good idea.");
+    f.said("CORRECTION-ORIGINAL", "Understood.");
+    let reviewer = f.agent("Reviewer");
+    let first = f.handover_to(&reviewer);
+    let correction = id_of(&f.brief(&first), "CORRECTION-ORIGINAL");
+    f.edit(&first, BriefEdit::Text {
+        id: correction,
+        text: "CORRECTION-REVIEWED".into(),
+    });
+    f.hand_over(&first, "Review the retry path", &[]);
+    let writer = f.agent("Writer");
+    let second = f.handover_to(&writer);
+
+    let brief = f.brief(&second);
+    assert_eq!(omitted(&brief, BriefOmission::Earlier), [
+        "Write about the retry path", "CORRECTION-REVIEWED"
+    ]);
+    assert!(!bodies(&brief).contains(&"CORRECTION-REVIEWED"));
+    let id = id_of(&brief, "CORRECTION-REVIEWED");
+    f.edit(&second, BriefEdit::Include { id });
+    let message = f.hand_over(&second, "Apply the review", &[]);
+
+    let opening = f.opening(&message);
+    assert!(opening.contains("CORRECTION-REVIEWED"), "{opening}");
+    assert!(!opening.contains("CORRECTION-ORIGINAL"), "{opening}");
+}
+
+#[test]
+fn including_a_previously_edited_goal_never_restores_its_original_words() {
+    let mut f = fixture();
+    f.said("GOAL-ORIGINAL", "Good idea.");
+    let reviewer = f.agent("Reviewer");
+    let first = f.handover_to(&reviewer);
+    let goal = id_of(&f.brief(&first), "GOAL-ORIGINAL");
+    f.edit(&first, BriefEdit::Text {
+        id: goal,
+        text: "GOAL-REVIEWED".into(),
+    });
+    f.hand_over(&first, "Review the retry path", &[]);
+
+    let writer = f.agent("Writer");
+    let second = f.handover_to(&writer);
+    let goal = id_of(&f.brief(&second), "GOAL-REVIEWED");
+    f.edit(&second, BriefEdit::Include { id: goal });
+    f.hand_over(&second, "Apply the review", &[]);
+
+    let checker = f.agent("Checker");
+    let third = f.handover_to(&checker);
+    let brief = f.brief(&third);
+    assert!(omitted(&brief, BriefOmission::Earlier).contains(&"GOAL-REVIEWED"), "{brief:?}");
+    assert!(!format!("{brief:?}").contains("GOAL-ORIGINAL"));
+    let goal = id_of(&brief, "GOAL-REVIEWED");
+    f.edit(&third, BriefEdit::Include { id: goal });
+    let message = f.hand_over(&third, "Check the result", &[]);
+
+    let opening = f.opening(&message);
+    assert!(opening.contains("GOAL-REVIEWED"), "{opening}");
+    assert!(!opening.contains("GOAL-ORIGINAL"), "{opening}");
+}
+
+#[test]
 fn nothing_from_before_a_fresh_session_is_offered() {
     let mut f = fixture();
     f.said("OLD-MARKER", "OLD-ANSWER");
@@ -1179,41 +1286,22 @@ fn a_file_left_out_is_neither_named_nor_copied_for_the_destination() {
     let reviewer = f.agent("Reviewer");
     let id = f.handover_to(&reviewer);
     let brief = f.brief(&id);
-    for section in &brief.sections {
-        if !section.attachments.is_empty() {
-            f.edit(
-                &id,
-                BriefEdit::Remove {
-                    id: section.id.clone(),
-                },
-            );
-        }
+    assert!(bodies(&brief).contains(&"Read the notes"));
+    assert!(bodies(&brief).contains(&"Read the trace"));
+    for file in ["notes.txt", "trace.log"] {
+        assert!(brief.left_out.iter().any(|left| {
+            left.why == BriefOmission::NotCopied && left.section.title == file
+        }));
     }
-    f.database()
-        .execute(
-            "UPDATE chat_handovers SET released_at = '2027-01-01T00:00:00Z',
-                 phase = 'review' WHERE id = ?1",
-            params![id],
-        )
-        .unwrap();
-    let database = f.database();
-    let request = claim_of(
-        &mut f.workspace,
-        &database,
-        &id,
-        "continue",
-        "Check duplicate charges.",
-    );
-    let message = f
-        .workspace
-        .claim_chat_handover(&request)
-        .unwrap()
-        .message_id
-        .unwrap();
-    let sent = format!(
-        "{:?}",
-        f.workspace.address_chat_input(&f.chat, &message).unwrap()
-    );
+
+    let message = f.claim(&id, "Check duplicate charges.", &[]);
+    let sent = f.opening(&message);
+    assert!(sent.contains("Read the notes"), "{sent}");
+    assert!(sent.contains("Read the trace"), "{sent}");
+    let listed = f.workspace.chat_handover_sent(&id).unwrap();
+    for body in ["Read the notes", "Read the trace"] {
+        assert!(listed.iter().any(|section| section.text == body));
+    }
     assert!(sent.contains("Fix the double charge"), "{sent}");
     for left in ["notes.txt", "trace.log", "SMALL-BYTES"] {
         assert!(!sent.contains(left), "{left}: {sent}");
