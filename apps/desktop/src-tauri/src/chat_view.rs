@@ -10,8 +10,8 @@ use ticketd_chat_host::conditions::ChatProblemKind;
 use ticketd_chat_host::{
     AGENT_CHANGES_RECORD_NAME, Activity, ApprovalDecision, CONTEXT_RECORD_NAME, ChatLive,
     ChatProblem, FileTargets, InteractionKind, OmittedFiles, ProblemKind, QuestionOption,
-    ReadAction, RunAction, SearchScope, StepAction, StepOutcomeOverride, StopState, ToolEvidence,
-    ToolStep, TurnEnding, WebAction, read_tool_steps,
+    ReadAction, RunAction, SearchScope, StepAction, StepOutcomeOverride, StopReason, StopState,
+    ToolEvidence, ToolStep, TurnEnding, WebAction, read_tool_steps,
 };
 pub use ticketd_core::SubAgentLinkedTicket;
 use ticketd_core::harnesses::{ResumePolicy, descriptor};
