@@ -1772,6 +1772,38 @@ describe("a design question", () => {
     return backend([], { questions: [question] });
   };
 
+  it("leaves the question on its own when it was the only response to an Ask", async () => {
+    mocked = true;
+    backend([], {
+      questions: [question],
+      requests: [
+        {
+          request_id: "r-question",
+          chat_id: "maker",
+          message_id: "m1",
+          version_id: "v",
+          state: "answered",
+          paused: false,
+          result: { number: null, version_id: null },
+          waiting_version: null,
+          comments: [],
+          ask: true,
+          again: false,
+          answered_by: "Codex",
+          harness: "codex",
+          agent_id: null,
+          answer: null,
+        } satisfies DesignRequest,
+      ],
+    });
+    open(marks());
+    await screen.findByRole("button", { name: "Yes, add it" });
+    expect(
+      screen.queryByText(/No new version was saved|did not finish/),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
   it("is answered by one of its ready answers above the field", async () => {
     const at = asking();
     open(marks());

@@ -115,9 +115,10 @@ export function useAskedLine() {
     hidden === last.request_id ||
     localStorage.getItem(seenKey(comments.artifactId)) === last.request_id;
   const failed = last.state === "stopped" || last.state === "unanswered";
-  // A save that waits for the person's choice is said by its notice.
+  // A pending save has its notice. A turn that only asked back has its question card.
   const answered =
     last.state === "answered" &&
+    last.answer != null &&
     last.result?.number == null &&
     last.waiting_version == null;
   if (seen || (!answered && !failed)) return null;
@@ -155,7 +156,7 @@ export function useAskedLine() {
           actions.failure ? ` ${actions.failure}` : ""
         }`
       ) : (
-        <Unchanged said={last.answer ?? `${last.answered_by} answered.`} />
+        <Unchanged said={last.answer ?? null} />
       )}
     </FieldLine>
   );

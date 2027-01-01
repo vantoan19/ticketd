@@ -21,12 +21,13 @@ const ANSWERS: usize = 3;
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
-    migrations: &[Migration {
-        id: "artifacts.design_questions",
-        requires: &["artifacts.design_messages"],
-        apply: |tx| {
-            Ok(tx.execute_batch(
-                "CREATE TABLE design_questions (
+    migrations: &[
+        Migration {
+            id: "artifacts.design_questions",
+            requires: &["artifacts.design_messages"],
+            apply: |tx| {
+                Ok(tx.execute_batch(
+                    "CREATE TABLE design_questions (
                      discussion_id TEXT PRIMARY KEY,
                      artifact_id TEXT NOT NULL,
                      chat_id TEXT NOT NULL,
@@ -36,14 +37,26 @@ pub(crate) const STORAGE: Storage = Storage {
                  );
                  CREATE INDEX design_questions_chat
                    ON design_questions(chat_id, artifact_id);",
-            )?)
+                )?)
+            },
+            tables: &[Table::omitted(
+                "design_questions",
+                "which Chat on this computer asked a design question",
+                Unchanged,
+            )],
         },
-        tables: &[Table::omitted(
-            "design_questions",
-            "which Chat on this computer asked a design question",
-            Unchanged,
-        )],
-    }],
+        Migration {
+            id: "artifacts.design_question_turn",
+            requires: &["artifacts.design_questions"],
+            apply: |tx| {
+                Ok(tx.execute_batch(
+                    "ALTER TABLE design_questions ADD COLUMN turn_id TEXT;
+                     CREATE INDEX design_questions_turn ON design_questions(turn_id);",
+                )?)
+            },
+            tables: &[],
+        },
+    ],
 };
 
 /// The words of a question's entry.
@@ -193,24 +206,26 @@ pub(crate) fn open_of_chat(
     .pop())
 }
 
-/// Remember which Chat asked.
+/// Remember which Chat turn asked.
 pub(crate) fn asked(
     conn: &Connection,
     discussion_id: &str,
     artifact_id: &str,
     chat_id: &str,
+    turn_id: &str,
     sent_to: Option<&str>,
 ) -> Result<(), Error> {
     conn.prepare_cached(
-        "INSERT INTO design_questions (discussion_id, artifact_id, chat_id, sent_to, generation)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO design_questions (discussion_id, artifact_id, chat_id, sent_to, generation, turn_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
     )?
     .execute(params![
         discussion_id,
         artifact_id,
         chat_id,
         sent_to,
-        workspace_generation(conn)?
+        workspace_generation(conn)?,
+        turn_id,
     ])?;
     Ok(())
 }

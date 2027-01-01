@@ -646,21 +646,90 @@ pub(crate) fn waits_on(conn: &Connection, attempt_id: &str) -> Result<bool, Erro
     )?)
 }
 
-/// Where each Send stands; none where its message is gone.
-fn states(conn: &Connection, sent: &[Sent]) -> Result<Vec<Option<AgentRequestState>>, Error> {
-    let generation = workspace_generation(conn)?;
+fn chat_statuses(conn: &Connection, sent: &[Sent]) -> Result<Vec<SettledStatus>, Error> {
     let pairs: Vec<(&str, &str)> = sent
         .iter()
         .map(|sent| (sent.chat_id.as_str(), sent.message_id.as_str()))
         .collect();
-    Ok(settled_statuses(conn, &pairs)?
+    settled_statuses(conn, &pairs)
+}
+
+/// A completed plain Ask can lead to a question instead of final words. Match its own
+/// turn and recipient. An older open question says nothing about this request.
+fn asked_back(
+    conn: &Connection,
+    sent: &[Sent],
+    statuses: &[SettledStatus],
+) -> Result<HashSet<usize>, Error> {
+    #[derive(Serialize)]
+    struct Candidate<'a> {
+        index: usize,
+        turn: &'a str,
+        chat: &'a str,
+        artifact: &'a str,
+        recipient: Option<&'a str>,
+        generation: &'a str,
+    }
+
+    let candidates: Vec<_> = sent
+        .iter()
+        .zip(statuses)
+        .enumerate()
+        .filter_map(|(at, (sent, status))| {
+            let SettledStatus::Unanswered {
+                state: ChatTurnState::Completed,
+                turn_id,
+            } = status
+            else {
+                return None;
+            };
+            (sent.ask && !sent.answer && !sent.new).then(|| Candidate {
+                index: at,
+                turn: turn_id,
+                chat: &sent.chat_id,
+                artifact: &sent.artifact_id,
+                recipient: sent
+                    .sent_to
+                    .as_deref()
+                    .map(|to| ParticipantKey::parse(to).agent_id),
+                generation: &sent.generation,
+            })
+        })
+        .collect();
+    if candidates.is_empty() {
+        return Ok(HashSet::new());
+    }
+    Ok(conn
+        .prepare_cached(
+            "SELECT json_extract(c.value, '$.index') FROM json_each(?1) c
+             WHERE EXISTS (SELECT 1 FROM design_questions q
+                           WHERE q.turn_id = json_extract(c.value, '$.turn')
+                             AND q.chat_id = json_extract(c.value, '$.chat')
+                             AND q.artifact_id = json_extract(c.value, '$.artifact')
+                             AND q.sent_to IS json_extract(c.value, '$.recipient')
+                             AND q.generation = json_extract(c.value, '$.generation'))",
+        )?
+        .query_map([serde_json::to_string(&candidates)?], |row| row.get(0))?
+        .collect::<Result<_, _>>()?)
+}
+
+/// Where each Send stands; none where its message is gone.
+fn states(conn: &Connection, sent: &[Sent]) -> Result<Vec<Option<AgentRequestState>>, Error> {
+    let generation = workspace_generation(conn)?;
+    let statuses = chat_statuses(conn, sent)?;
+    let questions = asked_back(conn, sent, &statuses)?;
+    Ok(statuses
         .into_iter()
         .zip(sent)
-        .map(|(status, sent)| {
+        .enumerate()
+        .map(|(at, (status, sent))| {
             let state = match status {
                 SettledStatus::Missing => return None,
                 SettledStatus::SetAside => AgentRequestState::Stopped,
                 SettledStatus::Answered { .. } => AgentRequestState::Answered,
+                SettledStatus::Unanswered { .. } if questions.contains(&at) => {
+                    AgentRequestState::Answered
+                }
                 SettledStatus::Unanswered { state, .. } => match state {
                     ChatTurnState::Interrupted => AgentRequestState::Stopped,
                     ChatTurnState::Active
@@ -2284,9 +2353,9 @@ impl Workspace {
         if sent.is_empty() {
             return Ok(());
         }
-        let states = self.read(|workspace| states(&workspace.connection, &sent))?;
-        for (sent, state) in sent.iter().zip(states) {
-            if state != Some(AgentRequestState::Answered) {
+        let statuses = self.read(|workspace| chat_statuses(&workspace.connection, &sent))?;
+        for (sent, status) in sent.iter().zip(statuses) {
+            if !matches!(status, SettledStatus::Answered { .. }) {
                 continue;
             }
             self.in_immediate_write(|workspace| workspace.publish_design_answer(sent))?;

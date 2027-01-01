@@ -14,8 +14,8 @@ use ticketd_core::{
     ChatAttachmentContent, ChatObservation, ChatOwner, ChatSubmissionIntent, ChatTurnOrigin,
     ChatTurnStarter, ChatTurnState, DesignAnswer, DesignChanges, DesignCommand, DesignDraft,
     DesignLookPages, DesignLooking, DesignOpened, DesignOutcome, DesignRequest, DesignSpot,
-    DesignWorkJob, DiscussionSource, Error, FileLocator, NewArtifact, NewArtifactMember, NewChat,
-    RunsWith, Workspace,
+    DesignTalkBody, DesignTalkQuery, DesignWorkJob, DiscussionSource, Error, FileLocator,
+    NewArtifact, NewArtifactMember, NewChat, RunsWith, Workspace,
 };
 use zip::{ZipWriter, write::SimpleFileOptions};
 
@@ -496,23 +496,29 @@ impl Sent {
     }
 
     pub(crate) fn say_and_end(&mut self, turn: &str, words: &str, state: ChatTurnState) {
-        self.observe(vec![
-            ChatObservation::AssistantText {
+        self.end_with_words(turn, Some(words), state);
+    }
+
+    fn end_with_words(&mut self, turn: &str, words: Option<&str>, state: ChatTurnState) {
+        let mut observations = Vec::new();
+        if let Some(words) = words {
+            observations.push(ChatObservation::AssistantText {
                 message_id: format!("words-{turn}"),
                 turn_id: Some(turn.into()),
                 owner: ChatOwner::Main,
                 text: words.into(),
                 complete: true,
-            },
-            ChatObservation::TurnEnded {
-                turn_id: turn.into(),
-                state,
-                detail: None,
-                problem: None,
-                problem_resets_at: None,
-                ending: None,
-            },
-        ]);
+            });
+        }
+        observations.push(ChatObservation::TurnEnded {
+            turn_id: turn.into(),
+            state,
+            detail: None,
+            problem: None,
+            problem_resets_at: None,
+            ending: None,
+        });
+        self.observe(observations);
         self.desk.workspace.publish_agent_answers().unwrap();
     }
 
@@ -1756,6 +1762,83 @@ fn an_answer_to_typed_words_without_a_change_keeps_what_was_said() {
     assert_eq!(request.state, AgentRequestState::Answered);
     assert_eq!(request.result.unwrap().number, None);
     assert_eq!(request.answer.as_deref(), Some("They already do."));
+}
+
+#[test]
+fn a_question_can_finish_a_plain_ask_without_final_words() {
+    for (typed, final_words) in [
+        (Some("Review Card declined"), None),
+        (
+            Some("Review Card declined"),
+            Some("I need that detail before I can review it."),
+        ),
+        (None, None),
+    ] {
+        let mut sent = delivered(typed, false);
+        let opened = sent.open("1");
+        let question = "Should a declined card keep the address?";
+        let DesignAnswer::Ask(asked) = sent
+            .command(
+                "1",
+                DesignCommand::Ask {
+                    design: sent.design.id.clone(),
+                    question: question.into(),
+                    screen: Some(opened.screens[0].id.clone()),
+                    part: None,
+                    answers: vec!["Keep it".into(), "Clear it".into()],
+                    request_id: "follow-up-question".into(),
+                },
+            )
+            .unwrap()
+        else {
+            panic!("expected a Design question");
+        };
+        sent.end_with_words("1", final_words, ChatTurnState::Completed);
+        let request = sent.request();
+        if typed.is_none() {
+            assert_eq!(request.state, AgentRequestState::Unanswered);
+            assert!(request.again);
+            continue;
+        }
+        assert_eq!(request.state, AgentRequestState::Answered);
+        assert!(!request.again);
+        assert_eq!(request.answer.as_deref(), final_words);
+
+        // A separate turn cannot use the open question as its own answer.
+        let base = sent.design.version.id.clone();
+        sent.says("2", "What about the address field?", &base);
+        sent.end_with_words("2", None, ChatTurnState::Completed);
+        let workspace = &sent.desk.workspace;
+        let requests = workspace.design_requests(&sent.design.id).unwrap().requests;
+        assert_eq!(requests[1].state, AgentRequestState::Unanswered);
+        assert!(requests[1].again);
+
+        let page = workspace
+            .design_conversation(&DesignTalkQuery {
+                artifact_id: sent.design.id.clone(),
+                ..DesignTalkQuery::default()
+            })
+            .unwrap();
+        let messages: Vec<_> = page
+            .entries
+            .into_iter()
+            .filter_map(|entry| match entry.body {
+                DesignTalkBody::Message { message } => Some(message),
+                _ => None,
+            })
+            .collect();
+        let original = messages
+            .iter()
+            .find(|message| message.request_id.as_deref() == Some("send"))
+            .unwrap();
+        assert_eq!(original.state, Some(AgentRequestState::Answered));
+        let answer = original.answer.as_ref().unwrap();
+        assert_eq!(answer.text.as_deref(), final_words);
+        let shown_question = answer.question.as_ref().unwrap();
+        assert_eq!(shown_question.discussion_id, asked.comment);
+        assert_eq!(shown_question.question, question);
+        assert!(shown_question.open);
+    }
 }
 
 #[test]

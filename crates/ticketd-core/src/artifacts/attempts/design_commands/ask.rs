@@ -259,7 +259,18 @@ impl Workspace {
                 &body,
                 &name,
             )?;
-            design_questions::asked(conn, &id, &artifact_id, &caller.chat_id, sent_to.as_deref())?;
+            let turn = caller
+                .turn_id
+                .as_deref()
+                .ok_or_else(|| invalid(Refused::NoTurnYet.words(false)))?;
+            design_questions::asked(
+                conn,
+                &id,
+                &artifact_id,
+                &caller.chat_id,
+                turn,
+                sent_to.as_deref(),
+            )?;
             let asked = DesignAsked {
                 artifact_id: artifact_id.clone(),
                 comment: id,

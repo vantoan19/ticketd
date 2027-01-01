@@ -341,13 +341,36 @@ impl Workspace {
         // A question stands in the answer of the message its Chat was working on.
         let mut attached: HashSet<String> = HashSet::new();
         let mut questions = self.design_questions(artifact_id)?;
+        let question_turns: HashMap<String, String> = conn
+            .prepare_cached(
+                "SELECT discussion_id, turn_id FROM design_questions
+                 WHERE artifact_id = ?1 AND turn_id IS NOT NULL",
+            )?
+            .query_map([artifact_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_, _>>()?;
         for question in &questions {
             let Some(chat) = question.chat_id.as_deref() else {
                 continue;
             };
+            let turn = question_turns.get(&question.discussion_id);
             let found = said
                 .iter_mut()
-                .filter(|said| said.chat_id == chat && said.at <= question.asked_at)
+                .filter(|said| {
+                    said.chat_id == chat
+                        && match turn {
+                            Some(turn) => {
+                                let agent = said
+                                    .sent
+                                    .as_ref()
+                                    .and_then(|sent| sent.sent_to.as_deref())
+                                    .map(|to| ParticipantKey::parse(to).agent_id);
+                                agent == question.agent_id.as_deref()
+                                    && said.turn.as_ref().is_some_and(|(id, _)| id == turn)
+                            }
+                            // Older questions only recorded their Chat and time.
+                            None => said.at <= question.asked_at,
+                        }
+                })
                 .max_by(|a, b| a.at.cmp(&b.at));
             if let Some(said) = found.filter(|said| said.question.is_none()) {
                 attached.insert(question.discussion_id.clone());
