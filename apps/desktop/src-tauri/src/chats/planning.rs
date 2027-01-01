@@ -140,7 +140,7 @@ impl Chats {
                     .clone()
                     .map(|id| PlanningHelper::App { id }))
                 .ok_or_else(|| failed("Choose a helper first."))?;
-            let (helper, harness, agent) = match helper {
+            let (helper, configured_harness, agent) = match helper {
                 PlanningHelper::Agent { ref id } => match workspace.agent(id) {
                     Ok(agent) => (
                         helper,
@@ -158,6 +158,11 @@ impl Chats {
                 },
                 PlanningHelper::App { ref id } => (helper.clone(), id.clone(), None),
             };
+            // The day's Chat can switch Harness without changing the helper's profile.
+            let existing = workspace.find_planning_chat(day, &helper)?;
+            let harness = existing
+                .as_ref()
+                .map_or(configured_harness, |chat| chat.harness.clone());
             if automatic && harness == "antigravity" {
                 return Ok(String::new());
             }
@@ -171,24 +176,31 @@ impl Chats {
                     turn.chat_id
                 )));
             }
-            let folder = managed_chat_folders(&workspace)?.join(Uuid::new_v4().to_string());
-            let chat = workspace.planning_chat(
-                day,
-                &helper,
-                NewChat {
-                    title: Some(format!("Plan for {}", day.format("%A"))),
-                    harness: harness.clone(),
-                    execution_folder: folder.to_string_lossy().into_owned(),
-                    folder_managed: true,
-                    links: Vec::new(),
-                },
-            )?;
-            // A handover may have moved the day's Chat to another Harness than the helper's own.
-            let harness = chat.harness.clone();
-            if automatic && harness == "antigravity" {
-                return Ok(String::new());
+            let chat = match existing {
+                Some(chat) => chat,
+                None => {
+                    let folder = managed_chat_folders(&workspace)?.join(Uuid::new_v4().to_string());
+                    workspace.planning_chat(
+                        day,
+                        &helper,
+                        NewChat {
+                            title: Some(format!("Plan for {}", day.format("%A"))),
+                            harness: harness.clone(),
+                            execution_folder: folder.to_string_lossy().into_owned(),
+                            folder_managed: true,
+                            links: Vec::new(),
+                        },
+                    )?
+                }
+            };
+            // A concurrent change can give this helper an existing Chat before creation.
+            if chat.harness != harness {
+                if automatic && chat.harness == "antigravity" {
+                    return Ok(String::new());
+                }
+                self.check_agent_app(&chat.harness)?;
             }
-            self.check_agent_app(&harness)?;
+            let harness = chat.harness.clone();
             // Nothing plans in a Chat that is changing hands. The weekday plan asks again
             // on its next tick, without a word, and is not done for the day.
             if let Some(pending) = workspace.open_chat_handover(&chat.id)? {
@@ -344,14 +356,25 @@ impl Chats {
                 "could not carry out the planning requests"
             );
         }
-        if let Ok(mut workspace) = self.workspace()
-            && let Err(error) = workspace.finish_planning_turn(claim, state)
-        {
-            tracing::warn!(%error, "could not save the planning outcome");
+        // Retrying the final write must not carry out the Turn's requests again.
+        for attempt in 1..=5 {
+            let saved = self
+                .workspace()
+                .and_then(|mut workspace| Ok(workspace.finish_planning_turn(claim, state)?));
+            #[cfg(test)]
+            self.planning_finish_attempts
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            match saved {
+                Ok(()) => break,
+                Err(error) if attempt == 5 => {
+                    tracing::warn!(
+                        error_kind = error.code,
+                        "could not save the planning outcome"
+                    );
+                }
+                Err(_) => tokio::time::sleep(Duration::from_millis(500)).await,
+            }
         }
-        #[cfg(test)]
-        self.planning_finish_attempts
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         crate::wake::CHANGED.notify();
     }
 
@@ -457,18 +480,21 @@ impl Chats {
     fn follow_planning_opening(self: &Arc<Self>, opening: HandoverPlanningOpening) {
         let service = self.clone();
         tauri::async_runtime::spawn(async move {
-            let Ok(host) = service.host() else { return };
-            let result = service
-                .planning_turn_end(
-                    &host,
-                    &opening.chat_id,
-                    &opening.claim,
-                    opening.earlier_turn,
-                )
-                .await;
-            service
-                .settle_planning(&opening.chat_id, &opening.claim, result)
-                .await;
+            if let Ok(host) = service.host() {
+                let result = service
+                    .planning_turn_end(
+                        &host,
+                        &opening.chat_id,
+                        &opening.claim,
+                        opening.earlier_turn,
+                    )
+                    .await;
+                service
+                    .settle_planning(&opening.chat_id, &opening.claim, result)
+                    .await;
+            }
+            // A later scan can recover a claim if this watcher could not save it.
+            lock(&service.followed_openings).remove(&opening.claim);
         });
     }
 
@@ -557,6 +583,9 @@ pub(crate) async fn tend_planning(chats: Arc<Chats>) {
             workspace.archive_planning_chats(day)?;
             Ok(workspace.planning_weekday_due(now)?)
         })();
+        if recovered {
+            chats.follow_planning_openings();
+        }
         if matches!(due, Ok(true))
             && let Err(error) = chats.start_today_planning(None, true).await
         {
