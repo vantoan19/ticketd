@@ -11486,11 +11486,21 @@ async fn a_start_that_failed_is_tried_again_in_the_same_chat() {
     );
     assert_eq!(f.submitted(), Vec::<String>::new());
 
-    let retried = f
-        .chats
-        .start_on_ticket(start_input(&ticket, &agent))
-        .await
-        .unwrap();
+    // The refusal can arrive before the failed start is put away, and the Chat counts
+    // as working until then.
+    let retried = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match f.chats.start_on_ticket(start_input(&ticket, &agent)).await {
+                Err(busy) if busy.message.contains("the Chat is working") => {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                started => break started,
+            }
+        }
+    })
+    .await
+    .expect("the failed start is put away")
+    .unwrap();
     settle().await;
 
     let chats = f.core().list_chats(ChatListFilter::Active).unwrap();

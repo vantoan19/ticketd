@@ -344,6 +344,16 @@ fn media_allowlist_rejects_active_content_and_bounds_preview_resources() {
             Some("video/mp4"),
         ),
         (
+            "mov",
+            b"\0\0\0\x14ftypqt  \0\0\0\0qt  ".as_slice(),
+            Some("video/mp4"),
+        ),
+        (
+            "fragmented-mp4",
+            b"\0\0\0\x18ftypiso5\0\0\0\0iso6mp41".as_slice(),
+            Some("video/mp4"),
+        ),
+        (
             "webm",
             b"\x1a\x45\xdf\xa3\x87\x42\x82\x84webm".as_slice(),
             Some("video/webm"),

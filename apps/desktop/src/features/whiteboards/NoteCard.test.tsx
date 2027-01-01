@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { NoteCard } from "./NoteCard";
 
 vi.mock("@/features/markdown/use-inline-image", () => ({
   useInlineImage: (uri: string) => ({ url: `data:,${uri}` }),
+}));
+
+vi.mock("@/features/attachments/AttachmentPlace", () => ({
+  PlacePreview: ({ uri }: { uri: string }) => <p>Preview of {uri}</p>,
 }));
 
 const parsed = vi.fn();
@@ -21,21 +25,24 @@ vi.mock("react-markdown", async (real) => {
 
 afterEach(cleanup);
 
-function draw(body: string) {
+function draw(body: string, onOpenLink?: () => void, onCard?: () => void) {
   const { container } = render(
-    <NoteCard
-      note={{
-        id: "n1",
-        board_id: "b",
-        body,
-        x: 0,
-        y: 0,
-        width: 240,
-        color: null,
-        created_at: "",
-      }}
-      selected={false}
-    />,
+    <div onClick={onCard} onDoubleClick={onCard}>
+      <NoteCard
+        note={{
+          id: "n1",
+          board_id: "b",
+          body,
+          x: 0,
+          y: 0,
+          width: 240,
+          color: null,
+          created_at: "",
+        }}
+        selected={false}
+        onOpenLink={onOpenLink}
+      />
+    </div>,
   );
   return container.querySelector(".wb-md")!;
 }
@@ -88,4 +95,18 @@ it("does not parse an unchanged note again when its card is redrawn", () => {
   parsed.mockClear();
   card.rerender(<NoteCard note={{ ...note, x: 40 }} selected />);
   expect(parsed).not.toHaveBeenCalled();
+});
+
+it("opens a recording from its link on a board without the card taking the click", () => {
+  const body = "[recording.mp4](ticketd://attachment/w/a)";
+  expect(draw(body).querySelector("button")).toBeNull();
+  cleanup();
+
+  const taken = vi.fn();
+  draw(body, () => {}, taken);
+  const link = screen.getByRole("button", { name: "recording.mp4" });
+  fireEvent.click(link);
+  fireEvent.doubleClick(link);
+  expect(screen.getByText("Preview of ticketd://attachment/w/a")).toBeTruthy();
+  expect(taken).not.toHaveBeenCalled();
 });

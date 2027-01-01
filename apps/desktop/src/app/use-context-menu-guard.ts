@@ -6,7 +6,7 @@ import {
 } from "@/lib/context-menu-policy";
 
 /**
- * Installs the right-click guard once in the shell: a bubble-phase window
+ * Installs the right-click guard once per window: a bubble-phase window
  * listener, so every ContextMenuTarget and native editor has had its turn.
  * Blank chrome gets no raw WebView menu; a selection outside a record opens
  * the selection menu; editable text, previews and Shift+Right-click in a
