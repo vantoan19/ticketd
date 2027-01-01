@@ -4,6 +4,7 @@
  * it is the person's own relocation, and writing a comment starts no Chat.
  */
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useOutOfSight } from "@/lib/back-layers";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
@@ -252,8 +253,9 @@ export function useArtifactDiscussions({
     setRelocation(null);
   // The other viewers end their own picking on Escape.
   const cancelable = relocating !== null && active && exact !== undefined;
+  const unseen = useOutOfSight();
   useEffect(() => {
-    if (!cancelable) return;
+    if (!cancelable || unseen) return;
     const cancel = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       // One pressed in a menu, a dialog or the Chat beside it is theirs.
@@ -269,7 +271,7 @@ export function useArtifactDiscussions({
     };
     window.addEventListener("keydown", cancel, true);
     return () => window.removeEventListener("keydown", cancel, true);
-  }, [cancelable]);
+  }, [cancelable, unseen]);
   const asking = useAsking(artifactId, open);
   // What the open Send to Chat dialog is about.
   const [sending, setSending] = useState<FeedbackSubject | null>(null);
