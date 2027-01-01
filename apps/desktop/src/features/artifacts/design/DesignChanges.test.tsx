@@ -260,7 +260,8 @@ describe("what a new version changed", () => {
 
   it("offers no Resolve beside a Chat, where the line is short", async () => {
     backend();
-    open(marks(), undefined, undefined, null, undefined, {
+    // The changed screen is open, so the line compares it and needs no link.
+    open(marks(), "payment", undefined, null, undefined, {
       chatId: "chat",
       box: new ComposerDraft(NO_ATTACHMENTS),
     });

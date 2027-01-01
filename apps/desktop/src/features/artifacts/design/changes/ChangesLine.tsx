@@ -196,7 +196,7 @@ export function ChangesLine({ changes }: { changes: Changes }) {
       }}
       links={
         comparable ? null : changes.compared ? (
-          !beside && <Links changes={changes} />
+          <Links changes={changes} />
         ) : (
           <span className="design-brought-quiet">Comparing…</span>
         )
