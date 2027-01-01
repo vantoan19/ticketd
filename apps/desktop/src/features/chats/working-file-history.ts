@@ -1,53 +1,53 @@
 import { useEffect, useMemo, useState } from "react";
-import type { ChatClient, TranscriptItem, TurnChanges } from "./client";
+import type {
+  ChangedFile,
+  ChatClient,
+  TranscriptItem,
+  TurnChanges,
+} from "./client";
 import { turnChangesScope } from "./chat-file-tabs";
 import { withoutVerbatim } from "@/lib/paths";
 
 function history(items: readonly TranscriptItem[], path: string) {
   const samePath = (candidate: string) =>
     withoutVerbatim(candidate) === withoutVerbatim(path);
-  const report = items.findLast(
-    (item) =>
-      item.kind === "files" &&
-      item.files.some(
-        (file) =>
-          file.confirmed && (samePath(file.path) || samePath(file.open_path)),
-      ),
-  );
-  const file =
-    report?.kind === "files" &&
-    report.files.find(
-      (file) =>
-        file.confirmed && (samePath(file.path) || samePath(file.open_path)),
+  let change: { id: string; scope: string; file: ChangedFile } | undefined;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]!;
+    if (item.kind !== "files") continue;
+    const file = item.files.find(
+      (candidate) =>
+        candidate.confirmed &&
+        (samePath(candidate.path) || samePath(candidate.open_path)),
     );
-  const read = items.findLast(
-    (item) =>
-      item.kind === "steps" &&
+    if (file) {
+      change = {
+        file,
+        id: item.id,
+        scope: turnChangesScope(item.turn_id, item.owner, item.id),
+      };
+      break;
+    }
+  }
+  const file = change?.file;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]!;
+    if (item.kind !== "steps") continue;
+    if (
       item.steps.some(
         (step) =>
           step.kind === "read" &&
           step.state === "done" &&
           step.targets?.some(
-            (target) =>
-              samePath(target.text) ||
-              (file &&
-                (target.text === file.path || target.text === file.open_path)),
+            ({ text }) =>
+              samePath(text) || text === file?.path || text === file?.open_path,
           ),
-      ),
-  );
-  return {
-    readAt: read && Date.parse(read.at),
-    change:
-      file && report?.kind === "files"
-        ? {
-            file,
-            id: report.id,
-            scope: turnChangesScope(report.turn_id, report.owner, report.id),
-          }
-        : undefined,
-  };
+      )
+    )
+      return { readAt: Date.parse(item.at), change };
+  }
+  return { readAt: undefined, change };
 }
-
 type RecordedFile = TurnChanges["files"][number];
 
 // Only decorate lines whose text still matches the recorded addition.
