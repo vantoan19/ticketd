@@ -522,6 +522,7 @@ test("Fields shows and edits the same stable ticket type placement as Ticket typ
     description: "",
     instructions: "",
     agent_id: null,
+    workflow_id: null,
   };
   ticketTypes = [bug];
   fields = [def("h", "Headline", { types: [bug.id, "task"] })];

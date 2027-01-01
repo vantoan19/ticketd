@@ -1,4 +1,5 @@
-import { TicketTypeMark } from "@/features/ticket-types/TicketTypeMark";
+import { TicketTypeDisclosure } from "@/features/ticket-types/TicketTypeDisclosure";
+import { useTicketTypeDescriptions } from "@/features/ticket-types/use-ticket-type-descriptions";
 import { GithubMark } from "@/features/settings/sources/GithubMark";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
 import { useNowSelector } from "@/lib/use-now";
@@ -325,6 +326,7 @@ type TicketListRowProps = {
   selectionDisabled: boolean;
   grouped: boolean;
   typeInHeader: boolean;
+  typeDescription: string | undefined;
   headerSaysWord: boolean;
   unreadUpdate: boolean;
   scope: RowScope;
@@ -441,6 +443,7 @@ const TicketListRow = memo(function TicketListRow({
   selectionDisabled,
   grouped,
   typeInHeader,
+  typeDescription,
   headerSaysWord,
   unreadUpdate,
   scope,
@@ -478,6 +481,13 @@ const TicketListRow = memo(function TicketListRow({
     if (present) focus.focus(ticket.id);
   };
   const primaryTag = tags?.primary;
+  const compactType = typeInHeader ? undefined : ticket.ticket_type;
+  // A legacy primary tag also uses the status lane. With a ticket type there,
+  // let the tag join the other tags.
+  const laneTags =
+    !navigator && compactType && primaryTag?.icon
+      ? [primaryTag, ...(tags?.lane ?? [])]
+      : tags?.lane;
   const hasAgentSignal = agents.length > 0;
   const warningId = `ticket-work-warning-${ticket.id}`;
   const descriptionId = `ticket-pr-attention-${ticket.id}`;
@@ -614,7 +624,6 @@ const TicketListRow = memo(function TicketListRow({
             <RowFace
               {...details}
               grouped={grouped}
-              typeInHeader={typeInHeader}
               headerSaysWord={headerSaysWord}
               unreadUpdate={unreadUpdate}
             />
@@ -625,6 +634,16 @@ const TicketListRow = memo(function TicketListRow({
             )}
           </button>
         </RowMenu>
+        {compactType && (
+          <span className="ticket-list-type">
+            <TicketTypeDisclosure
+              type={compactType}
+              description={typeDescription}
+              glyphSize={15}
+              keyboard={keyboard}
+            />
+          </span>
+        )}
         {navigator && (
           <RowDetails
             {...details}
@@ -650,7 +669,7 @@ const TicketListRow = memo(function TicketListRow({
             )}
           </span>
         )}
-        {!navigator && primaryTag?.icon && (
+        {!navigator && !compactType && primaryTag?.icon && (
           <span className="ticket-list-primary-icon ticket-primary-icon">
             <Reference aria-hidden data-tag-reference="" />
             <TicketTagPill
@@ -661,9 +680,9 @@ const TicketListRow = memo(function TicketListRow({
             />
           </span>
         )}
-        {!navigator && !!tags?.lane.length && (
+        {!navigator && !!laneTags?.length && (
           <span className="ticket-row-tags-lane">
-            <RowTags tags={tags.lane} ledger keyboard={keyboard} />
+            <RowTags tags={laneTags} ledger keyboard={keyboard} />
           </span>
         )}
         {rowAction && <span className="ticket-row-action">{action}</span>}
@@ -826,6 +845,9 @@ export function TicketList({
     known,
     bulkSelection,
     scopeKey,
+  );
+  const typeDescriptions = useTicketTypeDescriptions(
+    visible && sticky.tickets.some(({ ticket_type }) => !!ticket_type),
   );
   const pullRequestAttention = usePullRequestAttention(sticky.tickets);
   // A held row shows the newest copy known of its Ticket. Only the open
@@ -1235,9 +1257,11 @@ export function TicketList({
                         {kind ? (
                           <StatusIcon status={kind} color={color} decorative />
                         ) : groupType ? (
-                          <span aria-hidden="true">
-                            <TicketTypeMark type={groupType} iconOnly />
-                          </span>
+                          <TicketTypeDisclosure
+                            type={groupType}
+                            description={typeDescriptions.get(groupType.id)}
+                            glyphSize={15}
+                          />
                         ) : (
                           <DesktopIcon name="CircleDashed" size={14} />
                         )}
@@ -1339,6 +1363,11 @@ export function TicketList({
                 selectionDisabled={selectionDisabled}
                 grouped={Boolean(grouping && !singleStatus)}
                 typeInHeader={Boolean(typeGrouping)}
+                typeDescription={
+                  !typeGrouping && ticket.ticket_type
+                    ? typeDescriptions.get(ticket.ticket_type.id)
+                    : undefined
+                }
                 headerSaysWord={Boolean(
                   grouping?.source?.defaultColumn &&
                   !singleStatus &&
@@ -1446,8 +1475,6 @@ type RowFaceProps = {
   ticket: BrowseTicket;
   /** The group header names the status, so the row's glyph has no tooltip. */
   grouped: boolean;
-  /** The group header already shows the ticket type. */
-  typeInHeader: boolean;
   /** The group header already names the ticket's own status. */
   headerSaysWord: boolean;
   unreadUpdate: boolean;
@@ -1473,7 +1500,6 @@ type RowFaceProps = {
 const RowFace = memo(function RowFace({
   ticket,
   grouped,
-  typeInHeader,
   headerSaysWord,
   unreadUpdate,
   ...details
@@ -1524,12 +1550,9 @@ const RowFace = memo(function RowFace({
             <StatusDot tone="unread" size={6} />
           </span>
         )}
-        {ticket.ticket_type &&
-          (typeInHeader ? (
-            <span className="sr-only">{ticket.ticket_type.name}</span>
-          ) : (
-            <TicketTypeMark type={ticket.ticket_type} />
-          ))}
+        {ticket.ticket_type && (
+          <span className="sr-only">{ticket.ticket_type.name}</span>
+        )}
         <SourcePill ticket={ticket} showOnRowFocus={!details.prAttention} />
       </span>
       {details.navigator ? (

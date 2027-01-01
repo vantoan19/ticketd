@@ -52,6 +52,7 @@ type Draft = {
   status: string;
   /** A status available to `project`, by ID, of the kind in `status`. */
   projectStatus?: string | undefined;
+  statusSpecified?: boolean | undefined;
   project: string;
   plan: string;
   tags: string[];
@@ -76,6 +77,7 @@ const draftSchema = z.object({
   bodyFromType: z.string().optional(),
   status: z.string(),
   projectStatus: z.string().optional(),
+  statusSpecified: z.boolean().optional(),
   project: z.string(),
   plan: z.string(),
   tags: z.array(z.string()),
@@ -245,7 +247,7 @@ function RecoveredCreateTicketDialog({
     if (error) errorRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [error]);
   // A named Board column starts the ticket in that status.
-  const startingIn = (value: string) => {
+  const startingIn = (value: string, statusSpecified: boolean) => {
     const own = statusColumnsFor(
       navigation.project === "unlinked" || navigation.project === "all"
         ? null
@@ -253,9 +255,14 @@ function RecoveredCreateTicketDialog({
       projects,
       workspaceStatuses ?? [],
     )?.find((status) => status.id === value);
-    return own
-      ? { status: own.kind, projectStatus: own.id }
-      : { status: value, projectStatus: undefined };
+    const step =
+      own ??
+      workflowRead.value?.workflows
+        .flatMap(({ steps }) => steps)
+        .find(({ id }) => id === value && !id.startsWith("builtin-"));
+    return step
+      ? { status: step.kind, projectStatus: step.id, statusSpecified }
+      : { status: value, projectStatus: undefined, statusSpecified };
   };
   const startingType = types.find((type) => type.id === initialType);
   // Opening from a group's Add action sets its property on an editable draft.
@@ -270,7 +277,7 @@ function RecoveredCreateTicketDialog({
         (initialStatus || initialType === null || startingType)
       ) {
         const placed = initialStatus
-          ? { ...savedDraft, ...startingIn(initialStatus) }
+          ? { ...savedDraft, ...startingIn(initialStatus, true) }
           : savedDraft;
         setDraft(
           initialType === null || startingType
@@ -285,7 +292,7 @@ function RecoveredCreateTicketDialog({
     body: startingType?.description ?? "",
     ticketType: startingType?.id,
     bodyFromType: startingType?.description ? startingType.id : undefined,
-    ...startingIn(initialStatus ?? "Todo"),
+    ...startingIn(initialStatus ?? "Todo", initialStatus !== undefined),
     project:
       projects.find(
         (project) => project.id === navigation.project && !project.archived,
@@ -406,20 +413,47 @@ function RecoveredCreateTicketDialog({
         Object.hasOwn(fieldValues, field.id),
       ),
   );
-  const statuses = statusColumnsFor(
-    draft.project || null,
-    projects,
-    workspaceStatuses ?? [],
-  );
-  const choices = statusChoices(statuses, draft.status).filter(
-    (choice) => choice.id !== "Duplicate",
-  );
-  const chosenId = statuses?.some((item) => item.id === draft.projectStatus)
+  function workflowFor(projectId: string) {
+    const project = projects.find(({ id }) => id === projectId);
+    if (
+      project?.status_source === "private" ||
+      project?.status_source === "built_in" ||
+      (project?.status_source === undefined && project?.statuses?.length)
+    )
+      return undefined;
+    return chosenType?.workflow_id
+      ? workflowRead.value?.workflows.find(
+          ({ id }) => id === chosenType.workflow_id,
+        )
+      : undefined;
+  }
+  function statusesFor(projectId: string) {
+    return (
+      workflowFor(projectId)?.steps ??
+      statusColumnsFor(projectId || null, projects, workspaceStatuses ?? [])
+    );
+  }
+  const workflow = workflowFor(draft.project);
+  const statuses = statusesFor(draft.project);
+  const configuredStart =
+    workflow && !draft.statusSpecified && !draft.requestId
+      ? workflow.steps.find(({ start }) => start)
+      : undefined;
+  const chosenId = statuses?.some(({ id }) => id === draft.projectStatus)
     ? draft.projectStatus
-    : (statuses?.find((item) => item.default && item.kind === draft.status)
-        ?.id ?? draft.status);
-  const chosen = choices.find((choice) => choice.id === chosenId);
-  const ownStatus = chosen && namedStatus(chosen);
+    : (configuredStart?.id ??
+      statuses?.find(
+        ({ kind, default: preferred }) => preferred && kind === draft.status,
+      )?.id ??
+      draft.status);
+  const choices = statusChoices(statuses, draft.status).filter(
+    ({ id }) => id !== "Duplicate",
+  );
+  const chosen = choices.find(({ id }) => id === chosenId);
+  const ownStatus =
+    chosen && !chosen.id.startsWith("builtin-")
+      ? namedStatus(chosen)
+      : undefined;
   function close() {
     if (completedCreation) return;
     const dirty = !!(
@@ -458,6 +492,7 @@ function RecoveredCreateTicketDialog({
     try {
       if (!submittedCreation) {
         const waitingForStatuses =
+          !workflow &&
           !workspaceStatuses &&
           (!currentDraft.project ||
             projects.some(
@@ -478,6 +513,9 @@ function RecoveredCreateTicketDialog({
               : undefined),
           // A kept draft may name a status its Project never had or lost. Decided with
           // the request ID, so a retry sends exactly what the first try sent.
+          status: currentDraft.requestId
+            ? currentDraft.status
+            : (chosen?.kind ?? currentDraft.status),
           projectStatus:
             currentDraft.requestId || waitingForStatuses
               ? currentDraft.projectStatus
@@ -820,6 +858,7 @@ function RecoveredCreateTicketDialog({
             {(types.length > 0 || chosenTypeId) && (
               <DraftPropertyPicker
                 label="Type"
+                {...(!chosenTypeId && { buttonText: "Type" })}
                 display={
                   chosenType?.name ??
                   (chosenTypeId ? "Unavailable type" : "No type")
@@ -828,7 +867,7 @@ function RecoveredCreateTicketDialog({
                   chosenType ? (
                     <TicketTypeMark type={chosenType} iconOnly />
                   ) : (
-                    <DesktopIcon name="Tag" size={14} />
+                    <DesktopIcon name="Shapes" size={14} />
                   )
                 }
                 selected={chosenTypeId ?? ""}
@@ -846,8 +885,8 @@ function RecoveredCreateTicketDialog({
               display={chosen?.name ?? draft.status}
               icon={
                 <StatusIcon
-                  status={draft.status}
-                  own={chosen && namedStatus(chosen)}
+                  status={chosen?.kind ?? draft.status}
+                  own={ownStatus}
                   decorative
                 />
               }
@@ -859,7 +898,10 @@ function RecoveredCreateTicketDialog({
                 if (choice)
                   update({
                     status: choice.kind,
-                    projectStatus: namedStatus(choice)?.id,
+                    projectStatus: choice.id.startsWith("builtin-")
+                      ? undefined
+                      : namedStatus(choice)?.id,
+                    statusSpecified: true,
                   });
               }}
               options={choices.map((choice) => ({
@@ -887,11 +929,9 @@ function RecoveredCreateTicketDialog({
               onSelect={(project) =>
                 update({
                   project,
-                  projectStatus: statusColumnsFor(
-                    project || null,
-                    projects,
-                    workspaceStatuses,
-                  )?.find(({ id }) => id === draft.projectStatus)?.id,
+                  projectStatus: statusesFor(project)?.find(
+                    ({ id }) => id === draft.projectStatus,
+                  )?.id,
                 })
               }
               options={[

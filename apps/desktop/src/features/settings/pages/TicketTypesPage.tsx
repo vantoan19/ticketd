@@ -4,6 +4,16 @@ import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Tooltip } from "@/components/ui/tooltip";
+import { AgentFace } from "@/features/agents/AgentFace";
+import { agentsRead } from "@/features/agents/reads";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { Plus } from "@/features/settings/icons";
 import {
@@ -16,6 +26,19 @@ import { sectionMeta } from "@/features/settings/settings-sections";
 import { TicketTypeDetails } from "@/features/ticket-types/TicketTypeDetails";
 import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
 import {
+  selectedStatusMoves,
+  StatusMappingRows,
+} from "@/features/workflow/StatusMappingRows";
+import {
+  WorkflowDeviceWarnings,
+  WorkflowSetupReview,
+} from "@/features/workflow/WorkflowSetupReview";
+import { useWorkflowChange } from "@/features/workflow/use-workflow-change";
+import {
+  EVERYDAY_WORKFLOW_ID,
+  type StatusMoves,
+} from "@/lib/api/workflow-contract";
+import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
@@ -27,7 +50,7 @@ import {
   type TicketType,
   type TypeEntries,
 } from "@/lib/api/ticket-types";
-import { useWrote } from "@/lib/workspace-reads";
+import { useRead, useWrote } from "@/lib/workspace-reads";
 import {
   fillWorkflowSetup,
   useWorkflowCounts,
@@ -68,16 +91,28 @@ function CompatibilityWarning({ preview }: { preview: SetupPreview }) {
 export function TicketTypesPage({
   onOpenWorkflow,
 }: {
-  onOpenWorkflow?: () => void;
+  onOpenWorkflow?: (id: string) => void;
 }) {
   const types = useWorkflowSetup();
   const counts = useWorkflowCounts(null);
+  const agents = useRead(agentsRead, null, {
+    active:
+      types.value?.ticket_types.some(({ agent_id }) => !!agent_id) ?? false,
+  }).value;
   const wrote = useWrote();
   const line = useStatusLine();
   const [selected, setSelected] = useState<string | null>(null);
   const [returned, setReturned] = useState(false);
   const [review, setReview] = useState<Review | null>(null);
   const [name, setName] = useState("");
+  const [workflowChoice, setWorkflowChoice] = useState(EVERYDAY_WORKFLOW_ID);
+  const [workflowName, setWorkflowName] = useState("");
+  const newWorkflowId = useRef<string | null>(null);
+  const [moves, setMoves] = useState<StatusMoves>({});
+  const follow = useWorkflowChange();
+  const workflows = (types.value?.workflows ?? []).filter(
+    ({ project_id }) => project_id === null,
+  );
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
@@ -93,6 +128,10 @@ export function TicketTypesPage({
 
   function openReview(next: Review) {
     setName("");
+    setWorkflowChoice(EVERYDAY_WORKFLOW_ID);
+    setWorkflowName("");
+    newWorkflowId.current = null;
+    setMoves({});
     setFailure(null);
     setReview(next);
   }
@@ -131,38 +170,46 @@ export function TicketTypesPage({
     });
   }
 
-  async function apply(review: Review, change: SetupChange) {
+  async function apply(review: Review, changes: SetupChange[]) {
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
     setFailure(null);
     try {
       const needsPreview =
-        review.kind === "delete" || types.value?.ticket_types.length === 0;
+        review.kind === "delete" ||
+        types.value?.ticket_types.length === 0 ||
+        workflowChoice === "new";
       let preview = review.preview;
       if (!preview && needsPreview) {
-        preview = await ticketTypesClient.preview({ changes: [change] });
+        preview = await ticketTypesClient.preview({ changes });
         if (
           review.kind === "delete" ||
+          preview.requires_review ||
           preview.older_devices.length ||
           preview.inactive_devices.length
         ) {
           setReview({ ...review, preview });
+          setMoves({});
           return;
         }
       }
       const answer = await changeSetup({
-        changes: [change],
+        changes,
         ...(preview && { basis: preview.basis }),
+        ...(preview?.mappings.length && {
+          moves: selectedStatusMoves(preview.mappings, moves),
+        }),
       });
       if (answer.kind === "review") {
         setReview({ ...review, preview: answer });
+        setMoves({});
         return;
       }
       void refresh(answer.setup);
-      if (review.kind === "create" && change.kind === "save_type") {
+      if (review.kind === "create") {
         const created = answer.setup.ticket_types.find(
-          (type) => type.name === change.entries.name,
+          (type) => type.name === name.trim(),
         );
         if (created) setSelected(created.id);
       }
@@ -206,12 +253,40 @@ export function TicketTypesPage({
   const title = deleting ? `Delete ${review.type.name}?` : "New ticket type";
   const submit = () => {
     if (!review) return;
-    void apply(
-      review,
-      review.kind === "delete"
-        ? { kind: "delete_type", id: review.type.id }
-        : { kind: "save_type", id: null, entries: { name: name.trim() } },
-    );
+    if (review.kind === "delete") {
+      void apply(review, [{ kind: "delete_type", id: review.type.id }]);
+      return;
+    }
+    const typeName = name.trim();
+    if (!typeName) return;
+    const changes: SetupChange[] = [
+      { kind: "save_type", id: null, entries: { name: typeName } },
+    ];
+    if (workflowChoice === "new") {
+      if (!workflowName.trim()) return;
+      const id = (newWorkflowId.current ??= crypto.randomUUID());
+      changes.push(
+        { kind: "save_workflow", id, name: workflowName.trim() },
+        {
+          kind: "save_step",
+          workflow: id,
+          entries: { name: "Todo", kind: "Todo", start: true },
+        },
+        {
+          kind: "save_step",
+          workflow: id,
+          entries: { name: "Done", kind: "Done" },
+        },
+        { kind: "follow", ticket_type: typeName, workflow: id },
+      );
+    } else if (workflowChoice !== EVERYDAY_WORKFLOW_ID) {
+      changes.push({
+        kind: "follow",
+        ticket_type: typeName,
+        workflow: workflowChoice,
+      });
+    }
+    void apply(review, changes);
   };
 
   return (
@@ -241,8 +316,19 @@ export function TicketTypesPage({
           onDelete={() => {
             const next = { kind: "delete", type } as const;
             openReview(next);
-            void apply(next, { kind: "delete_type", id: type.id });
+            void apply(next, [{ kind: "delete_type", id: type.id }]);
           }}
+          workflows={workflows}
+          onFollow={(workflow, workflowName) =>
+            void follow.apply({
+              request: {
+                changes: [{ kind: "follow", ticket_type: type.id, workflow }],
+              },
+              title: `Use ${workflowName} for ${type.name}?`,
+              label: "Change workflow",
+              message: `${type.name} now follows ${workflowName}`,
+            })
+          }
           {...(onOpenWorkflow && { onOpenWorkflow })}
         />
       )}
@@ -278,37 +364,57 @@ export function TicketTypesPage({
         {types.value &&
           (types.value.ticket_types.length ? (
             <SettingsList role="list" aria-label="Ticket types">
-              {types.value.ticket_types.map((type) => (
-                <SettingsRow
-                  key={type.id}
-                  role="listitem"
-                  leading={
-                    <SettingsRowTile>
-                      <TagChoiceIcon
-                        color={type.color}
-                        size="tile"
-                        icon={
-                          type.icon
-                            ? { kind: "builtin", glyph: type.icon }
-                            : null
-                        }
-                      />
-                    </SettingsRowTile>
-                  }
-                  title={type.name}
-                  description={type.about}
-                  detail={
-                    counts.value &&
-                    countLabel(counts.value.ticket_types[type.id] ?? 0)
-                  }
-                  openLabel={`Open ${type.name}`}
-                  onOpen={(button) => {
-                    rowOpener.current = button;
-                    setReturned(false);
-                    setSelected(type.id);
-                  }}
-                />
-              ))}
+              {types.value.ticket_types.map((type) => {
+                const agent = agents?.find(({ id }) => id === type.agent_id);
+                return (
+                  <SettingsRow
+                    key={type.id}
+                    role="listitem"
+                    leading={
+                      <SettingsRowTile>
+                        <TagChoiceIcon
+                          color={type.color}
+                          size="tile"
+                          icon={
+                            type.icon
+                              ? { kind: "builtin", glyph: type.icon }
+                              : null
+                          }
+                        />
+                      </SettingsRowTile>
+                    }
+                    title={type.name}
+                    description={type.about}
+                    detail={
+                      <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                        {agent && (
+                          <Tooltip content={agent.name}>
+                            <span
+                              role="img"
+                              aria-label={`Default Agent, ${agent.name}`}
+                            >
+                              <AgentFace agent={agent} size={20} />
+                            </span>
+                          </Tooltip>
+                        )}
+                        {counts.value && (
+                          <span className="text-muted-foreground">
+                            {countLabel(
+                              counts.value.ticket_types[type.id] ?? 0,
+                            )}
+                          </span>
+                        )}
+                      </span>
+                    }
+                    openLabel={`Open ${type.name}`}
+                    onOpen={(button) => {
+                      rowOpener.current = button;
+                      setReturned(false);
+                      setSelected(type.id);
+                    }}
+                  />
+                );
+              })}
             </SettingsList>
           ) : (
             <p className="text-muted-foreground text-sm">
@@ -320,6 +426,23 @@ export function TicketTypesPage({
         </p>
       </SettingsPage>
 
+      {follow.review && (
+        <WorkflowSetupReview
+          key={follow.review.preview.basis}
+          review={follow.review}
+          busy={follow.busy}
+          failure={follow.failure}
+          onClose={follow.cancelReview}
+          onSubmit={(moves) => {
+            const review = follow.review;
+            if (review)
+              void follow.apply(review, { basis: review.preview.basis, moves });
+          }}
+          workflowName={(id) =>
+            workflows.find((workflow) => workflow.id === id)?.name
+          }
+        />
+      )}
       {review && (
         <DialogShell
           open
@@ -343,9 +466,11 @@ export function TicketTypesPage({
               ? hasPreview || failure
                 ? null
                 : "Review the affected tickets first."
-              : name.trim()
-                ? null
-                : "Enter a name for the ticket type."
+              : !name.trim()
+                ? "Enter a name for the ticket type."
+                : workflowChoice === "new" && !workflowName.trim()
+                  ? "Enter a workflow name."
+                  : null
           }
           busy={busy}
           preventDismiss={busy}
@@ -361,19 +486,83 @@ export function TicketTypesPage({
                   : "Tickets keep their other details. This type will be removed from the Workspace."}
             </p>
           ) : (
-            <label className="grid gap-2 text-sm font-medium">
-              Name
-              <Input
-                ref={nameInput}
-                value={name}
-                readOnly={busy}
-                onChange={(event) => {
-                  setName(event.target.value);
-                  setReview({ kind: "create" });
-                  setFailure(null);
-                }}
+            <div className="grid gap-4">
+              <label className="grid gap-2 text-sm font-medium">
+                Name
+                <Input
+                  ref={nameInput}
+                  value={name}
+                  readOnly={busy}
+                  onChange={(event) => {
+                    setName(event.target.value);
+                    setReview({ kind: "create" });
+                    setFailure(null);
+                  }}
+                />
+              </label>
+              <div className="grid gap-2 text-sm font-medium">
+                <span>Workflow</span>
+                <Select
+                  value={workflowChoice}
+                  onValueChange={(choice) => {
+                    setWorkflowChoice(choice);
+                    setReview({ kind: "create" });
+                    setFailure(null);
+                  }}
+                  disabled={busy}
+                >
+                  <SelectTrigger aria-label="Workflow">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={EVERYDAY_WORKFLOW_ID}>
+                      Everyday
+                    </SelectItem>
+                    {workflows
+                      .filter(({ id }) => id !== EVERYDAY_WORKFLOW_ID)
+                      .map(({ id, name }) => (
+                        <SelectItem key={id} value={id}>
+                          {name}
+                        </SelectItem>
+                      ))}
+                    <SelectItem value="new">New workflow…</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              {workflowChoice === "new" && (
+                <label className="grid gap-2 text-sm font-medium">
+                  Workflow name
+                  <Input
+                    value={workflowName}
+                    readOnly={busy}
+                    onChange={(event) => {
+                      setWorkflowName(event.target.value);
+                      setReview({ kind: "create" });
+                      setFailure(null);
+                    }}
+                  />
+                </label>
+              )}
+            </div>
+          )}
+          {review.preview && (
+            <>
+              {!deleting && workflowChoice === "new" ? (
+                <WorkflowDeviceWarnings preview={review.preview} />
+              ) : (
+                <CompatibilityWarning preview={review.preview} />
+              )}
+              <StatusMappingRows
+                mappings={review.preview.mappings}
+                moves={moves}
+                workflowName={(id) =>
+                  workflows.find((workflow) => workflow.id === id)?.name
+                }
+                onChange={(key, value) =>
+                  setMoves((previous) => ({ ...previous, [key]: value }))
+                }
               />
-            </label>
+            </>
           )}
           {deleting && pausedAutomations > 0 && (
             <p className="text-sm">
@@ -382,7 +571,6 @@ export function TicketTypesPage({
                 : `${pausedAutomations} Automations that use this type will switch off.`}
             </p>
           )}
-          {review.preview && <CompatibilityWarning preview={review.preview} />}
         </DialogShell>
       )}
     </>

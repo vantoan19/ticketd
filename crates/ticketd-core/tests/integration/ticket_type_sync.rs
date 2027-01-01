@@ -18,6 +18,7 @@ fn change_setup(workspace: &mut Workspace, request_id: &str, change: SetupChange
     let mut request = SetupRequest {
         changes: vec![change],
         basis: None,
+        moves: Default::default(),
     };
     match workspace.change_setup(request_id, &request).unwrap() {
         SetupAnswer::Applied(applied) => return applied.change,

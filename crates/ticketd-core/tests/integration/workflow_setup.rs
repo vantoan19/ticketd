@@ -45,6 +45,7 @@ fn save(id: Option<String>, entries: TypeEntries) -> SetupRequest {
     SetupRequest {
         changes: vec![SetupChange::SaveType { id, entries }],
         basis: None,
+        moves: Default::default(),
     }
 }
 
@@ -208,6 +209,7 @@ fn delete_rechecks_impact_and_undo_preserves_intervening_type_changes() {
     let mut deleting = SetupRequest {
         changes: vec![SetupChange::DeleteType { id: bug }],
         basis: None,
+        moves: Default::default(),
     };
     let preview = workspace.preview_setup(&deleting).unwrap();
     assert_eq!(preview.affected_tickets, 2);
@@ -353,6 +355,7 @@ fn field_placements_follow_a_renamed_type_and_keep_ticket_values_on_undo() {
             field_ids: vec![field.id.clone()],
         }],
         basis: None,
+        moves: Default::default(),
     };
     let change = applied(workspace.change_setup("placement", &placement).unwrap()).change;
     let mut values = std::collections::BTreeMap::new();
@@ -689,4 +692,366 @@ fn an_automation_can_check_and_set_type_without_starting_another_automation() {
                 && event.actor == WorkspaceActor::Automation)
     );
     assert_eq!(workspace.queue_automation_runs().unwrap(), 0);
+}
+
+#[test]
+fn everyday_is_present_and_accepts_a_named_workflow_in_setup() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let everyday = serde_json::to_value(workspace.workflow_setup().unwrap()).unwrap();
+    assert_eq!(
+        everyday["workflows"][0]["name"], "Everyday",
+        "the settings API exposes the Workspace's existing statuses as Everyday",
+    );
+    let request: SetupRequest = serde_json::from_value(serde_json::json!({
+        "changes": [
+            {"kind": "save_workflow", "name": "Bug Fixing"}
+        ]
+    }))
+    .unwrap();
+    workspace
+        .change_setup("create-bug-fixing", &request)
+        .unwrap();
+    let setup = serde_json::to_value(workspace.workflow_setup().unwrap()).unwrap();
+    assert_eq!(setup["workflows"][1]["name"], "Bug Fixing");
+}
+
+const FIXING: &str = "ec63ace3-25e6-444c-8340-d4617bf4ef65";
+const BUG_QUEUE: &str = "7b1de497-fd55-47fa-87e8-e29b8f0af48b";
+const BUG_FIX: &str = "c337a4d5-b8b1-43fa-8986-9e2d05eca05e";
+const BUG_DONE: &str = "f1293f00-94c7-4342-9473-de89ea34bb65";
+
+fn setup_request(changes: serde_json::Value) -> SetupRequest {
+    serde_json::from_value(serde_json::json!({ "changes": changes })).unwrap()
+}
+
+fn configure_bug_workflow(workspace: &mut Workspace) -> AppliedSetup {
+    let request = setup_request(serde_json::json!([
+        { "kind": "save_type", "entries": { "name": "Bug" } },
+        { "kind": "save_workflow", "id": FIXING, "name": "Bug Fixing" },
+        { "kind": "save_step", "workflow": FIXING, "id": BUG_QUEUE,
+          "entries": { "name": "Triage", "kind": "Todo", "start": true } },
+        { "kind": "save_step", "workflow": FIXING, "id": BUG_FIX,
+          "entries": { "name": "Fixing", "kind": "In progress" } },
+        { "kind": "save_step", "workflow": FIXING, "id": BUG_DONE,
+          "entries": { "name": "Fixed", "kind": "Done" } },
+        { "kind": "follow", "ticket_type": "Bug", "workflow": FIXING }
+    ]));
+    applied(workspace.change_setup("configure-bugs", &request).unwrap())
+}
+
+#[test]
+fn a_type_can_start_in_a_new_workflow_but_a_project_keeps_its_private_statuses() {
+    let (dir, mut workspace) = work();
+    let project = workspace
+        .create_project("Private", dir.path().to_str().unwrap())
+        .unwrap();
+    workspace
+        .add_project_status(
+            &project.id,
+            "Private Queue",
+            Status::Todo,
+            TicketTagColor::Teal,
+            None,
+        )
+        .unwrap();
+    configure_bug_workflow(&mut workspace);
+
+    let bug = workspace
+        .create_ticket_with_patch("Broken link", None, None, patch(Some("Bug")))
+        .unwrap();
+    assert_eq!(bug.project_status.as_ref().unwrap().id, BUG_QUEUE);
+    assert_eq!(bug.place.as_ref().unwrap().workflow.id, FIXING);
+    assert_eq!(bug.place.as_ref().unwrap().step.name, "Triage");
+    let ordinary = workspace.create_ticket("Ordinary ticket").unwrap();
+    assert!(ordinary.place.is_none());
+    let private = workspace
+        .create_ticket_with_patch("Private bug", Some(&project.id), None, patch(Some("Bug")))
+        .unwrap();
+    assert!(private.place.is_none());
+    assert_ne!(private.project_status.unwrap().id, BUG_QUEUE);
+
+    let reviewed = workspace
+        .change_ticket(
+            &bug.reference,
+            TicketPatch {
+                status: Some(Status::InReview),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(reviewed.status, Status::InReview);
+    assert!(reviewed.project_status.is_none());
+    assert_eq!(reviewed.place.unwrap().step.name, "In review");
+}
+
+#[test]
+fn following_a_workflow_reviews_each_status_and_undoes_the_move() {
+    let (_dir, mut workspace) = work();
+    configure_bug_workflow(&mut workspace);
+    let bug = workspace
+        .create_ticket_with_patch("Broken link", None, None, patch(Some("Bug")))
+        .unwrap();
+    let bug = workspace
+        .change_ticket(
+            &bug.reference,
+            TicketPatch {
+                project_status: Some("Fixing".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut request = setup_request(serde_json::json!([
+        { "kind": "follow", "ticket_type": "Bug", "workflow": null }
+    ]));
+    let SetupAnswer::Review(preview) = workspace.change_setup("preview-follow", &request).unwrap()
+    else {
+        panic!("changing the Workflow of a type with tickets requires review");
+    };
+    assert_eq!(preview.affected_tickets, 1);
+    assert_eq!(preview.mappings[0].source.id, BUG_FIX);
+    assert_eq!(
+        workspace
+            .show_ticket(&bug.reference)
+            .unwrap()
+            .place
+            .unwrap()
+            .step
+            .id,
+        BUG_FIX
+    );
+    request.basis = Some(preview.basis);
+    let change = applied(workspace.change_setup("apply-follow", &request).unwrap());
+    let changed = workspace.show_ticket(&bug.reference).unwrap();
+    assert!(changed.place.is_none());
+    assert_eq!(changed.status, Status::InProgress);
+    let undone = workspace.undo_setup("undo-follow", &change.change).unwrap();
+    assert_eq!(undone.restored_tickets, 1);
+    assert_eq!(
+        workspace
+            .show_ticket(&bug.reference)
+            .unwrap()
+            .place
+            .unwrap()
+            .step
+            .id,
+        BUG_FIX
+    );
+}
+
+#[test]
+fn a_reviewed_type_move_asks_once_and_guarded_undo_keeps_a_later_status() {
+    use ticketd_core::{ReviewedTicketsAnswer, ReviewedTicketsRequest, TicketDestination};
+
+    let (_dir, mut workspace) = work();
+    configure_bug_workflow(&mut workspace);
+    let statuses = workspace
+        .add_workspace_status(
+            "Investigating",
+            Status::InProgress,
+            TicketTagColor::Teal,
+            None,
+        )
+        .unwrap();
+    let investigating = statuses
+        .statuses
+        .iter()
+        .find(|status| status.name == "Investigating")
+        .unwrap()
+        .id
+        .clone()
+        .unwrap();
+    let mut references = Vec::new();
+    for title in ["Broken link", "Wrong date"] {
+        let ticket = workspace.create_ticket(title).unwrap();
+        workspace
+            .change_ticket(
+                &ticket.reference,
+                TicketPatch {
+                    project_status: Some(investigating.clone()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        references.push(ticket.reference);
+    }
+    let mut request = ReviewedTicketsRequest {
+        tickets: references.clone(),
+        to: TicketDestination::Type(Some("Bug".into())),
+        basis: None,
+        moves: Default::default(),
+    };
+    let ReviewedTicketsAnswer::Asks { basis, mappings } = workspace
+        .reviewed_change_tickets("ask-type", &request)
+        .unwrap()
+    else {
+        panic!("different status names require a choice");
+    };
+    assert_eq!(mappings.len(), 1);
+    assert_eq!(mappings[0].count, 2);
+    assert_eq!(mappings[0].suggested.id, BUG_FIX);
+    assert!(
+        workspace
+            .show_ticket(&references[0])
+            .unwrap()
+            .ticket_type
+            .is_none()
+    );
+    request.basis = Some(basis);
+    let ReviewedTicketsAnswer::Applied(applied) = workspace
+        .reviewed_change_tickets("apply-type", &request)
+        .unwrap()
+    else {
+        panic!("confirmed review should move both tickets");
+    };
+    assert!(
+        applied
+            .tickets
+            .iter()
+            .all(|ticket| ticket.project_status.as_ref().unwrap().id == BUG_FIX)
+    );
+    workspace
+        .change_ticket(
+            &references[0],
+            TicketPatch {
+                status: Some(Status::Done),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let undone = workspace
+        .undo_change_tickets("undo-type", &applied.change)
+        .unwrap();
+    assert_eq!(undone.skipped_tickets, [references[0].clone()]);
+    assert_eq!(
+        undone.tickets[0].project_status.as_ref().unwrap().id,
+        investigating
+    );
+}
+
+#[test]
+fn deletion_protects_everyday_and_the_last_done_and_moves_trashed_tickets() {
+    let (_dir, mut workspace) = work();
+    let setup = configure_bug_workflow(&mut workspace);
+    let everyday = setup
+        .setup
+        .workflows
+        .iter()
+        .find(|workflow| workflow.name == "Everyday")
+        .unwrap();
+    let protected =
+        setup_request(serde_json::json!([{ "kind": "delete_workflow", "id": everyday.id }]));
+    assert!(workspace.preview_setup(&protected).is_err());
+    let last_done = setup_request(serde_json::json!([{ "kind": "delete_step", "id": BUG_DONE }]));
+    assert!(workspace.preview_setup(&last_done).is_err());
+
+    let bug = workspace
+        .create_ticket_with_patch("Deleted ticket", None, None, patch(Some("Bug")))
+        .unwrap();
+    workspace.set_trashed(&bug.reference, true, None).unwrap();
+    let mut delete =
+        setup_request(serde_json::json!([{ "kind": "delete_workflow", "id": FIXING }]));
+    let preview = workspace.preview_setup(&delete).unwrap();
+    assert_eq!(preview.affected_tickets, 1);
+    assert_eq!(preview.mappings[0].count, 1);
+    delete.basis = Some(preview.basis);
+    let change = applied(
+        workspace
+            .change_setup("delete-bug-workflow", &delete)
+            .unwrap(),
+    );
+    assert!(
+        workspace
+            .show_ticket(&bug.reference)
+            .unwrap()
+            .place
+            .is_none()
+    );
+    let undone = workspace
+        .undo_setup("undo-bug-workflow", &change.change)
+        .unwrap();
+    assert_eq!(undone.restored_tickets, 1);
+    assert_eq!(
+        workspace
+            .show_ticket(&bug.reference)
+            .unwrap()
+            .place
+            .unwrap()
+            .workflow
+            .id,
+        FIXING
+    );
+}
+
+#[test]
+fn moving_2500_tickets_rolls_back_on_a_late_failure_and_succeeds_as_one_setup_change() {
+    let (dir, mut workspace) = work();
+    let applied_setup = configure_bug_workflow(&mut workspace);
+    let type_id = &applied_setup.setup.ticket_types[0].id;
+    let raw = Connection::open(dir.path().join("workspace.sqlite3")).unwrap();
+    raw.execute(
+        "WITH RECURSIVE series(n) AS (VALUES (1) UNION ALL SELECT n + 1 FROM series WHERE n < 10000)
+         INSERT INTO tickets (id, reference, title, status, chosen_type, type_id, project_status_id)
+         SELECT printf('fixture-%05d', n), printf('T-ZZ%d', n), 'Workflow fixture', 'In progress',
+            CASE WHEN n <= 2500 THEN ?1 END,
+            CASE WHEN n <= 2500 THEN ?1 END,
+            CASE WHEN n <= 2500 THEN ?2 END
+         FROM series",
+        [type_id, &BUG_FIX.to_owned()],
+    ).unwrap();
+    let page = workspace
+        .find_ticket_rows(&TicketFilter {
+            project_statuses: vec![BUG_FIX.into()],
+            limit: 50,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(page.len(), 50);
+    assert!(
+        page.iter()
+            .all(|ticket| ticket.project_status.as_ref().unwrap().id == BUG_FIX)
+    );
+
+    let mut request = setup_request(serde_json::json!([
+        { "kind": "follow", "ticket_type": "Bug", "workflow": null }
+    ]));
+    let preview = workspace.preview_setup(&request).unwrap();
+    assert_eq!(preview.affected_tickets, 2500);
+    assert_eq!(preview.mappings.len(), 1);
+    request.basis = Some(preview.basis);
+    raw.execute_batch(
+        "CREATE TRIGGER fixture_fail_last_move BEFORE UPDATE OF project_status_id ON tickets
+         WHEN OLD.reference = 'T-ZZ2500' AND OLD.project_status_id IS NOT NEW.project_status_id
+         BEGIN SELECT RAISE(ABORT, 'fixture failure during a setup change'); END;",
+    )
+    .unwrap();
+    assert!(workspace.change_setup("many-moves-fail", &request).is_err());
+    assert_eq!(
+        workspace.workflow_counts(None).unwrap().steps[BUG_FIX],
+        2500
+    );
+    assert_eq!(
+        workspace.ticket_type("Bug").unwrap().workflow_id.as_deref(),
+        Some(FIXING)
+    );
+
+    raw.execute_batch("DROP TRIGGER fixture_fail_last_move")
+        .unwrap();
+    let changed = applied(workspace.change_setup("many-moves", &request).unwrap());
+    assert_eq!(changed.affected_tickets, 2500);
+    assert!(
+        !workspace
+            .workflow_counts(None)
+            .unwrap()
+            .steps
+            .contains_key(BUG_FIX)
+    );
+    let undone = workspace
+        .undo_setup("undo-many-moves", &changed.change)
+        .unwrap();
+    assert_eq!(undone.restored_tickets, 2500);
+    assert_eq!(
+        workspace.workflow_counts(None).unwrap().steps[BUG_FIX],
+        2500
+    );
 }

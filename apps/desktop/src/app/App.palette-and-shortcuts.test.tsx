@@ -664,12 +664,14 @@ test("the Project palette checks the current assignment before treating the sele
     { id: "other", name: "Another Project", path: "", paths: [] },
   ];
   let current = { ...listed, project_id: "original" };
-  const change = vi.fn().mockReturnValue(listed);
+  const change = vi
+    .fn()
+    .mockReturnValue({ kind: "applied", change: "moved", tickets: [listed] });
   bridge.invoke.mockImplementation((command: string, args?: object) => {
     if (command === "find_tickets") return [listed];
     if (command === "show_ticket") return current;
     if (command === "list_projects") return projects;
-    if (command === "change_ticket") return change(args);
+    if (command === "change_tickets") return change(args);
     return bridgeDefault(command, args);
   });
   render(<App />);
@@ -688,7 +690,12 @@ test("the Project palette checks the current assignment before treating the sele
   fireEvent.keyDown(input, { key: "Enter" });
   await waitFor(() =>
     expect(change).toHaveBeenCalledWith(
-      expect.objectContaining({ patch: { project_id: "original" } }),
+      expect.objectContaining({
+        request: {
+          tickets: ["T-FV1"],
+          to: { kind: "project", id: "original" },
+        },
+      }),
     ),
   );
 });

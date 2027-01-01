@@ -2,7 +2,7 @@ use std::io::Write;
 
 use ticketd_core::{Ticket, Workspace, sync::SyncDevice};
 
-use crate::{TypesCommand, output};
+use crate::{TypesCommand, WorkflowsCommand, output};
 
 pub(crate) fn run(
     command: Option<TypesCommand>,
@@ -19,6 +19,48 @@ pub(crate) fn run(
         write_device_warning(&mut std::io::stderr().lock(), &older, &inactive)?;
     }
     output::write_json(output, &types)
+}
+
+pub(crate) fn workflows(
+    command: Option<WorkflowsCommand>,
+    workspace: &Workspace,
+    project: Option<&str>,
+    output: &mut impl Write,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let workflows = workspace.workflows(project)?;
+    if let Some(WorkflowsCommand::Show { name }) = command {
+        let key = name.trim().to_lowercase();
+        let mut matches = workflows
+            .iter()
+            .filter(|workflow| workflow.id == name || workflow.name.to_lowercase() == key);
+        let found = matches
+            .next()
+            .ok_or_else(|| format!("No Workflow named {name:?}"))?;
+        if matches.next().is_some() {
+            return Err(
+                format!("More than one Workflow is named {name:?}. Choose one by ID.").into(),
+            );
+        }
+        return output::write_json(output, found);
+    }
+
+    let (older, inactive) = workspace.named_workflow_compatibility_devices()?;
+    let mut stderr = std::io::stderr().lock();
+    if !older.is_empty() {
+        writeln!(
+            stderr,
+            "Update ticketd on {} before adding a named Workflow.",
+            device_names(&older)
+        )?;
+    }
+    if !inactive.is_empty() {
+        writeln!(
+            stderr,
+            "These computers have not synced recently. Check for an update on {}.",
+            device_names(&inactive)
+        )?;
+    }
+    output::write_json(output, &workflows)
 }
 
 fn write_device_warning(
@@ -58,6 +100,10 @@ pub(crate) fn write_ticket_text(
     writeln!(output, "{} · {}", ticket.reference, ticket.title)?;
     if let Some(ticket_type) = &ticket.ticket_type {
         writeln!(output, "Ticket type: {}", ticket_type.name)?;
+    }
+    if let Some(place) = &ticket.place {
+        writeln!(output, "Workflow: {}", place.workflow.name)?;
+        writeln!(output, "Status: {}", place.step.name)?;
     }
     if !ticket.body.is_empty() {
         writeln!(output, "\n{}", ticket.body)?;

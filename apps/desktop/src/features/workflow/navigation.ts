@@ -11,10 +11,16 @@ export type StatusFlowIntent =
       beside: StatusReference;
       after: boolean;
     };
+export type WorkflowDestination = { id: string; step?: string };
 export type NavigateWorkflow = (
   scope:
     | string
-    | { tab?: WorkflowTab; field?: string; statusEdit?: StatusFlowIntent },
+    | {
+        tab?: WorkflowTab;
+        field?: string;
+        statusEdit?: StatusFlowIntent;
+        destination?: WorkflowDestination;
+      },
   step?: string,
 ) => void;
 

@@ -57,3 +57,13 @@ export const agentsStarted = (automation: Automation): string[] =>
   flow(automation.steps).flatMap((step) =>
     step.kind === "run_agent" && step.agent_id ? [step.agent_id] : [],
   );
+
+/** Agents an enabled, ready Automation can start when tickets reach this step. */
+export function enabledAgentsAt(
+  automations: readonly Automation[],
+  place: Place,
+) {
+  return startsAt(automations, place)
+    .filter(({ enabled, problems }) => enabled && problems.length === 0)
+    .flatMap(agentsStarted);
+}

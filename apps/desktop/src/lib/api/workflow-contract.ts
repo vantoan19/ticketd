@@ -1,0 +1,79 @@
+import { g, type Infer } from "@/lib/wire-guard";
+import type { TicketStatus } from "@/lib/statuses";
+import { statusSchema } from "./client";
+import { lazySchema } from "./lazy-schema";
+import { colorSchema, type TicketTagColor } from "./ticket-tag-groups";
+import { ticketTypeRefSchema } from "./ticket-type-ref";
+
+export const EVERYDAY_WORKFLOW_ID = "00000000-0000-4000-8000-000000000001";
+
+const workflowIdentitySchema = g.object({ id: g.string(), name: g.string() });
+const statusChoiceSchema = lazySchema(() =>
+  workflowIdentitySchema.extend({ kind: statusSchema, color: colorSchema }),
+);
+const workflowStepSchema = lazySchema(() =>
+  statusChoiceSchema.extend({ default: g.boolean(), start: g.boolean() }),
+);
+export const workflowSchema = lazySchema(() =>
+  workflowIdentitySchema.extend({
+    about: g.string(),
+    project_id: g.string().nullable(),
+    copy_of: g.string().nullable(),
+    steps: g.array(workflowStepSchema),
+  }),
+);
+export const ticketPlaceSchema = lazySchema(() =>
+  g.object({
+    workflow: workflowIdentitySchema,
+    step: workflowStepSchema,
+    ticket_type: ticketTypeRefSchema.nullable(),
+  }),
+);
+export const mappingGroupSchema = lazySchema(() =>
+  g.object({
+    key: g.string(),
+    source: statusChoiceSchema,
+    workflow_id: g.string(),
+    count: g.number().int().nonnegative(),
+    suggested: statusChoiceSchema,
+    choices: g.array(statusChoiceSchema),
+  }),
+);
+
+export type Workflow = Infer<typeof workflowSchema>;
+export type WorkflowStep = Infer<typeof workflowStepSchema>;
+export type MappingGroup = Infer<typeof mappingGroupSchema>;
+export type StatusMoves = Record<string, string>;
+
+export type WorkflowChange =
+  | {
+      kind: "save_workflow";
+      id?: string | null;
+      from?: string | null;
+      name?: string;
+      about?: string;
+    }
+  | { kind: "delete_workflow"; id: string; types_follow?: string | null }
+  | { kind: "follow"; ticket_type: string; workflow: string | null }
+  | {
+      kind: "save_step";
+      workflow: string;
+      id?: string | null;
+      entries: {
+        name?: string;
+        kind?: TicketStatus;
+        color?: TicketTagColor;
+        default?: boolean;
+        start?: boolean;
+      };
+    }
+  | { kind: "delete_step"; id: string }
+  | { kind: "order_steps"; workflow: string; steps: string[] };
+
+export type MoveDestination = { kind: "type" | "project"; id: string | null };
+export type TicketMoveRequest = {
+  tickets: string[];
+  to: MoveDestination;
+  basis?: string;
+  moves?: StatusMoves;
+};

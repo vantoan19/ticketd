@@ -4,6 +4,14 @@ import { invoke } from "./bridge-failure";
 import { ticketSchema } from "./client";
 import { lazySchema } from "./lazy-schema";
 import { ticketTypeRefSchema } from "./ticket-type-ref";
+import {
+  mappingGroupSchema,
+  workflowSchema,
+  type StatusMoves,
+  type TicketMoveRequest,
+  type WorkflowChange,
+} from "./workflow-contract";
+import type { SetupChange as WireSetupChange } from "./bindings/SetupChange";
 import type { ChangeTicketsRequest } from "./bindings/ChangeTicketsRequest";
 import type { SetupAnswer as WireSetupAnswer } from "./bindings/SetupAnswer";
 import type { SetupPreview as WireSetupPreview } from "./bindings/SetupPreview";
@@ -16,7 +24,7 @@ import type { ValidatedWire } from "./validated-wire";
 
 export type { TicketTypeRef } from "./ticket-type-ref";
 export type { ChangeTicketsRequest } from "./bindings/ChangeTicketsRequest";
-export type { SetupChange } from "./bindings/SetupChange";
+export type SetupChange = WireSetupChange | WorkflowChange;
 export type { TypeEntries } from "./bindings/TypeEntries";
 
 const ticketTypeSchema = lazySchema(() =>
@@ -25,12 +33,15 @@ const ticketTypeSchema = lazySchema(() =>
     description: g.string(),
     agent_id: g.string().nullable(),
     instructions: g.string(),
+    workflow_id: g.string().nullable().default(null),
   }),
 );
 export type TicketType = ValidatedWire<typeof ticketTypeSchema, WireTicketType>;
 
 // Rust also accepts an omitted Option at this boundary.
-export type SetupRequest = Omit<WireSetupRequest, "basis"> & {
+export type SetupRequest = Omit<WireSetupRequest, "basis" | "changes"> & {
+  changes: SetupChange[];
+  moves?: StatusMoves;
   basis?: NonNullable<WireSetupRequest["basis"]>;
 };
 
@@ -40,6 +51,7 @@ const setupSchema = lazySchema(() =>
     deleted_ticket_types: g
       .array(g.object({ id: g.string(), name: g.string() }))
       .optional(),
+    workflows: g.array(workflowSchema).default(() => []),
   }),
 );
 export type WorkflowSetup = ValidatedWire<
@@ -50,6 +62,9 @@ export type WorkflowSetup = ValidatedWire<
 const countsSchema = lazySchema(() =>
   g.object({
     ticket_types: g.record(g.string(), g.number().int().nonnegative()),
+    steps: g
+      .record(g.string(), g.number().int().nonnegative())
+      .default(() => ({})),
   }),
 );
 
@@ -58,6 +73,9 @@ const previewSchema = lazySchema(() =>
     basis: g.string(),
     affected_tickets: g.number().int().nonnegative(),
     affected_automations: g.number().int().nonnegative().optional(),
+    requires_review: g.boolean().default(false),
+    mappings: g.array(mappingGroupSchema).default(() => []),
+    automations_paused: g.number().int().nonnegative().default(0),
     older_devices: g.array(syncDeviceSchema),
     inactive_devices: g.array(syncDeviceSchema),
   }),
@@ -88,6 +106,16 @@ const undoneSchema = lazySchema(() =>
 
 const changedTicketsSchema = lazySchema(() =>
   g.object({ tickets: g.array(ticketSchema), change: g.string() }),
+);
+const ticketMoveAnswerSchema = lazySchema(() =>
+  g.discriminatedUnion("kind", [
+    changedTicketsSchema.extend({ kind: g.literal("applied") }),
+    g.object({
+      kind: g.literal("asks"),
+      basis: g.string(),
+      mappings: g.array(mappingGroupSchema),
+    }),
+  ]),
 );
 const undoneTicketsSchema = lazySchema(() =>
   g.object({
@@ -126,6 +154,11 @@ export const ticketTypesClient = {
   },
   async changeTickets(requestId: string, request: ChangeTicketsRequest) {
     return changedTicketsSchema.parse(
+      await invoke("change_tickets", { requestId, request }),
+    );
+  },
+  async moveTickets(requestId: string, request: TicketMoveRequest) {
+    return ticketMoveAnswerSchema.parse(
       await invoke("change_tickets", { requestId, request }),
     );
   },
