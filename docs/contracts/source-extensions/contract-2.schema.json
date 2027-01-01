@@ -861,6 +861,21 @@
         "reference"
       ]
     },
+    "ItemName": {
+      "type": "object",
+      "properties": {
+        "many": {
+          "type": "string"
+        },
+        "one": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "one",
+        "many"
+      ]
+    },
     "JsonRpc": {
       "type": "string",
       "enum": [
@@ -1743,6 +1758,18 @@
             "separator": "",
             "separator_in_number": false
           }
+        },
+        "item_name": {
+          "description": "What this source calls its items, for one and for many. ticketd says\n\"issues\" without it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "pull_request_link": {
           "anyOf": [

@@ -29,6 +29,16 @@ pub struct SourcePresentation {
     /// Website link offered from a saved connection's sync status.
     pub connection_link: Option<ConnectionLink>,
     pub hosts: Vec<String>,
+    /// What this source calls its items, for one and for many. ticketd says
+    /// "issues" without it.
+    pub item_name: Option<ItemName>,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ItemName {
+    pub one: String,
+    pub many: String,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]

@@ -42,11 +42,31 @@ const identitySchema = lazySchema(() =>
 );
 export type PluginIdentity = z.output<typeof identitySchema>;
 
+const itemNameSchema = lazySchema(() =>
+  z.object({ one: z.string(), many: z.string() }),
+);
+
+/** Data URLs of a PNG or SVG, ready for an image element. In a folder's `logo` they are file paths. */
+const logoSchema = lazySchema(() =>
+  z.object({ light: z.string(), dark: z.string().nullable() }),
+);
+export type PluginLogo = z.output<typeof logoSchema>;
+
+/** The plugin's images. A server without its own logo uses the plugin's. */
+const logosSchema = lazySchema(() =>
+  z.object({
+    plugin: logoSchema.nullable(),
+    servers: z.record(z.string(), logoSchema),
+  }),
+);
+export type PluginLogos = z.output<typeof logosSchema>;
+
 const folderSchema = lazySchema(() =>
   identitySchema.extend({
     name: z.string(),
     description: z.string().optional(),
     warnings: z.array(z.string()),
+    logo: logoSchema.optional(),
     servers: z.array(
       z.object({
         name: z.string(),
@@ -64,7 +84,14 @@ const folderSchema = lazySchema(() =>
             now: z.string().optional(),
           }),
         ),
-        tickets: z.object({ id: z.string(), place: z.string() }).nullable(),
+        tickets: z
+          .object({
+            id: z.string(),
+            place: z.string(),
+            items: itemNameSchema.optional(),
+          })
+          .nullable(),
+        logo: logoSchema.optional(),
         address: z.string().nullable(),
         program: pluginProgramSchema.nullable(),
       }),
@@ -76,8 +103,17 @@ const installedSchema = lazySchema(() =>
   z.object({
     folder: folderSchema,
     connectors: z
-      .record(z.string(), z.object({ id: z.string(), name: z.string() }))
+      .record(
+        z.string(),
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          /** The connector's own logo, else the plugin's. */
+          logo: logoSchema.nullable().optional(),
+        }),
+      )
       .optional(),
+    logos: logosSchema.optional(),
     origin: z.string(),
     revision: z.string(),
     approval_id: z.string().min(1),
@@ -94,9 +130,17 @@ const changesSchema = lazySchema(() =>
   z.object({
     previous: identitySchema.optional(),
     changed_files: z.int().nonnegative(),
+    logo_changed: z.boolean().optional(),
     servers: z.array(
       z.object({
         name: z.string(),
+        logo_changed: z.boolean().optional(),
+        items: z
+          .object({
+            before: itemNameSchema.nullable(),
+            after: itemNameSchema.nullable(),
+          })
+          .optional(),
         new_tools: z.array(z.string()),
         changed_tools: z.array(z.string()),
         removed_tools: z.array(z.string()),
@@ -117,6 +161,7 @@ const changesSchema = lazySchema(() =>
 const previewSchema = lazySchema(() =>
   z.object({
     folder: folderSchema,
+    logos: logosSchema.optional(),
     origin: z.string(),
     bundle: z.boolean().optional(),
     update: changesSchema.optional(),
@@ -133,6 +178,7 @@ const updateSchema = lazySchema(() =>
     approval_id: z.string().min(1),
     changes: changesSchema,
     folder: folderSchema,
+    logos: logosSchema.optional(),
   }),
 );
 
