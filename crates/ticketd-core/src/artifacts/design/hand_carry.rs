@@ -3,7 +3,7 @@
 //! Nothing is written: the answer is worked out from the draft as it was kept, so a
 //! second newer version runs the same step again (ADR 0083).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     ARTIFACT_DESIGN_MEMBER, CombineChoice, CombineSide, DesignEdit, DesignPosition, DesignThing,
@@ -22,6 +22,10 @@ pub(super) type Decisions = BTreeMap<String, CombineSide>;
 pub(super) struct Carried {
     pub steps: Vec<Vec<DesignEdit>>,
     pub choices: Vec<CombineChoice>,
+    /// By choice: the words as they were before both changes, where words were changed.
+    pub was: BTreeMap<String, String>,
+    /// The choices that are about the words of a button.
+    pub buttons: BTreeSet<String>,
 }
 
 enum Outcome {
@@ -40,6 +44,9 @@ struct Onto<'a> {
     was: String,
     pages: Pages,
     decisions: &'a Decisions,
+    /// What `Carried` says about the questions.
+    words_were: BTreeMap<String, String>,
+    buttons: BTreeSet<String>,
 }
 
 fn entries(list: &str, key: &str) -> Vec<String> {
@@ -198,7 +205,15 @@ impl Onto<'_> {
         let theirs = now.as_deref().unwrap_or_default();
         let mut choice = question("text", &target, title, to, theirs);
         choice.screens.push(screen.clone());
-        Ok(self.ask(choice, mine))
+        let asked = self.ask(choice, mine);
+        if let Outcome::Ask(choice) = &asked {
+            self.words_were.insert(choice.id.clone(), from.clone());
+            let element = address.rsplit(" > ").next().unwrap_or_default();
+            if element.starts_with("button:") {
+                self.buttons.insert(choice.id.clone());
+            }
+        }
+        Ok(asked)
     }
 
     /// A value a control set. It goes along where the property still says what it said.
@@ -275,7 +290,7 @@ impl Onto<'_> {
 
     /// A section title or a note: its words are changed or it is removed (`to: None`).
     fn words(
-        &self,
+        &mut self,
         thing: DesignThing,
         id: &str,
         from: &str,
@@ -332,7 +347,11 @@ impl Onto<'_> {
             return Outcome::Keep(made(&now));
         }
         let choice = question(subject, id, title, to.unwrap_or_default(), &now);
-        self.ask(choice, Some(made(&now)))
+        let asked = self.ask(choice, Some(made(&now)));
+        if let Outcome::Ask(choice) = &asked {
+            self.words_were.insert(choice.id.clone(), from.to_owned());
+        }
+        asked
     }
 
     /// `person` is false for the places written down along with what the person did:
@@ -449,6 +468,8 @@ impl Workspace {
             members,
             pages: Pages::new(),
             decisions,
+            words_were: BTreeMap::new(),
+            buttons: BTreeSet::new(),
         };
         debug_assert!(
             onto.members
@@ -461,6 +482,8 @@ impl Workspace {
         let mut carried = Carried {
             steps: Vec::new(),
             choices: Vec::new(),
+            was: BTreeMap::new(),
+            buttons: BTreeSet::new(),
         };
         for step in steps {
             let mut kept = Vec::new();
@@ -486,6 +509,8 @@ impl Workspace {
                 carried.steps.push(kept);
             }
         }
+        carried.was = onto.words_were;
+        carried.buttons = onto.buttons;
         Ok(carried)
     }
 }

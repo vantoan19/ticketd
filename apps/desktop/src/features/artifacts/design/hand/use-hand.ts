@@ -202,6 +202,7 @@ export function useHand({
             : said,
       choices,
       number: here ? hand!.version_number : null,
+      draft: here ? hand! : null,
       reviewing,
       review: (open) => setClosed(open ? "" : question),
       decide: (choice, side) =>

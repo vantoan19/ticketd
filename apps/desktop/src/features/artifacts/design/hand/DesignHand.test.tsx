@@ -53,6 +53,9 @@ function backend({ steps = [] as Edit[][] } = {}) {
           version_number: 1,
           carried_from: null,
           choices: [],
+          by: null,
+          was: {},
+          buttons: [],
           steps: [...kept],
           redo: false,
         }
