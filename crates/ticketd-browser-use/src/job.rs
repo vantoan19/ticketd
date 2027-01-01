@@ -1462,14 +1462,20 @@ impl Room {
         self.page
             .answer_with(if confirm { Answers::Yes } else { Answers::No });
         let downloads = self.page.downloads();
-        let step = vec!["open".to_owned(), address.to_owned()];
-        let replies = self.drive(job, permit, &[step], LOADING).await;
+        let open = |address: &str| vec!["open".to_owned(), address.to_owned()];
+        let mut steps = vec![open(address)];
+        // While a page is open, Chromium loads nothing for an address that differs only after the #, or not at
+        // all. What was changed since would not show. From an empty page it always loads.
+        if address.contains('#') {
+            steps.insert(0, open("about:blank"));
+        }
+        let replies = self.drive(job, permit, &steps, LOADING).await;
         // A lost answer says nothing about the page. ticketd's own line knows what became of it.
-        let lost = matches!(&replies, Ok(replies) if replies.first().is_some_and(|it| it.lost));
+        let lost = matches!(&replies, Ok(replies) if replies.last().is_some_and(|it| it.lost));
         let landed = if lost { self.landed(job).await } else { None };
         self.page.answer_with(Answers::No);
         let replies = replies?;
-        let reply = replies.first().ok_or_else(|| Ended::Failed.told())?;
+        let reply = replies.last().ok_or_else(|| Ended::Failed.told())?;
         if let Some(target) = reply.result["targetId"].as_str() {
             self.page.follow(target);
         }

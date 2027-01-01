@@ -793,6 +793,10 @@ async fn a_lost_answer_of_the_driver_hides_nothing_that_ticketd_can_see() {
     let look = desk.ask(&agent, snapshot(None)).await;
     assert_eq!(look.code, None);
     assert!(look.text.contains("Too late"));
+    // Here only the answer to the empty page on the way is lost, and nothing was asked for yet.
+    lose_the_answers(&desk, true).await;
+    let open = desk.ask(&agent, desk.open("/slow#part")).await;
+    assert_eq!(open.code, Some("not_loaded"), "{}", open.text);
     let slow = (desk.site.asked.lock().unwrap().iter())
         .filter(|line| line.starts_with("GET /slow"))
         .count();
@@ -1405,25 +1409,30 @@ async fn always_needs_the_site_among_the_allowed_and_off_closes_one_task() {
 #[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_page_on_its_way_does_not_land_under_a_person() {
     let programs = programs();
-    let desk = Desk::new(Some(programs)).await;
-    let agent = Agent::new("chat", 1);
-    desk.ask(&agent, desk.open("/touch")).await;
-    let id = desk.see(|view| view.title == "Touch").await.id;
-    let take_over = async {
-        while !(desk.site.asked.lock().unwrap().iter()).any(|line| line.contains("/slow")) {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        desk.jobs.control(id, Control::TakeOver).await.unwrap();
-    };
-    let (answer, ()) = tokio::join!(desk.ask(&agent, desk.open("/slow")), take_over);
-    assert_eq!(answer.code, Some("taken_over"));
-    // Longer than the server takes.
-    tokio::time::sleep(Duration::from_secs(4)).await;
-    let view = desk.views().pop().unwrap();
-    assert!(view.address.ends_with("/touch"), "{}", view.address);
-    assert_eq!(view.title, "Touch");
-    desk.jobs.end(Which::All, Ended::Quitting).await;
+    for (path, then) in [
+        ("/slow", "/touch"),
+        // This one comes from an empty page, and the person would be left with that.
+        ("/slow#part", "/slow#part"),
+    ] {
+        let desk = Desk::new(Some(programs.clone())).await;
+        let agent = Agent::new("chat", 1);
+        desk.ask(&agent, desk.open("/touch")).await;
+        let id = desk.see(|view| view.title == "Touch").await.id;
+        let take_over = async {
+            while !(desk.site.asked.lock().unwrap().iter()).any(|line| line.contains("/slow")) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            desk.jobs.control(id, Control::TakeOver).await.unwrap();
+        };
+        let (answer, ()) = tokio::join!(desk.ask(&agent, desk.open(path)), take_over);
+        assert_eq!(answer.code, Some("taken_over"));
+        // Longer than the server takes.
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let view = desk.views().pop().unwrap();
+        assert!(view.address.ends_with(then), "{}", view.address);
+        desk.jobs.end(Which::All, Ended::Quitting).await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

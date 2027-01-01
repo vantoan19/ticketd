@@ -99,6 +99,8 @@ struct State {
     navigations: u64,
     /// The latest page load since the gate opened brought its page.
     arrived: bool,
+    /// It brought the empty page, which is only on the way to the address that was asked for.
+    empty: bool,
     /// See [`Gate::on_load`].
     hears: Option<Hears>,
     /// The sessions that belong to the driver.
@@ -204,8 +206,8 @@ impl Gate {
         state.open = false;
         state.closed = true;
         // A page that is still on its way would land under whoever holds it next. One that has begun to
-        // show is answered already, and loads on.
-        if let Some((_, session)) = state.navigating.take() {
+        // show is answered already, and loads on. So does one that only an empty page waits for.
+        if let Some((_, session)) = state.navigating.take().filter(|_| !state.empty) {
             let line = &self.shared.line;
             let _ = line.send(Some(&session), "Page.stopLoading", json!({}), |_| {});
         }
@@ -319,6 +321,7 @@ impl Shared {
             let shared = Arc::downgrade(self);
             let (id, session) = (id.clone(), session.clone());
             let navigation = (method == "Page.navigate").then(|| state.navigations + 1);
+            let empty = params["url"] == "about:blank";
             self.line
                 .send(Some(&target), method, params, move |answer| {
                     let Some(shared) = shared.upgrade() else {
@@ -338,8 +341,10 @@ impl Shared {
                         && state.navigating.as_ref().map(|it| it.0) == navigation
                     {
                         state.navigating = None;
-                        state.arrived =
+                        let arrived =
                             answer["error"].is_null() && answer["result"]["errorText"].is_null();
+                        state.arrived = arrived && !empty;
+                        state.empty = arrived && empty;
                         if let Some(hears) = &state.hears {
                             hears(&answer);
                         }

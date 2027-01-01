@@ -455,7 +455,9 @@ impl Shared {
         response.map(Either::Left)
     }
 
-    async fn read(self: &Arc<Self>, request: Request<Incoming>) -> Response<Body> {
+    async fn read(self: &Arc<Self>, mut request: Request<Incoming>) -> Response<Body> {
+        // Sites compare it in whole seconds, and call a file unchanged when an older copy was put back.
+        request.headers_mut().remove(header::IF_MODIFIED_SINCE);
         let loads = |what: &str| {
             let loaded = request.headers().get("sec-fetch-dest");
             request.method() == Method::GET && loaded.is_some_and(|loaded| loaded == what)
@@ -467,9 +469,20 @@ impl Shared {
         } else {
             None
         };
-        let Ok(response) = self.send(request, None).await else {
+        let Ok(mut response) = self.send(request, None).await else {
             return own(StatusCode::BAD_GATEWAY, "ticketd: the site didn't answer");
         };
+        // An agent changes a file and looks again. Chromium would show its own copy as long as that counts as
+        // fresh, which it also guesses where the site says nothing.
+        let says = |word: &str| {
+            (response.headers().get_all(header::CACHE_CONTROL).iter())
+                .filter_map(|value| value.to_str().ok())
+                .any(|value| value.to_ascii_lowercase().contains(word))
+        };
+        if !says("no-store") && !says("immutable") {
+            let ask_again = HeaderValue::from_static("no-cache");
+            (response.headers_mut()).insert(header::CACHE_CONTROL, ask_again);
+        }
         // Only an answer that replaces the page: after a 204 or a download the old one stays.
         let replaces = response.status().is_success()
             && response.status() != StatusCode::NO_CONTENT
@@ -902,7 +915,11 @@ mod tests {
                 }
                 "/saved" => response = response.header(RECORD_VERSION, version + 1),
                 "/file" => response = response.header("content-disposition", "attachment"),
-                _ => {}
+                path => {
+                    if let Some(how) = path.strip_prefix("/kept/") {
+                        response = response.header("cache-control", how);
+                    }
+                }
             }
             Ok(response.body(Full::from(text)).unwrap())
         }
@@ -1287,6 +1304,30 @@ mod tests {
         job.ask("GET", "/frame", &frame).await;
         assert_eq!(job.ask("POST", "/a", &[]).await, StatusCode::OK);
         assert_eq!(job.seen.headers("POST /a")["ticketd-record-version"], "20");
+    }
+
+    #[tokio::test]
+    async fn chromium_asks_again_for_what_may_have_changed() {
+        let job = job(Writes::Nothing).await;
+        let mut browser = browser(&job.proxy).await;
+        for (path, passed_on) in [
+            ("/", "no-cache"),
+            ("/kept/max-age=3600", "no-cache"),
+            ("/kept/No-Store", "No-Store"),
+            ("/kept/max-age=9,immutable", "max-age=9,immutable"),
+        ] {
+            let copy = [
+                ("if-none-match", "\"1\""),
+                ("if-modified-since", "Tue, 01 Dec 2026 10:00:00 GMT"),
+            ];
+            let request = request("GET", &format!("{}{path}", job.origin), &copy);
+            let response = browser.send_request(request).await.unwrap();
+            assert_eq!(response.headers()["cache-control"], passed_on, "{path}");
+            response.into_body().collect().await.unwrap();
+            let asked = job.seen.headers(&format!("GET {path}"));
+            assert!(asked.contains_key("if-none-match"));
+            assert!(!asked.contains_key("if-modified-since"));
+        }
     }
 
     #[tokio::test]

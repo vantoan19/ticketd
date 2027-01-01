@@ -10,7 +10,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -1284,9 +1284,7 @@ async fn what_the_page_before_did_is_not_told_as_the_next_ones() {
         "/talks" => page(
             "<h1>Talks</h1><script>const talk = async () => { if (await (await fetch('/now')).text() === 'true') { alert('old-words'); if (confirm('old-question')) fetch('/got-a-yes'); } setTimeout(talk, 20); }; talk()</script>",
         ),
-        "/router" => page(
-            "<h1>Router</h1><p></p><script>onhashchange = () => { document.querySelector('p').textContent = confirm('Leave?') ? 'It left' : 'It stayed'; }</script>",
-        ),
+        "/router" => page("<h1>Router</h1><script>onhashchange = () => confirm('Leave?')</script>"),
         // Nobody can check it, because its password fields are replaced all the time.
         "/hides" => page(
             "<h1>Hides</h1><p></p><script>const again = () => { document.querySelector('p').innerHTML = '<input type=password value=made-up-word>'.repeat(1000); setTimeout(again, 5); }; again(); const talk = async () => { if (await (await fetch('/now')).text() === 'true') alert('private-words'); setTimeout(talk, 50); }; talk()</script>",
@@ -1335,13 +1333,12 @@ async fn what_the_page_before_did_is_not_told_as_the_next_ones() {
     let all = asked.lock().unwrap().join("\n");
     assert!(!all.contains("got-a-yes"), "{all}");
 
-    // Behind the # the page stays the same when it asks about it, and a yes is for that.
+    // With another part after the # it is a fresh page too, and the one before does nothing about it.
     open("/router#a", false).await;
-    for (path, confirm, said) in [("/router#b", false, "stayed"), ("/router#c", true, "left")] {
-        let router = open(path, confirm).await;
-        assert!(router.contains("The page asked \"Leave?\""), "{router}");
-        assert!(router.contains(&format!("It {said}")), "{router}");
-    }
+    let router = open("/router#b", true).await;
+    assert!(router.contains("/router#b"), "{router}");
+    assert!(router.contains("heading \"Router\""), "{router}");
+    assert!(!router.contains("Leave?"), "{router}");
 
     let before = "Some of this may come from the page before";
     let polls = desk.open("/polls").await.text;
@@ -1381,7 +1378,11 @@ async fn a_question_that_meets_the_next_page_hangs_nothing() {
         "/saves/slow" => saves("/slow"),
         "/saves/fast" => saves("/fast"),
         "/saves/elsewhere" => saves("https://ticketd-elsewhere.example/"),
-        "/fast" => page("<h1>Fast</h1>"),
+        "/fast" => (
+            "200 OK",
+            "content-type: text/html\r\ncache-control: max-age=3600\r\n".to_owned(),
+            "<h1>Fast</h1>".to_owned(),
+        ),
         // Too busy to notice the next page, and then it asks.
         "/busy" => page(
             "<h1>Busy</h1><script>const wait = async () => { if (await (await fetch('/now')).text() !== 'true') return setTimeout(wait, 20); const until = Date.now() + 1000; while (Date.now() < until); alert('Too late'); }; wait()</script>",
@@ -1404,6 +1405,8 @@ async fn a_question_that_meets_the_next_page_hangs_nothing() {
     // that an address is refused.
     for (path, next) in [
         ("/saves/slow", "/slow"),
+        ("/saves/fast", "/fast"),
+        // Chromium may keep this one, and still asks for it again.
         ("/saves/fast", "/fast"),
         ("/saves/elsewhere", "elsewhere.example/"),
     ] {
@@ -1429,6 +1432,64 @@ async fn a_question_that_meets_the_next_page_hangs_nothing() {
     assert!(started.elapsed() < Duration::from_secs(8));
     let next = desk.open("/slow").await.text;
     assert!(next.contains("heading \"Slow\""), "{next}");
+    desk.quit().await;
+}
+
+/// Static servers say that a file stays fresh for an hour, or only when it was changed last.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn an_agent_that_opens_a_page_again_sees_what_it_changed() {
+    let programs = programs();
+    let site = listener().await;
+    let origin = format!("http://{}", site.local_addr().unwrap());
+    let version = AtomicUsize::new(0);
+    let asked = Heard::default();
+    serve(site, Arc::clone(&asked), move |path| {
+        let (page, kept) = match path.trim_end_matches(".js") {
+            "/hour" => ("/hour", "cache-control: max-age=3600"),
+            "/old" => ("/old", "last-modified: Tue, 01 Dec 2026 10:00:00 GMT"),
+            "/next" => ("/next", "cache-control: max-age=3600"),
+            "/ahead" => return page("<h1>Ahead</h1><link rel=prefetch href=/next.js>"),
+            _ => return missing(),
+        };
+        let (kind, body) = if path == page {
+            (
+                "text/html",
+                format!("<h1>Page</h1><script src={page}.js></script>"),
+            )
+        } else {
+            let version = version.fetch_add(1, Ordering::Relaxed) + 1;
+            (
+                "text/javascript",
+                format!("document.write('<p>Version {version}</p>')"),
+            )
+        };
+        (
+            "200 OK",
+            format!("content-type: {kind}\r\n{kept}\r\n"),
+            body,
+        )
+    });
+    let desk = Desk::new(programs, origin, None);
+    for (path, version) in [
+        ("/old#first", 1),
+        ("/hour", 2),
+        ("/hour", 3),
+        ("/old", 4),
+        ("/old", 5),
+        // For a place in the page that is open Chromium itself loads nothing.
+        ("/old#part", 6),
+        ("/old#part", 7),
+        ("/old", 8),
+    ] {
+        let told = desk.open(path).await.text;
+        assert!(told.contains(&format!("Version {version}")), "{told}");
+    }
+    // Also what the page before fetched ahead of time for this one is asked for again.
+    assert_eq!(desk.open("/ahead").await.code, None);
+    heard(&asked, "GET /next.js").await;
+    let told = desk.open("/next").await.text;
+    assert!(told.contains("Version 10"), "{told}");
     desk.quit().await;
 }
 
@@ -1476,8 +1537,10 @@ async fn an_address_that_leads_to_no_page_is_told_in_our_words() {
         .control(person.0, Control::GiveBack)
         .await
         .unwrap();
-    let kept = desk.open("/plain").await;
-    assert!(kept.text.contains("whether to leave it"), "{}", kept.text);
-    assert!(!kept.text.contains("didn't say why"), "{}", kept.text);
+    for path in ["/plain", "/stay#part"] {
+        let kept = desk.open(path).await;
+        assert!(kept.text.contains("whether to leave it"), "{}", kept.text);
+        assert!(!kept.text.contains("didn't say why"), "{}", kept.text);
+    }
     desk.quit().await;
 }
