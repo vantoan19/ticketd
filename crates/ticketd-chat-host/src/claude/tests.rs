@@ -972,6 +972,10 @@ async fn a_persons_chat_opens_with_the_design_tool() {
             &json!(ticketd_core::DesignCommand::verbs()).to_string(),
         )
         .replace(
+            "$REFUSED",
+            &json!(ticketd_core::DesignCommand::REFUSED_OPTIONS).to_string(),
+        )
+        .replace(
             "$DESCRIPTION",
             &json!(crate::codex::design_description()).to_string(),
         );

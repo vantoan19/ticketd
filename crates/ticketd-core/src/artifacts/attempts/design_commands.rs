@@ -79,6 +79,10 @@ pub(crate) const DESIGN_TOOL_HINT: &str = "Use the `ticketd_design` tool when yo
 arguments are what follows `ticketd design`); else run the command.";
 
 impl DesignCommand {
+    /// The options the Agent's tool never passes on: they would point a command at
+    /// another Workspace, and the tool asks nothing (ADR 0081).
+    pub const REFUSED_OPTIONS: &'static [&'static str] = &["--workspace", "--target"];
+
     /// Every verb of the family, as serde knows the variants: a new command is in this
     /// list, and so in the Agent's tool, as soon as it is added here.
     pub fn verbs() -> &'static [&'static str] {

@@ -1802,6 +1802,7 @@ describe("the Design tool", () => {
   const design = {
     cli: process.execPath,
     verbs: ["open", "save", "reply"],
+    refused_options: ["--workspace", "--target"],
     description: "Run one of ticketd's Design commands.",
   };
   const NAME = "mcp__ticketd_design__ticketd_design";
@@ -1913,6 +1914,18 @@ process.stdin.on("end", () => {
       expect(refused.isError).toBe(true);
       expect(refused.text).toContain("ticketd_design tool:");
     }
+  });
+
+  it("passes on no option the host refuses", async () => {
+    const fake = await harness().open(1, {
+      design_tool: { ...design, refused_options: ["--elsewhere"] },
+    });
+    const tool = await connect(fake.options);
+    const refused = await tool.call({
+      arguments: ["open", "a", "--elsewhere=/there"],
+    });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain("ticketd_design tool:");
   });
 
   it("asks nothing for its own tool and asks as before for everything else", async () => {
