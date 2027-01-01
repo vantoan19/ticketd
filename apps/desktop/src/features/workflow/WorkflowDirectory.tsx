@@ -27,7 +27,7 @@ export function WorkflowDirectory({
   counts,
   onOpenWorkflow,
 }: {
-  opener?: Ref<HTMLButtonElement>;
+  opener?: Ref<HTMLButtonElement> | undefined;
   restoreOpenerFor?: string | undefined;
   onOpen: (opener: HTMLButtonElement | null) => void;
   workflows: readonly Workflow[];
@@ -109,7 +109,7 @@ function WorkflowRow({
   name: string;
   description: ReactNode;
   steps: ReturnType<typeof visibleSteps>;
-  opener?: Ref<HTMLButtonElement>;
+  opener?: Ref<HTMLButtonElement> | undefined;
   onOpen: (opener: HTMLButtonElement | null) => void;
 }) {
   const tickets = steps.reduce((total, step) => total + step.tickets, 0);
@@ -147,7 +147,7 @@ function WorkflowRow({
         </div>
       }
       onOpen={onOpen}
-      openButtonRef={opener}
+      {...(opener && { openButtonRef: opener })}
       openLabel={`Open ${name}`}
     />
   );

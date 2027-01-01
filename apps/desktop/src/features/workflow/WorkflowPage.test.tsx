@@ -1723,9 +1723,7 @@ test("clicking a workflow name renames it, and deleting it lets its types choose
   await user.click(
     await screen.findByRole("button", { name: "Open Bug Fixing" }),
   );
-  await user.click(
-    screen.getByRole("button", { name: "Bug Fixing", exact: true }),
-  );
+  await user.click(screen.getByRole("button", { name: "Bug Fixing" }));
   const name = screen.getByRole("textbox", { name: "Workflow name" });
   await user.clear(name);
   await user.type(name, "Repair{Enter}");

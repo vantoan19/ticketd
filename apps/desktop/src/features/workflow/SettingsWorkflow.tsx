@@ -126,19 +126,17 @@ export function SettingsWorkflow({
             EVERYDAY
           ) : undefined
         }
-        drillIn={
-          everyday || named
-            ? {
-                parent: "Workflow",
-                onBack: () => {
-                  returning.current = true;
-                  returningId.current = named?.id;
-                  setEverydayOpen(false);
-                  setNamedId(undefined);
-                },
-              }
-            : undefined
-        }
+        {...((everyday || named) && {
+          drillIn: {
+            parent: "Workflow",
+            onBack: () => {
+              returning.current = true;
+              returningId.current = named?.id;
+              setEverydayOpen(false);
+              setNamedId(undefined);
+            },
+          },
+        })}
         endSlot={
           named ? (
             <DropdownMenu>
@@ -159,10 +157,7 @@ export function SettingsWorkflow({
             </DropdownMenu>
           ) : directory ? (
             <>
-              {!workflows.some(
-                ({ id, project_id }) =>
-                  id !== EVERYDAY_WORKFLOW_ID && project_id === null,
-              ) && (
+              {!hasNamedWorkflows && (
                 <p className="wf-workspace-reach" aria-live="polite">
                   {sharing.length
                     ? `Used by ${new Intl.ListFormat().format([...sharing.map(({ name, archived }) => (archived ? `${name} (archived)` : name)), "tickets without a Project"])}.`
