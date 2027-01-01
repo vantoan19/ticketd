@@ -99,24 +99,30 @@ pub(super) fn end_wait(
     if handover.timing != HandoverTiming::AfterTurn {
         return Ok(None);
     }
-    let newest: Option<(String, Option<String>)> = connection
+    let newest: Option<(String, Option<String>, Option<String>)> = connection
         .prepare_cached(
-            "SELECT state, problem FROM chat_turns
+            "SELECT state, problem, ending FROM chat_turns
              WHERE chat_id = ?1 AND state <> 'active'
                  AND position > (SELECT since_turn FROM chat_handovers WHERE id = ?2)
              ORDER BY position DESC LIMIT 1",
         )?
         .query_row([&handover.chat_id, &handover.id], |row| {
-            Ok((row.get(0)?, row.get(1)?))
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         })
         .optional()?;
-    // Only a Turn that completed by itself lets the message go.
-    Ok(newest.and_then(|(state, problem)| match state.as_str() {
-        "completed" => None,
-        // Whoever stopped it, also when the mark of a Stop was lost.
-        "interrupted" => Some(HandoverWait::Stopped),
-        "failed" if problem.as_deref() == Some("quota_exhausted") => Some(HandoverWait::Limit),
-        _ => Some(HandoverWait::Failed),
+    // Quit may leave the Turn interrupted or its outcome unknown, depending on
+    // whether the Harness reported its end. The persisted ending tells why.
+    Ok(newest.and_then(|(state, problem, ending)| {
+        if ending.as_deref() == Some("stopped_by_ticketd:quit") {
+            return Some(HandoverWait::Reopened);
+        }
+        match state.as_str() {
+            "completed" => None,
+            // Older records may only carry the interruption state.
+            "interrupted" => Some(HandoverWait::Stopped),
+            "failed" if problem.as_deref() == Some("quota_exhausted") => Some(HandoverWait::Limit),
+            _ => Some(HandoverWait::Failed),
+        }
     }))
 }
 

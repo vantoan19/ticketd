@@ -3,9 +3,12 @@
 
 use ticketd_chat_host::{
     BackgroundTaskEnd, BackgroundTaskKind, BackgroundTaskOutcome, BackgroundTaskStart, EventKind,
-    NativeBackgroundTaskId, NativeItemId, Problem, ProblemKind, SendMode, TurnOutcome,
+    NativeBackgroundTaskId, NativeItemId, Problem, ProblemKind, SendMode, StopReason, TurnEnding,
+    TurnOutcome,
 };
-use ticketd_core::{BeginHandover, HandoverPhase, HandoverTiming, HandoverTo, HandoverWait};
+use ticketd_core::{
+    BeginHandover, ChatTurnState, HandoverPhase, HandoverTiming, HandoverTo, HandoverWait,
+};
 use ticketd_test_support::chat::Written;
 
 use super::super::{sent_with, settle, sign_out, turn};
@@ -213,6 +216,37 @@ async fn a_restart_keeps_the_message_until_a_click() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_graceful_quit_is_reopened_even_when_the_harness_reports_an_interruption() {
+    let mut h = Handoff::building().await;
+    let id = h.send_to_reviewer().await;
+    h.f.fake.report_while_closing([EventKind::TurnEnded {
+        turn: turn("turn-1"),
+        outcome: TurnOutcome::Interrupted,
+        submissions: Vec::new(),
+    }]);
+
+    assert!(h.f.host.quit().await.is_empty());
+    let core = h.f.core();
+    let outgoing = core.chat_latest_turn(&h.f.chat).unwrap().unwrap();
+    assert_eq!(outgoing.state, ChatTurnState::Interrupted);
+    assert_eq!(
+        TurnEnding::of(&outgoing),
+        Some(TurnEnding::StoppedByTicketd(StopReason::Quit))
+    );
+    drop(core);
+
+    h.restart();
+    h.f.host.check_handover(&h.f.chat).await.unwrap();
+    settle(&h.f.host).await;
+
+    h.assert_waits(&id, HandoverWait::Reopened);
+    h.click(&id).await;
+    h.f.host.check_handover(&h.f.chat).await.unwrap();
+    settle(&h.f.host).await;
+    assert_eq!(h.received_text(), [TEXT]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_restart_after_a_stop_still_keeps_the_message_until_a_click() {
     let mut h = Handoff::building().await;
     h.f.end_turn().await;
@@ -225,13 +259,14 @@ async fn a_restart_after_a_stop_still_keeps_the_message_until_a_click() {
     let _ = close.send(());
     stopped.await.unwrap().unwrap();
     settle(&h.f.host).await;
+    h.assert_waits(&id, HandoverWait::Stopped);
 
+    assert!(h.f.host.quit().await.is_empty());
     h.restart();
     h.f.host.check_handover(&h.f.chat).await.unwrap();
     settle(&h.f.host).await;
 
-    assert!(h.row(&id).waits.is_some(), "{:?}", h.row(&id));
-    assert!(h.received().is_empty());
+    h.assert_waits(&id, HandoverWait::Stopped);
     h.click(&id).await;
 }
 
