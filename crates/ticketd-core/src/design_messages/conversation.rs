@@ -293,8 +293,7 @@ struct Item {
     place: Place,
     what: What,
     open: bool,
-    /// Something that can be open or resolved.
-    talk: bool,
+    resolved: bool,
 }
 
 /// A Discussion on the Design, as the index reads it.
@@ -360,7 +359,7 @@ impl Workspace {
                 place: Place(number, id.clone(), String::new(), format!("v:{id}")),
                 what: What::Chapter,
                 open: false,
-                talk: false,
+                resolved: false,
             });
             if let Some(from) = &version.restored_from {
                 let at = version.origin.created_at.clone();
@@ -371,7 +370,7 @@ impl Workspace {
                         version.origin.agent(),
                     ),
                     open: false,
-                    talk: false,
+                    resolved: false,
                 });
             }
         }
@@ -386,7 +385,7 @@ impl Workspace {
                 ),
                 what: What::Approved(origin.agent()),
                 open: false,
-                talk: false,
+                resolved: false,
             });
         }
         for (index, message) in said.iter().enumerate() {
@@ -420,6 +419,15 @@ impl Workspace {
                             .unwrap_or(false)
                     })
                 };
+            let has_resolved_pin = pins
+                .iter()
+                .any(|(comment, _)| resolved.get(comment.discussion_id.as_str()) == Some(&true));
+            let resolved = !open
+                || has_resolved_pin
+                || message
+                    .question
+                    .as_ref()
+                    .is_some_and(|question| !question.open);
             let looked_at = message.sent.as_ref().map(|sent| sent.version_id.as_str());
             // Work that still goes on, or waits, has no chapter yet.
             let version = message
@@ -436,7 +444,7 @@ impl Workspace {
                 ),
                 what: What::Message(index),
                 open,
-                talk: true,
+                resolved,
             });
         }
         for discussion in &discussions {
@@ -461,7 +469,7 @@ impl Workspace {
                 ),
                 what: What::Comment(discussion.id.clone()),
                 open: !discussion.resolved,
-                talk: true,
+                resolved: discussion.resolved,
             });
         }
 
@@ -488,8 +496,8 @@ impl Workspace {
                 .count();
         items.retain(|item| match query.filter {
             DesignTalkFilter::All => true,
-            DesignTalkFilter::Open => item.talk && item.open,
-            DesignTalkFilter::Resolved => item.talk && !item.open,
+            DesignTalkFilter::Open => item.open,
+            DesignTalkFilter::Resolved => item.resolved,
         });
         items.sort_by(|a, b| a.place.cmp(&b.place));
 
@@ -553,6 +561,7 @@ impl Workspace {
                         chats.get(&said[*index].chat_id),
                         &by_id,
                         &last_place,
+                        query.filter,
                     )?),
                 },
             };
@@ -736,6 +745,7 @@ impl Workspace {
         chat: Option<&Chat>,
         versions: &HashMap<&str, &Version>,
         last_place: &HashMap<&str, &str>,
+        filter: DesignTalkFilter,
     ) -> Result<DesignTalkMessage, Error> {
         let conn = &self.connection;
         let trashed = chat.is_none_or(|chat| chat.trashed);
@@ -783,6 +793,12 @@ impl Workspace {
             None => {}
         }
 
+        let includes = |resolved: bool| match filter {
+            DesignTalkFilter::All => true,
+            DesignTalkFilter::Open => !resolved,
+            DesignTalkFilter::Resolved => resolved,
+        };
+        pins.retain(|pin| includes(pin.resolved));
         let turn = said.turn.as_ref();
         let settled = turn.is_some_and(|(_, state)| *state == ChatTurnState::Completed);
         let waits = matches!(
@@ -836,7 +852,10 @@ impl Workspace {
                     text: text.filter(|_| !trashed),
                     change,
                     kept,
-                    question: said.question.clone(),
+                    question: said
+                        .question
+                        .clone()
+                        .filter(|question| includes(!question.open)),
                 })
             }
             None => None,

@@ -306,12 +306,30 @@ pub(crate) fn sent() -> Sent {
     delivered(None, false)
 }
 
+pub(crate) fn sent_with_two_comments() -> Sent {
+    delivered_with_comments(
+        None,
+        false,
+        &FileLocator::Whole,
+        &["Make the total bigger", "Show tax separately"],
+    )
+}
+
 /// One message from the Design: a comment sent, or words typed with nothing waiting.
 fn delivered(typed: Option<&str>, home: bool) -> Sent {
     delivered_at(typed, home, &FileLocator::Whole)
 }
 
 fn delivered_at(typed: Option<&str>, home: bool, at: &FileLocator) -> Sent {
+    delivered_with_comments(typed, home, at, &["Make the total bigger"])
+}
+
+fn delivered_with_comments(
+    typed: Option<&str>,
+    home: bool,
+    at: &FileLocator,
+    comments: &[&str],
+) -> Sent {
     let mut desk = desk();
     let participant = home.then(|| {
         let agent = desk
@@ -367,22 +385,26 @@ fn delivered_at(typed: Option<&str>, home: bool, at: &FileLocator) -> Sent {
         .unwrap();
     let comments = typed.map_or_else(
         || {
-            vec![
-                desk.workspace
-                    .start_artifact_discussion(
-                        &design.id,
-                        &design.version.id,
-                        "bag.html",
-                        at,
-                        "Make the total bigger",
-                        None,
-                    )
-                    .unwrap()
-                    .id,
-            ]
+            comments
+                .iter()
+                .map(|words| {
+                    desk.workspace
+                        .start_artifact_discussion(
+                            &design.id,
+                            &design.version.id,
+                            "bag.html",
+                            at,
+                            words,
+                            None,
+                        )
+                        .unwrap()
+                        .id
+                })
+                .collect::<Vec<_>>()
         },
         |_| Vec::new(),
     );
+    let count = comments.len();
     let changes = DesignChanges {
         artifact_id: design.id.clone(),
         version_id: design.version.id.clone(),
@@ -394,7 +416,7 @@ fn delivered_at(typed: Option<&str>, home: bool, at: &FileLocator) -> Sent {
         .prepare_design_changes("send", &desk.chat, &changes)
         .unwrap();
     // Without its message nothing is made.
-    assert_eq!(desk.open_comments(&design), usize::from(typed.is_none()));
+    assert_eq!(desk.open_comments(&design), count);
     let text = desk
         .workspace
         .design_changes_message("send", &changes)
