@@ -73,7 +73,7 @@ async function open(
 ) {
   const mock = createMockChatClient({
     chats: [{ chat: chatState({ id: "c1", title: "Retry", ...chat }), items }],
-    harnesses,
+    ...(harnesses === undefined ? {} : { harnesses }),
   });
   render(
     <TestReads signal={fakeChangeSignal()}>
@@ -408,7 +408,7 @@ test("the first message retains the access list recorded at Send", async () => {
   );
   const access = await screen.findByRole(
     "region",
-    { name: "Access when sent" },
+    { name: "Access when approved" },
     { timeout: 2000 },
   );
   expect(access.textContent).toContain("Omitted plan");

@@ -69,7 +69,13 @@ export function SentAlong({
             </ul>
           )}
           {sent?.access && (
-            <AccessDetails access={sent.access} heading="Access when sent" />
+            <>
+              <AccessDetails
+                access={sent.access}
+                heading="Access when approved"
+              />
+              <small>Recorded when you chose Send or Start.</small>
+            </>
           )}
           {sent && !sent.access && (
             <p>Access details weren’t recorded for this handoff.</p>
