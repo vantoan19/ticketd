@@ -1,3 +1,4 @@
+import { TicketTypeMark } from "@/features/ticket-types/TicketTypeMark";
 import {
   isBoardColumnUnavailable,
   readBoardScroll,
@@ -1776,6 +1777,9 @@ const BoardCard = memo(function BoardCard({
                     disclosure={copy || describedPrimary ? "none" : "hover"}
                   />
                 )
+              )}
+              {ticket.ticket_type && (
+                <TicketTypeMark type={ticket.ticket_type} />
               )}
               <SourcePill ticket={ticket} />
               {saving}

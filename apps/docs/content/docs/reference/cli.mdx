@@ -21,6 +21,24 @@ Check the exit status before parsing output: **`0`** succeeds, **`1`** is a runt
 | `backlinks REFERENCE`            | List incoming references with passages and Unicode scalar spans (`mention_start/end`).  |
 | `trash`, `restore`, `trash-list` | Move to trash, restore, and list trashed tickets.                                       |
 
+### Ticket types
+
+Use `ticketd types` to list Workspace ticket types and `ticketd types show NAME`
+to read one. Create and edit definitions in **Settings → Ticket types**.
+Pass `--type NAME` to `create` or `change` to select a type, or `--clear-type`
+to `change` to remove it. A new ticket can take its starting description and
+default Agent from its type. Assigning the Agent starts no work.
+
+`show` includes the ticket's `ticket_type` and any `type_instructions` as JSON.
+Use `show REFERENCE --text` to read the description and type instructions in the
+terminal. Read the current instructions before working on a typed ticket.
+
+To assign one type to several tickets in one write, send
+`{"operation":"change_tickets","tickets":["FIRST_REFERENCE","SECOND_REFERENCE"],"ticket_type":"Bug"}`
+through `ticketd write` with a request ID. Use `null` to clear their types. To
+undo, send `{"operation":"undo_change_tickets","change":"CHANGE_RECEIPT"}`
+with the returned `value.change` and a new request ID.
+
 ## Statuses, fields and Agents
 
 | Command                                                          | Does                                                                                     |

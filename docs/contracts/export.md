@@ -137,6 +137,14 @@ statuses it moved between, or null for built-in ones. A move within a kind has
 equal `from_value` and `to_value`. A status row in `record_origins` carries the
 same two IDs.
 
+The `ticket_types` array has each Workspace definition, including its immutable `key`
+and `id`, current name, appearance, starting description, default Agent and
+instructions. Deleted definitions remain as tombstones. A ticket's
+`chosen_type` is the selected ID or null. Its `type_id` is the live definition ID
+or null while the definition is absent or deleted. A `type` history row holds the
+IDs before and after in `from_value` and `to_value`, with an empty string for none.
+Undo receipts are local to the Workspace database and omitted from JSON export.
+
 A ticket's `assigned_agent_id` is the ID of its saved Agent, or null. The Agent
 may have been removed, or be on another desktop. An `assigned_agent`
 `ticket_history` row holds the IDs before and after in `from_value` and
@@ -148,8 +156,8 @@ may have been removed, or be on another desktop. An `assigned_agent`
 and options from older sync clients. A choice value names its options by ID.
 
 `project_fields` holds each placement’s `id`, `project_id`, `field_id`,
-`position`, `on_cards`, `types` (a JSON list of ticket type names, empty for
-all), `trashed`, `workspace`, `inherited`, `position_override`,
+`position`, `on_cards`, `types` (a JSON list of ticket type IDs and legacy
+Type tag names, empty for all), `trashed`, `workspace`, `inherited`, `position_override`,
 `cards_override` and `types_override`. A Workspace placement has a null
 `project_id` and sets `workspace`. A Project inherits each setting whose
 override is null. A trashed inherited placement keeps the saved values.
@@ -159,9 +167,10 @@ override is null. A trashed inherited placement keeps the saved values.
 `{"number":"12.5"}`. A `ticket_history` row of kind `field:<field id>` records
 one change of a value, empty for none.
 
-**Export Markdown with files** and **Copy Markdown** of a ticket with field values
-start with a YAML header that lists them by field name under `fields`, a choice by
-its option names, after `assigned_agent` when there is one. An excluded
+**Export Markdown with files** and **Copy Markdown** put the current type's name
+under `type` in the YAML header when a ticket has a type. Field values appear by
+field name under `fields`, a choice by its option names, after `assigned_agent`
+when there is one. An excluded
 field uses its ID so the value remains available for export.
 
 IDs are strings; `ticket_id`, `project_id`,

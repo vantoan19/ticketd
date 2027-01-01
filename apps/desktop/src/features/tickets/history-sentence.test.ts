@@ -117,3 +117,27 @@ test("history icons never give Canceled, Duplicate or source changes the complet
   ])
     expect(historyIcon(kind)).not.toBe(statusIcons["Done"]!);
 });
+
+test("ticket type history uses the names returned for assignment, changes and clearing", () => {
+  const typeChange = {
+    kind: "type",
+    from_value: "uuid-bug",
+    from_type: "Bug",
+    to_value: "uuid-feature",
+    to_type: "Feature",
+    timestamp: "",
+    editing_agent: null,
+  };
+  expect(historySentence(typeChange, lookups)).toBe(
+    "Ticket type changed from Bug to Feature",
+  );
+  expect(historySentence({ ...typeChange, from_value: "" }, lookups)).toBe(
+    "Ticket type set to Feature",
+  );
+  expect(historySentence({ ...typeChange, to_value: "" }, lookups)).toBe(
+    "Ticket type cleared",
+  );
+  expect(sentence("type", "", "unavailable-uuid")).toBe(
+    "Ticket type set to an unavailable type",
+  );
+});

@@ -33,11 +33,10 @@ import type {
 } from "@/lib/api/project-fields";
 import {
   ticketTagColors,
-  type TicketTag,
   type TicketTagColor,
 } from "@/lib/api/ticket-tag-groups";
 import { plural } from "@/lib/format";
-import { isChoice } from "./field-types";
+import { isChoice, placementNames, type PlacementType } from "./field-types";
 import { TypeNames } from "./FieldLooks";
 import { chooseOnClick } from "./choose-on-click";
 
@@ -67,7 +66,7 @@ export function FieldSettings({
   field: ProjectFieldDetail;
   project: Project | undefined;
   projects: readonly Project[];
-  types: readonly TicketTag[];
+  types: readonly PlacementType[];
   /** The sample ticket's reference, when it is one that keeps a value. */
   keptSample: string | null;
   isNew: boolean;
@@ -279,7 +278,7 @@ export function FieldPlacement({
   onEdit,
 }: {
   field: ProjectFieldDetail;
-  types: readonly TicketTag[];
+  types: readonly PlacementType[];
   keptSample: string | null;
   onEdit: (edit: Pick<FieldEdit, "onCards" | "types">) => void;
 }) {
@@ -308,10 +307,10 @@ export function FieldPlacement({
                 variant="ghost"
                 size="sm"
                 data-wf-used=""
-                aria-label={`Shows on: ${only.join(", ") || "All tickets"}`}
+                aria-label={`Shows on: ${placementNames(only, types).join(", ") || "All tickets"}`}
               >
                 {only.length ? (
-                  <TypeNames names={only} types={types} />
+                  <TypeNames values={only} types={types} />
                 ) : (
                   "All tickets"
                 )}
@@ -330,19 +329,19 @@ export function FieldPlacement({
               <DropdownMenuLabel>Only on</DropdownMenuLabel>
               {types.map((type) => (
                 <DropdownMenuCheckboxItem
-                  key={type.name}
-                  checked={only.includes(type.name)}
+                  key={type.value}
+                  checked={only.includes(type.value)}
                   onCheckedChange={(checked) =>
                     void onEdit({
                       types: checked
-                        ? [...only, type.name]
-                        : only.filter((other) => other !== type.name),
+                        ? [...only, type.value]
+                        : only.filter((other) => other !== type.value),
                     })
                   }
                 >
                   <TagChoiceIcon
-                    color={type.color}
-                    icon={type.icon}
+                    color={type.color ?? "neutral"}
+                    icon={type.icon ?? null}
                     size="small"
                   />
                   <span className="truncate">{type.name}</span>

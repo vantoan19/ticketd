@@ -88,6 +88,7 @@ export function fieldWords({ type, value }: FieldValue): string {
 
 type Held = {
   tags: readonly string[];
+  ticket_type?: { id: string } | undefined;
   fields?: readonly FieldValue[] | undefined;
   assigned_agent?: unknown;
 };
@@ -113,7 +114,9 @@ export function fieldRows(
   const offered = fields.filter(
     (field) =>
       !field.types.length ||
-      field.types.some((type) => ticket.tags.includes(type)) ||
+      field.types.some(
+        (type) => type === ticket.ticket_type?.id || ticket.tags.includes(type),
+      ) ||
       has(field),
   );
   const counted = rail ? offered : offered.filter(has);

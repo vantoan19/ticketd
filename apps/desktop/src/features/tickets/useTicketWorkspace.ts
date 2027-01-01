@@ -1693,6 +1693,7 @@ export function useTicketWorkspace(
     followCreated?: boolean,
     blockers: string[] = [],
     projectStatus?: string,
+    ticketType?: string,
   ) {
     const ticket = await client.createTicket(
       title,
@@ -1705,6 +1706,7 @@ export function useTicketWorkspace(
       requestId,
       blockers,
       projectStatus,
+      ...(ticketType ? ([ticketType] as const) : []),
     );
     // The new Ticket is known at once; reads catch up behind it.
     const reported = wrote({ ticket });
