@@ -3,6 +3,7 @@ import { useContext, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
+import { BroughtLine } from "../changes/BroughtLine";
 import { BesideChatContext } from "./beside";
 import { CommentsContext } from "./context";
 import { FieldLine } from "./FieldLine";
@@ -96,7 +97,10 @@ export function useNewChatLine() {
 
 const seenKey = (artifactId: string) => `ticketd.design-seen.${artifactId}`;
 
-/** What the last words typed on the canvas brought, until the next request. */
+/**
+ * What the last words typed on the canvas brought, until the next request, where
+ * no new version says it itself (changes/ChangesLine).
+ */
 export function useAskedLine() {
   const comments = useOwnField();
   const [hidden, setHidden] = useState<string | null>(null);
@@ -106,55 +110,37 @@ export function useAskedLine() {
     hidden === last.request_id ||
     localStorage.getItem(seenKey(comments.artifactId)) === last.request_id;
   const failed = last.state === "stopped" || last.state === "unanswered";
-  if (seen || (last.state !== "answered" && !failed)) return null;
+  const answered = last.state === "answered" && last.result?.number == null;
+  if (seen || (!answered && !failed)) return null;
   const hide = () => {
     localStorage.setItem(seenKey(comments.artifactId), last.request_id);
     setHidden(last.request_id);
   };
-  const mark = (
-    <AnswererMark
-      harness={last.harness}
-      agentId={last.agent_id}
-      name={last.answered_by}
-    />
-  );
   const again = () =>
     void comments.send.send(last.comments.map((each) => each.discussion_id));
-  const [first, ...more] = last.changed;
   return (
-    <FieldLine
-      mark={mark}
+    <BroughtLine
+      by={last.harness}
+      mark={
+        <AnswererMark
+          harness={last.harness}
+          agentId={last.agent_id}
+          name={last.answered_by}
+        />
+      }
+      words={
+        failed
+          ? `${last.answered_by} did not finish.`
+          : (last.note ?? `${last.answered_by} answered.`)
+      }
       actions={
         <>
           {failed && action("Try again", again)}
-          {first && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="control"
-              onClick={(event) =>
-                event.currentTarget.dispatchEvent(
-                  new CustomEvent("design-open-screen", {
-                    bubbles: true,
-                    detail: first.id,
-                  }),
-                )
-              }
-            >
-              Show {first.title}
-              {more.length > 0 && ` +${more.length}`}
-            </Button>
-          )}
           <IconButton label="Hide" size="icon-compact" onClick={hide}>
             <DesktopIcon name="X" />
           </IconButton>
         </>
       }
-    >
-      {failed
-        ? `${last.answered_by} did not finish.`
-        : (last.note ??
-          `${last.answered_by} answered${last.result?.number ? ` in v${last.result.number}` : ""}.`)}
-    </FieldLine>
+    />
   );
 }

@@ -1,0 +1,183 @@
+/** Follows what the shown version changed: which screens look different, and how. */
+import { useEffect, useMemo, useState } from "react";
+import type { HtmlPreviewSession } from "@/lib/api/attachments";
+import { artifactDesign, type DesignChanges } from "@/lib/api/artifact-design";
+import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
+import { designPictures } from "@/lib/api/design-picture";
+import { destinationsOf } from "../design-model";
+import { useDesignPreview } from "../use-design";
+import type { Changes } from "./context";
+import { hideLine, isHidden } from "./hidden";
+
+/** Wide enough to see that two pictures differ. */
+const WIDTH = 400;
+/** How long to wait for a picture that is not drawn yet, and how often. */
+const AGAIN_MS = 2_000;
+const TRIES = 15;
+
+type Verdict = "different" | "same" | "unsure";
+
+/** Compares one screen's two pictures, once both are drawn. */
+async function compare(
+  artifactId: string,
+  versions: [string, string],
+  screen: string,
+  live: () => boolean,
+): Promise<Verdict> {
+  const dark = document.documentElement.dataset.theme === "dark";
+  for (let tries = 0; tries < TRIES && live(); tries++) {
+    const answers = await Promise.all(
+      versions.map((versionId) =>
+        designPictures.take({
+          artifactId,
+          versionId,
+          screen,
+          width: WIDTH,
+          dark,
+        }),
+      ),
+    );
+    if (answers.some((answer) => answer.status === "unavailable")) break;
+    const [before, after] = answers;
+    if (before!.status === "ready" && after!.status === "ready")
+      return before!.url === after!.url ? "same" : "different";
+    await new Promise((done) => setTimeout(done, AGAIN_MS));
+  }
+  return "unsure";
+}
+
+export function useChanges({
+  artifactId,
+  versionId,
+  design,
+  session,
+  old: looksBack,
+}: {
+  artifactId: string;
+  versionId: string;
+  design: ArtifactDesign | null;
+  session: HtmlPreviewSession | null;
+  /** An older version is on screen: nothing is new there. */
+  old: boolean;
+}): Changes | null {
+  const key = `${artifactId}/${versionId}`;
+  const [read, setRead] = useState<{
+    key: string;
+    value: DesignChanges | null;
+  }>();
+  const [closed, setClosed] = useState<string>();
+  const hidden = closed === versionId || isHidden(versionId);
+  // Nothing is asked about a version whose list of screens cannot be used.
+  const listed = !!design;
+  useEffect(() => {
+    if (looksBack || hidden || !listed) return;
+    let wanted = true;
+    artifactDesign.changes(artifactId, versionId).then(
+      (value) => wanted && setRead({ key, value }),
+      // Without an answer there is nothing to say.
+      () => {},
+    );
+    return () => {
+      wanted = false;
+    };
+  }, [artifactId, versionId, key, looksBack, hidden, listed]);
+  const found = read?.key === key ? read.value : null;
+  // The person's own saves are no news to them.
+  const changes = !looksBack && !hidden && found?.by ? found : null;
+  const base = changes?.comparable ? changes.base_version_id : null;
+
+  const { preview } = useDesignPreview(artifactId, base);
+  const oldDesign =
+    preview.state === "open" && preview.status.status === "ready"
+      ? preview.status.design
+      : null;
+  const oldSession = preview.state === "open" ? preview.session : null;
+
+  const [verdicts, setVerdicts] = useState<Record<string, Verdict>>({});
+  const maybe = changes?.maybe.join("\n") ?? "";
+  useEffect(() => {
+    if (!base || !maybe) return;
+    let live = true;
+    void (async () => {
+      // One at a time, behind the pictures the canvas itself asks for.
+      for (const id of maybe.split("\n")) {
+        const verdict = await compare(
+          artifactId,
+          [base, versionId],
+          id,
+          () => live,
+        ).catch(() => "unsure" as const);
+        if (!live) return;
+        setVerdicts((now) => ({ ...now, [`${versionId}/${id}`]: verdict }));
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [artifactId, versionId, base, maybe]);
+
+  const [before, setBefore] = useState(false);
+  const [flash, setFlash] = useState(true);
+  const [here, setHere] = useState<string | null>(null);
+  // Outlines stay until the person does something.
+  const active = !!changes;
+  useEffect(() => {
+    if (!active) return;
+    const done = () => setFlash(false);
+    const events = ["pointerdown", "keydown", "wheel"] as const;
+    for (const type of events) window.addEventListener(type, done, true);
+    return () => {
+      for (const type of events) window.removeEventListener(type, done, true);
+    };
+  }, [active]);
+
+  const destinations = useMemo(
+    () => (design ? destinationsOf(design) : null),
+    [design],
+  );
+  const oldDestinations = useMemo(
+    () => (oldDesign ? destinationsOf(oldDesign) : new Map()),
+    [oldDesign],
+  );
+  const different = useMemo(() => {
+    if (!changes || !destinations) return [];
+    const certain = new Set([...changes.added, ...changes.changed]);
+    return [...destinations.values()]
+      .filter(
+        ({ id }) =>
+          certain.has(id) || verdicts[`${versionId}/${id}`] === "different",
+      )
+      .map(({ id, title }) => ({ id, title }));
+  }, [changes, destinations, verdicts, versionId]);
+  const pictures = useMemo(
+    () => (base ? { artifactId, versionId: base } : null),
+    [artifactId, base],
+  );
+
+  if (!changes || !destinations) return null;
+  const outcomes = changes.maybe.map((id) => verdicts[`${versionId}/${id}`]);
+  return {
+    changes,
+    different,
+    compared: outcomes.every(Boolean),
+    unsure: outcomes.includes("unsure"),
+    old: pictures && {
+      session: oldSession,
+      pictures,
+      destinations: oldDestinations,
+    },
+    session,
+    by: changes.by!,
+    before,
+    setBefore,
+    flash,
+    setFlash,
+    here,
+    setHere,
+    hide: () => {
+      hideLine(versionId);
+      setClosed(versionId);
+      setBefore(false);
+    },
+  };
+}

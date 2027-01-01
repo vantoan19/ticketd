@@ -257,7 +257,7 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
             onOpen={marks.open}
           />
         )}
-        {canvas.slots.marks?.(item)}
+        {canvas.slots.marks?.(item, { here, frame })}
       </div>
     </div>
   );

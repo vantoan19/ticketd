@@ -4,16 +4,21 @@ import { PreviewLoading } from "@/features/attachments/PreviewState";
 import { PreviewDiscussionContext } from "../preview-discussion";
 import { DesignBoard } from "./canvas/DesignBoard";
 import { CommentsContext } from "./comments/context";
-import { COMMENT_SLOTS } from "./comments/slots";
 import { HandContext } from "./hand/context";
 import { useHand } from "./hand/use-hand";
 import { keepAsComment } from "./hand/as-comment";
 import { ReviewPanel } from "./hand/ReviewPanel";
 import type { CanvasSlots } from "./canvas/canvas-context";
+import { ChangesContext } from "./changes/context";
+import { PinProbe } from "./changes/PinProbe";
+import { SLOTS } from "./changes/slots";
+import { useChanges } from "./changes/use-changes";
+import { useMovedPins } from "./changes/pin-moves";
 import { useCanvasComments } from "./comments/use-canvas-comments";
 import { useDesignPreview } from "./use-design";
 import "./canvas/canvas.css";
 import "./comments/comments.css";
+import "./changes/changes.css";
 
 export type DesignViewerProps = {
   artifactId: string;
@@ -95,12 +100,21 @@ export function DesignViewer({
       hand.actions.redo,
     ],
   );
+  const session = preview.state === "open" ? preview.session : null;
+  const changes = useChanges({
+    artifactId,
+    versionId,
+    design: saved,
+    session,
+    old,
+  });
+  const moved = useMovedPins(versionId, discussion?.marks);
   const comments = useCanvasComments({
     artifactId,
     versionId,
     member,
     design: hand.design,
-    marks: discussion?.marks,
+    marks: moved,
     old,
   });
   const { choices, reviewing } = hand.actions;
@@ -108,10 +122,10 @@ export function DesignViewer({
   const commentable = !!comments.marks;
   const slots = useMemo<CanvasSlots>(
     () => ({
-      ...COMMENT_SLOTS,
+      ...SLOTS,
       overRight: (
         <>
-          {COMMENT_SLOTS.overRight}
+          {SLOTS.overRight}
           <ReviewPanel
             onComment={
               member && design && commentable
@@ -144,7 +158,7 @@ export function DesignViewer({
         <FailureState failure={preview.failure} onRetry={retry} />
       </div>
     );
-  const { status, session } = preview;
+  const { status } = preview;
   if (status.status !== "ready" || !status.design.screens.length)
     return <>{fallback}</>;
   const canvas = (
@@ -169,7 +183,19 @@ export function DesignViewer({
   );
   return (
     <CommentsContext.Provider value={comments.marks ? comments.context : null}>
-      <HandContext.Provider value={hand.actions}>{canvas}</HandContext.Provider>
+      <HandContext.Provider value={hand.actions}>
+        <ChangesContext.Provider value={comments.marks ? changes : null}>
+          {canvas}
+          {session && (
+            <PinProbe
+              versionId={versionId}
+              design={status.design}
+              session={session}
+              pins={discussion?.marks?.older}
+            />
+          )}
+        </ChangesContext.Provider>
+      </HandContext.Provider>
     </CommentsContext.Provider>
   );
 }

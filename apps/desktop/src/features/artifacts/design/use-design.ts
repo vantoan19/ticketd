@@ -25,7 +25,11 @@ export type DesignPreview =
  * The list of screens and the preview session of exactly one version. The session
  * is kept alive while this is mounted, and replaced if the desktop ended it.
  */
-export function useDesignPreview(artifactId: string, versionId: string) {
+export function useDesignPreview(
+  artifactId: string,
+  /** None while there is no version to read. */
+  versionId: string | null,
+) {
   const [attempt, setAttempt] = useState(0);
   const key = `${artifactId}/${versionId}/${attempt}`;
   const [loaded, setLoaded] = useState<{ key: string; value: DesignPreview }>();
@@ -33,6 +37,7 @@ export function useDesignPreview(artifactId: string, versionId: string) {
   // A removed File ends its preview, so ask as soon as anything changed.
   useOnWorkspaceChange(() => kept.current?.check());
   useEffect(() => {
+    if (!versionId) return;
     let cancelled = false;
     let token: string | undefined;
     const close = (opened: string) =>
