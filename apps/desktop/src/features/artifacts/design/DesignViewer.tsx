@@ -1,4 +1,11 @@
-import { useContext, useEffect, useMemo, type ReactNode } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { FailureState } from "@/components/ui/failure-alert";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
 import { PreviewDiscussionContext } from "../preview-discussion";
@@ -10,6 +17,8 @@ import { useHand } from "./hand/use-hand";
 import { keepAsComment } from "./hand/as-comment";
 import { ReviewPanel } from "./hand/ReviewPanel";
 import type { CanvasSlots } from "./canvas/canvas-context";
+import { createTweakStore, TweakContext } from "./tweaks/context";
+import { TweaksButton, TweaksPanel } from "./tweaks/Tweaks";
 import { useCanvasComments } from "./comments/use-canvas-comments";
 import { useDesignPreview } from "./use-design";
 import "./canvas/canvas.css";
@@ -80,6 +89,7 @@ export function DesignViewer({
       keep: hand.keep,
       propose: hand.propose,
       texts: hand.texts,
+      values: hand.values,
       ask: hand.ask,
       undo: hand.actions.undo,
       redo: hand.actions.redo,
@@ -90,6 +100,7 @@ export function DesignViewer({
       hand.keep,
       hand.propose,
       hand.texts,
+      hand.values,
       hand.ask,
       hand.actions.undo,
       hand.actions.redo,
@@ -106,6 +117,12 @@ export function DesignViewer({
   const { choices, reviewing } = hand.actions;
   const design = hand.design;
   const commentable = !!comments.marks;
+  const [tweaks] = useState(createTweakStore);
+  /** The screen whose controls are open. */
+  const [tweaking, setTweaking] = useState<string | null>(null);
+  const stopTweaking = useCallback(() => setTweaking(null), []);
+  const reviewed = reviewing && choices.length > 0;
+  const { keep, drop, values, writable } = hand;
   const slots = useMemo<CanvasSlots>(
     () => ({
       ...COMMENT_SLOTS,
@@ -125,8 +142,53 @@ export function DesignViewer({
           />
         </>
       ),
+      ...(writable &&
+        design && {
+          beforePlay: (at, closeOthers) => (
+            <TweaksButton
+              design={design}
+              at={at}
+              openAt={tweaking}
+              onOpen={(screen) => {
+                closeOthers();
+                setTweaking(screen);
+              }}
+              onClose={stopTweaking}
+            />
+          ),
+          overRightAt: (at, taken) =>
+            at === tweaking &&
+            at &&
+            !taken &&
+            !reviewed && (
+              <TweaksPanel
+                key={`${versionId}/${at}`}
+                artifactId={artifactId}
+                versionId={versionId}
+                screen={at}
+                design={design}
+                values={values}
+                keep={keep}
+                drop={drop}
+                onClose={stopTweaking}
+              />
+            ),
+        }),
     }),
-    [commentable, member, artifactId, versionId, design],
+    [
+      commentable,
+      member,
+      artifactId,
+      versionId,
+      design,
+      writable,
+      tweaking,
+      stopTweaking,
+      reviewed,
+      values,
+      keep,
+      drop,
+    ],
   );
   useEffect(() => {
     if (ready && member)
@@ -164,12 +226,14 @@ export function DesignViewer({
       marks={comments.marks}
       // The field stands for your unsaved edits too.
       slots={slots}
-      reserve={reviewing && choices.length > 0}
+      reserve={reviewed || tweaking !== null}
     />
   );
   return (
     <CommentsContext.Provider value={comments.marks ? comments.context : null}>
-      <HandContext.Provider value={hand.actions}>{canvas}</HandContext.Provider>
+      <HandContext.Provider value={hand.actions}>
+        <TweakContext.Provider value={tweaks}>{canvas}</TweakContext.Provider>
+      </HandContext.Provider>
     </CommentsContext.Provider>
   );
 }

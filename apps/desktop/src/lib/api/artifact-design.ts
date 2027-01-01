@@ -55,8 +55,31 @@ export const designSchema = lazySchema(() => {
     section: z.string().nullable().default(null),
     position,
   });
+  const limit = z.number().nullable().default(null);
+  const control = z.object({
+    id: z.string(),
+    title: z.string(),
+    screen: z.string(),
+    part: z.string(),
+    variable: z.string(),
+    kind: z.enum(["length", "number", "color", "choice"]),
+    min: limit,
+    max: limit,
+    step: limit,
+    choices: z
+      .array(z.object({ value: z.string(), title: z.string() }))
+      .default([]),
+  });
   const omission = z.object({
-    list: z.enum(["screens", "states", "flows", "pages", "sections", "notes"]),
+    list: z.enum([
+      "screens",
+      "states",
+      "flows",
+      "pages",
+      "sections",
+      "notes",
+      "controls",
+    ]),
     entry: z.string(),
     place: z.number().int().nonnegative(),
     name: z.string(),
@@ -72,6 +95,7 @@ export const designSchema = lazySchema(() => {
     pages: z.array(named).default([]),
     sections: z.array(section).default([]),
     notes: z.array(note).default([]),
+    controls: z.array(control).default([]),
     omitted: z.array(omission).default([]),
   });
 });

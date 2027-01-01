@@ -30,7 +30,7 @@ import {
   previousStep,
   type FrameState,
 } from "../design-model";
-import type { DesignTextEdit } from "@/lib/api/design-hand";
+import type { DesignTextEdit, DesignValueEdit } from "@/lib/api/design-hand";
 import { useHandCanvas, type HandBoard } from "../hand/use-hand-canvas";
 import { useElementSize } from "../use-design";
 import { arrange } from "./arrange";
@@ -69,6 +69,7 @@ const SLOW_MS = 1_500;
 /** A screen you only pass over does not start its page. */
 const SETTLE_MS = 120;
 const NO_TEXTS: readonly DesignTextEdit[] = [];
+const NO_VALUES: readonly DesignValueEdit[] = [];
 /** Below this width the search panel would cover the canvas. */
 const ROOMY = 780;
 
@@ -107,6 +108,13 @@ export type DesignBoardProps = {
 };
 
 const NO_SLOTS: CanvasSlots = {};
+
+function byFile<T extends { file: string }>(edits: readonly T[]) {
+  const files = new Map<string, T[]>();
+  for (const edit of edits)
+    files.set(edit.file, [...(files.get(edit.file) ?? []), edit]);
+  return files;
+}
 
 function useSettled<T>(value: T) {
   const [settled, setSettled] = useState(value);
@@ -182,12 +190,8 @@ export function DesignBoard({
     page,
   );
   const { here } = camera;
-  const texts = useMemo(() => {
-    const files = new Map<string, DesignTextEdit[]>();
-    for (const edit of hand?.texts ?? [])
-      files.set(edit.file, [...(files.get(edit.file) ?? []), edit]);
-    return files;
-  }, [hand?.texts]);
+  const texts = useMemo(() => byFile(hand?.texts ?? []), [hand?.texts]);
+  const values = useMemo(() => byFile(hand?.values ?? []), [hand?.values]);
   const arranging = useHandCanvas({
     hand,
     design,
@@ -324,6 +328,7 @@ export function DesignBoard({
       commenting,
       marks,
       texts: texts.get(item.location.file) ?? NO_TEXTS,
+      values: values.get(item.location.file) ?? NO_VALUES,
     };
   };
 
@@ -492,6 +497,11 @@ export function DesignBoard({
       )}
     </>
   );
+  const closeOthers = () => {
+    setSearching(false);
+    setEntries(false);
+  };
+  const beforePlay = !play && slots.beforePlay?.(here, closeOthers);
   const playButton = (
     <Button
       variant="outline"
@@ -556,12 +566,20 @@ export function DesignBoard({
       {header ? (
         <>
           {header.path && createPortal(path, header.path)}
-          {header.actions && createPortal(playButton, header.actions)}
+          {header.actions &&
+            createPortal(
+              <>
+                {beforePlay}
+                {playButton}
+              </>,
+              header.actions,
+            )}
         </>
       ) : (
         <div className="design-own-head">
           {path}
           <span />
+          {beforePlay}
           {playButton}
         </div>
       )}
@@ -582,6 +600,8 @@ export function DesignBoard({
                 overRight: (
                   <>
                     {slots.overRight}
+                    {!play &&
+                      slots.overRightAt?.(here, searchOpen || entriesOpen)}
                     {searchOpen && (
                       <ScreenSearch
                         sections={sections}

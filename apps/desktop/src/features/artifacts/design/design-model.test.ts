@@ -58,6 +58,7 @@ const design: ArtifactDesign = {
   pages: [],
   sections: [],
   notes: [],
+  controls: [],
   omitted: [],
 };
 const reduce = playReducer(design);

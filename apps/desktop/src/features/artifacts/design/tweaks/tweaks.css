@@ -1,0 +1,87 @@
+/* The values are canvas v9's `.nd-panel`. */
+.design-tweaks,
+.design-tweaks > section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.design-tweaks {
+  min-height: 0;
+  overflow: auto;
+  font-size: var(--text-meta);
+  line-height: 20px;
+}
+
+.design-tweaks label {
+  display: block;
+}
+
+.design-tweaks output {
+  float: right;
+  color: var(--muted-foreground);
+}
+
+.design-tweaks input[type="range"] {
+  display: block;
+  width: 100%;
+  margin: 10px 0 0;
+  accent-color: var(--foreground);
+}
+
+.design-tweaks input[type="range"]:focus-visible,
+.design-swatches button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.design-tweak {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.design-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.design-swatches button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  color: white;
+}
+
+.design-swatches svg {
+  filter: drop-shadow(0 0 2px rgb(0 0 0 / 70%));
+}
+
+.design-tweak-missing {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+}
+
+.design-tweak-missing span {
+  color: var(--muted-foreground);
+}
+
+/* In a narrow window the panel is a sheet along the bottom. */
+@media (max-width: 640px) {
+  .canvas-panel:has(.design-tweaks) {
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: auto;
+    max-width: none;
+    max-height: 60%;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  }
+}
