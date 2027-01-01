@@ -73,6 +73,9 @@ const closed = (question: DesignQuestion) =>
     () => false,
   );
 
+/** The comments a Send from this window carries or carried. */
+export const leaving = new Set<string>();
+
 /** How a chosen row is written into a Send: a Chat as it is, else a new one. */
 export function addressed(value: string, continues: string | null) {
   const [kind, id] = value.split(/:(.*)/s) as [string, string];
@@ -195,6 +198,7 @@ export function useSend(
       request.current = { key: same, files, id: crypto.randomUUID() };
     sending.current = true;
     setBusy(true);
+    for (const id of ids) leaving.add(id);
     try {
       const done = await designRequests.send({
         request_id: request.current!.id,
@@ -221,6 +225,7 @@ export function useSend(
         return true;
       }
       setWhy(describeFailure(error, "send this", { readable: true }).sentence);
+      for (const id of ids) leaving.delete(id);
       return false;
     } finally {
       sending.current = false;
