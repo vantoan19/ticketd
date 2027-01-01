@@ -355,12 +355,17 @@ test("a palette jump clears a named filter made active by a retained tag", async
     status: privateStatus.id,
     tags: "board",
   };
-  places.remember("tickets", ALL_TICKETS, remembered);
+  const target = {
+    ...ticket,
+    status: "In review",
+    project_id: privateProject.id,
+    tags: ["board"],
+  };
   bridge.invoke.mockImplementation(
     async (command: string, args?: Record<string, unknown>) => {
       if (command === "list_projects") return [privateProject];
       if (command === "ticket_tag_vocabulary") return tagVocabulary;
-      if (command === "show_ticket") return ticket;
+      if (command === "show_ticket") return target;
       const filter = args?.filter as FindFilter | undefined;
       const tagged = filter?.tag_ids?.includes("board");
       if (command === "board_status_layout")
@@ -371,11 +376,14 @@ test("a palette jump clears a named filter made active by a retained tag", async
         command === "find_tickets_with_updates" &&
         args?.projection === "metadata"
       )
-        return { items: tagged ? [ticket] : [], omitted: false };
+        return { items: tagged ? [target] : [], omitted: false };
       return bridgeDefault(command, args);
     },
   );
   const { result } = workspace(places);
+  act(() => result.current.scope("all", "unlinked"));
+  await settle();
+  places.remember("tickets", ALL_TICKETS, remembered);
   act(() => result.current.restore(ALL_TICKETS, null));
   await vi.waitFor(() => expect(result.current.status).toBe(privateStatus.id));
   act(() => void result.current.jump(ticket.reference, false));
