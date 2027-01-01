@@ -464,12 +464,14 @@ export function useChatHandover({
     controls,
     send,
     onSetting: destination.settle,
-    /** Who will receive the message while a destination is picked. */
+    /** Who will receive the message while a handoff is drafted or waiting. */
     placeholder: pick
       ? sameAgent(pick.from, pick.to)
         ? `Message ${pick.to.harness.name}`
         : `What should ${nameOf(pick.to)} do?`
-      : undefined,
+      : held
+        ? `Reply to ${nameOf(held.to)}…`
+        : undefined,
   };
 }
 

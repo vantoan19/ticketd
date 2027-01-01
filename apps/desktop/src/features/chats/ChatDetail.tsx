@@ -2826,6 +2826,7 @@ function Conversation({
   const answeringQuestion =
     answering && !handoff.picking ? question?.id : undefined;
   const inlineQuestion = answeringForComposer ? answeringQuestion : undefined;
+  const handoffPlaceholder = inlineQuestion ? undefined : handoff.placeholder;
   useLayoutEffect(() => {
     if (!composerBridge) return;
     composerBridge.set(
@@ -3369,12 +3370,12 @@ function Conversation({
                         }
                         inputRef={messageBox}
                         placeholderFor={
-                          handoff.placeholder
-                            ? () => handoff.placeholder
+                          handoffPlaceholder
+                            ? undefined
                             : composerPlaceholderFor
                         }
                         placeholder={
-                          handoff.placeholder ??
+                          handoffPlaceholder ??
                           composerPlaceholder(
                             chat,
                             answeringForComposer,
