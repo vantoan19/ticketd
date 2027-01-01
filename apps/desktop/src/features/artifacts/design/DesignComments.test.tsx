@@ -1812,6 +1812,16 @@ describe("a design question", () => {
     });
   });
 
+  it("opens a question about the whole screen without drawing a part outline", async () => {
+    mocked = true;
+    const whole = { ...place, selector: "", words: "Payment", control: false, width: 0, height: 0 } as typeof question.pinned.locator;
+    backend([], { questions: [{ ...question, pinned: { ...question.pinned, locator: whole } }] });
+    open(marks({ pins: [{ ...sentPin("q1", question.question), locator: whole as never }] }));
+    fireEvent.click(await screen.findByRole("button", { name: "Codex asks about Payment" }));
+    await screen.findByRole("dialog");
+    expect(document.querySelector(".design-outline")).toBeNull();
+  });
+
   it("marks its spot with the asker's mark, not a number", async () => {
     asking();
     open(marks({ pins: [sentPin("q1", question.question)] }));
