@@ -240,7 +240,7 @@ describe("what a new version changed", () => {
 
   it("keeps only Before and Now on the canvas while the Discussion is open", async () => {
     backend();
-    open(marks(), undefined, undefined, document.createElement("div"));
+    open(marks(), "payment", undefined, document.createElement("div"));
 
     const before = await screen.findByRole("radio", { name: "Before" });
     const line = before.closest("[role=status]") as HTMLElement;

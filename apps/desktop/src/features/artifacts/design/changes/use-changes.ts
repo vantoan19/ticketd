@@ -43,7 +43,7 @@ const screensOf = (sent: Set<string>, pins: Asked[]) =>
   );
 
 /** The screens of the canvas that are on the glass now. */
-const inSight = () =>
+export const inSight = () =>
   new Set(
     [...document.querySelectorAll<HTMLElement>("[data-screen]")]
       .filter((each) => {

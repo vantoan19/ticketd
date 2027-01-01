@@ -35,7 +35,7 @@ const REST_MS = 120;
 export type Camera = ReturnType<typeof useCamera>;
 
 type Spot = { view: View; here: string | null };
-type Watcher = (view: View, moving: boolean) => void;
+export type Watcher = (view: View, moving: boolean) => void;
 
 const calm = () =>
   window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
