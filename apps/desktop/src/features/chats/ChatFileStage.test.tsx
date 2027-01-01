@@ -13,7 +13,11 @@ import { attachments } from "@/lib/api/attachments";
 import { recordChatGitCommit } from "./chat-git";
 import { InlineDiffView } from "./InlineDiffView";
 import { ChatFileStage } from "./ChatFileStage";
-import { clickedPreview, type WorkingFile } from "./chat-file-tabs";
+import {
+  clickedPreview,
+  CurrentFileOpener,
+  type WorkingFile,
+} from "./chat-file-tabs";
 import {
   ChatClientContext,
   ChatError,
@@ -338,14 +342,10 @@ test("a clicked file belongs to this Chat and disappears from saved tab state", 
   const saved = JSON.stringify(tab);
   expect(saved).not.toContain("Private working notes");
   show(JSON.parse(saved) as OwnerTab, client);
-  expect(
-    await screen.findByText("review.txt is no longer in this folder."),
-  ).toBeTruthy();
+  expect(await screen.findByText("File no longer available")).toBeTruthy();
   cleanup();
   show({ ...tab, path: "C:/Temp/changed.txt" }, client);
-  expect(
-    await screen.findByText("review.txt is no longer in this folder."),
-  ).toBeTruthy();
+  expect(await screen.findByText("File no longer available")).toBeTruthy();
   expect(clicked).not.toHaveBeenCalled();
 });
 
@@ -489,9 +489,160 @@ test("a working file's missing state stays in its preview", async () => {
     },
   );
   expect(
-    await screen.findByText("stall.ts is no longer in this folder."),
+    await screen.findByText("The original file was removed or moved."),
   ).toBeTruthy();
   expect(screen.queryByText(/couldn.t open/i)).toBeNull();
+});
+
+test("a local preview marks only matching recorded edits and opens their Turn", async () => {
+  const open = vi.fn();
+  const path = "src/old.txt";
+  const at = "2027-01-01T12:00:00Z";
+  const previewLocalFile = vi
+    .fn<ChatClient["previewLocalFile"]>()
+    .mockResolvedValue({
+      kind: "text",
+      text: "before\nkept\ndifferent",
+      modified_ms: Date.parse(at) + 5000,
+    });
+  const turnChanges = vi.fn<ChatClient["turnChanges"]>().mockResolvedValue({
+    commands: [],
+    incomplete: false,
+    files: [
+      {
+        path,
+        paths: [path],
+        from: null,
+        incomplete: false,
+        diffs: [
+          {
+            path,
+            binary: false,
+            hunks: [
+              {
+                old_start: 1,
+                new_start: 1,
+                old_count: 1,
+                new_count: 3,
+                lines: [
+                  { kind: "context", text: "before" },
+                  { kind: "add", text: "kept" },
+                  { kind: "add", text: "replaced" },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  render(
+    <ChatClientContext
+      value={{ ...createMockChatClient(), previewLocalFile, turnChanges }}
+    >
+      <CurrentFileOpener value={open}>
+        <ChatFileStage
+          chatId="current-chat"
+          tab={{
+            kind: "file",
+            key: path,
+            path,
+            title: "old.txt",
+            preview: true,
+          }}
+          items={[
+            {
+              kind: "steps",
+              id: "read",
+              at,
+              steps: [
+                {
+                  kind: "read",
+                  target: path,
+                  targets: [{ text: path }],
+                  state: "done",
+                },
+              ],
+            },
+            {
+              kind: "files",
+              id: "change",
+              turn_id: "a",
+              at,
+              state: "ended",
+              files: [
+                {
+                  path,
+                  open_path: "/work/" + path,
+                  kind: "modified",
+                  confirmed: true,
+                  added_lines: 2,
+                  removed_lines: 0,
+                },
+              ],
+            },
+          ]}
+        />
+      </CurrentFileOpener>
+    </ChatClientContext>,
+  );
+  expect(
+    await screen.findByText("Changed since the agent read it"),
+  ).toBeTruthy();
+  const kept = await screen.findByText("kept");
+  await waitFor(() => expect(kept.closest("[data-chat-edit]")).toBeTruthy());
+  expect(screen.getByText("different").closest("[data-chat-edit]")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Changes \+2/ }));
+  expect(open.mock.calls[0]?.[0]).toMatchObject({
+    kind: "turn-changes",
+    toolId: "change",
+    path: "/work/" + path,
+  });
+});
+
+test("a scratch file refreshes by receipt and forgets the old content on loss", async () => {
+  const path = "C:/Temp/review.txt";
+  const file = {
+    kind: "text" as const,
+    text: "first",
+    refresh_id: "only-this-file",
+    size: 5,
+  };
+  const target: WorkingFile = {
+    kind: "file",
+    title: "review.txt",
+    path,
+    [clickedPreview]: { id: 1, chatId: "current-chat", path, value: file },
+  };
+  const refreshFile = vi
+    .fn<ChatClient["refreshFile"]>()
+    .mockResolvedValueOnce({ ...file, text: "second", size: 6 })
+    .mockRejectedValueOnce(new ChatError("gone", "Moved"));
+  const previewClickedFile = vi.fn<ChatClient["previewClickedFile"]>();
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      show(
+        { ...target, key: path, preview: true },
+        { refreshFile, previewClickedFile },
+      );
+    });
+    expect(screen.getByText("first")).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(refreshFile).toHaveBeenCalledWith("current-chat", "only-this-file");
+    expect(screen.getByText("second")).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(screen.getByText("File no longer available")).toBeTruthy();
+    expect(screen.queryByText("second")).toBeNull();
+    expect(refreshFile).toHaveBeenCalledTimes(2);
+    expect(previewClickedFile).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("a working source file marks the requested line and highlights code", async () => {
@@ -616,6 +767,14 @@ test("the local preview bridge decodes PDF bytes and validates workbook data", (
   const pdf = localFilePreviewSchema.parse({
     kind: "pdf",
     data_base64: "JVBERi0xLjcK",
+    refresh_id: "pdf-receipt",
+    size: 9,
+    modified_ms: 1000,
+  });
+  expect(pdf).toMatchObject({
+    refresh_id: "pdf-receipt",
+    size: 9,
+    modified_ms: 1000,
   });
   expect(pdf.kind === "pdf" && new TextDecoder().decode(pdf.bytes)).toBe(
     "%PDF-1.7\n",

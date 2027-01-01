@@ -344,6 +344,7 @@ const LAZY_ASYNC_METHODS = [
   "listStepPictures",
   "hasLocalFile",
   "previewLocalFile",
+  "refreshFile",
   "previewClickedFile",
   "fileDiff",
   "turnChanges",

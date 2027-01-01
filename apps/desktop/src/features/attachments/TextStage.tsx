@@ -97,6 +97,7 @@ export function TextStage({
   lineJump,
   language,
   views,
+  editedLines,
 }: StageSource<string> & {
   scope: Scope;
   /** Bumped by Retry: the text is read again. */
@@ -111,6 +112,7 @@ export function TextStage({
   lineJump?: { line: number; id: number | undefined } | undefined;
   language?: string | undefined;
   views?: ReactNode;
+  editedLines?: ReadonlySet<number> | undefined;
 }) {
   const key = `${workspace}/${file.id}/${attempt}`;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -170,6 +172,7 @@ export function TextStage({
       lineJump={lineJump}
       language={language}
       views={views}
+      editedLines={editedLines}
     />
   );
 }
@@ -231,6 +234,7 @@ function TextViews(
 
 function TextLines({
   views,
+  editedLines,
   startFinding = false,
   name,
   index,
@@ -259,6 +263,7 @@ function TextLines({
   language?: string | undefined;
   /** Alternate views of this file, such as a table or rendered page. */
   views?: ReactNode;
+  editedLines?: ReadonlySet<number> | undefined;
   /** Find was asked for from the table: it opens with the text. */
   startFinding?: boolean;
 }) {
@@ -694,6 +699,7 @@ function TextLines({
         matches={matches}
         current={block === currentBlock ? active : -1}
         selectedLine={selectedLine}
+        editedLines={editedLines}
         language={language}
       />,
     );
@@ -900,6 +906,7 @@ const Block = memo(function Block({
   matches,
   current,
   selectedLine,
+  editedLines,
   language,
 }: {
   block: number;
@@ -910,6 +917,7 @@ const Block = memo(function Block({
   /** The index of the current match when it is in this block, else -1. */
   current: number;
   selectedLine: number | undefined;
+  editedLines: ReadonlySet<number> | undefined;
   language: string | undefined;
 }) {
   const from = block * BLOCK_LINES;
@@ -932,6 +940,7 @@ const Block = memo(function Block({
         aria-current={selectedLine === line ? "location" : undefined}
         data-line={line}
         data-n={offset + line + 1}
+        data-chat-edit={editedLines?.has(offset + line + 1) || undefined}
       >
         <span className="attachment-text-content">
           {start === next

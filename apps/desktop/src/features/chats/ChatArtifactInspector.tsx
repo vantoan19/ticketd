@@ -725,16 +725,12 @@ export function ChatArtifactInspector({
 
   const handleSendReview = () => {
     const formatted = formatDiffReviewMessage(reviewComments);
-    if (!formatted) return;
-    const draft = draftOf(client, chat.id);
-    const current = draft.snapshot();
-    const trimmedBefore = current.text.trimEnd();
-    const nextText = trimmedBefore
-      ? `${trimmedBefore}\n\n${formatted}`
-      : formatted;
-    const nextTokens = trimmedBefore ? current.tokens : [];
-    if (!draft.setText(nextText, nextTokens)) return;
+    if (!formatted || !draftOf(client, chat.id).appendText(formatted)) return;
     clearReviewComments(chat.id);
+    showDraft();
+  };
+
+  const showDraft = () => {
     if (compact && !showFloatingComposer && onSendReviewClose) {
       onSendReviewClose();
       return;
@@ -1003,6 +999,8 @@ export function ChatArtifactInspector({
                     active={isStageActive}
                     working={chat.activity === "working"}
                     canReview={canReview}
+                    onShowDraft={showDraft}
+                    items={items}
                     quickLook={quickLook && isStageActive}
                     readingPosition={isStageActive ? readerPosition : undefined}
                   />

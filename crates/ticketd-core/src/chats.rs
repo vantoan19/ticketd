@@ -234,8 +234,10 @@ mod files;
 mod receipt;
 pub use files::{
     ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind, ChatFilePatch,
-    ChatGitComparison, ChatLocalFilePreview, ChatPatch, CheckedChatFile, ClickedChatFileConsent,
-    GitChanges, GitComparisonScope, checked_chat_file, preview_clicked_chat_file, recorded_diffs,
+    ChatFilePreviewReceipt, ChatFileRefreshError, ChatGitComparison, ChatLocalFilePreview,
+    ChatPatch, CheckedChatFile, ClickedChatFileConsent, GitChanges, GitComparisonScope,
+    RefreshableChatFilePreview, checked_chat_file, preview_clicked_chat_file,
+    preview_clicked_chat_file_with_refresh, preview_local_chat_file_with_refresh, recorded_diffs,
 };
 pub(crate) use receipt::{record_note_write, register_receipt_timestamp, writer};
 

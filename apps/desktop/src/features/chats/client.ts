@@ -935,23 +935,36 @@ export const chatImageSource = z
   .regex(/^data:image\/(?:png|jpeg|gif|webp|bmp);base64,[A-Za-z0-9+/]+={0,2}$/);
 
 export const localFilePreviewSchema = lazySchema(() =>
-  z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("image"), src: chatImageSource }),
-    z.object({ kind: z.literal("svg"), text: z.string() }),
-    z.object({ kind: z.literal("text"), text: z.string() }),
-    z.object({ kind: z.literal("html"), text: z.string() }),
-    z.object({ kind: z.literal("csv"), text: z.string() }),
-    z
-      .object({ kind: z.literal("pdf"), data_base64: z.base64() })
-      .transform(({ kind, data_base64 }) => ({
-        kind,
-        bytes: Uint8Array.from(atob(data_base64), (byte) => byte.charCodeAt(0)),
-      })),
-    z.object({ kind: z.literal("spreadsheet"), content: spreadsheetSchema }),
-    z.object({ kind: z.literal("presentation"), content: presentationSchema }),
-    z.object({ kind: z.literal("unreadable"), reason: z.string() }),
-    z.object({ kind: z.literal("unsupported") }),
-  ]),
+  z
+    .discriminatedUnion("kind", [
+      z.object({ kind: z.literal("image"), src: chatImageSource }),
+      z.object({ kind: z.literal("svg"), text: z.string() }),
+      z.object({ kind: z.literal("text"), text: z.string() }),
+      z.object({ kind: z.literal("html"), text: z.string() }),
+      z.object({ kind: z.literal("csv"), text: z.string() }),
+      z
+        .object({ kind: z.literal("pdf"), data_base64: z.base64() })
+        .transform(({ kind, data_base64 }) => ({
+          kind,
+          bytes: Uint8Array.from(atob(data_base64), (byte) =>
+            byte.charCodeAt(0),
+          ),
+        })),
+      z.object({ kind: z.literal("spreadsheet"), content: spreadsheetSchema }),
+      z.object({
+        kind: z.literal("presentation"),
+        content: presentationSchema,
+      }),
+      z.object({ kind: z.literal("unreadable"), reason: z.string() }),
+      z.object({ kind: z.literal("unsupported") }),
+    ])
+    .and(
+      z.object({
+        refresh_id: z.string().optional(),
+        size: z.number().int().nonnegative().optional(),
+        modified_ms: z.number().int().optional(),
+      }),
+    ),
 );
 export type LocalFilePreview = z.infer<typeof localFilePreviewSchema>;
 
@@ -2119,6 +2132,7 @@ export interface ChatClient {
   listStepPictures(chatId: string): Promise<string[]>;
   hasLocalFile(id: string, path: string): Promise<boolean | "ask">;
   previewLocalFile(id: string, path: string): Promise<LocalFilePreview>;
+  refreshFile(id: string, refreshId: string): Promise<LocalFilePreview | null>;
   previewClickedFile(
     id: string,
     path: string,

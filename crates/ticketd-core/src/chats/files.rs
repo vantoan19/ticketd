@@ -13,6 +13,11 @@ use super::invalid;
 
 mod comparison;
 pub use comparison::{ChatGitComparison, GitChanges, GitComparisonScope};
+mod refresh;
+pub use refresh::{
+    ChatFilePreviewReceipt, ChatFileRefreshError, RefreshableChatFilePreview,
+    preview_local_chat_file_with_refresh,
+};
 
 pub(super) const LOCAL_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -858,26 +863,27 @@ impl Workspace {
 }
 
 fn preview_local_file(path: &Path, file: &OpenedLocalFile) -> Result<ChatLocalFilePreview, Error> {
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default();
-    let extension = path
-        .extension()
+    Ok(match file.read_bounded(local_preview_limit(path))? {
+        Some(bytes) => preview_local_bytes(path, bytes),
+        None => local_unreadable("This file is too large to preview."),
+    })
+}
+
+fn local_preview_extension(path: &Path) -> String {
+    path.extension()
         .and_then(|ext| ext.to_str())
         .unwrap_or_default()
-        .to_ascii_lowercase();
-    let limit = match extension.as_str() {
+        .to_ascii_lowercase()
+}
+
+fn local_preview_limit(path: &Path) -> u64 {
+    match local_preview_extension(path).as_str() {
         "pdf" => attachment_previews::PDF_PREVIEW_BYTES,
         "html" | "htm" => attachment_previews::HTML_STILL_BYTES,
         "csv" | "tsv" => DIFF_FILE_BYTES,
         "xlsx" | "xlsm" | "pptx" | "pptm" => office::FILE_BYTES,
         _ => LOCAL_IMAGE_BYTES,
-    };
-    Ok(match file.read_bounded(limit)? {
-        Some(bytes) => preview_local_bytes(name, &extension, bytes),
-        None => local_unreadable("This file is too large to preview."),
-    })
+    }
 }
 
 fn local_unreadable(reason: &str) -> ChatLocalFilePreview {
@@ -886,7 +892,13 @@ fn local_unreadable(reason: &str) -> ChatLocalFilePreview {
     }
 }
 
-fn preview_local_bytes(name: &str, extension: &str, bytes: Vec<u8>) -> ChatLocalFilePreview {
+fn preview_local_bytes(path: &Path, bytes: Vec<u8>) -> ChatLocalFilePreview {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let extension = local_preview_extension(path);
+    let extension = extension.as_str();
     use ChatLocalFilePreview as Preview;
 
     match extension {
@@ -953,8 +965,16 @@ pub enum ClickedChatFileConsent<'a> {
 pub fn preview_clicked_chat_file(
     folder: &Path,
     path: &Path,
-    mut consent: impl FnMut(ClickedChatFileConsent<'_>) -> bool,
+    consent: impl FnMut(ClickedChatFileConsent<'_>) -> bool,
 ) -> Result<Option<ChatLocalFilePreview>, Error> {
+    Ok(preview_clicked_chat_file_with_refresh(folder, path, consent)?.map(|(preview, _)| preview))
+}
+
+pub fn preview_clicked_chat_file_with_refresh(
+    folder: &Path,
+    path: &Path,
+    mut consent: impl FnMut(ClickedChatFileConsent<'_>) -> bool,
+) -> Result<Option<RefreshableChatFilePreview>, Error> {
     let mut path = path;
     let mut base = if path.is_absolute() {
         PathBuf::new()
@@ -972,9 +992,15 @@ pub fn preview_clicked_chat_file(
         .parent()
         .filter(|_| path.is_absolute())
         .ok_or_else(not_regular_file)?;
-    let opened = open_clicked(parent, &path, &mut consent)?;
+    let mut needed_consent = false;
+    let opened = open_clicked(parent, &path, &mut |request| {
+        needed_consent = true;
+        consent(request)
+    })?;
     opened
-        .map(|file| preview_local_file(&path, &file))
+        .map(|(file, direct)| {
+            refresh::preview_with_refresh(parent, &path, file, direct && !needed_consent)
+        })
         .transpose()
 }
 
@@ -988,8 +1014,8 @@ fn open_clicked(
     parent: &Path,
     path: &Path,
     _consent: &mut dyn FnMut(ClickedChatFileConsent<'_>) -> bool,
-) -> io::Result<Option<OpenedLocalFile>> {
-    open_local(parent, path, false, true).map(Some)
+) -> io::Result<Option<(OpenedLocalFile, bool)>> {
+    open_local(parent, path, false, true).map(|opened| Some((opened, true)))
 }
 
 #[cfg(windows)]
@@ -1088,7 +1114,7 @@ fn open_clicked(
     _parent: &Path,
     path: &Path,
     consent: &mut dyn FnMut(ClickedChatFileConsent<'_>) -> bool,
-) -> io::Result<Option<OpenedLocalFile>> {
+) -> io::Result<Option<(OpenedLocalFile, bool)>> {
     use std::path::Prefix;
 
     let mut path = path.to_owned();
@@ -1124,7 +1150,7 @@ fn open_clicked(
             _ => return Err(io::Error::other("Choose an ordinary file.")),
         };
         let link = match result {
-            Ok(result) => return Ok(result),
+            Ok(result) => return Ok(result.map(|opened| (opened, links.is_empty()))),
             Err(error) => error.downcast::<WindowsLink>()?,
         };
         let target = link.target()?;
