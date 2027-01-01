@@ -22,6 +22,26 @@ pub fn offered_in(harness: &str, release: bool) -> bool {
     !release || PASSED.contains(&harness)
 }
 
+/// Refuses a picture that an agent's browser took as the source of a File. Only the question in the Chat
+/// makes one of it. Every way in that takes a path asks this, because each of them is one that an agent
+/// can use. A signpost, not a wall: an agent that copies the picture elsewhere passes.
+pub fn refuse_picture(path: &std::path::Path) -> Result<(), crate::Error> {
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let parts: Vec<_> = path
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy().to_ascii_lowercase())
+        .collect();
+    let taken = parts
+        .windows(2)
+        .any(|pair| pair[0] == "agent-browsers" && pair[1].starts_with("job-"));
+    if taken {
+        return Err(crate::Error::Attachment(
+            "This is a picture of an agent's browser. Use `ticketd browser keep`, which asks the person.".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Goes up whenever a request changes its meaning. The app refuses any other version before it acts.
 pub const VERSION: u32 = 1;
 

@@ -6455,19 +6455,6 @@ fn record_target(
     }
 }
 
-/// Whether the path is inside the folder of an agent's browser. A signpost to the command that asks
-/// the person, not a wall: an agent that copies the picture elsewhere passes.
-fn in_an_agent_browser(path: &std::path::Path) -> bool {
-    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-    let parts: Vec<_> = path
-        .components()
-        .map(|part| part.as_os_str().to_string_lossy().to_ascii_lowercase())
-        .collect();
-    parts
-        .windows(2)
-        .any(|pair| pair[0] == "agent-browsers" && pair[1].starts_with("job-"))
-}
-
 fn attachment_command(
     workspace: &mut Workspace,
     command: AttachmentCommand,
@@ -6669,9 +6656,8 @@ fn attachment_command(
             request_id,
             local,
         } => {
-            if in_an_agent_browser(path.as_ref()) {
-                return Err("This is a picture of an agent's browser. Use `ticketd browser keep`, which asks the person.".into());
-            }
+            // Before a destination is noted for the request, which would have it retried.
+            ticketd_core::browser_use::refuse_picture(path.as_ref())?;
             let request_id = request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
             let destination = workspace.begin_attachment_upload(
                 &request_id,
