@@ -19,8 +19,8 @@ import { FileIcon } from "@/features/attachments/AttachmentThumbnail";
 import { extensionLabel, fileType } from "@/features/attachments/file-words";
 import { AttachmentCardLink } from "@/features/markdown/AttachmentCardLink";
 import { AttachmentImage as InlineAttachmentImage } from "@/features/markdown/InlineImage";
+import { LocalFileLinks } from "@/features/markdown/local-file-links";
 import {
-  LocalFileLinks,
   MarkdownDocument,
   type FileLineOpenHandler,
   type MarkdownProofItem,

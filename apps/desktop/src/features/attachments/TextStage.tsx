@@ -262,6 +262,7 @@ function TextLines({
   const { lines } = index.parsed;
   const wrap = usePreferences().attachmentWrap;
   const listRef = useRef<HTMLDivElement>(null);
+  const layoutAnchor = useRef<{ line: number; offset: number } | null>(null);
   const probeRef = useRef<HTMLSpanElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -281,6 +282,7 @@ function TextLines({
     const stage = scrollerRef.current;
     if (!stage) return;
     const measure = () => {
+      layoutAnchor.current = viewAnchor(stage, listRef.current);
       setSize({ width: stage.clientWidth, height: stage.clientHeight });
       const probe = probeRef.current?.getBoundingClientRect().width ?? 0;
       if (probe > 0) setCharWidth(probe / PROBE_CHARS);
@@ -291,6 +293,7 @@ function TextLines({
       if (!frame)
         frame = requestAnimationFrame(() => {
           frame = 0;
+          layoutAnchor.current = viewAnchor(stage, listRef.current);
           setScrollTop(stage.scrollTop);
         });
     };
@@ -319,24 +322,21 @@ function TextLines({
     () => estimateBlocks(lines, columns, wrap),
     [lines, columns, wrap],
   );
-  const measured = useRef({ key: "", heights: new Map<number, number>() });
-  const [version, remeasured] = useReducer((count: number) => count + 1, 0);
-  // The line at the top of the view, taken from the page as it is now, before a new layout
-  // (Wrap lines, a resize) draws it again: the view returns to that line afterwards.
-  const layoutAnchor = useRef<{ line: number; offset: number } | null>(null);
+  const [measured, setMeasured] = useState<{
+    key: string;
+    heights: Map<number, number>;
+  }>();
+  const [measurementRequest, remeasured] = useReducer(
+    (count: number) => count + 1,
+    0,
+  );
+  const appliedLayout = useRef(layoutKey);
   const heights = useMemo(() => {
-    if (measured.current.key !== layoutKey) {
-      if (measured.current.key !== "")
-        layoutAnchor.current = viewAnchor(scrollerRef.current, listRef.current);
-      measured.current = { key: layoutKey, heights: new Map() };
-    }
+    if (measured?.key !== layoutKey) return estimates;
     const result = Float64Array.from(estimates);
-    for (const [block, height] of measured.current.heights)
-      result[block] = height;
+    for (const [block, height] of measured.heights) result[block] = height;
     return result;
-    // `version` is what says the measured heights changed.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [estimates, layoutKey, version]);
+  }, [estimates, layoutKey, measured]);
   const tops = useMemo(() => blockTops(heights), [heights]);
 
   // Find: the query is kept when the field closes; matches show while it is open.
@@ -371,13 +371,16 @@ function TextLines({
     showMatch(matches[next]!);
   }
   /** Where a line starts in the stage's scrolling content, by estimate until it is drawn. */
-  function offsetOfLine(target: number) {
-    const block = Math.floor(target / BLOCK_LINES);
-    let offset = origin + tops[block]!;
-    for (let line = block * BLOCK_LINES; line < target; line++)
-      offset += rowsOf(lines[line]!.length, columns, wrap) * LINE_HEIGHT;
-    return offset;
-  }
+  const offsetOfLine = useCallback(
+    (target: number) => {
+      const block = Math.floor(target / BLOCK_LINES);
+      let offset = origin + tops[block]!;
+      for (let line = block * BLOCK_LINES; line < target; line++)
+        offset += rowsOf(lines[line]!.length, columns, wrap) * LINE_HEIGHT;
+      return offset;
+    },
+    [origin, tops, lines, columns, wrap],
+  );
   const selectedLine = lineJump && lineJump.line - firstLine - dropped;
   const lastJump = useRef<typeof lineJump>(undefined);
   useLayoutEffect(() => {
@@ -397,7 +400,7 @@ function TextLines({
       offsetOfLine(selectedLine) - stage.clientHeight / 2,
     );
     setScrollTop(stage.scrollTop);
-  });
+  }, [scrollerRef, lineJump, selectedLine, lines.length, offsetOfLine]);
   /** Scroll so the match is in view: by estimate now, then exactly once it is drawn. */
   function showMatch(match: Match) {
     reveal.current = match;
@@ -470,10 +473,10 @@ function TextLines({
     selection?.addRange(range);
   }, [finding]);
 
-  const toggleWrap = useCallback(
-    () => setPreference("attachmentWrap", !wrap),
-    [wrap],
-  );
+  const toggleWrap = useCallback(() => {
+    layoutAnchor.current = viewAnchor(scrollerRef.current, listRef.current);
+    setPreference("attachmentWrap", !wrap);
+  }, [wrap, scrollerRef]);
   useEffect(() => {
     // The stage hands every key it hears to the format showing in it.
     keysRef.current = (event: KeyboardEvent) => {
@@ -521,15 +524,14 @@ function TextLines({
   // A new layout (Wrap lines, a resize) changes every line's height: the view keeps the line
   // it was on. A scroll to a match that is under way finds its own place instead.
   useLayoutEffect(() => {
+    if (appliedLayout.current === layoutKey) return;
+    appliedLayout.current = layoutKey;
     const anchor = layoutAnchor.current;
-    layoutAnchor.current = null;
     const stage = scrollerRef.current;
     if (!anchor || !stage || reveal.current) return;
     stage.scrollTop = Math.max(0, offsetOfLine(anchor.line) - anchor.offset);
     setScrollTop(stage.scrollTop);
-    // The anchor is taken when the layout changes, so the layout is what runs this.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [layoutKey]);
+  }, [layoutKey, offsetOfLine, scrollerRef]);
 
   // After drawing: take the real height of each block, keeping the view still, and
   // finish a scroll to a match.
@@ -539,19 +541,24 @@ function TextLines({
     if (!list || !stage) return;
     const anchor = blockAt(tops, relative);
     let shift = 0;
-    let changed = false;
+    let updatedHeights: Map<number, number> | undefined;
     for (const element of list.querySelectorAll<HTMLElement>("[data-block]")) {
       const block = Number(element.dataset["block"]);
       const height = element.offsetHeight;
       if (height === 0 || Math.abs(height - heights[block]!) < 1) continue;
-      measured.current.heights.set(block, height);
+      updatedHeights ??= new Map(
+        measured?.key === layoutKey ? measured.heights : undefined,
+      );
+      updatedHeights.set(block, height);
       if (block < anchor) shift += height - heights[block]!;
-      changed = true;
     }
-    if (changed) {
-      if (shift) stage.scrollTop += shift;
-      remeasured();
-      return;
+    if (updatedHeights) {
+      const heights = updatedHeights;
+      const frame = requestAnimationFrame(() => {
+        if (shift) stage.scrollTop += shift;
+        setMeasured({ key: layoutKey, heights });
+      });
+      return () => cancelAnimationFrame(frame);
     }
     const target = reveal.current
       ? list.querySelector<HTMLElement>("[data-current]")
@@ -572,7 +579,18 @@ function TextLines({
           stage.scrollLeft += (left + right - stageBox.width) / 2;
       }
     }
-  });
+    layoutAnchor.current = viewAnchor(stage, list);
+  }, [
+    heights,
+    layoutKey,
+    measured,
+    measurementRequest,
+    relative,
+    scrollerRef,
+    size,
+    tops,
+    wrap,
+  ]);
 
   // Dragging a long way draws other lines and drops the rows the drag began on. The
   // browser then moves that edge of the selection onto the list itself, so the last

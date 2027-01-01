@@ -54,8 +54,9 @@ import {
 } from "@/lib/api/describe-failure";
 import { BackgroundTaskStage } from "./BackgroundTaskStage";
 import { useChatGitCommitVersion } from "./chat-git";
+import { InlineDiffView } from "./InlineDiffView";
+import { languageOf } from "@/features/markdown/code-language";
 import { TurnChangesStage } from "./TurnChangesStage";
-import { InlineDiffView, languageOf } from "./InlineDiffView";
 import { ExternalLink } from "@/features/markdown/MarkdownDocument";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
