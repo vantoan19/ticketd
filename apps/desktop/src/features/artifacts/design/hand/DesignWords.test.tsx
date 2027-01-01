@@ -1,0 +1,300 @@
+// @vitest-environment jsdom
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { TestReads } from "@/lib/workspace-reads/testing";
+import {
+  PreviewDiscussionContext,
+  type PlaceMarks,
+} from "../../preview-discussion";
+import { DesignViewer } from "../DesignViewer";
+
+window.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+Element.prototype.scrollIntoView ??= () => {};
+
+// Frames are drawn only where the canvas has a size.
+beforeAll(() => {
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+    configurable: true,
+    get: () => 1000,
+  });
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+    configurable: true,
+    get: () => 800,
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  clearMocks();
+});
+
+const secret = "a".repeat(64);
+const origin = "http://127.0.0.1:4000";
+const session = {
+  url: `${origin}/p/${secret}/index.html`,
+  origin,
+  token: secret,
+  nonce: secret,
+  linkNonce: secret,
+  pages: ["index.html"],
+};
+const design = {
+  screens: [
+    {
+      id: "payment",
+      title: "Payment",
+      width: 340,
+      height: 648,
+      destination: { file: "index.html", query: "", hash: "" },
+    },
+  ],
+  states: [],
+  flows: [],
+};
+const BUTTON = "body > button:nth-of-type(1)";
+
+/** The desktop: one draft, and what core says about the words asked of it. */
+function backend({
+  words = {
+    status: "editable",
+    file: "index.html",
+    digest: "d",
+    also: [],
+  } as object,
+  choices = [] as object[],
+  steps = [] as object[][],
+} = {}) {
+  const kept = [...steps];
+  let open = choices;
+  const calls: [string, Record<string, unknown>][] = [];
+  const hand = () =>
+    kept.length || open.length
+      ? {
+          artifact_id: "a",
+          version_id: "v",
+          version_number: 4,
+          carried_from: open.length ? 3 : null,
+          choices: open,
+          steps: [...kept],
+          redo: false,
+        }
+      : null;
+  mockIPC((command, input) => {
+    const given = (input ?? {}) as Record<string, unknown>;
+    calls.push([command, given]);
+    if (command === "artifact_design") return { status: "ready", design };
+    if (command === "open_artifact_preview") return session;
+    if (command === "design_words") return words;
+    if (command === "design_hand") return hand();
+    if (command === "design_hand_keep") {
+      kept.push(given.edits as object[]);
+      return hand();
+    }
+    if (command === "design_hand_decide") {
+      open = [];
+      return hand();
+    }
+    if (command === "design_waiting") return [];
+    if (command === "design_requests")
+      return { requests: [], maker: { chat_id: "maker", title: null } };
+    if (command === "agent_list") return [];
+    return null;
+  });
+  const sent = (command: string) =>
+    calls.filter(([name]) => name === command).map(([, args]) => args);
+  return { sent };
+}
+
+const marks: PlaceMarks = {
+  pins: [],
+  open: vi.fn<PlaceMarks["open"]>(),
+  pick: vi.fn<PlaceMarks["pick"]>(),
+  relocating: false,
+  cancel: vi.fn<PlaceMarks["cancel"]>(),
+};
+
+/** The Design at its one screen, with its page live. */
+async function atScreen() {
+  render(
+    <TestReads>
+      <PreviewDiscussionContext.Provider value={{ onFacts: vi.fn(), marks }}>
+        <DesignViewer
+          artifactId="a"
+          versionId="v"
+          member="index.html"
+          screen="payment"
+        />
+      </PreviewDiscussionContext.Provider>
+    </TestReads>,
+  );
+  const frame = await waitFor(() => {
+    const found = document.querySelector("iframe");
+    expect(found).not.toBeNull();
+    return found!;
+  });
+  const post = vi.spyOn(frame.contentWindow!, "postMessage");
+  /** The last message of a type the page got. */
+  const got = (type: string) =>
+    waitFor(() => {
+      const message = post.mock.calls
+        .map(([data]) => data as { type: string; requestId?: number })
+        .reverse()
+        .find((data) => data.type === type);
+      expect(message).toBeDefined();
+      return message!;
+    });
+  const says = (data: object) =>
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: frame.contentWindow,
+          origin,
+          data: { nonce: secret, ...data },
+        }),
+      );
+    });
+  const page = frame.parentElement!;
+  return { frame, page, got, says };
+}
+
+/** A double-click at the open screen, answered with the text there. */
+async function doubleClick(
+  shown: Awaited<ReturnType<typeof atScreen>>,
+  words: string,
+  /** What the clicks before it do, after their press. */
+  clicked?: () => void,
+) {
+  await waitFor(() => expect(shown.page.dataset.words).toBeDefined());
+  fireEvent.pointerDown(shown.page);
+  clicked?.();
+  fireEvent.doubleClick(shown.page, { clientX: 10, clientY: 10 });
+  const at = await shown.got("words-at");
+  shown.says({
+    type: "words-found",
+    requestId: at.requestId,
+    selector: BUTTON,
+    words,
+  });
+}
+
+describe("fixing a word by hand", () => {
+  it("writes in the page once core says it can, and keeps it in the draft", async () => {
+    const desk = backend();
+    const shown = await atScreen();
+    await doubleClick(shown, "Pay now");
+
+    const edit = await shown.got("words-edit");
+    expect(desk.sent("design_words")).toEqual([
+      {
+        artifactId: "a",
+        versionId: "v",
+        screen: "payment",
+        words: "Pay now",
+        address: BUTTON,
+      },
+    ]);
+    expect(shown.frame.hasAttribute("inert")).toBe(false);
+    shown.says({
+      type: "words-done",
+      requestId: edit.requestId,
+      words: "Place order",
+    });
+
+    await screen.findByText("Changed a text on Payment");
+    const written = {
+      kind: "text",
+      screen: "payment",
+      file: "index.html",
+      from: "Pay now",
+      to: "Place order",
+      address: BUTTON,
+      digest: "d",
+    };
+    expect(desk.sent("design_hand_keep").at(-1)).toMatchObject({
+      edits: [written],
+    });
+    await waitFor(async () =>
+      expect(await shown.got("words-apply")).toMatchObject({
+        edits: [{ selector: BUTTON, from: "Pay now", to: "Place order" }],
+      }),
+    );
+    expect(shown.frame.hasAttribute("inert")).toBe(true);
+  });
+
+  it("offers a comment with the words quoted, and says why", async () => {
+    const desk = backend({ words: { status: "refused", why: "repeated" } });
+    const shown = await atScreen();
+    // The first click of the two opened the box.
+    fireEvent.keyDown(
+      await screen.findByRole("button", { name: "More for Payment" }),
+      { key: "Enter" },
+    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Comment" }));
+    const surface = await screen.findByRole("application", {
+      name: /^Comment on Payment/,
+    });
+    fireEvent.keyDown(surface, { key: "Enter" });
+    await screen.findByRole("dialog");
+    // The press closes the box, and the click that follows opens it again.
+    await doubleClick(shown, "Pay", () =>
+      fireEvent.keyDown(surface, { key: "Enter" }),
+    );
+
+    await screen.findByText(/stand more than once in the page/);
+    expect(
+      screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" })
+        .value,
+    ).toBe("Change “Pay” to ");
+    expect(desk.sent("design_hand_keep")).toEqual([]);
+    // What was only offered does not wait when the box closes.
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Comment" }), {
+      key: "Escape",
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(desk.sent("design_waiting_keep")).toEqual([]);
+  });
+
+  it("asks about a change a newer version made too", async () => {
+    const desk = backend({
+      choices: [
+        {
+          id: "c",
+          screens: ["payment"],
+          title: "Payment",
+          subject: "text",
+          yours: "Place order",
+          theirs: "Pay $76",
+          can_yours: true,
+          can_theirs: true,
+          chosen: null,
+        },
+      ],
+    });
+    await atScreen();
+
+    await screen.findByText("One edit needs review");
+    screen.getByText("Place order");
+    screen.getByText("Pay $76");
+    screen.getByText("1 edit needs review");
+    fireEvent.click(screen.getByRole("button", { name: "Use my text" }));
+
+    await waitFor(() =>
+      expect(screen.queryByText("One edit needs review")).toBeNull(),
+    );
+    expect(desk.sent("design_hand_decide")).toEqual([
+      { artifactId: "a", choice: "c", side: "yours" },
+    ]);
+  });
+});

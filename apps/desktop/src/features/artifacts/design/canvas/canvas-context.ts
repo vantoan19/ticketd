@@ -1,6 +1,7 @@
 /** What every screen on the canvas may ask for. It stays the same while you move. */
 import { createContext, type ReactNode } from "react";
 import type { Target } from "../CommentSurface";
+import type { WordsBoard } from "../hand/ScreenWords";
 import type { Destination } from "../design-model";
 import type { PlacedScreen } from "./arrange";
 import type { PictureSource } from "./use-screen-picture";
@@ -11,8 +12,8 @@ export type CanvasSlots = {
   besideName?: (id: string) => ReactNode;
   /** On a screen, in its own pixels. */
   marks?: (screen: Destination) => ReactNode;
-  /** Between screens, in canvas units. */
-  between?: (screens: PlacedScreen[]) => ReactNode;
+  /** Between screens, in canvas units: each part draws a layer of its own. */
+  between?: readonly ((screens: PlacedScreen[]) => ReactNode)[];
   bottomCenter?: ReactNode;
   bottomLeft?: ReactNode;
   /** Over the canvas at the right, such as a `CanvasPanel`. */
@@ -28,6 +29,10 @@ export type CanvasActions = {
   report: (id: string, picture: PictureReport) => void;
   open: (id: string) => void;
   play?: ((id: string) => void) | undefined;
+  /** Writing words on a live screen; absent where nothing is edited by hand. */
+  words?: WordsBoard | undefined;
+  /** Starts moving a screen by keyboard; absent where nothing is arranged. */
+  move?: ((id: string) => void) | undefined;
   comment?:
     | {
         start: (id: string) => void;

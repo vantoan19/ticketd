@@ -123,9 +123,22 @@ export function CommentSurface({
     from.current = null;
     setDrag(null);
   };
-  const keys = (event: KeyboardEvent) => {
+  const keys = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key === "Escape" && from.current) stopDrawing();
-    else if (event.key === "ArrowDown" || event.key === "ArrowRight") step(1);
+    // F2 writes the words of the part, as a double-click on them does.
+    else if (event.key === "F2" && hover) {
+      // The box is there for words that cannot be written in place.
+      pickByKey();
+      event.currentTarget.dispatchEvent(
+        new CustomEvent("design-write", {
+          bubbles: true,
+          detail: {
+            x: hover.x + hover.width / 2,
+            y: hover.y + hover.height / 2,
+          },
+        }),
+      );
+    } else if (event.key === "ArrowDown" || event.key === "ArrowRight") step(1);
     else if (event.key === "ArrowUp" || event.key === "ArrowLeft") step(-1);
     else if (event.key === "Enter") {
       if (hover) pickByKey();

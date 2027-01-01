@@ -30,6 +30,8 @@ import {
   previousStep,
   type FrameState,
 } from "../design-model";
+import type { DesignTextEdit } from "@/lib/api/design-hand";
+import { useHandCanvas, type HandBoard } from "../hand/use-hand-canvas";
 import { useElementSize } from "../use-design";
 import { arrange } from "./arrange";
 import { PANEL_ROOM, visible } from "./camera";
@@ -66,6 +68,7 @@ const MOST_LIVE = 4;
 const SLOW_MS = 1_500;
 /** A screen you only pass over does not start its page. */
 const SETTLE_MS = 120;
+const NO_TEXTS: readonly DesignTextEdit[] = [];
 /** Below this width the search panel would cover the canvas. */
 const ROOMY = 780;
 
@@ -99,6 +102,8 @@ export type DesignBoardProps = {
   /** Comments on this version; absent where none are read. */
   marks?: PlaceMarks | undefined;
   slots?: CanvasSlots | undefined;
+  /** Arranging by hand; absent where nothing may be arranged. */
+  hand?: HandBoard | undefined;
 };
 
 const NO_SLOTS: CanvasSlots = {};
@@ -129,6 +134,7 @@ export function DesignBoard({
   onPage,
   marks,
   slots = NO_SLOTS,
+  hand,
 }: DesignBoardProps) {
   const destinations = useMemo(() => destinationsOf(design), [design]);
   const pages = useMemo(
@@ -176,6 +182,20 @@ export function DesignBoard({
     page,
   );
   const { here } = camera;
+  const texts = useMemo(() => {
+    const files = new Map<string, DesignTextEdit[]>();
+    for (const edit of hand?.texts ?? [])
+      files.set(edit.file, [...(files.get(edit.file) ?? []), edit]);
+    return files;
+  }, [hand?.texts]);
+  const arranging = useHandCanvas({
+    hand,
+    design,
+    page,
+    laid,
+    camera,
+    root,
+  });
   // At one screen it would lie over the one beside it. The entries of what was
   // left out stand in the same place, so only one of the two is open.
   const searchOpen = !entriesOpen && (searching ?? (panel && !here));
@@ -315,6 +335,7 @@ export function DesignBoard({
       comments: commentsOn(marks?.pins, id),
       commenting,
       marks,
+      texts: texts.get(item.location.file) ?? NO_TEXTS,
     };
   };
 
@@ -326,6 +347,7 @@ export function DesignBoard({
     report: reportPicture,
     open: (id) => open(id),
     play: playable ? startPlay : undefined,
+    move: arranging.move,
     comment: marks
       ? {
           start: (id) => open(id),
@@ -349,14 +371,23 @@ export function DesignBoard({
   useLayoutEffect(() => {
     latest.current = actions;
   });
-  const can = { play: playable, comment: !!marks };
+  const can = { play: playable, comment: !!marks, move: arranging.editable };
+  const ask = hand?.ask;
+  const keep = hand?.keep;
+  const writable = !!hand?.writable;
+  const words = useMemo(
+    () => (writable && ask && keep ? { ask, keep } : undefined),
+    [writable, ask, keep],
+  );
   const context = useMemo<CanvasActions>(
     () => ({
       pictures,
       slots,
       report: reportPicture,
+      words,
       open: (id) => latest.current.open(id),
       play: can.play ? (id) => latest.current.play?.(id) : undefined,
+      move: can.move ? (id) => latest.current.move?.(id) : undefined,
       comment: can.comment
         ? {
             start: (id) => latest.current.comment?.start(id),
@@ -365,7 +396,7 @@ export function DesignBoard({
           }
         : undefined,
     }),
-    [pictures, slots, reportPicture, can.play, can.comment],
+    [pictures, slots, reportPicture, can.play, can.comment, can.move, words],
   );
 
   // By page, then section.
@@ -528,6 +559,7 @@ export function DesignBoard({
       data-page={page}
       // WebKit gives a clicked button no focus: this holds it, so the keys work.
       tabIndex={-1}
+      onKeyDownCapture={arranging.onKey}
       onKeyDown={onKeyDown}
       onKeyUp={(event) => {
         if (event.key !== " " || !space) return;
@@ -559,6 +591,7 @@ export function DesignBoard({
               notes={laid.notes}
               dataOf={dataOf}
               onSpace={space}
+              hand={arranging.surface}
               slots={{
                 ...slots,
                 overRight: (
@@ -631,6 +664,10 @@ export function DesignBoard({
           · Esc to cancel
         </p>
       )}
+      {arranging.menu}
+      <span className="sr-only" aria-live="polite">
+        {arranging.announced}
+      </span>
       <span className="sr-only" role="status">
         {play ? `Playing: ${playing?.title}` : ""}
         {!play && here ? destinations.get(here)?.title : ""}

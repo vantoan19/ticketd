@@ -211,6 +211,21 @@ export function useCanvasComments({
     const [name] = parts;
     setListing({ items, name: parts.size === 1 && name ? name : null });
   };
+  const reword = useCallback((words: string, why: string) => {
+    const key = ++opening.current;
+    setOpen(
+      (now) =>
+        now && {
+          ...now,
+          key,
+          why,
+          // Words that already wait there stay as they are.
+          start: now.start.words
+            ? now.start
+            : { ...now.start, words, offered: words },
+        },
+    );
+  }, []);
 
   const remove = useCallback(
     async (discussionId: string) => {
@@ -313,6 +328,7 @@ export function useCanvasComments({
     setSheet,
     show,
     close,
+    reword,
     remove,
     undo,
     sendAll,

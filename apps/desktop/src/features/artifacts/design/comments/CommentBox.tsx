@@ -15,6 +15,7 @@ export function CommentBox({
   ref,
   inSheet,
   name,
+  why,
   draft,
   pulling,
   send,
@@ -31,6 +32,8 @@ export function CommentBox({
   inSheet: boolean;
   /** What the part is called, such as "Pay button". */
   name: string;
+  /** Why this is asked for in words and not written on the screen. */
+  why?: string | undefined;
   draft: Draft;
   /** An edge of the part is being pulled, so the box steps aside. */
   pulling: boolean;
@@ -54,7 +57,7 @@ export function CommentBox({
     element?.setSelectionRange(element.value.length, element.value.length);
   }, []);
   const locked = !!sending || gone;
-  const empty = !draft.words.trim();
+  const { empty } = draft;
   const keys = (event: KeyboardEvent) => {
     // Enter that only ends a composition belongs to the input method.
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -83,6 +86,11 @@ export function CommentBox({
         onClose();
       }}
     >
+      {why && (
+        <p role="status" className="design-box-state">
+          {why}
+        </p>
+      )}
       <div className="design-box-text">
         <textarea
           ref={field}

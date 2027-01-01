@@ -139,6 +139,7 @@ function Box({
       ref={setElement}
       inSheet={inSheet}
       name={place.words || place.title}
+      why={open.why}
       draft={draft}
       pulling={pulling}
       send={send}
