@@ -147,6 +147,7 @@ impl Three {
     fn new(from: &str) -> Self {
         let (codex, claude, antigravity) =
             (FakeAdapter::codex(), FakeAdapter::claude(), antigravity());
+        claude.set_usage_identity(Some("fake-claude-subscription"));
         let source = match from {
             "codex" => &codex,
             "claude-code" => &claude,

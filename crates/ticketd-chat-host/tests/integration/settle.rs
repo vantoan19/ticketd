@@ -36,6 +36,21 @@ pub async fn settle(host: &ChatHost) {
 pub async fn hold(host: &ChatHost, path: &Path, request: BeginHandover) -> ChatHandover {
     let mut core = Workspace::open(path).unwrap();
     let handover = core.begin_chat_handover(&request).unwrap();
+    if let Some(binding) =
+        ticketd_chat_host::test_hooks::approve_handover_fixture_account(host, &handover)
+            .await
+            .unwrap()
+    {
+        // This fixture separates approval from the draft so tests can drive the
+        // hold and release before any message is eligible to start.
+        rusqlite::Connection::open(path)
+            .unwrap()
+            .execute(
+                "UPDATE chat_handovers SET account_binding = ?2 WHERE id = ?1",
+                [&handover.id, &serde_json::to_string(&binding).unwrap()],
+            )
+            .unwrap();
+    }
     core.hold_chat_handover(&handover.id, HandoverWait::Reopened, None)
         .unwrap();
     host.notify_changed(&request.chat_id).await.unwrap();

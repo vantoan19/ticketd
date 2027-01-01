@@ -251,6 +251,52 @@ async fn returning_to_system_codex_under_another_login_starts_a_fresh_guest() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn fresh_plain_claude_handoff_works_when_personal_identity_is_unavailable() {
+    let h = Three::new("codex");
+    h.claude.set_usage_identity(None);
+    let row =
+        h.f.host
+            .send_handover(opening(
+                &h,
+                HandoverTo {
+                    harness: Some("claude-code".into()),
+                    ..HandoverTo::default()
+                },
+                HandoverTiming::Now,
+            ))
+            .await
+            .unwrap();
+    h.f.host.check_handover(&h.f.chat).await.unwrap();
+    settle(&h.f.host).await;
+    assert_eq!(submissions(&h.claude).len(), 1);
+    h.takes("claude-code").await;
+    assert_eq!(h.phase(&row.id), HandoverPhase::Accepted);
+    assert_eq!(
+        h.claude.opens()[0].settings.permission.as_deref(),
+        Some("default")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_older_saved_handoff_without_account_approval_needs_editing() {
+    let mut h = Three::new("claude-code");
+    let request = codex_switch(&h);
+    // An older Workspace can have an approved message before approvals
+    // recorded any proof of the account. Do not retrofit a grant from Start.
+    let row = h.f.core().send_chat_handover(&request).unwrap();
+    h.f.host.quit().await;
+    h.codex.set_usage_identity(Some("different-account"));
+    h.restart();
+    let waiting = h.f.host.start_handover(&row.id).await.unwrap();
+    h.f.host.check_handover(&h.f.chat).await.unwrap();
+    settle(&h.f.host).await;
+    assert_eq!(waiting.waits, Some(HandoverWait::AccountReview));
+    assert_eq!(waiting.draft, request.text);
+    assert!(h.codex.opens().is_empty());
+    assert!(submissions(&h.codex).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn waiting_handoff_to_claude_holds_for_a_changed_or_missing_identity() {
     for next in [Some("claude-a"), Some("claude-b"), None] {
         let h = Three::new("codex");
@@ -405,6 +451,8 @@ async fn restarting_a_full_access_handoff_requires_the_approved_login() {
                 settle(&h.f.host).await;
 
                 if current == Some("account-a") {
+                    assert_eq!(submissions(h.fake(to)).len(), 1, "{to}");
+                    h.takes(to).await;
                     assert_eq!(h.phase(&row.id), HandoverPhase::Accepted, "{to}");
                     let opens = h.fake(to).opens();
                     assert_eq!(opens.len(), 1, "{to}");
