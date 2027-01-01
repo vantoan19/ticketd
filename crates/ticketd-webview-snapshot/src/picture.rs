@@ -238,11 +238,15 @@ impl<R: Runtime> PictureWindow<R> {
         self.unfinished.store(true, Ordering::Relaxed);
         let drawn = self.load(shot).await;
         match drawn {
+            // WebView2 can finish drawing the old page after a navigation was
+            // denied. Its pixels no longer represent what the page asked for.
+            Ok(()) | Err(Missed::NotDrawn(_)) if self.gate().left() => {
+                Err(Missed::NotDrawn("left"))
+            }
             Ok(()) => {
                 self.unfinished.store(false, Ordering::Relaxed);
                 Ok(())
             }
-            Err(Missed::NotDrawn(_)) if self.gate().left() => Err(Missed::NotDrawn("left")),
             Err(missed) => Err(missed),
         }
     }
