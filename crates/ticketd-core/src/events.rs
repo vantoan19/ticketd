@@ -284,7 +284,10 @@ pub(crate) fn fold_into_creation(connection: &Connection, since: i64) -> Result<
     let created = created_values("tickets");
     connection
         .prepare_cached(&format!(
-            "UPDATE workspace_events SET current = (SELECT {created} FROM tickets WHERE tickets.id = ticket_id)
+            "UPDATE workspace_events SET current = (
+                 SELECT json_patch({created}, CASE WHEN chosen_type IS NULL THEN '{{}}'
+                     ELSE json_object('ticket_type', chosen_type) END)
+                   FROM tickets WHERE tickets.id = ticket_id)
              WHERE id > ?1 AND type = 'ticket.created'"
         ))?
         .execute([since])?;
