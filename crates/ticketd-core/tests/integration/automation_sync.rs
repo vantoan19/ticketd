@@ -1507,6 +1507,7 @@ fn save_bug_type(workspace: &mut Workspace) -> String {
             },
         }],
         basis: None,
+        moves: Default::default(),
     };
     request.basis = Some(workspace.preview_setup(&request).unwrap().basis);
     assert!(matches!(
