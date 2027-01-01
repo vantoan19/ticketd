@@ -121,12 +121,13 @@ function open(
   given = marks(),
   at?: string,
   showOriginal = vi.fn<(id: string) => void>(),
+  fieldPlace: HTMLElement | null = null,
 ) {
   render(
     <ChatClientContext value={harnesses}>
       <TestReads>
         <PreviewDiscussionContext.Provider
-          value={{ onFacts: vi.fn(), marks: given, showOriginal }}
+          value={{ onFacts: vi.fn(), marks: given, showOriginal, fieldPlace }}
         >
           <DesignViewer
             artifactId="a"
@@ -221,6 +222,17 @@ describe("what a new version changed", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Now" }));
     expect(screen.getByLabelText("Payment, before")).toBe(before);
     expect(before.hasAttribute("data-shown")).toBe(false);
+  });
+
+  it("keeps only Before and Now on the canvas while the Discussion is open", async () => {
+    backend();
+    open(marks(), undefined, undefined, document.createElement("div"));
+
+    const before = await screen.findByRole("radio", { name: "Before" });
+    const line = before.closest("[role=status]") as HTMLElement;
+    // The words stand in the conversation.
+    expect(line.textContent).not.toContain(changes.note);
+    within(line).getByRole("button", { name: "Hide" });
   });
 
   it("outlines the new parts of the open screen until something is done", async () => {

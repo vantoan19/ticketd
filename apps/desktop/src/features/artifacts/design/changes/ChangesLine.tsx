@@ -11,6 +11,7 @@ import {
 import { IconButton } from "@/components/ui/icon-button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { discussions } from "@/lib/api/discussions";
+import { PreviewDiscussionContext } from "../../preview-discussion";
 import { CanvasContext } from "../canvas/canvas-context";
 import { BroughtLine } from "./BroughtLine";
 import type { Changes } from "./context";
@@ -133,6 +134,23 @@ function Resolve({
 export function ChangesLine({ changes }: { changes: Changes }) {
   const comparable = changes.old && changes.different.length > 0;
   const [failed, setFailed] = useState(false);
+  const controls = (
+    <>
+      {comparable && <BeforeNow changes={changes} />}
+      <Resolve changes={changes} onFailed={setFailed} />
+      <IconButton label="Hide" size="icon-compact" onClick={changes.hide}>
+        <DesktopIcon name="X" />
+      </IconButton>
+    </>
+  );
+  // With the Discussion open the words stand there: only the controls stay here.
+  if (useContext(PreviewDiscussionContext)?.fieldPlace)
+    return comparable || changes.answered.length ? (
+      <div role="status" className="design-line" data-bare="">
+        {failed && <p>Not resolved. Try again.</p>}
+        {controls}
+      </div>
+    ) : null;
   return (
     <BroughtLine
       by={changes.by}
@@ -154,15 +172,7 @@ export function ChangesLine({ changes }: { changes: Changes }) {
           <span className="design-brought-quiet">Comparing…</span>
         )
       }
-      actions={
-        <>
-          {comparable && <BeforeNow changes={changes} />}
-          <Resolve changes={changes} onFailed={setFailed} />
-          <IconButton label="Hide" onClick={changes.hide}>
-            <DesktopIcon name="X" />
-          </IconButton>
-        </>
-      }
+      actions={controls}
     />
   );
 }
