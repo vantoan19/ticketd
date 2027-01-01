@@ -678,7 +678,9 @@ function UserMessage({
                 <span className="sr-only">You: </span>
                 <SentText text={item.text} />
               </div>
-              {asked && <MessageReferenceList messageId={item.id} />}
+              {asked && !handoff && (
+                <MessageReferenceList messageId={item.id} />
+              )}
             </div>
             <div className="chat-you-actions">
               {canEdit && onEditMessage && (

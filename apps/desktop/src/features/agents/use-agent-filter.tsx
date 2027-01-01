@@ -20,15 +20,22 @@ import { agentsClient, type AgentChats } from "./client";
 
 const ALL = "all";
 
-export function useAgentFilter(chats: readonly { id: string }[] | undefined) {
+export function useAgentFilter(
+  chats:
+    | readonly { id: string; started_agent_name?: string | null | undefined }[]
+    | undefined,
+) {
   const client = useChatClient();
   const change = useWorkspaceChange();
   const [agents, setAgents] = useState<AgentChats[]>([]);
   const [chosen, setChosen] = useState(ALL);
   /** The Chat app of the chosen Agent, when it cannot run here. */
   const [missing, setMissing] = useState<{ id: string; app: string }>();
-  // A new or gone Chat may change who takes part; a streamed update cannot.
-  const known = chats?.map((chat) => chat.id).join();
+  // A new or gone Chat may change who takes part, and so does a handoff; a
+  // streamed update cannot.
+  const known = chats
+    ?.map((chat) => `${chat.id} ${chat.started_agent_name ?? ""}`)
+    .join();
   const load = useCallback(
     // Without saved Agents, or when they cannot be read, the list is just the list.
     () => agentsClient.chats().then(setAgents, () => {}),

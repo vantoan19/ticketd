@@ -495,3 +495,37 @@ test("lists under a message what it supplied to the Agent", async () => {
   const summary = await screen.findByText("Message references");
   expect(summary.closest("details")?.textContent).toContain(memory.body);
 });
+
+test("a handed-off message says what it carried once", async () => {
+  reads.set("chat_message_references", [
+    {
+      message_id: "u1",
+      agent_id: reviewer.id,
+      items: [{ section_id: memory.id, kind: "memory", memory: memory.body }],
+    },
+  ]);
+  const side = (id: string, name: string) => ({
+    agent: { id, name },
+    harness: { id: "codex", name: "Codex" },
+  });
+  await open(
+    {
+      ...exchange,
+      items: [
+        {
+          id: "h1",
+          at,
+          kind: "handover",
+          handover_id: "h1",
+          from: side("agent-builder", "Builder"),
+          to: side(reviewer.id, "Reviewer"),
+          parts: 2,
+        },
+        ...(exchange.items ?? []),
+      ],
+    },
+    [input("u1")],
+  );
+  expect(await screen.findByText("2 things sent with this")).toBeTruthy();
+  expect(screen.queryByText("Message references")).toBeNull();
+});
