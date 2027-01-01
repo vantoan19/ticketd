@@ -233,12 +233,13 @@ describe("the pages of unfinished work", () => {
     fireEvent.click(screen.getByRole("button", { name: "Play" }));
     const player = await screen.findByRole("dialog", { name: "Play" });
     const page = player.querySelector("iframe");
-    expect(page).toBeInTheDocument();
+    expect(page).toHaveProperty("isConnected", true);
     fireEvent.load(page!);
     await waitFor(() =>
-      expect(
-        player.querySelector(".design-play-cover img"),
-      ).toBeInTheDocument(),
+      expect(player.querySelector(".design-play-cover img")).toHaveProperty(
+        "isConnected",
+        true,
+      ),
     );
   });
 });

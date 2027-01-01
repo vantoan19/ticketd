@@ -507,9 +507,9 @@ test("closing Design Discussion with its close button puts typing back on the ca
   await user.click(
     within(talk).getByRole("button", { name: "Close Discussion" }),
   );
-  expect(field).toHaveFocus();
+  expect(document.activeElement).toBe(field);
   await user.keyboard("A");
-  expect(field).toHaveValue("A");
+  expect(field).toHaveProperty("value", "A");
 });
 
 // A released version refuses its preview, so a canvas could show nothing.

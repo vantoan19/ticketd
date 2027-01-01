@@ -3,6 +3,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import {
   act,
   cleanup,
+  isInaccessible,
   fireEvent,
   render,
   screen,
@@ -306,7 +307,7 @@ describe("following an Agent on the canvas", () => {
         const pictured = document.querySelector<HTMLImageElement>(
           "[data-busy] .design-screen-page > img",
         );
-        expect(pictured).toBeInTheDocument();
+        expect(pictured).toHaveProperty("isConnected", true);
         return pictured!;
       });
       fireEvent.load(image);
@@ -436,7 +437,7 @@ describe("following an Agent on the canvas", () => {
           ?.getAttribute("src");
       await waitFor(() => expect(image()).toBe(`data:image/png;base64,${png}`));
       if (status === "stopped") {
-        expect(screen.getByText("Unfinished")).toBeVisible();
+        expect(isInaccessible(screen.getByText("Unfinished"))).toBe(false);
         fireEvent.click(screen.getByRole("button", { name: "Versions" }));
         expect(screen.queryByText("Unfinished")).toBeNull();
         await waitFor(() =>
@@ -499,7 +500,7 @@ describe("following an Agent on the canvas", () => {
         ),
       );
     });
-    expect(frame).not.toHaveAttribute("data-drawn");
+    expect(frame.hasAttribute("data-drawn")).toBe(false);
     expect(document.querySelector('[data-screen="payment"] img')).toBeTruthy();
   });
 
@@ -766,8 +767,10 @@ describe("following an Agent on the canvas", () => {
 
       expect(await screen.findByText("Couldn’t finish Payment")).toBeDefined();
       expect(
-        screen.getByText(`Codex stopped with an error. ${explanation}`),
-      ).toBeVisible();
+        isInaccessible(
+          screen.getByText(`Codex stopped with an error. ${explanation}`),
+        ),
+      ).toBe(false);
       fireEvent.click(screen.getByRole("button", { name: "Try again" }));
       await waitFor(() => expect(sent).toHaveLength(1));
       expect(sent[0]).toMatchObject({

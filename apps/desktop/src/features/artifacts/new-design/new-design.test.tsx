@@ -2,6 +2,7 @@
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import {
   cleanup,
+  isInaccessible,
   render,
   renderHook,
   screen,
@@ -268,18 +269,23 @@ test.each(["writing", "library", "stopped beside Chat"] as const)(
     if (where === "library") {
       await screen.findByRole("button", { name: "Continue" });
       expect(screen.queryByText("v1 wasn’t finished")).toBeNull();
-      expect(screen.getByText("Stopped after 2 screens")).toBeVisible();
+      expect(isInaccessible(screen.getByText("Stopped after 2 screens"))).toBe(
+        false,
+      );
       await waitFor(() =>
         expect(
-          document.querySelector(".design-slash")?.closest("header"),
-        ).toContainElement(screen.getByRole("heading", { name: "Gift cards" })),
+          document
+            .querySelector(".design-slash")
+            ?.closest("header")
+            ?.contains(screen.getByRole("heading", { name: "Gift cards" })),
+        ).toBe(true),
       );
     } else if (where === "stopped beside Chat") {
-      expect(await screen.findByText("Unfinished")).toBeVisible();
+      expect(isInaccessible(await screen.findByText("Unfinished"))).toBe(false);
       await waitFor(() => {
         const overview = document.querySelector(".design-viewer");
         expect(overview?.querySelectorAll("[data-screen]")).toHaveLength(2);
-        expect(overview).not.toHaveAttribute("data-here");
+        expect(overview?.hasAttribute("data-here")).toBe(false);
       });
     } else {
       await waitFor(() =>

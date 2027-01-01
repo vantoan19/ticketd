@@ -1112,7 +1112,7 @@ describe("comments on a Design", () => {
     expect(screen.queryByText("Keep the address")).toBeNull();
     expect(at.sent("design_waiting_delete")).toHaveLength(0);
     const send = screen.getByRole("button", { name: "Send" });
-    await waitFor(() => expect(send).toBeEnabled());
+    await waitFor(() => expect(send.matches(":disabled")).toBe(false));
     fireEvent.click(send);
 
     await waitFor(() => expect(at.sent("design_send")).toHaveLength(1));
@@ -1871,12 +1871,14 @@ describe("a design question", () => {
     const answer = await within(box).findByRole("textbox", {
       name: "Your answer",
     });
-    expect(answer).toHaveFocus();
+    expect(document.activeElement).toBe(answer);
     fireEvent.change(answer, { target: { value: "Only on a phone" } });
     fireEvent.keyDown(answer, { key: "Enter" });
 
     await waitFor(() =>
-      expect(screen.getByRole("textbox", { name: "Ask" })).toHaveFocus(),
+      expect(document.activeElement).toBe(
+        screen.getByRole("textbox", { name: "Ask" }),
+      ),
     );
     expect(at.sent("design_send")[0]).toMatchObject({
       send: { answers: "q1", words: "Only on a phone" },
@@ -1897,7 +1899,7 @@ describe("a design question", () => {
       name: "Comment on Pay $54.00 button",
     });
     const time = await within(box).findByText("4m");
-    expect(time).toHaveAttribute("datetime", at);
+    expect(time.getAttribute("datetime")).toBe(at);
   });
 
   it("opens a question about the whole screen without drawing a part outline", async () => {

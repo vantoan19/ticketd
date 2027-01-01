@@ -3,6 +3,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import {
   act,
   cleanup,
+  isInaccessible,
   fireEvent,
   render,
   screen,
@@ -231,11 +232,15 @@ describe("the conversation about a Design", () => {
     );
     open();
     expect(
-      await screen.findByText("You stopped Codex. What it made is kept."),
-    ).toBeVisible();
+      isInaccessible(
+        await screen.findByText("You stopped Codex. What it made is kept."),
+      ),
+    ).toBe(false);
     expect(
-      screen.getByText("You stopped Codex. Nothing was changed."),
-    ).toBeVisible();
+      isInaccessible(
+        screen.getByText("You stopped Codex. Nothing was changed."),
+      ),
+    ).toBe(false);
   });
 
   it("darkens a version's head only while that version is looked back at", async () => {
@@ -407,16 +412,16 @@ describe("the conversation about a Design", () => {
     scroll.scrollTop = 200;
     fireEvent.scroll(scroll);
     expect(
-      screen.getByRole("button", { name: "Jump to latest" }),
-    ).toBeVisible();
+      isInaccessible(screen.getByRole("button", { name: "Jump to latest" })),
+    ).toBe(false);
 
     latest.push(say("3", "Somebody else's words."));
     act(() => signal.change());
     await screen.findByText("Somebody else's words.");
     expect(scroll.scrollTop).toBe(200);
     expect(
-      screen.getByRole("button", { name: "Jump to latest" }),
-    ).toBeVisible();
+      isInaccessible(screen.getByRole("button", { name: "Jump to latest" })),
+    ).toBe(false);
 
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await screen.findByText("My new words.");
