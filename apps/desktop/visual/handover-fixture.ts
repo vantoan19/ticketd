@@ -1,3 +1,4 @@
+import type { ChatSummary } from "@/features/chats/client";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { chatState, type MockChat } from "@/features/chats/mock-client";
 import type { ChatClient, TranscriptItem } from "@/features/chats/client";
@@ -506,6 +507,39 @@ mock.agents = async (id) =>
         followed_by: [],
       };
 mock.previewContext = async () => [];
+
+// The list says what the bridge will: a handoff that waits for the person needs
+// them, and one that is under way counts as work.
+const needsYou =
+  Boolean(scene.waiting?.waits) ||
+  scene.waiting?.phase === "unknown" ||
+  name === "cant-tell";
+const listed = <T extends ChatSummary>(rows: T[]): T[] =>
+  rows.map((row) => {
+    if (row.id !== CHAT || !scene.waiting) return row;
+    const word = needsYou ? "Handoff is waiting" : "Working";
+    return {
+      ...row,
+      activity: needsYou ? "waiting" : "working",
+      needs_you: needsYou,
+      handoff_waits: needsYou,
+      status: {
+        rank: needsYou ? "question" : "working",
+        unseen: false,
+        word,
+        label: word,
+        detail: null,
+      },
+    };
+  });
+const listChats = mock.listChats.bind(mock);
+mock.listChats = async (...args) => listed(await listChats(...args));
+const listAttention = mock.listAttentionChats?.bind(mock);
+if (listAttention)
+  mock.listAttentionChats = async () => {
+    const { active, archived } = await listAttention();
+    return { active: listed(active), archived };
+  };
 // A scene is set up without sending, so Edit is answered here.
 mock.takeBackHandover = async () => {
   mock.patch(CHAT, { handover: undefined, queue_paused: false });
