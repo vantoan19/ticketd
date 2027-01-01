@@ -180,6 +180,7 @@ pub(in crate::source) struct PluginSource {
     pub(in crate::source) provider: String,
     pub(in crate::source) name: String,
     place: String,
+    items: Option<ticketd_source_sdk::ItemName>,
 }
 
 impl PluginSource {
@@ -208,6 +209,7 @@ impl PluginSource {
             provider: tickets.id.clone(),
             name: plugin.folder.display_name.clone(),
             place: tickets.place.clone(),
+            items: tickets.items.clone(),
         })
     }
 
@@ -740,6 +742,7 @@ impl TicketSource for PluginSource {
                 },
                 presentation: SourcePresentation {
                     hosts: self.server.hosts.clone(),
+                    item_name: self.items.clone(),
                     sign_in: SignInGuidance {
                         desktop_hint: Some(
                             "Check the sign-in in Settings › Ticket sources.".into(),

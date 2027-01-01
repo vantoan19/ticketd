@@ -79,6 +79,23 @@ A File removed from a Design clears the pictures of the versions that held it, a
 rest of the Design is drawn again. The name of a kept picture also carries which Files
 were removed, so one taken before a removal nobody announced here is never served.
 
+## Amendment, 1 January 2027: what is true of every picture
+
+A picture is kept, or handed to an Agent, only when the preview server answered the
+page's document with 200 and the picture has the pixels asked for. A window draws the
+pages of one Design and is closed after a picture it missed. Nothing is counted against
+a screen before its own page was asked for: a window the page before will not leave is
+closed and the screen is tried once more in a new one.
+
+On Windows the open windows share one private profile, so each window clears it as it
+opens, and the theme is emulated through the DevTools protocol, since the profile's
+color scheme never reached these pages.
+
+The script that removes WebRTC does not reach a `srcdoc` frame asked at once on macOS,
+so the unseen window also turns WebRTC off in the engine, with a private WebKit setting
+used only if the engine answers to it. Live pages keep what they had: a frame that a
+Design's page makes in the viewer can still reach WebRTC.
+
 ## Amendment, 1 January 2027: pictures ahead, and of work not saved
 
 While ticketd runs, the screens of a Design's new current version are drawn ahead: at

@@ -774,3 +774,169 @@ fn a_new_page_is_named_by_its_title_and_an_edit_by_the_page_read_back() {
     assert_eq!(named.title, "Keyboard launch");
     assert_eq!(named.target.as_deref(), Some("“Keyboard launch”"));
 }
+
+fn comment_tool(change: impl FnOnce(&mut Value)) -> rmcp::model::Tool {
+    let mut tool = json!({
+        "name": COMMENT,
+        "inputSchema": {
+            "type": "object", "additionalProperties": false,
+            "required": ["page_id", "markdown"],
+            "properties": {"page_id": {"type": "string"}, "markdown": {"type": "string"}}
+        }
+    });
+    change(&mut tool);
+    serde_json::from_value(tool).unwrap()
+}
+
+fn comment_stays_on(change: impl FnOnce(&mut Value)) -> bool {
+    let saved = comment_tool(|_| {});
+    let shape = ticketd_core::connector_setup::ToolShape {
+        name: COMMENT.into(),
+        kind: Notion.kind(COMMENT),
+        input: Value::Object((*saved.input_schema).clone()),
+        output: None,
+    };
+    crate::reads::remote::verified_tool(&Notion, COMMENT, &shape, &[comment_tool(change)])
+}
+
+#[test]
+fn notions_page_tools_send_only_the_inputs_their_samples_carry() {
+    let union = |tool: &str| {
+        let mut keys: Vec<String> = Notion
+            .sent_requests(tool, &Value::Null)
+            .unwrap()
+            .iter()
+            .flat_map(|request| request.keys().cloned())
+            .collect();
+        keys.sort();
+        keys.dedup();
+        keys
+    };
+    assert_eq!(union(SEARCH), ["query", "query_type"]);
+    assert_eq!(union(FETCH), ["id"]);
+    assert_eq!(union(COMMENTS), ["page_id"]);
+    assert_eq!(union(CREATE), ["creation_mode", "pages", "parent"]);
+    assert_eq!(
+        union(UPDATE),
+        [
+            "allow_deleting_content",
+            "command",
+            "content_updates",
+            "page_id"
+        ]
+    );
+    assert_eq!(union(COMMENT), ["markdown", "page_id"]);
+    assert!(
+        Notion
+            .sent_requests("notion-something-new", &Value::Null)
+            .is_none()
+    );
+}
+
+fn database_schemas() -> (Value, Value) {
+    let legacy = schema(
+        json!({
+            "mode": {"type":"string", "enum":["rows","view"]},
+            "data_source_url": {"type":"string"},
+            "view_url": {"type":"string"}
+        }),
+        &["mode"],
+    );
+    let nested = schema(
+        json!({"data": {"anyOf": [
+            schema(json!({"mode":{"type":"string","enum":["view"]},"view_url":{"type":"string"}}), &["mode","view_url"]),
+            schema(json!({"mode":{"type":"string","enum":["rows"]},"data_source_url":{"type":"string"}}), &["mode","data_source_url"])
+        ]}}),
+        &["data"],
+    );
+    (legacy, nested)
+}
+
+#[test]
+fn a_status_check_sends_only_the_task_the_change_returned() {
+    let change = Notion
+        .prepare_change(
+            UPDATE,
+            args(json!({
+                "page_id":BRIEF, "passages":[{"old":"Current passage.","new":"Revised passage."}]
+            })),
+        )
+        .unwrap();
+    let queued = mcp(json!({"object":"async_task","id":"task_9","status":"queued"}));
+    let poll = Notion.poll_change(&change, &queued).unwrap();
+    let samples = Notion
+        .sent_requests(Notion::ASYNC_TASK_TOOL, &Value::Null)
+        .unwrap();
+    assert_eq!(samples.len(), 1);
+    assert!(poll.input.keys().eq(samples[0].keys()));
+}
+
+#[test]
+fn a_database_query_is_written_for_the_schema_it_comes_with_in_both_modes() {
+    let (legacy, nested) = database_schemas();
+    let flat = Notion.sent_requests(DATABASE, &legacy).unwrap();
+    assert_eq!(flat.len(), 2);
+    assert!(flat.iter().all(|request| request.contains_key("mode")));
+    assert!(
+        flat.iter()
+            .any(|request| request.contains_key("data_source_url"))
+    );
+    assert!(flat.iter().any(|request| request.contains_key("view_url")));
+    let wrapped = Notion.sent_requests(DATABASE, &nested).unwrap();
+    assert_eq!(wrapped.len(), 2);
+    assert!(wrapped.iter().all(|request| request.keys().eq(["data"])));
+    // A schema that cannot take a query in either shape gives nothing to send.
+    let unusable = schema(json!({"data": {"type": "string"}}), &["data"]);
+    assert!(Notion.sent_requests(DATABASE, &unusable).is_none());
+}
+
+fn database_tool(input: &Value) -> rmcp::model::Tool {
+    serde_json::from_value(json!({"name": DATABASE, "inputSchema": input})).unwrap()
+}
+
+fn database_stays_on(saved: &Value, live: &Value) -> bool {
+    let shape = ticketd_core::connector_setup::ToolShape {
+        name: DATABASE.into(),
+        kind: ToolKind::Read,
+        input: saved.clone(),
+        output: None,
+    };
+    crate::reads::remote::verified_tool(&Notion, DATABASE, &shape, &[database_tool(live)])
+}
+
+#[test]
+fn new_wording_keeps_a_database_query_on_but_another_shape_of_request_turns_it_off() {
+    let (legacy, nested) = database_schemas();
+    for saved in [&legacy, &nested] {
+        let mut reworded = saved.clone();
+        reworded["properties"]["workspace"] = json!({"type": "string"});
+        reworded["description"] = json!("Query a database.");
+        assert!(database_stays_on(saved, &reworded));
+    }
+    // The live schema now asks for the other shape of request.
+    assert!(!database_stays_on(&legacy, &nested));
+    assert!(!database_stays_on(&nested, &legacy));
+    // A narrower field that ticketd sends.
+    let mut narrower = legacy.clone();
+    narrower["properties"]["mode"]["enum"] = json!(["rows"]);
+    assert!(!database_stays_on(&legacy, &narrower));
+}
+
+#[test]
+fn a_reworded_notion_tool_stays_on_and_a_stricter_one_goes_off() {
+    assert!(comment_stays_on(|_| {}));
+    assert!(comment_stays_on(|tool| {
+        tool["description"] = json!("Adds a comment.");
+        tool["inputSchema"]["properties"]["markdown"]["description"] = json!("The text.");
+    }));
+    assert!(comment_stays_on(|tool| {
+        tool["inputSchema"]["properties"]["discussion_id"] = json!({"type": "string"});
+    }));
+    assert!(!comment_stays_on(|tool| {
+        tool["inputSchema"]["properties"]["markdown"]["maxLength"] = json!(10);
+    }));
+    assert!(!comment_stays_on(|tool| {
+        tool["inputSchema"]["properties"]["discussion_id"] = json!({"type": "string"});
+        tool["inputSchema"]["required"] = json!(["page_id", "markdown", "discussion_id"]);
+    }));
+}

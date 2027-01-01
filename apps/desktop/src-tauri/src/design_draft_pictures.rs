@@ -262,15 +262,18 @@ impl DraftViews {
                 read: None,
             })
             .await?;
-        // As a version's picture: neither an error page nor a page without a File
-        // that has not arrived.
+        // As a version's picture: neither an error page, which is missed, nor a page
+        // without a File that has not arrived.
         let lacked = previews.take_missing(&preview.token);
         let served = previews.document_served(&preview.token);
+        if !served {
+            return Err(Missed::Refused);
+        }
         let (session, wanted) = (Arc::clone(session), job.clone());
         let held = pictures.drafts.clone();
         let picture = blocking(move || {
             let workspace = open_workspace()?;
-            if !served || lacked.iter().any(|path| session.awaits(&workspace, path)) {
+            if lacked.iter().any(|path| session.awaits(&workspace, path)) {
                 return Ok(DesignPicture::Later);
             }
             // Held only under the writer lock that File removal takes.

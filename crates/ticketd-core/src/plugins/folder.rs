@@ -17,6 +17,10 @@ pub struct Folder {
     pub version: Option<String>,
     pub servers: Vec<ServerEntry>,
     pub warnings: Vec<String>,
+    /// Where the plugin's logo is. Read it with `ApprovedPlugin::logos`.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<super::LogoFiles>,
 }
 
 impl Folder {
@@ -60,6 +64,9 @@ pub struct ServerEntry {
     pub sign_in_fields: Vec<super::SignInField>,
     pub tools: std::collections::BTreeMap<String, Tool>,
     pub tickets: Option<Tickets>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<super::LogoFiles>,
     pub address: Option<String>,
     pub program: Option<ProgramPreview>,
     #[serde(skip)]
@@ -99,6 +106,10 @@ pub struct Tool {
 pub struct Tickets {
     pub id: String,
     pub place: String,
+    /// What the source calls its items. Tickets keep saying "issue".
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items: Option<ticketd_source_sdk::ItemName>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -230,13 +241,24 @@ fn inspect_with_name_check(
         version: plugin["version"].as_str().map(str::to_owned),
         servers: Vec::new(),
         warnings,
+        logo: None,
     };
+    if let Some(own) = plugin["extensions"].get("dev.ticketd") {
+        for key in own.as_object().into_iter().flat_map(|own| own.keys()) {
+            if !matches!(key.as_str(), "logo" | "logoDark") {
+                report.warnings.push(format!(
+                    "plugin.json ignores the unknown field {key:?} in dev.ticketd."
+                ));
+            }
+        }
+        report.logo = super::logo::declared(folder, own, &mut report.warnings);
+    }
     let servers = mcp(folder)
         .map_err(|reason| NothingToUse(format!("{reason}. {}", report.warnings.join(" "))))?;
 
     let mut has_tickets = false;
     for (name, server) in servers {
-        match super::server::entry(folder, &name, &server, &id) {
+        match super::server::entry(folder, &name, &server, &id, &mut report.warnings) {
             Ok(mut server) => {
                 if server.tickets.is_some() {
                     let reason = match server.transport {
@@ -423,7 +445,7 @@ pub(super) fn check_reserved_name(name: &str, id: &str) -> Result<(), FolderErro
     Ok(())
 }
 
-fn builtin(name: &str) -> bool {
+pub(super) fn builtin(name: &str) -> bool {
     crate::connector_setup::PluginConnectorId::from_name(name).is_some()
         || matches!(
             name,

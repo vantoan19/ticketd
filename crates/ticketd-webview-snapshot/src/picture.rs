@@ -88,6 +88,12 @@ pub struct Looked {
 pub enum Missed {
     /// The page did not finish drawing in time, and how far it had got.
     NotDrawn(&'static str),
+    /// The page drawn before would not leave the window, so this one was never asked for.
+    Occupied,
+    /// The preview server did not answer with the page, so what was drawn is something else.
+    Refused,
+    /// The window made a picture of another size than asked, as a cut one.
+    WrongSize,
     Failed(String),
 }
 
@@ -97,6 +103,9 @@ impl std::fmt::Display for Missed {
             Self::NotDrawn(stage) => {
                 write!(formatter, "The page did not draw in time ({stage}).")
             }
+            Self::Occupied => formatter.write_str("The page drawn before would not leave."),
+            Self::Refused => formatter.write_str("The preview did not give the page."),
+            Self::WrongSize => formatter.write_str("The picture did not have the size asked for."),
             Self::Failed(reason) => formatter.write_str(reason),
         }
     }
@@ -240,14 +249,11 @@ impl<R: Runtime> PictureWindow<R> {
 
     async fn load(&self, shot: &Shot) -> Result<(), Missed> {
         let started = Instant::now();
-        self.go(BLANK)?;
-        self.wait_for(
-            "location.href === 'about:blank' ? 'ok' : ''",
-            "ok",
-            (BLANK, shot),
-            started,
-        )
-        .await?;
+        // What the page before still does is not this page's.
+        *self.gate() = Gate::default();
+        self.leave(shot, started)
+            .await
+            .map_err(|_| Missed::Occupied)?;
         platform::frame(&self.window, shot).map_err(Missed::Failed)?;
         let origin = shot.url.origin().ascii_serialization();
         *self.gate() = Gate {
@@ -265,12 +271,31 @@ impl<R: Runtime> PictureWindow<R> {
             .await
     }
 
+    /// Leaves the page drawn before.
+    async fn leave(&self, shot: &Shot, started: Instant) -> Result<(), Missed> {
+        self.go(BLANK)?;
+        self.wait_for(
+            "location.href === 'about:blank' ? 'ok' : ''",
+            "ok",
+            (BLANK, shot),
+            started,
+        )
+        .await
+    }
+
     async fn snapshot(&self, shot: &Shot) -> Result<Vec<u8>, Missed> {
         let (sender, receiver) = tokio::sync::oneshot::channel();
         let reply: Reply = Arc::new(Mutex::new(Some(sender)));
         platform::snapshot(&self.window, shot, reply).map_err(Missed::Failed)?;
         match tokio::time::timeout(SNAPSHOT_TIMEOUT, receiver).await {
-            Ok(Ok(result)) => result.map_err(Missed::Failed),
+            Ok(Ok(result)) => {
+                let png = result.map_err(Missed::Failed)?;
+                if right_size(&png, shot) {
+                    Ok(png)
+                } else {
+                    Err(Missed::WrongSize)
+                }
+            }
             Ok(Err(_)) | Err(_) => {
                 self.unfinished.store(true, Ordering::Relaxed);
                 Err(Missed::NotDrawn("no snapshot"))
@@ -355,6 +380,60 @@ impl<R: Runtime> PictureWindow<R> {
     }
 }
 
+/// Whether the PNG has the pixels asked for. The engine may round a side by a pixel or
+/// two; a window the system cut is short by far more.
+fn right_size(png: &[u8], shot: &Shot) -> bool {
+    // The width and height of a PNG stand at its start, in the IHDR chunk.
+    let side = |at: usize| {
+        png.get(at..at + 4)
+            .and_then(|bytes| bytes.try_into().ok())
+            .map(u32::from_be_bytes)
+            .map(u64::from)
+    };
+    let (Some(width), Some(height)) = (side(16), side(20)) else {
+        return false;
+    };
+    let asked = u64::from(shot.width);
+    let (viewport_width, viewport_height) = shot.viewport;
+    let viewport_width = u64::from(viewport_width.max(1));
+    width.abs_diff(asked) <= 2
+        && (height * viewport_width).abs_diff(asked * u64::from(viewport_height))
+            <= 2 * viewport_width
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_that_was_cut_is_not_the_size_asked_for() {
+        let png = |width: u32, height: u32| {
+            let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+            png.extend_from_slice(&width.to_be_bytes());
+            png.extend_from_slice(&height.to_be_bytes());
+            png
+        };
+        let Ok(url) = Url::parse("http://127.0.0.1:1/p") else {
+            unreachable!("a valid address");
+        };
+        let shot = Shot {
+            url,
+            viewport: (390, 844),
+            width: 800,
+            dark: false,
+            read: None,
+        };
+        // 800 * 844 / 390 is 1731.3, whichever way the engine rounds it.
+        for (width, height) in [(800, 1731), (800, 1732), (801, 1731)] {
+            assert!(right_size(&png(width, height), &shot), "{width}x{height}");
+        }
+        for (width, height) in [(800, 1040), (640, 1731), (0, 0)] {
+            assert!(!right_size(&png(width, height), &shot), "{width}x{height}");
+        }
+        assert!(!right_size(b"not a picture", &shot));
+    }
+}
+
 fn one_color(png: &[u8]) -> bool {
     tauri::image::Image::from_bytes(png).is_ok_and(|picture| {
         let (pixels, _) = picture.rgba().as_chunks::<4>();
@@ -413,6 +492,23 @@ mod platform {
             .map_err(|error| error.to_string())
     }
 
+    /// Turns WebRTC off in the engine: removing its constructors from a document does
+    /// not reach the window of a frame that a page makes and asks at once. WebKit has
+    /// no public call for this; where the private one is gone, the script's removal is
+    /// all there is.
+    fn close_webrtc(view: &WKWebView) {
+        // SAFETY: a live view's preferences, read on the main thread. The selector
+        // takes one BOOL, and is sent only to an object that answers to it.
+        unsafe {
+            let preferences = view.configuration().preferences();
+            if preferences.respondsToSelector(sel!(_setPeerConnectionEnabled:)) {
+                let () = msg_send![&preferences, _setPeerConnectionEnabled: false];
+            } else {
+                tracing::warn!("could not turn WebRTC off in the picture window");
+            }
+        }
+    }
+
     /// Makes the window fully transparent, lets the mouse through, and orders it in
     /// without activating ticketd.
     pub(super) fn prepare<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
@@ -437,6 +533,8 @@ mod platform {
                         | NSWindowCollectionBehavior::FullScreenAuxiliary,
                 );
                 window.orderFrontRegardless();
+                // SAFETY: `inner()` is this live window's WKWebView, on the main thread.
+                close_webrtc(unsafe { &*platform.inner().cast::<WKWebView>() });
             })
             .map_err(|error| error.to_string())
     }
@@ -506,11 +604,9 @@ mod platform {
 #[allow(unsafe_code)]
 mod platform {
     use tauri::{Runtime, WebviewWindow};
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
-        ICoreWebView2_8, ICoreWebView2_13,
-    };
-    use windows::core::Interface;
+    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8;
+    use windows::core::{HSTRING, Interface};
 
     use super::Shot;
     use crate::{Reply, send};
@@ -520,8 +616,12 @@ mod platform {
         Ok(())
     }
 
-    /// Mutes the view and stops the engine from showing its own dialogs.
+    /// Mutes the view, stops the engine from showing its own dialogs, and clears what
+    /// earlier windows left: all of them share one private profile while one is open.
     pub(super) fn prepare<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
+        window
+            .clear_all_browsing_data()
+            .map_err(|error| error.to_string())?;
         window
             .with_webview(|platform| {
                 let quiet = (|| -> windows::core::Result<()> {
@@ -556,24 +656,32 @@ mod platform {
         window
             .set_zoom(f64::from(shot.width) / (f64::from(viewport_width.max(1)) * scale))
             .map_err(|error| error.to_string())?;
-        let dark = shot.dark;
+        // The profile's preferred color scheme never reached the pages of this private
+        // window, so the engine is told to emulate it.
+        let scheme = if shot.dark { "dark" } else { "light" };
+        let media =
+            format!(r#"{{"features":[{{"name":"prefers-color-scheme","value":"{scheme}"}}]}}"#);
         window
             .with_webview(move |platform| {
-                let themed = (|| -> windows::core::Result<()> {
-                    // SAFETY: as in `prepare`.
-                    unsafe {
-                        platform
-                            .controller()
-                            .CoreWebView2()?
-                            .cast::<ICoreWebView2_13>()?
-                            .Profile()?
-                            .SetPreferredColorScheme(if dark {
-                                COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK
-                            } else {
-                                COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT
-                            })
-                    }
-                })();
+                let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
+                    |result: windows::core::Result<()>, _| {
+                        if let Err(error) = result {
+                            tracing::warn!(%error, "could not set the picture window's theme");
+                        }
+                        Ok(())
+                    },
+                ));
+                // SAFETY: as in `prepare`; both strings outlive the call, which
+                // copies them.
+                let themed = unsafe {
+                    platform.controller().CoreWebView2().and_then(|core| {
+                        core.CallDevToolsProtocolMethod(
+                            &HSTRING::from("Emulation.setEmulatedMedia"),
+                            &HSTRING::from(media),
+                            &done,
+                        )
+                    })
+                };
                 if let Err(error) = themed {
                     tracing::warn!(%error, "could not set the picture window's theme");
                 }

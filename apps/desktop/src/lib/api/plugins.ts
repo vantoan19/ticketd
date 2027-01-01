@@ -149,6 +149,7 @@ const toolSettingsSchema = lazySchema(() =>
         .nullable()
         .pipe(z.enum(["new", "changed"]).nullable()),
       always_at: z.string().nullable(),
+      service_changed: z.boolean(),
     }),
   ),
 );

@@ -115,11 +115,27 @@ impl ReadBroker {
         connector: &str,
     ) -> Result<Vec<ConnectorToolSetting>, ticketd_core::Error> {
         let mut workspace = (self.open_workspace)()?;
-        Ok(self
-            .resolve_reviews(&mut workspace, connector)?
+        self.listed_settings(&mut workspace, connector)
+    }
+
+    /// The saved settings, each marked when the service changed its tool.
+    fn listed_settings(
+        &self,
+        workspace: &mut Workspace,
+        connector: &str,
+    ) -> Result<Vec<ConnectorToolSetting>, ticketd_core::Error> {
+        let mut settings: Vec<_> = self
+            .resolve_reviews(workspace, connector)?
             .into_iter()
             .map(|(setting, _)| setting)
-            .collect())
+            .collect();
+        if let Some(server) = self.server(connector) {
+            let changed = server.changed_by_service(workspace);
+            for setting in &mut settings {
+                setting.service_changed = changed.contains(&setting.key.tool);
+            }
+        }
+        Ok(settings)
     }
 
     pub fn choose_tools(
@@ -142,11 +158,7 @@ impl ReadBroker {
             ));
         }
         workspace.choose_connector_tools(&keys, tool.is_some(), choice)?;
-        Ok(self
-            .resolve_reviews(&mut workspace, connector)?
-            .into_iter()
-            .map(|(setting, _)| setting)
-            .collect())
+        self.listed_settings(&mut workspace, connector)
     }
 
     pub(super) fn review_selection(
@@ -251,6 +263,15 @@ pub(crate) fn changed_tool() -> ReadError {
         code: "blocked",
         why: "This tool is new or its reviewed shape changed.".into(),
         next: "The person can review the tool in Settings → Plugins.",
+    }
+}
+
+/// A reviewed tool the service has changed since the person connected.
+pub(crate) fn service_changed_tool() -> ReadError {
+    ReadError {
+        code: "blocked",
+        why: "The service changed this tool since the person connected.".into(),
+        next: "The person can connect again in Settings → Plugins.",
     }
 }
 

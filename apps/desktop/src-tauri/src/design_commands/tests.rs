@@ -1210,7 +1210,8 @@ fn fetch(url: &tauri::Url) -> String {
     let mut stream = std::net::TcpStream::connect(&address).unwrap();
     write!(
         stream,
-        "GET {} HTTP/1.1\r\nHost: {address}\r\n\r\n",
+        "GET {} HTTP/1.1\r\nHost: {address}\r\nSec-Fetch-Dest: document\r\n\
+         Sec-Fetch-Mode: navigate\r\n\r\n",
         url.path()
     )
     .unwrap();
@@ -1219,17 +1220,36 @@ fn fetch(url: &tauri::Url) -> String {
     answer
 }
 
+/// The Design of each drawing, and whether the preview had given the page before and
+/// after it was fetched.
+type Served = Arc<Mutex<Vec<(String, bool, bool)>>>;
+
 /// A window that draws every page as the picture `PICTURE` with `report`, after `first`
 /// ran once.
 fn pretend(report: &'static str, first: impl Fn() + Send + Sync + 'static) -> (Camera, Fetched) {
+    let (camera, fetched, _) = pretend_asking(report, first);
+    (camera, fetched)
+}
+
+/// The same, noting what the window is told about each page.
+fn pretend_asking(
+    report: &'static str,
+    first: impl Fn() + Send + Sync + 'static,
+) -> (Camera, Fetched, Served) {
     let fetched = Fetched::default();
-    let pages = Arc::clone(&fetched);
+    let served = Served::default();
+    let (pages, asked) = (Arc::clone(&fetched), Arc::clone(&served));
     let first = Arc::new(first);
-    let camera: Camera = Arc::new(move |shot| {
-        let (pages, first) = (Arc::clone(&pages), Arc::clone(&first));
+    let camera: Camera = Arc::new(move |drawing| {
+        let (pages, asked, first) = (Arc::clone(&pages), Arc::clone(&asked), Arc::clone(&first));
         Box::pin(async move {
             tokio::task::spawn_blocking(move || {
-                pages.lock().unwrap().push(fetch(&shot.url));
+                let before = (drawing.served)();
+                pages.lock().unwrap().push(fetch(&drawing.shot.url));
+                asked
+                    .lock()
+                    .unwrap()
+                    .push((drawing.design, before, (drawing.served)()));
                 first();
             })
             .await
@@ -1241,7 +1261,7 @@ fn pretend(report: &'static str, first: impl Fn() + Send + Sync + 'static) -> (C
             })
         })
     });
-    (camera, fetched)
+    (camera, fetched, served)
 }
 
 impl Desk {
@@ -1265,7 +1285,7 @@ fn ids(looked: &DesignLooked) -> Vec<&str> {
 
 #[tokio::test]
 async fn a_look_draws_what_changed_into_the_scratchpad_and_hands_it_over() {
-    let (camera, pages) = pretend(r#"{"errors":["total is not defined"]}"#, || {});
+    let (camera, pages, served) = pretend_asking(r#"{"errors":["total is not defined"]}"#, || {});
     let desk = Desk::with(Looker::new(Some(camera))).await;
     let opened = desk.open().await;
     fs::write(
@@ -1286,6 +1306,11 @@ async fn a_look_draws_what_changed_into_the_scratchpad_and_hands_it_over() {
     assert_eq!(fs::read(&picture).unwrap(), b"PICTURE");
     assert_eq!(looked.screens[0].faults[0].kind, DesignFaultKind::PageError);
     assert!(pages.lock().unwrap()[0].contains("<p>new bag</p>"));
+    // The window is told whose page it draws, and whether the preview gave it.
+    assert_eq!(
+        served.lock().unwrap()[0],
+        (desk.artifact.clone(), false, true)
+    );
     // Looking hands the screen over, and makes no version.
     assert_eq!(desk.unfinished()[0].done, 1);
     assert_eq!(desk.versions(), 1);
@@ -1399,7 +1424,7 @@ async fn a_window_that_draws_nothing_is_said_once_and_is_no_failure() {
 
 #[tokio::test]
 async fn a_question_about_a_part_stands_where_the_drawn_page_has_it() {
-    let (camera, pages) = pretend(
+    let (camera, pages, served) = pretend_asking(
         r##"[{"selector":"#pay","words":"Pay","name":"Pay button","control":true,
              "x":39,"y":0,"width":39,"height":0}]"##,
         || {},
@@ -1418,6 +1443,11 @@ async fn a_question_about_a_part_stands_where_the_drawn_page_has_it() {
 
     assert!(matches!(answered, Ok(DesignAnswer::Ask(_))), "{answered:?}");
     assert_eq!(pages.lock().unwrap().len(), 1);
+    // The window refuses a page the preview did not give, for a part too.
+    assert_eq!(
+        served.lock().unwrap()[0],
+        (desk.artifact.clone(), false, true)
+    );
     let questions = desk.workspace().design_questions(&desk.artifact).unwrap();
     let locator = questions[0].pinned.as_ref().unwrap().locator.clone();
     assert!(

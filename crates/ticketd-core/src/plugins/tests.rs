@@ -1764,17 +1764,14 @@ fi
                 .registry
                 .program_stopped("local.program", "server", Purpose::Tools)
         );
-        let message = tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                if let Some(message) = said(Purpose::Tools) {
-                    break message;
-                }
+        // Its two lines can arrive apart, so the first may show for a moment.
+        let last_line = tokio::time::timeout(Duration::from_secs(5), async {
+            while said(Purpose::Tools).as_deref() != Some("Cannot open [redacted]") {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
-        .await
-        .unwrap();
-        assert_eq!(message, "Cannot open [redacted]");
+        .await;
+        assert!(last_line.is_ok(), "{:?}", said(Purpose::Tools));
         assert_eq!(said(Purpose::Tickets), None);
 
         fixture
@@ -2268,4 +2265,239 @@ fn installed_diagnostics_refuse_changed_approved_files() {
     fs::write(plugin.installed.join("mcp.json"), "{ changed }").unwrap();
     assert!(registry.has_approved_folder(folder.path()).unwrap());
     assert!(registry.for_check(&target).is_err());
+}
+
+const MARK: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="#336"/></svg>"##;
+
+/// A plugin with a logo, a dark one, a server of its own logo and a ticket source.
+fn branded(items: &str) -> tempfile::TempDir {
+    let folder = folder(
+        "acme.board",
+        &format!(
+            r#""board":{{"type":"stdio","command":"node","extensions":{{"dev.ticketd":{{
+                "logo":"assets/board.svg","logoDark":"assets/board-dark.svg",
+                "tickets":{{"place":"Board"{items}}}}}}}}}"#
+        ),
+    );
+    let manifest = folder.path().join("plugin.json");
+    let mut plugin: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    plugin["extensions"] = serde_json::json!({"dev.ticketd": {
+        "logo": "assets/logo.svg", "logoDark": "assets/logo-dark.svg"}});
+    fs::write(manifest, plugin.to_string()).unwrap();
+    fs::create_dir(folder.path().join("assets")).unwrap();
+    for file in ["logo", "logo-dark", "board", "board-dark"] {
+        fs::write(folder.path().join(format!("assets/{file}.svg")), MARK).unwrap();
+    }
+    folder
+}
+
+#[test]
+fn reads_a_logo_for_the_plugin_and_its_server_and_the_name_of_its_items() {
+    let folder = branded(r#","items":{"one":" card ","many":"cards"}"#);
+    let registry = ExtensionRegistry::new(folder.path().join("extensions"));
+    let report = read(folder.path(), &registry).unwrap();
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let logo = report.logo.as_ref().unwrap();
+    assert_eq!(logo.light, "assets/logo.svg");
+    assert_eq!(logo.dark.as_deref(), Some("assets/logo-dark.svg"));
+    let server = &report.servers[0];
+    assert_eq!(server.logo.as_ref().unwrap().light, "assets/board.svg");
+    let items = server.tickets.as_ref().unwrap().items.as_ref().unwrap();
+    assert_eq!((items.one.as_str(), items.many.as_str()), ("card", "cards"));
+    // What is printed and stored names the files and holds no image.
+    let printed = serde_json::to_string(&report).unwrap();
+    assert!(printed.contains("assets/logo.svg") && !printed.contains("base64"));
+}
+
+#[test]
+fn a_bad_logo_or_item_name_costs_only_itself() {
+    for (items, reason) in [
+        (
+            r#","items":{"one":"card"}"#,
+            "Give both items.one and items.many as text",
+        ),
+        (
+            r#","items":{"one":"card","many":"car\u0007ds"}"#,
+            "Use plain text for items.many",
+        ),
+        (
+            r#","items":{"one":"","many":"cards"}"#,
+            "Use plain text for items.one",
+        ),
+        (
+            r#","items":{"one":"card","many":"a name that is much longer than forty characters"}"#,
+            "Use at most 40 characters for items.many",
+        ),
+        (
+            r#","items":{"one":"Linear","many":"cards"}"#,
+            "Use a name for items.one that no built-in service has",
+        ),
+        (
+            r#","items":{"one":"card","many":"cards","few":"x"}"#,
+            "Unknown field \"few\" in items",
+        ),
+    ] {
+        let folder = branded(items);
+        fs::write(folder.path().join("assets/logo.svg"), "not an image").unwrap();
+        let registry = ExtensionRegistry::new(folder.path().join("extensions"));
+        let report = read(folder.path(), &registry).unwrap();
+        assert_eq!(report.servers.len(), 1, "{items}");
+        let tickets = report.servers[0].tickets.as_ref().unwrap();
+        assert_eq!(tickets.place, "Board");
+        assert!(tickets.items.is_none(), "{items}");
+        assert!(report.logo.is_none());
+        assert!(report.servers[0].logo.is_some());
+        assert!(
+            report.warnings.iter().any(|warning| warning
+                .starts_with(r#"Skipped item name for "board". "#)
+                && warning.contains(reason)),
+            "{items}: {:?}",
+            report.warnings
+        );
+        assert!(
+            report
+                .warnings
+                .contains(&r#"Skipped logo "assets/logo.svg". Use a PNG or SVG image."#.to_owned())
+        );
+        // The normal logo is gone, so its dark one is not used alone.
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("logo-dark.svg"))
+        );
+    }
+}
+
+#[test]
+fn unknown_ticketd_fields_warn_in_the_plugin_but_still_refuse_the_server() {
+    let folder = branded("");
+    let manifest = folder.path().join("plugin.json");
+    let mut plugin: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    plugin["extensions"]["dev.ticketd"]["banner"] = "x".into();
+    fs::write(manifest, plugin.to_string()).unwrap();
+    let registry = ExtensionRegistry::new(folder.path().join("extensions"));
+    let report = read(folder.path(), &registry).unwrap();
+    assert!(report.logo.is_some());
+    assert!(
+        report.warnings.contains(
+            &r#"plugin.json ignores the unknown field "banner" in dev.ticketd."#.to_owned()
+        )
+    );
+
+    let folder = folder_with_server_field(r#""banner":"x""#);
+    let registry = ExtensionRegistry::new(folder.path().join("extensions"));
+    let error = read(folder.path(), &registry).unwrap_err().to_string();
+    assert!(error.contains("banner"), "{error}");
+}
+
+fn folder_with_server_field(field: &str) -> tempfile::TempDir {
+    folder(
+        "acme.board",
+        &format!(
+            r#""board":{{"type":"stdio","command":"node","extensions":{{"dev.ticketd":{{{field}}}}}}}"#
+        ),
+    )
+}
+
+#[test]
+fn a_logo_is_read_from_the_approved_copy_never_the_folder_it_came_from() {
+    let device = tempfile::tempdir().unwrap();
+    let workspace = approval_workspace(device.path());
+    let plugins = ExtensionRegistry::new(device.path().join("extensions")).plugins();
+    let folder = branded(r#","items":{"one":"card","many":"cards"}"#);
+    let prepared = plugins.prepare(folder.path()).unwrap();
+    let staged = prepared.logos();
+    assert!(
+        staged
+            .plugin
+            .as_ref()
+            .unwrap()
+            .light
+            .starts_with("data:image/svg+xml;base64,")
+    );
+    assert!(staged.plugin.as_ref().unwrap().dark.is_some());
+    assert!(staged.servers.contains_key("board"));
+    let approved = plugins.add(prepared, &workspace).unwrap();
+    assert_eq!(approved.logos(), staged);
+    assert_eq!(
+        approved.logos().connector("board"),
+        staged.servers.get("board")
+    );
+
+    fs::write(
+        folder.path().join("assets/logo.svg"),
+        MARK.replace("336", "c33"),
+    )
+    .unwrap();
+    let listed = plugins.list().unwrap();
+    assert_eq!(listed[0].logos(), staged);
+}
+
+#[test]
+fn a_review_reports_a_changed_logo_and_item_name_without_a_new_sign_in() {
+    let device = tempfile::tempdir().unwrap();
+    let workspace = approval_workspace(device.path());
+    let plugins = ExtensionRegistry::new(device.path().join("extensions")).plugins();
+    let folder = branded(r#","items":{"one":"job","many":"jobs"}"#);
+    let prepared = plugins.prepare(folder.path()).unwrap();
+    plugins.add(prepared, &workspace).unwrap();
+
+    let (_, review) = plugins.prepare_update("acme.board").unwrap();
+    assert!(!review.logo_changed);
+    assert!(review.servers.is_empty());
+
+    // Only the words of the item name change.
+    let after = branded(r#","items":{"one":"card","many":"cards"}"#);
+    fs::copy(
+        after.path().join("mcp.json"),
+        folder.path().join("mcp.json"),
+    )
+    .unwrap();
+    let (_, review) = plugins.prepare_update("acme.board").unwrap();
+    assert!(!review.logo_changed);
+    let [server] = &review.servers[..] else {
+        panic!("a server whose only change is its item name is kept");
+    };
+    assert!(!server.reconnect && !server.logo_changed);
+    let items = server.items.as_ref().unwrap();
+    assert_eq!(items.before.as_ref().unwrap().many, "jobs");
+    assert_eq!(items.after.as_ref().unwrap().many, "cards");
+
+    // The plugin's and the server's pictures change by content.
+    fs::write(
+        folder.path().join("assets/logo.svg"),
+        MARK.replace("336", "c33"),
+    )
+    .unwrap();
+    fs::write(
+        folder.path().join("assets/board.svg"),
+        MARK.replace("336", "3c3"),
+    )
+    .unwrap();
+    let (_, review) = plugins.prepare_update("acme.board").unwrap();
+    assert!(review.logo_changed);
+    assert!(review.servers[0].logo_changed);
+    let wire = serde_json::to_string(&review).unwrap();
+    assert!(!wire.contains("base64"));
+
+    // A logo removed is a change too.
+    fs::remove_file(folder.path().join("assets/logo.svg")).unwrap();
+    let (prepared, review) = plugins.prepare_update("acme.board").unwrap();
+    assert!(review.logo_changed);
+    assert!(prepared.logos().plugin.is_none());
+}
+
+#[test]
+fn a_bundle_keeps_its_logo() {
+    let folder = branded(r#","items":{"one":"card","many":"cards"}"#);
+    let out = tempfile::tempdir().unwrap();
+    let bundle = out.path().join("board.ticketd-plugin");
+    super::bundle::pack(folder.path(), &bundle).unwrap();
+    let registry = ExtensionRegistry::new(out.path().join("extensions"));
+    let report = read(&bundle, &registry).unwrap();
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    assert!(report.logo.is_some() && report.servers[0].logo.is_some());
 }

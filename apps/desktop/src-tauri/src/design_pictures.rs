@@ -22,6 +22,7 @@ use crate::{
     BridgeFailure,
     command_dispatch::blocking,
     design_draft_pictures::{Draft, DraftViews, Drafts},
+    design_look::Drawing,
     html_preview::{PreviewHost, PreviewSession},
     open_workspace,
 };
@@ -89,7 +90,7 @@ type Answer = oneshot::Sender<DesignPicture>;
 
 /// One screen an Agent looks at.
 struct AgentShot {
-    shot: Shot,
+    drawing: Drawing,
     answer: oneshot::Sender<Result<Looked, Missed>>,
 }
 
@@ -553,10 +554,10 @@ pub(crate) fn camera(app: &AppHandle) -> Option<crate::design_look::Camera> {
         return None;
     }
     let app = app.clone();
-    Some(Arc::new(move |shot| {
+    Some(Arc::new(move |drawing| {
         let (answer, drawn) = oneshot::channel();
         let asked = add_work(&app, |queue| {
-            queue.agent.push_back(AgentShot { shot, answer });
+            queue.agent.push_back(AgentShot { drawing, answer });
         });
         Box::pin(async move {
             let closing = || Missed::Failed("ticketd is closing.".to_owned());
@@ -568,10 +569,47 @@ pub(crate) fn camera(app: &AppHandle) -> Option<crate::design_look::Camera> {
     }))
 }
 
+/// The window of one drawing loop, and the Design whose pages it ran. A page leaves
+/// nothing to a drawing of another Design, and after a missed picture there is no window.
+struct Kept<W> {
+    window: Option<(String, W)>,
+}
+
+impl<W> Kept<W> {
+    fn for_design(&mut self, design: &str, open: impl FnOnce() -> Option<W>) -> Option<&W> {
+        if self.window.as_ref().is_some_and(|(of, _)| of != design) {
+            self.window = None;
+        }
+        if self.window.is_none() {
+            self.window = open().map(|window| (design.to_owned(), window));
+        }
+        self.window.as_ref().map(|(_, window)| window)
+    }
+
+    /// Lets the window go after a picture that was missed. `true` when the job is worth
+    /// one more try: the page before it would not leave, so its own was never asked for.
+    fn try_again<T>(&mut self, drawn: &Result<T, Missed>, tried: &mut bool) -> bool {
+        let Err(missed) = drawn else { return false };
+        self.window = None;
+        *missed == Missed::Occupied && !std::mem::replace(tried, true)
+    }
+}
+
+/// A look whose page the preview did not give shows something else.
+fn only_served(
+    drawn: Result<Looked, Missed>,
+    served: impl FnOnce() -> bool,
+) -> Result<Looked, Missed> {
+    match drawn {
+        Ok(_) if !served() => Err(Missed::Refused),
+        drawn => drawn,
+    }
+}
+
 /// One window's work, until nothing has waited for a while.
 async fn draw(app: AppHandle, number: usize) {
     let pictures = app.state::<Pictures>();
-    let mut window = None;
+    let mut window = Kept { window: None };
     let mut versions: Vec<(String, PreviewSession, Arc<ArtifactHtmlSession>)> = Vec::new();
     let mut unsaved = DraftViews::default();
     loop {
@@ -600,13 +638,12 @@ async fn draw(app: AppHandle, number: usize) {
             return;
         };
         let started = Instant::now();
-        if window.is_none() {
-            window = pictures.open_window(&app);
-        }
+        let open = || pictures.open_window(&app);
+        let mut tried = false;
         let second = match work {
             Work::Screen(job) => {
                 let picture =
-                    screen(&pictures, &mut window, &mut versions, &mut unsaved, &job).await;
+                    screen(&app, &mut window, &mut versions, &mut unsaved, &job).await;
                 let mut queue = pictures.queue();
                 queue.answer(&job, &picture);
                 queue.second_window(number, started.elapsed())
@@ -614,23 +651,27 @@ async fn draw(app: AppHandle, number: usize) {
             Work::Ahead(job) => {
                 let picture = match pictures.given_up(&job) {
                     Some(instead) => instead,
-                    None => screen(&pictures, &mut window, &mut versions, &mut unsaved, &job).await,
+                    None => screen(&app, &mut window, &mut versions, &mut unsaved, &job).await,
                 };
                 let mut queue = pictures.queue();
                 queue.answer(&job, &picture);
                 queue.drawn_ahead(&picture);
                 None
             }
-            Work::Agent(AgentShot { shot, answer }) => {
-                let looked = match &window {
-                    Some(window) => window.look(&shot).await,
-                    None => Err(Missed::Failed(
-                        "The window that draws could not be opened.".to_owned(),
-                    )),
+            Work::Agent(AgentShot { drawing, answer }) => {
+                let looked = loop {
+                    let looked = match window.for_design(&drawing.design, open) {
+                        Some(window) => {
+                            only_served(window.look(&drawing.shot).await, &drawing.served)
+                        }
+                        None => Err(Missed::Failed(
+                            "The window that draws could not be opened.".to_owned(),
+                        )),
+                    };
+                    if !window.try_again(&looked, &mut tried) {
+                        break looked;
+                    }
                 };
-                if looked.is_err() {
-                    window = None;
-                }
                 let _ = answer.send(looked);
                 pictures.queue().agent_drawing = false;
                 pictures.more.notify_one();
@@ -645,18 +686,27 @@ async fn draw(app: AppHandle, number: usize) {
     close(&pictures.previews, versions);
 }
 
-/// Draws one screen, and drops a window that could not.
+/// Draws one screen, asked for or ahead, of a version or of unfinished work. A
+/// window that missed it is let go, and what was missed is counted against the screen.
 async fn screen(
-    pictures: &Pictures,
-    window: &mut Option<PictureWindow<tauri::Wry>>,
+    app: &AppHandle,
+    window: &mut Kept<PictureWindow<tauri::Wry>>,
     versions: &mut Vec<(String, PreviewSession, Arc<ArtifactHtmlSession>)>,
     unsaved: &mut DraftViews,
     job: &Job,
 ) -> DesignPicture {
-    let taken = match (window.as_ref(), &job.draft) {
-        (Some(window), Some(draft)) => unsaved.take(pictures, window, job, draft).await,
-        (Some(window), None) => take(&pictures.previews, window, versions, job).await,
-        (None, _) => Ok(DesignPicture::Later),
+    let pictures = app.state::<Pictures>();
+    let open = || pictures.open_window(app);
+    let mut tried = false;
+    let taken = loop {
+        let taken = match (window.for_design(&job.artifact, open), &job.draft) {
+            (Some(window), Some(draft)) => unsaved.take(&pictures, window, job, draft).await,
+            (Some(window), None) => take(&pictures.previews, window, versions, job).await,
+            (None, _) => Ok(DesignPicture::Later),
+        };
+        if !window.try_again(&taken, &mut tried) {
+            break taken;
+        }
     };
     match taken {
         Ok(picture) => {
@@ -666,11 +716,7 @@ async fn screen(
             }
             picture
         }
-        Err(missed) => {
-            // A page that did not finish may still hold the window.
-            *window = None;
-            pictures.missed(job, &missed)
-        }
+        Err(missed) => pictures.missed(job, &missed),
     }
 }
 
@@ -741,10 +787,14 @@ async fn take(
             read: None,
         })
         .await?;
-    // An error answer draws as a page of its own, and is not the screen. Neither is a
-    // page without a File that has not arrived: the next time looks again.
+    // An error answer draws as a page of its own, and is not the screen.
+    if !previews.document_served(&preview.token) {
+        previews.close(&versions.remove(at).1.token);
+        return Err(Missed::Refused);
+    }
+    // Neither is a page without a File that has not arrived: the next time looks again.
     let lacked = previews.take_missing(&preview.token);
-    if !previews.document_served(&preview.token) || lacked.iter().any(|path| session.awaits(path)) {
+    if lacked.iter().any(|path| session.awaits(path)) {
         previews.close(&versions.remove(at).1.token);
         return Ok(DesignPicture::Later);
     }
@@ -890,14 +940,18 @@ mod tests {
         let mut queue = Queue::default();
         queue.ahead("shop", ahead_of("shop", &["bag", "pay"]));
         let (answer, _wait) = oneshot::channel();
-        let shot = Shot {
-            url: Url::parse("http://127.0.0.1/").unwrap(),
-            viewport: (340, 648),
-            width: 340,
-            dark: false,
-            read: None,
+        let drawing = Drawing {
+            design: "artifact".into(),
+            shot: Shot {
+                url: Url::parse("http://127.0.0.1/").unwrap(),
+                viewport: (340, 648),
+                width: 340,
+                dark: false,
+                read: None,
+            },
+            served: Box::new(|| true),
         };
-        queue.agent.push_back(AgentShot { shot, answer });
+        queue.agent.push_back(AgentShot { drawing, answer });
         queue.ask(wanted("now"), oneshot::channel().0);
 
         let order: Vec<_> = std::iter::from_fn(|| next(&mut queue)).collect();
@@ -1052,6 +1106,42 @@ mod tests {
         assert_eq!(opened.err(), Some(DesignPicture::Later));
     }
 
+    #[test]
+    fn a_window_is_not_kept_for_another_design_or_after_a_missed_picture() {
+        let mut opened = 0;
+        let mut open = || {
+            opened += 1;
+            Some(opened)
+        };
+        let mut kept = Kept { window: None };
+        assert_eq!(kept.for_design("shop", &mut open), Some(&1));
+        assert_eq!(kept.for_design("shop", &mut open), Some(&1));
+        assert_eq!(kept.for_design("bank", &mut open), Some(&2));
+
+        let mut tried = false;
+        assert!(!kept.try_again(&Ok(()), &mut tried));
+        assert_eq!(kept.for_design("bank", &mut open), Some(&2));
+        assert!(!kept.try_again::<()>(&Err(Missed::Refused), &mut tried));
+        assert_eq!(kept.for_design("bank", &mut open), Some(&3));
+        // A page that would not leave is the page before: one more try, in a new window.
+        assert!(kept.try_again::<()>(&Err(Missed::Occupied), &mut tried));
+        assert_eq!(kept.for_design("bank", &mut open), Some(&4));
+        assert!(!kept.try_again::<()>(&Err(Missed::Occupied), &mut tried));
+    }
+
+    #[test]
+    fn a_look_at_a_page_the_preview_did_not_give_is_not_a_picture() {
+        let drawn = || {
+            Ok(Looked {
+                png: b"blank".to_vec(),
+                report: String::new(),
+                one_color: true,
+            })
+        };
+        assert!(only_served(drawn(), || true).is_ok());
+        assert_eq!(only_served(drawn(), || false).err(), Some(Missed::Refused));
+    }
+
     fn taken(queue: &mut Queue) -> Job {
         match queue.take() {
             Some(Work::Screen(job)) => job,
@@ -1061,27 +1151,31 @@ mod tests {
 
     #[test]
     fn what_an_agent_looks_at_waits_for_the_person_and_takes_one_window() {
-        let shot = || Shot {
-            url: Url::parse("http://127.0.0.1:1/p").unwrap(),
-            viewport: (390, 844),
-            width: 390,
-            dark: false,
-            read: None,
+        let drawing = || Drawing {
+            design: "artifact".into(),
+            shot: Shot {
+                url: Url::parse("http://127.0.0.1:1/p").unwrap(),
+                viewport: (390, 844),
+                width: 390,
+                dark: false,
+                read: None,
+            },
+            served: Box::new(|| true),
         };
         let mut queue = Queue::default();
         let (answer, _first) = oneshot::channel();
         queue.agent.push_back(AgentShot {
-            shot: shot(),
+            drawing: drawing(),
             answer,
         });
         // One nobody waits for any more.
         queue.agent.push_back(AgentShot {
-            shot: shot(),
+            drawing: drawing(),
             answer: oneshot::channel().0,
         });
         let (answer, _third) = oneshot::channel();
         queue.agent.push_back(AgentShot {
-            shot: shot(),
+            drawing: drawing(),
             answer,
         });
         queue.ask(wanted("bag"), oneshot::channel().0);
