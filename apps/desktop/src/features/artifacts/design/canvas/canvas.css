@@ -437,7 +437,9 @@
 /* What shows nothing is not drawn at all. */
 .design-canvas[data-cramped] .design-screen-end,
 .design-canvas[data-packed]:not([data-open])
-  .design-screen-name[data-numbered] {
+  .design-screen-name[data-numbered],
+.design-canvas[data-crowded]:not([data-open])
+  :is(.design-screen-name:not([data-numbered]), .design-screen-end) {
   display: none;
 }
 .design-canvas[data-small]:not([data-open]) .design-screen-number ~ b {
