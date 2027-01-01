@@ -115,6 +115,33 @@ test("a working file's missing state stays in its preview", async () => {
   expect(screen.queryByText(/couldn.t open/i)).toBeNull();
 });
 
+test("a working source file marks the requested line and highlights code", async () => {
+  const target = "const requested = 42;";
+  const text = Array.from({ length: 18 }, (_, index) =>
+    index === 14 ? target : "// Other line",
+  ).join("\n");
+  show(
+    {
+      key: "file",
+      kind: "file",
+      title: "stall.ts",
+      path: "src/stall.ts",
+      line: 15,
+      jumpId: 1,
+      preview: true,
+    },
+    { previewLocalFile: async () => ({ kind: "text", text }) },
+  );
+  await waitFor(() =>
+    expect(
+      document.querySelector('[aria-current="location"]')?.textContent,
+    ).toBe(target),
+  );
+  expect(
+    (await screen.findByText("const")).classList.contains("hljs-keyword"),
+  ).toBe(true);
+});
+
 test("a working Markdown file has a passive page and a source view", async () => {
   const text = "# Results\n\n![Remote chart](https://example.test/chart.png)";
   show(

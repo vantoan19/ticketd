@@ -909,6 +909,7 @@ export const chatImageSource = z
 
 export const localFilePreviewSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("image"), src: chatImageSource }),
+  z.object({ kind: z.literal("svg"), text: z.string() }),
   z.object({ kind: z.literal("text"), text: z.string() }),
   z.object({ kind: z.literal("unsupported") }),
 ]);

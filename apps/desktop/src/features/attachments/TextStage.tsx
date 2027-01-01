@@ -886,6 +886,7 @@ const Block = memo(function Block({
   const from = block * BLOCK_LINES;
   const to = Math.min(from + BLOCK_LINES, lines.length);
   const rows: ReactNode[] = [];
+  // shortcut: tokens are colored per line, revisit when multiline tokens need exact colors.
   const highlighter = useSyntaxHighlighting(Boolean(language));
   let next = matches.length ? firstMatchFrom(matches, from) : 0;
   for (let line = from; line < to; line++) {

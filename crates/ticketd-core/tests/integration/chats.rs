@@ -47,6 +47,7 @@ fn previews_only_regular_files_inside_the_chat_folder() {
     let folder = directory.path().join("work");
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(folder.join("stall.ts"), "const answer = 42;").unwrap();
+    std::fs::write(folder.join("chart.svg"), "<svg><path/></svg>").unwrap();
     std::fs::write(directory.path().join("private.txt"), "outside").unwrap();
     let mut workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
     let chat = workspace
@@ -66,6 +67,25 @@ fn previews_only_regular_files_inside_the_chat_folder() {
         ChatLocalFilePreview::Text {
             text: "const answer = 42;".into()
         }
+    );
+    assert_eq!(
+        workspace
+            .chat_preview_local_file(&chat.id, Path::new("chart.svg"))
+            .unwrap(),
+        ChatLocalFilePreview::Svg {
+            text: "<svg><path/></svg>".into()
+        }
+    );
+    assert!(
+        workspace
+            .chat_has_local_file(&chat.id, Path::new("stall.ts"))
+            .unwrap()
+    );
+    std::fs::remove_file(folder.join("stall.ts")).unwrap();
+    assert!(
+        !workspace
+            .chat_has_local_file(&chat.id, Path::new("stall.ts"))
+            .unwrap()
     );
     for denied in [
         "../private.txt",

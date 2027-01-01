@@ -422,6 +422,7 @@ pub(super) fn read_in_folder(folder: &Path, path: &Path, limit: u64) -> Result<V
 pub enum ChatLocalFilePreview {
     Text { text: String },
     Image { src: String },
+    Svg { text: String },
     Unsupported,
 }
 
@@ -463,6 +464,16 @@ impl Workspace {
         let bytes = scoped.read(LOCAL_IMAGE_BYTES)?;
         if let Some(src) = local_image(&bytes) {
             return Ok(ChatLocalFilePreview::Image { src });
+        }
+        if path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
+            && let Ok(text) = std::str::from_utf8(&bytes)
+            && super::attachments::is_svg(text)
+        {
+            return Ok(ChatLocalFilePreview::Svg {
+                text: text.to_owned(),
+            });
         }
         if bytes.len() as u64 > DIFF_FILE_BYTES {
             return Err(invalid("This text file is too large to preview."));
