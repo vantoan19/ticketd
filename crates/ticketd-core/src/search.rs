@@ -1164,7 +1164,10 @@ impl Workspace {
         }
         if filter.workspace_status_scope {
             sql.push_str(&crate::status_columns::workspace_scope_condition(
+                self,
                 &self.connection,
+                filter,
+                &mut values,
             )?);
         }
         if let Some(plan) = &filter.plan {

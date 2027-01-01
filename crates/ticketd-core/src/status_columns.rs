@@ -522,7 +522,28 @@ fn outside_workspace_sql() -> String {
     )
 }
 
-pub(crate) fn workspace_scope_condition(connection: &Connection) -> Result<String, Error> {
+const PAIR_ROWS_SQL: &str = "SELECT placed.rowid FROM json_each(?) pair CROSS JOIN tickets placed
+    WHERE placed.trashed = 0
+      AND placed.project_id IS json_extract(pair.value, '$[0]')
+      AND placed.type_id IS json_extract(pair.value, '$[1]')";
+
+pub(crate) fn workspace_scope_condition(
+    workspace: &Workspace,
+    connection: &Connection,
+    filter: &TicketFilter,
+    values: &mut Vec<Value>,
+) -> Result<String, Error> {
+    if has_types(connection)? {
+        let (types, include_empty) = selected_types(connection, filter)?;
+        let pairs = pair_owners(workspace, connection, filter, &types, include_empty)?;
+        let everyday: Vec<_> = pairs
+            .iter()
+            .filter(|(_, owner)| owner.is_none())
+            .map(|(pair, _)| pair)
+            .collect();
+        values.push(serde_json::to_string(&everyday)?.into());
+        return Ok(format!(" AND t.rowid IN ({PAIR_ROWS_SQL})"));
+    }
     // With no Project to exclude, counts can stay on the covering status index.
     // Only omit the predicate when the check and the result query share a snapshot.
     if !connection.is_autocommit() && !has_outside_workspace_projects(connection, true)? {
@@ -680,16 +701,9 @@ pub(crate) fn condition(
                 }
                 // The inner join is driven by the bounded pair relation. Each pair
                 // seeks only its implicit rows of this kind through tickets_place.
-                any.push(
-                    "t.rowid IN (
-                    SELECT placed.rowid FROM json_each(?) pair CROSS JOIN tickets placed
-                    WHERE placed.trashed = 0
-                      AND placed.project_id IS json_extract(pair.value, '$[0]')
-                      AND placed.type_id IS json_extract(pair.value, '$[1]')
-                      AND placed.status = ? AND placed.project_status_id IS NULL
-                )"
-                    .to_owned(),
-                );
+                any.push(format!(
+                    "t.rowid IN ({PAIR_ROWS_SQL} AND placed.status = ? AND placed.project_status_id IS NULL)"
+                ));
                 values.push(serde_json::to_string(&matching)?.into());
                 values.push(kind.into());
             }

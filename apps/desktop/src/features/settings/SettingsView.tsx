@@ -287,6 +287,7 @@ export function SettingsView({
       {selected === "ticket-types" && (
         <TicketTypesPage
           key={restores}
+          projects={workflowProjects}
           onOpenWorkflow={(id) =>
             openWorkflow
               ? openWorkflow({ destination: { id } })

@@ -1065,6 +1065,373 @@ fn moving_2500_tickets_rolls_back_on_a_late_failure_and_succeeds_as_one_setup_ch
 }
 
 #[test]
+fn one_project_copy_preserves_the_step_and_is_independent_of_workspace_edits() {
+    let (dir, mut workspace) = work();
+    let studio = workspace
+        .create_project("Studio", dir.path().to_str().unwrap())
+        .unwrap();
+    configure_bug_workflow(&mut workspace);
+    let studio_bug = workspace
+        .create_ticket_with_patch("Studio bug", Some(&studio.id), None, patch(Some("Bug")))
+        .unwrap();
+    let workspace_bug = workspace
+        .create_ticket_with_patch("Workspace bug", None, None, patch(Some("Bug")))
+        .unwrap();
+
+    let copy = setup_request(serde_json::json!([
+        { "kind": "copy_project_workflow", "project": studio.id, "workflow": FIXING }
+    ]));
+    let applied = applied(workspace.change_setup("copy-studio", &copy).unwrap());
+    assert_eq!(applied.affected_tickets, 0);
+    let local = applied
+        .setup
+        .workflows
+        .iter()
+        .find(|workflow| workflow.project_id.as_deref() == Some(&studio.id))
+        .unwrap();
+    let ticket = workspace.show_ticket(&studio_bug.reference).unwrap();
+    let place = ticket.place.unwrap();
+    assert_eq!(place.workflow.id, local.id);
+    assert_eq!(place.step.name, "Triage");
+    assert_ne!(place.step.id, BUG_QUEUE);
+
+    let rename = setup_request(serde_json::json!([
+        { "kind": "save_step", "workflow": FIXING, "id": BUG_QUEUE,
+          "entries": { "name": "Intake" } }
+    ]));
+    workspace.change_setup("rename-workspace", &rename).unwrap();
+    assert_eq!(
+        workspace
+            .show_ticket(&studio_bug.reference)
+            .unwrap()
+            .place
+            .unwrap()
+            .step
+            .name,
+        "Triage"
+    );
+    assert_eq!(
+        workspace
+            .show_ticket(&workspace_bug.reference)
+            .unwrap()
+            .place
+            .unwrap()
+            .step
+            .name,
+        "Intake"
+    );
+    let added = workspace
+        .create_ticket_with_patch("After the copy", Some(&studio.id), None, patch(Some("Bug")))
+        .unwrap();
+    let draft = workspace
+        .change_ticket(
+            &studio_bug.reference,
+            TicketPatch {
+                project_status: Some("Fixing".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_ne!(draft.place.unwrap().step.id, BUG_FIX);
+    let undo = workspace
+        .undo_setup("undo-studio-copy", &applied.change)
+        .unwrap();
+    assert_eq!(undo.skipped_tickets, vec![studio_bug.reference.clone()]);
+    assert_eq!(
+        workspace
+            .show_ticket(&studio_bug.reference)
+            .unwrap()
+            .place
+            .unwrap()
+            .step
+            .id,
+        BUG_FIX
+    );
+    assert_eq!(
+        workspace
+            .show_ticket(&added.reference)
+            .unwrap()
+            .place
+            .unwrap()
+            .step
+            .id,
+        BUG_QUEUE
+    );
+}
+
+#[test]
+fn project_override_previews_trashed_tickets_and_undo_skips_a_later_move() {
+    let (dir, mut workspace) = work();
+    let studio = workspace
+        .create_project("Studio", dir.path().to_str().unwrap())
+        .unwrap();
+    configure_bug_workflow(&mut workspace);
+    let first = workspace
+        .create_ticket_with_patch("First bug", Some(&studio.id), None, patch(Some("Bug")))
+        .unwrap();
+    let second = workspace
+        .create_ticket_with_patch("Second bug", Some(&studio.id), None, patch(Some("Bug")))
+        .unwrap();
+    workspace
+        .set_trashed(&second.reference, true, None)
+        .unwrap();
+    let outside = workspace
+        .create_ticket_with_patch("Outside", None, None, patch(Some("Bug")))
+        .unwrap();
+    let everyday = "00000000-0000-4000-8000-000000000001";
+    let mut request = setup_request(serde_json::json!([
+        { "kind": "follow_in_project", "project": studio.id, "ticket_type": "Bug",
+          "choice": { "kind": "workflow", "id": everyday } }
+    ]));
+    let preview = workspace.preview_setup(&request).unwrap();
+    assert_eq!(preview.affected_tickets, 2);
+    assert_eq!(preview.mappings[0].count, 2);
+    request.basis = Some(preview.basis);
+    let late = workspace
+        .create_ticket_with_patch("Late bug", Some(&studio.id), None, patch(Some("Bug")))
+        .unwrap();
+    let SetupAnswer::Review(preview) = workspace.change_setup("stale-override", &request).unwrap()
+    else {
+        panic!("the review must include newly affected tickets");
+    };
+    assert_eq!(preview.affected_tickets, 3);
+    request.basis = Some(preview.basis);
+    let written = applied(
+        workspace
+            .change_setup("confirm-override", &request)
+            .unwrap(),
+    );
+    let export = workspace.export().unwrap();
+    assert_eq!(export["format_version"], 3);
+    let overrides: serde_json::Value =
+        serde_json::from_str(export["ticket_types"][0]["projects"].as_str().unwrap()).unwrap();
+    assert_eq!(overrides[&studio.id], everyday);
+    assert!(export.get("project_workflow_copy_bases").is_none());
+    let backup = dir.path().join("with-project-override.zip");
+    workspace.backup(&backup).unwrap();
+    let restored = dir.path().join("override-restored.sqlite3");
+    Workspace::restore(&restored, &backup).unwrap();
+    let restored = Workspace::open(restored).unwrap();
+    assert!(
+        restored
+            .show_ticket(&first.reference)
+            .unwrap()
+            .place
+            .is_none()
+    );
+    assert_eq!(
+        restored.workflow_setup().unwrap().follows,
+        written.setup.follows
+    );
+    assert!(
+        workspace
+            .show_ticket(&first.reference)
+            .unwrap()
+            .place
+            .is_none()
+    );
+    assert_eq!(
+        workspace
+            .show_ticket(&outside.reference)
+            .unwrap()
+            .place
+            .unwrap()
+            .workflow
+            .id,
+        FIXING
+    );
+    workspace
+        .change_ticket(
+            &first.reference,
+            TicketPatch {
+                status: Some(Status::Done),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let undone = workspace
+        .undo_setup("undo-override", &written.change)
+        .unwrap();
+    assert_eq!(undone.skipped_tickets, vec![first.reference]);
+    assert_eq!(
+        workspace
+            .show_ticket(&late.reference)
+            .unwrap()
+            .place
+            .unwrap()
+            .step
+            .id,
+        BUG_QUEUE
+    );
+}
+
+#[test]
+fn new_source_choice_with_types_is_untyped_only_unless_a_type_follows_own() {
+    let (dir, mut workspace) = work();
+    let studio = workspace
+        .create_project("Studio", dir.path().to_str().unwrap())
+        .unwrap();
+    configure_bug_workflow(&mut workspace);
+    let source = ticketd_core::ProjectStatusSource::BuiltIn;
+    let preview = workspace
+        .preview_project_status_source(&studio.id, source)
+        .unwrap();
+    workspace
+        .change_project_status_source(&studio.id, source, &preview)
+        .unwrap();
+    let shared = workspace
+        .create_ticket_with_patch("Shared bug", Some(&studio.id), None, patch(Some("Bug")))
+        .unwrap();
+    assert_eq!(shared.place.unwrap().workflow.id, FIXING);
+    let untyped = workspace
+        .create_ticket_in_project("Untyped", Some(&studio.id))
+        .unwrap();
+    assert!(untyped.project_status.is_none());
+    let request = setup_request(serde_json::json!([
+        { "kind": "follow_in_project", "project": studio.id, "ticket_type": "Bug",
+          "choice": { "kind": "own" } }
+    ]));
+    let mut request = request;
+    request.basis = Some(workspace.preview_setup(&request).unwrap().basis);
+    applied(workspace.change_setup("use-own", &request).unwrap());
+    assert!(
+        workspace
+            .show_ticket(&shared.reference)
+            .unwrap()
+            .place
+            .is_none()
+    );
+}
+
+#[test]
+fn offline_project_copies_share_an_ancestor_in_both_sync_orders() {
+    use crate::support::sync_desks::Devices;
+
+    for order in [[0, 1], [1, 0]] {
+        let mut peers = Devices::new(&["Studio", "Road"]);
+        let checkout = tempfile::tempdir().unwrap();
+        let studio = peers.workspaces[0]
+            .create_project("Studio", checkout.path().to_str().unwrap())
+            .unwrap();
+        configure_bug_workflow(&mut peers.workspaces[0]);
+        let ticket = peers.workspaces[0]
+            .create_ticket_with_patch("Studio bug", Some(&studio.id), None, patch(Some("Bug")))
+            .unwrap();
+        peers.sync(0);
+        peers.sync(1);
+        for (peer, step, name) in [(0, BUG_QUEUE, "Studio inbox"), (1, BUG_FIX, "Repairing")] {
+            let request = setup_request(serde_json::json!([
+                { "kind": "copy_project_workflow", "project": studio.id, "workflow": FIXING,
+                  "edits": [{ "kind": "save_step", "id": step, "entries": { "name": name } }] }
+            ]));
+            let result = applied(
+                peers.workspaces[peer]
+                    .change_setup("local-copy", &request)
+                    .unwrap(),
+            );
+            assert_eq!(result.affected_tickets, 0);
+        }
+        for _ in 0..3 {
+            for peer in order {
+                assert_eq!(peers.sync(peer).conflicts, 0);
+            }
+        }
+        let mut copy_ids = Vec::new();
+        for peer in order {
+            let setup = peers.workspaces[peer].workflow_setup().unwrap();
+            let copies = setup
+                .workflows
+                .iter()
+                .filter(|workflow| workflow.project_id.as_deref() == Some(&studio.id))
+                .collect::<Vec<_>>();
+            assert_eq!(copies.len(), 1);
+            let copy = copies[0];
+            copy_ids.push(copy.id.clone());
+            let names = copy
+                .steps
+                .iter()
+                .map(|step| step.name.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(names, ["Studio inbox", "Repairing", "Fixed"]);
+            let placed = peers.workspaces[peer]
+                .show_ticket(&ticket.reference)
+                .unwrap()
+                .place
+                .unwrap();
+            assert_eq!(placed.step.name, "Studio inbox");
+            assert_eq!(peers.sync(peer).uploaded, 0);
+        }
+        assert_eq!(copy_ids[0], copy_ids[1]);
+    }
+}
+
+#[test]
+fn overrides_merge_per_project_and_the_new_policy_is_format_25() {
+    use crate::support::sync_desks::Devices;
+    use ticketd_core::sync::remote::{RemoteKey, RemoteKind};
+
+    let mut peers = Devices::new(&["Studio", "Road", "Home"]);
+    let checkout = tempfile::tempdir().unwrap();
+    let studio = peers.workspaces[0]
+        .create_project("Studio", checkout.path().to_str().unwrap())
+        .unwrap();
+    let road_path = checkout.path().join("road");
+    std::fs::create_dir(&road_path).unwrap();
+    let road = peers.workspaces[0]
+        .create_project("Road", road_path.to_str().unwrap())
+        .unwrap();
+    configure_bug_workflow(&mut peers.workspaces[0]);
+    let source = ticketd_core::ProjectStatusSource::BuiltIn;
+    for project in [&studio, &road] {
+        let preview = peers.workspaces[0]
+            .preview_project_status_source(&project.id, source)
+            .unwrap();
+        peers.workspaces[0]
+            .change_project_status_source(&project.id, source, &preview)
+            .unwrap();
+    }
+    peers.sync(0);
+    peers.sync(1);
+    peers.sync(2);
+    for (peer, project) in [(0, &studio), (1, &road)] {
+        let request = setup_request(serde_json::json!([
+            { "kind": "follow_in_project", "project": project.id, "ticket_type": "Bug",
+              "choice": { "kind": "own" } }
+        ]));
+        applied(
+            peers.workspaces[peer]
+                .change_setup("local-override", &request)
+                .unwrap(),
+        );
+    }
+    for peer in [0, 1, 2, 0, 1] {
+        assert_eq!(peers.sync(peer).conflicts, 0);
+    }
+    let bug = peers.workspaces[2].ticket_type("Bug").unwrap();
+    let type_file = peers
+        .desks
+        .file(&RemoteKey::new(RemoteKind::TicketType, &bug.id));
+    let type_text = std::str::from_utf8(&type_file.1).unwrap();
+    for project in [&studio, &road] {
+        assert!(type_text.contains(&format!("in_{}: \"own\"", project.id)));
+        let project_file = peers
+            .desks
+            .file(&RemoteKey::new(RemoteKind::Project, &project.id));
+        let project_text = std::str::from_utf8(&project_file.1).unwrap();
+        assert!(project_text.contains("\nformat: 25\n"));
+        assert!(project_text.contains("\ntyped_tickets: \"types\"\n"));
+        let ticket = peers.workspaces[2]
+            .create_ticket_with_patch("Local bug", Some(&project.id), None, patch(Some("Bug")))
+            .unwrap();
+        assert!(ticket.place.is_none());
+    }
+    let elsewhere = peers.workspaces[2]
+        .create_ticket_with_patch("Workspace bug", None, None, patch(Some("Bug")))
+        .unwrap();
+    assert_eq!(elsewhere.place.unwrap().workflow.id, FIXING);
+}
+
+#[test]
 fn converting_type_tags_is_reviewed_and_undo_keeps_later_ticket_text() {
     let (_dir, mut workspace) = work();
     let ticket = workspace.create_ticket("A printer stops").unwrap();
@@ -1677,5 +2044,168 @@ fn bug_groups_page_in_workflow_order_and_kind_moves_use_bug_defaults() {
     assert_eq!(
         workspace.find_ticket_row_page(&paused).unwrap().rows.len(),
         3
+    );
+}
+
+#[test]
+fn a_converted_type_tag_keeps_its_project_override_through_copy_and_undo() {
+    let (dir, mut workspace) = work();
+    let studio = workspace
+        .create_project("Studio", dir.path().to_str().unwrap())
+        .unwrap();
+    let built_in = ticketd_core::ProjectStatusSource::BuiltIn;
+    let preview = workspace
+        .preview_project_status_source(&studio.id, built_in)
+        .unwrap();
+    workspace
+        .change_project_status_source(&studio.id, built_in, &preview)
+        .unwrap();
+    configure_bug_workflow(&mut workspace);
+    let override_request = setup_request(serde_json::json!([
+        { "kind": "follow_in_project", "project": studio.id, "ticket_type": "Bug",
+          "choice": { "kind": "workflow", "id": FIXING } }
+    ]));
+    applied(
+        workspace
+            .change_setup("studio-bug-workflow", &override_request)
+            .unwrap(),
+    );
+    workspace
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let bug = workspace.ticket_type("Bug").unwrap();
+    let ticket = workspace
+        .create_ticket_in_project("Legacy bug", Some(&studio.id))
+        .unwrap();
+    workspace.add_tag(&ticket.reference, "bug").unwrap();
+    let tag = workspace.ticket_tag_vocabulary().unwrap().tags.remove(0);
+    let mut convert = setup_request(serde_json::json!([
+        { "kind": "take_tags", "choices": [{
+            "tag_id": tag.id, "decision": { "kind": "existing_type", "type_id": bug.id }
+        }] }
+    ]));
+    let preview = workspace.preview_setup(&convert).unwrap();
+    assert_eq!(preview.mappings[0].suggested.id, BUG_QUEUE);
+    convert.basis = Some(preview.basis);
+    applied(
+        workspace
+            .change_setup("convert-studio-bug", &convert)
+            .unwrap(),
+    );
+    let converted = workspace.show_ticket(&ticket.reference).unwrap();
+    assert_eq!(converted.place.unwrap().workflow.id, FIXING);
+    assert!(converted.tags.is_empty());
+
+    let board_filter = TicketFilter {
+        project: Some(studio.id.clone()),
+        tags: vec!["bug".into()],
+        ..Default::default()
+    };
+    let original_board = workspace.count_board_with_layout(&board_filter).unwrap();
+    assert_eq!(
+        original_board.layout.scope,
+        ticketd_core::BoardStatusScope::Workflow
+    );
+    assert_eq!(original_board.project_statuses[BUG_QUEUE], 1);
+
+    let copy = setup_request(serde_json::json!([
+        { "kind": "copy_project_workflow", "project": studio.id, "workflow": FIXING }
+    ]));
+    let copied = applied(
+        workspace
+            .change_setup("copy-for-tag-derived-bug", &copy)
+            .unwrap(),
+    );
+    let placed = workspace.show_ticket(&ticket.reference).unwrap();
+    assert_eq!(placed.ticket_type.unwrap().id, bug.id);
+    let local_place = placed.place.unwrap();
+    assert_ne!(local_place.workflow.id, FIXING);
+    let local_board = workspace.count_board_with_layout(&board_filter).unwrap();
+    assert_eq!(
+        local_board.layout.scope,
+        ticketd_core::BoardStatusScope::Workflow
+    );
+    assert_eq!(local_board.project_statuses[&local_place.step.id], 1);
+    assert!(!local_board.project_statuses.contains_key(BUG_QUEUE));
+    let local_page = workspace.find_ticket_row_page(&board_filter).unwrap();
+    assert_eq!(local_page.rows.len(), 1);
+    assert_eq!(
+        local_page.rows[0].project_status.as_ref().unwrap().id,
+        local_place.step.id
+    );
+    let export = workspace.export().unwrap();
+    assert_eq!(export["tickets"][0]["chosen_type"], serde_json::Value::Null);
+    assert_eq!(export["tickets"][0]["type_tag"], "bug");
+
+    workspace
+        .undo_setup("undo-tag-derived-copy", &copied.change)
+        .unwrap();
+    let placed = workspace.show_ticket(&ticket.reference).unwrap();
+    assert_eq!(placed.ticket_type.unwrap().id, bug.id);
+    assert_eq!(placed.place.unwrap().step.id, BUG_QUEUE);
+}
+
+#[test]
+fn restoring_a_project_copy_reviews_the_original_step_and_undo_brings_the_copy_back() {
+    let (dir, mut workspace) = work();
+    let studio = workspace
+        .create_project("Studio", dir.path().to_str().unwrap())
+        .unwrap();
+    configure_bug_workflow(&mut workspace);
+    let ticket = workspace
+        .create_ticket_with_patch("Studio bug", Some(&studio.id), None, patch(Some("Bug")))
+        .unwrap();
+    let copy = setup_request(serde_json::json!([
+        { "kind": "copy_project_workflow", "project": studio.id, "workflow": FIXING,
+          "edits": [{ "kind": "save_step", "id": BUG_QUEUE, "entries": { "name": "Studio inbox" } }] }
+    ]));
+    applied(workspace.change_setup("copy-for-restore", &copy).unwrap());
+    let edited = workspace
+        .show_ticket(&ticket.reference)
+        .unwrap()
+        .place
+        .unwrap();
+    assert_eq!(edited.step.name, "Studio inbox");
+    let mut restore = setup_request(serde_json::json!([
+        { "kind": "restore_workspace_workflow", "project": studio.id, "workflow": FIXING }
+    ]));
+    let SetupAnswer::Review(preview) = workspace
+        .change_setup("review-studio-restore", &restore)
+        .unwrap()
+    else {
+        panic!("restoring a used copy asks how its tickets should move");
+    };
+    assert_eq!(preview.mappings[0].source.id, edited.step.id);
+    assert_eq!(preview.mappings[0].suggested.id, BUG_QUEUE);
+    restore.basis = Some(preview.basis);
+    let restored = applied(
+        workspace
+            .change_setup("apply-studio-restore", &restore)
+            .unwrap(),
+    );
+    assert_eq!(
+        workspace
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .place
+            .unwrap()
+            .step
+            .id,
+        BUG_QUEUE
+    );
+    assert_eq!(
+        workspace
+            .undo_setup("undo-studio-restore", &restored.change)
+            .unwrap()
+            .restored_tickets,
+        1
+    );
+    assert_eq!(
+        workspace
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .place
+            .unwrap(),
+        edited
     );
 }
