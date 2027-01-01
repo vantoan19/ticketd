@@ -129,6 +129,12 @@
 .detail-title-group .ui-return-crumb > .ui-button[data-size^="icon"] {
   width: 30px;
 }
+/* New Design says its name (canvas v9). */
+.detail-header.ui-pane-header
+  .ticket-personal-actions
+  > .ui-button[data-new-design] {
+  width: auto;
+}
 /* Desktop 73 draws the ticket's header actions 30px wide, 2px apart. */
 .ticket-detail .detail-header.ui-pane-header .detail-actions.detail-actions {
   gap: 2px;

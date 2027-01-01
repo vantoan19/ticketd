@@ -1088,6 +1088,17 @@ impl Workspace {
             .collect();
         read_scope::run(&self.connection, |tx| {
             let mut attempts = self.artifact_attempts(None)?;
+            // A New Design shows with its first screen.
+            let mut unseen = HashSet::new();
+            for attempt in &attempts {
+                if attempt.artifact_id.is_none()
+                    && attempt.done == 0
+                    && crate::design_messages::is_new_attempt(tx, &attempt.id)?
+                {
+                    unseen.insert(attempt.id.clone());
+                }
+            }
+            attempts.retain(|attempt| !unseen.contains(&attempt.id));
             if attempts.is_empty() {
                 return Ok(Vec::new());
             }

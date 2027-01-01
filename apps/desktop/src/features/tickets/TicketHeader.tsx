@@ -50,12 +50,16 @@ import {
   sourceLocation,
   sourceReference,
 } from "@/features/tickets/ticket-source";
-import { useChatAboutTicket } from "@/features/chats/use-ticket-chats";
+import {
+  useChatAboutTicket,
+  useNewDesignForTicket,
+} from "@/features/chats/use-ticket-chats";
 import { type Project, type Ticket } from "@/lib/api/client";
 import type { TicketListPosition } from "./useTicketWorkspace";
 import { useTicketTrash } from "./use-ticket-trash";
 import {
   ChatAboutRow,
+  NewDesignItem,
   CopyForAgentRow,
   CopyReferenceRow,
   OpenInGraphRow,
@@ -145,12 +149,12 @@ export function TicketHeader({
   onToggleTabs?: (() => void) | undefined;
 }) {
   const now = useNow();
-  const chatAbout = useChatAboutTicket(
-    ticket,
+  const projectFolder =
     projects.find(
       (project) => project.id === ticket?.project_id && !project.archived,
-    )?.path ?? null,
-  );
+    )?.path ?? null;
+  const chatAbout = useChatAboutTicket(ticket, projectFolder);
+  const newDesign = useNewDesignForTicket(ticket, projectFolder);
   const target = usePublishTarget(ticket);
   const preview = usePublicationPreview(ticket, target);
   const [publishing, setPublishing] = useState(false);
@@ -458,6 +462,17 @@ export function TicketHeader({
                 {showPosition && !compact && (
                   <span className="ticket-header-divider" aria-hidden="true" />
                 )}
+                {newDesign && !compact && (
+                  <Button
+                    variant="edge"
+                    size="control"
+                    data-new-design=""
+                    onClick={newDesign}
+                  >
+                    <DesktopIcon name="PenTool" size={14} />
+                    New Design
+                  </Button>
+                )}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <IconButton
@@ -575,6 +590,7 @@ export function TicketHeader({
                             </>
                           )}
                           {chatAbout && <ChatAboutRow onSelect={chatAbout} />}
+                          {newDesign && <NewDesignItem onSelect={newDesign} />}
                         </DropdownMenuGroup>
                         <DropdownMenuSeparator />
                       </>

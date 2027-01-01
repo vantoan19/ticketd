@@ -41,6 +41,7 @@ export function AttemptStage({
   attempt,
   view,
   children,
+  besideChat = false,
   ...actions
 }: AttemptActions & {
   attempt: ArtifactAttempt;
@@ -48,6 +49,8 @@ export function AttemptStage({
   view: ArtifactView | null;
   /** The current version's viewer, for a type without a partial preview. */
   children?: ReactNode;
+  /** Its Chat is beside it and already says what runs, with Stop. */
+  besideChat?: boolean;
 }) {
   const detail = useRead(artifactAttemptRead, attempt.id);
   const wrote = useWrote();
@@ -108,28 +111,30 @@ export function AttemptStage({
     }
   }
 
-  const strip = (
-    <AttemptStrip
-      attempt={attempt}
-      current={current}
-      hasChat={Boolean(detail.value?.chat)}
-      busy={busy}
-      onOpenCurrent={actions.onOpenCurrent}
-      onStop={() => {
-        actions.onKeep();
-        void act(stop, "stop the writing");
-      }}
-      onSaveAgain={() =>
-        overtaken
-          ? setLater(false)
-          : void act(saveAgain, `save v${attempt.number}`)
-      }
-      onOpenChat={() =>
-        detail.value?.chat && actions.onOpenChat(detail.value.chat.chat_id)
-      }
-      onDiscard={() => setDiscarding(true)}
-    />
-  );
+  // A save that failed has its own way on, which only this strip offers.
+  const strip =
+    besideChat && attempt.reason !== "save_failed" ? null : (
+      <AttemptStrip
+        attempt={attempt}
+        current={current}
+        hasChat={Boolean(detail.value?.chat)}
+        busy={busy}
+        onOpenCurrent={actions.onOpenCurrent}
+        onStop={() => {
+          actions.onKeep();
+          void act(stop, "stop the writing");
+        }}
+        onSaveAgain={() =>
+          overtaken
+            ? setLater(false)
+            : void act(saveAgain, `save v${attempt.number}`)
+        }
+        onOpenChat={() =>
+          detail.value?.chat && actions.onOpenChat(detail.value.chat.chat_id)
+        }
+        onDiscard={() => setDiscarding(true)}
+      />
+    );
   // An attempt ended for another reason says so above the whole viewer.
   const calm =
     attempt.state === "unfinished" && attempt.reason !== "save_failed";

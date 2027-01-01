@@ -1,0 +1,147 @@
+.new-design-stage {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* The canvas before its first screen. */
+.new-design-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 20px;
+  text-align: center;
+  background-color: var(--muted);
+  background-image: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--foreground) 13%, transparent) 0.9px,
+    transparent 1px
+  );
+  background-size: 22px 22px;
+}
+
+.new-design-outline {
+  display: grid;
+  width: 60px;
+  height: 74px;
+  margin-bottom: 16px;
+  place-items: center;
+  border: 1px dashed var(--muted-foreground);
+  border-radius: var(--radius-card);
+  background: var(--background);
+  color: var(--muted-foreground);
+}
+
+.new-design-empty strong {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.new-design-empty p {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: 1.5;
+}
+
+.new-design-hold {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: 10px 14px;
+  background: var(--background);
+  font-size: var(--text-ui);
+  line-height: 20px;
+}
+
+.new-design-hold strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.new-design-hold p {
+  color: var(--muted-foreground);
+}
+
+.new-design-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.chat-new .new-design-intro h2 {
+  font-size: var(--text-ticket-title-compact);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  margin: 0 0 10px;
+}
+
+.new-design-intro p {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: 1.5;
+}
+
+.new-design-intro button {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: 11px 14px;
+  background: var(--background);
+  font: inherit;
+  font-size: var(--text-ui);
+  line-height: 20px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.new-design-intro button:hover {
+  background: var(--muted);
+}
+
+.new-design-intro button svg {
+  margin-top: 2px;
+  color: var(--muted-foreground);
+}
+
+.new-design-pane {
+  flex: 0 0 clamp(320px, 46%, 760px);
+  border-inline-start: 1px solid var(--hairline);
+}
+
+.new-design-tabs {
+  display: flex;
+  min-height: 48px;
+  align-items: center;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.new-design-tabs span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 2px 4px 2px 10px;
+  font-size: var(--text-ui);
+}
+
+.new-design-state {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  white-space: nowrap;
+}

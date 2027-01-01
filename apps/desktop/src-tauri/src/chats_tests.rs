@@ -217,6 +217,7 @@ impl Fixture {
             message: message.to_owned(),
             attachments: Vec::new(),
             notes: Vec::new(),
+            new_design: false,
             model: None,
             effort: None,
             permission: None,
@@ -9950,6 +9951,7 @@ async fn delayed_open_after_restore_refuses_stale_snapshot_and_leaves_replacemen
             message: "first".to_owned(),
             attachments: Vec::new(),
             notes: Vec::new(),
+            new_design: false,
             model: None,
             effort: None,
             permission: None,
@@ -12504,4 +12506,22 @@ async fn a_chat_started_from_a_design_is_named_after_it() {
 
     let chat = f.core().chat(&created.chat_id).unwrap();
     assert_eq!(chat.title.as_deref(), Some("Checkout"));
+}
+
+#[tokio::test]
+async fn a_chat_started_for_new_design_keeps_its_first_message_as_the_request() {
+    let f = Fixture::new().await;
+    let created = f
+        .chats
+        .create(NewChatInput {
+            new_design: true,
+            ..f.input("A gift card")
+        })
+        .await
+        .unwrap();
+    settle().await;
+    let found = f.chats.workspace().unwrap().design_new(&created.chat_id);
+    let found = found.unwrap().expect("the Chat started a New Design");
+    assert_eq!(found.attempt_id, None);
+    assert_eq!(found.artifact_id, None);
 }

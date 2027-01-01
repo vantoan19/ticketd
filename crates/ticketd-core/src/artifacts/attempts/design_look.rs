@@ -4,6 +4,7 @@
 use std::{collections::BTreeSet, path::Path};
 
 use super::design_commands::design_id;
+use super::new_design::Named;
 use super::working_copy::copy_folder;
 use super::*;
 use crate::DesignDestination;
@@ -178,16 +179,28 @@ impl Workspace {
         check: &dyn Fn() -> Result<(), Error>,
     ) -> Result<DesignLook, Error> {
         check()?;
-        let artifact_id = design_id(design).to_owned();
-        let artifact = self.artifact(&artifact_id, version)?;
-        if artifact.artifact_type != ArtifactType::Design {
-            return Err(invalid("only a Design can be looked at"));
-        }
-        let attempt = match version {
-            None if !self.only_looks(caller, &artifact_id)? => {
-                self.working_attempt(&artifact_id, &caller.chat_id, None)?
+        let (artifact_id, artifact, attempt) = match self.named_design(design)? {
+            // A New Design is its Chat's alone.
+            Named::Unmade(id) => {
+                let attempt = read_record(&self.connection, &id)?.attempt;
+                if attempt.chat_id.as_deref() != Some(&caller.chat_id) {
+                    return Err(invalid("that unfinished Design belongs to another Chat"));
+                }
+                (id, None, Some(attempt))
             }
-            _ => None,
+            Named::Design(artifact_id) => {
+                let artifact = self.artifact(&artifact_id, version)?;
+                if artifact.artifact_type != ArtifactType::Design {
+                    return Err(invalid("only a Design can be looked at"));
+                }
+                let attempt = match version {
+                    None if !self.only_looks(caller, &artifact_id)? => {
+                        self.working_attempt(&artifact_id, &caller.chat_id, None)?
+                    }
+                    _ => None,
+                };
+                (artifact_id, Some(artifact), attempt)
+            }
         };
         let mut look = DesignLook {
             artifact_id: artifact_id.clone(),
@@ -227,6 +240,9 @@ impl Workspace {
                 (design, pages, Some(wanted))
             }
             None => {
+                let Some(artifact) = artifact else {
+                    return Err(invalid("there is nothing to look at yet"));
+                };
                 let design = match self.artifact_design_check(&artifact) {
                     ArtifactDesignStatus::Ready { design } => design,
                     ArtifactDesignStatus::Invalid { problem } => {

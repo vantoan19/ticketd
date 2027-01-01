@@ -18,6 +18,10 @@ first: every screen, state and flow a person should be able to open.
 Work in your scratchpad folder, not in the Project. Delete a file there with
 `rm FILE` alone.
 
+## New Design
+
+`ticketd design open --new "Name"` starts one.
+
 ## The list of screens
 
 ```json
@@ -119,8 +123,7 @@ ticketd artifact attempt finish ATTEMPT_ID
 
 ## Revise
 
-The person may have changed it: copy the current version's files into a new
-folder.
+Start from the current version, which the person may have changed.
 
 ```sh
 ticketd artifact show ARTIFACT_ID
@@ -155,15 +158,14 @@ a new one.
 
 `ticketd design ask ARTIFACT_ID --question "Keep the address after a decline?" --screen pay --part "Pay button" --answer "Keep it" --answer "Clear it"`
 
-Give at most three real alternatives, recommended first; people may also type
-their own.
+The ready answers, at most three, are real alternatives, the recommended one
+first.
 
 ## Look
 
 In a ticketd Chat, `ticketd design look ARTIFACT_ID` pictures the screens you
 added or changed, from your folder if you opened the Design, and names faults.
-Before you finish, look at every new or changed screen: open the pictures, fix
-what is wrong and look again. With a dark theme or for single screens, such as
+Before you finish, open the pictures, fix what is wrong and look again. With a dark theme or for single screens, such as
 those in `next`, use
 `ticketd design look ARTIFACT_ID --dark --screen SCREEN_ID`.
 

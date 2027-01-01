@@ -21,6 +21,7 @@ mod combine;
 mod design_commands;
 mod design_faults;
 mod design_look;
+mod new_design;
 mod working_copy;
 pub use combine::{ArtifactCombined, ArtifactCombinedSave};
 pub(crate) use design_commands::DESIGN_TOOL_HINT;
@@ -31,6 +32,7 @@ pub use design_commands::{
 };
 pub use design_faults::{DesignFault, DesignFaultKind, DrawnPage, design_faults};
 pub use design_look::{DesignLook, DesignLookPages, DesignLookScreen, DesignLooked, DesignSeen};
+pub use new_design::DesignNew;
 pub(crate) use working_copy::replaced_zip;
 pub use working_copy::{DesignCopy, DesignCopySkip, has_design_copy};
 
@@ -1199,6 +1201,12 @@ impl Workspace {
                 }
                 Some(design::parse(&bytes, None, &Default::default())?)
             }
+            // New Design: the Agent writes the first list into its folder.
+            (None, ArtifactType::Design)
+                if converted.is_none() && base.is_none() && session.is_some() =>
+            {
+                Some(ArtifactDesign::default())
+            }
             (None, ArtifactType::Design) => Some(match &converted {
                 Some(converted) => design::parse(&converted.list, None, &Default::default())?,
                 None => self.base_design(base.as_ref())?,
@@ -1268,7 +1276,7 @@ impl Workspace {
             .unwrap_or_default();
         // Without a list of its own an attempt keeps the starting version's.
         let manifest = match manifest {
-            None if design.is_some() && held.is_empty() => {
+            None if design.is_some() && base.is_some() && held.is_empty() => {
                 let member = NewArtifactMember {
                     name: Some(ARTIFACT_DESIGN_MEMBER.into()),
                     role: list_role.clone(),

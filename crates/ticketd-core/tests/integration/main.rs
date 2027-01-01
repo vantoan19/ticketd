@@ -108,6 +108,7 @@ mod managed_worktree_removal;
 mod managed_worktrees;
 mod markdown_by_hand;
 mod media_discussions;
+mod new_design;
 mod participation;
 mod plan_activity;
 mod plan_discussions;

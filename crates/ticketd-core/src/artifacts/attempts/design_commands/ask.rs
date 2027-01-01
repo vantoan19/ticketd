@@ -1,6 +1,7 @@
 //! `design ask`: one question about a screen or a part, from the lead of a turn, once its
 //! work is saved. The turn does not wait for the answer.
 
+use super::DesignCommandTarget;
 use super::*;
 use crate::DesignDestination;
 use crate::design_questions;
@@ -272,7 +273,13 @@ impl Workspace {
 
     /// Only the lead of a running turn in a Chat about this Design asks.
     fn may_ask(&self, artifact_id: &str, caller: &AppCaller) -> Result<(), Error> {
-        match judge(&self.connection, caller, artifact_id)?.may {
+        match judge(
+            &self.connection,
+            caller,
+            DesignCommandTarget::Design(artifact_id),
+        )?
+        .may
+        {
             Ok(_) => Ok(()),
             // The turn that saved with `artifact revise`, or a later one of its Chat.
             Err(Refused::NotSentFromHere)

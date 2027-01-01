@@ -343,7 +343,7 @@ impl Desk {
 
     async fn open(&self) -> DesignOpened {
         let design = format!("ticketd://artifact/{}", self.artifact);
-        match self.answer(DesignCommand::Open { design }).await {
+        match self.answer(DesignCommand::Open { design, new: None }).await {
             Ok(DesignAnswer::Open(opened)) => *opened,
             other => panic!("expected the Design, got {other:?}"),
         }
@@ -513,7 +513,7 @@ async fn the_asked_agent_saves_one_linked_result() {
     // `design reply` would refuse this request, so the answer says how it is answered.
     let note = opened.answer_note.as_deref().unwrap_or_default();
     assert!(note.contains("takes no `design reply`"), "{note}");
-    assert_eq!(opened.starts_from.version_id, desk.v1);
+    assert_eq!(opened.starts_from.unwrap().version_id, desk.v1);
     assert_eq!(opened.current, None);
     assert_eq!(
         opened
@@ -859,6 +859,7 @@ async fn an_adviser_and_a_run_look_and_a_late_stop_saves_nothing() {
     run.run_id = Some("run".into());
     for onlooker in [adviser, run] {
         let open = DesignCommand::Open {
+            new: None,
             design: desk.artifact.clone(),
         };
         let Ok(DesignAnswer::Open(looked)) = desk
