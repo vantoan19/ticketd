@@ -344,8 +344,10 @@ export function ArtifactsPage({
   const handleKeepAttempt = useSteady(() => {
     if (writing) show(openId!, null, writing.id);
   });
-  const handleSavedAttempt = useSteady(
-    (artifactId: string, versionId: string) => show(artifactId, versionId),
+  // A version just saved is the newest: naming it would hold the viewer there
+  // when the next one comes.
+  const handleSavedAttempt = useSteady((artifactId: string) =>
+    show(artifactId),
   );
   const handleDiscardedAttempt = useSteady(() => show(openId || null));
   const handleOpenChatSteady = useSteady(onOpenChat);
