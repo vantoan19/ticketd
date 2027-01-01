@@ -320,3 +320,54 @@ test("the preview follows new words and ignores a late answer for an older draft
   expect(screen.getByText("Refunds are retried.")).toBeTruthy();
   expect(screen.queryByText("Charges are batched.")).toBeNull();
 });
+
+test("the preview identifies different service choices and checks it could not make", async () => {
+  const plain = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+  });
+  const { user, pickReviewer } = await open({
+    preview: async (input) => {
+      const result = await plain.previewHandover!(input);
+      return {
+        ...result,
+        access: {
+          folder: null,
+          records: null,
+          terminals: null,
+          services: [
+            {
+              connector: "mail",
+              name: "Mail",
+              state: "signed_out",
+              choices: {
+                read: "allow",
+                send: "ask",
+                change: null,
+                delete: "block",
+              },
+            },
+          ],
+          unknown: [
+            {
+              kind: "harness_tools",
+              sentence: "Harness tools could not be checked.",
+            },
+          ],
+        },
+      };
+    },
+  });
+  await pickReviewer();
+  await user.click(screen.getByRole("button", { name: "What Reviewer gets" }));
+  const access = await screen.findByRole("region", {
+    name: "Reviewer can also open",
+  });
+  expect(access.textContent).toContain(
+    "Read: Allow · Send: Ask · Delete: Block",
+  );
+  expect(access.textContent).toContain("Signed out");
+  expect(access.textContent).toContain(
+    "Couldn’t check folder, linked records or terminals.",
+  );
+  expect(access.textContent).toContain("Harness tools could not be checked.");
+});

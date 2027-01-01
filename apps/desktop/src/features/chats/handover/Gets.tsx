@@ -19,24 +19,12 @@ import type {
   HandoverPreviewSection,
 } from "@/features/chats/handover/commands";
 import type { HandoverPick } from "@/features/chats/handover/use-handover";
-import { StatusIcon } from "@/features/tickets/StatusIcon";
+import {
+  AccessDetails,
+  recordIcon,
+} from "@/features/chats/handover/AccessDetails";
 import { formatTime } from "@/lib/format";
 import "./handover.css";
-
-const ACCESS = {
-  allow: "Allow",
-  ask: "Ask",
-  block: "Block",
-  mixed: "Mixed",
-  unknown: "Unknown",
-} as const;
-
-const RECORD_ICON = {
-  project: "Folder",
-  ticket: "Ticket",
-  plan: "Layers",
-  document: "FileText",
-} as const;
 
 export type ShowSource = (
   source: NonNullable<HandoverPreviewSection["source"]>,
@@ -236,25 +224,6 @@ function Records({
   );
 }
 
-/** A record as the Chat knows it: a ticket keeps its status mark. */
-function recordIcon(
-  kind: keyof typeof RECORD_ICON,
-  id: string,
-  links: ChatState["links"],
-) {
-  const link = links.find((each) => each.id === id);
-  return link?.kind === "ticket" ? (
-    <StatusIcon
-      status={link.status}
-      own={link.project_status}
-      size={14}
-      decorative
-    />
-  ) : (
-    <DesktopIcon name={RECORD_ICON[kind]} size={14} />
-  );
-}
-
 function SentWith({
   chat,
   preview,
@@ -406,37 +375,6 @@ function SentWith({
   );
 }
 
-/** What the next one decides for itself: one choice for a service, or several. */
-function choiceWords(
-  choices: Record<string, "allow" | "ask" | "block" | "mixed" | null>,
-) {
-  const said = [...new Set(Object.values(choices).filter(Boolean))];
-  return ACCESS[
-    said.length === 1 ? said[0]! : said.length ? "mixed" : "unknown"
-  ];
-}
-
-function Item({
-  icon,
-  name,
-  detail,
-  access,
-}: {
-  icon: ReactNode;
-  name: string;
-  detail?: string | undefined;
-  access?: string | undefined;
-}) {
-  return (
-    <li>
-      {icon}
-      <span className="handover-reach-name">{name}</span>
-      {detail && <small>{detail}</small>}
-      {access && <small>{access}</small>}
-    </li>
-  );
-}
-
 function StillOpen({
   chat,
   name,
@@ -447,8 +385,6 @@ function StillOpen({
   preview: HandoverPreview;
 }) {
   const client = useChatClient();
-  const heading = useId();
-  const { folder, records, terminals, services } = preview.access;
   const [git, setGit] = useState<ChatGitStatus>();
   useEffect(() => {
     let current = true;
@@ -462,51 +398,15 @@ function StillOpen({
       current = false;
     };
   }, [client, chat.id]);
-  const branch =
-    folder?.worktree?.branch ??
-    (chat.folder?.branch?.kind === "branch" ? chat.folder.branch.name : "");
-  const changed = git ? git.dirty_count + git.staged_count : 0;
+  const branch = chat.folder.branch;
   return (
-    <section className="handover-part" aria-labelledby={heading}>
-      <h4 id={heading}>{name} can also open</h4>
-      <ul className="handover-reach">
-        {folder && (
-          <Item
-            icon={<DesktopIcon name="Folder" size={14} />}
-            name={folder.path.split(/[\\/]/).filter(Boolean).at(-1) ?? ""}
-            detail={[
-              branch,
-              changed &&
-                `${changed} ${changed === 1 ? "file" : "files"} changed`,
-            ]
-              .filter(Boolean)
-              .join(", ")}
-          />
-        )}
-        {records?.map((record) => (
-          <Item
-            key={record.id}
-            icon={recordIcon(record.kind, record.id, chat.links)}
-            name={record.reference ?? record.title}
-          />
-        ))}
-        {terminals?.map((terminal) => (
-          <Item
-            key={terminal.id}
-            icon={<DesktopIcon name="SquareTerminal" size={14} />}
-            name={terminal.title || terminal.shell_name}
-          />
-        ))}
-        {services?.map((service) => (
-          <Item
-            key={service.connector}
-            icon={<DesktopIcon name="Plug" size={14} />}
-            name={service.name}
-            access={choiceWords(service.choices)}
-          />
-        ))}
-      </ul>
-    </section>
+    <AccessDetails
+      access={preview.access}
+      heading={`${name} can also open`}
+      links={chat.links}
+      branch={branch?.kind === "branch" ? branch.name : ""}
+      changed={git ? git.dirty_count + git.staged_count : 0}
+    />
   );
 }
 
