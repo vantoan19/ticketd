@@ -52,6 +52,40 @@
     animation: none;
   }
 }
+/*
+ * The line says what it brought in one row: the words give way first, and where
+ * that is not enough, the way to the screens.
+ */
+.design-line {
+  container: design-line / inline-size;
+}
+.design-line > p:has(> .design-brought-words) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.design-brought-words {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.design-brought-words ~ * {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+.design-brought-words:empty {
+  display: none;
+}
+.design-brought-quiet {
+  color: var(--muted-foreground);
+}
+@container design-line (width < 400px) {
+  .design-brought-words ~ * {
+    display: none;
+  }
+}
 /* A page read for its parts only. */
 .design-probe {
   position: fixed;
