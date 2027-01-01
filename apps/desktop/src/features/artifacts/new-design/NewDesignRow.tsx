@@ -6,7 +6,8 @@ import {
 import { useStatusLine } from "@/components/ui/use-status-line";
 import type { OwnerTabs } from "@/features/tabs/owner-tabs";
 import { describeFailure } from "@/lib/api/describe-failure";
-import { designNew } from "@/lib/api/design-new";
+import { designNew, designNewRead } from "@/lib/api/design-new";
+import { updateRead, useWrote } from "@/lib/workspace-reads";
 import { typeIcons } from "../artifact-words";
 import { newDesignTarget } from "./new-design-tab";
 
@@ -19,9 +20,18 @@ export function NewDesignRow({
   store: OwnerTabs;
 }) {
   const statusLine = useStatusLine();
+  const wrote = useWrote();
   async function start() {
     try {
       await designNew.start(chatId);
+      // Clear a previous save before the new tab can treat it as its own.
+      void wrote({
+        fills: [
+          updateRead(designNewRead, chatId, (design) =>
+            design?.artifact_id ? null : design,
+          ),
+        ],
+      });
       store.open(newDesignTarget(chatId), { keep: true });
     } catch (reason) {
       statusLine.show({

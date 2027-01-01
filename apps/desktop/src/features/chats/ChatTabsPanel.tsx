@@ -220,14 +220,16 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
     [chat.id],
   );
   const statusLine = useStatusLine();
+  const hasReads = useContext(ReadsContext) !== null;
   useNewDesignClosed(store, () => statusLine.show({ message: NOTHING_MADE }));
-  const newDesign = chat.has_composer && chat.retention !== "trashed" && (
-    <NewDesignRow chatId={chat.id} store={store} />
-  );
+  const newDesign =
+    hasReads && chat.has_composer && chat.retention !== "trashed" ? (
+      <NewDesignRow chatId={chat.id} store={store} />
+    ) : undefined;
   const runtime = useOwnerTabsRuntime({
     owner,
     store,
-    plusRows: newDesign || undefined,
+    plusRows: newDesign,
     defaultFolder: chat.folder.path,
     options: { chooseTerminalFolder, createTerminalHandle, browserSupported },
   });
@@ -275,7 +277,6 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
     return map;
   }, [chat.links]);
   const { tabItem, unsaved, setTabUnsaved } = runtime;
-  const hasReads = useContext(ReadsContext) !== null;
   const items = useMemo<TabsPanelItem[]>(() => {
     const list: TabsPanelItem[] = tabState.open.map((tab) => {
       const special = tabItem(tab);

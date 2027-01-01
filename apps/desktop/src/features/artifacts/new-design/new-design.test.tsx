@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import {
+  act,
   cleanup,
   isInaccessible,
   render,
@@ -9,15 +10,25 @@ import {
   waitFor,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useSyncExternalStore } from "react";
 import { afterEach, expect, test, vi } from "vitest";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { ChatClientContext } from "@/features/chats/client-core";
 import type { ChatClient } from "@/features/chats/client";
 import { createOwnerTabsRegistry } from "@/features/tabs/owner-tabs";
-import { useRead } from "@/lib/workspace-reads";
+import { designNewRead } from "@/lib/api/design-new";
+import { fillRead, useRead } from "@/lib/workspace-reads";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { NewAttemptViewer } from "../writing/NewAttemptViewer";
 import { artifactAttemptRead } from "../writing/writing-reads";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { NewDesignHold } from "./NewDesignHold";
+import { NewDesignRow } from "./NewDesignRow";
 import { NewDesignStage } from "./NewDesignStage";
 import { newDesignTarget, useNewDesignClosed } from "./new-design-tab";
 
@@ -91,6 +102,91 @@ test("The saved Design takes the tab over with the name the Agent gave it", asyn
     expect(saved).toHaveBeenCalledWith("art-1", "Gift cards"),
   );
   expect(named).toHaveBeenCalledWith("Gift cards");
+});
+
+test("New Design in the same Chat opens an empty tab beside the previous Design", async () => {
+  const chatId = "chat-repeat-design";
+  const previous = {
+    ...started,
+    asked: true,
+    title: "Gift cards",
+    artifact_id: "art-1",
+  };
+  const stale = deferred<typeof previous>();
+  const readPrevious = vi.fn(() => stale.promise);
+  const close = vi.fn(() => true);
+  let hasStarted = false;
+  mockIPC((command) => {
+    if (command === "design_new_start") hasStarted = true;
+    if (command === "design_new") return hasStarted ? started : readPrevious();
+    if (command === "design_new_close") return close();
+    return null;
+  });
+  const signal = fakeChangeSignal();
+  const store = createOwnerTabsRegistry().forOwner({
+    kind: "chat",
+    id: chatId,
+  });
+  store.open({
+    kind: "record",
+    recordKind: "artifact",
+    id: "art-1",
+    title: "Gift cards",
+  });
+
+  function ChatDesignTabs() {
+    const tabs = useSyncExternalStore(store.subscribe, store.snapshot);
+    useNewDesignClosed(store, () => {});
+    // Keep a reader mounted so its pre-start refresh can answer late.
+    useRead(designNewRead, chatId);
+    const draft = tabs.open.find((tab) => tab.kind === "new-design");
+    return (
+      <>
+        <DropdownMenu>
+          <DropdownMenuTrigger>New tab</DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <NewDesignRow chatId={chatId} store={store} />
+          </DropdownMenuContent>
+        </DropdownMenu>
+        {draft && (
+          <NewDesignStage
+            chatId={chatId}
+            onTitle={() => {}}
+            onSaved={(id, title) =>
+              store.replace(draft.key, {
+                kind: "record",
+                recordKind: "artifact",
+                id,
+                title,
+              })
+            }
+            onDiscarded={() => store.close(draft.key)}
+          />
+        )}
+      </>
+    );
+  }
+
+  render(
+    <TestReads
+      primed={{ fills: [fillRead(designNewRead, chatId, previous)] }}
+      signal={signal}
+    >
+      <ChatDesignTabs />
+    </TestReads>,
+  );
+  act(() => signal.change());
+  await waitFor(() => expect(readPrevious).toHaveBeenCalled());
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "New tab" }));
+  await user.click(await screen.findByRole("menuitem", { name: "New Design" }));
+  await screen.findByText("Describe what you want in Chat.");
+  await act(async () => stale.resolve(previous));
+  expect(store.snapshot().open).toMatchObject([
+    { kind: "record", id: "art-1", title: "Gift cards" },
+    { kind: "new-design", title: "New Design" },
+  ]);
+  expect(close).not.toHaveBeenCalled();
 });
 
 /** A Chat client whose one Chat has this activity. */
