@@ -176,26 +176,8 @@ impl Workspace {
         );
         let members = self.write_candidate(id, &combined.files, &mine, &current.members)?;
 
-        let has = |name: &str| members.iter().any(|member| member.name == name);
-        let mine_primary = self.attempt_primary(&record, &mine, None).ok();
-        let primary = mine_primary
-            .filter(|primary| *primary != base.primary && has(primary))
-            .or_else(|| Some(current.primary.clone()).filter(|primary| has(primary)))
-            .or_else(|| Some(base.primary.clone()).filter(|primary| has(primary)))
-            .or_else(|| members.first().map(|member| member.name.clone()))
-            .ok_or_else(|| invalid("nothing is left to save"))?;
-
-        let mut hash = String::new();
-        let mut named: Vec<&ArtifactMember> = members.iter().collect();
-        named.sort_by(|a, b| a.name.cmp(&b.name));
-        for member in named {
-            hash.push_str(&format!(
-                "{}\0{}\0{}\0",
-                member.name, member.role, member.sha256
-            ));
-        }
-        hash.push_str(&primary);
-        let candidate = backup_archive::digest(&mut Cursor::new(hash.into_bytes()))?;
+        let (primary, candidate) =
+            self.candidate_identity(&record, &mine, &base, &current, &members)?;
 
         let design = self
             .candidate_design(&members)
@@ -238,6 +220,60 @@ impl Workspace {
             members,
             primary,
         })
+    }
+
+    fn candidate_identity(
+        &self,
+        record: &Record,
+        mine: &[ArtifactMember],
+        base: &ArtifactVersion,
+        current: &ArtifactVersion,
+        members: &[ArtifactMember],
+    ) -> Result<(String, String), Error> {
+        let has = |name: &str| members.iter().any(|member| member.name == name);
+        let mine_primary = self.attempt_primary(record, mine, None).ok();
+        let primary = mine_primary
+            .filter(|primary| *primary != base.primary && has(primary))
+            .or_else(|| Some(current.primary.clone()).filter(|primary| has(primary)))
+            .or_else(|| Some(base.primary.clone()).filter(|primary| has(primary)))
+            .or_else(|| members.first().map(|member| member.name.clone()))
+            .ok_or_else(|| invalid("nothing is left to save"))?;
+
+        let mut hash = String::new();
+        let mut named: Vec<&ArtifactMember> = members.iter().collect();
+        named.sort_by(|a, b| a.name.cmp(&b.name));
+        for member in named {
+            hash.push_str(&format!(
+                "{}\0{}\0{}\0",
+                member.name, member.role, member.sha256
+            ));
+        }
+        hash.push_str(&primary);
+        let candidate = backup_archive::digest(&mut Cursor::new(hash.into_bytes()))?;
+
+        Ok((primary, candidate))
+    }
+
+    /// The attempt is shared by all its reviewers. Check the very members that
+    /// will back this session, never a second lookup of the last candidate.
+    pub(crate) fn check_preview_candidate(
+        &self,
+        id: &str,
+        members: &[ArtifactMember],
+        expected: &str,
+    ) -> Result<(), Error> {
+        let record = read_record(&self.connection, id)?;
+        require_open(&record.attempt)?;
+        let changed = || invalid("the combined preview changed; try again");
+        let artifact = record.attempt.artifact_id.as_deref().ok_or_else(changed)?;
+        let base = self.attempt_base(&record.attempt)?.ok_or_else(changed)?;
+        let current = self.artifact(artifact, None)?.version;
+        let mine = files(&self.connection, id)?;
+        let (_, candidate) = self.candidate_identity(&record, &mine, &base, &current, members)?;
+        if candidate != expected {
+            return Err(changed());
+        }
+        Ok(())
     }
 
     fn candidate_design(&self, members: &[ArtifactMember]) -> Option<ArtifactDesign> {

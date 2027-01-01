@@ -665,7 +665,20 @@ fn unfinished_work_and_a_newer_version_are_combined_and_saved_as_seen() {
     )]
     .into();
     let chosen = workspace.combine_artifact_attempt(&id, &decisions).unwrap();
-    let (_, preview) = workspace.open_artifact_combined_html_preview(&id).unwrap();
+    // A second review can replace the shared files between choosing and opening.
+    let other = [(open.choices[0].id.clone(), ticketd_core::CombineSide::Yours)].into();
+    let changed = workspace.combine_artifact_attempt(&id, &other).unwrap();
+    assert_ne!(changed.candidate, chosen.candidate);
+    assert!(
+        workspace
+            .open_artifact_combined_html_preview(&id, &chosen.candidate)
+            .is_err()
+    );
+    let restored = workspace.combine_artifact_attempt(&id, &decisions).unwrap();
+    assert_eq!(restored.candidate, chosen.candidate);
+    let (_, preview) = workspace
+        .open_artifact_combined_html_preview(&id, &chosen.candidate)
+        .unwrap();
     assert_eq!(
         preview.read(&workspace, "cover.html").unwrap().bytes,
         b"by the person"

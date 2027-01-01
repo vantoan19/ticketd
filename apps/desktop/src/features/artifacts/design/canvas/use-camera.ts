@@ -254,7 +254,8 @@ export function useCamera(
   const place = useCallback(() => {
     const now = current.current;
     const { screens, size, panel } = scene.current;
-    if (!now || (fitted.current && !now.here)) return undefined;
+    if (!now || flying.current || (fitted.current && !now.here))
+      return undefined;
     const screen = screens.find((each) => each.id === now.here);
     if (screen && same(now.view, openView(screen, size, screens, panel)))
       return undefined;

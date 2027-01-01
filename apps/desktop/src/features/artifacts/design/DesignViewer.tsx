@@ -461,7 +461,7 @@ function Viewed({
       }}
       flow={flow}
       onScreen={onScreen}
-      page={page}
+      page={left ? undefined : page}
       onPage={onPage}
       marks={comments.marks}
       // The field stands for your unsaved edits too.

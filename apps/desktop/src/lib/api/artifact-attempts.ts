@@ -185,9 +185,9 @@ export const artifactAttempts = {
       await invoke("combine_artifact_attempt", { id, decisions }),
     );
   },
-  async openCombinedPreview(attemptId: string) {
+  async openCombinedPreview(attemptId: string, candidate: string) {
     return htmlPreviewSessionSchema.parse(
-      await invoke("open_artifact_combined_preview", { attemptId }),
+      await invoke("open_artifact_combined_preview", { attemptId, candidate }),
     );
   },
   closePreview(token: string) {

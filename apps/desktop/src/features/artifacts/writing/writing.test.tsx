@@ -498,7 +498,7 @@ describe("a Design overtaken by a newer version", () => {
       pages: ["pay.html"],
     });
     const chosenPreview = deferred<ReturnType<typeof preview>>();
-    let previews = 0;
+    const previews: unknown[] = [];
     mockIPC((command, args) => {
       const sent = args as {
         decisions?: Record<string, "yours" | "theirs">;
@@ -507,10 +507,12 @@ describe("a Design overtaken by a newer version", () => {
         return { ...attempt, parts: [], files: [], design, chat: null };
       if (command === "combine_artifact_attempt")
         return combined(sent.decisions?.button ?? null);
-      if (command === "open_artifact_combined_preview")
-        return ++previews === 1
+      if (command === "open_artifact_combined_preview") {
+        previews.push(args);
+        return previews.length === 1
           ? preview("a".repeat(64))
           : chosenPreview.promise;
+      }
       if (command === "finish_artifact_attempt") {
         finished = args;
         return { status: "saved", artifact_id: "a", version_id: "v5" };
@@ -542,7 +544,12 @@ describe("a Design overtaken by a newer version", () => {
     expect(screen.queryByRole("figure")).toBeNull();
     expect((save as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("radio", { name: /Pay \$76/ }));
-    await waitFor(() => expect(previews).toBe(2));
+    await waitFor(() =>
+      expect(previews).toEqual([
+        expect.objectContaining({ attemptId: "attempt", candidate: "open" }),
+        expect.objectContaining({ attemptId: "attempt", candidate: "yours" }),
+      ]),
+    );
     expect((save as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByText("Candidate preview ready")).toBeNull();
     expect(finished).toBeUndefined();

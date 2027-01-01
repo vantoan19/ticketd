@@ -308,23 +308,28 @@ impl Workspace {
         &self,
         attempt_id: &str,
     ) -> Result<(AttachmentHtmlBundle, ArtifactAttemptHtmlSession), Error> {
-        self.attempt_preview(attempt_id, false)
+        self.attempt_preview(attempt_id, None)
     }
 
-    /// The same for what `combine_artifact_attempt` last made of it.
+    /// Open only the exact combination the reviewer requested.
     pub fn open_artifact_combined_html_preview(
         &self,
         attempt_id: &str,
+        candidate: &str,
     ) -> Result<(AttachmentHtmlBundle, ArtifactAttemptHtmlSession), Error> {
-        self.attempt_preview(attempt_id, true)
+        self.attempt_preview(attempt_id, Some(candidate))
     }
 
     fn attempt_preview(
         &self,
         attempt_id: &str,
-        candidate: bool,
+        expected: Option<&str>,
     ) -> Result<(AttachmentHtmlBundle, ArtifactAttemptHtmlSession), Error> {
+        let candidate = expected.is_some();
         let (design, members) = self.attempt_files(attempt_id, candidate)?;
+        if let Some(key) = expected {
+            self.check_preview_candidate(attempt_id, &members, key)?;
+        }
         let pages: Vec<String> = members
             .iter()
             .filter(|member| is_html_name(&member.name))

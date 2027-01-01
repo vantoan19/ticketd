@@ -133,11 +133,16 @@ export function NewerDesign({
         : new Map<string, string>(),
     [combining, combined],
   );
-  const result = useAttemptPreview(
-    attemptId,
-    seen,
-    artifactAttempts.openCombinedPreview,
+  // Another view may have made a different choice for the same attempt.
+  // Open only our candidate. Retry combines again to restore its files first.
+  const openCombined = useMemo(
+    () =>
+      combined &&
+      ((id: string) =>
+        artifactAttempts.openCombinedPreview(id, combined.candidate)),
+    [combined],
   );
+  const result = useAttemptPreview(attemptId, seen, openCombined);
 
   // The preview hook keeps its previous session while another one opens.
   const preview =
@@ -275,7 +280,7 @@ export function NewerDesign({
             new Error("The preview could not be opened."),
             "preview the combined changes",
           )}
-          onRetry={result.retry}
+          onRetry={again}
         />
       )}
       <footer className="combine-end">

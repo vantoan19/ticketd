@@ -128,7 +128,7 @@ export type DesignBoardProps = {
   resume?:
     | (Pick<DesignLastPlace, "screen" | "page"> & { view?: Middle | undefined })
     | undefined;
-  /** Told each place the canvas comes to rest at. */
+  /** Told the destination, then the position once the camera rests. */
   onStay?:
     | ((place: Pick<DesignLastPlace, "screen" | "page" | "view">) => void)
     | undefined;
@@ -317,7 +317,8 @@ export function DesignBoard({
     camera,
     root,
   });
-  // Written when the camera rests, not as it flies to where it rests.
+  // Remember the destination immediately. A review can replace this board
+  // before the camera comes to rest and reports its final position.
   const stay = useRef(() => {});
   useEffect(() => {
     stay.current = () => {
@@ -333,7 +334,7 @@ export function DesignBoard({
   // Also as another version arrives, so that the place names what is shown.
   useEffect(() => {
     if (restAt) stay.current();
-  }, [restAt, page, version]);
+  }, [restAt, here, page, version]);
   // At one screen it would lie over the one beside it. The entries of what was
   // left out stand in the same place, so only one of the two is open.
   const searchOpen = !entriesOpen && (searching ?? (panel && !here));

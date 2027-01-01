@@ -89,6 +89,25 @@ function backend(
   return asked;
 }
 
+const proposedBoard = {
+  design: {
+    ...design,
+    screens: design.screens.map((each) => ({
+      ...each,
+      page: "",
+      position: null,
+    })),
+    states: [],
+    pages: [],
+    sections: [],
+    notes: [],
+    controls: [],
+    omitted: [],
+  },
+  session,
+  screen: "Bag",
+};
+
 const viewer = (
   props: {
     screen?: string;
@@ -698,27 +717,9 @@ describe("the canvas whatever the app does", () => {
 
   it("returns to the screen left behind a competing save preview", async () => {
     backend();
-    const proposed = {
-      design: {
-        ...design,
-        screens: design.screens.map((each) => ({
-          ...each,
-          page: "",
-          position: null,
-        })),
-        states: [],
-        pages: [],
-        sections: [],
-        notes: [],
-        controls: [],
-        omitted: [],
-      },
-      session,
-      screen: "Bag",
-    };
     const checkout = (preview: boolean) => (
       <ProposalContext.Provider
-        value={preview ? { over: null, shown: proposed } : null}
+        value={preview ? { over: null, shown: proposedBoard } : null}
       >
         {viewer()}
       </ProposalContext.Provider>
@@ -879,6 +880,27 @@ describe("a Design with pages", () => {
     cleanup();
     render(viewer({ page: "trouble" }));
     await screen.findByRole("button", { name: "Page: Trouble" });
+    expect(openScreens()).toEqual([]);
+  });
+
+  it("returns to the page left behind a preview even after following a page link", async () => {
+    backend(paged);
+    const checkout = (preview: boolean) => (
+      <ProposalContext.Provider
+        value={preview ? { over: null, shown: proposedBoard } : null}
+      >
+        {viewer({ page: "shop" })}
+      </ProposalContext.Provider>
+    );
+    const { rerender } = render(checkout(false));
+    await choose("Page: Shop", /Trouble/);
+    await screen.findByRole("button", { name: "Page: Trouble" });
+    expect(openScreens()).toEqual([]);
+    rerender(checkout(true));
+    await waitFor(() => expect(openScreens()).toEqual(["Bag"]));
+    rerender(checkout(false));
+    await screen.findByRole("button", { name: "Page: Trouble" });
+    expect(stood()).toEqual(["Declined"]);
     expect(openScreens()).toEqual([]);
   });
 
@@ -1310,6 +1332,7 @@ describe("a Design opened again", () => {
         version: "v",
         latest: true,
         screen: "Payment",
+        view: expect.any(Object),
       }),
     );
     const left = moved();
