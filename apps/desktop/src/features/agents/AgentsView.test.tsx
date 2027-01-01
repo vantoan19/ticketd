@@ -394,7 +394,10 @@ test("a running Home Chat keeps its recipient and marks a permission held for th
   ).toBeTruthy();
   const model = screen.getByRole("button", { name: "Claude Code" });
   fireEvent.click(model);
-  expect(screen.queryByRole("tablist", { name: "Harness" })).toBeNull();
+  // A Home Chat can switch Harness like any other.
+  expect(
+    await screen.findByRole("tablist", { name: "Harness" }),
+  ).toBeTruthy();
   fireEvent.keyDown(screen.getByRole("textbox", { name: "Search models" }), {
     key: "Escape",
   });
