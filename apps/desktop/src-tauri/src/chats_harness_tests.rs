@@ -389,3 +389,120 @@ async fn the_planning_turn_of_a_handoff_is_followed_through_a_busy_workspace() {
     settle().await;
     wait_until("the new plan is made", || planning().state == "finished").await;
 }
+
+#[tokio::test]
+async fn today_follow_up_uses_the_switched_harness_when_the_saved_app_is_missing() {
+    use crate::chats::planning::{PlanningMessage, PlanningPlace};
+    use ticketd_core::today::PlanningHelper;
+
+    let codex = FakeAdapter::codex();
+    let claude = FakeAdapter::claude();
+    let f = Fixture::with_adapters(codex.clone(), Some(claude.clone())).await;
+    let helper = |name: &str| {
+        let id = f
+            .core()
+            .create_agent(AgentChanges {
+                name: Some(name.into()),
+                runs_with: Some(RunsWith {
+                    harness: AgentHarness::Codex,
+                    model: None,
+                }),
+                ..AgentChanges::default()
+            })
+            .unwrap()
+            .agent
+            .id;
+        PlanningHelper::Agent { id }
+    };
+    let saved = helper("Planner");
+    let chat = {
+        let mut workspace = f.core();
+        let day = workspace.today_day(chrono::Local::now()).unwrap();
+        workspace
+            .planning_chat(
+                day,
+                &saved,
+                NewChat {
+                    title: Some("Plan for Today".into()),
+                    harness: "codex".into(),
+                    execution_folder: f.dir.path().to_string_lossy().into_owned(),
+                    folder_managed: true,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap()
+            .id
+    };
+
+    let handover = switch(&f, &chat, "planning-switch").await;
+    let mut submission = None;
+    wait_until("the handoff message reaches Claude Code", || {
+        submission = claude.written().into_iter().find_map(|written| match written {
+            Written::Submit(submission) => Some(submission.submission),
+            _ => None,
+        });
+        submission.is_some()
+    })
+    .await;
+    let turn = NativeTurnId::new("planning-switch");
+    for kind in [
+        EventKind::TurnStarted {
+            turn: turn.clone(),
+            origin: None,
+        },
+        EventKind::SubmissionEvidence {
+            submission: submission.unwrap(),
+            evidence: DeliveryEvidence::Processing { turn: turn.clone() },
+        },
+        EventKind::TurnEnded {
+            turn,
+            outcome: TurnOutcome::Completed,
+            submissions: Vec::new(),
+        },
+    ] {
+        assert!(claude.emit(kind).await);
+        settle().await;
+    }
+    wait_until("the planning handoff finishes", || {
+        let core = f.core();
+        let day = core.today_day(chrono::Local::now()).unwrap();
+        core.chat_handover(&handover).unwrap().phase == HandoverPhase::Accepted
+            && core
+                .latest_planning_turn(day)
+                .unwrap()
+                .is_some_and(|turn| turn.state == "finished")
+    })
+    .await;
+    assert_eq!(f.core().chat(&chat).unwrap().harness, "claude-code");
+
+    codex.set_inspection(Inspection::NotInstalled);
+    let statuses = f.chats.harnesses_with(true).await.unwrap();
+    assert!(statuses.iter().any(|status| {
+        status.id == "codex" && status.status == HarnessState::NotInstalled
+    }));
+
+    // An unavailable configured Harness still prevents a new helper's Chat from being created.
+    let new = helper("Another planner");
+    let before = f.core().today_planning_chat_ids().unwrap();
+    assert!(f.chats.start_today_planning(Some(new), false).await.is_err());
+    assert_eq!(f.core().today_planning_chat_ids().unwrap(), before);
+
+    let message = "What can wait until tomorrow?";
+    f.chats
+        .write_today_planning(
+            saved,
+            PlanningMessage::Text {
+                message: message.into(),
+            },
+            PlanningPlace::Today,
+        )
+        .await
+        .unwrap();
+    wait_until("the follow-up reaches the replacement Harness", || {
+        claude.written().iter().any(|written| {
+            matches!(written, Written::Submit(submission) if submission.text.contains(message))
+        })
+    })
+    .await;
+    assert_eq!(f.core().today_planning_chat_ids().unwrap(), before);
+}
