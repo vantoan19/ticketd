@@ -689,7 +689,9 @@ export function useArtifactDiscussions({
     view?.artifact_type === "design" &&
     !view.unresolved &&
     view.version_id !== view.current_version_id;
-  const oldRow = closed && view && (
+  // A tab has no composer here. Its time line already names the version
+  // and takes the person back to current when Discussion closes.
+  const oldRow = !tab && closed && view && (
     <div className="artifact-discussion-old">
       <span>You are looking at v{view.number}.</span>
       <Button

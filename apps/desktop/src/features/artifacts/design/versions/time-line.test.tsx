@@ -474,6 +474,31 @@ describe("the time line of a Design", () => {
     await screen.findByRole("dialog", { name: /Continue with/ });
   });
 
+  it("keeps the way back on the time line when Discussion covers a Chat tab", async () => {
+    backend();
+    const onVersion = vi.fn();
+    render(
+      <TestReads signal={fakeChangeSignal()}>
+        <ArtifactTabStage
+          id={artifactView.id}
+          version="v2"
+          active
+          onVersion={onVersion}
+        />
+      </TestReads>,
+    );
+    await screen.findByRole("slider", { name: "Version" });
+    fireEvent.click(screen.getByRole("button", { name: /^Discussion/ }));
+    const close = await screen.findByRole("button", {
+      name: "Close Discussion",
+    });
+    expect(screen.queryByText("You are looking at v2.")).toBeNull();
+    fireEvent.keyDown(close, { key: "Escape" });
+    await screen.findByRole("button", { name: "Back to v3 (Esc)" });
+    press("Escape");
+    expect(onVersion).toHaveBeenCalledWith(null);
+  });
+
   it("opens beside a Chat too", async () => {
     backend();
     const onVersion = vi.fn();
