@@ -326,7 +326,8 @@ describe("the time line of a Design", () => {
     // version the line is open by itself.
     await screen.findByRole("slider", { name: "Version" });
     press("End");
-    await arrived("Approve v3");
+    // There the line, which nobody asked for, closes again.
+    await screen.findByRole("button", { name: "Version 3" });
     await waitFor(() => expect(left()).toBe("v3"));
     cleanup();
     page();
