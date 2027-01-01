@@ -595,10 +595,20 @@ test("converting Type tags reviews complete decisions and restores the offer on 
     inactive_devices: [inactive],
     tag_conversion: { offer, tags: [defect, testing], ready: false },
   };
+  const doing = { id: "doing", name: "Doing", kind: "In progress", color: "neutral" };
+  const testingStatus = { ...doing, id: "verify", name: "Verifying" };
   const reviewed = {
     ...preview,
     basis: "reviewed",
     affected_tickets: 5,
+    mappings: [{
+      key: "doing-fixing",
+      source: doing,
+      workflow_id: "fixing",
+      count: 2,
+      suggested: doing,
+      choices: [doing, testingStatus],
+    }],
     tag_conversion: {
       ...preview.tag_conversion,
       ready: true,
@@ -622,6 +632,7 @@ test("converting Type tags reviews complete decisions and restores the offer on 
         attempts += 1;
         if (attempts === 1) {
           expect(args?.request.basis).toBe("reviewed");
+          expect(args?.request.moves).toEqual({ "doing-fixing": "verify" });
           return {
             kind: "review",
             ...reviewed,
@@ -634,6 +645,7 @@ test("converting Type tags reviews complete decisions and restores the offer on 
           };
         }
         expect(args?.request.basis).toBe("refreshed");
+        expect(args?.request.moves).toBeUndefined();
         if (attempts === 2) throw new Error("Restore point could not be saved");
         setup = converted;
         convertedTags = true;
@@ -664,6 +676,11 @@ test("converting Type tags reviews complete decisions and restores the offer on 
   fireEvent.keyDown(within(dialog).getByRole("combobox", { name: "test becomes" }), { key: "Enter" });
   fireEvent.click(await screen.findByRole("option", { name: "Stays a tag" }));
   const apply = () => fireEvent.click(within(dialog).getByRole("button", { name: "Turn 1 tag into a type" }));
+  apply();
+  const status = await within(dialog).findByRole("combobox", { name: "New status for Doing" });
+  expect(attempts).toBe(0);
+  fireEvent.keyDown(status, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("option", { name: "Verifying" }));
   apply();
   expect(await within(dialog).findByText("6 tickets")).toBeTruthy();
   expect(attempts).toBe(1);

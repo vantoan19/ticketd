@@ -11,6 +11,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { StatusMappingRows } from "@/features/workflow/StatusMappingRows";
+import type { StatusMoves, Workflow } from "@/lib/api/workflow-contract";
 import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
 import {
   describeFailure,
@@ -58,12 +60,14 @@ export function CompatibilityWarning({ preview }: { preview: SetupPreview }) {
 export function TagConversionOffer({
   offer,
   types,
+  workflows,
   changeSetup,
   onApplied,
   fallbackFocus,
 }: {
   offer: Offer | undefined;
   types: readonly TicketType[];
+  workflows: readonly Workflow[];
   changeSetup: (request: SetupRequest) => Promise<SetupAnswer>;
   onApplied: (result: Extract<SetupAnswer, { kind: "applied" }>, count: number) => void;
   fallbackFocus: () => HTMLElement | null;
@@ -75,6 +79,7 @@ export function TagConversionOffer({
   const [preview, setPreview] = useState<SetupPreview | null>(null);
   const [edits, setEdits] = useState<Record<string, TagConversionDecision>>({});
   const [failure, setFailure] = useState<FailureDescription | null>(null);
+  const [moves, setMoves] = useState<StatusMoves>({});
   const [changed, setChanged] = useState(false);
   const vocabulary = useRead(ticketTagVocabularyRead, group ? null : skip).value;
   const rows = preview?.tag_conversion?.tags ?? [];
@@ -96,6 +101,7 @@ export function TagConversionOffer({
   function showReview(next: SetupPreview, changed: boolean) {
     setPreview(next);
     setEdits({});
+    setMoves({});
     setChanged(changed);
   }
 
@@ -143,9 +149,19 @@ export function TagConversionOffer({
           JSON.stringify(preview.older_devices) !== JSON.stringify(reviewed.older_devices) ||
           JSON.stringify(preview.inactive_devices) !== JSON.stringify(reviewed.inactive_devices);
         showReview(reviewed, impactChanged);
-        if (impactChanged || !reviewed.tag_conversion?.ready) return;
+        if (impactChanged || reviewed.mappings.length || !reviewed.tag_conversion?.ready) return;
       }
-      const answer = await changeSetup({ ...request, basis: reviewed.basis });
+      const overrides = Object.fromEntries(reviewed.mappings.flatMap(({ key, suggested, choices }) => {
+        const move = moves[key];
+        return move && move !== suggested.id && choices.some(({ id }) => id === move)
+          ? [[key, move]]
+          : [];
+      }));
+      const answer = await changeSetup({
+        ...request,
+        basis: reviewed.basis,
+        ...(Object.keys(overrides).length > 0 && { moves: overrides }),
+      });
       if (answer.kind === "review") {
         showReview(answer, true);
         return;
@@ -192,7 +208,7 @@ export function TagConversionOffer({
           }}
           resolveReturnFocus={() => reviewButton.current ?? fallbackFocus()}
           title={`Turn your ${group} tags into ticket types?`}
-          primaryLabel={preview ? (rows.length ? submitLabel : null) : "Retry review"}
+          primaryLabel={preview ? (rows.length ? submitLabel : null) : failure ? "Retry review" : "Review…"}
           blockedReason={blockedReason}
           busy={busy}
           showClose={false}
@@ -238,6 +254,21 @@ export function TagConversionOffer({
                 <p>A restore point is saved first. Your other tags stay as they are. Documents and Files keep their tags.</p>
                 <p>Projects with their own statuses keep them until you choose the Workspace’s workflows there.</p>
               </div>
+              {preview && preview.mappings.length > 0 && Object.keys(edits).length === 0 && (
+                <section className="grid gap-2">
+                  <h3 className="text-sm text-muted-foreground">Where tickets go</h3>
+                  <StatusMappingRows
+                    mappings={preview.mappings}
+                    moves={moves}
+                    disabled={busy}
+                    onChange={(key, status) => {
+                      setMoves((current) => ({ ...current, [key]: status }));
+                      setFailure(null);
+                    }}
+                    workflowName={(id) => workflows.find((workflow) => workflow.id === id)?.name}
+                  />
+                </section>
+              )}
               {preview && <CompatibilityWarning preview={preview} />}
             </>
           )}
