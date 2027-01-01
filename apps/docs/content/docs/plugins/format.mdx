@@ -23,7 +23,7 @@ In `mcp.json`, use the [MCP schema](https://agent-plugins.org/schemas/1.1.0/mcp.
 
 ## ticketd fields
 
-Put optional ticketd settings under the server entry's `extensions["dev.ticketd"]`. Each of the following four fields is optional:
+Put optional ticketd settings under the server entry's `extensions["dev.ticketd"]`. Each of the following fields is optional:
 
 ```json
 {
@@ -36,7 +36,12 @@ Put optional ticketd settings under the server entry's `extensions["dev.ticketd"
     "find_issues": { "kind": "read" },
     "set_status": { "kind": "change", "now": "issue_now" }
   },
-  "tickets": { "place": "Project" }
+  "tickets": {
+    "place": "Project",
+    "items": { "one": "issue", "many": "issues" }
+  },
+  "logo": "assets/queue.svg",
+  "logoDark": "assets/queue-dark.svg"
 }
 ```
 
@@ -44,6 +49,34 @@ Put optional ticketd settings under the server entry's `extensions["dev.ticketd"
 - `hosts` lists fixed destinations shown in the review. Use bare host names or IP addresses, without a scheme or path. The remote MCP endpoint host is shown automatically. For a configurable destination, ask for the URL in `signIn`.
 - `tools` supplies action kinds and optional preview helpers by actual MCP tool name. See [tool permissions and previews](#tool-permissions-and-previews).
 - `tickets.place` supplies the singular label for a place that holds issues, such as `Project` or `Board`. Only one `stdio` server per Plugin can offer a Ticket source. Its `tickets_…` tools are reserved for the source. Include them in the MCP tool list.
+- `tickets.items` names what the source brings in, for one and for many, such as `print job` and `print jobs`. Give both as plain text of at most 40 characters. ticketd writes them in the middle of a sentence and capitalizes only the first letter where a sentence starts, so write them in lowercase unless a word needs capitals. Without them ticketd says "issues". The name cannot be the name of a built-in service.
+- `logo` and `logoDark` are described [below](#a-logo-and-a-name-for-its-items). A server's own logo goes in its `dev.ticketd` object. The Plugin's goes in `extensions["dev.ticketd"]` in `plugin.json`.
+
+## A logo and a name for its items
+
+A Plugin can bring its own logo. Put a PNG or SVG file inside the Plugin and name it in `plugin.json`:
+
+```json
+{
+  "extensions": {
+    "dev.ticketd": {
+      "logo": "assets/logo.svg",
+      "logoDark": "assets/logo-dark.svg"
+    }
+  }
+}
+```
+
+A server in `mcp.json` can have its own logo in the same two fields, for a Plugin whose Connector has a different mark from the Plugin. A Connector without one uses the Plugin's. `logoDark` is optional and is shown in the dark theme. It needs a `logo` next to it.
+
+- Use a path inside the Plugin, such as `assets/logo.svg`. A leading `./` is fine. Leave out `..`, absolute paths, URLs and hidden folders. ticketd reads the file from its own approved copy of the Plugin, never from the folder it came from and never from the network.
+- Keep each file within 64 KiB. A PNG can be up to 512 by 512 pixels.
+- ticketd decides by the file's contents, not its extension. An SVG must be UTF-8, must have `svg` as its root with `xmlns="http://www.w3.org/2000/svg"`, and must not declare entities or an internal DTD.
+- The image is only ever drawn as a picture, so a script or link inside an SVG does nothing.
+
+A logo that ticketd cannot use never costs you the Plugin or its server. The review lists it under **Left out** with the reason, such as "The file is missing", and the Plugin keeps its plain icon. Changing a logo or an item name asks for a review like any other change, and needs no new sign-in.
+
+A ticketd from before this field skips a server that has `tickets.items`, because it refuses fields it does not know, and ignores `logo`. Use them when your readers run the current ticketd.
 
 ## Sign-in fields
 
