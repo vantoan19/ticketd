@@ -285,25 +285,50 @@ export function useHandoverPreview(
       BriefEdit[],
     ];
     const key = JSON.stringify(to);
+    const draft = draftOf(client, chat_id);
     let current = true;
+    let later: number | undefined;
+    /** The words of the last reading, and the room it found. */
+    let read = "";
+    let room: HandoverPreview["room"] | undefined;
     const ask = () => {
-      // The words are read as they are now; typing them asks nothing.
-      const { text } = draftOf(client, chat_id).snapshot();
+      // The words are read as they are now.
+      const { text } = draft.snapshot();
+      read = text;
       void client.previewHandover?.({ chat_id, to, edits, text }).then(
         (preview) => {
-          if (current) setRead({ chatId: chat_id, to: key, preview });
+          if (!current) return;
+          room = preview.room;
+          setRead({ chatId: chat_id, to: key, preview });
         },
         (failure: unknown) => {
           if (current) setRead({ chatId: chat_id, to: key, failure });
         },
       );
     };
+    const soon = (after: number) => {
+      window.clearTimeout(later);
+      later = window.setTimeout(ask, after);
+    };
     // Somebody new is read at once; typing into a part waits for a pause.
-    const typing = edits.some((each) => each.action === "text");
-    const later = window.setTimeout(ask, typing ? 300 : 0);
+    soon(edits.some((each) => each.action === "text") ? 300 : 0);
+    // Typing a message asks nothing, unless the words decide whether it fits:
+    // too long as last read, or grown past what was left.
+    let typed = draft.snapshot().text;
+    const stop = draft.subscribe(() => {
+      const { text } = draft.snapshot();
+      if (text === typed) return;
+      typed = text;
+      if (
+        room &&
+        (room.over || room.used - read.length + text.length > room.limit)
+      )
+        soon(300);
+    });
     return () => {
       current = false;
       window.clearTimeout(later);
+      stop();
     };
   }, [client, asked, signal]);
   // What was read for somebody else is never shown as this one's.

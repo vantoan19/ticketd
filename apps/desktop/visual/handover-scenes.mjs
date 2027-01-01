@@ -133,10 +133,12 @@ export const acts = {
       .locator(".takes-over-gets")
       .getByRole("button", { name: /Not confirmed/ })
       .click();
+    await page.mouse.move(0, 0);
   },
   async add(page) {
     await gets(page);
     await page.getByRole("button", { name: /earlier message/ }).click();
+    await page.mouse.move(0, 0);
   },
   async plan(page) {
     await gets(page);

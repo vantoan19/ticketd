@@ -49,7 +49,12 @@ const WORDS = "Check the retry for duplicate charges.";
 async function open({
   working = false,
   send,
-}: { working?: boolean; send?: ChatClient["sendHandover"] } = {}) {
+  preview,
+}: {
+  working?: boolean;
+  send?: ChatClient["sendHandover"];
+  preview?: ChatClient["previewHandover"];
+} = {}) {
   const mock = createMockChatClient({
     chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
   });
@@ -63,6 +68,7 @@ async function open({
           ...mock,
           send: ordinary,
           sendHandover,
+          ...(preview && { previewHandover: preview }),
           // The composer names who answers only with something to preview.
           previewContext: async () => [],
           agents: async () => ({
@@ -84,10 +90,11 @@ async function open({
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: /^Retry/ }));
   await screen.findByRole("heading", { name: "Retry" });
+  // Settled once the composer names who answers; earlier words would be lost.
+  await screen.findByRole("button", { name: /Choose an Agent/ });
   const box = () => screen.getByRole<HTMLTextAreaElement>("textbox");
   /** Through the recipient menu, as a person using the keyboard would. */
   const pickReviewer = async () => {
-    await screen.findByRole("button", { name: /Choose an Agent/ });
     // A Chat that is still arriving takes the cursor, which closes a menu.
     await waitFor(() => {
       if (!screen.queryByRole("menu"))
@@ -104,6 +111,8 @@ async function open({
       { key: "ArrowRight" },
     );
     fireEvent.click(await screen.findByRole("menuitem", { name: /^Reviewer/ }));
+    // The menu gives the cursor back before the box takes it: type after that.
+    await waitFor(() => expect(document.activeElement).toBe(box()));
   };
   return { user, box, pickReviewer, sendHandover, ordinary };
 }
@@ -174,4 +183,34 @@ test("while a Turn runs the message waits above the box, and Edit brings it back
     screen.queryByRole("region", { name: "Handoff to Reviewer" }),
   ).toBeNull();
   expect(line(/Reviewer takes over/)).toBeTruthy();
+});
+
+test("a message made too long holds Send until it is shortened", async () => {
+  const LIMIT = 20;
+  const plain = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+  });
+  const { user, box, pickReviewer, sendHandover } = await open({
+    // The words count against what one message can carry.
+    preview: async (input) => {
+      const read = await plain.previewHandover!(input);
+      const over = Math.max(0, input.text.length - LIMIT);
+      return {
+        ...read,
+        room: { limit: LIMIT, used: input.text.length, over },
+        over,
+      };
+    },
+  });
+  await pickReviewer();
+  await user.type(box(), WORDS);
+  expect(await screen.findByText(/characters too long/)).toBeTruthy();
+  await user.keyboard("{Enter}");
+  expect(sendHandover).not.toHaveBeenCalled();
+
+  await user.clear(box());
+  await user.type(box(), "Check it.");
+  await waitFor(() => expect(line(/characters too long/)).toBeNull());
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(sendHandover).toHaveBeenCalledTimes(1));
 });
