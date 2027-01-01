@@ -66,11 +66,17 @@ const RESIZE = 1.25;
 /** A screen narrower than this has no room for its count beside its number. */
 const CRAMPED = 64;
 
-/** The room a box has, in canvas units, for canvas.css to compare. */
+/** More room than any box asks for: where nothing stands near. */
+const FREE = 100000;
+
+/**
+ * The room a box has, in canvas units, for canvas.css to compare. Every one is
+ * always given, so the stylesheet needs no value to fall back on.
+ */
 function roomOf(rooms: Record<string, number | undefined>) {
-  const style: Record<string, number | string> = {};
+  const style: Record<string, string> = {};
   for (const [name, room] of Object.entries(rooms))
-    if (room !== undefined) style[name] = `${room}px`;
+    style[name] = `${room ?? FREE}px`;
   return style as CSSProperties;
 }
 
@@ -93,7 +99,7 @@ function TitleNode({ data }: NodeProps<TitleNodeType>) {
         {
           ...roomOf({ "--title-across": data.across }),
           // A plain number: the title's size is worked out from it.
-          "--title-above": data.above,
+          "--title-above": data.above ?? FREE,
         } as CSSProperties
       }
       tabIndex={data.editable ? 0 : undefined}

@@ -359,9 +359,9 @@
   --note-scale: min(var(--k), var(--note-fit));
   /* What its place leaves, up to the next screen's name and the next title. */
   --note-avail: min(
-    var(--note-room, 100000px),
-    var(--note-under, 100000px) - (var(--name-need) + 4px) * var(--k),
-    var(--note-under-title, 100000px) - var(--title-need)
+    var(--note-room),
+    var(--note-under) - (var(--name-need) + 4px) * var(--k),
+    var(--note-under-title) - var(--title-need)
   );
   width: calc(100% / var(--note-scale));
   max-height: calc(var(--note-avail) / var(--note-scale));
@@ -471,13 +471,13 @@
    */
   --title-off: max(
     var(--k) * 26,
-    min(var(--k) * 32, var(--title-above, 100000) - var(--k) * 18)
+    min(var(--k) * 32, var(--title-above) - var(--k) * 18)
   );
   --title-scale: max(
     var(--k) * 0.5625,
     min(
       max(1.834, var(--k) * 0.75),
-      (var(--title-above, 100000) - var(--title-off)) / 32
+      (var(--title-above) - var(--title-off)) / 32
     )
   );
   /* From a title's place up to its top. */
@@ -493,8 +493,8 @@
 .design-screen-end {
   clip-path: inset(
     calc(
-      clamp(0px, var(--name-need) * var(--k) - var(--above, 100000px), 0.01px) *
-        1000000 - 12px
+      clamp(0px, var(--name-need) * var(--k) - var(--above), 0.01px) * 1000000 -
+        12px
     )
   );
 }
@@ -505,13 +505,11 @@
   /* It shows only while it has its whole height under the row above. */
   clip-path: inset(
     calc(
-      clamp(0px, var(--title-need) - 1px * var(--title-above, 100000), 0.01px) *
+      clamp(0px, var(--title-need) - 1px * var(--title-above), 0.01px) *
         1000000 - 12px
     )
   );
-  max-width: calc(
-    (var(--title-across, 1000000px) - 24px * var(--k)) / var(--title-scale)
-  );
+  max-width: calc((var(--title-across) - 24px * var(--k)) / var(--title-scale));
   overflow: hidden;
   text-overflow: ellipsis;
   translate: 0 calc(-100% - 1px * var(--title-off));
