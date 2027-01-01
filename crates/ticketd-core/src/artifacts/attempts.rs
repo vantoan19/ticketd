@@ -1952,6 +1952,20 @@ impl Workspace {
         })
     }
 
+    /// The person stopped this turn in its Chat: what the Chat was writing is unfinished,
+    /// as after Stop on the version itself, so nothing reads as still being written.
+    pub fn stop_chat_attempts(&mut self, chat_id: &str, turn_id: &str) -> Result<(), Error> {
+        write_scope::run(&self.connection, |tx| {
+            tx.execute(
+                "UPDATE artifact_attempts SET state = 'unfinished', reason = 'stopped',
+                     stopped_turn = ?2
+                 WHERE chat_id = ?1 AND state = 'writing'",
+                params![chat_id, turn_id],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Take up an unfinished attempt again, on purpose.
     pub fn continue_artifact_attempt(&mut self, id: &str) -> Result<ArtifactAttempt, Error> {
         write_scope::run(&self.connection, |tx| {

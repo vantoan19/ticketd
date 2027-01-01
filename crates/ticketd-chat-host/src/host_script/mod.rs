@@ -522,7 +522,8 @@ impl WorkspaceFixture {
             shared: Arc::clone(shared),
         };
         // Keep the fixture alive until startup releases its Workspace guard, even on replay errors.
-        let host = ChatHost::new(Arc::clone(&opener), vec![Arc::new(adapter)]).expect("a Chat host");
+        let host =
+            ChatHost::new(Arc::clone(&opener), vec![Arc::new(adapter)]).expect("a Chat host");
         // No `ticketd` for a scripted session: its frames must not depend on the disk.
         host.set_find_cli(|| None);
         host
