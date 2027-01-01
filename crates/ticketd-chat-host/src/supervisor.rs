@@ -224,6 +224,11 @@ pub(crate) enum Command {
     HandoverChanged(Reply<()>),
     /// Proves the held Chat's work has ended, closing its program once it can.
     Release(Reply<crate::Release>),
+    /// Stops one thing a held Chat has not finished, and answers with what is left.
+    StopHandoverWork {
+        work_id: String,
+        reply: Reply<crate::Release>,
+    },
     /// Settles what can be known of a delivery nobody is sure of, without sending.
     LookAgain(Reply<crate::Release>),
     /// Open the handover's destination and give it the reviewed message.
@@ -1480,6 +1485,7 @@ impl Supervisor {
             | Command::AskConnectorApproval { .. }
             | Command::StopSubAgent { .. }
             | Command::StopBackgroundTask { .. }
+            | Command::StopHandoverWork { .. }
             | Command::SendSubAgent { .. }
             | Command::PrepareQueueEdit { .. }
             | Command::Trash(_)
@@ -1538,6 +1544,9 @@ impl Supervisor {
                     self.handover.outstanding.clone_from(&found.outstanding);
                 }
                 let _ = reply.send(release);
+            }
+            Command::StopHandoverWork { work_id, reply } => {
+                let _ = reply.send(self.stop_handover_work(&work_id).await);
             }
             Command::LookAgain(reply) => {
                 let looked = self.look_again().await;
@@ -1634,6 +1643,7 @@ impl Supervisor {
                 let stopped = if self.shutting_down {
                     Err(HostError::Quitting)
                 } else {
+                    self.note_stop_for_handover();
                     self.stop_requested(false).await
                 };
                 let _ = reply.send(stopped);
@@ -1644,6 +1654,7 @@ impl Supervisor {
                 } else if self.unattended.is_some() {
                     Ok(false)
                 } else {
+                    self.note_stop_for_handover();
                     self.stop_requested(false).await.map(|()| true)
                 };
                 let _ = reply.send(stopped);

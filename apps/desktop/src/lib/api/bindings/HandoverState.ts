@@ -18,7 +18,16 @@ timing: string, from: HandoverParty, to: HandoverParty,
 /**
  * A Turn of the outgoing side still runs.
  */
-running: boolean, outstanding: Array<HandoverOutstanding>,
+running: boolean,
+/**
+ * How its newest Turn ended: `finished`, `stopped`, `failed`, `limit` or `lost`
+ * (no result was recorded). Absent while it runs and where there was none.
+ */
+ended?: string,
+/**
+ * Raised by every save of the draft for the next Agent, also another window's.
+ */
+draft_revision: number, outstanding: Array<HandoverOutstanding>,
 /**
  * Why the last try didn't start.
  */

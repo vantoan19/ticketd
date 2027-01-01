@@ -5,14 +5,20 @@
 use std::sync::Arc;
 
 use ticketd_core::{ChatReleaseRecords, ChatSessionOrigin, Error, HandoverPhase, HandoverTarget};
-use tokio::time::Instant;
+use tokio::time::{Instant, timeout};
 
 use super::background_tasks::task_label;
-use super::{Command, DispatchProgress, QUEUE_READ_RETRY, Reply, Supervisor};
+use super::{
+    Command, DispatchProgress, Done, INTERRUPT_TIMEOUT, QUEUE_READ_RETRY, Reply, StopState,
+    Supervisor,
+};
 use crate::handover::{CLOSED_BEFORE_SENT, STOPPED_BEFORE_SENT, destination_name};
 use crate::host::{HostLifecycle, is_refusal};
 use crate::turn_ending::StopReason;
-use crate::{HostError, OutstandingKind, OutstandingWork, Release, SessionStart, StartSettings};
+use crate::{
+    HostError, InterruptOutcome, InterruptRequest, OutstandingKind, OutstandingWork, Release,
+    SessionStart, StartSettings,
+};
 
 mod recovery;
 
@@ -96,6 +102,10 @@ pub(super) struct Watch {
     /// What the last release named, for views.
     pub(super) outstanding: Vec<OutstandingWork>,
     pub(super) opening: Option<HandoverOpening>,
+    /// The handover this supervisor was asked to open a destination for, so a Stop
+    /// during it is not about outgoing work. It outlives `opening`; a later handover
+    /// of the same Chat has another ID.
+    opens_for: Option<String>,
     /// How much was saved, and whether the Chat was quiet, when last compared.
     seen: Option<(u64, bool)>,
 }
@@ -110,6 +120,7 @@ impl Supervisor {
             return;
         }
         if self.handover.opening.is_none() {
+            self.handover.opens_for = Some(request.handover_id.clone());
             self.permissions.start_with(start_picks(&request.to));
             self.handover.opening = Some(HandoverOpening {
                 name: destination_name(&request.to),
@@ -282,6 +293,81 @@ impl Supervisor {
             }
             command => Some(command),
         }
+    }
+
+    /// Noted before a Stop: one that arrives while the handover still waits for work
+    /// to end cancels it. In review there is nothing to stop, and the review stays.
+    pub(super) fn note_stop_for_handover(&self) {
+        let stops = self.lifecycle.advice_stops();
+        let Some(handover) = stops.held(&self.chat_id).map(str::to_owned) else {
+            return;
+        };
+        drop(stops);
+        if !self.held_idle() && self.handover.opens_for.as_ref() != Some(&handover) {
+            self.lifecycle
+                .handovers
+                .person_stopped(&self.chat_id, &handover);
+        }
+    }
+
+    /// The Turn alone: its sub-agents and background tasks run on, each to be stopped
+    /// or waited for by itself.
+    fn interrupt_turn_alone(&mut self) {
+        let (Some(runtime), Some(active)) = (&self.runtime, &self.active) else {
+            return;
+        };
+        if self.stop.is_some() {
+            return;
+        }
+        let (handle, done, generation) = (
+            runtime.handle.clone(),
+            self.done.clone(),
+            runtime.generation,
+        );
+        let request = InterruptRequest {
+            generation,
+            expected_turn: active.native.clone(),
+        };
+        self.stop = Some(StopState::Requested);
+        self.stop_deadline = Some(Instant::now() + INTERRUPT_TIMEOUT);
+        tokio::spawn(async move {
+            let outcome = timeout(INTERRUPT_TIMEOUT, handle.interrupt(request))
+                .await
+                .unwrap_or(InterruptOutcome::Unconfirmed);
+            let _ = done.send(Done::Interrupted {
+                generation,
+                outcome,
+            });
+        });
+    }
+
+    pub(super) async fn stop_handover_work(&mut self, work_id: &str) -> Result<Release, HostError> {
+        if !self.held() {
+            return Err(Error::Chat("This Chat has no pending handoff.".to_owned()).into());
+        }
+        let listed = self.outstanding_work(false).await?;
+        if let Some(work) = listed.outstanding.iter().find(|work| work.id == work_id) {
+            if !work.stoppable {
+                return Err(Error::Chat(
+                    "This cannot be stopped on its own. Wait for it to end.".to_owned(),
+                )
+                .into());
+            }
+            match work.kind {
+                OutstandingKind::Turn => self.interrupt_turn_alone(),
+                OutstandingKind::SubAgent => self.stop_sub_agent(work_id).await?,
+                OutstandingKind::BackgroundTask => self.stop_background_task(work_id).await?,
+                // Never listed as stoppable.
+                OutstandingKind::Message
+                | OutstandingKind::ServiceChange
+                | OutstandingKind::Saving
+                | OutstandingKind::Program => {}
+            }
+        }
+        let left = self.outstanding_work(false).await?;
+        self.handover.outstanding.clone_from(&left.outstanding);
+        self.views.invalidate_live();
+        Ok(left)
     }
 
     /// Held, and nothing this task watches still runs.

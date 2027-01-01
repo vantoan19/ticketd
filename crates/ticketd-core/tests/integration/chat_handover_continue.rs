@@ -166,10 +166,12 @@ impl Fixture {
         request: &str,
         text: &str,
     ) -> ContinueHandover {
-        self.workspace
+        let saved = self
+            .workspace
             .save_chat_handover_draft(handover, text)
             .unwrap();
         ContinueHandover {
+            draft_revision: saved.draft_revision,
             handover_id: handover.to_owned(),
             request_id: request.to_owned(),
             text: text.to_owned(),
@@ -705,9 +707,8 @@ fn a_handoff_is_blocked_while_something_is_still_open() {
     f.workspace
         .record_chat_submission(&chat, &waiting.id, "a", ChatSubmissionIntent::NewTurn)
         .unwrap();
-    assert_eq!(blocker(&f, &to), Some(HandoverBlockerCode::TurnRunning));
     f.observe(vec![acknowledged("a"), started("t")]);
-    assert_eq!(blocker(&f, &to), Some(HandoverBlockerCode::TurnRunning));
+    assert_eq!(blocker(&f, &to), None, "it can wait for the Turn");
     f.observe(vec![ended("t")]);
 
     let gone = HandoverTo {

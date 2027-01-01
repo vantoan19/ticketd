@@ -1878,8 +1878,12 @@ impl ChatHost {
     pub async fn trash(&self, chat_id: &str) -> Result<Option<String>, HostError> {
         // Trash interrupts this Chat without taking over its Automation or
         // stopping another step of the run. Keep the interrupt ahead of storage.
-        self.stop_with_advisers(chat_id, self.ask(chat_id, Command::Stop))
-            .await?;
+        let stopped = self
+            .stop_with_advisers(chat_id, self.ask(chat_id, Command::Stop))
+            .await;
+        // Trash cancels a handover itself. A note left here would act on a later Stop.
+        self.inner_lifecycle().handovers.take_stopped(chat_id);
+        stopped?;
         // No step or Continue of its handover runs while the Chat is trashed.
         let _turn = self.handover_turns().take(chat_id).await;
         let open = self.has_open_handover(chat_id).await;

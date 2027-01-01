@@ -7,7 +7,8 @@ use serde::Serialize;
 use ticketd_chat_host::{ChatLive, OutstandingKind, OutstandingWork};
 use ticketd_core::{
     Chat, ChatHandover, ChatItem, ChatMessage, CodexAccount, Error, HandoverDivider,
-    HandoverOutcome, HandoverPhase, HandoverSide, HandoverTiming, Workspace, harnesses::descriptor,
+    HandoverOutcome, HandoverPhase, HandoverSide, HandoverTiming, OutgoingEnd, Workspace,
+    harnesses::descriptor,
 };
 use uuid::Uuid;
 
@@ -101,6 +102,14 @@ pub struct HandoverState {
     pub to: HandoverParty,
     /// A Turn of the outgoing side still runs.
     pub running: bool,
+    /// How its newest Turn ended: `finished`, `stopped`, `failed`, `limit` or `lost`
+    /// (no result was recorded). Absent while it runs and where there was none.
+    #[cfg_attr(test, ts(optional, type = "string"))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ended: Option<OutgoingEnd>,
+    /// Raised by every save of the draft for the next Agent, also another window's.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub draft_revision: i64,
     pub outstanding: Vec<HandoverOutstanding>,
     /// Why the last try didn't start.
     #[cfg_attr(test, ts(optional))]
@@ -294,6 +303,8 @@ pub fn pending(
         from,
         to,
         running: false,
+        ended: workspace.chat_outgoing_end(&chat.id)?,
+        draft_revision: handover.draft_revision,
         outstanding: Vec::new(),
         refusal: handover.refusal,
         instruction: claimed.then_some(handover.draft),

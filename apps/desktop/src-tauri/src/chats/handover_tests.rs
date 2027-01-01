@@ -153,6 +153,62 @@ fn beginning_writes_the_asking_permission_and_can_be_repeated_but_not_doubled() 
 }
 
 #[test]
+fn a_running_chat_offers_after_the_turn_first_and_keeps_its_queue() {
+    let mut f = fixture();
+    let offered = f.choices();
+    assert_eq!(
+        (offered.running, offered.timings),
+        (false, vec![HandoverTiming::Now])
+    );
+
+    f.workspace
+        .record_chat_observations(
+            &f.chat,
+            vec![ticketd_core::ChatObservation::TurnStarted {
+                turn_id: "turn".into(),
+                native_turn_id: None,
+                origin: None,
+                harness: None,
+                native_session_id: None,
+            }],
+        )
+        .unwrap();
+    f.workspace
+        .save_chat_input(Some("later"), &f.chat, "publish")
+        .unwrap();
+
+    let offered = f.choices();
+
+    assert_eq!(
+        (offered.running, offered.timings, offered.queued),
+        (
+            true,
+            vec![HandoverTiming::AfterTurn, HandoverTiming::Stop],
+            1
+        )
+    );
+    assert!(offered.agents.iter().any(|choice| choice.blocker.is_none()));
+}
+
+#[test]
+fn another_destination_is_written_with_its_own_asking_permission() {
+    let mut f = fixture();
+    let request = begin_request(&f.workspace, f.input("first", Some("plan")), &[]).unwrap();
+    f.workspace.begin_chat_handover(&request).unwrap();
+    let reviewer = HandoverToInput {
+        agent_id: Some(f.reviewer.clone()),
+        ..HandoverToInput::default()
+    };
+
+    // The pending handoff is no reason against another destination.
+    let offered = f.choices();
+    assert!(offered.agents.iter().any(|choice| choice.blocker.is_none()));
+    let changed = changed_to(&f.workspace, &f.chat, reviewer, &[]).unwrap();
+
+    assert_eq!(changed.permission.as_deref(), Some("default"));
+}
+
+#[test]
 fn a_review_that_changed_is_answered_with_the_parts_that_did() {
     let changed = continued::<()>(Err(HostError::Core(ticketd_core::Error::HandoverChanged {
         changed: vec!["account".into()],

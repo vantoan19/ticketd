@@ -175,7 +175,8 @@ impl Fixture {
                 params![handover],
             )
             .unwrap();
-        self.workspace
+        let saved = self
+            .workspace
             .save_chat_handover_draft(handover, instruction)
             .unwrap();
         let seen = self.workspace.chat_handover_review(handover).unwrap().parts;
@@ -185,6 +186,7 @@ impl Fixture {
                 handover_id: handover.to_owned(),
                 request_id: format!("continue-{handover}"),
                 text: instruction.to_owned(),
+                draft_revision: saved.draft_revision,
                 seen,
                 left_out: left_out.to_vec(),
                 ..ContinueHandover::default()

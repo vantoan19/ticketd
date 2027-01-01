@@ -415,10 +415,11 @@ pub use chats::artifacts::{
 pub use chats::handover::{
     BeginHandover, BriefEdit, BriefKind, BriefOmission, BriefRoom, BriefSection, BriefSource,
     ChatHandover, ChatReleaseRecords, ChatResponsible, ContinueHandover, HandoverAccess,
-    HandoverBlocker, HandoverBlockerCode, HandoverBrief, HandoverDivider, HandoverFolder,
-    HandoverOutcome, HandoverPhase, HandoverReview, HandoverSection, HandoverService, HandoverSide,
-    HandoverSource, HandoverTarget, HandoverTiming, HandoverTo, HandoverWorktree, HeldChatMessage,
-    HeldMessageKind, LeftOut, PartVersion, ResponsibleAgent,
+    HandoverBlocker, HandoverBlockerCode, HandoverBrief, HandoverDivider, HandoverDraft,
+    HandoverFolder, HandoverOutcome, HandoverPhase, HandoverReview, HandoverSection,
+    HandoverService, HandoverSide, HandoverSource, HandoverTarget, HandoverTiming, HandoverTo,
+    HandoverWorktree, HeldChatMessage, HeldMessageKind, LeftOut, OutgoingEnd, PartVersion,
+    ResponsibleAgent,
 };
 pub use chats::journal::{
     ChatJournal, ChatJournalCutoff, JournaledChatBatch, SettledChatJournalCutoff,

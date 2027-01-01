@@ -722,6 +722,7 @@ impl Supervisor {
                             let result = if self.shutting_down {
                                 Err(HostError::Quitting)
                             } else {
+                                self.note_stop_for_handover();
                                 Box::pin(self.stop_requested(true)).await
                             };
                             let _ = reply.send(result);
@@ -732,6 +733,7 @@ impl Supervisor {
                             } else if self.unattended.is_some() {
                                 Ok(false)
                             } else {
+                                self.note_stop_for_handover();
                                 Box::pin(self.stop_requested(true)).await.map(|()| true)
                             };
                             let _ = reply.send(result);

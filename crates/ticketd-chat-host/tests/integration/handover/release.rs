@@ -133,7 +133,8 @@ async fn a_running_turn_stays_outstanding_after_stop_is_accepted() {
     assert!(running.outstanding[0].stoppable);
     assert!(!running.outstanding[0].stopping);
 
-    f.host.stop(&f.chat).await.unwrap();
+    let turn_id = running.outstanding[0].id.clone();
+    f.host.stop_handover_work(&f.chat, &turn_id).await.unwrap();
     settle(&f.host).await;
     let stopping = f.release().await;
     assert_eq!(kinds(&stopping), [OutstandingKind::Turn]);

@@ -80,6 +80,7 @@ struct State {
     sub_agent_inputs: Option<Vec<String>>,
     interrupt_outcomes: VecDeque<InterruptOutcome>,
     stop_task_outcomes: VecDeque<ticketd_chat_host::StopBackgroundTaskOutcome>,
+    stopped_sub_agents: Vec<String>,
     child_interrupt_holds: VecDeque<oneshot::Receiver<()>>,
     stop_task_holds: VecDeque<oneshot::Receiver<()>>,
     close_outcome: CloseOutcome,
@@ -159,6 +160,7 @@ impl FakeAdapter {
                 sub_agent_inputs: None,
                 interrupt_outcomes: VecDeque::new(),
                 stop_task_outcomes: VecDeque::new(),
+                stopped_sub_agents: Vec::new(),
                 child_interrupt_holds: VecDeque::new(),
                 stop_task_holds: VecDeque::new(),
                 close_outcome: CloseOutcome::Confirmed { exit_code: Some(0) },
@@ -420,6 +422,11 @@ impl FakeAdapter {
 
     /// How many answers were handed to a runtime, including ones it then refused. A
     /// real harness may not refuse a repeated answer, so the host must not send one.
+    /// The native IDs of the sub-agents each asked to stop alone.
+    pub fn stopped_sub_agents(&self) -> Vec<String> {
+        self.state().stopped_sub_agents.clone()
+    }
+
     pub fn respond_calls(&self) -> usize {
         self.state().respond_calls
     }
@@ -813,7 +820,10 @@ impl HarnessRuntime for FakeRuntime {
     ) -> ticketd_chat_host::StopSubAgentOutcome {
         let mut state = self.fake.state();
         match state.live_for(self.generation, request.generation) {
-            Ok(_) => ticketd_chat_host::StopSubAgentOutcome::Asked,
+            Ok(_) => {
+                state.stopped_sub_agents.push(request.sub_agent.0.clone());
+                ticketd_chat_host::StopSubAgentOutcome::Asked
+            }
             Err(_) => ticketd_chat_host::StopSubAgentOutcome::NotRunning,
         }
     }

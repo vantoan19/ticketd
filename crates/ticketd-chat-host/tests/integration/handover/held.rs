@@ -55,7 +55,7 @@ impl Handoff {
                     agent_id: Some(agent_id),
                     ..HandoverTo::default()
                 },
-                timing: HandoverTiming::Now,
+                timing: HandoverTiming::AfterTurn,
             })
             .await
             .unwrap();

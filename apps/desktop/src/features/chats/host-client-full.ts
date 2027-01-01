@@ -12,6 +12,7 @@ import {
   handoverCheckSchema,
   handoverChoicesSchema,
   handoverContinuedSchema,
+  handoverDraftSchema,
   handoverReviewSchema,
   handoverSetAsideSchema,
 } from "@/features/chats/handover/commands";
@@ -512,9 +513,33 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
       handoverReviewSchema.parse(
         await call("chat_handover_review", { handoverId }),
       ),
-    saveHandoverDraft: async (handoverId, text) => {
-      await call("save_chat_handover_draft", { handoverId, text });
+    changeHandoverDestination: async (input) => {
+      await call("change_chat_handover_destination", { input });
     },
+    stopHandoverWork: async (chatId, workId) =>
+      handoverCheckSchema.parse(
+        await call("stop_chat_handover_work", { chatId, workId }),
+      ),
+    saveHandoverDraft: async (handoverId, text) =>
+      z
+        .number()
+        .int()
+        .parse(await call("save_chat_handover_draft", { handoverId, text })),
+    handoverDraft: async (handoverId) =>
+      handoverDraftSchema.parse(
+        await call("chat_handover_draft", { handoverId }),
+      ),
+    addHandoverDraftFiles: async (handoverId, attachments) =>
+      handoverDraftSchema.parse(
+        await call("add_chat_handover_draft_files", {
+          handoverId,
+          attachments,
+        }),
+      ),
+    removeHandoverDraftFile: async (handoverId, fileId) =>
+      handoverDraftSchema.parse(
+        await call("remove_chat_handover_draft_file", { handoverId, fileId }),
+      ),
     sendHeld: async (input) => {
       await call("chat_send_held", { input });
     },

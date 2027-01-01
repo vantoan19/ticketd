@@ -49,3 +49,16 @@ A supervisor cannot replace itself. It only signals; the host reads the saved ro
 and takes one step, and a step that fails for a passing reason is taken again.
 Changing the Chat's Harness, in either direction, replaces the supervisor, and a
 command sent to the old one moves to the new one.
+
+## Amendment, 2027-01-01: After this Turn
+
+A Chat that runs is handed off after its Turn. A Stop of the whole Chat while
+the handover still waits for work now cancels it too, and no restart comes back;
+the Queue stays paused. In review there is nothing to stop and the review stays.
+Stopping one thing the outgoing side still runs, the Turn included, does not
+cancel.
+
+What the person writes for the destination, with its files, is saved on this
+computer beside the handover. Only Continue sends it. Cancel keeps it for the
+next handover of the Chat, and so does a restored backup, unless it may have been
+sent. Acceptance and setting a delivery aside end it.

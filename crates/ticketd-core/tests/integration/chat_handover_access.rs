@@ -116,10 +116,12 @@ impl Fixture {
     }
 
     fn request(&mut self) -> ContinueHandover {
-        self.workspace
+        let saved = self
+            .workspace
             .save_chat_handover_draft(&self.handover, "Check duplicate charges.")
             .unwrap();
         ContinueHandover {
+            draft_revision: saved.draft_revision,
             handover_id: self.handover.clone(),
             request_id: "continue".into(),
             text: "Check duplicate charges.".into(),

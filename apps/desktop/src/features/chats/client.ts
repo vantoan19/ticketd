@@ -11,7 +11,9 @@ import type { HandoverAccess } from "@/features/chats/handover/access";
 import type { BriefEdit, HandoverBrief } from "@/features/chats/handover/brief";
 import type {
   BeginHandover,
+  ChangeHandover,
   ContinueHandover,
+  HandoverDraft,
   HandoverCheck,
   HandoverChoices,
   HandoverContinued,
@@ -1959,8 +1961,24 @@ export interface ChatClient {
   setAsideHandover?(handoverId: string): Promise<HandoverSetAside>;
   /** Everything that will be sent to the destination. Reads only. */
   handoverReview?(handoverId: string): Promise<HandoverReview>;
-  /** Keeps what the person has written for the destination so far. */
-  saveHandoverDraft?(handoverId: string, text: string): Promise<void>;
+  /** Picks another Agent or Harness; the review is read again. Safe to repeat. */
+  changeHandoverDestination?(input: ChangeHandover): Promise<void>;
+  /** Stops one thing the outgoing side still runs. The handoff goes on. */
+  stopHandoverWork?(chatId: string, workId: string): Promise<HandoverCheck>;
+  /**
+   * Keeps what the person has written for the destination so far, and answers the
+   * draft's revision. Only Continue sends it.
+   */
+  saveHandoverDraft?(handoverId: string, text: string): Promise<number>;
+  handoverDraft?(handoverId: string): Promise<HandoverDraft>;
+  addHandoverDraftFiles?(
+    handoverId: string,
+    attachments: ChatAttachmentInput[],
+  ): Promise<HandoverDraft>;
+  removeHandoverDraftFile?(
+    handoverId: string,
+    fileId: string,
+  ): Promise<HandoverDraft>;
   /** Sends the handoff, unless what the person read has changed. */
   continueHandover?(input: ContinueHandover): Promise<HandoverContinued>;
   /** Sends a message a handoff left waiting. One `command_id` per click. */

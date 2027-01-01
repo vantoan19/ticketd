@@ -39,7 +39,7 @@ impl Fixture {
                 request_id: format!("continue-{request}"),
                 handover_id: handover,
                 text: "Take over.".into(),
-                attachments: None,
+                draft_revision: review.draft_revision,
                 left_out: Vec::new(),
                 seen: review.review.parts,
             })

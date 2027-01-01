@@ -727,6 +727,15 @@ fn autonomous_linking_migration_and_retention_cleanup_cover_all_new_tables() {
         workspace
             .connection
             .execute(
+                "INSERT INTO chat_handover_files
+                     (id, handover_id, chat_id, position, name, media_type, bytes)
+                 VALUES (?1, ?1, ?1, 0, 'a.txt', 'text/plain', x'61')",
+                [&c.id],
+            )
+            .unwrap();
+        workspace
+            .connection
+            .execute(
                 "INSERT INTO chat_sub_agent_links (chat_id, sub_agent_id, ticket_id) VALUES (?1, 'sa-1', ?2)",
                 params![c.id, ticket.id],
             )
@@ -779,6 +788,7 @@ fn autonomous_linking_migration_and_retention_cleanup_cover_all_new_tables() {
         "chat_link_observations",
         "chat_handovers",
         "chat_handover_briefs",
+        "chat_handover_files",
     ] {
         let expired: i64 = workspace
             .connection

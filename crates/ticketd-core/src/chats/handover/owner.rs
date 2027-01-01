@@ -39,8 +39,6 @@ pub enum HandoverBlockerCode {
     AgentUnavailable,
     SameAgent,
     OtherHarness,
-    TurnRunning,
-    BackgroundWork,
     RestartScheduled,
 }
 
@@ -81,6 +79,23 @@ pub(crate) fn accepted_owner(
             })
         })
         .optional()?)
+}
+
+/// Whether a Turn, a sub-agent or a background task still works in the Chat, or a
+/// message is on its way to start one.
+pub(super) fn running(connection: &Connection, chat_id: &str) -> Result<bool, Error> {
+    Ok(exists(
+        connection,
+        "SELECT 1 FROM chat_turns WHERE chat_id = ?1 AND state = 'active'
+         UNION ALL
+         SELECT 1 FROM chat_submission_attempts
+         WHERE chat_id = ?1 AND delivery = 'possible' AND turn_id IS NULL
+         UNION ALL
+         SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = ?1 AND state = 'running'",
+        chat_id,
+    )? || background_tasks::read_all(connection, chat_id)?
+        .iter()
+        .any(|task| task.state.is_live()))
 }
 
 fn exists(connection: &Connection, sql: &str, chat_id: &str) -> Result<bool, Error> {
@@ -190,6 +205,11 @@ impl Workspace {
         }
     }
 
+    /// Whether something still runs there, so a handoff waits for it.
+    pub fn chat_running(&self, chat_id: &str) -> Result<bool, Error> {
+        crate::read_scope::run(&self.connection, |connection| running(connection, chat_id))
+    }
+
     /// Why the Harness alone cannot be switched here: an Agent works in this Chat, and
     /// dropping them must never happen in silence. `None` where nobody does.
     pub(super) fn switch_would_drop(&self, chat_id: &str) -> Result<Option<String>, Error> {
@@ -216,6 +236,24 @@ impl Workspace {
         &self,
         chat_id: &str,
         to: &HandoverTo,
+    ) -> Result<Option<HandoverBlocker>, Error> {
+        self.blocker(chat_id, to, false)
+    }
+
+    /// The same for another destination of the handover that is already pending.
+    pub fn chat_handover_change_blocker(
+        &self,
+        chat_id: &str,
+        to: &HandoverTo,
+    ) -> Result<Option<HandoverBlocker>, Error> {
+        self.blocker(chat_id, to, true)
+    }
+
+    fn blocker(
+        &self,
+        chat_id: &str,
+        to: &HandoverTo,
+        changing: bool,
     ) -> Result<Option<HandoverBlocker>, Error> {
         use HandoverBlockerCode as Code;
         self.read(|workspace| {
@@ -274,7 +312,7 @@ impl Workspace {
                     return blocked(code, message);
                 }
             }
-            if open(connection, chat_id)?.is_some() {
+            if !changing && open(connection, chat_id)?.is_some() {
                 return blocked(
                     Code::Pending,
                     "A handoff is waiting in this Chat. Finish or cancel it first.",
@@ -315,32 +353,6 @@ impl Workspace {
                 && let Some(message) = workspace.switch_would_drop(chat_id)?
             {
                 return blocked(Code::OtherHarness, &message);
-            }
-            if chat.active_turn.is_some()
-                || exists(
-                    connection,
-                    "SELECT 1 FROM chat_submission_attempts
-                     WHERE chat_id = ?1 AND delivery = 'possible' AND turn_id IS NULL",
-                    chat_id,
-                )?
-            {
-                return blocked(
-                    Code::TurnRunning,
-                    "A Turn is running. Wait for it to finish, or stop it.",
-                );
-            }
-            if exists(
-                connection,
-                "SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = ?1 AND state = 'running'",
-                chat_id,
-            )? || background_tasks::read_all(connection, chat_id)?
-                .iter()
-                .any(|task| task.state.is_live())
-            {
-                return blocked(
-                    Code::BackgroundWork,
-                    "Background work is still running. Wait for it to finish, or stop it.",
-                );
             }
             if chat.continue_at.is_some() {
                 return blocked(

@@ -61,7 +61,7 @@ fn handed_over(waiting: &str) -> (Fixture, String) {
         .unwrap()
         .id;
     workspace.record_chat_release(&handover).unwrap();
-    workspace
+    let draft = workspace
         .save_chat_handover_draft(&handover, "Take over.")
         .unwrap();
     let seen = workspace.chat_handover_review(&handover).unwrap().parts;
@@ -70,6 +70,7 @@ fn handed_over(waiting: &str) -> (Fixture, String) {
             handover_id: handover,
             request_id: "continue".into(),
             text: "Take over.".into(),
+            draft_revision: draft.draft_revision,
             seen,
             ..ContinueHandover::default()
         })

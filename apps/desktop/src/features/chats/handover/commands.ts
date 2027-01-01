@@ -1,16 +1,18 @@
 import { z } from "zod";
+import { chatAttachmentSchema } from "@/features/chats/chat-attachment";
 import { harnessInfoSchema, problemSchema } from "@/features/chats/client";
-import type { ChatAttachmentInput } from "@/features/chats/composer-attachments";
 import { handoverPartySchema } from "@/features/chats/handover/party";
 import {
   handoverOutstandingSchema,
   type HandoverState,
 } from "@/features/chats/handover/state";
 import type { BeginHandoverInput } from "@/lib/api/bindings/BeginHandoverInput";
+import type { ChangeHandoverInput } from "@/lib/api/bindings/ChangeHandoverInput";
 import type { ContinueHandoverInput } from "@/lib/api/bindings/ContinueHandoverInput";
 import type { HandoverCheck as WireCheck } from "@/lib/api/bindings/HandoverCheck";
 import type { HandoverChoices as WireChoices } from "@/lib/api/bindings/HandoverChoices";
 import type { HandoverContinued as WireContinued } from "@/lib/api/bindings/HandoverContinued";
+import type { HandoverDraftView as WireDraft } from "@/lib/api/bindings/HandoverDraftView";
 import type { HandoverReviewView as WireReview } from "@/lib/api/bindings/HandoverReviewView";
 import type { HandoverSetAside as WireSetAside } from "@/lib/api/bindings/HandoverSetAside";
 import type { ValidatedWire } from "@/lib/api/validated-wire";
@@ -54,13 +56,20 @@ export const handoverChoicesSchema = z.object({
   harnesses: z.array(handoverHarnessSchema),
   /** Messages waiting in the Queue. */
   queued: z.number().int().nonnegative(),
+  /** A Turn, a sub-agent or a background task still works in the Chat. */
+  running: z.boolean(),
+  /** When the handoff can take place, the default first. */
+  timings: z.array(z.enum(["now", "after_turn", "stop"])),
   restart_at: z.string().optional(),
 });
 
 export type HandoverChoices = ValidatedWire<
   typeof handoverChoicesSchema,
-  WireChoices
+  Omit<WireChoices, "timings"> &
+    Pick<z.infer<typeof handoverChoicesSchema>, "timings">
 >;
+
+export type ChangeHandover = ChangeHandoverInput;
 
 export type BeginHandover = Omit<BeginHandoverInput, "timing"> & {
   timing: HandoverState["timing"];
@@ -116,6 +125,7 @@ export const handoverReviewSchema = z.object({
   version: z.string(),
   /** What the person has written so far. */
   draft: z.string(),
+  draft_revision: z.number().int().nonnegative(),
 });
 
 export type HandoverReview = ValidatedWire<
@@ -123,9 +133,19 @@ export type HandoverReview = ValidatedWire<
   WireReview
 >;
 
-export type ContinueHandover = Omit<ContinueHandoverInput, "attachments"> & {
-  attachments?: ChatAttachmentInput[];
-};
+export type ContinueHandover = ContinueHandoverInput;
+
+/** What the person has written for the destination, as saved. */
+export const handoverDraftSchema = z.object({
+  text: z.string(),
+  files: z.array(chatAttachmentSchema),
+  revision: z.number().int().nonnegative(),
+});
+
+export type HandoverDraft = ValidatedWire<
+  typeof handoverDraftSchema,
+  WireDraft
+>;
 
 /** `accepted`: a receipt was saved first, and the handoff stands. */
 export const handoverSetAsideSchema = z.object({

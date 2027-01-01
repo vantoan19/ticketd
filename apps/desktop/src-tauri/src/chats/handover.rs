@@ -9,8 +9,8 @@ use ticketd_chat_host::{
 };
 use ticketd_core::harnesses::{PermissionChoice, descriptor};
 use ticketd_core::{
-    Agent, BeginHandover, ChatAttachmentContent, CodexAccount, ContinueHandover,
-    HandoverBlockerCode, HandoverPhase, HandoverReview, HandoverTiming, HandoverTo, PartVersion,
+    Agent, BeginHandover, ChatAttachment, CodexAccount, ContinueHandover, HandoverBlockerCode,
+    HandoverDraft, HandoverPhase, HandoverReview, HandoverTiming, HandoverTo, PartVersion,
     Workspace,
 };
 use uuid::Uuid;
@@ -39,6 +39,11 @@ pub struct HandoverChoices {
     pub harnesses: Vec<HandoverHarness>,
     /// Messages waiting in the Queue.
     pub queued: usize,
+    /// A Turn, a sub-agent or a background task still works in the Chat.
+    pub running: bool,
+    /// When the handoff can take place, the default first: `now`, `after_turn`, `stop`.
+    #[cfg_attr(test, ts(type = "Array<string>"))]
+    pub timings: Vec<HandoverTiming>,
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restart_at: Option<String>,
@@ -177,6 +182,38 @@ pub struct HandoverReviewView {
     pub review: HandoverReview,
     pub to: HandoverParty,
     pub draft: String,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub draft_revision: i64,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Serialize)]
+pub struct HandoverDraftView {
+    pub text: String,
+    pub files: Vec<ChatAttachment>,
+    /// Raised by every save, also another window's.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub revision: i64,
+}
+
+impl From<HandoverDraft> for HandoverDraftView {
+    fn from(draft: HandoverDraft) -> Self {
+        Self {
+            text: draft.text,
+            files: draft.files,
+            revision: draft.revision,
+        }
+    }
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeHandoverInput {
+    /// Repeating it changes nothing more.
+    pub request_id: String,
+    pub handover_id: String,
+    pub to: HandoverToInput,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -187,8 +224,9 @@ pub struct ContinueHandoverInput {
     pub request_id: String,
     pub handover_id: String,
     pub text: String,
-    #[cfg_attr(test, ts(optional))]
-    pub attachments: Option<Vec<AttachmentInput>>,
+    /// The draft revision this window has. Its saved files are sent.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub draft_revision: i64,
     /// Sections of the review to leave out.
     pub left_out: Vec<String>,
     /// The review's `parts` as they were read.
@@ -233,13 +271,18 @@ fn blocker(
     workspace: &Workspace,
     chat_id: &str,
     to: &HandoverTo,
+    // Whether another destination of the pending handoff is asked about.
+    changing: bool,
 ) -> Outcome<Option<HandoverRefusal>> {
-    Ok(workspace
-        .chat_handover_blocker(chat_id, to)?
-        .map(|blocker| HandoverRefusal {
-            code: blocker.code,
-            sentence: blocker.message,
-        }))
+    let blocked = if changing {
+        workspace.chat_handover_change_blocker(chat_id, to)?
+    } else {
+        workspace.chat_handover_blocker(chat_id, to)?
+    };
+    Ok(blocked.map(|blocker| HandoverRefusal {
+        code: blocker.code,
+        sentence: blocker.message,
+    }))
 }
 
 fn model_and_permission(party: &mut HandoverParty, agent: &Agent) {
@@ -284,6 +327,11 @@ fn choices(
             .and_then(Known::needs)
     };
 
+    // While one is pending, picking changes its destination.
+    let pending = workspace
+        .open_chat_handover(chat_id)?
+        .is_some_and(|open| matches!(open.phase, HandoverPhase::Waiting | HandoverPhase::Review));
+    let running = workspace.chat_running(chat_id)?;
     let listed = workspace.chat_agents(chat_id)?;
     let ids = listed
         .choices
@@ -311,7 +359,7 @@ fn choices(
             agent_id: Some(agent.id.clone()),
             ..HandoverTo::default()
         };
-        let blocker = blocker(workspace, chat_id, &wanted)?;
+        let blocker = blocker(workspace, chat_id, &wanted, pending)?;
         let needs = needs(harness);
         agents.push(HandoverChoice { to, blocker, needs });
     }
@@ -356,7 +404,7 @@ fn choices(
         };
         harnesses.push(HandoverHarness {
             to,
-            blocker: blocker(workspace, chat_id, &wanted)?,
+            blocker: blocker(workspace, chat_id, &wanted, pending)?,
             needs: known.needs(),
             permissions: known.descriptor.permissions,
             usage: known.usage(),
@@ -367,8 +415,81 @@ fn choices(
         agents,
         harnesses,
         queued: workspace.chat_queue(chat_id)?.len(),
+        running,
+        timings: if running {
+            vec![HandoverTiming::AfterTurn, HandoverTiming::Stop]
+        } else {
+            vec![HandoverTiming::Now]
+        },
         restart_at: chat.continue_at,
     })
+}
+
+impl From<HandoverToInput> for HandoverTo {
+    fn from(to: HandoverToInput) -> Self {
+        Self {
+            agent_id: to.agent_id,
+            harness: to.harness,
+            account_id: to.account_id,
+            model: to.model,
+            effort: to.effort,
+            permission: to.permission,
+        }
+    }
+}
+
+/// A Harness this computer cannot use is refused before anything is written.
+fn require_usable(
+    workspace: &Workspace,
+    chat_id: &str,
+    to: &HandoverTo,
+    known: &[Known],
+) -> Outcome<()> {
+    let harness = harness_of(workspace, chat_id, to)?;
+    // What is known of the Chat's own Harness is about the program it runs already.
+    if harness != workspace.chat(chat_id)?.harness
+        && let Some(needs) = known
+            .iter()
+            .find(|known| known.descriptor.key.as_str() == harness)
+            .and_then(Known::needs)
+    {
+        return Err(failed(needs.title));
+    }
+    Ok(())
+}
+
+/// The Harness the destination runs on: an Agent's own unless the person picked one.
+fn harness_of(workspace: &Workspace, chat_id: &str, to: &HandoverTo) -> Outcome<String> {
+    Ok(match (&to.harness, &to.agent_id) {
+        (Some(harness), _) => harness.clone(),
+        (None, Some(id)) => workspace.agent(id)?.runs_with.harness.as_str().to_owned(),
+        (None, None) => workspace.chat(chat_id)?.harness,
+    })
+}
+
+/// A permission is always written down: without a choice it is the mode of the
+/// destination's Harness that asks first, never what an earlier one was given.
+fn write_permission(workspace: &Workspace, chat_id: &str, to: &mut HandoverTo) -> Outcome<()> {
+    if to.permission.is_none() {
+        to.permission = first_permission(&harness_of(workspace, chat_id, to)?);
+    }
+    Ok(())
+}
+
+/// The new destination of a pending handoff, checked as when one begins.
+fn changed_to(
+    workspace: &Workspace,
+    chat_id: &str,
+    to: HandoverToInput,
+    known: &[Known],
+) -> Outcome<HandoverTo> {
+    let mut to = HandoverTo::from(to);
+    if let Some(blocker) = blocker(workspace, chat_id, &to, true)? {
+        return Err(failed(blocker.sentence));
+    }
+    require_usable(workspace, chat_id, &to, known)?;
+    write_permission(workspace, chat_id, &mut to)?;
+    Ok(to)
 }
 
 /// What the host is asked to begin. A blocker is asked again here, because the window
@@ -386,40 +507,18 @@ fn begin_request(
         to,
         timing,
     } = input;
-    let mut to = HandoverTo {
-        agent_id: to.agent_id,
-        harness: to.harness,
-        account_id: to.account_id,
-        model: to.model,
-        effort: to.effort,
-        permission: to.permission,
-    };
+    let mut to = HandoverTo::from(to);
     // Asking again for the handoff that is already open must answer with it.
     let repeated = workspace
         .open_chat_handover(&chat_id)?
         .is_some_and(|open| open.request_id == request_id);
-    if !repeated && let Some(blocker) = blocker(workspace, &chat_id, &to)? {
+    if !repeated && let Some(blocker) = blocker(workspace, &chat_id, &to, false)? {
         return Err(failed(blocker.sentence));
     }
-    let current = workspace.chat(&chat_id)?.harness;
-    let harness = match (&to.harness, &to.agent_id) {
-        (Some(harness), _) => harness.clone(),
-        (None, Some(id)) => workspace.agent(id)?.runs_with.harness.as_str().to_owned(),
-        (None, None) => current.clone(),
-    };
-    // What is known of the Chat's own Harness is about the program it runs already.
-    if !repeated
-        && harness != current
-        && let Some(needs) = known
-            .iter()
-            .find(|known| known.descriptor.key.as_str() == harness)
-            .and_then(Known::needs)
-    {
-        return Err(failed(needs.title));
+    if !repeated {
+        require_usable(workspace, &chat_id, &to, known)?;
     }
-    if to.permission.is_none() {
-        to.permission = first_permission(&harness);
-    }
+    write_permission(workspace, &chat_id, &mut to)?;
     Ok(BeginHandover {
         request_id,
         chat_id,
@@ -443,6 +542,7 @@ fn review(
         review,
         to,
         draft: handover.draft,
+        draft_revision: handover.draft_revision,
     })
 }
 
@@ -569,17 +669,112 @@ impl Chats {
         self: &Arc<Self>,
         handover_id: String,
         text: String,
-    ) -> Outcome<()> {
+    ) -> Outcome<i64> {
         text_byte_limit(&text, "The message")?;
         let chats = Arc::clone(self);
-        blocking(move || {
+        let saved = blocking(move || {
             chats
                 .workspace()?
-                .save_chat_handover_draft(&handover_id, &text)?;
-            Ok(())
+                .save_chat_handover_draft(&handover_id, &text)
+                .map_err(ChatFailure::from)
         })
         .await
-        .map_err(|error| failed(error.to_string()))?
+        .map_err(|error| failed(error.to_string()))??;
+        // Another window learns of it from the Chat's state.
+        self.host_async()
+            .await?
+            .notify_changed(&saved.chat_id)
+            .await?;
+        Ok(saved.draft_revision)
+    }
+
+    pub(crate) async fn handover_draft(
+        self: &Arc<Self>,
+        handover_id: String,
+    ) -> Outcome<HandoverDraftView> {
+        self.handover_work(move |workspace, _| {
+            Ok(workspace.chat_handover_draft(&handover_id)?.into())
+        })
+        .await
+    }
+
+    pub(crate) async fn add_handover_draft_files(
+        self: &Arc<Self>,
+        handover_id: String,
+        attachments: Vec<AttachmentInput>,
+    ) -> Outcome<HandoverDraftView> {
+        self.write_draft_files(handover_id, move |workspace, id| {
+            let limit = workspace.attachment_upload_limit()?;
+            let files = Self::decode_message_attachments("", attachments, limit)?;
+            Ok(workspace.add_chat_handover_draft_files(id, &files)?)
+        })
+        .await
+    }
+
+    pub(crate) async fn remove_handover_draft_file(
+        self: &Arc<Self>,
+        handover_id: String,
+        file_id: String,
+    ) -> Outcome<HandoverDraftView> {
+        self.write_draft_files(handover_id, move |workspace, id| {
+            Ok(workspace.remove_chat_handover_draft_file(id, &file_id)?)
+        })
+        .await
+    }
+
+    async fn write_draft_files(
+        self: &Arc<Self>,
+        handover_id: String,
+        write: impl FnOnce(&mut Workspace, &str) -> Outcome<HandoverDraft> + Send + 'static,
+    ) -> Outcome<HandoverDraftView> {
+        let chats = Arc::clone(self);
+        let (chat_id, draft) = blocking(move || -> Outcome<_> {
+            let mut workspace = chats.workspace()?;
+            let draft = write(&mut workspace, &handover_id)?;
+            Ok((workspace.chat_handover(&handover_id)?.chat_id, draft))
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))??;
+        self.host_async().await?.notify_changed(&chat_id).await?;
+        Ok(draft.into())
+    }
+
+    pub(crate) async fn change_handover_destination(
+        self: &Arc<Self>,
+        input: ChangeHandoverInput,
+    ) -> Outcome<()> {
+        let ChangeHandoverInput {
+            request_id,
+            handover_id,
+            to,
+        } = input;
+        let host = self.host_async().await?;
+        let known = self.known_harnesses(&host);
+        let id = handover_id.clone();
+        let (chat_id, to) = self
+            .handover_work(move |workspace, _| {
+                let chat_id = workspace.chat_handover(&id)?.chat_id;
+                let to = changed_to(workspace, &chat_id, to, &known)?;
+                Ok((chat_id, to))
+            })
+            .await?;
+        host.change_handover_destination(&handover_id, &request_id, to)
+            .await?;
+        host.notify_changed(&chat_id).await?;
+        Ok(())
+    }
+
+    pub(crate) async fn stop_handover_work(
+        self: &Arc<Self>,
+        chat_id: &str,
+        work_id: &str,
+    ) -> Outcome<HandoverCheck> {
+        let host = self.host_async().await?;
+        let release = host.stop_handover_work(chat_id, work_id).await?;
+        Ok(HandoverCheck {
+            outstanding: release.outstanding.iter().map(Into::into).collect(),
+            lost_turn: release.lost_turn,
+        })
     }
 
     pub(crate) async fn continue_handover(
@@ -591,14 +786,7 @@ impl Chats {
         let request = blocking(move || -> Outcome<ContinueHandover> {
             let workspace = chats.workspace()?;
             let handover = workspace.chat_handover(&input.handover_id)?;
-            let attachments = input.attachments.unwrap_or_default();
-            let files: Vec<ChatAttachmentContent> = if attachments.is_empty() {
-                text_byte_limit(&input.text, "The message")?;
-                Vec::new()
-            } else {
-                let limit = workspace.attachment_upload_limit()?;
-                Self::decode_message_attachments(&input.text, attachments, limit)?
-            };
+            text_byte_limit(&input.text, "The message")?;
             // Core takes the Chat's own sign-in by itself; another one it needs named.
             let account: Option<CodexAccount> = handover
                 .to
@@ -613,7 +801,7 @@ impl Chats {
                 handover_id: input.handover_id,
                 request_id: input.request_id,
                 text: input.text,
-                files,
+                draft_revision: input.draft_revision,
                 account,
                 left_out: input.left_out,
                 seen: input.seen,

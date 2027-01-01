@@ -55,7 +55,8 @@ impl Fixture {
         for text in waiting {
             self.chats.send(&id, text, SendMode::Auto).await.unwrap();
         }
-        self.chats
+        let draft_revision = self
+            .chats
             .save_handover_draft(handover.clone(), "Take over.".into())
             .await
             .unwrap();
@@ -68,7 +69,7 @@ impl Fixture {
                 request_id: "continue".into(),
                 handover_id: handover.clone(),
                 text: "Take over.".into(),
-                attachments: None,
+                draft_revision,
                 left_out: Vec::new(),
                 seen: review.review.parts,
             })

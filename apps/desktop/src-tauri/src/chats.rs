@@ -53,8 +53,8 @@ pub(crate) use today::{TodayGiveInput, TodayGiven, TodayStartStatus};
 mod readiness;
 use crate::ticket_agents::{self, TicketAgentView};
 pub(crate) use handover::{
-    BeginHandoverInput, ContinueHandoverInput, HandoverCheck, HandoverChoices, HandoverContinued,
-    HandoverReviewView, HandoverSetAside,
+    BeginHandoverInput, ChangeHandoverInput, ContinueHandoverInput, HandoverCheck, HandoverChoices,
+    HandoverContinued, HandoverDraftView, HandoverReviewView, HandoverSetAside,
 };
 pub(crate) use held::{HeldMessage, SendHeldInput};
 pub use participation::{

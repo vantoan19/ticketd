@@ -14,4 +14,12 @@ harnesses: Array<HandoverHarness>,
 /**
  * Messages waiting in the Queue.
  */
-queued: number, restart_at?: string, };
+queued: number,
+/**
+ * A Turn, a sub-agent or a background task still works in the Chat.
+ */
+running: boolean,
+/**
+ * When the handoff can take place, the default first: `now`, `after_turn`, `stop`.
+ */
+timings: Array<string>, restart_at?: string, };

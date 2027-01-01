@@ -300,6 +300,16 @@ fn a_restored_backup_of_any_phase_carries_no_handoff_on() {
                 "{phase}"
             );
         }
+
+        // What nobody can have received waits for the next handoff.
+        f.workspace = restored;
+        let next = begin_again(&mut f);
+        let draft = f.workspace.chat_handover(&next).unwrap().draft;
+        assert_eq!(
+            draft,
+            if phase == "starting" { TEXT } else { "" },
+            "{phase}"
+        );
     }
 }
 

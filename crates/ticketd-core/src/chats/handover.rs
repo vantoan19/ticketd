@@ -21,6 +21,8 @@ use crate::{Addressing, Error, Workspace};
 mod access;
 mod brief;
 mod claim;
+mod destination;
+mod draft;
 mod held;
 mod owner;
 mod recovery;
@@ -34,6 +36,7 @@ pub use brief::{
 };
 pub(crate) use brief::{not_passed_on, since_handover};
 pub use claim::ContinueHandover;
+pub use draft::{HandoverDraft, OutgoingEnd};
 pub use held::{HeldChatMessage, HeldMessageKind};
 pub(crate) use held::{held_ids, saved_recipient};
 pub(crate) use owner::accepted_owner;
@@ -92,6 +95,8 @@ pub(crate) const STORAGE: Storage = Storage {
                     told_links TEXT,
                     told_links_seq INTEGER,
                     stopped INTEGER NOT NULL DEFAULT 0,
+                    draft_revision INTEGER NOT NULL DEFAULT 0,
+                    destination_request_id TEXT,
                     started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
                     settled_at TEXT,
                     set_aside_at TEXT
@@ -114,7 +119,19 @@ pub(crate) const STORAGE: Storage = Storage {
                     agent_name TEXT,
                     harness TEXT NOT NULL
                 );
-                CREATE INDEX chat_held_messages_chat ON chat_held_messages(chat_id);",
+                CREATE INDEX chat_held_messages_chat ON chat_held_messages(chat_id);
+                CREATE TABLE chat_handover_files (
+                    id TEXT NOT NULL PRIMARY KEY,
+                    handover_id TEXT NOT NULL,
+                    chat_id TEXT NOT NULL,
+                    position INTEGER NOT NULL,
+                    name TEXT NOT NULL,
+                    media_type TEXT NOT NULL,
+                    bytes BLOB NOT NULL
+                );
+                CREATE INDEX chat_handover_files_handover
+                    ON chat_handover_files(handover_id, position);
+                CREATE INDEX chat_handover_files_chat ON chat_handover_files(chat_id);",
             )?;
             Ok(())
         },
@@ -127,6 +144,11 @@ pub(crate) const STORAGE: Storage = Storage {
             Table::omitted(
                 "chat_handover_briefs",
                 "what the person changed in a pending change of who does a Chat's work",
+                Unchanged,
+            ),
+            Table::omitted(
+                "chat_handover_files",
+                "device-local: files added to what is being written for the next Agent",
                 Unchanged,
             ),
             Table::omitted(
@@ -232,6 +254,9 @@ pub struct ChatHandover {
     pub continue_at: Option<String>,
     pub released_at: Option<String>,
     pub draft: String,
+    /// Raised by every save of the draft or its files, so that a window can tell
+    /// whether it has the last one.
+    pub draft_revision: i64,
     pub message_id: Option<String>,
     pub refusal: Option<String>,
     pub accepted_turn_id: Option<String>,
@@ -401,7 +426,7 @@ impl Workspace {
     }
 }
 
-const COLUMNS: &str = "id, request_id, chat_id, generation, phase, timing, from_agent_id, from_agent_name, from_participant, from_harness, from_account, from_settings, to_agent_id, to_agent_name, to_participant, to_harness, to_account, to_model, to_effort, to_permission, continue_at, released_at, draft, message_id, refusal, accepted_turn_id, started_at, settled_at, left_out, set_aside_at";
+const COLUMNS: &str = "id, request_id, chat_id, generation, phase, timing, from_agent_id, from_agent_name, from_participant, from_harness, from_account, from_settings, to_agent_id, to_agent_name, to_participant, to_harness, to_account, to_model, to_effort, to_permission, continue_at, released_at, draft, message_id, refusal, accepted_turn_id, started_at, settled_at, left_out, draft_revision, set_aside_at";
 
 fn from_row(row: &Row<'_>) -> rusqlite::Result<ChatHandover> {
     Ok(ChatHandover {
@@ -438,7 +463,8 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<ChatHandover> {
         started_at: row.get(26)?,
         settled_at: row.get(27)?,
         left_out: serde_json::from_str(&row.get::<_, String>(28)?).unwrap_or_default(),
-        set_aside_at: row.get(29)?,
+        draft_revision: row.get(29)?,
+        set_aside_at: row.get(30)?,
     })
 }
 
@@ -540,6 +566,10 @@ pub(super) fn record_pause(
 pub(super) fn cancel_for_chat(connection: &Connection, chat_id: &str) -> Result<(), Error> {
     if let Some(pending) = open(connection, chat_id)? {
         claim::give_back(connection, &pending)?;
+        // A set-aside handover carries nothing on; a cancelled one keeps its files.
+        if pending.set_aside_at.is_some() {
+            draft::discard_files(connection, &pending.id)?;
+        }
     }
     // One the person had already set aside keeps that as its end.
     connection.execute(
@@ -702,36 +732,27 @@ impl Workspace {
                 ));
             }
             require_unheld(connection, chat_id)?;
+            match request.timing {
+                HandoverTiming::Now if owner::running(connection, chat_id)? => {
+                    return Err(invalid(
+                        "Something is still running in this Chat. Hand off after this Turn.",
+                    ));
+                }
+                HandoverTiming::Stop => {
+                    return Err(invalid(
+                        "Stopping and handing off in one step is not available yet. Stop the \
+                         Turn, or hand off after it.",
+                    ));
+                }
+                HandoverTiming::Now | HandoverTiming::AfterTurn => {}
+            }
 
             let participant = addressing::participant(connection, chat_id)?;
-            // The one responsible, who need not be the one who answered last.
-            let from_agent = workspace.chat_owner(chat_id)?.agent.map(|agent| agent.id);
-            let changes_agent = to.agent_id.is_some() && to.agent_id != from_agent;
-            let changes_harness = to
-                .harness
-                .as_ref()
-                .is_some_and(|harness| *harness != chat.harness);
-            if !changes_agent && !changes_harness {
-                return Err(invalid("Choose a different Agent or Harness to take over."));
-            }
-            if to.agent_id.is_none()
-                && let Some(refusal) = workspace.switch_would_drop(chat_id)?
-            {
-                return Err(invalid(&refusal));
-            }
-            let to_agent = to
-                .agent_id
-                .as_deref()
-                .map(|id| crate::agents::read_agent(connection, id))
-                .transpose()?;
-            // An Agent runs on its own Harness unless the person picked another.
-            let harness = to.harness.clone().unwrap_or_else(|| {
-                to_agent.as_ref().map_or_else(
-                    || chat.harness.clone(),
-                    |agent| agent.runs_with.harness.as_str().to_owned(),
-                )
-            });
-            let to_name = to_agent.map(|agent| agent.name);
+            let destination::Destination {
+                from_agent,
+                agent_name: to_name,
+                harness,
+            } = workspace.handover_destination(&chat, to)?;
             // A deleted Agent has no name left to keep.
             let from_name = from_agent
                 .as_deref()
@@ -778,6 +799,7 @@ impl Workspace {
                     to.harness.is_some(),
                 ],
             )?;
+            draft::carry(connection, chat_id, &id)?;
             log(connection, chat_id, "chat", chat_id)?;
             trim(connection, chat_id)?;
             read_one(connection, "id = ?1", [&id])?
@@ -808,6 +830,18 @@ impl Workspace {
                 .query_map([generation], from_row)?
                 .collect::<Result<_, _>>()?)
         })
+    }
+
+    /// The person's Stop of a Chat whose handover waits: it is cancelled, and the
+    /// restart it kept goes with the Stop.
+    pub fn stop_chat_handover(&mut self, id: &str) -> Result<ChatHandover, Error> {
+        self.chat_write(|connection| {
+            if let Some(handover) = read_one(connection, "id = ?1", [id])? {
+                drop_restart(connection, &handover.chat_id)?;
+            }
+            Ok(())
+        })?;
+        self.cancel_chat_handover(id)
     }
 
     /// Releases the hold. The Queue stays paused, and the scheduled restart comes back

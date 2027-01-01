@@ -4,7 +4,7 @@
 use rusqlite::{Connection, params};
 
 use super::{
-    ChatHandover, HandoverPhase,
+    ChatHandover, HandoverPhase, draft,
     held::{self, Holding},
     open,
 };
@@ -133,6 +133,7 @@ fn accept(
          WHERE id = ?1",
         params![handover.id, name(HandoverPhase::Accepted)?, turn, message],
     )?;
+    draft::discard_files(connection, &handover.id)?;
     close_sessions(connection, handover)?;
     // Facts told to an earlier session of this Agent are not in the new one.
     if let Some(participant) = &handover.to.participant {

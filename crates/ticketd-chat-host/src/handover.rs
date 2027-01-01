@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use ticketd_core::{
-    BeginHandover, ChatHandover, ContinueHandover, Error, HandoverPhase, HandoverTarget, Workspace,
+    BeginHandover, ChatHandover, ContinueHandover, Error, HandoverPhase, HandoverTarget,
+    HandoverTo, Workspace,
 };
 use tokio::sync::mpsc;
 
@@ -16,6 +17,9 @@ use crate::supervisor::{Command, OpeningRequest};
 use crate::{ChatHost, HostError};
 
 mod recovery;
+
+/// How often a Stop asks a Workspace that refuses to cancel the handoff: half a minute.
+const STOP_ATTEMPTS: u32 = 60;
 
 /// The words for a message that was never tried because ticketd ended.
 pub(crate) const CLOSED_BEFORE_SENT: &str = "ticketd closed before it was sent.";
@@ -95,6 +99,8 @@ pub(crate) struct HandoverSignals {
     reasons: Mutex<HashMap<String, String>>,
     /// Chats given back whose supervisor still belongs to the destination.
     stale: Mutex<HashSet<String>>,
+    /// The handover, by Chat, that a Stop found waiting for work to end.
+    stopped: Mutex<HashMap<String, String>>,
 }
 
 impl Default for HandoverSignals {
@@ -105,6 +111,7 @@ impl Default for HandoverSignals {
             receive: Mutex::new(Some(receive)),
             reasons: Mutex::default(),
             stale: Mutex::default(),
+            stopped: Mutex::default(),
         }
     }
 }
@@ -138,6 +145,21 @@ impl HandoverSignals {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(handover_id);
+    }
+
+    /// The person stopped the Chat while this handover waited for its work to end.
+    pub(crate) fn person_stopped(&self, chat_id: &str, handover_id: &str) {
+        self.stopped
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(chat_id.to_owned(), handover_id.to_owned());
+    }
+
+    pub(crate) fn take_stopped(&self, chat_id: &str) -> Option<String> {
+        self.stopped
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(chat_id)
     }
 
     pub(crate) fn stale(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
@@ -436,6 +458,88 @@ impl ChatHost {
                 tokio::spawn(step_until_answered(host.clone(), chat));
             }
         });
+    }
+
+    /// Picks another Agent or Harness for a handover that has not been continued. The
+    /// hold, the draft and the changes to the brief stay; the review is read anew.
+    pub async fn change_handover_destination(
+        &self,
+        id: &str,
+        request_id: &str,
+        to: HandoverTo,
+    ) -> Result<ChatHandover, HostError> {
+        self.serving()?;
+        let host = self.clone();
+        let (id, request_id) = (id.to_owned(), request_id.to_owned());
+        tokio::spawn(async move {
+            let lookup = id.clone();
+            let chat = host
+                .route_io(move |host| Ok(host.workspace()?.chat_handover(&lookup)?.chat_id))
+                .await?;
+            let _turn = host.handover_turns().take(&chat).await;
+            let changed = host
+                .route_io(move |host| {
+                    Ok(host
+                        .workspace()?
+                        .change_chat_handover_destination(&id, &request_id, &to)?)
+                })
+                .await;
+            host.tell_supervisor(&chat).await;
+            changed
+        })
+        .await
+        .map_err(|_| HostError::Quitting)?
+    }
+
+    /// Stops one thing the outgoing side has not finished, named by the ID its
+    /// release listed, and answers with what is left. The handover goes on; something
+    /// already gone is no error.
+    pub async fn stop_handover_work(
+        &self,
+        chat_id: &str,
+        work_id: &str,
+    ) -> Result<Release, HostError> {
+        self.serving()?;
+        let _turn = self.handover_turns().take(chat_id).await;
+        let work_id = work_id.to_owned();
+        let left = self
+            .ask(chat_id, |reply| Command::StopHandoverWork {
+                work_id,
+                reply,
+            })
+            .await;
+        self.inner_lifecycle().handovers.look_at(chat_id);
+        left
+    }
+
+    /// A Stop of the Chat while its handover waited for work to end also ends the
+    /// handover: the Queue stays paused and no restart comes back.
+    pub(crate) async fn cancel_stopped_handover(&self, chat_id: &str) {
+        let Some(id) = self.inner_lifecycle().handovers.take_stopped(chat_id) else {
+            return;
+        };
+        let _turn = self.handover_turns().take(chat_id).await;
+        // A busy Workspace must not turn a Stop into a handoff that goes on, so ask
+        // again while the handover turn keeps every step out.
+        for attempt in 1..=STOP_ATTEMPTS {
+            let id = id.clone();
+            let cancelled = self
+                .route_io(move |host| Ok(host.workspace()?.stop_chat_handover(&id)?))
+                .await;
+            match cancelled {
+                Ok(_) => break,
+                // The handoff went on meanwhile, and asking again changes nothing.
+                Err(HostError::Core(error)) if is_refusal(&error) => break,
+                Err(_) => {}
+            }
+            if attempt == STOP_ATTEMPTS || self.serving().is_err() {
+                tracing::warn!("a Stop could not cancel the Chat's handoff");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        self.sync_hold(chat_id).await;
+        self.tell_supervisor(chat_id).await;
     }
 
     /// Releases the hold. The Queue stays paused.

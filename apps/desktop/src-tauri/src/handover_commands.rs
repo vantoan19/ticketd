@@ -4,8 +4,9 @@ use tauri::State;
 
 use crate::chat_commands::ChatBridge;
 use crate::chats::{
-    BeginHandoverInput, ChatFailure, ContinueHandoverInput, HandoverCheck, HandoverChoices,
-    HandoverContinued, HandoverReviewView, HandoverSetAside, SendHeldInput,
+    AttachmentInput, BeginHandoverInput, ChangeHandoverInput, ChatFailure, ContinueHandoverInput,
+    HandoverCheck, HandoverChoices, HandoverContinued, HandoverDraftView, HandoverReviewView,
+    HandoverSetAside, SendHeldInput,
 };
 
 type Outcome<T> = Result<T, ChatFailure>;
@@ -61,8 +62,58 @@ async fn save_chat_handover_draft(
     bridge: State<'_, ChatBridge>,
     handover_id: String,
     text: String,
-) -> Outcome<()> {
+) -> Outcome<i64> {
     bridge.chats().save_handover_draft(handover_id, text).await
+}
+
+#[tauri::command]
+async fn chat_handover_draft(
+    bridge: State<'_, ChatBridge>,
+    handover_id: String,
+) -> Outcome<HandoverDraftView> {
+    bridge.chats().handover_draft(handover_id).await
+}
+
+#[tauri::command]
+async fn add_chat_handover_draft_files(
+    bridge: State<'_, ChatBridge>,
+    handover_id: String,
+    attachments: Vec<AttachmentInput>,
+) -> Outcome<HandoverDraftView> {
+    bridge
+        .chats()
+        .add_handover_draft_files(handover_id, attachments)
+        .await
+}
+
+#[tauri::command]
+async fn remove_chat_handover_draft_file(
+    bridge: State<'_, ChatBridge>,
+    handover_id: String,
+    file_id: String,
+) -> Outcome<HandoverDraftView> {
+    bridge
+        .chats()
+        .remove_handover_draft_file(handover_id, file_id)
+        .await
+}
+
+#[tauri::command]
+async fn change_chat_handover_destination(
+    bridge: State<'_, ChatBridge>,
+    input: ChangeHandoverInput,
+) -> Outcome<()> {
+    bridge.chats().change_handover_destination(input).await
+}
+
+/// Stops one thing the outgoing side has not finished; the handoff goes on.
+#[tauri::command]
+async fn stop_chat_handover_work(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    work_id: String,
+) -> Outcome<HandoverCheck> {
+    bridge.chats().stop_handover_work(&chat_id, &work_id).await
 }
 
 #[tauri::command]
@@ -87,6 +138,11 @@ command_family![
     set_aside_chat_handover,
     chat_handover_review,
     save_chat_handover_draft,
+    chat_handover_draft,
+    add_chat_handover_draft_files,
+    remove_chat_handover_draft_file,
+    change_chat_handover_destination,
+    stop_chat_handover_work,
     continue_chat_handover,
     chat_send_held,
 ];

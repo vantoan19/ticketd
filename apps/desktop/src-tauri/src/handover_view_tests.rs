@@ -192,6 +192,7 @@ fn an_open_handoff_says_who_has_the_chat_and_who_gets_it() {
         (HandoverPhase::Waiting, HandoverTiming::AfterTurn)
     );
     assert!(!state.running);
+    assert_eq!((state.ended, state.draft_revision), (None, 0));
     assert_eq!(state.from.agent, None);
     assert_eq!(state.from.harness.name, "Claude Code");
     assert_eq!(state.to.agent.as_ref().unwrap().name, "Reviewer");

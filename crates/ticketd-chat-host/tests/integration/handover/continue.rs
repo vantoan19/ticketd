@@ -190,8 +190,9 @@ impl Handoff {
 
     fn request(&self, id: &str, request: &str, text: &str) -> ContinueHandover {
         let mut core = self.f.core();
-        core.save_chat_handover_draft(id, text).unwrap();
+        let saved = core.save_chat_handover_draft(id, text).unwrap();
         ContinueHandover {
+            draft_revision: saved.draft_revision,
             handover_id: id.to_owned(),
             request_id: request.to_owned(),
             text: text.to_owned(),
@@ -882,5 +883,6 @@ async fn a_permission_narrowed_during_the_hold_survives_a_restart() {
     assert_eq!(allowed(&opened), r#"{"permission":"ask"}"#);
 }
 
+mod draft;
 #[path = "held.rs"]
 mod held;

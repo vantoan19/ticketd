@@ -417,7 +417,9 @@ impl AdviceCoordinator {
 impl ChatHost {
     /// The person's Stop also takes over a running Automation.
     pub async fn stop(&self, lead: &str) -> Result<(), HostError> {
-        self.stop_with_advisers(lead, self.stop_one(lead)).await
+        let stopped = self.stop_with_advisers(lead, self.stop_one(lead)).await;
+        self.cancel_stopped_handover(lead).await;
+        stopped
     }
 
     /// Mark every question before routing any Stop. A busy or unresponsive Chat

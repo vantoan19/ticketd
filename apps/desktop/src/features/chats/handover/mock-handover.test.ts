@@ -20,6 +20,7 @@ describe("a handoff through the mock client", () => {
       request_id: "r2",
       handover_id: id,
       text: "Check the retry.",
+      draft_revision: review.draft_revision,
       left_out: [],
     };
 

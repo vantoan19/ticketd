@@ -4,7 +4,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{
-    ChatHandover, HandoverPhase,
+    ChatHandover, HandoverPhase, draft,
     held::{self, Holding},
     read_one,
     review::{PartVersion, pending},
@@ -13,7 +13,7 @@ use crate::chats::{
     CodexAccount, UNSENT_CHAT_INPUT, addressing::set_participant, delete_user_input, log, name,
     owns_running_chat, read_chat, trim,
 };
-use crate::{ChatAttachmentContent, ChatMessage, ContextSection, Error, Workspace};
+use crate::{ChatMessage, ContextSection, Error, Workspace};
 
 /// The person's Continue: the instruction, what they left out, and the review they read.
 #[derive(Debug, Clone, Default)]
@@ -22,7 +22,9 @@ pub struct ContinueHandover {
     /// Repeating it returns the handover instead of sending again.
     pub request_id: String,
     pub text: String,
-    pub files: Vec<ChatAttachmentContent>,
+    /// [`super::HandoverDraft::revision`] as the person's window has it. The files of
+    /// the draft are sent; another window's later save is never sent over unseen.
+    pub draft_revision: i64,
     /// The sign-in of the destination, when it is not the Chat's own.
     pub account: Option<CodexAccount>,
     /// Sections of the review to leave out.
@@ -192,7 +194,8 @@ impl Workspace {
                     "A {word} cannot start with a command. Write what should happen next."
                 ));
             }
-            if text.is_empty() && request.files.is_empty() {
+            let files = draft::contents(&workspace.connection, id)?;
+            if text.is_empty() && files.is_empty() {
                 return refused("Write what should happen next.");
             }
             let used: bool = workspace.connection.query_row(
@@ -216,7 +219,10 @@ impl Workspace {
             }
 
             let review = workspace.review_of(&handover, &request.text)?;
-            let changed = differences(&request.seen, &review.parts);
+            let mut changed = differences(&request.seen, &review.parts);
+            if request.draft_revision != handover.draft_revision {
+                changed.push("draft".to_owned());
+            }
             if !changed.is_empty() {
                 return Err(Error::HandoverChanged { changed });
             }
@@ -270,7 +276,7 @@ impl Workspace {
                 Some(&request.request_id),
                 chat_id,
                 &request.text,
-                &request.files,
+                &files,
                 None,
             )?;
             let connection = &workspace.connection;
@@ -345,28 +351,6 @@ impl Workspace {
             )?;
             trim(connection, chat_id)?;
             read_one(connection, "id = ?1", [handover_id])?.ok_or_else(missing)
-        })
-    }
-
-    /// Keeps the instruction being written for the destination.
-    pub fn save_chat_handover_draft(
-        &mut self,
-        handover_id: &str,
-        draft: &str,
-    ) -> Result<ChatHandover, Error> {
-        self.chat_write(|connection| {
-            let changed = connection.execute(
-                "UPDATE chat_handovers SET draft = ?2
-                 WHERE id = ?1 AND settled_at IS NULL AND phase IN ('waiting', 'review')",
-                params![handover_id, draft],
-            )?;
-            if changed == 0 {
-                return Err(Error::Chat(
-                    "This handoff can no longer be edited.".to_owned(),
-                ));
-            }
-            read_one(connection, "id = ?1", [handover_id])?
-                .ok_or_else(|| Error::Chat("that handoff was not found".to_owned()))
         })
     }
 

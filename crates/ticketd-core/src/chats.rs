@@ -4373,6 +4373,7 @@ pub(crate) fn delete_where(
         "chat_context_receipts",
         "chat_handover_briefs",
         "chat_held_messages",
+        "chat_handover_files",
         "chat_handovers",
         "chat_agent_requests",
         "chat_input_notes",

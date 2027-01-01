@@ -234,8 +234,9 @@ impl Three {
 
     async fn go_on(&self, id: &str, request: &str) {
         let mut core = self.f.core();
-        core.save_chat_handover_draft(id, "Carry on.").unwrap();
+        let saved = core.save_chat_handover_draft(id, "Carry on.").unwrap();
         let request = ContinueHandover {
+            draft_revision: saved.draft_revision,
             handover_id: id.to_owned(),
             request_id: request.to_owned(),
             text: "Carry on.".to_owned(),

@@ -28,6 +28,10 @@ export const handoverStateSchema = z.object({
   to: handoverPartySchema,
   /** A Turn of the outgoing side still runs. */
   running: z.boolean(),
+  /** How its newest Turn ended; `lost` means no result was recorded. */
+  ended: z.enum(["finished", "stopped", "failed", "limit", "lost"]).optional(),
+  /** Raised by every save of the draft, also another window's. */
+  draft_revision: z.number().int().nonnegative(),
   outstanding: z.array(handoverOutstandingSchema),
   /** Why the last try didn't start. */
   refusal: z.string().optional(),
@@ -45,9 +49,9 @@ export type HandoverOutstanding = z.infer<typeof handoverOutstandingSchema>;
 
 export type HandoverState = ValidatedWire<
   typeof handoverStateSchema,
-  Omit<WireState, "phase" | "timing" | "outstanding"> &
+  Omit<WireState, "phase" | "timing" | "ended" | "outstanding"> &
     Pick<
       z.infer<typeof handoverStateSchema>,
-      "phase" | "timing" | "outstanding"
+      "phase" | "timing" | "ended" | "outstanding"
     >
 >;

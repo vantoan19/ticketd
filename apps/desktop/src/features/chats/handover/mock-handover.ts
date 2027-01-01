@@ -1,11 +1,14 @@
 import { ChatError } from "@/features/chats/client";
+import type { ChatAttachmentInput } from "@/features/chats/composer-attachments";
 import type { ChatState, TranscriptItem } from "@/features/chats/client";
 import {
   type BeginHandover,
+  type ChangeHandover,
   type ContinueHandover,
   handoverCheckSchema,
   handoverChoicesSchema,
   handoverContinuedSchema,
+  handoverDraftSchema,
   handoverReviewSchema,
   handoverSetAsideSchema,
 } from "@/features/chats/handover/commands";
@@ -34,10 +37,14 @@ const PERMISSION = { id: "default", label: "Ask first" };
  * it is checked, then it is reviewed, continued, and accepted by the next check.
  */
 export function mockHandovers(host: HandoverHost) {
-  const open = new Map<
-    string,
-    { requestId: string; chatId: string; draft: string }
-  >();
+  interface Saved {
+    requestId: string;
+    chatId: string;
+    draft: string;
+    files: { id: string; name: string; media_type: string }[];
+    revision: number;
+  }
+  const open = new Map<string, Saved>();
   const sides = (chat: ChatState) => {
     const harness = { id: chat.harness.id, name: chat.harness.name };
     const from: HandoverParty = { harness };
@@ -54,6 +61,19 @@ export function mockHandovers(host: HandoverHost) {
     if (!saved || state?.id !== handoverId)
       throw new ChatError("stale", "That handoff is no longer open.");
     return { saved, state };
+  };
+  const draftOf = (handoverId: string) => {
+    const { saved } = found(handoverId);
+    return handoverDraftSchema.parse({
+      text: saved.draft,
+      files: saved.files,
+      revision: saved.revision,
+    });
+  };
+  const edited = (handoverId: string) => {
+    const { saved, state } = found(handoverId);
+    saved.revision += 1;
+    host.set(saved.chatId, { ...state, draft_revision: saved.revision });
   };
   const review = (handoverId: string) => {
     const { saved, state } = found(handoverId);
@@ -99,6 +119,7 @@ export function mockHandovers(host: HandoverHost) {
       ],
       version: "1",
       draft: saved.draft,
+      draft_revision: saved.revision,
     });
   };
   const outstanding = (handoverId: string) => {
@@ -123,6 +144,8 @@ export function mockHandovers(host: HandoverHost) {
         ],
         harnesses: [],
         queued: chat.queue.length,
+        running: host.turnRuns(chat),
+        timings: host.turnRuns(chat) ? ["after_turn", "stop"] : ["now"],
       });
     },
     async beginHandover(input: BeginHandover) {
@@ -144,6 +167,8 @@ export function mockHandovers(host: HandoverHost) {
         requestId: input.request_id,
         chatId: chat.id,
         draft: "",
+        files: [],
+        revision: 0,
       });
       host.set(chat.id, {
         id,
@@ -152,6 +177,7 @@ export function mockHandovers(host: HandoverHost) {
         from,
         to: reviewer,
         running,
+        draft_revision: 0,
         outstanding: running
           ? [
               {
@@ -243,8 +269,47 @@ export function mockHandovers(host: HandoverHost) {
       host.send(input.chat_id, message.text);
     },
     handoverReview: async (handoverId: string) => review(handoverId),
+    async changeHandoverDestination(input: ChangeHandover) {
+      found(input.handover_id);
+      if (input.to.agent_id !== REVIEWER.id)
+        throw new ChatError("failed", "This one cannot take over the Chat.");
+    },
+    async stopHandoverWork(chatId: string, workId: string) {
+      const state = host.chat(chatId).handover;
+      if (!state)
+        throw new ChatError("stale", "That handoff is no longer open.");
+      const left = state.outstanding.filter((work) => work.id !== workId);
+      host.set(chatId, { ...state, outstanding: left });
+      return handoverCheckSchema.parse({ outstanding: left });
+    },
     async saveHandoverDraft(handoverId: string, text: string) {
-      found(handoverId).saved.draft = text;
+      const { saved } = found(handoverId);
+      if (saved.draft !== text) {
+        saved.draft = text;
+        edited(handoverId);
+      }
+      return saved.revision;
+    },
+    handoverDraft: async (handoverId: string) => draftOf(handoverId),
+    async addHandoverDraftFiles(
+      handoverId: string,
+      attachments: ChatAttachmentInput[],
+    ) {
+      const { saved } = found(handoverId);
+      for (const { name } of attachments)
+        saved.files.push({
+          id: `${handoverId}-file-${saved.revision}-${saved.files.length}`,
+          name,
+          media_type: "text/plain",
+        });
+      edited(handoverId);
+      return draftOf(handoverId);
+    },
+    async removeHandoverDraftFile(handoverId: string, fileId: string) {
+      const { saved } = found(handoverId);
+      saved.files = saved.files.filter((file) => file.id !== fileId);
+      edited(handoverId);
+      return draftOf(handoverId);
     },
     async continueHandover(input: ContinueHandover) {
       const { saved, state } = found(input.handover_id);
@@ -258,6 +323,7 @@ export function mockHandovers(host: HandoverHost) {
             ),
         )
         .map((part) => part.id);
+      if (input.draft_revision !== saved.revision) changed.push("draft");
       if (changed.length)
         return handoverContinuedSchema.parse({ outcome: "changed", changed });
       saved.draft = input.text;

@@ -515,7 +515,7 @@ impl Workspace {
     }
 }
 
-fn read_content(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChatAttachmentContent> {
+pub(super) fn read_content(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChatAttachmentContent> {
     Ok(ChatAttachmentContent {
         name: row.get(0)?,
         media_type: row.get(1)?,
