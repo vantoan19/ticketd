@@ -12,7 +12,6 @@ import type { ArtifactView } from "@/lib/api/artifacts";
 import { changes, type ChangeRequest } from "@/lib/api/discussion-changes";
 import type { DiscussionEntry } from "@/lib/api/discussions";
 import { typeIcons } from "../artifact-words";
-import type { CommentState } from "./design-states";
 import { RevisionDialog } from "./RevisionDialog";
 import "./revision.css";
 
@@ -25,7 +24,6 @@ export function ArtifactThread({
   view,
   onOpenVersion,
   onReviewDraft,
-  design,
   ...thread
 }: Omit<ThreadProps, "replies"> & {
   view: ArtifactView;
@@ -33,16 +31,6 @@ export function ArtifactThread({
   onOpenVersion: (artifactId: string, versionId: string) => void;
   /** Opens the choice a newer version left to the person. */
   onReviewDraft: (draftId: string) => void;
-  /** A Design only: how the request that carries this comment stands. */
-  design?:
-    | {
-        state: CommentState | undefined;
-        /** The reply each request's result closes. */
-        replyOf: ReadonlyMap<string, string>;
-        /** Opens the dialog that sends this comment. */
-        ask: () => void;
-      }
-    | undefined;
 }) {
   const { discussion, reloadKey, write } = thread;
   // Null until read: whether a revision was already asked for is not known before that.
@@ -70,16 +58,7 @@ export function ArtifactThread({
   }, [discussion.id, reloadKey]);
 
   const made = discussion.outcomes.filter((each) => each.kind === "artifact");
-  const state = design?.state;
-  const canAsk =
-    !thread.readOnly && discussion.resolved_at === null && !state?.busy;
-  // What a Send led to closes the reply that answers this comment.
-  const sentUnder = (outcomeId: string) => design?.replyOf.get(outcomeId);
-  // Said under the general answer; otherwise under the thread.
-  const stateLine = state?.words && (
-    <p className="artifact-state-line">{state.words}</p>
-  );
-
+  const canAsk = !thread.readOnly && discussion.resolved_at === null;
   const version = (outcome: (typeof made)[number]) =>
     outcome.revision ? (
       <button
@@ -142,10 +121,7 @@ export function ArtifactThread({
       return (
         <>
           {found.filter((each) => !answerOf(each.request.id)).map(waiting)}
-          {made
-            .filter((each) => !answerOf(each.id) && !sentUnder(each.id))
-            .map(version)}
-          {!state?.replyEntryId && stateLine}
+          {made.filter((each) => !answerOf(each.id)).map(version)}
         </>
       );
     const latest = requests.reduce(
@@ -162,10 +138,6 @@ export function ArtifactThread({
     return (
       <>
         {made.filter((each) => answerOf(each.id) === entry.id).map(version)}
-        {made.filter((each) => sentUnder(each.id) === entry.id).map(version)}
-        {state?.replyEntryId === entry.id &&
-          (state.general || state.busy) &&
-          stateLine}
         {found
           .filter(({ request }) => answerOf(request.id) === entry.id)
           .map(waiting)}
@@ -176,12 +148,10 @@ export function ArtifactThread({
               variant="edge"
               size="control"
               onClick={() =>
-                design
-                  ? design.ask()
-                  : setAsking({
-                      agent: { id: answer.agent_id, name: answer.agent_name },
-                      suggestion: entry.body,
-                    })
+                setAsking({
+                  agent: { id: answer.agent_id, name: answer.agent_name },
+                  suggestion: entry.body,
+                })
               }
             >
               <DesktopIcon name="GitBranch" />

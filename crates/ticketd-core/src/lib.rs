@@ -152,7 +152,9 @@ pub use design_answerers::{DesignAnswerers, DesignAway, DesignChatAnswerer};
 pub use design_messages::{
     DesignChangedScreen, DesignChanges, DesignHeldComment, DesignLooking, DesignMention,
     DesignPurpose, DesignRequest, DesignRequestComment, DesignRequestResult, DesignRequests,
-    DesignSentLine, DesignWork, DesignWorkJob,
+    DesignSentLine, DesignTalkAnswer, DesignTalkBody, DesignTalkChange, DesignTalkChapter,
+    DesignTalkComment, DesignTalkEntry, DesignTalkFilter, DesignTalkMessage, DesignTalkPage,
+    DesignTalkPin, DesignTalkQuery, DesignTalkReply, DesignTalkScreen, DesignWork, DesignWorkJob,
 };
 pub use design_questions::DesignQuestion;
 pub use design_waiting::{DesignDraft, DesignSending, DesignSpot, DesignWaiting};

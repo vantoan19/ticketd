@@ -66,6 +66,8 @@ export function TimeLine({
   const now = useNow();
   // The line follows the hand at once; the canvas may still be reading.
   const [picked, setPicked] = useState<{ from: string; id: string }>();
+  // A pick is over once the canvas moved, or coming back would revive it.
+  if (picked && picked.from !== shownId) setPicked(undefined);
   const id = picked?.from === shownId ? picked.id : shownId;
   const index = Math.max(
     0,

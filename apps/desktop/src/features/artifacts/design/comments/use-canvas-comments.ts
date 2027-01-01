@@ -16,6 +16,7 @@ import {
 } from "../../discussion/design-states";
 import type { PinItem } from "./pins";
 import { heldBeside, toCarry, useSend } from "./use-send";
+import { takePictures } from "./pictures";
 import { useDesignQuestions } from "../questions/use-questions";
 import type { DesignQuestion } from "@/lib/api/design-questions";
 import { useWaiting } from "./use-waiting";
@@ -173,7 +174,7 @@ export function useCanvasComments({
       travel?: boolean,
     ) => {
       const destination = destinations?.get(placeDestination(place));
-      if (!destination) return;
+      if (!destination) return false;
       setRemoved(null);
       setListing(null);
       setOpen({
@@ -184,13 +185,14 @@ export function useCanvasComments({
         ...(thread && { thread }),
         ...(travel && { travel }),
       });
+      return true;
     },
     [destinations],
   );
   const show = useCallback(
     (each: DesignWaiting) => {
-      if (old || !isDesignPlace(each.locator)) return;
-      openAt(each.locator, {
+      if (old || !isDesignPlace(each.locator)) return false;
+      return openAt(each.locator, {
         artifact_id: artifactId,
         version_id: each.version_id,
         discussion_id: each.discussion_id,
@@ -213,9 +215,8 @@ export function useCanvasComments({
       (each) => each.id === id || each.items?.some((item) => item.id === id),
     );
     const locator = mine?.locator ?? pin?.locator;
-    if (!locator || !isDesignPlace(locator)) return;
-    fresh.read(id);
-    openAt(
+    if (!locator || !isDesignPlace(locator)) return false;
+    const opened = openAt(
       locator,
       {
         artifact_id: artifactId,
@@ -229,6 +230,8 @@ export function useCanvasComments({
       id,
       travel,
     );
+    if (opened) fresh.read(id);
+    return opened;
   };
   const list = (items: PinItem[]) => {
     setOpen(null);
@@ -287,7 +290,16 @@ export function useCanvasComments({
   // Read afresh: what was typed a moment ago goes along.
   const sendAll = async (words?: string) => {
     const now = await designWaiting.list(artifactId);
-    const sent = await send.send(toCarry(now, send.held), words);
+    const pictures = takePictures(artifactId);
+    if (!pictures) return false;
+    const sent = await send.send(
+      toCarry(now, send.held),
+      words,
+      undefined,
+      undefined,
+      pictures.files,
+    );
+    if (sent) pictures.sent();
     reload();
     return sent;
   };

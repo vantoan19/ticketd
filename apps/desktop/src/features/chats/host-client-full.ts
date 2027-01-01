@@ -195,10 +195,8 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
     });
     return () => {
       stopped = true;
-      void stop.then(
-        (unlisten) => unlisten(),
-        () => {},
-      );
+      // Stopping can fail as the window goes, and then nothing is left to hear.
+      void stop.then((unlisten) => unlisten()).catch(() => {});
     };
   }
 

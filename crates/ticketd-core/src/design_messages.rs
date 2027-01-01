@@ -13,8 +13,15 @@ use crate::DesignQuestion;
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde::{Deserialize, Serialize};
 
+mod conversation;
 mod work;
 
+pub(crate) use conversation::STORAGE as CONVERSATION_STORAGE;
+pub use conversation::{
+    DesignTalkAnswer, DesignTalkBody, DesignTalkChange, DesignTalkChapter, DesignTalkComment,
+    DesignTalkEntry, DesignTalkFilter, DesignTalkMessage, DesignTalkPage, DesignTalkPin,
+    DesignTalkQuery, DesignTalkReply, DesignTalkScreen,
+};
 pub use work::{DesignWork, DesignWorkJob};
 
 use crate::chats::addressing::{ParticipantKey, SettledStatus, settled_statuses, turns_answering};

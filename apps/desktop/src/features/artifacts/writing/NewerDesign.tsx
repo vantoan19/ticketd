@@ -2,13 +2,7 @@
  * A Design's unfinished work met a newer version (T-AX744): say so over the canvas,
  * then show what both make together and ask only where both changed the same thing.
  */
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import {

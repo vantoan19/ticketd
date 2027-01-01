@@ -7,7 +7,7 @@ import { fileRevisionSchema } from "./discussions";
 import type { DesignQuestion as WireQuestion } from "./bindings/DesignQuestion";
 import type { ValidatedWire } from "./validated-wire";
 
-const questionSchema = lazySchema(() =>
+export const questionSchema = lazySchema(() =>
   z.object({
     discussion_id: z.string(),
     artifact_id: z.string(),

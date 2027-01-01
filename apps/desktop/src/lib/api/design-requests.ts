@@ -1,5 +1,6 @@
 /** Sending a Design's comments as one request, and where each stands. */
 import { z } from "zod";
+import type { ChatAttachmentInput } from "@/features/chats/composer-attachments";
 import { invoke } from "@/lib/api/bridge-failure";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import type { DesignAnswerersView as WireAnswerers } from "./bindings/DesignAnswerersView";
@@ -132,6 +133,8 @@ export type DesignSend = {
   permission?: string;
   /** The design question that `words` answer. */
   answers?: string;
+  /** Pictures and sketches added in the field. */
+  attachments?: ChatAttachmentInput[];
 };
 
 export const designRequests = {

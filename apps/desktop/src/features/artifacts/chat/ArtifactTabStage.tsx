@@ -27,6 +27,7 @@ import { ArtifactStage } from "../ArtifactStage";
 import { artifactRead, artifactVersionsRead } from "../artifact-reads";
 import { followsCurrent, typeIcons } from "../artifact-words";
 import { useArtifactDiscussions } from "../discussion/use-artifact-discussions";
+import { useContainerWidth } from "@/features/tabs/use-container-width";
 import { MissingFilesContext, useMissingFiles } from "../use-missing-files";
 import { useShownPlace } from "../use-shown-place";
 import { useArtifactWrite } from "../use-artifact-write";
@@ -122,6 +123,9 @@ function VersionMenu({
   );
 }
 
+/** The panel and a canvas as wide as it. */
+const TALK_BESIDE = 760;
+
 /** An Artifact in a tab beside a Chat, ticket or Plan. */
 export function ArtifactTabStage({
   id,
@@ -167,12 +171,15 @@ export function ArtifactTabStage({
       entry: place.current,
       ...more,
     });
+  // Wide enough, a Design's conversation stands beside its canvas.
+  const { connect, width } = useContainerWidth();
+  const sideBySide = shown?.artifact_type === "design" && width >= TALK_BESIDE;
   const discussion = useArtifactDiscussions({
     view: shown ?? null,
     member,
     cover: cover.value?.thumbnail ?? null,
     open: panel === "discussion",
-    tab: { active },
+    tab: { active, beside: sideBySide },
     onOpenChange: (open) => {
       if (open) setPanel("discussion");
       // Uncovered at once, so the button under the panel can take focus back.
@@ -269,7 +276,11 @@ export function ArtifactTabStage({
   );
   return (
     <section
+      ref={connect}
       className="artifact-tab"
+      data-discussion-beside={
+        (sideBySide && panel === "discussion") || undefined
+      }
       aria-label={shown.title}
       onKeyDown={(event) => {
         if (
@@ -285,7 +296,11 @@ export function ArtifactTabStage({
     >
       <div
         className="artifact-tab-under"
-        inert={panel !== null && !discussion.aside}
+        inert={
+          panel !== null &&
+          !discussion.aside &&
+          !(sideBySide && panel === "discussion")
+        }
       >
         <div className="artifact-tab-bar">
           {shown.artifact_type !== "design" && (

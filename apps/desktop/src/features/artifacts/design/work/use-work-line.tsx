@@ -5,6 +5,7 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { ChatRequestsContext } from "@/features/chats/chat-contexts";
 import { RunningTime } from "../../writing/RunningTime";
+import { PreviewDiscussionContext } from "../../preview-discussion";
 import { BesideChatContext } from "../comments/beside";
 import { CommentsContext } from "../comments/context";
 import { FieldLine } from "../comments/FieldLine";
@@ -30,6 +31,7 @@ export function useWorkLine() {
   const inChat = !!useContext(BesideChatContext);
   const inField = !!comments?.writable && !inChat;
   const actions = useActions(work);
+  const inConversation = !!useContext(PreviewDiscussionContext)?.fieldPlace;
   const { gone, dismiss } = useDismiss();
   // Whether a limit has ended is judged when the line appears.
   const [now] = useState(() => Date.now());
@@ -132,6 +134,8 @@ export function useWorkLine() {
         </>
       );
     case "working":
+      // The conversation says it over the field, where its answer will stand.
+      if (inConversation) return queued.length ? next : null;
       return (
         <>
           <FieldLine mark={mark} actions={stop}>

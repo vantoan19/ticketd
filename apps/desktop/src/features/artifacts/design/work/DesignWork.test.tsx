@@ -110,6 +110,7 @@ function chats(
         cursor: 0,
       }),
       subscribe: () => () => {},
+      onDroppedFiles: () => () => {},
       harnessCatalog: async () => [],
     },
     {

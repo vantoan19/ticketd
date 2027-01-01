@@ -375,7 +375,7 @@ pub(super) fn save(
     Ok(())
 }
 
-pub(super) fn list(
+pub(crate) fn list(
     connection: &Connection,
     message_id: &str,
 ) -> Result<Vec<ChatAttachment>, Error> {
