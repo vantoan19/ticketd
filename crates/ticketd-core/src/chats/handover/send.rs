@@ -137,13 +137,23 @@ pub(super) fn hold(
 }
 
 /// What the words, files and choices of a repeated request must match.
-fn sent_fingerprint(request: &SendHandover) -> Result<String, Error> {
+fn sent_fingerprints(request: &SendHandover) -> Result<(String, String), Error> {
     let files = request
         .files
         .iter()
         .map(|file| Ok((file.name(), file.media_type(), fingerprint(&file.bytes())?)))
         .collect::<Result<Vec<_>, Error>>()?;
-    fingerprint(&(
+    let begin = &request.begin;
+    let contents = (&request.text, &files, &request.left_out, &request.edits);
+    let sent = fingerprint(&(
+        &begin.chat_id,
+        &begin.to,
+        begin.timing,
+        &begin.cancel_restart,
+        contents,
+    ))?;
+    // Earlier sends recorded these fields separately and used the resolved account.
+    let legacy = fingerprint(&(
         &request.text,
         files,
         &request.left_out,
@@ -152,7 +162,8 @@ fn sent_fingerprint(request: &SendHandover) -> Result<String, Error> {
             .account
             .as_ref()
             .map(|account| account.id.to_string()),
-    ))
+    ))?;
+    Ok((format!("v2:{sent}"), legacy))
 }
 
 pub(super) fn require_words(word: &str, text: &str, files: bool) -> Result<(), Error> {
@@ -173,24 +184,27 @@ impl Workspace {
     /// when it is refused. Repeating the request returns the row.
     pub fn send_chat_handover(&mut self, request: &SendHandover) -> Result<ChatHandover, Error> {
         require_words("handoff", &request.text, !request.files.is_empty())?;
-        let sent = sent_fingerprint(request)?;
+        let (sent, legacy) = sent_fingerprints(request)?;
         self.in_immediate_write(|workspace| {
-            let earlier: Option<Option<String>> = workspace
-                .connection
-                .query_row(
-                    "SELECT sent FROM chat_handovers WHERE request_id = ?1",
-                    [&request.begin.request_id],
+            if let Some(saved) = super::read_one(
+                &workspace.connection,
+                "request_id = ?1",
+                [&request.begin.request_id],
+            )? {
+                let earlier: Option<String> = workspace.connection.query_row(
+                    "SELECT sent FROM chat_handovers WHERE id = ?1",
+                    [&saved.id],
                     |row| row.get(0),
-                )
-                .optional()?;
-            let handover = workspace.hold_chat(&request.begin, None, false)?;
-            if let Some(earlier) = earlier {
-                return if earlier.as_deref() == Some(sent.as_str()) {
-                    Ok(handover)
-                } else {
-                    Err(Error::RequestConflict(request.begin.request_id.clone()))
+                )?;
+                return match earlier.as_deref() {
+                    Some(earlier) if earlier == sent => Ok(saved),
+                    Some(earlier) if earlier == legacy => {
+                        workspace.hold_chat(&request.begin, None, false)
+                    }
+                    _ => Err(Error::RequestConflict(request.begin.request_id.clone())),
                 };
             }
+            let handover = workspace.hold_chat(&request.begin, None, false)?;
             let id = handover.id.as_str();
             workspace.change_brief(&handover, &request.edits)?;
             let limit = crate::attachments::upload_limit(&workspace.connection)?;

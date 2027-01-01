@@ -438,3 +438,43 @@ fn the_review_says_how_the_outgoing_side_ended() {
         assert_eq!(f.workspace.chat_outgoing_end(&f.chat).unwrap(), Some(end));
     }
 }
+
+#[test]
+fn a_repeated_send_compares_the_original_choices_after_take_over_and_claim() {
+    use ticketd_core::{AgentChanges, AgentHarness, RunsWith};
+
+    let mut f = fixture();
+    f.workspace
+        .update_agent(
+            &f.reviewer,
+            AgentChanges {
+                runs_with: Some(RunsWith {
+                    harness: AgentHarness::ClaudeCode,
+                    model: Some("review-model".into()),
+                }),
+                ..AgentChanges::default()
+            },
+        )
+        .unwrap();
+    running(&mut f);
+    let sent = message(&f, "one");
+    let id = f.workspace.send_chat_handover(&sent).unwrap().id;
+    f.workspace.take_over_chat_now(&id).unwrap();
+    assert_eq!(f.workspace.send_chat_handover(&sent).unwrap().id, id);
+
+    released(&mut f, &id);
+    let opening = claim(&mut f, &id, "opening");
+    let claimed = f.workspace.chat_handover(&id).unwrap();
+    assert_eq!(claimed.to.model.as_deref(), Some("review-model"));
+    assert_eq!(
+        f.workspace.send_chat_handover(&sent).unwrap().message_id,
+        Some(opening),
+    );
+
+    let mut changed = sent;
+    changed.begin.to.model = Some("review-model".into());
+    assert!(matches!(
+        f.workspace.send_chat_handover(&changed),
+        Err(Error::RequestConflict(_))
+    ));
+}

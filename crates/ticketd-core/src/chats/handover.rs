@@ -749,17 +749,17 @@ impl Workspace {
         let chat_id = request.chat_id.as_str();
         let to = &request.to;
         if let Some(saved) = read_one(connection, "request_id = ?1", [&request.request_id])? {
+            let picked: Option<String> = connection.query_row(
+                "SELECT picked FROM chat_handovers WHERE id = ?1",
+                [&saved.id],
+                |row| row.get(0),
+            )?;
+            let picked: Option<HandoverTo> = picked
+                .map(|picked| serde_json::from_str(&picked))
+                .transpose()?;
             let same = saved.chat_id == request.chat_id
                 && saved.timing == request.timing
-                && saved.to.agent_id == to.agent_id
-                && to
-                    .harness
-                    .as_ref()
-                    .is_none_or(|harness| *harness == saved.to.harness)
-                && saved.to.account_id == to.account_id
-                && saved.to.model == to.model
-                && saved.to.effort == to.effort
-                && saved.to.permission == to.permission
+                && picked.as_ref().is_some_and(|picked| picked == to)
                 && agreed_restart(connection, &saved.id)? == request.cancel_restart;
             return if same {
                 Ok(saved)
