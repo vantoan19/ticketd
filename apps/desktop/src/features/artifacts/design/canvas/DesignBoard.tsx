@@ -406,7 +406,7 @@ export function DesignBoard({
       setWarning((now) =>
         now?.words === words ? now : { words, closed: false },
       ),
-    [],
+    [setWarning],
   );
   const warned = !!warning && !warning.closed;
   const unpictured =
