@@ -253,6 +253,7 @@ fn storage_opens_from_saved_inventory_with_hundreds_of_live_rows() {
     let db = temp.path().join("storage.sqlite");
     let mut workspace = Workspace::open(&db).unwrap();
     let ticket = workspace.create_ticket("Fix flaky sorting").unwrap();
+    let plan = workspace.create_plan("Verify the release").unwrap();
     let mut fixture = Connection::open(&db).unwrap();
     let transaction = fixture.transaction().unwrap();
     for index in 0..2300 {
@@ -264,10 +265,10 @@ fn storage_opens_from_saved_inventory_with_hundreds_of_live_rows() {
             r#"{"removed_branch":"retired"}"#
         };
         let checkout = temp.path().join(&id);
-        let (owner_kind, owner_id) = if index == 0 {
-            ("ticket", Some(ticket.id.as_str()))
-        } else {
-            ("chat", None)
+        let (owner_kind, owner_id) = match index {
+            0 => ("ticket", Some(ticket.id.as_str())),
+            1 => ("plan", Some(plan.id.as_str())),
+            _ => ("chat", None),
         };
         transaction
             .execute(
@@ -300,6 +301,35 @@ fn storage_opens_from_saved_inventory_with_hundreds_of_live_rows() {
         snapshot
             .rows
             .iter()
+            .any(|row| row.owner == "Verify the release")
+    );
+    assert!(
+        snapshot
+            .rows
+            .iter()
             .any(|row| row.owner == format!("{} · Fix flaky sorting", ticket.reference))
     );
+}
+
+#[test]
+fn an_ignored_directory_with_its_own_repository_stays() {
+    let temp = TempDir::new().unwrap();
+    let (mut workspace, source, checkout) = removal_fixture(&temp);
+    fs::write(source.join(".git/info/exclude"), "build/\n").unwrap();
+    let nested = checkout.path.join("build");
+    fs::create_dir(&nested).unwrap();
+    git(&nested, &["init", "-b", "main"]);
+    fs::write(nested.join("notes"), b"separate work").unwrap();
+    let item = StorageItem::Worktree(checkout.id);
+    for depth in [StorageDepth::BuildFiles, StorageDepth::Everything] {
+        let review = workspace.review_storage(&[item], depth).unwrap();
+        assert_eq!(
+            review.entries[0].blocker,
+            Some(WorktreeRemovalBlocker::UnsupportedSubmodule)
+        );
+        assert!(review.entries[0].fingerprint.is_none());
+        workspace.free_storage(&review).unwrap();
+    }
+    assert_eq!(fs::read(nested.join("notes")).unwrap(), b"separate work");
+    assert!(nested.join(".git").is_dir());
 }

@@ -18,6 +18,8 @@ pub(crate) enum Entry {
         contents: Option<[u8; 32]>,
     },
     Link(PathBuf),
+    #[cfg(windows)]
+    Junction(PathBuf),
     Mount,
     Special,
     Unreadable,
@@ -244,6 +246,9 @@ mod native {
             let name = entry.file_name();
             if matches!(name.to_bytes(), b"." | b"..") {
                 continue;
+            }
+            if name.to_bytes().eq_ignore_ascii_case(b".git") {
+                return Err(io::Error::other("nested Git metadata appeared"));
             }
             match classify(&dir, name, mount)? {
                 Entry::Directory => remove_child_tree(&dir, name, mount)?,
@@ -557,10 +562,16 @@ mod native {
             match fs::read_link(path) {
                 // Volume mounts use a volume GUID. Ordinary NTFS junctions and
                 // symlinks are safe to unlink without entering their targets.
-                Ok(target) if !target.to_string_lossy().starts_with(r"\\?\Volume{") => {
-                    Entry::Link(target)
+                Ok(target) => {
+                    let name = target.to_string_lossy().to_ascii_lowercase();
+                    if name.starts_with(r"\\?\volume{") || name.starts_with(r"\??\volume{") {
+                        Entry::Mount
+                    } else if metadata.file_type().is_symlink() {
+                        Entry::Link(target)
+                    } else {
+                        Entry::Junction(target)
+                    }
                 }
-                Ok(_) => Entry::Mount,
                 Err(_) => Entry::Unreadable,
             }
         } else if metadata.is_dir() {

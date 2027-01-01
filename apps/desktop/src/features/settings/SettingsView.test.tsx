@@ -439,8 +439,10 @@ test("Storage reviews selected folders together and explains why one stayed", as
   expect(
     within(confirm).getByText("Chat folder will be removed."),
   ).toBeTruthy();
-  expect(document.activeElement).toBe(
-    within(confirm).getByRole("button", { name: "Cancel" }),
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      within(confirm).getByRole("button", { name: "Cancel" }),
+    ),
   );
   fireEvent.click(
     within(confirm).getByRole("button", { name: "Remove folders" }),

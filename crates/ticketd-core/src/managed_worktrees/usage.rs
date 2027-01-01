@@ -301,12 +301,12 @@ impl Workspace {
             .local_usage_root(&stored)?
             .filter(|_| stored.ready)
             .ok_or_else(|| error("the worktree does not belong to this Workspace folder"))?;
-        self.claim_scratch_folder_removal(&root, id)
+        self.claim_storage_folder_removal(&root, id)
     }
 
     // Scratch folders share the same process claims as managed worktrees, with
     // the markers in their own Workspace-specific root.
-    pub(crate) fn claim_scratch_folder_removal(
+    pub(crate) fn claim_storage_folder_removal(
         &self,
         root: &Path,
         id: Uuid,

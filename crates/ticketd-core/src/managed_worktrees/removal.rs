@@ -163,7 +163,8 @@ impl Workspace {
         if let Some(branch) = self.finish_removal_if_absent(&mut stored)? {
             return Ok(WorktreeRemovalOutcome::Removed { branch });
         }
-        let (preview, git_review) = self.inspect_removal(&stored)?;
+        let (preview, git_review) =
+            self.inspect_removal_for(&stored, storage.then_some(StorageDepth::Everything))?;
         if preview.blocker == Some(WorktreeRemovalBlocker::PartialRemoval) {
             return Ok(WorktreeRemovalOutcome::PartialRemoval {
                 details: String::new(),
@@ -291,8 +292,7 @@ impl Workspace {
             return Ok(review);
         };
         self.reconcile_interrupted_removal(&mut stored)?;
-        let (preview, git) =
-            self.inspect_removal_for(&stored, depth == StorageDepth::BuildFiles)?;
+        let (preview, git) = self.inspect_removal_for(&stored, Some(depth))?;
         review.blocker = preview.blocker;
         let Some(git) = git else {
             return Ok(review);
@@ -316,7 +316,7 @@ impl Workspace {
             return Ok(None);
         };
         self.reconcile_interrupted_removal(&mut stored)?;
-        let (preview, git) = self.inspect_removal_for(&stored, true)?;
+        let (preview, git) = self.inspect_removal_for(&stored, Some(StorageDepth::BuildFiles))?;
         let Some(git) = git else {
             return Ok(preview
                 .blocker
@@ -381,7 +381,7 @@ impl Workspace {
             return Ok(stayed_after_review(item, review.blocker));
         };
         let stored = self.removal_record(id)?;
-        let (preview, git) = self.inspect_removal_for(&stored, true)?;
+        let (preview, git) = self.inspect_removal_for(&stored, Some(StorageDepth::BuildFiles))?;
         let Some(git) = git else {
             return Ok(stayed_after_review(item, preview.blocker));
         };
@@ -491,13 +491,13 @@ impl Workspace {
         &self,
         stored: &StoredWorktree,
     ) -> Result<(WorktreeRemovalPreview, Option<GitReview>), Error> {
-        self.inspect_removal_for(stored, false)
+        self.inspect_removal_for(stored, None)
     }
 
     fn inspect_removal_for(
         &self,
         stored: &StoredWorktree,
-        allow_local_changes: bool,
+        storage_depth: Option<StorageDepth>,
     ) -> Result<(WorktreeRemovalPreview, Option<GitReview>), Error> {
         let mut preview = WorktreeRemovalPreview {
             path: stored.worktree.path.clone(),
@@ -519,7 +519,7 @@ impl Workspace {
             && self.worktree_root_path()?.canonicalize().ok().as_deref() == preview.path.parent();
         preview.blocker = match stored.worktree.availability(&stored.creation) {
             WorktreeAvailability::Available if available => {
-                match inspect_git(stored, &mut preview, allow_local_changes) {
+                match inspect_git(stored, &mut preview, storage_depth) {
                     Ok(git_review) => return Ok((preview, Some(git_review))),
                     Err(blocker) => Some(blocker),
                 }
@@ -585,14 +585,18 @@ fn read_head(root: &Path) -> Result<(String, Option<String>), Error> {
 fn inspect_git(
     stored: &StoredWorktree,
     preview: &mut WorktreeRemovalPreview,
-    allow_local_changes: bool,
+    storage_depth: Option<StorageDepth>,
 ) -> Result<GitReview, WorktreeRemovalBlocker> {
     use WorktreeRemovalBlocker::{
         DetachedHead, GitLocked, GitUnavailable, LocalChanges, Unverified,
     };
     let root = &stored.worktree.path;
     // Guard Git itself against unexpected mounts and nested Git metadata.
-    let size = check_checkout_boundaries(root)?;
+    let size = if storage_depth.is_some() {
+        checkout_boundaries(root, true)?
+    } else {
+        check_checkout_boundaries(root)?
+    };
     preview.size_bytes = Some(size);
     let (registration, head, index_check, status) = std::thread::scope(|scope| {
         let registration = scope.spawn(|| git_registration(&stored.creation, root));
@@ -663,7 +667,7 @@ fn inspect_git(
     preview.clean = Some(clean);
     ignored.sort_unstable();
     preview.ignored_paths = ignored.iter().map(|path| display_path(path)).collect();
-    if !clean && !allow_local_changes {
+    if !clean && storage_depth != Some(StorageDepth::BuildFiles) {
         return Err(LocalChanges);
     }
 
@@ -945,13 +949,21 @@ fn display_path(path: &[u8]) -> String {
 }
 
 pub(super) fn check_checkout_boundaries(root: &Path) -> Result<u64, WorktreeRemovalBlocker> {
+    checkout_boundaries(root, false)
+}
+
+fn checkout_boundaries(root: &Path, remove_junctions: bool) -> Result<u64, WorktreeRemovalBlocker> {
     use WorktreeRemovalBlocker::FilesystemBoundary;
+    #[cfg(not(windows))]
+    let _ = remove_junctions;
     if !boundary::is_on_parent_mount(root).map_err(|_| FilesystemBoundary)? {
         return Err(FilesystemBoundary);
     }
     let mut size = 0_u64;
     let mut complete = true;
     let mut nested_git = false;
+    #[cfg(windows)]
+    let mut junctions = Vec::new();
     boundary::walk(
         root,
         |path| !path.ancestors().skip(1).any(is_git_entry),
@@ -979,6 +991,8 @@ pub(super) fn check_checkout_boundaries(root: &Path) -> Result<u64, WorktreeRemo
                     }
                 }
                 Entry::Link(_) => {}
+                #[cfg(windows)]
+                Entry::Junction(_) if remove_junctions => junctions.push(path.to_owned()),
                 _ => complete = false,
             }
         },
@@ -989,6 +1003,13 @@ pub(super) fn check_checkout_boundaries(root: &Path) -> Result<u64, WorktreeRemo
     }
     if nested_git {
         return Err(WorktreeRemovalBlocker::UnsupportedSubmodule);
+    }
+    #[cfg(windows)]
+    if !junctions.is_empty()
+        && !worktree_storage::junctions_are_ignored(root, &junctions)
+            .map_err(|_| FilesystemBoundary)?
+    {
+        return Err(FilesystemBoundary);
     }
     Ok(size)
 }
@@ -1066,6 +1087,11 @@ fn filesystem_state(
                 }
                 Entry::Link(target) => {
                     digest.update(b"symlink");
+                    digest.update(target.as_os_str().as_encoded_bytes());
+                }
+                #[cfg(windows)]
+                Entry::Junction(target) => {
+                    digest.update(b"junction");
                     digest.update(target.as_os_str().as_encoded_bytes());
                 }
                 _ => complete = false,

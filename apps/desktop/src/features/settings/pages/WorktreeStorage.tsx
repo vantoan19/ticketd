@@ -27,7 +27,7 @@ import {
   type StorageSnapshot,
 } from "@/lib/api/worktree-storage";
 import { SettingsSection } from "../layout/SettingsSection";
-import { formatBytes, lineFailure } from "../settings-format";
+import { formatBytes } from "../settings-format";
 import { storageItemKey, WorktreeRemovalDialog } from "./WorktreeRemovalDialog";
 import "./worktree-storage.css";
 
@@ -86,6 +86,7 @@ export function WorktreeStorage() {
   const [pending, setPending] = useState(true);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [announcement, setAnnouncement] = useState("");
+  const pendingAnnouncement = useRef("");
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const rowActions = useRef(new Map<string, HTMLButtonElement>());
   const opener = useRef<string | null>(null);
@@ -180,7 +181,8 @@ export function WorktreeStorage() {
     setSnapshot(next);
     const freed = outcomes.filter((outcome) => outcome.kind === "freed");
     const bytes = freed.reduce((sum, outcome) => sum + outcome.bytes, 0);
-    if (freed.length) setAnnouncement(`${formatBytes(bytes)} freed.`);
+    if (freed.length)
+      pendingAnnouncement.current = `${formatBytes(bytes)} freed.`;
     refreshStorage();
   }
 
@@ -211,7 +213,7 @@ export function WorktreeStorage() {
       await writeClipboard(row.path);
       setAnnouncement("Path copied.");
     } catch (reason) {
-      setFailure(lineFailure(reason, "copy the folder path"));
+      setFailure(describeFailure(reason, "copy the folder path"));
     }
   }
 
@@ -447,9 +449,11 @@ export function WorktreeStorage() {
           initial={dialog.initial}
           open={dialog.open}
           onClose={closeReview}
-          onExitComplete={() =>
-            setDialog((previous) => (previous?.open ? previous : null))
-          }
+          onExitComplete={() => {
+            setDialog((previous) => (previous?.open ? previous : null));
+            setAnnouncement(pendingAnnouncement.current);
+            pendingAnnouncement.current = "";
+          }}
           onFreed={acceptResults}
           resolveReturnFocus={returnFocus}
         />

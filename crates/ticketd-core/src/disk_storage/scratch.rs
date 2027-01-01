@@ -59,6 +59,11 @@ impl Folder {
                         digest.update(b"link");
                         digest.update(target.as_os_str().as_encoded_bytes());
                     }
+                    #[cfg(windows)]
+                    Entry::Junction(target) => {
+                        digest.update(b"junction");
+                        digest.update(target.as_os_str().as_encoded_bytes());
+                    }
                     Entry::File {
                         bytes,
                         modified,
@@ -262,7 +267,7 @@ impl Workspace {
             Ok(folder) => folder,
             Err(blocker) => return Ok(StorageFreed::Stayed { item, blocker }),
         };
-        let Ok(_claim) = self.claim_scratch_folder_removal(&folder.root, id) else {
+        let Ok(_claim) = self.claim_storage_folder_removal(&folder.root, id) else {
             return Ok(StorageFreed::Stayed {
                 item,
                 blocker: WorktreeRemovalBlocker::ActiveUse,

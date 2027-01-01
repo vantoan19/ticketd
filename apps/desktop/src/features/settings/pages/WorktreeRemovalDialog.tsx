@@ -106,9 +106,11 @@ export function WorktreeRemovalDialog({
   }, [initial, open]);
 
   useEffect(() => {
-    if (stage.kind === "ready" || stage.kind === "result")
-      cancel.current?.focus();
-  }, [stage.kind]);
+    if (!open || (stage.kind !== "ready" && stage.kind !== "result")) return;
+    // Let the focus scope handle the previous stage's removed controls first.
+    const frame = requestAnimationFrame(() => cancel.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [open, stage.kind]);
 
   async function reviewSelection() {
     const request = ++requests.current;
@@ -304,15 +306,16 @@ export function WorktreeRemovalDialog({
                     </ul>
                   )}
                   {entry.kept_paths.length > 0 && (
-                    <p>
-                      Ignored files kept:{" "}
-                      {entry.kept_paths.map((path, index) => (
-                        <code key={path}>
-                          {index > 0 ? ", " : ""}
-                          {path}
-                        </code>
-                      ))}
-                    </p>
+                    <div>
+                      <p>Ignored files stay</p>
+                      <ul>
+                        {entry.kept_paths.map((path) => (
+                          <li key={path}>
+                            <code>{path}</code>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
                   )}
                 </li>
               );
@@ -321,25 +324,34 @@ export function WorktreeRemovalDialog({
         </div>
       )}
       {stage.kind === "result" && (
-        <ul className="storage-removal-review">
-          {stage.outcomes.map((outcome) => {
-            const key = storageItemKey(outcome.item);
-            return (
-              <li key={key}>
-                <strong>{rowMap.get(key)?.owner ?? "Folder"}</strong>
-                <p>
-                  {outcome.kind === "freed"
-                    ? `${formatBytes(outcome.bytes)} freed.`
-                    : outcome.kind === "stayed"
-                      ? `Stayed. ${reasons[outcome.blocker]}`
-                      : outcome.kind === "review_again"
-                        ? "Stayed. The folder changed after review."
-                        : "Removal could not finish. Review the folder again."}
-                </p>
-              </li>
-            );
-          })}
-        </ul>
+        <div className="storage-removal-review">
+          <p role="status">{`${formatBytes(
+            stage.outcomes.reduce(
+              (total, outcome) =>
+                total + (outcome.kind === "freed" ? outcome.bytes : 0),
+              0,
+            ),
+          )} freed.`}</p>
+          <ul>
+            {stage.outcomes.map((outcome) => {
+              const key = storageItemKey(outcome.item);
+              return (
+                <li key={key}>
+                  <strong>{rowMap.get(key)?.owner ?? "Folder"}</strong>
+                  <p>
+                    {outcome.kind === "freed"
+                      ? `${formatBytes(outcome.bytes)} freed.`
+                      : outcome.kind === "stayed"
+                        ? `Stayed. ${reasons[outcome.blocker]}`
+                        : outcome.kind === "review_again"
+                          ? "Stayed. The folder changed after review."
+                          : "Removal could not finish. Review the folder again."}
+                  </p>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       )}
     </DialogShell>
   );
