@@ -3344,12 +3344,15 @@ function Conversation({
                             ? () => handoff.placeholder
                             : composerPlaceholderFor
                         }
-                        placeholder={composerPlaceholder(
-                          chat,
-                          answeringForComposer,
-                          deniedWithoutPending,
-                          hasImages,
-                        )}
+                        placeholder={
+                          handoff.placeholder ??
+                          composerPlaceholder(
+                            chat,
+                            answeringForComposer,
+                            deniedWithoutPending,
+                            hasImages,
+                          )
+                        }
                         draft={editingBranch ? editingBranch.draft : draft}
                         allowEmptySubmit={branchHasKeptAttachments}
                         answeringQuestion={
