@@ -67,6 +67,7 @@ async function open({
   send,
   preview,
   beforeStopWork,
+  sameHarnessRecipients = false,
 }: {
   working?: boolean;
   guest?: boolean;
@@ -75,6 +76,7 @@ async function open({
   send?: ChatClient["sendHandover"];
   preview?: ChatClient["previewHandover"];
   beforeStopWork?: Promise<void>;
+  sameHarnessRecipients?: boolean;
 } = {}) {
   const mock = createMockChatClient({
     chats: [
@@ -122,6 +124,26 @@ async function open({
     takeOverNow,
     cancelHandover,
     ...(preview && { previewHandover: preview }),
+    ...(sameHarnessRecipients && {
+      handoverChoices: async (chatId) => {
+        const choices = await mock.handoverChoices!(chatId);
+        return {
+          ...choices,
+          agents: choices.agents.map((choice) =>
+            choice.to.agent?.id === "mock-security"
+              ? {
+                  ...choice,
+                  to: {
+                    ...choice.to,
+                    harness: choices.from.harness,
+                    permission: choices.from.permission,
+                  },
+                }
+              : choice,
+          ),
+        };
+      },
+    }),
     // The composer names who answers only with something to preview.
     previewContext: async () => [],
     agents: async () => ({
@@ -240,6 +262,51 @@ test("Send hands off once, and never as an ordinary message", async () => {
     to: { agent_id: "mock-reviewer" },
   });
   expect(ordinary).not.toHaveBeenCalled();
+});
+
+test("Full access names the chosen Agent and stays with them when the next pick uses the same Harness", async () => {
+  const { enter, pickAgent, pickReviewer, sendHandover, write } = await open({
+    sameHarnessRecipients: true,
+  });
+  await pickReviewer();
+  const permission = await screen.findByRole("button", {
+    name: /^Permissions: Codex settings/,
+  });
+  fireEvent.keyDown(permission, { key: "Enter" });
+  fireEvent.click(
+    await screen.findByRole("menuitemradio", { name: /^Full access/ }),
+  );
+  const confirmation = await screen.findByRole("alertdialog", {
+    name: "Allow full access?",
+  });
+  expect
+    .soft(confirmation.textContent)
+    .toContain("Reviewer could change files and run commands without asking");
+  fireEvent.click(screen.getByRole("button", { name: "Allow full access" }));
+  expect(
+    await screen.findByRole("button", { name: /^Permissions: Full access/ }),
+  ).toBeTruthy();
+
+  await pickAgent(/^Security Expert/);
+  expect
+    .soft(
+      screen.queryByRole("button", {
+        name: /^Permissions: Codex settings/,
+      }),
+    )
+    .toBeTruthy();
+  write(WORDS);
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "Send", exact: true }),
+    ).toHaveProperty("disabled", false),
+  );
+  enter();
+  await waitFor(() => expect(sendHandover).toHaveBeenCalledOnce());
+  expect(sendHandover.mock.calls[0]![0].to).toMatchObject({
+    agent_id: "mock-security",
+    permission: "own",
+  });
 });
 
 test.each([
@@ -635,6 +702,75 @@ test("a message made too long holds Send until it is shortened", async () => {
   await waitFor(() => expect(sendHandover).toHaveBeenCalledTimes(1));
 });
 
+test("typing while the first preview waits checks only the latest draft after the pause", async () => {
+  const plain = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+  });
+  const initial = deferred<void>();
+  const latest = deferred<void>();
+  const preview = vi.fn<NonNullable<ChatClient["previewHandover"]>>(
+    async (input) => {
+      await (input.text ? latest.promise : initial.promise);
+      const result = await plain.previewHandover!(input);
+      return {
+        ...result,
+        sections: [
+          {
+            ...result.sections[0]!,
+            id: "memory:match",
+            body: input.text ? "Latest matching fact." : "First matching fact.",
+          },
+          ...result.sections,
+        ],
+      };
+    },
+  );
+  const { enter, pickReviewer, sendHandover, user, write } = await open({
+    preview,
+  });
+  await pickReviewer();
+  await waitFor(() => expect(preview).toHaveBeenCalledOnce());
+  vi.useFakeTimers();
+  try {
+    for (let length = 1; length <= 6; length += 1) {
+      write("review".slice(0, length));
+      await act(() => vi.advanceTimersByTimeAsync(150));
+    }
+    expect.soft(preview.mock.calls.map(([input]) => input.text)).toEqual([""]);
+    enter();
+    expect(sendHandover).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    expect(preview.mock.calls.map(([input]) => input.text)).toEqual([
+      "",
+      "review",
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
+
+  await user.click(screen.getByRole("button", { name: "What Reviewer gets" }));
+  await act(async () => {
+    initial.resolve();
+    await preview.mock.results[0]?.value;
+  });
+  expect(screen.queryByText("First matching fact.")).toBeNull();
+  expect(screen.getByText("Refreshing preview…")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  enter();
+  expect(sendHandover).not.toHaveBeenCalled();
+
+  await act(async () => {
+    latest.resolve();
+    await preview.mock.results.at(-1)?.value;
+  });
+  await user.click(screen.getByRole("button", { name: "What Reviewer gets" }));
+  expect(screen.getByText("Latest matching fact.")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  enter();
+  await waitFor(() => expect(sendHandover).toHaveBeenCalledOnce());
+  expect(sendHandover.mock.calls[0]![0].text).toBe("review");
+});
+
 test("the preview follows new words and ignores a late answer for an older draft", async () => {
   const plain = createMockChatClient({
     chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
@@ -684,6 +820,130 @@ test("the preview follows new words and ignores a late answer for an older draft
   });
   expect(screen.getByText("Refunds are retried.")).toBeTruthy();
   expect(screen.queryByText("Charges are batched.")).toBeNull();
+});
+
+test("an empty excerpt keeps its editor available after the preview rejects it", async () => {
+  const plain = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+  });
+  const preview = vi.fn<NonNullable<ChatClient["previewHandover"]>>(
+    async (input) => {
+      if (
+        input.edits.some((edit) => edit.action === "text" && !edit.text.trim())
+      )
+        throw new ChatError(
+          "failed",
+          "Remove the excerpt instead of emptying it.",
+        );
+      return plain.previewHandover!(input);
+    },
+  );
+  const { enter, pickReviewer, sendHandover, user, write } = await open({
+    preview,
+  });
+  await pickReviewer();
+  write(WORDS);
+  await user.click(screen.getByRole("button", { name: "What Reviewer gets" }));
+  await user.click(
+    await screen.findByRole("button", { name: /^Your request/ }),
+  );
+  const excerpt = () =>
+    screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Your request" });
+  fireEvent.change(excerpt(), { target: { value: "" } });
+  await waitFor(() =>
+    expect(preview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        edits: [{ action: "text", id: "message:request", text: "" }],
+      }),
+    ),
+  );
+  expect(excerpt().value).toBe("");
+  expect(
+    screen.getByText("Remove the excerpt instead of emptying it."),
+  ).toBeTruthy();
+  expect(screen.queryByText("Reviewer can also open")).toBeNull();
+  await user.keyboard("{Escape}");
+  enter();
+  expect(sendHandover).not.toHaveBeenCalled();
+
+  await user.click(screen.getByRole("button", { name: "What Reviewer gets" }));
+  if (!screen.queryByRole("textbox", { name: "Your request" }))
+    await user.click(screen.getByRole("button", { name: /^Your request/ }));
+  fireEvent.change(excerpt(), {
+    target: { value: "Make only the charge retry safe." },
+  });
+  await screen.findByText("Reviewer can also open");
+  await user.keyboard("{Escape}");
+  enter();
+  await waitFor(() => expect(sendHandover).toHaveBeenCalledOnce());
+  expect(sendHandover.mock.calls[0]![0].edits).toEqual([
+    {
+      action: "text",
+      id: "message:request",
+      text: "Make only the charge retry safe.",
+    },
+  ]);
+});
+
+test("earlier files and Whiteboard notes are listed without offering to add them", async () => {
+  const plain = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+  });
+  const preview = vi.fn<NonNullable<ChatClient["previewHandover"]>>(
+    async (input) => {
+      const result = await plain.previewHandover!(input);
+      const template = result.sections[0]!;
+      return {
+        ...result,
+        left_out: [
+          ...result.left_out,
+          {
+            why: "not_copied",
+            section: {
+              ...template,
+              id: "attachment:request:0",
+              kind: "attachment",
+              title: "earlier-file.txt",
+              body: "",
+            },
+          },
+          {
+            why: "not_copied",
+            section: {
+              ...template,
+              id: "note:request:0",
+              kind: "whiteboard",
+              title: "Whiteboard note",
+              body: "",
+            },
+          },
+        ],
+      };
+    },
+  );
+  const { pickReviewer, user } = await open({ preview });
+  await pickReviewer();
+  await user.click(screen.getByRole("button", { name: "What Reviewer gets" }));
+  await user.click(
+    await screen.findByRole("button", {
+      name: "3 earlier messages are left out",
+    }),
+  );
+  expect.soft(screen.queryByText("earlier-file.txt")).toBeTruthy();
+  expect.soft(screen.queryByText("Whiteboard note")).toBeTruthy();
+  expect.soft(screen.getAllByRole("button", { name: /^Add / })).toHaveLength(1);
+  await user.click(
+    screen.getByRole("button", {
+      name: "Add “The first write now records its key.”",
+    }),
+  );
+  await waitFor(() =>
+    expect(preview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        edits: [{ action: "include", id: "message:earlier" }],
+      }),
+    ),
+  );
 });
 
 test("a shortened omission list explains that it does not show every earlier message", async () => {

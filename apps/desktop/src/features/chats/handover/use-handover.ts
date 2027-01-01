@@ -16,7 +16,10 @@ import type {
   HandoverPreview,
   HandoverTo,
 } from "@/features/chats/handover/commands";
-import type { HandoverParty } from "@/features/chats/handover/party";
+import {
+  handoverPartyKey,
+  type HandoverParty,
+} from "@/features/chats/handover/party";
 import { quoteLinks, quotedMessage, useQuotes } from "@/features/chats/quotes";
 
 export interface HandoverPick {
@@ -86,7 +89,12 @@ export function picked(
 ): HandoverPick {
   const kept =
     previous && previous.to.harness.id === to.harness.id ? previous.choice : {};
-  const { model, effort, permission = to.permission?.id } = kept;
+  const { model, effort } = kept;
+  const sameDestination =
+    previous && handoverPartyKey(previous.to) === handoverPartyKey(to);
+  const permission =
+    (sameDestination ? previous.choice.permission : undefined) ??
+    to.permission?.id;
   return {
     to,
     from,
@@ -162,11 +170,19 @@ export function useHandoverPick(chatId: string) {
             edits: last.edits.filter((each) => !removal(each)),
           };
         // Typing replaces the last change of the same text; Undo drops them all.
-        const others = last.edits.filter(
-          (each) =>
-            each.id !== change.id ||
-            (change.action !== "undo" && each.action !== change.action),
-        );
+        const others = last.edits.filter((each) => {
+          if (each.id !== change.id) return true;
+          // Removing an empty excerpt must not submit the invalid rewrite first.
+          const discardsEmptyText =
+            change.action === "remove" &&
+            each.action === "text" &&
+            !each.text.trim();
+          return (
+            change.action !== "undo" &&
+            each.action !== change.action &&
+            !discardsEmptyText
+          );
+        });
         return {
           ...last,
           edits: change.action === "undo" ? others : [...others, change],
@@ -299,7 +315,7 @@ export function useHandoverPreview(
     let current = true;
     let later: number | undefined;
     let revision = 0;
-    let checked = false;
+    let started = false;
     const message = () => {
       const { text, tokens } = draft.snapshot();
       return {
@@ -308,16 +324,25 @@ export function useHandoverPreview(
       };
     };
     const ask = () => {
+      started = true;
       const askedRevision = revision;
       void client.previewHandover?.({ chat_id, to, edits, ...message() }).then(
         (preview) => {
           if (!current || revision !== askedRevision) return;
-          checked = true;
           setRead({ chatId: chat_id, to: key, signal, preview });
         },
         (failure: unknown) => {
           if (current && revision === askedRevision)
-            setRead({ chatId: chat_id, to: key, signal, failure });
+            setRead((last) => ({
+              chatId: chat_id,
+              to: key,
+              signal,
+              failure,
+              // Keep the editable rows for this destination after a refusal.
+              ...(last?.chatId === chat_id && last.to === key && last.preview
+                ? { preview: last.preview }
+                : {}),
+            }));
         },
       );
     };
@@ -338,8 +363,9 @@ export function useHandoverPreview(
           ? { ...last, refreshing: true }
           : last,
       );
-      // Do not add the typing debounce before the first eligibility check.
-      soon(checked ? 300 : 0);
+      // A scheduled first check already reads the latest words. Once it is
+      // in flight, wait for a pause before checking the draft again.
+      if (started) soon(300);
     });
     return () => {
       current = false;

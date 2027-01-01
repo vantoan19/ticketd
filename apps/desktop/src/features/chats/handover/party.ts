@@ -21,3 +21,8 @@ export type HandoverParty = ValidatedWire<
   typeof handoverPartySchema,
   WireParty
 >;
+
+/** A change of recipient, program or login needs its own permission choice. */
+export function handoverPartyKey(party: HandoverParty) {
+  return JSON.stringify([party.agent?.id, party.harness.id, party.account]);
+}
