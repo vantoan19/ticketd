@@ -126,9 +126,9 @@ impl Workspace {
     pub fn managed_chat_folders(&self) -> Result<PathBuf, Error> {
         let mut root = self.file_path()?.into_os_string();
         root.push(".chats");
-        Ok(crate::projects::simplify_path_for_storage(PathBuf::from(
-            root,
-        )))
+        // Keep the Workspace spelling for new Chat folders, including the
+        // Windows verbatim prefix when the opened Workspace uses it.
+        Ok(PathBuf::from(root))
     }
 
     fn chat_storage_folder(
@@ -182,12 +182,27 @@ impl Workspace {
     }
 
     fn scratch_has_active_chat(&self, folder: &Folder) -> Result<bool, Error> {
+        let saved = folder
+            .saved_path
+            .to_str()
+            .map(crate::projects::stored_path_variants);
+        let canonical = folder.path();
+        let canonical = canonical
+            .to_str()
+            .map(crate::projects::stored_path_variants);
+        let saved = saved.as_deref().unwrap_or_default();
+        let canonical = canonical.as_deref().unwrap_or_default();
         Ok(self.connection.query_row(
             "SELECT EXISTS(
                 SELECT 1 FROM chats c JOIN chat_turns t ON t.chat_id = c.id
-                  WHERE c.execution_folder IN (?1, ?2) AND t.state = 'active'
+                  WHERE c.execution_folder IN (?1, ?2, ?3, ?4) AND t.state = 'active'
             )",
-            params![folder.saved_path.to_str(), folder.path().to_str()],
+            params![
+                saved.first(),
+                saved.get(1),
+                canonical.first(),
+                canonical.get(1)
+            ],
             |row| row.get(0),
         )?)
     }
