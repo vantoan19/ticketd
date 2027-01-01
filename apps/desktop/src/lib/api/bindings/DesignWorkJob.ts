@@ -47,6 +47,10 @@ screens: Array<string>,
  */
 handed: Array<string>, attempt_id: string | null, 
 /**
+ * The stopped turn left work behind.
+ */
+kept: boolean,
+/**
  * It ended with its result, and no version was added.
  */
 unchanged: boolean, 

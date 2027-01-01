@@ -109,6 +109,7 @@ const job = (patch: Record<string, unknown> = {}) => ({
   screens: ["payment"],
   handed: [],
   attempt_id: null,
+  kept: false,
   unchanged: false,
   answer: null,
   ...patch,
@@ -690,11 +691,12 @@ describe("following an Agent on the canvas", () => {
     expect(calls.removeQueued).not.toHaveBeenCalled();
   });
 
-  it("offers Continue after a Stop", async () => {
-    backend([job({ state: "stopped", turn_state: "interrupted" })]);
+  it("offers Continue after a Stop and says whether work was kept", async () => {
+    backend([job({ state: "stopped", turn_state: "interrupted", kept: true })]);
     const { client, calls } = chats({ activity: "interrupted" });
     open(client);
 
+    await screen.findByText("You stopped Codex. What it made is kept.");
     fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
     expect(calls.continueInterrupted).toHaveBeenCalledWith("chat", "turn");
   });

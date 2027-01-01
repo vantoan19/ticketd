@@ -282,6 +282,7 @@ describe("fixing a word by hand", () => {
         handed: ["payment"],
         again: false,
         attempt_id: "attempt",
+        kept: false,
         unchanged: false,
         answer: null,
       },

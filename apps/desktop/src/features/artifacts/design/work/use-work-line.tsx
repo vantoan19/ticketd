@@ -174,9 +174,7 @@ export function useWorkLine() {
             }
           >
             You stopped {name}.{" "}
-            {job.handed.length > 0
-              ? "What it made is kept."
-              : "Nothing was changed."}
+            {job.kept ? "What it made is kept." : "Nothing was changed."}
             {failed}
           </FieldLine>
         </NeedsYou>

@@ -12,7 +12,10 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde::{Deserialize, Serialize};
 
-use super::{Sent, sent_columns, sent_rows, states, work::turn_of};
+use super::{
+    Sent, sent_columns, sent_rows, states,
+    work::{kept_by_stopped_turn, turn_of},
+};
 use crate::chats::addressing::{ParticipantKey, continued_turns, final_words, turns_answering};
 use crate::format::{Storage, named::Migration};
 use crate::{
@@ -829,19 +832,8 @@ impl Workspace {
                 let at = conn
                     .prepare_cached("SELECT ended_at FROM chat_turns WHERE id = ?1")?
                     .query_row([turn], |row| row.get(0))?;
-                let kept = if said.state == Some(AgentRequestState::Stopped) {
-                    change.is_some()
-                        || conn
-                            .prepare_cached(
-                                "SELECT EXISTS(SELECT 1 FROM artifact_attempts a
-                                 JOIN artifact_attempt_parts p ON p.attempt_id = a.id
-                                 WHERE a.artifact_id = ?1 AND a.chat_id = ?2
-                                   AND a.stopped_turn = ?3)",
-                            )?
-                            .query_row(params![artifact_id, said.chat_id, turn], |row| row.get(0))?
-                } else {
-                    false
-                };
+                let kept = said.state == Some(AgentRequestState::Stopped)
+                    && kept_by_stopped_turn(conn, artifact_id, &said.chat_id, turn)?;
                 Some(DesignTalkAnswer {
                     by,
                     at,

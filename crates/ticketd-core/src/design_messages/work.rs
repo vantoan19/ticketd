@@ -42,6 +42,8 @@ pub struct DesignWorkJob {
     /// The new and changed screens of its unfinished version.
     pub handed: Vec<String>,
     pub attempt_id: Option<String>,
+    /// The stopped turn left work behind.
+    pub kept: bool,
     /// It ended with its result, and no version was added.
     pub unchanged: bool,
     /// The last words of the turn that ended without a new version.
@@ -104,6 +106,28 @@ pub(super) fn turn_of(
             Ok((row.get(0)?, crate::chats::named(row, 1)?))
         })?;
     Ok(Some((turn, since, state)))
+}
+
+/// Keep old unfinished work on the canvas without attributing it to a later Stop.
+pub(super) fn kept_by_stopped_turn(
+    conn: &Connection,
+    artifact_id: &str,
+    chat_id: &str,
+    turn_id: &str,
+) -> Result<bool, Error> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT EXISTS(
+                SELECT 1 FROM artifact_attempts a
+                JOIN artifact_attempt_parts p ON p.attempt_id = a.id
+                WHERE a.artifact_id = ?1 AND a.chat_id = ?2 AND a.stopped_turn = ?3
+                UNION ALL
+                SELECT 1 FROM chat_artifact_versions c
+                JOIN artifact_versions v ON v.id = c.version_id
+                WHERE v.artifact_id = ?1 AND c.chat_id = ?2 AND c.turn_id = ?3
+            )",
+        )?
+        .query_row(params![artifact_id, chat_id, turn_id], |row| row.get(0))?)
 }
 
 impl Workspace {
@@ -237,6 +261,11 @@ impl Workspace {
                     | ChatSettledResult::Unanswered { .. } => None,
                 }
             };
+            let kept = if let (AgentRequestState::Stopped, Some((turn_id, ..))) = (state, &turn) {
+                kept_by_stopped_turn(&self.connection, artifact_id, &sent.chat_id, turn_id)?
+            } else {
+                false
+            };
             let again = !self.comments_left(&sent)?.is_empty();
             asked.insert(sent.chat_id.clone());
             jobs.push(DesignWorkJob {
@@ -254,6 +283,7 @@ impl Workspace {
                 screens,
                 handed,
                 attempt_id: attempt.map(str::to_owned),
+                kept,
                 unchanged,
                 answer,
             });
@@ -282,6 +312,7 @@ impl Workspace {
                 screens: own,
                 handed,
                 attempt_id: Some(attempt.id.clone()),
+                kept: false,
                 unchanged: false,
                 answer: None,
             });
