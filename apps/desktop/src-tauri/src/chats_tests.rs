@@ -12467,3 +12467,104 @@ async fn today_second_agent_gets_its_own_git_worktree_or_a_warning_in_a_shared_f
         }
     }
 }
+
+#[tokio::test]
+async fn turn_changes_uses_recorded_edits_without_opening_paths() {
+    use ticketd_core::{ChatObservation, ChatToolState};
+    let fixture = Fixture::new().await;
+    let chat = fixture.chat().await;
+    let other_chat = fixture.chat().await;
+    let mut workspace = fixture.core();
+    let turn = "recorded-turn";
+    let tool = |id: &str, input: serde_json::Value, state| ChatObservation::Tool {
+        tool_id: id.to_owned(),
+        turn_id: Some(turn.to_owned()),
+        owner: ChatOwner::Main,
+        name: "Step".to_owned(),
+        input: input.to_string(),
+        state,
+        output: None,
+    };
+    let patch = |id, path, diff, state| {
+        tool(
+            id,
+            json!({
+                "type": "fileChange", "changes": [{"path": path, "kind": {"type": "update"}, "diff": diff}]
+            }),
+            state,
+        )
+    };
+    std::fs::write(fixture.dir.path().join("file.txt"), "later work\n").unwrap();
+    workspace
+        .record_chat_observations(
+            &chat,
+            vec![
+                ChatObservation::TurnStarted {
+                    turn_id: turn.to_owned(),
+                    native_turn_id: None,
+                    origin: None,
+                },
+                patch(
+                    "first",
+                    "file.txt",
+                    "@@ -1 +1 @@\n-before\n+one\n",
+                    ChatToolState::Running,
+                ),
+                patch(
+                    "first",
+                    "file.txt",
+                    "@@ -1 +1 @@\n-before\n+one\n",
+                    ChatToolState::Completed,
+                ),
+                patch(
+                    "second",
+                    "file.txt",
+                    "@@ -1 +1 @@\n-one\n+two\n",
+                    ChatToolState::Completed,
+                ),
+                patch(
+                    "third",
+                    "file.txt",
+                    "@@ -1 +1 @@\n-two\n+after\n",
+                    ChatToolState::Completed,
+                ),
+                patch(
+                    "failed",
+                    "file.txt",
+                    "@@ -1 +1 @@\n-after\n+refused\n",
+                    ChatToolState::Failed,
+                ),
+                patch(
+                    "outside",
+                    "../missing-outside.txt",
+                    "@@ -3 +3 @@\n-outside before\n+outside after\n",
+                    ChatToolState::Completed,
+                ),
+                tool(
+                    "check",
+                    json!({"type": "commandExecution", "command": "npm test"}),
+                    ChatToolState::Completed,
+                ),
+            ],
+        )
+        .unwrap();
+
+    let result = fixture.chats.turn_changes(&chat, "third").unwrap();
+    let changes = serde_json::to_value(result).unwrap();
+    assert_eq!(changes["files"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        changes["files"][0]["diffs"][0]["hunks"][0]["lines"],
+        json!([
+            {"kind": "remove", "text": "before"},
+            {"kind": "add", "text": "after"},
+        ])
+    );
+    assert_eq!(changes["files"][0]["incomplete"], false);
+    assert_eq!(changes["files"][1]["path"], "../missing-outside.txt");
+    assert_eq!(
+        changes["files"][1]["diffs"][0]["hunks"][0]["lines"][1]["text"],
+        "outside after"
+    );
+    assert_eq!(changes["commands"], json!(["npm test"]));
+    assert!(fixture.chats.turn_changes(&other_chat, "third").is_err());
+}

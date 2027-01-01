@@ -1225,6 +1225,8 @@ function StepDetail({
                       onFailed={setFailure}
                       diff={diff}
                       toolId={step.toolId}
+                      turnId={step.turnId}
+                      owner={step.owner}
                     />
                   ) : (
                     <PathCode path={target.text} nameOnly />
@@ -1262,6 +1264,8 @@ function StepDetail({
                         onFailed={setFailure}
                         diff={diff}
                         toolId={step.toolId}
+                        turnId={step.turnId}
+                        owner={step.owner}
                       />
                     ) : pathKind ? (
                       <PathCode
@@ -1483,8 +1487,14 @@ export const StepRow = memo(function StepRow({
               <FileName
                 path={part.text}
                 onFailed={setFailure}
-                diff={step.kind === "edit" || step.kind === "create"}
+                diff={
+                  step.kind === "edit" ||
+                  step.kind === "create" ||
+                  step.kind === "delete"
+                }
                 toolId={step.toolId}
+                turnId={step.turnId}
+                owner={step.owner}
               />
             ) : part.path ? (
               <PathCode path={part.text} />

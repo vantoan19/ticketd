@@ -171,6 +171,9 @@ fn report_of(
     })
 }
 
+mod turn_changes;
+pub use turn_changes::{TurnChangesView, turn_changes};
+
 /// Whether a stored tool is one of the host's turn records, whose display depends on
 /// whether its turn is still running.
 pub fn is_report(tool: &ChatTool) -> bool {

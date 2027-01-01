@@ -1187,6 +1187,7 @@ impl Session {
         let mut input = merged.unwrap_or_else(|| input.clone());
         if let Some(input) = input.as_object_mut() {
             input.remove(super::pictures::DETAIL_FIELD);
+            input.remove("ticketd_patch");
         }
         let detail = tool_detail(title, "tool_use", &input);
         if previous.is_some_and(|(name, kept)| name == title && kept.payload() == detail.payload())
@@ -1780,7 +1781,22 @@ fn with_line_counts(title: &str, detail: &ProviderDetail, outcome: &Value) -> Pr
             json!({"path": path, "diff": patch}),
         );
     }
-    tool_detail(title, detail.kind(), &Value::Object(input))
+    let patch = input.remove("ticketd_patch");
+    let detail = tool_detail(title, detail.kind(), &Value::Object(input));
+    if let Some(patch) = patch
+        && let Ok(Value::Object(mut compact)) = serde_json::from_str(detail.payload())
+    {
+        compact.insert("ticketd_patch".to_owned(), patch);
+        let payload = Value::Object(compact).to_string();
+        if payload.len() <= crate::contract::MAX_APPLIED_EDIT_BYTES {
+            return ProviderDetail::from_compacted_tool_input(
+                detail.kind(),
+                payload,
+                detail.original_bytes(),
+            );
+        }
+    }
+    detail
 }
 
 /// Keep the fields a reader needs when an input includes a large body or diff.

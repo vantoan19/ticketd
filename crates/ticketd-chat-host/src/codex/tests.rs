@@ -208,6 +208,37 @@ fn a_bounded_patch_keeps_the_actions_for_files_it_could_not_keep() {
 }
 
 #[test]
+fn a_completed_codex_edit_retains_its_patch_beyond_the_step_detail_budget() {
+    let patch = format!(
+        "@@ -1 +1 @@\n-before\n+{}\n\\ No newline at end of file\n",
+        "x".repeat(20_000)
+    );
+    let item = |status| {
+        json!({"turnId": "turn_1", "item": {
+            "type": "fileChange", "id": "patch", "status": status,
+            "changes": [{"path": "/work/edit.txt", "kind": {"type": "update"}, "diff": patch}],
+        }})
+    };
+    let mut session = Session::default();
+    session.notification("item/started", &item("inProgress"));
+    let events = session.notification("item/completed", &item("completed"));
+    let detail = events
+        .iter()
+        .find_map(|event| match event {
+            EventKind::ToolUpdated {
+                status: crate::ToolStatus::Succeeded,
+                detail,
+                ..
+            } => detail.as_ref(),
+            _ => None,
+        })
+        .expect("completed Step");
+    let evidence = super::steps::read_patches(detail.payload());
+    assert_eq!(evidence.len(), 1);
+    assert_eq!(evidence[0].change, ticketd_core::ChatPatch::Unified(patch));
+}
+
+#[test]
 fn a_legacy_patch_reports_omissions_only_when_the_saved_inventory_is_partial() {
     use crate::{FileTargets, LineCounts, OmittedFiles, StepAction, ToolEvidence, read_tool_steps};
     use ticketd_core::ChatToolState;

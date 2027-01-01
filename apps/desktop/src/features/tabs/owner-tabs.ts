@@ -56,6 +56,13 @@ export type TabTarget = { title: string } & (
       line?: number;
       jumpId?: number;
     }
+  | {
+      kind: "turn-changes";
+      toolId: string;
+      scope: string;
+      path?: string;
+      jumpId?: number;
+    }
   | { kind: "output"; id: string; output: ChatOutput; toolId?: string }
   | { kind: "background-task"; taskId: string }
   | { kind: "document"; id: string }
@@ -135,6 +142,8 @@ function targetIdentity(target: TabTarget): string {
       return JSON.stringify([target.kind, target.path]);
     case "diff":
       return JSON.stringify([target.kind, target.path, target.toolId]);
+    case "turn-changes":
+      return JSON.stringify([target.kind, target.scope]);
     case "output":
     case "document":
       return JSON.stringify([target.kind, target.id]);
@@ -175,6 +184,15 @@ const diffTabSchema = g.object({
   path: g.string(),
   toolId: g.string().optional().catch(undefined),
   line: finiteNumber,
+  jumpId: finiteNumber,
+});
+
+const turnChangesTabSchema = g.object({
+  kind: g.literal("turn-changes"),
+  title: g.string(),
+  toolId: g.string().min(1),
+  scope: g.string().min(1),
+  path: g.string().optional().catch(undefined),
   jumpId: finiteNumber,
 });
 
@@ -221,6 +239,7 @@ const tabTargetSchema = g.discriminatedUnion("kind", [
   sentTabSchema,
   imageTabSchema,
   diffTabSchema,
+  turnChangesTabSchema,
   outputTabSchema,
   backgroundTaskTabSchema,
   documentTabSchema,
@@ -409,7 +428,9 @@ function createOwnerTabs(
   let nextJump = 0;
   for (const tab of state.open) {
     if (
-      (tab.kind === "diff" || tab.kind === "file") &&
+      (tab.kind === "diff" ||
+        tab.kind === "file" ||
+        tab.kind === "turn-changes") &&
       tab.jumpId &&
       tab.jumpId > nextJump
     ) {
@@ -520,8 +541,9 @@ function createOwnerTabs(
       const files = given.length > 0 ? given : [target];
       messageFilesByKey.set(key, files);
       const nextTarget: TabTarget =
-        (target.kind === "diff" || target.kind === "file") &&
-        target.line !== undefined
+        ((target.kind === "diff" || target.kind === "file") &&
+          target.line !== undefined) ||
+        (target.kind === "turn-changes" && target.path !== undefined)
           ? { ...target, jumpId: ++nextJump }
           : target;
       const existingIndex = state.open.findIndex((tab) => tab.key === key);

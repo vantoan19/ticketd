@@ -342,6 +342,7 @@ const LAZY_ASYNC_METHODS = [
   "readLocalImage",
   "readStepPicture",
   "fileDiff",
+  "turnChanges",
   "stepOutput",
   "openFolder",
   "gitStatus",

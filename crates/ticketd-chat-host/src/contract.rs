@@ -14,6 +14,8 @@ pub const EVENT_BUFFER: usize = 1028;
 
 /// Upper bound for one [`ProviderDetail`] payload.
 pub const MAX_PROVIDER_DETAIL_BYTES: usize = 16 * 1024;
+/// Complete applied edits have a separate budget from ordinary Step details.
+pub(crate) const MAX_APPLIED_EDIT_BYTES: usize = 256 * 1024;
 
 macro_rules! string_id {
     ($(#[$doc:meta])* $name:ident) => {

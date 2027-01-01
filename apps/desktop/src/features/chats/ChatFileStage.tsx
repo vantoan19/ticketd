@@ -46,6 +46,7 @@ import {
 } from "@/lib/api/describe-failure";
 import { BackgroundTaskStage } from "./BackgroundTaskStage";
 import { useChatGitCommitVersion } from "./chat-git";
+import { TurnChangesStage } from "./TurnChangesStage";
 import { InlineDiffView } from "./InlineDiffView";
 import { OutputBox } from "./OutputBox";
 import type { OwnerTab } from "@/features/tabs/owner-tabs";
@@ -642,6 +643,36 @@ function DiffStage({
   );
 }
 
+function RecordedTurnStage({
+  chatId,
+  tab,
+}: {
+  chatId: string;
+  tab: Extract<OwnerTab, { kind: "turn-changes" }>;
+}) {
+  const client = useChatClient();
+  const read = useCallback(
+    () => client.turnChanges(chatId, tab.toolId),
+    [client, chatId, tab.toolId],
+  );
+  const { result, retry } = useStageRead(read, "show Turn Changes");
+  return (
+    <InsetStage>
+      {!result ? (
+        <PreviewLoading />
+      ) : "failure" in result ? (
+        <FailureState failure={result.failure} onRetry={retry} />
+      ) : (
+        <TurnChangesStage
+          changes={result.value}
+          path={tab.path}
+          jumpId={tab.jumpId}
+        />
+      )}
+    </InsetStage>
+  );
+}
+
 function LocalImageStage({
   chatId,
   tab,
@@ -745,6 +776,8 @@ export const ChatFileStage = memo(function ChatFileStage({
           readingPosition={readingPosition}
         />
       );
+    case "turn-changes":
+      return <RecordedTurnStage key={tab.key} chatId={chatId} tab={tab} />;
     case "diff":
       return (
         <DiffStage

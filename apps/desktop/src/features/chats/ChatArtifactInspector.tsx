@@ -53,6 +53,7 @@ import { conversationFiles, filterLinkedFiles } from "@/features/chats/files";
 import {
   focusChatFilePreview,
   modeOfTab,
+  turnChangesTarget,
   type InspectMode,
 } from "@/features/chats/chat-file-tabs";
 import {
@@ -300,16 +301,11 @@ export function ChatArtifactInspector({
       label: string;
       full: string;
       target: TabTarget;
-    }[] = files.map(({ file, reportId }) => ({
+    }[] = files.map(({ file, reportId, scope }) => ({
       key: file.open_path,
       label: basename(file.path),
       full: file.path,
-      target: {
-        kind: "diff",
-        path: file.open_path,
-        title: file.path,
-        toolId: reportId,
-      },
+      target: turnChangesTarget(reportId, scope, file.open_path),
     }));
     if (
       activeTab?.kind === "diff" &&
@@ -471,7 +467,7 @@ export function ChatArtifactInspector({
     if (next === "ticket") return;
     if (next === "changes" && modeOfTab(activeTab ?? undefined) !== "changes") {
       const target =
-        openTabs.find((tab) => tab.kind === "diff") ??
+        openTabs.find((tab) => modeOfTab(tab) === "changes") ??
         changeCandidates[0]?.target;
       if (target) store.open(target);
     } else if (
@@ -508,7 +504,7 @@ export function ChatArtifactInspector({
     activeTab && modeOfTab(activeTab) === activeMode
       ? activeTab
       : activeMode === "changes"
-        ? (openTabs.find((tab) => tab.kind === "diff") ?? null)
+        ? (openTabs.find((tab) => modeOfTab(tab) === "changes") ?? null)
         : activeMode === "preview"
           ? (openTabs.find((tab) => modeOfTab(tab) === "preview") ?? null)
           : activeMode === "tasklog"
@@ -668,6 +664,12 @@ export function ChatArtifactInspector({
     switch (target.kind) {
       case "diff":
         return stageTab.kind === "diff" && target.path === stageTab.path;
+      case "turn-changes":
+        return (
+          stageTab.kind === "turn-changes" &&
+          target.scope === stageTab.scope &&
+          target.path === stageTab.path
+        );
       case "sent":
         return stageTab.kind === "sent" && target.file.id === stageTab.file.id;
       case "image":

@@ -292,6 +292,8 @@ export type ViewStep = Step & {
   sourceKeys?: string[];
   /** The stored tool item that owns this Step’s captured diff. */
   toolId?: string;
+  turnId?: string | null;
+  owner?: string | null;
 };
 
 /** A line count, with a comma from 1,000 up. */
@@ -939,7 +941,13 @@ function rowsOf(
             : original;
         all.push(step);
         const key = `${item.id}:${index}`;
-        const view = { ...step, sourceKeys: [key], toolId: item.id };
+        const view: ViewStep = {
+          ...step,
+          sourceKeys: [key],
+          toolId: item.id,
+          turnId: item.turn_id ?? null,
+          owner: item.owner ?? null,
+        };
         // The step that started a background task keeps its own row, and its badge.
         // ... and nothing merges into it afterwards.
         const launching = index === 0 && launched.has(item.id);

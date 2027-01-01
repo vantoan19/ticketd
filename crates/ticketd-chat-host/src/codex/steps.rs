@@ -25,11 +25,21 @@ pub(crate) fn read_patches(input: &str) -> Vec<ChatFilePatch> {
         .flatten()
         .filter_map(|change| {
             let path = change["path"].as_str()?.to_owned();
-            let diff = change["diff"].as_str()?.to_owned();
+            let move_to = change["kind"]["move_path"].as_str();
+            let diff = change["diff"]
+                .as_str()
+                .or_else(|| move_to.map(|_| ""))?
+                .to_owned();
             let change = match file_kind(change) {
                 FileChangeKind::Added => ChatPatch::Added(diff),
                 FileChangeKind::Deleted => ChatPatch::Deleted(diff),
-                _ => ChatPatch::Unified(diff),
+                _ => match move_to {
+                    Some(to) => ChatPatch::Renamed {
+                        to: to.to_owned(),
+                        diff,
+                    },
+                    None => ChatPatch::Unified(diff),
+                },
             };
             Some(ChatFilePatch { path, change })
         })
@@ -297,10 +307,15 @@ fn file_counts(change: &Value, kind: &FileChangeKind) -> LineCounts {
     }
 }
 
-pub(super) fn tool_detail(kind: &str, item: &Value) -> ProviderDetail {
+pub(super) fn tool_detail(kind: &str, item: &Value, applied: bool) -> ProviderDetail {
     let raw = item.to_string();
     let original_bytes = raw.len();
-    if original_bytes <= MAX_PROVIDER_DETAIL_BYTES {
+    let budget = if kind == "fileChange" && applied {
+        crate::contract::MAX_APPLIED_EDIT_BYTES
+    } else {
+        MAX_PROVIDER_DETAIL_BYTES
+    };
+    if original_bytes <= budget {
         return ProviderDetail::from_compacted_tool_input(kind, raw, original_bytes);
     }
     let mut compact = serde_json::Map::new();

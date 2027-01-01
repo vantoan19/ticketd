@@ -183,6 +183,7 @@ export type BridgeCommand =
   | "chat_earlier"
   | "chat_export_attachment"
   | "chat_file_diff"
+  | "chat_turn_changes"
   | "chat_files"
   | "chat_folder_project"
   | "chat_folder_use"

@@ -13,6 +13,7 @@ import {
   chatAttachmentPreviewSchema,
   chatChangeSchema,
   chatFileDiffSchema,
+  turnChangesSchema,
   chatGitCommitResultSchema,
   chatGitStatusSchema,
   chatImageSource,
@@ -721,6 +722,10 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
           path,
           ...(toolId !== undefined && { toolId }),
         }),
+      ),
+    turnChanges: async (id, toolId) =>
+      turnChangesSchema.parse(
+        await call("chat_turn_changes", { chatId: id, toolId }),
       ),
     stepOutput: async (id, toolId) =>
       z

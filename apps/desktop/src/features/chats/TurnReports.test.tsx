@@ -212,7 +212,33 @@ test("a finished plan is one row in its turn", async () => {
   expect(screen.queryByRole("region", { name: /^Plan/ })).toBeNull();
 });
 
-test("changed files below the response open their report's diff and can open externally", async () => {
+test("the files changed button opens a single Turn Changes tab", async () => {
+  await open({
+    chat: chatState({ id: "c1", title: "Limiter" }),
+    items: [
+      you,
+      {
+        id: "files-1",
+        at,
+        kind: "files",
+        turn_id: "turn-1",
+        state: "ended",
+        files: ["src/limiter.ts", "src/handler.ts"].map((path) => ({
+          path,
+          open_path: `/work/${path}`,
+          kind: "modified",
+          confirmed: true,
+        })),
+      },
+      reply,
+    ],
+  });
+  const row = screen.getByRole("button", { name: /2 files changed/ });
+  fireEvent.click(row);
+  expect(await screen.findByRole("tab", { name: "Turn Changes" })).toBeTruthy();
+});
+
+test("changed files below the response open every recorded file in one tab", async () => {
   const files: TranscriptItem = {
     id: "files-1",
     at,
@@ -253,16 +279,20 @@ test("changed files below the response open their report's diff and can open ext
     // Recorded at the first edit, before the response.
     items: [you, files, reply],
   });
-  const readDiff = vi.spyOn(client, "fileDiff").mockResolvedValue({
-    path: "src/limiter.ts",
-    binary: false,
-    baseline_missing: true,
-    hunks: [],
+  const readChanges = vi.spyOn(client, "turnChanges").mockResolvedValue({
+    files: files.files.map((file) => ({
+      path: file.path,
+      paths: [file.path, file.open_path],
+      from: null,
+      diffs: [],
+      incomplete: !file.confirmed,
+    })),
+    commands: ["npm test", "node update.js"],
+    incomplete: false,
   });
   const results = within(screen.getByRole("group", { name: "Turn results" }));
   const row = results.getByRole("button", {
     name: "3 files changed · 1 not confirmed +53 −7",
-    expanded: false,
   });
   expect(row.textContent).toBe("3 files changed · 1 not confirmed +53 −7");
   expect(results.queryByRole("list", { name: "Changed files" })).toBeNull();
@@ -275,45 +305,26 @@ test("changed files below the response open their report's diff and can open ext
   ).toBeTruthy();
 
   fireEvent.click(row);
-  expect(row.getAttribute("aria-expanded")).toBe("true");
-  const changed = within(results.getByRole("list", { name: "Changed files" }));
-  expect(changed.getAllByRole("listitem")).toHaveLength(3);
-  const limiter = changed.getByRole("button", {
-    name: "Open src/limiter.ts diff, new file, 48 lines added",
-  });
-  const handler = changed.getByRole("button", {
-    name: "Open src/handler.ts diff, 5 lines added, 7 lines removed",
-  });
-  const readme = changed.getByRole("button", {
-    name: "Open README.md diff, not confirmed",
-  });
-  expect(within(limiter).getByText("+48")).toBeTruthy();
-  expect(within(handler).getByText("+5 −7")).toBeTruthy();
-  expect(within(readme).getByText("—")).toBeTruthy();
-  expect(within(readme).getByText("Not confirmed")).toBeTruthy();
-  const folder = within(limiter).getByText("src/");
-  expect(folder.parentElement?.textContent).toBe("src/limiter.ts");
-
-  fireEvent.click(limiter);
-  const tabs = within(
+  const panel = within(
     await screen.findByRole("complementary", { name: "Tabs" }),
   );
   expect(
-    tabs.getByRole("tab", { name: "limiter.ts", selected: true }),
+    panel.getByRole("tab", { name: "Turn Changes", selected: true }),
+  ).toBeTruthy();
+  const changes = within(
+    await panel.findByRole("region", { name: "Recorded file changes" }),
+  );
+  expect(
+    changes.getAllByRole("heading").map((heading) => heading.textContent),
+  ).toEqual(["src/limiter.ts", "src/handler.ts", "README.md"]);
+  expect(
+    changes.getByText("A command may have changed more files."),
   ).toBeTruthy();
   expect(
-    await tabs.findByText("No previous version is available for this diff."),
+    changes.getByText("The edit contents were not recorded."),
   ).toBeTruthy();
-  expect(readDiff).toHaveBeenCalledExactlyOnceWith(
-    "c1",
-    "/work/src/limiter.ts",
-    "files-1",
-  );
+  expect(readChanges).toHaveBeenCalledExactlyOnceWith("c1", "files-1");
   expect(client.openedFiles).toEqual([]);
-  fireEvent.click(tabs.getByRole("button", { name: "Open externally" }));
-  await waitFor(() =>
-    expect(client.openedFiles).toEqual(["/work/src/limiter.ts"]),
-  );
 });
 
 test("during a live turn, the changed files row waits until the turn ends", async () => {
@@ -1753,9 +1764,8 @@ test("finished turn summary line uses harness name, counts failed sub-agents in 
     // Exact turn order: summary line -> answer -> changed files -> record changes -> actions.
     const results = within(screen.getByRole("group", { name: "Turn results" }));
     const filesEl = results.getByRole("button", {
-      name: "Open src/retry.ts diff, 7 lines added, 2 lines removed",
+      name: /1 file changed/,
     });
-    expect(within(filesEl).getByText("retry.ts")).toBeTruthy();
     expect(within(filesEl).getByText("+7 −2")).toBeTruthy();
     const recordsEl = results.getByRole("button", { name: "Open T-UB956" });
     expect(within(recordsEl).getByText("In progress → In review")).toBeTruthy();
