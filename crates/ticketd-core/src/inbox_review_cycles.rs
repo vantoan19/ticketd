@@ -194,6 +194,8 @@ pub(super) fn overlay(
             to_project_status: entry.to_project_status.clone(),
             from_agent: None,
             to_agent: None,
+            from_type: None,
+            to_type: None,
             field: None,
         };
         let entry_id = if let Some(index) = existing_entry {

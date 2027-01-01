@@ -34,7 +34,7 @@ const TICKET_FIELDS: [&str; 4] = ["title", "body", "project_id", "plan_id"];
 pub enum WorkspaceEventType {
     #[serde(rename = "ticket.created")]
     TicketCreated,
-    /// The title, description, project or plan changed.
+    /// The title, description, type, project or plan changed.
     #[serde(rename = "ticket.updated")]
     TicketUpdated,
     #[serde(rename = "ticket.status_changed")]
@@ -285,8 +285,10 @@ pub(crate) fn fold_into_creation(connection: &Connection, since: i64) -> Result<
     connection
         .prepare_cached(&format!(
             "UPDATE workspace_events SET current = (
-                 SELECT json_patch({created}, CASE WHEN chosen_type IS NULL THEN '{{}}'
-                     ELSE json_object('ticket_type', chosen_type) END)
+                 SELECT json_patch(json_patch({created}, CASE WHEN chosen_type IS NULL THEN '{{}}'
+                     ELSE json_object('ticket_type', chosen_type) END),
+                     CASE WHEN chosen_type IS NOT NULL AND assigned_agent_id IS NOT NULL
+                     THEN json_object('assigned_agent', assigned_agent_id) ELSE '{{}}' END)
                    FROM tickets WHERE tickets.id = ticket_id)
              WHERE id > ?1 AND type = 'ticket.created'"
         ))?
