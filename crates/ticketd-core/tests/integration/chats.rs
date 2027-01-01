@@ -4834,6 +4834,25 @@ fn the_chat_list_shows_a_harness_started_active_turn_with_its_origin() {
 }
 
 #[test]
+fn a_chat_list_reads_a_running_turn_as_the_chat_itself_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    start_turn(&mut workspace, &chat, "Fix the login", "turn-1");
+
+    let running = workspace.chat(&chat.id).unwrap().active_turn;
+    let turn = running.as_ref().expect("the Turn runs");
+    assert_eq!(
+        (turn.harness.as_str(), turn.model.as_deref()),
+        (chat.harness.as_str(), None)
+    );
+
+    let listed = workspace.list_chats(ChatListFilter::Active).unwrap();
+    let summaries = workspace.chat_summaries(ChatListFilter::Active).unwrap();
+    assert_eq!(listed[0].active_turn, running);
+    assert_eq!(summaries[0].chat.active_turn, running);
+}
+
+#[test]
 fn a_streamed_checkpoint_requires_its_exact_byte_prefix() {
     let dir = tempfile::tempdir().unwrap();
     let (mut workspace, chat) = workspace_with_chat(&dir);

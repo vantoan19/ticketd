@@ -1992,7 +1992,23 @@ fn turn_from_row(row: &Row<'_>) -> rusqlite::Result<ChatTurn> {
     })
 }
 
-const TURN: &str = "SELECT id, position, native_turn_id, state, detail, started_at, ended_at, problem, problem_resets_at, ending, origin_by, origin_sub_agent, branch_point_id, harness, model FROM chat_turns";
+/// A Turn's own columns, for `FROM chat_turns`, in the order [`turn_from_row`] reads them.
+const TURN_COLUMNS: &str = "id, position, native_turn_id, state, detail, started_at, ended_at, problem, problem_resets_at, ending, origin_by, origin_sub_agent, branch_point_id, harness, model";
+
+/// The active Turn of each of these Chats, a JSON list of IDs, by Chat.
+fn active_turns(
+    connection: &Connection,
+    chat_ids: &str,
+) -> Result<HashMap<String, ChatTurn>, Error> {
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT {TURN_COLUMNS}, chat_id FROM chat_turns
+          WHERE chat_id IN (SELECT value FROM json_each(?1)) AND state = 'active'"
+    ))?;
+    let turns = statement.query_map([chat_ids], |row| {
+        Ok((row.get("chat_id")?, turn_from_row(row)?))
+    })?;
+    Ok(turns.collect::<Result<_, _>>()?)
+}
 
 /// A Chat's own columns, for `FROM chats`, in the order [`chat_from_row`] reads them.
 const CHAT_COLUMNS: &str = "id, title, harness, execution_folder, folder_managed, archived, trashed, queue_paused, created_at, effective_settings,
@@ -2148,15 +2164,7 @@ fn hydrate_chat_list(connection: &Connection, chats: &mut [Chat]) -> Result<(), 
         let (chat_id, link) = link?;
         links.entry(chat_id).or_default().push(link);
     }
-    let mut statement = connection.prepare_cached(
-        "SELECT id, position, native_turn_id, state, detail, started_at, ended_at, problem, problem_resets_at, ending, origin_by, origin_sub_agent, branch_point_id, chat_id
-           FROM chat_turns WHERE chat_id IN (SELECT value FROM json_each(?1)) AND state = 'active'",
-    )?;
-    let mut turns: HashMap<String, ChatTurn> = statement
-        .query_map([&ids], |row| {
-            Ok((row.get::<_, String>(13)?, turn_from_row(row)?))
-        })?
-        .collect::<Result<_, _>>()?;
+    let mut turns = active_turns(connection, &ids)?;
     for chat in chats.iter_mut() {
         chat.links = links.remove(&chat.id).unwrap_or_default();
         chat.active_turn = turns.remove(&chat.id);
@@ -2184,7 +2192,9 @@ fn read_chat(connection: &Connection, id: &str) -> Result<Chat, Error> {
         .collect::<Result<_, _>>()?;
     auto_link::resolve_chat_links_in_memory(connection, id, &mut chat.links)?;
     chat.active_turn = connection
-        .prepare_cached(&format!("{TURN} WHERE chat_id = ?1 AND state = 'active'"))?
+        .prepare_cached(&format!(
+            "SELECT {TURN_COLUMNS} FROM chat_turns WHERE chat_id = ?1 AND state = 'active'"
+        ))?
         .query_row([id], turn_from_row)
         .optional()?;
     Ok(chat)
@@ -2304,7 +2314,11 @@ fn read_item(connection: &Connection, kind: &str, id: &str) -> Result<Option<Cha
             .filter(|message| !message.held)
             .map(ChatItem::Message),
         "turn" => connection
-            .query_row(&format!("{TURN} WHERE id = ?1"), [id], turn_from_row)
+            .query_row(
+                &format!("SELECT {TURN_COLUMNS} FROM chat_turns WHERE id = ?1"),
+                [id],
+                turn_from_row,
+            )
             .optional()?
             .map(ChatItem::Turn),
         "session" => connection
@@ -2504,7 +2518,7 @@ fn read_items(
     if let Some(ids) = by_kind.remove("turn") {
         let json = serde_json::to_string(&ids)?;
         let mut statement = connection.prepare_cached(&format!(
-            "{TURN} WHERE id IN (SELECT value FROM json_each(?1))"
+            "SELECT {TURN_COLUMNS} FROM chat_turns WHERE id IN (SELECT value FROM json_each(?1))"
         ))?;
         for row in statement.query_map([&json], turn_from_row)? {
             let turn = row?;
@@ -5112,7 +5126,7 @@ impl Workspace {
         Ok(self
             .connection
             .prepare_cached(&format!(
-                "{TURN} WHERE chat_id = ?1 ORDER BY position DESC LIMIT 1"
+                "SELECT {TURN_COLUMNS} FROM chat_turns WHERE chat_id = ?1 ORDER BY position DESC LIMIT 1"
             ))?
             .query_row([chat_id], turn_from_row)
             .optional()?)
@@ -5333,16 +5347,7 @@ impl Workspace {
                 let (chat_id, link) = link?;
                 links.entry(chat_id).or_default().push(link);
             }
-            // The columns of `TURN`, then the Chat.
-            let mut statement = connection.prepare_cached(
-                "SELECT id, position, native_turn_id, state, detail, started_at, ended_at, problem, problem_resets_at, ending, origin_by, origin_sub_agent, branch_point_id, chat_id
-                   FROM chat_turns WHERE chat_id IN (SELECT value FROM json_each(?1)) AND state = 'active'",
-            )?;
-            let mut turns: HashMap<String, ChatTurn> = statement
-                .query_map([&ids], |row| {
-                    Ok((row.get::<_, String>(13)?, turn_from_row(row)?))
-                })?
-                .collect::<Result<_, _>>()?;
+            let mut turns = active_turns(connection, &ids)?;
             // The summary's folder peers are Active before Archived, newest first
             // within each section, independent of pinning.
             let mut seen_folders: HashSet<&str> = HashSet::new();
