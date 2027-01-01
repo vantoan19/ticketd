@@ -164,9 +164,13 @@ function findLastSeen(
     const rect = seen[mid]!.getBoundingClientRect();
     if (rect.height === 0 && rect.top === 0 && rect.bottom === 0) {
       let last: string | undefined;
-      for (let i = 0; i < count; i += 1) {
-        if (seen[i]!.getBoundingClientRect().top < bottom)
-          last = seen[i]!.dataset.seen;
+      for (const element of seen) {
+        const rect = element.getBoundingClientRect();
+        if (
+          (rect.height !== 0 || rect.top !== 0 || rect.bottom !== 0) &&
+          rect.top < bottom
+        )
+          last = element.dataset.seen;
       }
       return last;
     }
@@ -400,7 +404,7 @@ export function useTranscriptScroll(
   };
 
   // The opening position, before the first paint. The marker is placed once and
-  // stays until the reader sends or leaves, so this runs only when the Chat opens.
+  // stays until the reader leaves, so this runs only when the Chat opens.
   useLayoutEffect(() => {
     const box = root.current;
     if (!box || opened.current === chatId) return;

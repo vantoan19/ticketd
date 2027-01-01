@@ -626,6 +626,8 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  text-align: center;
 }
 /* The turn's rhythm (DESIGN.md section 15): 32px above a turn's work line,
    12px between its parts, 40px before your next message, 16px between two of

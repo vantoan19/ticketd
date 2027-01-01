@@ -5528,6 +5528,9 @@ test("what arrived while the Chat was not open is marked New, never your own mes
     .spyOn(HTMLElement.prototype, "clientHeight", "get")
     .mockReturnValue(600);
   const focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 100, 40),
+  );
   try {
     const client = await open(
       one({ id: "c1", title: "Limiter" }, [youSaid, inTurn(reply("r1", "Hi"))]),
@@ -5540,7 +5543,7 @@ test("what arrived while the Chat was not open is marked New, never your own mes
     client.push("c1", reply("r2", "Done for IPs too."));
     fireEvent.click(await screen.findByRole("button", { name: /^Limiter/ }));
     const marker = await screen.findByRole("separator", {
-      name: "New since you left",
+      name: /^New since/,
     });
     // The marker sits above the reply, not above your own message.
     const reply2 = conversation().getByText("Done for IPs too.");
@@ -5551,14 +5554,16 @@ test("what arrived while the Chat was not open is marked New, never your own mes
     expect(
       marker.compareDocumentPosition(you2) & Node.DOCUMENT_POSITION_PRECEDING,
     ).toBeTruthy();
-    // It stays until the person sends.
-    type("Thanks");
-    fireEvent.click(button("Send"));
-    await waitFor(() =>
-      expect(
-        screen.queryByRole("separator", { name: "New since you left" }),
-      ).toBeNull(),
+    await waitFor(() => expect(client.readThroughs.at(-1)).toBe("r2"));
+    expect(marker.isConnected).toBe(true);
+    expect(marker.textContent).toMatch(/ · 1 message$/);
+    openMenu("Chat actions");
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Close Chat" }),
     );
+    fireEvent.click(await screen.findByRole("button", { name: /^Limiter/ }));
+    expect(await screen.findByText("Done for IPs too.")).toBeTruthy();
+    expect(screen.queryByRole("separator", { name: /^New since/ })).toBeNull();
   } finally {
     height.mockRestore();
     focused.mockRestore();
@@ -5575,9 +5580,13 @@ test("the New marker follows the read-through position the host kept, also after
     ]),
   );
   const marker = await screen.findByRole("separator", {
-    name: "New since you left",
+    name: /^New since/,
   });
   const reply2 = conversation().getByText("Done for IPs too.");
+  expect(
+    conversation().getByText("Hi").compareDocumentPosition(marker) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
   expect(
     marker.compareDocumentPosition(reply2) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
@@ -5586,6 +5595,9 @@ test("the New marker follows the read-through position the host kept, also after
     .spyOn(HTMLElement.prototype, "clientHeight", "get")
     .mockReturnValue(600);
   const focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 100, 40),
+  );
   try {
     const sent = client.readThroughs.length;
     fireEvent.scroll(document.querySelector<HTMLElement>(".chat-scroll")!);
@@ -5596,6 +5608,131 @@ test("the New marker follows the read-through position the host kept, also after
     height.mockRestore();
     focused.mockRestore();
   }
+});
+
+test("a return to a running Turn marks the unread work inside that Turn", async () => {
+  const edit: Step = {
+    kind: "edit",
+    target: "limiter.ts",
+    targets: [{ text: "limiter.ts" }],
+    pictures: [
+      {
+        id: "3ffd3ee1-4682-4c90-a726-99bbeb7571d7",
+        kind: "screenshot",
+        width: 1,
+        height: 1,
+      },
+    ],
+    state: "done",
+  };
+  const client = await open(
+    one({ id: "c1", title: "Limiter", read_through: "r1" }, [
+      youSaid,
+      turnTiming("active"),
+      inTurn(reply("r1", "The rate limit is in place.")),
+      inTurn({ id: "s1", at, kind: "steps", steps: [edit, edit] }),
+      inTurn(reply("r2", "Now checking retries.")),
+    ]),
+  );
+  const marker = await screen.findByRole("separator", { name: /New since/ });
+  expect(marker.textContent).toMatch(
+    /^New since .+ · 1 message · 1 image · 1 changed file$/,
+  );
+  const turn = within(marker.closest<HTMLElement>(".chat-turn-unit")!);
+  expect(
+    turn
+      .getByText("The rate limit is in place.")
+      .compareDocumentPosition(marker) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    marker.compareDocumentPosition(turn.getByText("Now checking retries.")) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  act(() => client.push("c1", inTurn(reply("r3", "The retry now works."))));
+  expect(await screen.findByText(/The retry now works\./)).toBeTruthy();
+  expect(marker.textContent).toMatch(
+    / · 1 message · 1 image · 1 changed file$/,
+  );
+});
+
+test("leaving midway through a running Turn remembers the last visible item", async () => {
+  const height = vi
+    .spyOn(HTMLElement.prototype, "clientHeight", "get")
+    .mockReturnValue(600);
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  try {
+    const client = await open(
+      one({ id: "partial", title: "Partly read" }, [
+        youSaid,
+        turnTiming("active"),
+        inTurn(reply("r1", "I found the cause.")),
+        inTurn({ id: "s1", at, kind: "steps", steps: [failedRun] }),
+        inTurn(reply("r2", "The retry now works.")),
+      ]),
+    );
+    for (const [key, top] of [
+      ["r1", 300],
+      ["r2", 900],
+    ] as const) {
+      const row = document.querySelector<HTMLElement>(
+        `[data-anchor="${key}"]`,
+      )!;
+      vi.spyOn(row, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, top, 100, 50),
+      );
+    }
+    const step = document.querySelector<HTMLElement>(
+      ".chat-stretch-row, [data-step-row]",
+    )!;
+    vi.spyOn(step, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 650, 100, 50),
+    );
+    focus.mockReturnValue(true);
+    fireEvent.scroll(document.querySelector<HTMLElement>(".chat-scroll")!);
+    await waitFor(() => expect(client.readThroughs.at(-1)).toBe("r1"));
+  } finally {
+    height.mockRestore();
+    focus.mockRestore();
+  }
+});
+
+test("an earlier page restores a long Turn's divider without counting work that arrived after opening", async () => {
+  const approachTop = observeEarlierHistory();
+  const client = await open(
+    one({ id: "paged", title: "Long running Turn", read_through: "r1" }, [
+      youSaid,
+      turnTiming("active"),
+      inTurn(reply("r1", "Already read this.")),
+      inTurn(reply("r2", "The first unread message.")),
+      ...Array.from({ length: 200 }, (_, index) =>
+        inTurn({
+          id: `s${index}`,
+          at,
+          kind: "steps",
+          steps: [{ kind: "run", target: "npm test" }],
+        }),
+      ),
+      inTurn(reply("r3", "Another unread message.")),
+    ]),
+  );
+  expect(screen.queryByRole("separator", { name: /^New since/ })).toBeNull();
+  act(() =>
+    client.push("paged", inTurn(reply("r4", "Arrived on this visit."))),
+  );
+  expect(approachTop()).toBe(1);
+  const marker = await screen.findByRole("separator", {
+    name: /^New since.* · 2 messages$/,
+  });
+  expect(
+    conversation()
+      .getByText("Already read this.")
+      .compareDocumentPosition(marker) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    marker.compareDocumentPosition(
+      conversation().getByText("The first unread message."),
+    ) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
 });
 
 test("a response is saved as a Document only when asked", async () => {

@@ -246,9 +246,9 @@ import {
   lastOf,
   steerableQueued,
   composerPlaceholder,
-  firstNew,
   mainItems,
-  unseenFrom,
+  transcriptArrival,
+  transcriptReadIndex,
   requestAskerTitle,
   isDenyOption,
   isLive,
@@ -1775,15 +1775,31 @@ function Conversation({
       })
       .catch(() => {});
   };
-  // Placed once when the Chat opens; it stays until the person sends or leaves.
-  // After what the person read through, which the host keeps (#365); a Chat
-  // never read here says from its unseen turn.
-  const [newFrom, setNewFrom] = useState(() => {
-    const seen = chat.read_through ?? undefined;
-    const after = seen && firstNew(items, seen);
-    if (after) return after;
-    return chat.unseen ? unseenFrom(items) : undefined;
+  // Hold the opening page until the saved cursor comes into view through history paging.
+  const [unread, setUnread] = useState<{
+    arrival?: ReturnType<typeof transcriptArrival>;
+    opening?: { items: TranscriptItem[]; cursor: string };
+  }>(() => {
+    const cursor = chat.read_through;
+    return cursor && snapshot.earlier && transcriptReadIndex(items, cursor) < 0
+      ? { opening: { items, cursor } }
+      : { arrival: transcriptArrival(items, chat) };
   });
+  const opening = unread.opening;
+  if (opening && items[0]?.id !== opening.items[0]?.id) {
+    const prefixEnd = items.findIndex(
+      (item) => item.id === opening.items[0]?.id,
+    );
+    const seen = transcriptReadIndex(items, opening.cursor);
+    if (seen >= 0 && prefixEnd > seen) {
+      setUnread({
+        arrival: transcriptArrival(
+          [...items.slice(0, prefixEnd), ...opening.items],
+          { read_through: opening.cursor, unseen: false },
+        ),
+      });
+    } else if (!snapshot.earlier) setUnread({});
+  }
   // The host keeps the furthest item read; while the person scrolls, one write
   // per pause is enough, and leaving the Chat sends what is still waiting.
   const readThrough = useRef<{ item?: string | undefined; timer?: number }>({});
@@ -1919,11 +1935,10 @@ function Conversation({
     },
     [],
   );
-  /** Sending resumes following and clears the New marker. */
+  /** Sending resumes following. */
   const sent = <T,>(action: Promise<T>) => {
     setDenied(false);
     follow();
-    setNewFrom(undefined);
     setAsked(null);
     return action;
   };
@@ -2846,7 +2861,7 @@ function Conversation({
                       requests={agentRequests}
                       parts={parts}
                       actions={actions}
-                      newFrom={newFrom}
+                      arrival={unread.arrival}
                       markerRef={marker}
                       contentRef={content}
                       lead={transcriptLead}

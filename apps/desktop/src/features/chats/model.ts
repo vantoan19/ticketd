@@ -953,6 +953,7 @@ function rowsOf(
   running: Step["state"],
   launched: ReadonlySet<string> = new Set(),
   retries = stepRetries(members),
+  seenThrough?: string,
 ) {
   const rows: (TurnRow | DraftResponse)[] = [];
   const all: ViewStep[] = [];
@@ -970,7 +971,14 @@ function rowsOf(
     );
     steps = [];
   };
-  for (const item of members) {
+  for (const [index, item] of members.entries()) {
+    // Keep the divider between records that would otherwise share a row.
+    const afterSeen =
+      seenThrough !== undefined && members[index - 1]?.id === seenThrough;
+    if (afterSeen) {
+      flush();
+      warnings = undefined;
+    }
     if (item.kind === "steps") {
       for (const step of projectedSteps(item, running, retries)) {
         const key = step.sourceKeys![0]!;
@@ -995,7 +1003,7 @@ function rowsOf(
       rows.push({ kind: "sub_agent", key: item.id, item });
     else if (item.kind === "response") {
       const previous = rows.at(-1);
-      if (previous?.kind === "response")
+      if (previous?.kind === "response" && !afterSeen)
         previous.item = mergeResponses(previous.item, item);
       else rows.push({ kind: "response", key: item.id, item });
     } else if (item.kind === "reasoning") {
@@ -1097,6 +1105,7 @@ type StreamingTurnsCache = {
   background_tasks: ChatState["background_tasks"] | undefined;
   has_composer: ChatState["has_composer"] | undefined;
   agent: SubAgentWords | undefined;
+  readThrough: string | null | undefined;
   parts: TranscriptPart[];
 };
 
@@ -1112,7 +1121,9 @@ const STREAMING_CACHE_MAX = 4;
 export function turns(
   items: TranscriptItem[],
   chat: Pick<ChatState, "activity" | "problem"> &
-    Partial<Pick<ChatState, "turn_running" | "background_tasks">>,
+    Partial<
+      Pick<ChatState, "turn_running" | "background_tasks" | "read_through">
+    >,
   now = Date.now(),
   agent?: SubAgentWords,
 ): TranscriptPart[] {
@@ -1130,6 +1141,7 @@ export function turns(
       entry.turn_running !== chat.turn_running ||
       entry.background_tasks !== chat.background_tasks ||
       entry.has_composer !== hasComposer ||
+      entry.readThrough !== chat.read_through ||
       entry.agent !== agent
     ) {
       continue;
@@ -1283,6 +1295,11 @@ export function turns(
     const unconfirmed = ongoing && unconfirmedStop;
     const history = part.turnId ? histories.get(part.turnId) : undefined;
     // An unchanged segment keeps its Turn object, so its view is not drawn again.
+    const seenThrough = part.members.some(
+      (item) => item.id === chat.read_through,
+    )
+      ? (chat.read_through ?? undefined)
+      : undefined;
     const inputs: TurnInputs = {
       members: part.members,
       history,
@@ -1296,6 +1313,7 @@ export function turns(
       now: unconfirmed ? now : undefined,
       agent,
       launched,
+      seenThrough,
     };
     // A turn the person did not start has a line where the message would be.
     const origin = !part.steer ? timing?.origin : undefined;
@@ -1327,6 +1345,7 @@ export function turns(
       running,
       launched,
       retries,
+      seenThrough,
     );
     const marker = lastOf(
       part.members,
@@ -1492,6 +1511,7 @@ export function turns(
           background_tasks: chat.background_tasks,
           has_composer: hasComposer,
           agent,
+          readThrough: chat.read_through,
           parts: built,
         };
         const existingIndex = streamingTurnsCache.findIndex(
@@ -1579,6 +1599,7 @@ type TurnInputs = {
   now: number | undefined;
   agent: SubAgentWords | undefined;
   launched: ReadonlySet<string>;
+  seenThrough: string | undefined;
 };
 
 const sameInputs = (a: TurnInputs, b: TurnInputs) =>
@@ -1590,6 +1611,7 @@ const sameInputs = (a: TurnInputs, b: TurnInputs) =>
   a.until === b.until &&
   a.now === b.now &&
   a.agent === b.agent &&
+  a.seenThrough === b.seenThrough &&
   a.launched.size === b.launched.size &&
   [...a.launched].every((id) => b.launched.has(id)) &&
   a.history?.length === b.history?.length &&
@@ -1627,17 +1649,23 @@ export function turnStatus(
   return last?.kind === "turn" ? last.turn.label : "";
 }
 
+export function transcriptReadIndex(
+  items: readonly TranscriptItem[],
+  seen: string | null | undefined,
+) {
+  // The host keeps a Turn's timing item by its Turn ID.
+  return seen == null
+    ? -1
+    : items.findIndex((item) => item.id === seen || item.id === `turn:${seen}`);
+}
+
 /**
  * The first item that arrived after `seen`, the last one the reader had in view:
  * where the New marker goes. Your own messages never count, and neither do items
  * with no row of their own. Nothing is new without a seen position.
  */
 export function firstNew(items: TranscriptItem[], seen: string | undefined) {
-  // The host keeps a turn's timing item by its turn's id.
-  const from =
-    seen === undefined
-      ? -1
-      : items.findIndex((i) => i.id === seen || i.id === `turn:${seen}`);
+  const from = transcriptReadIndex(items, seen);
   if (from < 0) return undefined;
   return items
     .slice(from + 1)
@@ -1668,6 +1696,55 @@ export function unseenFrom(items: TranscriptItem[]) {
       item.kind !== "turn" &&
       !(item.kind === "request" && item.state === "pending"),
   )?.id;
+}
+
+export function transcriptArrival(
+  items: TranscriptItem[],
+  chat: Pick<ChatState, "read_through" | "unseen">,
+) {
+  const seen = transcriptReadIndex(items, chat.read_through);
+  const from =
+    seen < 0
+      ? chat.read_through == null && chat.unseen
+        ? unseenFrom(items)
+        : undefined
+      : firstNew(items, chat.read_through ?? undefined);
+  if (from === undefined) return undefined;
+  const unread = items.slice(items.findIndex((item) => item.id === from));
+  const pictures = new Set<string>();
+  const files = new Set<string>();
+  let messages = 0;
+  for (const item of unread) {
+    if (item.kind === "response" && item.text.trim()) messages += 1;
+    if (item.kind === "steps") {
+      for (const step of item.steps) {
+        for (const picture of step.pictures ?? []) pictures.add(picture.id);
+        if (
+          step.kind !== "edit" &&
+          step.kind !== "create" &&
+          step.kind !== "delete"
+        )
+          continue;
+        if (step.state !== undefined && step.state !== "done") continue;
+        for (const target of step.targets ?? []) files.add(target.text);
+      }
+    }
+  }
+  const count = (total: number, noun: string) =>
+    total ? `${total} ${noun}${total === 1 ? "" : "s"}` : null;
+  return {
+    from,
+    since: items[seen]?.at,
+    seen: items[seen]?.id,
+    ids: new Set(unread.map((item) => item.id)),
+    counts: [
+      count(messages, "message"),
+      count(pictures.size, "image"),
+      count(files.size, "changed file"),
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  };
 }
 
 /** " (in Trash)", " (deleted)": said after a record that is no longer there to open. */

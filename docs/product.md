@@ -311,7 +311,9 @@ A ticket can name one saved Agent. A person assigns it from the ticket (the **A*
 
 ## Attention
 
-Opening or marking a Chat or Automation run read clears its unread marker. Failed
+Opening or marking a Chat or Automation run read clears its unread marker. On returning
+to a Chat with new content, a divider marks the saved reading position and summarizes
+what arrived. It stays in place during the visit as the reading position advances. Failed
 Chats and unfinished runs stay under **Needs you** until you act on them. Dismissing
 a Chat outcome applies to that turn. Archiving a Chat or moving it to Trash takes
 it out of Needs you. Muted Chats still appear in the Inbox and tray and stay off
