@@ -622,13 +622,12 @@ function TicketOnlyWorkspaceView({
                 }}
                 onClose={() => triage.choose(null)}
                 focusRequest={!chatBeside}
-                onRequestsAnswered={() =>
+                onRequestsAnswered={() => {
+                  // The answered row can leave before or after the reply arrives.
                   workspaceRef.current
-                    ?.querySelector<HTMLElement>(
-                      '.inbox-entry[aria-current="true"] .inbox-ticket',
-                    )
-                    ?.focus({ preventScroll: true })
-                }
+                    ?.querySelector<HTMLElement>("#inbox-heading")
+                    ?.focus({ preventScroll: true });
+                }}
               />
             </Suspense>
           </div>

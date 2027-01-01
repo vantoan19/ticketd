@@ -1745,6 +1745,7 @@ test("Inbox can send back the original review, cancel without a decision, and re
       ],
       reminders: [],
     }),
+    send_back_destination: () => "In progress",
     send_back: sendBack,
   });
   const flush = () =>
@@ -1772,7 +1773,11 @@ test("Inbox can send back the original review, cancel without a decision, and re
     card.getByRole("textbox", { name: "What needs to change?" }),
     { target: { value: reason } },
   );
-  fireEvent.click(card.getByRole("button", { name: "Ask for a change" }));
+  await flush();
+  expect(card.getByText("Moves the ticket to In progress")).toBeTruthy();
+  fireEvent.click(
+    card.getByRole("button", { name: "Ask for a change · In progress" }),
+  );
   await flush();
   expect(
     card.getByRole("textbox", { name: "What needs to change?" }),
@@ -2263,7 +2268,9 @@ test.for([
         outcome: `You chose "${option.label}"`,
       }),
     );
-    expect(screen.getByRole("button", { name: /^Triage Chat/ })).toBe(approval);
+    await waitFor(() => expect(approval.isConnected).toBe(false));
+    const inboxHeading = screen.getByRole("heading", { name: "Inbox" });
+    expect(document.activeElement).toBe(inboxHeading);
     act(() =>
       chats.push("triage-chat", {
         kind: "response",
@@ -2274,9 +2281,12 @@ test.for([
       }),
     );
     expect(await screen.findByText("The board checks passed.")).toBeTruthy();
-    expect(document.activeElement).toBe(approval);
+    expect(document.activeElement).toBe(inboxHeading);
     await user.keyboard("j");
     const next = await screen.findByRole("region", { name: "Inbox triage" });
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: /T-KQ1.*First.*waiting for you/ }),
+    );
     expect(
       within(next).getByRole("button", { name: /Move to Done/ }),
     ).toBeTruthy();

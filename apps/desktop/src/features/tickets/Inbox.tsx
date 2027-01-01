@@ -1810,7 +1810,7 @@ function InboxContent({
       event.stopPropagation();
       void walk(
         matchesShortcut(event, "inbox-next") ? 1 : -1,
-        target.matches(".inbox-ticket"),
+        target.matches(".inbox-ticket, #inbox-heading"),
       );
     };
     const focus = (event: FocusEvent) => {
@@ -1974,6 +1974,7 @@ function InboxContent({
     >
       <PaneHeader
         title="Inbox"
+        titleId="inbox-heading"
         leadingActions={
           newCount > 0 && (
             <Button
