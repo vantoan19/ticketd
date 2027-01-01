@@ -234,6 +234,7 @@ import {
   type ChatSearchMatch,
 } from "@/features/chats/chat-transcript-tools";
 import { SubAgentRow } from "@/features/chats/SubAgentRow";
+import { SubAgentGroup } from "@/features/chats/SubAgentGroup";
 import {
   InSubAgent,
   SubAgentsContext,
@@ -2312,13 +2313,7 @@ function KeptRows({
   return groups.map((group) =>
     group[0]?.kind === "sub_agent" ? (
       <div key={group[0].key} className="chat-turn-rows chat-subagent-kept">
-        <div
-          className="chat-subagent-group"
-          role="group"
-          aria-label="Sub-agents"
-        >
-          {each(group)}
-        </div>
+        <SubAgentGroup rows={group}>{each(group)}</SubAgentGroup>
       </div>
     ) : (
       <div
@@ -2819,14 +2814,9 @@ const TurnView = memo(function TurnView({
       );
     if (run.kind !== "sub-agents") return inner;
     return (
-      <div
-        key={rows[0]!.key}
-        className="chat-subagent-group"
-        role="group"
-        aria-label="Sub-agents"
-      >
+      <SubAgentGroup key={rows[0]!.key} rows={rows}>
         {inner}
-      </div>
+      </SubAgentGroup>
     );
   });
   const stepCount = useMemo(() => visibleStepCount(turn.rows), [turn.rows]);

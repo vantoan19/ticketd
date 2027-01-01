@@ -1643,6 +1643,18 @@ button.chat-steps:hover .chat-step-command {
 .chat-subagent-group > .chat-subagent-row:hover {
   background: var(--hover);
 }
+.chat-subagent-pictures {
+  border-top: 1px solid var(--hairline);
+  background: var(--track);
+}
+.chat-subagent-picture {
+  cursor: pointer;
+}
+.chat-subagent-picture:focus-visible {
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-width);
+  border-radius: var(--radius);
+}
 .chat-subagent-row > .chat-subagent:focus-visible {
   outline: none;
 }

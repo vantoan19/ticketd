@@ -146,9 +146,25 @@ test("each Sub-agent keeps its newest available screenshot from work through com
   const screenshot = (agent: (typeof captures)[number][0]) => ({
     name: `Open screenshot from ${agent.title}`,
   });
-  const first = await screen.findByRole("button", screenshot(DEMO.bypass));
-  expect(screen.getByRole("button", screenshot(DEMO.tests))).toBeTruthy();
-  expect(screen.queryByRole("button", screenshot(DEMO.docs))).toBeNull();
+  const strip = await screen.findByRole("group", {
+    name: "Sub-agent screenshots",
+  });
+  const first = await within(strip).findByRole(
+    "button",
+    screenshot(DEMO.bypass),
+  );
+  expect(
+    within(strip).getByRole("button", screenshot(DEMO.tests)),
+  ).toBeTruthy();
+  expect(within(strip).queryByRole("button", screenshot(DEMO.docs))).toBeNull();
+  expect(first.textContent).toBe(DEMO.bypass.title);
+  const lastAgentRow = screen.getByRole("button", {
+    name: /^Sub-agent Proofread the API docs/,
+  });
+  expect(
+    lastAgentRow.compareDocumentPosition(strip) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
   available.add(ids[3]!);
   act(() => client.push(chat.chat.id, pictures[3]!));
   await screen.findByRole("button", screenshot(DEMO.docs), undefined, {

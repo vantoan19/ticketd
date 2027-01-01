@@ -22,13 +22,7 @@ import {
   subAgentSuffix,
 } from "@/features/chats/model";
 import { StatusDot } from "@/components/ui/status-dot";
-import { SubAgentPicture } from "@/features/chats/SubAgentPicture";
-import {
-  SubAgentPicturesContext,
-  SubAgentsContext,
-} from "@/features/chats/sub-agent-context";
-import { ChatFilesContext } from "@/features/chats/files";
-import { useNearViewport } from "@/features/attachments/use-near-viewport";
+import { SubAgentsContext } from "@/features/chats/sub-agent-context";
 import { useNow } from "@/features/chats/use-now";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
@@ -195,9 +189,6 @@ export const SubAgentRow = memo(function SubAgentRow({
   const model = record?.capabilities.model ? record.model : undefined;
   const nested = branch?.descendantCount ?? 0;
   const latest = record?.runs === item.run;
-  const pictures = useContext(SubAgentPicturesContext).get(item.sub_agent);
-  const { chatId, preview } = useContext(ChatFilesContext);
-  const [rowRef, near] = useNearViewport<HTMLDivElement>("pane");
   const selfWaiting = latest && Boolean(branch?.approval || branch?.question);
   const descendantWaiting =
     latest &&
@@ -222,7 +213,6 @@ export const SubAgentRow = memo(function SubAgentRow({
   return (
     <div
       className="chat-subagent-row"
-      ref={rowRef}
       data-anchor={`sub-agent:${item.id}`}
       data-state={item.status}
       data-running={running ? "" : undefined}
@@ -316,14 +306,6 @@ export const SubAgentRow = memo(function SubAgentRow({
           />
         ) : null}
       </span>
-      {latest && near && chatId && preview && pictures?.length ? (
-        <SubAgentPicture
-          key={chatId}
-          chatId={chatId}
-          pictures={pictures}
-          title={title}
-        />
-      ) : null}
     </div>
   );
 });

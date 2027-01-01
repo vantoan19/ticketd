@@ -3739,19 +3739,26 @@ button.web-source-pill {
   position: absolute;
   inset: 0;
 }
-.chat-subagent-row:has(.chat-subagent-picture) {
-  flex-wrap: wrap;
+.chat-subagent-pictures {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px;
+}
+.chat-subagent-pictures:empty {
+  display: none;
 }
 .chat-subagent-picture {
-  position: relative;
-  flex: 0 0 100%;
-  grid-column: 1 / -1;
-  padding-inline-start: 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 0;
+  text-align: start;
+  overflow-wrap: anywhere;
 }
 .chat-subagent-picture > .chat-step-picture {
-  display: block;
-  width: min(100%, 240px);
-  height: 120px;
+  width: 100%;
 }
 .chat-subagent-badge {
   display: inline-flex;
