@@ -5,7 +5,7 @@ use ticketd_chat_host::{EventKind, NativeSessionId, SendMode, SessionStart};
 use ticketd_core::{BeginHandover, HandoverPhase, HandoverTiming, HandoverTo, harnesses::CODEX};
 use ticketd_test_support::chat::Written;
 
-use super::super::{settle, turn};
+use super::super::{sent_with, settle, turn};
 use super::Handoff;
 
 impl Handoff {
@@ -56,8 +56,7 @@ impl Handoff {
     async fn hands_to(&mut self, agent: &str, request: &str, text: &str) -> String {
         agent.clone_into(&mut self.reviewer);
         let id = self.begin(request).await;
-        self.go_on(self.request(&id, &format!("continue-{request}"), text))
-            .await;
+        self.continue_with(&id, text).await;
         assert_eq!(self.row(&id).phase, HandoverPhase::Accepted);
         id
     }
@@ -143,15 +142,16 @@ async fn an_automations_chat_is_refused_however_the_handoff_is_asked_for() {
             ..HandoverTo::default()
         },
     ] {
+        let begin = BeginHandover {
+            request_id: "handover".to_owned(),
+            chat_id: h.f.chat.clone(),
+            to,
+            timing: HandoverTiming::Now,
+            cancel_restart: None,
+        };
         let refused =
             h.f.host
-                .begin_handover(BeginHandover {
-                    request_id: "handover".to_owned(),
-                    chat_id: h.f.chat.clone(),
-                    to,
-                    timing: HandoverTiming::Now,
-                    cancel_restart: None,
-                })
+                .send_handover(sent_with(begin, "Carry on."))
                 .await
                 .unwrap_err()
                 .to_string();

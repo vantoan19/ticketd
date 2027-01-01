@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use ticketd_core::{BeginHandover, HandoverPhase, HandoverTiming};
 use ticketd_test_support::chat::FakeAdapter;
 
-use super::{Fixture, request, settle, turn};
+use super::{Fixture, hold, request, turn};
 use ticketd_chat_host::{EventKind, TurnOutcome};
 
 const ROLE: &str = "TICKETD_STOP_FIXTURE_ROLE";
@@ -94,16 +94,12 @@ async fn review_opens_only_after_the_writing_stopped(harness_role: &str) {
     f.send("first").await;
     until("the program never wrote", || length(&file) > 0).await;
 
-    let handover = f
-        .host
-        .begin_handover(BeginHandover {
-            timing: HandoverTiming::Stop,
-            cancel_restart: None,
-            ..request("handover", &f.chat)
-        })
-        .await
-        .unwrap();
-    settle(&f.host).await;
+    let stop = BeginHandover {
+        timing: HandoverTiming::Stop,
+        cancel_restart: None,
+        ..request("handover", &f.chat)
+    };
+    let handover = hold(&f.host, &f.path, stop).await;
     let phase = || f.core().chat_handover(&handover.id).unwrap().phase;
 
     // The Stop is accepted, the Turn has not ended and the program goes on.

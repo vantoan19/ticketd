@@ -26,11 +26,11 @@ use ticketd_chat_host::{
 };
 use ticketd_core::{
     AgentChanges, AgentHarness, BeginHandover, BriefEdit, Chat, ChatHandover, ChatRole,
-    ChatTurnState, ContinueHandover, HandoverPhase, HandoverTiming, HandoverTo, RunsWith,
-    Workspace,
+    ChatTurnState, HandoverPhase, HandoverTiming, HandoverTo, RunsWith, Workspace,
 };
 
 use crate::live::{adapter, messages, setup, turns, wait_for, work_folder, workspace_file};
+use crate::settle::{hold, write_message};
 
 const ANSWER: Duration = Duration::from_secs(240);
 const SLEEP_SECONDS: u64 = 120;
@@ -140,17 +140,17 @@ impl Live {
         Self::answered(&self.settled(before + 1).await)
     }
 
+    /// Held with no message yet, so the checks can look at it before one is sent.
     async fn begin(&self, to: HandoverTo, timing: HandoverTiming) -> String {
-        self.host
-            .begin_handover(BeginHandover {
-                cancel_restart: None,
-                request_id: uuid::Uuid::new_v4().to_string(),
-                chat_id: self.chat.id.clone(),
-                to,
-                timing,
-            })
+        let begin = BeginHandover {
+            cancel_restart: None,
+            request_id: uuid::Uuid::new_v4().to_string(),
+            chat_id: self.chat.id.clone(),
+            to,
+            timing,
+        };
+        hold(&self.host, &workspace_file(self.temp.path()), begin)
             .await
-            .unwrap()
             .id
     }
 
@@ -184,19 +184,8 @@ impl Live {
     }
 
     async fn send_review(&self, id: &str, text: &str) {
-        let request = {
-            let mut core = self.core();
-            let saved = core.save_chat_handover_draft(id, text).unwrap();
-            ContinueHandover {
-                draft_revision: saved.draft_revision,
-                handover_id: id.to_owned(),
-                request_id: uuid::Uuid::new_v4().to_string(),
-                text: text.to_owned(),
-                seen: core.chat_handover_review(id).unwrap().parts,
-                ..ContinueHandover::default()
-            }
-        };
-        self.host.continue_handover(request).await.unwrap();
+        write_message(&workspace_file(self.temp.path()), id, text);
+        self.host.start_handover(id).await.unwrap();
     }
 
     /// Continues, waits for the destination to accept and answer, and returns its answer.

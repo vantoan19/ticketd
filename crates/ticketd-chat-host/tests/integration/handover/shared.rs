@@ -4,11 +4,11 @@
 use std::sync::Arc;
 
 use ticketd_chat_host::{
-    EventKind, HostError, NativeItemId, NativeSessionId, Problem, ProblemKind, ResumeMode,
-    SendMode, SettingKey, SettingOutcome, Submission, TurnOutcome, context,
+    EventKind, NativeItemId, NativeSessionId, Problem, ProblemKind, ResumeMode, SendMode,
+    SettingKey, SettingOutcome, Submission, TurnOutcome, context,
 };
 use ticketd_core::{
-    BriefEdit, ChatLink, ChatLinkKind, Error, HandoverPhase, HandoverReview, PartVersion,
+    BriefEdit, ChatLink, ChatLinkKind, HandoverPhase, HandoverReview, HandoverWait,
     harnesses::ANTIGRAVITY,
 };
 use ticketd_test_support::chat::{Written, chat_host_with_memory_and_context};
@@ -95,6 +95,17 @@ impl Handoff {
         received.into_iter().next_back().unwrap()
     }
 
+    /// The sections the saved message leaves out.
+    fn leave_out(&self, id: &str, sections: &[String]) {
+        rusqlite::Connection::open(&self.f.path)
+            .unwrap()
+            .execute(
+                "UPDATE chat_handovers SET left_out = ?2 WHERE id = ?1",
+                [id, &serde_json::to_string(sections).unwrap()],
+            )
+            .unwrap();
+    }
+
     /// Nothing left out has been given to a program of the destination since `from`.
     fn assert_nothing_came_back(&self, from: usize, way: &str) {
         let written: Vec<Written> = self.to.written().split_off(from);
@@ -149,18 +160,17 @@ async fn the_opening_is_the_review_and_what_was_left_out_comes_back_by_no_way() 
             ],
         )
         .unwrap();
-    let mut request = h.request(&id, "continue", "Check duplicate charges for refunds.");
+    h.message(&id, "Check duplicate charges for refunds.");
     let review = h.f.core().chat_handover_review(&id).unwrap();
-    request.left_out = vec![Handoff::section(&review, "LEFT-TICKET")];
+    let left_out = vec![Handoff::section(&review, "LEFT-TICKET")];
+    h.leave_out(&id, &left_out);
     let shown: Vec<&str> = review
         .sections
         .iter()
-        .filter(|section| {
-            !request.left_out.contains(&section.id) && !section.body.trim().is_empty()
-        })
+        .filter(|section| !left_out.contains(&section.id) && !section.body.trim().is_empty())
         .map(|section| section.body.as_str())
         .collect();
-    h.go_on(request).await;
+    h.go_on(&id).await;
     assert_eq!(h.row(&id).phase, HandoverPhase::Accepted);
 
     // One part for each section shown, under its heading, then where the person's words
@@ -298,10 +308,10 @@ async fn mentioning_a_record_left_out_tells_it() {
         .unwrap();
     h.exchange(1, "Build the refund page.", "Done.").await;
     let id = h.begin("handover").await;
-    let mut request = h.request(&id, "continue", "Check duplicate charges.");
+    h.message(&id, "Check duplicate charges.");
     let review = h.f.core().chat_handover_review(&id).unwrap();
-    request.left_out = vec![Handoff::section(&review, "LEFT-TICKET")];
-    h.go_on(request).await;
+    h.leave_out(&id, &[Handoff::section(&review, "LEFT-TICKET")]);
+    h.go_on(&id).await;
     h.end_destination_turn().await;
 
     // The composer adds the link it already has when a message mentions the record.
@@ -329,57 +339,13 @@ async fn excerpts_over_the_room_are_refused_and_nothing_is_sent() {
         )
         .unwrap();
 
-    let refused =
-        h.f.host
-            .continue_handover(h.request(&id, "continue", "Check duplicate charges."))
-            .await
-            .unwrap_err()
-            .to_string();
+    h.continue_with(&id, "Check duplicate charges.").await;
 
+    let row = h.row(&id);
+    assert_eq!(row.waits, Some(HandoverWait::Refused));
+    let refused = row.refusal.unwrap_or_default();
     assert!(refused.contains("characters over"), "{refused}");
-    assert_eq!(h.row(&id).phase, HandoverPhase::Review);
+    assert_eq!(row.phase, HandoverPhase::Review);
     assert!(h.to.opens().is_empty());
     assert!(h.received().is_empty());
-}
-
-#[tokio::test(start_paused = true)]
-async fn continue_names_what_changed_on_both_sides_and_sends_nothing() {
-    let (h, id) = Handoff::reviewing().await;
-    let part = |id: &str, version: &str| PartVersion {
-        id: id.to_owned(),
-        version: version.to_owned(),
-    };
-    let mut request = h.request(&id, "continue", "Check duplicate charges.");
-    // What only the window's side can read: one terminal gone, one new, a sign-in ended.
-    request.seen_elsewhere = vec![part("terminal:old", "1"), part("service:tracker", "Ready")];
-    request.found_elsewhere = vec![
-        part("terminal:new", "1"),
-        part("service:tracker", "SignedOut"),
-    ];
-    // And a record linked since the review was read.
-    let late = h.ticket("A late ticket");
-    h.f.core()
-        .add_chat_links(&h.f.chat, std::slice::from_ref(&late))
-        .unwrap();
-
-    let refused = h.f.host.continue_handover(request).await.unwrap_err();
-    let HostError::Core(Error::HandoverChanged { changed }) = refused else {
-        panic!("expected what changed, got {refused:?}");
-    };
-
-    for id in [
-        format!("record:ticket:{}", late.id),
-        "terminal:new".to_owned(),
-        "terminal:old".to_owned(),
-        "service:tracker".to_owned(),
-    ] {
-        assert_eq!(
-            changed.iter().filter(|named| **named == id).count(),
-            1,
-            "{id}: {changed:?}"
-        );
-    }
-    assert_eq!(h.row(&id).phase, HandoverPhase::Review);
-    assert_eq!(h.row(&id).message_id, None);
-    assert!(h.to.opens().is_empty());
 }

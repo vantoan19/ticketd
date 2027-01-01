@@ -1,28 +1,24 @@
 //! Handing over a Discussion's Chat while the host runs it.
 
 use ticketd_core::{
-    AgentRequestState, BeginHandover, ContinueHandover, HandoverPhase, HandoverTiming, HandoverTo,
+    AgentRequestState, BeginHandover, HandoverPhase, HandoverTiming, HandoverTo, HandoverWait,
 };
 
 use super::*;
+use crate::settle::{hold, write_message};
 
 impl Fixture {
     /// The handover of the Chat the question was asked in, begun by stopping the
     /// answer under way and waited for until it can be reviewed.
     async fn stops_and_reviews(&self, to: HandoverTo) -> String {
-        let id = self
-            .host
-            .begin_handover(BeginHandover {
-                cancel_restart: None,
-                request_id: "handover".into(),
-                chat_id: self.chat.clone(),
-                to,
-                timing: HandoverTiming::Stop,
-            })
-            .await
-            .unwrap()
-            .id;
-        settle().await;
+        let begin = BeginHandover {
+            cancel_restart: None,
+            request_id: "handover".into(),
+            chat_id: self.chat.clone(),
+            to,
+            timing: HandoverTiming::Stop,
+        };
+        let id = hold(&self.host, &self.path, begin).await.id;
         end(&self.lead, "turn-1", TurnOutcome::Interrupted).await;
         tokio::time::timeout(Duration::from_secs(30), async {
             while self.phase(&id) != HandoverPhase::Review {
@@ -36,17 +32,8 @@ impl Fixture {
 
     /// Continue, and the adviser's program takes the message.
     async fn goes_on(&self, id: &str) {
-        let mut core = self.core();
-        let saved = core.save_chat_handover_draft(id, "Carry on.").unwrap();
-        let request = ContinueHandover {
-            draft_revision: saved.draft_revision,
-            handover_id: id.to_owned(),
-            request_id: "continue".into(),
-            text: "Carry on.".into(),
-            seen: core.chat_handover_review(id).unwrap().parts,
-            ..ContinueHandover::default()
-        };
-        self.host.continue_handover(request).await.unwrap();
+        write_message(&self.path, id, "Carry on.");
+        self.host.start_handover(id).await.unwrap();
         tokio::time::timeout(
             Duration::from_secs(30),
             self.adviser.wait_for_submissions(1),
@@ -162,23 +149,17 @@ impl Fixture {
     }
 
     async fn hands_over(&self, chat: &str, agent: &str, timing: HandoverTiming) -> String {
-        let id = self
-            .host
-            .begin_handover(BeginHandover {
-                cancel_restart: None,
-                request_id: format!("handover-{chat}"),
-                chat_id: chat.to_owned(),
-                to: HandoverTo {
-                    agent_id: Some(agent.to_owned()),
-                    ..HandoverTo::default()
-                },
-                timing,
-            })
-            .await
-            .unwrap()
-            .id;
-        settle().await;
-        id
+        let begin = BeginHandover {
+            cancel_restart: None,
+            request_id: format!("handover-{chat}"),
+            chat_id: chat.to_owned(),
+            to: HandoverTo {
+                agent_id: Some(agent.to_owned()),
+                ..HandoverTo::default()
+            },
+            timing,
+        };
+        hold(&self.host, &self.path, begin).await.id
     }
 
     async fn reviewable(&self, id: &str) {
@@ -205,17 +186,8 @@ async fn the_agent_who_takes_over_the_advice_answers_the_one_who_asked() {
     f.tick().await;
     assert_eq!(f.state("a1"), AdviceState::Asking);
 
-    let mut core = f.core();
-    let saved = core.save_chat_handover_draft(&id, "Carry on.").unwrap();
-    let request = ContinueHandover {
-        draft_revision: saved.draft_revision,
-        handover_id: id.clone(),
-        request_id: "continue".into(),
-        text: "Carry on.".into(),
-        seen: core.chat_handover_review(&id).unwrap().parts,
-        ..ContinueHandover::default()
-    };
-    f.host.continue_handover(request).await.unwrap();
+    write_message(&f.path, &id, "Carry on.");
+    f.host.start_handover(&id).await.unwrap();
     let arrived = f.adviser.wait_for_submissions(2);
     if tokio::time::timeout(Duration::from_secs(30), arrived)
         .await
@@ -262,22 +234,16 @@ async fn an_advisers_chat_cannot_go_on_once_the_asking_chat_was_stopped_to_hand_
     f.reviewable(&id).await;
 
     assert_eq!(f.state("a1"), AdviceState::Cancelled);
-    let mut core = f.core();
-    let saved = core.save_chat_handover_draft(&id, "Carry on.").unwrap();
-    let request = ContinueHandover {
-        draft_revision: saved.draft_revision,
-        handover_id: id.clone(),
-        request_id: "continue".into(),
-        text: "Carry on.".into(),
-        seen: core.chat_handover_review(&id).unwrap().parts,
-        ..ContinueHandover::default()
-    };
-    let refused = f
-        .host
-        .continue_handover(request)
-        .await
-        .unwrap_err()
-        .to_string();
+    write_message(&f.path, &id, "Carry on.");
+    f.host.start_handover(&id).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while f.core().chat_handover(&id).unwrap().waits != Some(HandoverWait::Gone) {
+            settle().await;
+        }
+    })
+    .await
+    .unwrap();
+    let refused = f.core().chat_handover(&id).unwrap().refusal.unwrap();
     assert!(refused.contains("withdrawn"), "{refused}");
     assert_eq!(f.phase(&id), HandoverPhase::Review);
 }
@@ -336,17 +302,8 @@ async fn an_open_question_keeps_its_limits_through_a_handoff_and_a_restart() {
     f.tick().await;
     assert_eq!(f.state("a1"), AdviceState::Asking);
 
-    let mut core = f.core();
-    let saved = core.save_chat_handover_draft(&id, "Carry on.").unwrap();
-    let request = ContinueHandover {
-        draft_revision: saved.draft_revision,
-        handover_id: id.clone(),
-        request_id: "continue".into(),
-        text: "Carry on.".into(),
-        seen: core.chat_handover_review(&id).unwrap().parts,
-        ..ContinueHandover::default()
-    };
-    f.host.continue_handover(request).await.unwrap();
+    write_message(&f.path, &id, "Carry on.");
+    f.host.start_handover(&id).await.unwrap();
     tokio::time::timeout(Duration::from_secs(30), f.adviser.wait_for_submissions(2))
         .await
         .unwrap();

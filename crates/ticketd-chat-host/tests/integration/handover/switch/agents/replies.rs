@@ -14,7 +14,7 @@ use ticketd_core::{
 use super::to;
 use crate::handover::switch::{Three, submissions, words};
 use crate::handover::{opener, turn};
-use crate::settle::settle;
+use crate::settle::{hold, settle};
 
 const ANSWER: &str = "ANSWER-MARKER: the retry can charge twice";
 
@@ -147,24 +147,17 @@ impl Advised {
     }
 
     async fn begins(&self, agent: &str, timing: HandoverTiming) -> String {
-        let handover = self
-            .h
-            .f
-            .host
-            .begin_handover(BeginHandover {
-                request_id: "review".to_owned(),
-                chat_id: self.h.f.chat.clone(),
-                to: HandoverTo {
-                    agent_id: Some(agent.to_owned()),
-                    ..HandoverTo::default()
-                },
-                timing,
-                cancel_restart: None,
-            })
-            .await
-            .unwrap();
-        settle(&self.h.f.host).await;
-        handover.id
+        let begin = BeginHandover {
+            request_id: "review".to_owned(),
+            chat_id: self.h.f.chat.clone(),
+            to: HandoverTo {
+                agent_id: Some(agent.to_owned()),
+                ..HandoverTo::default()
+            },
+            timing,
+            cancel_restart: None,
+        };
+        hold(&self.h.f.host, &self.h.f.path, begin).await.id
     }
 
     fn waiting(&self) -> Vec<ReplyStanding> {

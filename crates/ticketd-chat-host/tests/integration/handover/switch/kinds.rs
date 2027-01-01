@@ -9,7 +9,7 @@ use ticketd_core::{
     HandoverTo, NewAgentRequest, NewChat, Workspace, WriteRequest, WriteResult,
 };
 
-use super::super::settle;
+use super::super::{hold, sent_with, settle};
 use super::agents::to;
 use super::{Three, submissions, turn, words};
 
@@ -204,19 +204,14 @@ async fn a_todo_moved_before_its_answer_is_answered_once_after_a_restart() {
     let untouched = beside();
     h.f.send("Check the receipts.").await;
     h.takes("codex").await;
-    let id =
-        h.f.host
-            .begin_handover(BeginHandover {
-                cancel_restart: None,
-                request_id: "stop".into(),
-                chat_id: h.f.chat.clone(),
-                to: to(&reviewer, None),
-                timing: HandoverTiming::Stop,
-            })
-            .await
-            .unwrap()
-            .id;
-    settle(&h.f.host).await;
+    let begin = BeginHandover {
+        cancel_restart: None,
+        request_id: "stop".into(),
+        chat_id: h.f.chat.clone(),
+        to: to(&reviewer, None),
+        timing: HandoverTiming::Stop,
+    };
+    let id = hold(&h.f.host, &h.f.path, begin).await.id;
     h.emit(
         "codex",
         EventKind::TurnEnded {
@@ -248,20 +243,15 @@ async fn only_a_separate_stop_returns_a_todo_while_its_chat_changes_hands() {
         let row = h.given_a_todo(&h.f.chat);
         h.f.send("Check the receipts.").await;
         h.takes("codex").await;
-        let id =
-            h.f.host
-                .begin_handover(BeginHandover {
-                    cancel_restart: None,
-                    request_id: "stop".into(),
-                    chat_id: h.f.chat.clone(),
-                    to: to(&reviewer, None),
-                    timing: HandoverTiming::Stop,
-                })
-                .await
-                .unwrap()
-                .id;
-        settle(&h.f.host).await;
-        // The person's own Stop, while the Turn is still ending, cancels the handoff.
+        let begin = BeginHandover {
+            cancel_restart: None,
+            request_id: "stop".into(),
+            chat_id: h.f.chat.clone(),
+            to: to(&reviewer, None),
+            timing: HandoverTiming::Stop,
+        };
+        let id = hold(&h.f.host, &h.f.path, begin).await.id;
+        // The person's own Stop, while the Turn is still ending.
         if separately {
             h.f.host.stop(&h.f.chat).await.unwrap();
         }
@@ -276,8 +266,8 @@ async fn only_a_separate_stop_returns_a_todo_while_its_chat_changes_hands() {
         .await;
         if !separately {
             assert!(h.refreshed(&row).is_some(), "the handoff's own Stop");
-            h.f.host.cancel_handover(&id).await.unwrap();
         }
+        h.f.host.cancel_handover(&id).await.unwrap();
         settle(&h.f.host).await;
         assert_eq!(h.phase(&id), HandoverPhase::Cancelled);
         assert_eq!(h.refreshed(&row), None, "separately: {separately}");
@@ -415,19 +405,17 @@ async fn a_chat_started_for_an_agent_can_be_handed_over_but_not_only_switched() 
     ));
     h.says("codex", "Build the refund page.").await;
 
-    let switch =
-        h.f.host
-            .begin_handover(BeginHandover {
-                cancel_restart: None,
-                request_id: "switch".into(),
-                chat_id: h.f.chat.clone(),
-                to: HandoverTo {
-                    harness: Some("claude-code".into()),
-                    ..HandoverTo::default()
-                },
-                timing: HandoverTiming::Now,
-            })
-            .await;
+    let begin = BeginHandover {
+        cancel_restart: None,
+        request_id: "switch".into(),
+        chat_id: h.f.chat.clone(),
+        to: HandoverTo {
+            harness: Some("claude-code".into()),
+            ..HandoverTo::default()
+        },
+        timing: HandoverTiming::Now,
+    };
+    let switch = h.f.host.send_handover(sent_with(begin, "Carry on.")).await;
     assert!(switch.is_err(), "{switch:?}");
     assert_eq!(h.f.core().open_chat_handover(&h.f.chat).unwrap(), None);
 

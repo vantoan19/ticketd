@@ -8,16 +8,19 @@ use ticketd_core::{
     BeginHandover, HandoverPhase, HandoverTiming, HandoverTo, HeldChatMessage, harnesses::CODEX,
 };
 
-use super::super::{settle, turn};
+use super::super::{hold, settle, turn};
 use super::Handoff;
 
 const MARKER: &str = "HELD-MARKER publish the branch";
 
 impl Handoff {
-    /// A Chat in review with one message waiting for its earlier Agent.
+    /// A Chat handed over with one message that was waiting before the handoff.
     async fn holding() -> (Self, String) {
-        let (h, id) = Self::reviewing().await;
+        let h = Self::new().await;
+        h.f.send("Build the refund page.").await;
         h.f.send(MARKER).await;
+        let id = h.begin_when("handover", HandoverTiming::AfterTurn).await;
+        h.f.end_turn().await;
         h.continue_with(&id, "Check duplicate charges.").await;
         assert_eq!(h.row(&id).phase, HandoverPhase::Accepted);
         let held = h.held();
@@ -45,23 +48,17 @@ impl Handoff {
     }
 
     async fn begin_to(&self, request: &str, agent_id: String) -> String {
-        let handover = self
-            .f
-            .host
-            .begin_handover(BeginHandover {
-                cancel_restart: None,
-                request_id: request.to_owned(),
-                chat_id: self.f.chat.clone(),
-                to: HandoverTo {
-                    agent_id: Some(agent_id),
-                    ..HandoverTo::default()
-                },
-                timing: HandoverTiming::AfterTurn,
-            })
-            .await
-            .unwrap();
-        settle(&self.f.host).await;
-        handover.id
+        let begin = BeginHandover {
+            cancel_restart: None,
+            request_id: request.to_owned(),
+            chat_id: self.f.chat.clone(),
+            to: HandoverTo {
+                agent_id: Some(agent_id),
+                ..HandoverTo::default()
+            },
+            timing: HandoverTiming::AfterTurn,
+        };
+        hold(&self.f.host, &self.f.path, begin).await.id
     }
 
     async fn send_held(&self, command: &str) {
@@ -133,8 +130,7 @@ async fn nothing_but_the_person_sends_a_held_message() {
     let builder = h.agent("Builder", CODEX.key.clone());
     let back = h.begin_to("back", builder).await;
     h.assert_still_held("beginning a handoff back").await;
-    h.go_on(h.request(&back, "continue-back", "Back to you."))
-        .await;
+    h.continue_with(&back, "Back to you.").await;
     assert_eq!(h.row(&back).phase, HandoverPhase::Accepted);
     h.assert_still_held("handing back").await;
     assert_eq!(h.held()[0].to.agent_id, None);
@@ -148,10 +144,10 @@ async fn nothing_but_the_person_sends_a_held_message() {
 async fn a_finished_sub_agent_wakes_the_new_agent_without_the_held_message() {
     let h = Handoff::new().await;
     h.f.send("Build the refund page.").await;
-    h.f.end_turn().await;
+    h.f.send(MARKER).await;
     let second = h.agent("Second", CODEX.key.clone());
     let id = h.begin_to("to-second", second).await;
-    h.f.send(MARKER).await;
+    h.f.end_turn().await;
     h.continue_with(&id, "Check duplicate charges.").await;
     assert_eq!(h.row(&id).phase, HandoverPhase::Accepted);
     let woken_after = h.f.sent().len();

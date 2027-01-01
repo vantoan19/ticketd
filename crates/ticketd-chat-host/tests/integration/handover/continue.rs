@@ -12,13 +12,14 @@ use ticketd_chat_host::{
     SessionStart, SettingKey, SettingOutcome, SteeringBehavior, Submission, TurnOutcome,
 };
 use ticketd_core::{
-    AgentChanges, BeginHandover, ChatHandover, ChatItem, ContinueHandover, HandoverPhase,
-    HandoverTiming, HandoverTo, RunsWith,
+    AgentChanges, BeginHandover, ChatHandover, ChatItem, HandoverPhase, HandoverTiming, HandoverTo,
+    HandoverWait, RunsWith,
 };
 use ticketd_test_support::chat::{FakeAdapter, SubmitReply, Written};
 
 use super::{
-    Fixture, address_as_the_desktop_does, host_with, opener, recorded, settings, settle, turn,
+    Fixture, address_as_the_desktop_does, hold, host_with, opener, recorded, settings, settle,
+    turn, write_message,
 };
 
 #[path = "recovery.rs"]
@@ -160,23 +161,17 @@ impl Handoff {
     }
 
     async fn begin_when(&self, request: &str, timing: HandoverTiming) -> String {
-        let handover = self
-            .f
-            .host
-            .begin_handover(BeginHandover {
-                cancel_restart: None,
-                request_id: request.to_owned(),
-                chat_id: self.f.chat.clone(),
-                to: HandoverTo {
-                    agent_id: Some(self.reviewer.clone()),
-                    ..HandoverTo::default()
-                },
-                timing,
-            })
-            .await
-            .unwrap();
-        settle(&self.f.host).await;
-        handover.id
+        let begin = BeginHandover {
+            cancel_restart: None,
+            request_id: request.to_owned(),
+            chat_id: self.f.chat.clone(),
+            to: HandoverTo {
+                agent_id: Some(self.reviewer.clone()),
+                ..HandoverTo::default()
+            },
+            timing,
+        };
+        hold(&self.f.host, &self.f.path, begin).await.id
     }
 
     /// The Chat has had one finished Turn and is in review.
@@ -188,27 +183,19 @@ impl Handoff {
         (h, id)
     }
 
-    fn request(&self, id: &str, request: &str, text: &str) -> ContinueHandover {
-        let mut core = self.f.core();
-        let saved = core.save_chat_handover_draft(id, text).unwrap();
-        ContinueHandover {
-            draft_revision: saved.draft_revision,
-            handover_id: id.to_owned(),
-            request_id: request.to_owned(),
-            text: text.to_owned(),
-            seen: core.chat_handover_review(id).unwrap().parts,
-            ..ContinueHandover::default()
-        }
+    fn message(&self, id: &str, text: &str) {
+        write_message(&self.f.path, id, text);
     }
 
-    async fn go_on(&self, request: ContinueHandover) -> ChatHandover {
-        let handover = self.f.host.continue_handover(request).await.unwrap();
+    /// The person's click on the waiting message.
+    async fn go_on(&self, id: &str) {
+        self.f.host.start_handover(id).await.unwrap();
         settle(&self.f.host).await;
-        handover
     }
 
-    async fn continue_with(&self, id: &str, text: &str) -> ChatHandover {
-        self.go_on(self.request(id, "continue", text)).await
+    async fn continue_with(&self, id: &str, text: &str) {
+        self.message(id, text);
+        self.go_on(id).await;
     }
 
     /// Waits for the message itself: with somebody else writing to the Workspace it
@@ -264,11 +251,12 @@ impl Handoff {
         self.f.core().chat_handover(id).unwrap()
     }
 
-    /// The source has the Chat again, nothing was sent, and the review waits with the
-    /// text and the reason.
-    async fn assert_given_back(&self, id: &str, reason: &str) {
+    /// The source has the Chat again, nothing was sent, and the message waits with the
+    /// reason.
+    async fn assert_given_back(&self, id: &str, why: HandoverWait, reason: &str) {
         let row = self.row(id);
         assert_eq!(row.phase, HandoverPhase::Review, "{row:?}");
+        assert_eq!(row.waits, Some(why), "{row:?}");
         assert_eq!(row.draft, "Check duplicate charges.");
         assert_eq!(row.message_id, None);
         let kept = row.refusal.unwrap_or_default();
@@ -404,54 +392,36 @@ async fn a_stop_after_the_write_keeps_the_queue_paused_after_acceptance() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn repeating_continue_sends_nothing_more_also_after_the_chat_was_given_back() {
+async fn clicking_twice_sends_once() {
     let (h, id) = Handoff::reviewing().await;
-    let request = h.request(&id, "continue", "Check duplicate charges.");
+    h.message(&id, "Check duplicate charges.");
 
-    h.go_on(request.clone()).await;
-    h.go_on(request.clone()).await;
+    h.go_on(&id).await;
+    h.go_on(&id).await;
 
     assert_eq!(h.received().len(), 1);
     assert_eq!(h.to.opens().len(), 1);
-
-    let (h, id) = Handoff::reviewing().await;
-    h.to.fail_next_open(problem("The program is missing."));
-    let request = h.request(&id, "continue", "Check duplicate charges.");
-    h.go_on(request.clone()).await;
-    h.go_on(request).await;
-
-    assert_eq!(h.row(&id).phase, HandoverPhase::Review);
-    assert_eq!(h.received().len(), 0);
 }
 
 #[tokio::test(start_paused = true)]
 async fn of_two_windows_only_one_sends() {
     let (h, id) = Handoff::reviewing().await;
-    let one = h.request(&id, "one", "Check duplicate charges.");
-    let mut two = one.clone();
-    two.request_id = "two".to_owned();
+    h.message(&id, "Check duplicate charges.");
 
-    let (one, two) = tokio::join!(
-        h.f.host.continue_handover(one),
-        h.f.host.continue_handover(two)
-    );
+    let (one, two) = tokio::join!(h.f.host.start_handover(&id), h.f.host.start_handover(&id));
     h.arrives(&id).await;
 
-    assert!(one.is_ok() != two.is_ok(), "{one:?} {two:?}");
+    assert!(one.is_ok() && two.is_ok(), "{one:?} {two:?}");
     assert_eq!(h.received().len(), 1);
 }
 
 #[tokio::test(start_paused = true)]
 async fn cancel_and_continue_at_once_leave_one_of_them_done() {
     let (h, id) = Handoff::reviewing().await;
-    let request = h.request(&id, "continue", "Check duplicate charges.");
+    h.message(&id, "Check duplicate charges.");
 
-    let (continued, cancelled) = tokio::join!(
-        h.f.host.continue_handover(request),
-        h.f.host.cancel_handover(&id)
-    );
-    assert!(continued.is_ok() != cancelled.is_ok());
-    let sent = usize::from(continued.is_ok());
+    let (_, cancelled) = tokio::join!(h.f.host.start_handover(&id), h.f.host.cancel_handover(&id));
+    let sent = usize::from(cancelled.is_err());
     if sent == 1 {
         h.arrives(&id).await;
     }
@@ -494,11 +464,9 @@ async fn a_stop_while_the_destination_opens_gives_the_chat_back_and_it_can_conti
     settle(&h.f.host).await;
 
     assert!(h.received().is_empty());
-    h.assert_given_back(&id, "You stopped it before it was sent.")
-        .await;
+    h.assert_given_back(&id, HandoverWait::Stopped, "").await;
 
-    h.go_on(h.request(&id, "again", "Check duplicate charges."))
-        .await;
+    h.go_on(&id).await;
     assert_eq!(h.received_text(), ["Check duplicate charges."]);
 }
 
@@ -518,7 +486,7 @@ async fn a_stop_after_the_attempt_and_before_the_write_gives_the_chat_back() {
     settle(&h.f.host).await;
 
     assert!(h.received().is_empty());
-    h.assert_given_back(&id, "").await;
+    h.assert_given_back(&id, HandoverWait::Stopped, "").await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -530,13 +498,16 @@ async fn a_destination_that_cannot_open_gives_the_chat_back_with_the_reason() {
     settle(&h.f.host).await;
 
     assert!(h.received().is_empty());
-    h.assert_given_back(&id, "Reviewer couldn't start: No seat left.")
-        .await;
+    h.assert_given_back(
+        &id,
+        HandoverWait::Refused,
+        "Reviewer couldn't start: No seat left.",
+    )
+    .await;
 
     // Repaired, the next try is not told the old reason, and its follow-up goes out:
     // nobody pressed Stop.
-    h.go_on(h.request(&id, "again", "Check duplicate charges."))
-        .await;
+    h.go_on(&id).await;
     assert_eq!(h.row(&id).phase, HandoverPhase::Accepted);
     h.f.send("A follow-up.").await;
     h.end_destination_turn().await;
@@ -552,8 +523,7 @@ async fn a_follow_up_to_a_second_try_goes_out_by_itself() {
     h.to.fail_next_open(problem("No seat left."));
     h.continue_with(&id, "Check duplicate charges.").await;
     let open = h.to.hold_next_open();
-    h.go_on(h.request(&id, "again", "Check duplicate charges."))
-        .await;
+    h.go_on(&id).await;
 
     h.f.send("A follow-up.").await;
     open.send(()).unwrap();
@@ -575,16 +545,12 @@ async fn a_refused_message_gives_the_chat_back_and_is_not_tried_again_by_itself(
     settle(&h.f.host).await;
 
     assert_eq!(h.received().len(), 1);
-    h.assert_given_back(&id, "Not today.").await;
+    h.assert_given_back(&id, HandoverWait::Refused, "Not today.")
+        .await;
 
-    // The window that asked repeats itself: that request has had its one try.
-    let repeat = ContinueHandover {
-        handover_id: id.clone(),
-        request_id: "continue".to_owned(),
-        text: "Check duplicate charges.".to_owned(),
-        ..ContinueHandover::default()
-    };
-    h.go_on(repeat).await;
+    // Looking again is no second try: only the person's click is.
+    h.f.host.check_handover(&h.f.chat).await.unwrap();
+    settle(&h.f.host).await;
     assert_eq!(h.received().len(), 1);
 }
 
@@ -604,7 +570,7 @@ async fn quitting_while_the_destination_opens_leaves_the_review_after_the_next_s
     settle(&h.f.host).await;
 
     assert!(h.received().is_empty());
-    h.assert_given_back(&id, "before it was sent.").await;
+    h.assert_given_back(&id, HandoverWait::Reopened, "").await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -620,8 +586,12 @@ async fn a_destination_that_starts_too_late_gives_the_chat_back_by_itself() {
     settle(&h.f.host).await;
 
     assert!(h.received().is_empty());
-    h.assert_given_back(&id, "did not finish starting in time.")
-        .await;
+    h.assert_given_back(
+        &id,
+        HandoverWait::Refused,
+        "did not finish starting in time.",
+    )
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -642,7 +612,8 @@ async fn an_unconfirmed_destination_exit_keeps_the_handoff_starting_until_checke
     h.f.host.check_handover(&h.f.chat).await.unwrap();
     settle(&h.f.host).await;
 
-    h.assert_given_back(&id, "Not today.").await;
+    h.assert_given_back(&id, HandoverWait::Refused, "Not today.")
+        .await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -709,8 +680,8 @@ async fn a_busy_workspace_does_not_leave_the_handoff_starting() {
     let (h, id) = Handoff::reviewing().await;
     h.to.script_submit(SubmitReply::Reject("Not today.".into()));
     let close = h.to.hold_next_close();
-    let request = h.request(&id, "continue", "Check duplicate charges.");
-    h.f.host.continue_handover(request).await.unwrap();
+    h.message(&id, "Check duplicate charges.");
+    h.f.host.start_handover(&id).await.unwrap();
     // Not `settle`: it can wait for a save that only shows after the close, and by then
     // the host has given the close up.
     let closing = async {
@@ -732,7 +703,8 @@ async fn a_busy_workspace_does_not_leave_the_handoff_starting() {
     tokio::time::sleep(std::time::Duration::from_secs(60)).await;
     settle(&h.f.host).await;
 
-    h.assert_given_back(&id, "Not today.").await;
+    h.assert_given_back(&id, HandoverWait::Refused, "Not today.")
+        .await;
 
     // The source's own program answers next: nothing was left marked as broken.
     h.f.host.cancel_handover(&id).await.unwrap();
@@ -761,8 +733,7 @@ async fn an_earlier_agent_invited_back_gets_a_fresh_session_and_only_that_messag
     h.reviewer = builder;
 
     let back = h.begin("back").await;
-    h.go_on(h.request(&back, "again", "Fix what was found."))
-        .await;
+    h.continue_with(&back, "Fix what was found.").await;
 
     assert_eq!(
         h.f.sent(),
@@ -826,10 +797,10 @@ async fn what_a_trashed_destination_reports_while_closing_is_not_saved_as_the_so
 #[tokio::test(start_paused = true)]
 async fn trash_then_continue_sends_nothing() {
     let (h, id) = Handoff::reviewing().await;
-    let request = h.request(&id, "continue", "Check duplicate charges.");
+    h.message(&id, "Check duplicate charges.");
 
     h.f.host.trash(&h.f.chat).await.unwrap();
-    assert!(h.f.host.continue_handover(request).await.is_err());
+    assert!(h.f.host.start_handover(&id).await.is_err());
     settle(&h.f.host).await;
 
     assert!(h.to.opens().is_empty());
@@ -902,7 +873,8 @@ async fn a_permission_narrowed_during_the_hold_survives_a_handoff_that_comes_bac
     h.to.script_submit(SubmitReply::Reject("Not today.".into()));
     h.continue_with(&id, "Check duplicate charges.").await;
     settle(&h.f.host).await;
-    h.assert_given_back(&id, "Not today.").await;
+    h.assert_given_back(&id, HandoverWait::Refused, "Not today.")
+        .await;
 
     h.f.host.cancel_handover(&id).await.unwrap();
     h.f.send("Carry on.").await;
@@ -924,11 +896,11 @@ async fn a_permission_narrowed_during_the_hold_survives_a_restart() {
     assert_eq!(allowed(&opened), r#"{"permission":"ask"}"#);
 }
 
-mod draft;
 #[path = "guests.rs"]
 mod guests;
 #[path = "held.rs"]
 mod held;
+mod send;
 
 #[path = "shared.rs"]
 mod shared;
