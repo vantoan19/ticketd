@@ -3,7 +3,11 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { useLayoutEffect } from "react";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { TicketTypesPage } from "@/features/settings/pages/TicketTypesPage";
-import type { SetupRequest, TicketType } from "@/lib/api/ticket-types";
+import type {
+  SetupPreview,
+  SetupRequest,
+  TicketType,
+} from "@/lib/api/ticket-types";
 import { installWidthQueries } from "@/lib/width-queries";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { bridgeDefault } from "@/test/bridge-defaults";
@@ -20,6 +24,7 @@ const sample: TicketType[] = [
     instructions:
       "Reproduce the reported behavior. Find the cause and verify the fix against the same steps.",
     agent_id: "folio",
+    workflow_id: null,
   },
   {
     id: "feature",
@@ -30,6 +35,7 @@ const sample: TicketType[] = [
     description: "",
     instructions: "",
     agent_id: null,
+    workflow_id: null,
   },
   {
     id: "task",
@@ -40,6 +46,7 @@ const sample: TicketType[] = [
     description: "",
     instructions: "",
     agent_id: null,
+    workflow_id: null,
   },
   {
     id: "qa",
@@ -50,6 +57,7 @@ const sample: TicketType[] = [
     description: "",
     instructions: "",
     agent_id: null,
+    workflow_id: null,
   },
   {
     id: "design",
@@ -60,6 +68,7 @@ const sample: TicketType[] = [
     description: "",
     instructions: "",
     agent_id: null,
+    workflow_id: null,
   },
 ];
 
@@ -87,9 +96,38 @@ const sampleFields = ["Severity", "Environment", "Build"].map((name) => ({
   kept: 0,
 }));
 
-function Settings({ firstType = false }: { firstType?: boolean }) {
+const conversionOffer = { group_name: "Type", ticket_count: 8, tag_count: 2 };
+const conversionRows: NonNullable<SetupPreview["tag_conversion"]>["tags"] = [
+  {
+    tag_id: "bug-tag",
+    name: "bug",
+    ticket_count: 5,
+    field_count: 1,
+    automation_count: 1,
+    keeps_chosen_type_count: 0,
+    decision: { kind: "existing_type", type_id: "bug" },
+  },
+  {
+    tag_id: "test-tag",
+    name: "test",
+    ticket_count: 3,
+    field_count: 0,
+    automation_count: 0,
+    keeps_chosen_type_count: 1,
+    decision: null,
+  },
+];
+
+function Settings({
+  firstType = false,
+  offerConversion = false,
+}: {
+  firstType?: boolean;
+  offerConversion?: boolean;
+}) {
   useLayoutEffect(() => {
     let types = firstType ? [] : [...sample];
+    let converted = false;
     const counts: Record<string, number> = firstType
       ? {}
       : {
@@ -102,7 +140,7 @@ function Settings({ firstType = false }: { firstType?: boolean }) {
     let fields = firstType ? [] : [...sampleFields];
     const undo = new Map<
       string,
-      { types: TicketType[]; fields: typeof fields }
+      { types: TicketType[]; fields: typeof fields; converted: boolean }
     >();
     function setup() {
       return { ticket_types: types };
@@ -117,8 +155,14 @@ function Settings({ firstType = false }: { firstType?: boolean }) {
         case "workflow_setup":
           return setup();
         case "workflow_counts":
-          return { ticket_types: counts };
-        case "preview_setup":
+          return {
+            ticket_types: counts,
+            ...(offerConversion &&
+              !converted && { tag_conversion_offer: conversionOffer }),
+          };
+        case "preview_setup": {
+          const choices =
+            operation?.kind === "take_tags" ? operation.choices : null;
           return {
             basis: "preview",
             affected_tickets:
@@ -137,12 +181,28 @@ function Settings({ firstType = false }: { firstType?: boolean }) {
                 ]
               : [],
             inactive_devices: [],
+            ...(choices && {
+              tag_conversion: {
+                offer: conversionOffer,
+                ready: choices.length === conversionRows.length,
+                tags: conversionRows.map((row) => ({
+                  ...row,
+                  decision:
+                    choices.find(({ tag_id }) => tag_id === row.tag_id)
+                      ?.decision ?? row.decision,
+                })),
+              },
+            }),
           };
+        }
         case "change_setup": {
           if (!operation) throw new Error("Choose a ticket type.");
           const id = crypto.randomUUID();
-          undo.set(id, { types, fields });
-          if (operation.kind === "delete_type") {
+          undo.set(id, { types, fields, converted });
+          if (
+            operation.kind === "delete_type" ||
+            operation.kind === "turn_type_back_into_tag"
+          ) {
             types = types.filter((type) => type.id !== operation.id);
           } else if (operation.kind === "save_type") {
             if (
@@ -177,9 +237,42 @@ function Settings({ firstType = false }: { firstType?: boolean }) {
                   description: "",
                   instructions: "",
                   agent_id: null,
+                  workflow_id: null,
                 },
               ];
             }
+          } else if (operation.kind === "take_tags") {
+            for (const { tag_id, decision } of operation.choices) {
+              const row = conversionRows.find((row) => row.tag_id === tag_id);
+              if (!row) continue;
+              if (decision.kind === "new_type") {
+                types = [
+                  ...types,
+                  {
+                    id: tag_id,
+                    name: decision.name,
+                    color: "neutral",
+                    icon: "",
+                    about: "",
+                    description: "",
+                    instructions: "",
+                    agent_id: null,
+                    workflow_id: null,
+                    took_tags: [row.name],
+                  },
+                ];
+              } else if (decision.kind === "existing_type") {
+                types = types.map((type) =>
+                  type.id === decision.type_id
+                    ? {
+                        ...type,
+                        took_tags: [...(type.took_tags ?? []), row.name],
+                      }
+                    : type,
+                );
+              }
+            }
+            converted = true;
           } else if (operation.kind === "set_type_fields") {
             fields = fields.map((field) => ({
               ...field,
@@ -200,7 +293,7 @@ function Settings({ firstType = false }: { firstType?: boolean }) {
         }
         case "undo_setup": {
           const previous = change ? undo.get(change) : undefined;
-          if (previous) ({ types, fields } = previous);
+          if (previous) ({ types, fields, converted } = previous);
           return { setup: setup(), restored_tickets: 0, skipped_tickets: [] };
         }
         case "agent_list":
@@ -216,10 +309,10 @@ function Settings({ firstType = false }: { firstType?: boolean }) {
       stop();
       clearMocks();
     };
-  }, [firstType]);
+  }, [firstType, offerConversion]);
 
   return (
-    <TestReads key={String(firstType)}>
+    <TestReads key={`${firstType}:${offerConversion}`}>
       <div className="relative flex h-dvh flex-col bg-surface">
         <StatusLineRegion>
           <div className="settings-page">
@@ -276,6 +369,26 @@ export const FirstTicketType: Story = {
       description: {
         story:
           "Use New type to make the first ticket type. A warning names the computer that needs an update. Create type again to continue, or cancel to leave the Workspace as it was.",
+      },
+    },
+  },
+};
+
+export const ConvertTypeTags: Story = {
+  args: { offerConversion: true },
+  tags: [
+    "canonical",
+    "manifest",
+    "intent-convert-type-tags",
+    "intent-review-tag-migration",
+    "source:apps/desktop/src/features/settings/pages/TagConversionOffer.tsx",
+    "check:apps/desktop/src/features/settings/pages/TicketTypesPage.test.tsx",
+  ],
+  parameters: {
+    docs: {
+      description: {
+        story:
+          "Review what each Type tag becomes. Choose an existing type, name a new one, or leave the tag as it is. Apply the reviewed changes together and use Undo to bring back the offer.",
       },
     },
   },

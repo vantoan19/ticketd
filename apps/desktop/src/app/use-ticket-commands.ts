@@ -1,3 +1,4 @@
+import { isConvertedTicketTag } from "@/lib/api/ticket-tag-groups";
 import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
 import {
   useContext,
@@ -238,7 +239,7 @@ export function useTicketCommands({
     if (scope === "Plan")
       options = planAssignmentChoices(plans, ticket.plan_id);
     if (scope === "Tags" && tagRead.vocabulary)
-      options = ticketTagChoices(ticket.tags, tags, tagRead.vocabulary);
+      options = ticketTagChoices(ticket.tags, tags, tagRead.vocabulary, true);
     if (scope === "Reminder")
       options = [
         ...presets.map((p) => ({ value: p.key, label: p.label })),
@@ -254,6 +255,7 @@ export function useTicketCommands({
     scope === "Tags" &&
     tagRead.vocabulary &&
     query.trim() &&
+    !isConvertedTicketTag(tagRead.vocabulary, query) &&
     !options.some(
       (option) => option.label.toLowerCase() === query.trim().toLowerCase(),
     )

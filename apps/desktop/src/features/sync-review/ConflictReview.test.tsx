@@ -17,6 +17,7 @@ import {
 } from "@/lib/sync-review-api";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { deferred } from "@/lib/workspace-reads/test-support";
+import { fillWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { renderWithReads as render } from "@/test/render-with-reads";
 import { ConflictReview } from "./ConflictReview";
@@ -769,4 +770,73 @@ test("values that changed on one record leave the picks on another", async () =>
   expect(
     (await screen.findByRole("radio", done)).getAttribute("aria-checked"),
   ).toBe("true");
+});
+
+test("a classification conflict shows a ticket type and a legacy tag as read-only choices", async () => {
+  const entry = { ...summary, fields: ["ticket_classification"] };
+  vi.mocked(syncReview.conflicts).mockResolvedValue([entry]);
+  vi.mocked(syncReview.conflict).mockResolvedValue({
+    ...conflict,
+    fields: [
+      {
+        ...conflict.fields[0]!,
+        field: "ticket_classification",
+        local: JSON.stringify({ chosen: "bug-type", alias: null }),
+        remote: JSON.stringify({ chosen: null, alias: ["Type", "feature"] }),
+      },
+    ],
+  });
+  render(<ConflictReview conflict={entry} onClose={onClose} />, {
+    wrapper: ({ children }) => (
+      <TestReads
+        primed={{
+          fills: [
+            fillWorkflowSetup({
+              ticket_types: [
+                {
+                  id: "bug-type",
+                  name: "Bug",
+                  color: "red",
+                  icon: "bug",
+                  about: "",
+                  description: "",
+                  agent_id: null,
+                  instructions: "",
+                  workflow_id: null,
+                },
+              ],
+              workflows: [],
+            }),
+          ],
+        }}
+      >
+        {children}
+      </TestReads>
+    ),
+  });
+
+  await screen.findByRole("radio", {
+    name: "Ticket type from this desktop: Bug",
+  });
+  fireEvent.click(
+    screen.getByRole("radio", {
+      name: "Ticket type from Studio desktop: feature",
+    }),
+  );
+  expect(screen.queryByRole("button", { name: "Edit instead" })).toBeNull();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(syncReview.resolve).toHaveBeenCalledWith(
+      { kind: "ticket", id: "guid-12" },
+      [
+        {
+          field: "ticket_classification",
+          choice: "remote",
+          detected_at: shown,
+        },
+      ],
+      expect.any(String),
+    ),
+  );
 });
