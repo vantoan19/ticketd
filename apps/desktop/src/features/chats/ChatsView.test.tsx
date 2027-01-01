@@ -5859,18 +5859,20 @@ test("a finished Turn opens at the unread Step even though it normally folds", a
   ).toBeTruthy();
 });
 
-test("reading a trailing file-only report clears its divider on the next visit", async () => {
-  vi.spyOn(document, "hasFocus").mockReturnValue(true);
-  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(0, 0, 100, 40),
-  );
-  const client = await open(
-    one({ id: "c1", title: "Trailing files", read_through: "r1" }, [
-      youSaid,
-      turnTiming("completed", "2026-11-10T10:03:00Z"),
-      inTurn(reply("r1", "Here is the change.")),
-      {
+test.each([
+  { order: "after", items: ["r1", "files"], marker: / · 1 changed file$/ },
+  { order: "before", items: ["files", "r1"], marker: / · 1 message$/ },
+])(
+  "reading a file report recorded $order the reply clears the divider on the next visit",
+  async ({ order, items, marker: label }) => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 100, 40),
+    );
+    const recorded: Record<string, TranscriptItem> = {
+      r1: inTurn(reply("r1", "Here is the change.")),
+      files: {
         id: "files",
         at: "",
         kind: "files",
@@ -5891,26 +5893,40 @@ test("reading a trailing file-only report clears its divider on the next visit",
           },
         ],
       },
-    ]),
-  );
-  const marker = await screen.findByRole("separator", {
-    name: / · 1 changed file$/,
-  });
-  expect(
-    conversation()
-      .getByText("Here is the change.")
-      .compareDocumentPosition(marker) & Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
-  await waitFor(() => expect(client.readThroughs.at(-1)).toBe("files"));
-  openMenu("Chat actions");
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Close Chat" }));
-  await screen.findByRole("heading", { name: "What should we work on?" });
-  fireEvent.click(
-    await screen.findByRole("button", { name: /^Trailing files/ }),
-  );
-  expect(await screen.findByText("Here is the change.")).toBeTruthy();
-  expect(screen.queryByRole("separator", { name: /changed file/ })).toBeNull();
-});
+    };
+    const client = await open(
+      one({ id: "c1", title: "Read report", read_through: items[0] }, [
+        youSaid,
+        turnTiming("completed", "2026-11-10T10:03:00Z"),
+        ...items.map((id) => recorded[id]!),
+      ]),
+    );
+    const marker = await screen.findByRole("separator", {
+      name: label,
+    });
+    expect(
+      conversation()
+        .getByText("Here is the change.")
+        .compareDocumentPosition(marker) &
+        (order === "after"
+          ? Node.DOCUMENT_POSITION_FOLLOWING
+          : Node.DOCUMENT_POSITION_PRECEDING),
+    ).toBeTruthy();
+    await waitFor(() => expect(client.readThroughs.at(-1)).toBe(items[1]), {
+      timeout: 3000,
+    });
+    openMenu("Chat actions");
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Close Chat" }),
+    );
+    await screen.findByRole("heading", { name: "What should we work on?" });
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Read report/ }),
+    );
+    expect(await screen.findByText("Here is the change.")).toBeTruthy();
+    expect(screen.queryByRole("separator", { name: label })).toBeNull();
+  },
+);
 
 test("a response is saved as a Document only when asked", async () => {
   const client = await open(
