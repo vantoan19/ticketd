@@ -431,3 +431,116 @@ async fn what_is_listed_is_what_the_calls_answer_and_the_agent_before_gets_nothi
     ));
     registry.shutdown_all().await;
 }
+
+#[tokio::test]
+async fn waiting_handover_stops_when_an_omitted_plan_terminal_becomes_visible() {
+    waiting_terminal_access_case(Some(true)).await;
+}
+
+#[tokio::test]
+async fn waiting_handover_stops_when_an_omitted_plan_terminal_becomes_hidden() {
+    waiting_terminal_access_case(Some(false)).await;
+}
+
+#[tokio::test]
+async fn waiting_handover_stops_when_the_approved_terminal_list_is_missing() {
+    waiting_terminal_access_case(None).await;
+}
+
+async fn waiting_terminal_access_case(hidden_at_send: Option<bool>) {
+    let f = fixture_for("codex", "antigravity");
+    (f.open)()
+        .unwrap()
+        .cancel_chat_handover(&f.handover)
+        .unwrap();
+    let registry = registry(Arc::clone(&f.open));
+    let terminal = f
+        .terminal(&registry, MainObjectOwner::Plan { id: f.plan.clone() })
+        .await;
+    if let Some(hidden) = hidden_at_send {
+        registry.set_hidden_from_agents(&terminal, hidden).unwrap();
+    }
+    let owners = resolve_allowed_owners(&f.open, &f.chat).unwrap();
+    let session =
+        ticketd_core::WorkspaceSession::for_file(f.dir.path().join("workspace.sqlite3")).unwrap();
+    let from = FakeAdapter::codex();
+    let to = FakeAdapter::new(
+        &ANTIGRAVITY,
+        Capabilities {
+            steering: Capability::Unknown {
+                reason: String::new(),
+            },
+        },
+    );
+    let host = ChatHost::new(
+        Arc::new(move || session.workspace()),
+        vec![Arc::new(from.clone()), Arc::new(to.clone())],
+    )
+    .unwrap();
+    host.send(&f.chat, None, "Build it.", SendMode::Auto)
+        .await
+        .unwrap();
+    until("the source is working", || {
+        (f.open)()
+            .unwrap()
+            .chat(&f.chat)
+            .unwrap()
+            .active_turn
+            .is_some()
+    })
+    .await;
+
+    let text = "Check the retry path.";
+    let saved = host
+        .send_handover(SendHandover {
+            begin: BeginHandover {
+                request_id: "wait-for-source".into(),
+                chat_id: f.chat.clone(),
+                to: HandoverTo {
+                    harness: Some("antigravity".into()),
+                    ..HandoverTo::default()
+                },
+                timing: HandoverTiming::AfterTurn,
+                cancel_restart: None,
+            },
+            text: text.into(),
+            files: Vec::new(),
+            left_out: vec![format!("chat:{}:record:plan:{}", f.chat, f.plan)],
+            edits: Vec::new(),
+            account: None,
+            links: Vec::new(),
+            desktop_access: HandoverDesktopAccess {
+                terminal_observations: hidden_at_send.map(|_| terminal_observations(&registry)),
+                ..HandoverDesktopAccess::default()
+            },
+        })
+        .await
+        .unwrap();
+    assert_eq!(saved.phase, HandoverPhase::Waiting);
+    if let Some(hidden) = hidden_at_send {
+        assert_eq!(registry.list_for_owners(&owners).is_empty(), hidden);
+        registry.set_hidden_from_agents(&terminal, !hidden).unwrap();
+        assert_eq!(registry.list_for_owners(&owners).is_empty(), !hidden);
+    }
+    assert!(
+        from.emit(EventKind::TurnEnded {
+            turn: NativeTurnId::new("turn-1"),
+            outcome: TurnOutcome::Completed,
+            submissions: Vec::new(),
+        })
+        .await
+    );
+    let read = || (f.open)().unwrap().chat_handover(&saved.id).unwrap();
+    until("the host held or delivered the handoff", || {
+        let row = read();
+        row.waits.is_some() || row.phase == HandoverPhase::Accepted
+    })
+    .await;
+    registry.shutdown_all().await;
+
+    let row = read();
+    assert_eq!(row.waits, Some(HandoverWait::Changed), "{row:?}");
+    assert!(row.refusal.as_deref().unwrap().contains("Terminal access"));
+    assert_eq!(row.draft, text);
+    assert!(to.opens().is_empty());
+}
