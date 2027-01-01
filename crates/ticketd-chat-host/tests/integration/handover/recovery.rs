@@ -234,16 +234,19 @@ fn durable(path: &std::path::Path, source: &FakeAdapter, destination: &FakeAdapt
 
 /// The process that dies: it sends the message while it can write, hears that the
 /// destination has it while it cannot, and ends once the journal holds that.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test(start_paused = true)]
 async fn hear_of_the_delivery_then_exit() {
     let Some(told) = std::env::var_os(DIES_IN) else {
         return;
     };
     let (mut h, id) = Handoff::reviewing().await;
     h.f.host.quit().await;
+    // The journal is written by the wall clock, so the rest runs by it too.
+    tokio::time::resume();
     h.f.host = durable(&h.f.path, &h.f.fake, &h.to);
     h.to.script_submit(SubmitReply::Timeout);
     h.continue_with(&id, TEXT).await;
+    h.arrives(&id).await;
     assert_eq!(h.row(&id).phase, HandoverPhase::Sending);
     let submission = h.received().remove(0).submission;
     let writer = busy(&h);
