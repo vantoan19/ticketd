@@ -19,6 +19,7 @@ use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 use crate::{Addressing, ContextSection, ContextSectionKind, Error, Workspace};
 
 mod access;
+mod account;
 mod brief;
 mod claim;
 mod commands;
@@ -37,6 +38,9 @@ pub use access::{
     HandoverAccess, HandoverAccessSnapshot, HandoverDesktopAccess, HandoverFolder, HandoverService,
     HandoverServiceState, HandoverServiceView, HandoverTerminal, HandoverWorktree,
 };
+pub use account::HandoverAccountBinding;
+pub use account::broader_permission as handover_has_broader_permission;
+pub(crate) use account::forget_account_bindings;
 pub use brief::{
     BriefEdit, BriefKind, BriefOmission, BriefRoom, BriefSection, BriefSource, HandoverBrief,
     LeftOut,
@@ -236,6 +240,19 @@ pub(crate) const STORAGE: Storage = Storage {
                      WHERE waits IS NOT NULL AND wait_revision IS NULL;",
                 )?;
                 Ok(())
+            },
+            tables: &[],
+        },
+        Migration {
+            id: "chats.handover-account-binding",
+            requires: &["chats.handover"],
+            apply: |tx| {
+                crate::format::add_column_if_missing(
+                    tx,
+                    "chat_handovers",
+                    "account_binding",
+                    "TEXT",
+                )
             },
             tables: &[],
         },
