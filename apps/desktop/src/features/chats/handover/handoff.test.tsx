@@ -1169,7 +1169,7 @@ test("a refused handoff keeps quoted and mentioned records in the draft", async 
     await waitFor(() =>
       expect(preview).toHaveBeenCalledWith(expect.objectContaining(expected)),
     );
-    await screen.findByText(/The destination is unavailable/);
+    await screen.findByText("Couldn't send the message");
     expect(box().value).toBe(record.reference);
   } finally {
     act(() => clearQuotes("c1"));
