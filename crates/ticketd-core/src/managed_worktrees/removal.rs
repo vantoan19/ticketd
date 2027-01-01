@@ -12,11 +12,10 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::{
-    Creation, StoredWorktree, WorktreeAvailability, checked_git, error, git_command, resolve_commit,
-};
+use super::{Creation, StoredWorktree, WorktreeAvailability, checked_git, error, resolve_commit};
 use crate::{
     Error, Workspace,
+    git::{Hooks, command},
     worktree_storage::{
         self,
         boundary::{self, Entry},
@@ -181,14 +180,14 @@ impl Workspace {
                 "acknowledge the ignored files before removing this worktree",
             ));
         }
-        let launched = repo_git(&stored.creation)
-            .args(["-c", "status.showUntrackedFiles=all"])
-            .args(["worktree", "remove", "--"])
-            .arg(crate::restore::reported_path(stored.worktree.path.clone()))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn();
+        let launched = repo_git(&stored.creation).and_then(|mut git| {
+            git.args(["-c", "status.showUntrackedFiles=all"])
+                .args(["worktree", "remove", "--"])
+                .arg(crate::restore::reported_path(stored.worktree.path.clone()))
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+        });
         let child = match launched {
             Ok(child) => child,
             Err(cause) => {
@@ -351,8 +350,8 @@ impl Workspace {
     }
 }
 
-fn repo_git(creation: &Creation) -> Command {
-    let mut git = git_command(&creation.repository);
+fn repo_git(creation: &Creation) -> io::Result<Command> {
+    let mut git = command(&creation.repository, Hooks::On)?;
     git.arg("--git-dir")
         .arg(crate::restore::reported_path(creation.repository.clone()))
         .args([
@@ -365,7 +364,7 @@ fn repo_git(creation: &Creation) -> Command {
             "-c",
             "core.checkStat=default",
         ]);
-    git
+    Ok(git)
 }
 
 fn absent(path: &Path) -> io::Result<bool> {
@@ -551,7 +550,7 @@ struct Registration {
 }
 
 fn git_registration(creation: &Creation, root: &Path) -> Result<Option<Registration>, Error> {
-    let output = repo_git(creation)
+    let output = repo_git(creation)?
         .args(["worktree", "list", "--porcelain", "-z"])
         .output()?;
     if !output.status.success() || !output.stdout.ends_with(&[0, 0]) {

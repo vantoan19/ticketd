@@ -213,6 +213,9 @@ pub use retry::{WriteRequest, WriteResult};
 mod graph;
 mod hierarchy;
 pub use graph::{DependencyGraph, GraphEdge, GraphNode};
+mod git;
+#[doc(hidden)]
+pub use git::{Hooks, command as git_command};
 mod managed_worktrees;
 mod worktree_storage;
 pub use managed_worktrees::{

@@ -1,7 +1,9 @@
-use std::{path::Path, process::Command};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use url::{Host, Url};
+
+use crate::git::{Hooks, command};
 
 /// Normalize a hosted Git remote URL to a Project remote.
 fn normalize_project_remote_url(input: &str) -> Option<String> {
@@ -94,15 +96,8 @@ pub struct ProjectRemoteCandidate {
 
 /// Inspect the checkout locally. Git and hosted remotes are both optional.
 pub fn detect_project_remote(checkout: &Path) -> ProjectRemoteDetection {
-    let Ok(output) = Command::new("git")
-        .arg("-C")
-        .arg(checkout)
-        .args(["remote", "-v"])
-        // A caller can run inside a Git hook for an unrelated checkout.
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_COMMON_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .output()
+    let Ok(output) =
+        command(checkout, Hooks::Off).and_then(|mut git| git.args(["remote", "-v"]).output())
     else {
         return ProjectRemoteDetection::default();
     };
