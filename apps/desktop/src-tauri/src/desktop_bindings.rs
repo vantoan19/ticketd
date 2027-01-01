@@ -100,6 +100,8 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::SetupUndone,
         core::ChangeTicketsRequest,
         core::ChangedTickets,
+        core::ReviewedTicketsRequest,
+        core::ReviewedTicketsAnswer,
         core::UndoneTickets,
         core::ContextGraph,
         core::ContextGraphPage,

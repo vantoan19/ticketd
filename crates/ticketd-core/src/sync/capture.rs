@@ -34,6 +34,7 @@ pub enum RecordKind {
     Plan,
     Project,
     ProjectStatus,
+    Workflow,
     TicketType,
     Attachment,
     Automation,
@@ -65,6 +66,7 @@ impl RecordKind {
             Self::Project => "project",
             Self::ProjectStatus => "project_status",
             Self::TicketType => "ticket_type",
+            Self::Workflow => "workflow",
             Self::Attachment => "attachment",
             Self::Automation => "automation",
             Self::AutomationAgent => "automation_agent",
@@ -101,6 +103,7 @@ impl FromSql for RecordKind {
             "agent_memory" => Ok(Self::AgentMemory),
             "project_status" => Ok(Self::ProjectStatus),
             "ticket_type" => Ok(Self::TicketType),
+            "workflow" => Ok(Self::Workflow),
             "ticket_field" => Ok(Self::TicketField),
             "ticket_field_option" => Ok(Self::TicketFieldOption),
             "project_field" => Ok(Self::ProjectField),
@@ -377,6 +380,22 @@ pub(crate) fn migrate_workflow_capture(connection: &Connection) -> Result<(), Er
     }
     connection.execute_batch(&sql)?;
     Ok(())
+}
+
+/// Workflows travel separately; start choices belong to their status files.
+pub(crate) fn migrate_workflow_setup_capture(
+    transaction: &rusqlite::Transaction<'_>,
+) -> Result<(), Error> {
+    if !crate::format::defer_fresh_triggers_active_on(transaction)? {
+        super::engine::adopt_workflow_setup(transaction)?;
+    }
+    capture_tables(
+        transaction,
+        &[
+            ("workflows", RecordKind::Workflow, "id"),
+            ("workflow_steps", RecordKind::ProjectStatus, "status_id"),
+        ],
+    )
 }
 
 /// Fields are never deleted, only trashed. A value has no file of its own: it travels in

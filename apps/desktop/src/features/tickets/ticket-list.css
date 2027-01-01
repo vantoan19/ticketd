@@ -100,6 +100,26 @@
   align-items: center;
   pointer-events: none;
 }
+.ticket-list-type {
+  position: absolute;
+  inset-block-start: 10px;
+  inset-inline-start: calc(12px + var(--ticket-select-width));
+  display: flex;
+}
+.ticket-list:where([data-width~="max-619"]) .ticket-list-type {
+  inset-inline-start: calc(8px + var(--ticket-select-width));
+}
+/* The split view already has a checkbox and status lane above the reference. */
+.ui-item-navigator > .ticket-list-type {
+  inset-block-start: 24px;
+  inset-inline-start: 16px;
+}
+.ticket-rows[data-trash] .ui-item-ledger > .ticket-list-type {
+  inset-block-start: 14px;
+}
+.ui-item-ledger:has(> .ticket-list-type) .ticket-row-status {
+  opacity: 0;
+}
 .ticket-list-primary-icon > [data-tag-reference] {
   display: none;
 }

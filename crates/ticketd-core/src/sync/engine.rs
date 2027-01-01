@@ -537,6 +537,7 @@ fn remote_kind(kind: SyncKind) -> RemoteKind {
         SyncKind::AgentMemory => RemoteKind::AgentMemory,
         SyncKind::ProjectStatus => RemoteKind::ProjectStatus,
         SyncKind::TicketType => RemoteKind::TicketType,
+        SyncKind::Workflow => RemoteKind::Workflow,
         SyncKind::TicketField => RemoteKind::TicketField,
         SyncKind::TicketFieldOption => RemoteKind::TicketFieldOption,
         SyncKind::ProjectField => RemoteKind::ProjectField,
@@ -566,6 +567,7 @@ pub(super) fn dirty_kind(kind: SyncKind) -> RecordKind {
         SyncKind::AgentMemory => RecordKind::AgentMemory,
         SyncKind::ProjectStatus => RecordKind::ProjectStatus,
         SyncKind::TicketType => RecordKind::TicketType,
+        SyncKind::Workflow => RecordKind::Workflow,
         SyncKind::TicketField => RecordKind::TicketField,
         SyncKind::TicketFieldOption => RecordKind::TicketFieldOption,
         SyncKind::ProjectField => RecordKind::ProjectField,
@@ -707,6 +709,49 @@ pub(super) fn adopt_workflow_type_choices(connection: &Connection) -> Result<(),
                 .execute(params![id, chosen])?;
         }
     }
+    Ok(())
+}
+
+/// Adopt the entries the format-25 reader retained without storing them. Capture
+/// is suspended so the same record is still the last-synced copy after upgrading.
+pub(super) fn adopt_workflow_setup(connection: &Connection) -> Result<(), Error> {
+    let applying: bool =
+        connection.query_row("SELECT applying FROM sync_capture", [], |row| row.get(0))?;
+    connection.execute("UPDATE sync_capture SET applying = 1", [])?;
+    let mut files = connection.prepare(
+        "SELECT kind, COALESCE(wanted, content) FROM sync_files
+         WHERE (kind = 'ticket_type' AND instr(COALESCE(wanted, content), char(10) || 'workflow: ') > 0)
+            OR (kind = 'project_status' AND instr(COALESCE(wanted, content), char(10) || 'start: ') > 0)",
+    )?;
+    let mut rows = files.query([])?;
+    while let Some(row) = rows.next()? {
+        let kind: String = row.get(0)?;
+        let file: String = row.get(1)?;
+        let Ok(record) = SyncRecord::parse(&file) else {
+            continue;
+        };
+        match kind.as_str() {
+            "ticket_type" if record.kind == SyncKind::TicketType => {
+                if let Some(workflow) = crate::sync_files::text(&record.fields, "workflow") {
+                    connection
+                        .prepare_cached("UPDATE ticket_types SET workflow_id = ?2 WHERE id = ?1")?
+                        .execute(params![record.id, workflow])?;
+                }
+            }
+            "project_status" if record.kind == SyncKind::ProjectStatus => {
+                if let Some(SyncValue::Flag(start)) = record.fields.get("start") {
+                    connection
+                        .prepare_cached(
+                            "INSERT INTO workflow_steps (status_id, start)
+                         SELECT id, ?2 FROM project_statuses WHERE id = ?1",
+                        )?
+                        .execute(params![record.id, start])?;
+                }
+            }
+            _ => {}
+        }
+    }
+    connection.execute("UPDATE sync_capture SET applying = ?1", [applying])?;
     Ok(())
 }
 
@@ -1004,6 +1049,29 @@ type SyncedFilesMap =
     std::collections::HashMap<SyncKind, std::collections::HashMap<String, (Option<String>, bool)>>;
 type CollisionsMap = std::collections::HashMap<String, Option<String>>;
 
+fn wait_for_setup_definition(
+    connection: &Connection,
+    kind: SyncKind,
+    file: &RemoteFile,
+) -> Result<Option<Download>, Error> {
+    let dependency: Option<String> = connection
+        .prepare_cached("SELECT notice -> '$.setup_dependency' FROM sync_notices WHERE cause = ?1")?
+        .query_row([unreadable_cause(kind, file)], |row| {
+            row.get::<_, Option<String>>(0)
+        })
+        .optional()?
+        .flatten();
+    let Some(dependency) = dependency else {
+        return Ok(None);
+    };
+    let dependency: crate::sync_files::SetupDependency = serde_json::from_str(&dependency)?;
+    Ok(Some(if dependency.ready(connection)? {
+        Download::Needed
+    } else {
+        Download::Held
+    }))
+}
+
 fn needs_download_cached(
     connection: &Connection,
     kind: SyncKind,
@@ -1011,7 +1079,7 @@ fn needs_download_cached(
     synced_files: &SyncedFilesMap,
     collisions: &CollisionsMap,
 ) -> Result<Download, Error> {
-    let Some((Some(version), _)) = synced_files
+    let Some((Some(version), held)) = synced_files
         .get(&kind)
         .and_then(|by_id| by_id.get(file.key.id.as_str()))
     else {
@@ -1019,6 +1087,9 @@ fn needs_download_cached(
     };
     if version != &file.version {
         return Ok(Download::Needed);
+    }
+    if *held && let Some(download) = wait_for_setup_definition(connection, kind, file)? {
+        return Ok(download);
     }
     let cause = identity_collision_cause(kind, &file.key.id);
     let Some(holder) = collisions.get(&cause) else {
@@ -1041,25 +1112,28 @@ fn needs_download(
     file: &RemoteFile,
 ) -> Result<Download, Error> {
     let mut statement = connection.prepare_cached(
-        "SELECT f.version, n.cause IS NOT NULL, n.notice -> '$.collision_holder'
+        "SELECT f.version, f.newer, n.cause IS NOT NULL, n.notice -> '$.collision_holder'
          FROM sync_files f LEFT JOIN sync_notices n ON n.cause = ?3
          WHERE f.kind = ?1 AND f.id = ?2",
     )?;
-    let saved: Option<(Option<String>, bool, Option<String>)> = statement
+    let saved: Option<(Option<String>, bool, bool, Option<String>)> = statement
         .query_row(
             params![
                 name(kind),
                 file.key.id,
                 identity_collision_cause(kind, &file.key.id)
             ],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?;
-    let Some((Some(version), collision, holder)) = saved else {
+    let Some((Some(version), held, collision, holder)) = saved else {
         return Ok(Download::Needed);
     };
     if version != file.version {
         return Ok(Download::Needed);
+    }
+    if held && let Some(download) = wait_for_setup_definition(connection, kind, file)? {
+        return Ok(download);
     }
     if !collision {
         return Ok(Download::NotNeeded);
@@ -1943,7 +2017,7 @@ fn merge_records(
     // Where a status, an option or a field stands: nobody can answer a question about a
     // number, so the file's is taken and every desktop ends with it.
     top.conflicts.retain(|conflict| {
-        if conflict.field != "position"
+        if (conflict.field != "position" || local.kind == SyncKind::Workflow)
             && !(local.kind == SyncKind::ProjectField && conflict.field == "position_override")
         {
             return true;
@@ -2181,6 +2255,60 @@ fn settle_stranded_tickets(
     Ok(settled)
 }
 
+/// Changing whether a Type is active can change both type and status in the
+/// same SQL write. Remember the synced choices before that derived write.
+fn type_status_choices(
+    connection: &Connection,
+    type_id: &str,
+) -> Result<Vec<(String, SyncRecord, Stored)>, Error> {
+    let mut choices = Vec::new();
+    let mut statement = connection.prepare_cached(
+        "SELECT id FROM tickets WHERE chosen_type = ?1 AND project_status_id IS NOT NULL",
+    )?;
+    for id in statement.query_map([type_id], |row| row.get::<_, String>(0))? {
+        let id = id?;
+        let saved = stored(connection, SyncKind::Ticket, &id)?;
+        if let Some(intended) = local_view(connection, SyncKind::Ticket, &id, &saved, None)? {
+            choices.push((id, intended, saved));
+        }
+    }
+    Ok(choices)
+}
+
+fn keep_type_status_choices(
+    connection: &Connection,
+    choices: Vec<(String, SyncRecord, Stored)>,
+) -> Result<(), Error> {
+    for (id, intended, mut saved) in choices {
+        let (waiting, applied) =
+            pending_record(connection, &intended, saved.base.as_ref(), false, None)?;
+        if applied
+            .as_ref()
+            .and_then(|record| record.fields.get(PROJECT_STATUS))
+            != intended.fields.get(PROJECT_STATUS)
+        {
+            (saved.wanted, saved.applied) = (waiting, applied);
+            store(connection, SyncKind::Ticket, &id, &saved)?;
+        }
+    }
+    Ok(())
+}
+
+/// Keep the file's status while a tag's meaning changes the step shown here.
+pub(crate) fn preserve_status_during_type_projection(
+    connection: &Connection,
+    id: &str,
+    project: impl FnOnce(Option<&str>) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let saved = stored(connection, SyncKind::Ticket, id)?;
+    if let Some(intended) = local_view(connection, SyncKind::Ticket, id, &saved, None)? {
+        project(text(&intended, PROJECT_STATUS))?;
+        keep_type_status_choices(connection, vec![(id.to_owned(), intended, saved)])
+    } else {
+        project(None)
+    }
+}
+
 /// A status that arrived can leave a ticket here naming one it can no longer show. The
 /// ticket takes the one it would take on a move, and the status it named waits, as one
 /// that has not arrived does. Nothing is uploaded: every desktop does the same.
@@ -2189,80 +2317,90 @@ fn settle_statuses(
     kind: SyncKind,
     record_id: &str,
 ) -> Result<bool, Error> {
-    let stranded = match kind {
-        SyncKind::ProjectStatus => crate::statuses::stranded(connection, record_id)?,
-        SyncKind::Project => connection
-            .prepare_cached(&format!(
-                "SELECT t.id FROM tickets t WHERE t.project_id = ?1 AND t.project_status_id IS NOT NULL
-               AND NOT EXISTS (SELECT 1 FROM project_statuses s
-                  WHERE s.id = t.project_status_id AND s.project_id IS {}
-                    AND s.kind = t.status AND s.trashed = 0)",
-                crate::statuses::owner_sql("t.project_id")
-            ))?
-            .query_map([record_id], |row| row.get(0))?
-            .collect::<Result<_, _>>()?,
-        _ => return Ok(false),
-    };
+    let mut pending = PendingStatusSettle::default();
+    pending.add(kind, record_id);
+    pending.flush(connection)
+}
+
+/// Keep the received status in sync state when its current owner cannot display it.
+/// The stored ticket still carries the same kind and capture is suspended.
+fn settle_statuses_many(
+    connection: &Connection,
+    pending: &PendingStatusSettle,
+) -> Result<bool, Error> {
+    static STRANDED_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let owner = crate::statuses::owner_sql_for_type("t.project_id", "t.type_id");
+        format!(
+            "WITH
+                changed_projects(id) AS (SELECT value FROM json_each(?1)),
+                changed_statuses(id) AS (SELECT value FROM json_each(?2)),
+                changed_types(id) AS (SELECT value FROM json_each(?3)),
+                changed_workflows(id) AS (SELECT value FROM json_each(?4)),
+                candidates(id) AS (
+                    SELECT t.id FROM tickets t JOIN changed_projects p ON t.project_id = p.id
+                    UNION
+                    SELECT t.id FROM tickets t JOIN changed_types k ON t.type_id = k.id
+                    UNION
+                    SELECT t.id FROM tickets t
+                      JOIN ticket_types k ON k.id = t.type_id
+                      JOIN changed_workflows w ON k.workflow_id = w.id
+                    UNION
+                    SELECT t.id FROM tickets t JOIN changed_statuses s ON t.project_status_id = s.id
+                    UNION
+                    SELECT t.id FROM tickets t JOIN project_statuses ps ON ps.project_id = t.project_id
+                      JOIN changed_statuses s ON ps.id = s.id
+                )
+            SELECT t.id FROM candidates c JOIN tickets t ON t.id = c.id
+            WHERE t.project_status_id IS NOT NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM project_statuses s WHERE s.id = t.project_status_id
+                    AND s.project_id IS {owner} AND s.kind = t.status AND s.trashed = 0
+              )"
+        )
+    });
+    let stranded = connection
+        .prepare_cached(&STRANDED_SQL)?
+        .query_map(
+            params![
+                serde_json::to_string(&pending.projects)?,
+                serde_json::to_string(&pending.statuses)?,
+                serde_json::to_string(&pending.types)?,
+                serde_json::to_string(&pending.workflows)?,
+            ],
+            |row| row.get::<_, String>(0),
+        )?
+        .collect::<Result<Vec<_>, _>>()?;
     settle_stranded_tickets(connection, stranded)
 }
 
-/// Batched counterpart to [`settle_statuses`] for one download batch.
-fn settle_statuses_many(
-    connection: &Connection,
-    projects: &[String],
-    statuses: &[String],
-) -> Result<bool, Error> {
-    if projects.is_empty() && statuses.is_empty() {
+fn still_waiting_for_status(connection: &Connection, stored: &Stored) -> Result<bool, Error> {
+    let (Some(wanted), Some(applied)) = (&stored.wanted, &stored.applied) else {
+        return Ok(false);
+    };
+    if wanted.kind != SyncKind::Ticket
+        || wanted.parts != applied.parts
+        || wanted
+            .fields
+            .keys()
+            .chain(applied.fields.keys())
+            .any(|field| {
+                field != PROJECT_STATUS && wanted.fields.get(field) != applied.fields.get(field)
+            })
+    {
         return Ok(false);
     }
-    static PROJECTS_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-        format!(
-            "SELECT t.id FROM tickets t
-              WHERE t.project_id IN (SELECT value FROM json_each(?1))
-                AND t.project_status_id IS NOT NULL
-                AND NOT EXISTS (SELECT 1 FROM project_statuses s
-                   WHERE s.id = t.project_status_id AND s.project_id IS {}
-                     AND s.kind = t.status AND s.trashed = 0)",
-            crate::statuses::owner_sql("t.project_id")
-        )
-    });
-    static STATUSES_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-        format!(
-            "SELECT t.id FROM tickets t
-              WHERE t.project_status_id IS NOT NULL
-                AND (
-                    t.project_status_id IN (SELECT value FROM json_each(?1))
-                    OR t.project_id IN (
-                        SELECT ps.project_id FROM project_statuses ps
-                         WHERE ps.id IN (SELECT value FROM json_each(?1))
-                           AND ps.project_id IS NOT NULL
-                    )
-                )
-                AND NOT EXISTS (SELECT 1 FROM project_statuses s
-                   WHERE s.id = t.project_status_id AND s.project_id IS {}
-                     AND s.kind = t.status AND s.trashed = 0)",
-            crate::statuses::owner_sql("t.project_id")
-        )
-    });
-    let mut stranded = BTreeSet::new();
-    if !projects.is_empty() {
-        let projects_json = serde_json::to_string(projects)?;
-        let mut statement = connection.prepare_cached(&PROJECTS_SQL)?;
-        for id in statement.query_map([projects_json], |row| row.get::<_, String>(0))? {
-            stranded.insert(id?);
-        }
-    }
-    if !statuses.is_empty() {
-        let statuses_json = serde_json::to_string(statuses)?;
-        let mut statement = connection.prepare_cached(&STATUSES_SQL)?;
-        for id in statement.query_map([statuses_json], |row| row.get::<_, String>(0))? {
-            stranded.insert(id?);
-        }
-    }
-    if stranded.is_empty() {
+    let text = |field| crate::sync_files::text(&wanted.fields, field);
+    let (Some(id), Some(kind)) = (text(PROJECT_STATUS), text("status")) else {
         return Ok(false);
-    }
-    settle_stranded_tickets(connection, stranded)
+    };
+    let type_id = crate::sync_files::effective_file_type(connection, &wanted.fields)?;
+    Ok(!crate::statuses::belongs_for_type(
+        connection,
+        id,
+        text("project"),
+        type_id.as_deref(),
+        kind.parse()?,
+    )?)
 }
 
 /// Without a last-synced copy, which a restore and a disconnect forget, a ticket that
@@ -2286,8 +2424,10 @@ fn wait_for_status_again(
         return Ok(());
     }
     let (kind, project) = (kind.parse()?, project.as_deref());
-    if !crate::statuses::belongs(connection, &wanted, project, kind)?
-        && crate::statuses::carried(connection, Some(&wanted), project, kind)?
+    let type_id = crate::sync_files::effective_file_type(connection, &local.fields)?;
+    let type_id = type_id.as_deref();
+    if !crate::statuses::belongs_for_type(connection, &wanted, project, type_id, kind)?
+        && crate::statuses::carried_for_type(connection, Some(&wanted), project, type_id, kind)?
             == text(local, PROJECT_STATUS)
     {
         local
@@ -2620,6 +2760,8 @@ enum UploadStage {
     TagLayout,
     TagAppearance,
     /// Before tickets that name these definitions.
+    Workflows,
+    Statuses,
     TicketTypes,
     /// Several at once: none of these has to be in the storage before another.
     Records,
@@ -2635,6 +2777,8 @@ impl UploadStage {
         match kind {
             SyncKind::TicketTagLayout => Self::TagLayout,
             SyncKind::TicketTagAppearance => Self::TagAppearance,
+            SyncKind::Workflow => Self::Workflows,
+            SyncKind::ProjectStatus => Self::Statuses,
             SyncKind::TicketType => Self::TicketTypes,
             SyncKind::Project
             | SyncKind::Document
@@ -2651,7 +2795,6 @@ impl UploadStage {
             | SyncKind::TodayTodo
             | SyncKind::TodayTick
             | SyncKind::ReviewDecision
-            | SyncKind::ProjectStatus
             | SyncKind::TicketField
             | SyncKind::TicketFieldOption
             | SyncKind::ProjectField => Self::Records,
@@ -2702,11 +2845,12 @@ enum IncomingRevision<'a> {
     },
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 enum UnreadableRecord {
     Invalid,
     Newer,
     WaitingForDependency,
+    WaitingForSetup(crate::sync_files::SetupDependency),
 }
 
 /// Raw choices and their ancestor from a revision this upload displaced.
@@ -2875,20 +3019,34 @@ impl KnownLocal {
 struct PendingStatusSettle {
     projects: Vec<String>,
     statuses: Vec<String>,
+    types: Vec<String>,
+    workflows: Vec<String>,
 }
 
 impl PendingStatusSettle {
     fn is_empty(&self) -> bool {
-        self.projects.is_empty() && self.statuses.is_empty()
+        self.projects.is_empty()
+            && self.statuses.is_empty()
+            && self.types.is_empty()
+            && self.workflows.is_empty()
+    }
+
+    fn add(&mut self, kind: SyncKind, id: &str) {
+        let ids = match kind {
+            SyncKind::Project => &mut self.projects,
+            SyncKind::ProjectStatus => &mut self.statuses,
+            SyncKind::TicketType => &mut self.types,
+            SyncKind::Workflow => &mut self.workflows,
+            _ => return,
+        };
+        ids.push(id.to_owned());
     }
 
     fn flush(&mut self, connection: &Connection) -> Result<bool, Error> {
         if self.is_empty() {
             return Ok(false);
         }
-        let projects = std::mem::take(&mut self.projects);
-        let statuses = std::mem::take(&mut self.statuses);
-        settle_statuses_many(connection, &projects, &statuses)
+        settle_statuses_many(connection, &std::mem::take(self))
     }
 }
 
@@ -2900,6 +3058,7 @@ struct MergeIncomingContext<'a> {
     synced_before: Option<bool>,
     field_defs: Option<&'a mut FieldDefsCache>,
     deferred_status_settle: Option<&'a mut PendingStatusSettle>,
+    missing_setup: Option<&'a mut Option<crate::sync_files::SetupDependency>>,
     defer_automation_check: bool,
 }
 
@@ -3565,6 +3724,7 @@ impl Workspace {
                             }
                             let is_layout = is_layout_file(kind, &file.key.id);
                             let mut collision = None;
+                            let mut missing_setup = None;
                             match workspace.merge_incoming(
                                 kind,
                                 &file,
@@ -3581,6 +3741,7 @@ impl Workspace {
                                     synced_before: Some(synced_before),
                                     field_defs: Some(&mut field_defs),
                                     deferred_status_settle: Some(&mut pending_status_settle),
+                                    missing_setup: Some(&mut missing_setup),
                                     defer_automation_check: true,
                                 },
                             ) {
@@ -3619,13 +3780,21 @@ impl Workspace {
                                     }
                                 }
                                 Err(Error::Remote(RemoteError::NotFound)) => {
+                                    let (state, reason) = match missing_setup {
+                                        Some(dependency) => {
+                                            let reason = dependency.description();
+                                            (UnreadableRecord::WaitingForSetup(dependency), reason)
+                                        }
+                                        None => (
+                                            UnreadableRecord::WaitingForDependency,
+                                            "Waiting for a record this file uses.",
+                                        ),
+                                    };
                                     workspace.skip(
                                         kind,
                                         &file,
-                                        &Error::SyncFile(
-                                            "Waiting for the ticket's type definition.".into(),
-                                        ),
-                                        UnreadableRecord::WaitingForDependency,
+                                        &Error::SyncFile(reason.into()),
+                                        state,
                                         None,
                                     )?;
                                     known_local.mark_sync_file(kind, &file.key.id);
@@ -3904,6 +4073,12 @@ impl Workspace {
             "UPDATE sync_notices SET notice = json_set(notice, '$.collision_holder', json(?2)) WHERE cause = ?1",
             params![identity_collision_cause(kind, id), holder],
         )?;
+        if let UnreadableRecord::WaitingForSetup(dependency) = state {
+            transaction.execute(
+                "UPDATE sync_notices SET notice = json_set(notice, '$.setup_dependency', json(?2), '$.reason', ?3) WHERE cause = ?1",
+                params![cause, serde_json::to_string(&dependency)?, dependency.description()],
+            )?;
+        }
         transaction.commit()?;
         Ok(())
     }
@@ -3977,7 +4152,12 @@ impl Workspace {
                 status_origin,
                 merge_ctx.field_defs.as_deref_mut(),
             )?;
-            if crate::sync_files::missing_ticket_type(&workspace.connection, &remote)?.is_some() {
+            if let Some(dependency) =
+                crate::sync_files::missing_setup_definition(&workspace.connection, &remote)?
+            {
+                if let Some(missing) = merge_ctx.missing_setup.as_deref_mut() {
+                    *missing = Some(dependency);
+                }
                 return Err(RemoteError::NotFound.into());
             }
             let waiting_for_attachment = kind == SyncKind::AttachmentTags
@@ -4075,6 +4255,10 @@ impl Workspace {
                 && local
                     .as_ref()
                     .is_some_and(|record| record.fields.contains_key(FIELD_PROMOTION_FENCE));
+            let type_was_trashed = kind == SyncKind::TicketType
+                && local.as_ref().is_some_and(|record| {
+                    record.fields.get("trashed") == Some(&SyncValue::Flag(true))
+                });
             let prior_status_source = (kind == SyncKind::Project)
                 .then(|| {
                     local
@@ -4174,7 +4358,12 @@ impl Workspace {
                     demoted = Some(other);
                 }
             }
-            if crate::sync_files::missing_ticket_type(&workspace.connection, &merged)?.is_some() {
+            if let Some(dependency) =
+                crate::sync_files::missing_setup_definition(&workspace.connection, &merged)?
+            {
+                if let Some(missing) = merge_ctx.missing_setup.as_deref_mut() {
+                    *missing = Some(dependency);
+                }
                 return Err(RemoteError::NotFound.into());
             }
             let accepted_origin = status_origin.filter(|_| {
@@ -4191,6 +4380,13 @@ impl Workspace {
             {
                 crate::history::observe_synced_status(&workspace.connection, id, kind, origin)?;
             }
+            let type_choices = if kind == SyncKind::TicketType
+                && type_was_trashed != (merged.fields.get("trashed") == Some(&SyncValue::Flag(true)))
+            {
+                type_status_choices(&workspace.connection, id)?
+            } else {
+                Vec::new()
+            };
             let missing = workspace.apply_sync_record_with_context(
                 &merged,
                 ApplyContext {
@@ -4201,23 +4397,24 @@ impl Workspace {
                     defer_automation_check: merge_ctx.defer_automation_check,
                 },
             )?;
-            if let Some(pending) = merge_ctx.deferred_status_settle {
-                match kind {
-                    SyncKind::ProjectStatus => pending.statuses.push(id.to_owned()),
-                    SyncKind::Project
-                        if !known_absent
-                            && prior_status_source.as_ref().is_some_and(|before| {
-                                before.as_ref() != merged.fields.get(PROJECT_STATUS_SOURCE)
-                            }) =>
-                    {
-                        pending.projects.push(id.to_owned());
-                    }
-                    _ => {}
+            if !type_choices.is_empty() {
+                keep_type_status_choices(&workspace.connection, type_choices)?;
+                if let Some(known) = merge_ctx.known_local.as_deref_mut() {
+                    known.invalidate_sync_files();
                 }
-            } else if settle_statuses(&workspace.connection, kind, id)?
-                && let Some(known) = merge_ctx.known_local.as_deref_mut()
+            }
+            if kind != SyncKind::Project
+                || (!known_absent && prior_status_source.as_ref().is_some_and(|before| {
+                    before.as_ref() != merged.fields.get(PROJECT_STATUS_SOURCE)
+                }))
             {
-                known.invalidate_sync_files();
+                if let Some(pending) = merge_ctx.deferred_status_settle {
+                    pending.add(kind, id);
+                } else if settle_statuses(&workspace.connection, kind, id)?
+                    && let Some(known) = merge_ctx.known_local.as_deref_mut()
+                {
+                    known.invalidate_sync_files();
+                }
             }
             if kind == SyncKind::TicketField
                 && !had_field_fence
@@ -4364,8 +4561,8 @@ impl Workspace {
     }
 
     /// Apply again the records whose relationships waited for a record to arrive.
-    // ponytail: every waiting record is re-applied on every run; an Attachment link
-    // waits until Attachment rows sync. Index the awaited ids if this gets slow.
+    // Attachment links and other relationships still use this pass; a status
+    // alone is re-applied when its definition and the ticket's owner agree.
     fn retry_waiting(
         &mut self,
         arrived: &BTreeSet<String>,
@@ -4391,6 +4588,9 @@ impl Workspace {
                     workspace.applying_incoming(None, |workspace| {
                         let connection = &workspace.connection;
                         let mut stored = stored(connection, kind, &id)?;
+                        if still_waiting_for_status(connection, &stored)? {
+                            return Ok(());
+                        }
                         // A local layout edit while another layout waited is a real
                         // competing edit, even if the remote file did not change again.
                         if kind == SyncKind::TicketTagLayout
@@ -5257,15 +5457,18 @@ impl Workspace {
             self.clear_dirty(dirty)?;
             return Ok(PreparedUpload::Skipped);
         };
-        if matches!(kind, SyncKind::Ticket | SyncKind::Automation) {
-            let pending_type = stored
+        if matches!(
+            kind,
+            SyncKind::Ticket | SyncKind::ProjectStatus | SyncKind::Automation
+        ) {
+            let pending = stored
                 .wanted
                 .as_ref()
-                .map(|wanted| crate::sync_files::missing_ticket_type(&self.connection, wanted))
+                .map(|wanted| crate::sync_files::missing_setup_definition(&self.connection, wanted))
                 .transpose()?
                 .flatten();
-            if pending_type.is_some()
-                || crate::sync_files::missing_ticket_type(&self.connection, &local)?.is_some()
+            if pending.is_some()
+                || crate::sync_files::missing_setup_definition(&self.connection, &local)?.is_some()
             {
                 return Ok(PreparedUpload::Skipped);
             }
@@ -5865,7 +6068,10 @@ impl Workspace {
             ));
         }
         let missing = self.apply_sync_record(&record)?;
-        if matches!(kind, SyncKind::Project | SyncKind::ProjectStatus) {
+        if matches!(
+            kind,
+            SyncKind::Project | SyncKind::ProjectStatus | SyncKind::TicketType | SyncKind::Workflow
+        ) {
             // Publish the chosen record and reconcile affected tickets as incoming data.
             self.applying_incoming(None, |workspace| {
                 settle_statuses(&workspace.connection, kind, id)

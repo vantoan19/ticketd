@@ -128,7 +128,7 @@ with the corresponding record fields.
 
 A Project’s `status_source` is `workspace`, `private`, or `built_in` when chosen explicitly. It is null when the Project still follows its existing private definitions or, when it has none, the Workspace.
 
-`project_statuses` holds the Workspace and Project status definitions. The `project_id` is null for a Workspace definition. Its fields are `id`, `project_id`, `name`,
+`project_statuses` holds the status definitions. Its owner column `project_id` is null for Everyday or names a Project or a named Workflow. Its fields are `id`, `project_id`, `name`,
 `kind`, `color`, `position`, `is_default` and `trashed` (1 for a deleted status,
 kept so that history can name it). A ticket's `project_status_id` names one of
 them, of the kind in its `status`; null shows the default status of that kind.
@@ -137,9 +137,11 @@ statuses it moved between, or null for built-in ones. A move within a kind has
 equal `from_value` and `to_value`. A status row in `record_origins` carries the
 same two IDs.
 
+`workflows` contains named Workflow definitions, including their optional Project and copy source. Everyday has a record only after a change to the definition itself. `workflow_steps` records explicitly configured starts by status ID.
+
 The `ticket_types` array has each Workspace definition, including its immutable `key`
 and `id`, current name, appearance, starting description, default Agent and
-instructions. Deleted definitions remain as tombstones. A ticket's
+instructions. `workflow_id` names the type's Workflow, or is null for Everyday. Deleted definitions remain as tombstones. A ticket's
 `chosen_type` is the selected ID or null. Its `type_id` is the live definition ID
 or null while the definition is absent or deleted. A `type` history row holds the
 IDs before and after in `from_value` and `to_value`, with an empty string for none.

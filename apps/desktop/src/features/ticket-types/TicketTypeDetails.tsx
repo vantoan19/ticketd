@@ -1,3 +1,7 @@
+import {
+  EVERYDAY_WORKFLOW_ID,
+  type Workflow as WorkflowDefinition,
+} from "@/lib/api/workflow-contract";
 import { useId, useRef, useState } from "react";
 import { RadioGroup } from "radix-ui";
 import { Button } from "@/components/ui/button";
@@ -23,7 +27,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip } from "@/components/ui/tooltip";
 import { agentsRead } from "@/features/agents/reads";
 import { LazyMarkdownEditor } from "@/features/markdown/LazyMarkdownEditor";
-import { Ellipsis, Layers, Trash2, Workflow } from "@/features/settings/icons";
+import { Ellipsis, Shapes, Trash2, Workflow } from "@/features/settings/icons";
 import { SettingsDrillIn } from "@/features/settings/layout/SettingsDrillIn";
 import {
   SettingsList,
@@ -42,8 +46,14 @@ import { ticketTagColors } from "@/lib/api/ticket-tag-groups";
 import type { TicketType, TypeEntries } from "@/lib/api/ticket-types";
 import { useRead } from "@/lib/workspace-reads";
 
+import "./ticket-type-details.css";
+
 type Save = (entries: TypeEntries) => Promise<void>;
 const noDefault = "none";
+
+function colorName(color: string) {
+  return color.charAt(0).toUpperCase() + color.slice(1);
+}
 
 function useSaveAction<T>(save: (value: T) => Promise<void>) {
   const pending = useRef(false);
@@ -117,16 +127,18 @@ function TypeText({
       description={caption}
     >
       {kind === "markdown" ? (
-        <LazyMarkdownEditor
-          label={label}
-          value={input}
-          onChange={setDraft}
-          onPendingChange={setPendingMarkdown}
-          chrome="compact"
-          showAttachmentButton={false}
-          placeholder="Write a starting description…"
-          contentClassName="min-h-32"
-        />
+        <div className="rounded-(--radius) bg-muted p-2">
+          <LazyMarkdownEditor
+            label={label}
+            value={input}
+            onChange={setDraft}
+            onPendingChange={setPendingMarkdown}
+            chrome="compact"
+            showAttachmentButton={false}
+            placeholder="Write a starting description…"
+            contentClassName="min-h-32"
+          />
+        </div>
       ) : kind === "instructions" ? (
         <Textarea {...textField} rows={4} />
       ) : (
@@ -164,14 +176,26 @@ export function TicketTypeDetails({
   onSave,
   onSaveFields,
   onOpenWorkflow,
+  workflows,
+  onFollow,
 }: {
   type: TicketType;
   onBack: () => void;
   onDelete: () => void;
   onSave: Save;
   onSaveFields: (ids: string[]) => Promise<void>;
-  onOpenWorkflow?: () => void;
+  onOpenWorkflow?: (id: string) => void;
+  workflows: readonly WorkflowDefinition[];
+  onFollow: (workflow: string | null, name: string) => void;
 }) {
+  const workflowId = type.workflow_id ?? EVERYDAY_WORKFLOW_ID;
+  const workflow = workflows.find(({ id }) => id === workflowId);
+  const choices = workflows.filter(
+    ({ steps, id }) =>
+      id === EVERYDAY_WORKFLOW_ID ||
+      (steps.some(({ start }) => start) &&
+        steps.some(({ kind }) => kind === "Done")),
+  );
   const agents = useRead(agentsRead, null);
   const look = useSaveAction(onSave);
   const fields = useRead(projectFieldsRead, null);
@@ -193,7 +217,7 @@ export function TicketTypeDetails({
   return (
     <SettingsDrillIn
       parent="ticket-types"
-      icon={Layers}
+      icon={Shapes}
       label={type.name}
       lede={type.about}
       iconContent={
@@ -226,10 +250,37 @@ export function TicketTypeDetails({
         <SettingsList>
           <SettingsRow
             leading={<Workflow />}
-            title="Workspace workflow"
-            description="Tickets still follow the statuses set for their Project or Workspace."
+            title={workflow?.name ?? "Everyday"}
+            description={workflow?.about}
+            trailing={
+              choices.length > 1 && (
+                <Select
+                  value={workflowId}
+                  onValueChange={(id) => {
+                    if (id === workflowId) return;
+                    const selected = choices.find((choice) => choice.id === id);
+                    if (selected)
+                      onFollow(
+                        id === EVERYDAY_WORKFLOW_ID ? null : id,
+                        selected.name,
+                      );
+                  }}
+                >
+                  <SelectTrigger size="compact" aria-label="Follow workflow">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {choices.map(({ id, name }) => (
+                      <SelectItem key={id} value={id}>
+                        {name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )
+            }
             {...(onOpenWorkflow && {
-              onOpen: onOpenWorkflow,
+              onOpen: () => onOpenWorkflow(workflowId),
               openLabel: "Open Workflow",
               openText: "Open",
             })}
@@ -368,6 +419,7 @@ export function TicketTypeDetails({
           />
           <SettingsRow
             title="Color"
+            description={colorName(type.color)}
             trailing={
               <RadioGroup.Root
                 aria-label="Color"
@@ -382,18 +434,20 @@ export function TicketTypeDetails({
                 className="flex flex-wrap gap-1"
               >
                 {ticketTagColors.map((color) => {
-                  const label = color.charAt(0).toUpperCase() + color.slice(1);
+                  const label = colorName(color);
                   return (
-                    <Tooltip key={color} content={label}>
-                      <RadioGroup.Item
-                        value={color}
-                        onFocus={(event) => event.preventDefault()}
-                        aria-label={label}
-                        className="grid size-7 shrink-0 place-items-center rounded-full data-[state=checked]:inset-ring-2 data-[state=checked]:inset-ring-foreground focus-visible:outline-2 focus-visible:outline-ring"
-                      >
-                        <TagChoiceIcon color={color} size="swatch" />
-                      </RadioGroup.Item>
-                    </Tooltip>
+                    <RadioGroup.Item
+                      key={color}
+                      value={color}
+                      aria-label={label}
+                      className="ticket-type-swatch size-7 shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-ring"
+                    >
+                      <Tooltip content={label}>
+                        <span className="grid size-full place-items-center">
+                          <TagChoiceIcon color={color} size="swatch" />
+                        </span>
+                      </Tooltip>
+                    </RadioGroup.Item>
                   );
                 })}
               </RadioGroup.Root>

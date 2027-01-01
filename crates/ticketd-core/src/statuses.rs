@@ -153,6 +153,33 @@ pub(crate) fn owner_sql(project: &str) -> String {
     )
 }
 
+/// The effective owner for a ticket. A Project's private and built-in choices
+/// take precedence over Workspace type configuration.
+pub(crate) fn owner_sql_for_type(project: &str, type_id: &str) -> String {
+    format!(
+        "(COALESCE({}, CASE WHEN {type_id} IS NOT NULL THEN (
+            SELECT w.id FROM ticket_types tt JOIN workflows w ON w.id = tt.workflow_id
+            WHERE tt.id = {type_id} AND tt.trashed = 0 AND w.trashed = 0
+              AND EXISTS (SELECT 1 FROM project_statuses ws
+                  WHERE ws.project_id = w.id AND ws.trashed = 0)
+        ) END))",
+        owner_sql(project)
+    )
+}
+
+pub(crate) fn owner_for_type(
+    connection: &Connection,
+    project: Option<&str>,
+    type_id: Option<&str>,
+) -> Result<Option<String>, Error> {
+    if type_id.is_none() {
+        return owner_of(connection, project);
+    }
+    Ok(connection
+        .prepare_cached(&format!("SELECT {}", owner_sql_for_type("?1", "?2")))?
+        .query_row(params![project, type_id], |row| row.get(0))?)
+}
+
 pub(crate) fn owner_of(
     connection: &Connection,
     project: Option<&str>,
@@ -170,7 +197,7 @@ pub(crate) fn shown_sql(row: &str) -> String {
     format!(
         "COALESCE({row}.project_status_id, {})",
         default_sql(
-            &owner_sql(&format!("{row}.project_id")),
+            &owner_sql_for_type(&format!("{row}.project_id"), &format!("{row}.type_id")),
             &format!("{row}.status")
         )
     )
@@ -188,7 +215,7 @@ pub(crate) fn ref_sql(row: &str) -> String {
               WHERE ps_s.project_id IS {} AND ps_s.kind = {row}.status AND ps_s.trashed = 0 \
               ORDER BY ps_s.is_default DESC, ps_s.position, ps_s.id LIMIT 1) \
          END",
-        owner_sql(&format!("{row}.project_id"))
+        owner_sql_for_type(&format!("{row}.project_id"), &format!("{row}.type_id"))
     )
 }
 
@@ -198,28 +225,39 @@ pub(crate) fn hydrate_refs(
     connection: &Connection,
     items: &[(Option<&str>, Status, Option<&str>)],
 ) -> Result<Vec<Option<ProjectStatusRef>>, Error> {
+    let pairs: Vec<_> = items
+        .iter()
+        .map(|&(project, kind, status)| (project, None, kind, status))
+        .collect();
+    hydrate_typed_refs(connection, &pairs)
+}
+
+pub(crate) fn hydrate_typed_refs(
+    connection: &Connection,
+    items: &[(Option<&str>, Option<&str>, Status, Option<&str>)],
+) -> Result<Vec<Option<ProjectStatusRef>>, Error> {
     if items.is_empty() {
         return Ok(Vec::new());
     }
     let mut explicit_ids: HashSet<&str> = HashSet::new();
-    let mut implicit_projects: HashSet<&str> = HashSet::new();
+    let mut implicit_pairs = HashSet::new();
     let mut has_implicit = false;
-    for &(project_id, _, stored_id) in items {
+    for &(project_id, type_id, _, stored_id) in items {
         match stored_id {
             Some(id) => {
                 explicit_ids.insert(id);
             }
             None => {
                 has_implicit = true;
-                if let Some(pid) = project_id {
-                    implicit_projects.insert(pid);
+                if project_id.is_some() || type_id.is_some() {
+                    implicit_pairs.insert((project_id, type_id));
                 }
             }
         }
     }
     let mut by_id: HashMap<String, ProjectStatusRef> = HashMap::new();
     let mut defaults_workspace: [Option<ProjectStatusRef>; 6] = Default::default();
-    let mut defaults_private: HashMap<String, [Option<ProjectStatusRef>; 6]> = HashMap::new();
+    let mut defaults_by_owner: HashMap<String, [Option<ProjectStatusRef>; 6]> = HashMap::new();
     if has_implicit {
         let mut stmt = connection.prepare_cached(
             "SELECT project_id, kind, id, name, color
@@ -252,7 +290,7 @@ pub(crate) fn hydrate_refs(
                         }
                     }
                     Some(pid) => {
-                        let entry = defaults_private.entry(pid).or_default();
+                        let entry = defaults_by_owner.entry(pid).or_default();
                         if entry[slot_idx].is_none() {
                             entry[slot_idx] = Some(status_ref);
                         }
@@ -280,38 +318,44 @@ pub(crate) fn hydrate_refs(
             by_id.insert(id.clone(), ProjectStatusRef { id, name, color });
         }
     }
-    let mut project_sources: HashMap<String, Option<String>> = HashMap::new();
-    if !implicit_projects.is_empty() {
-        let project_list: Vec<&str> = implicit_projects.into_iter().collect();
-        let projects_json = serde_json::to_string(&project_list)?;
-        let mut stmt = connection.prepare_cached(
-            "SELECT id, status_source FROM projects
-              WHERE id IN (SELECT value FROM json_each(?1))",
-        )?;
-        let mut rows = stmt.query([projects_json])?;
+    // Resolve ownership once per distinct Project/type pair.
+    let mut owners = HashMap::new();
+    if !implicit_pairs.is_empty() {
+        let pairs = serde_json::to_string(&implicit_pairs)?;
+        let project = "json_extract(p.value, '$[0]')";
+        let type_id = "json_extract(p.value, '$[1]')";
+        let mut statement = connection.prepare_cached(&format!(
+            "SELECT {project}, {type_id},
+                CASE WHEN {type_id} IS NULL THEN {} ELSE {} END
+             FROM json_each(?1) p",
+            owner_sql(project),
+            owner_sql_for_type(project, type_id),
+        ))?;
+        let mut rows = statement.query([pairs])?;
         while let Some(row) = rows.next()? {
-            project_sources.insert(row.get(0)?, row.get(1)?);
+            owners.insert(
+                (
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                ),
+                row.get::<_, Option<String>>(2)?,
+            );
         }
     }
     let mut resolved = Vec::with_capacity(items.len());
-    for &(project_id, kind, stored_id) in items {
+    for &(project_id, type_id, kind, stored_id) in items {
         let status_ref = match stored_id {
             Some(id) => by_id.get(id).cloned(),
             None => {
                 let slot = kind.workflow_rank() as usize;
-                match project_id {
+                let owner = owners
+                    .get(&(project_id.map(str::to_owned), type_id.map(str::to_owned)))
+                    .and_then(Option::as_deref);
+                match owner {
+                    Some(id) => defaults_by_owner
+                        .get(id)
+                        .and_then(|by_kind| by_kind[slot].clone()),
                     None => defaults_workspace[slot].clone(),
-                    Some(pid) => match project_sources.get(pid).and_then(|s| s.as_deref()) {
-                        Some("workspace") => defaults_workspace[slot].clone(),
-                        Some("private") => defaults_private
-                            .get(pid)
-                            .and_then(|by_kind| by_kind[slot].clone()),
-                        Some("built_in") => None,
-                        _ => match defaults_private.get(pid) {
-                            Some(by_kind) => by_kind[slot].clone(),
-                            None => defaults_workspace[slot].clone(),
-                        },
-                    },
                 }
             }
         };
@@ -393,6 +437,11 @@ enum TicketStatusRules {
     Separate,
     Shared,
     Chosen,
+    Typed,
+}
+
+pub(crate) fn migrate_typed_ticket_rules(connection: &Transaction<'_>) -> Result<(), Error> {
+    migrate_ticket_rules(connection, TicketStatusRules::Typed)
 }
 
 fn migrate_ticket_rules(
@@ -409,6 +458,10 @@ fn migrate_ticket_rules(
             TicketStatusRules::Separate => default_sql(&owner, &kind),
             TicketStatusRules::Shared => default_sql(&legacy_owner_sql(&owner), &kind),
             TicketStatusRules::Chosen => default_sql(&owner_sql(&owner), &kind),
+            TicketStatusRules::Typed => default_sql(
+                &owner_sql_for_type(&owner, &format!("{row}.type_id")),
+                &kind,
+            ),
         };
         format!("COALESCE({row}.project_status_id, {default})")
     };
@@ -426,6 +479,11 @@ fn migrate_ticket_rules(
         TicketStatusRules::ProjectOnly | TicketStatusRules::Separate => "NEW.project_id".into(),
         TicketStatusRules::Shared => legacy_owner_sql("NEW.project_id"),
         TicketStatusRules::Chosen => owner_sql("NEW.project_id"),
+        TicketStatusRules::Typed => owner_sql_for_type("NEW.project_id", "NEW.type_id"),
+    };
+    let paired_columns = match rules {
+        TicketStatusRules::Typed => "status, project_id, project_status_id, type_id",
+        _ => "status, project_id, project_status_id",
     };
     let pair = format!(
         "NEW.project_status_id IS NOT NULL AND NOT EXISTS (
@@ -437,7 +495,7 @@ fn migrate_ticket_rules(
         "DROP TRIGGER IF EXISTS ticket_status_pair_insert;
          DROP TRIGGER IF EXISTS ticket_status_pair_update;
          CREATE TRIGGER ticket_status_pair_insert BEFORE INSERT ON tickets WHEN {pair} BEGIN {refuse} END;
-         CREATE TRIGGER ticket_status_pair_update BEFORE UPDATE OF status, project_id, project_status_id ON tickets
+         CREATE TRIGGER ticket_status_pair_update BEFORE UPDATE OF {paired_columns} ON tickets
          WHEN {pair} BEGIN {refuse} END;
 
          DROP TRIGGER IF EXISTS workspace_event_ticket_status_changed;
@@ -606,6 +664,15 @@ pub(crate) fn rows_for_project(
     rows(connection, owner.as_deref())
 }
 
+pub(crate) fn rows_for_type(
+    connection: &Connection,
+    project: Option<&str>,
+    type_id: Option<&str>,
+) -> Result<Vec<Row>, Error> {
+    let owner = owner_for_type(connection, project, type_id)?;
+    rows(connection, owner.as_deref())
+}
+
 fn default_row_for(rows: &[Row], kind: Status) -> Option<&Row> {
     rows.iter()
         .filter(|row| row.kind == kind)
@@ -667,6 +734,36 @@ pub(crate) fn default_of(
         .query_row(params![project_id, kind.to_string()], |row| row.get(0))?)
 }
 
+/// The displayed default for a kind. In a named Workflow, Todo without a
+/// corresponding status means the configured start.
+pub(crate) fn default_status_for_type(
+    connection: &Connection,
+    project: Option<&str>,
+    type_id: Option<&str>,
+    kind: Status,
+) -> Result<Option<String>, Error> {
+    if type_id.is_none() {
+        return default_of(connection, project, kind);
+    }
+    let owner = owner_for_type(connection, project, type_id)?;
+    let id: Option<String> = connection
+        .prepare_cached(&format!("SELECT {}", default_sql("?1", "?2")))?
+        .query_row(params![owner, kind.to_string()], |row| row.get(0))?;
+    if id.is_some() || kind != Status::Todo {
+        return Ok(id);
+    }
+    Ok(connection
+        .prepare_cached(
+            "SELECT s.id FROM workflows w JOIN project_statuses s ON s.project_id = w.id
+         LEFT JOIN workflow_steps m ON m.status_id = s.id
+         WHERE w.id = ?1 AND w.trashed = 0 AND s.trashed = 0
+             AND s.kind IN ('Todo', 'In progress', 'In review')
+         ORDER BY COALESCE(m.start, 0) DESC, s.position, s.id LIMIT 1",
+        )?
+        .query_row([owner], |row| row.get(0))
+        .optional()?)
+}
+
 /// The default status of `kind` in the Project or Workspace as a [`ProjectStatusRef`], if any.
 pub(crate) fn default_ref_of(
     connection: &Connection,
@@ -696,20 +793,20 @@ pub(crate) fn default_ref_of(
         .optional()?)
 }
 
-/// Whether `id` is a status of `kind` that the Project has.
-pub(crate) fn belongs(
+pub(crate) fn belongs_for_type(
     connection: &Connection,
     id: &str,
-    project_id: Option<&str>,
+    project: Option<&str>,
+    type_id: Option<&str>,
     kind: Status,
 ) -> Result<bool, Error> {
+    let owner = owner_for_type(connection, project, type_id)?;
     Ok(connection
-        .prepare_cached(&format!(
+        .prepare_cached(
             "SELECT EXISTS(SELECT 1 FROM project_statuses
-              WHERE id = ?1 AND project_id IS {} AND kind = ?3 AND trashed = 0)",
-            owner_sql("?2")
-        ))?
-        .query_row(params![id, project_id, kind.to_string()], |row| row.get(0))?)
+               WHERE id = ?1 AND project_id IS ?2 AND kind = ?3 AND trashed = 0)",
+        )?
+        .query_row(params![id, owner, kind.to_string()], |row| row.get(0))?)
 }
 
 /// The kind of a status, deleted ones too.
@@ -770,10 +867,17 @@ pub(crate) fn write_kind(
     ticket_id: &str,
     kind: Status,
 ) -> Result<(), Error> {
-    let project: Option<String> = connection
-        .prepare_cached("SELECT project_id FROM tickets WHERE id = ?1")?
-        .query_row([ticket_id], |row| row.get(0))?;
-    let status = default_of(connection, project.as_deref(), kind)?;
+    let (project, type_id): (Option<String>, Option<String>) = connection
+        .prepare_cached("SELECT project_id, type_id FROM tickets WHERE id = ?1")?
+        .query_row([ticket_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    let mut status =
+        default_status_for_type(connection, project.as_deref(), type_id.as_deref(), kind)?;
+    // Source tracking owns the kind rather than a named Workflow's start.
+    if let Some(id) = &status
+        && kind_of(connection, id)? != Some(kind)
+    {
+        status = None;
+    }
     write(connection, ticket_id, kind, status.as_deref(), None, None)
 }
 
@@ -786,6 +890,16 @@ pub(crate) fn carried(
     project_id: Option<&str>,
     kind: Status,
 ) -> Result<Option<String>, Error> {
+    carried_for_type(connection, from, project_id, None, kind)
+}
+
+pub(crate) fn carried_for_type(
+    connection: &Connection,
+    from: Option<&str>,
+    project: Option<&str>,
+    type_id: Option<&str>,
+    kind: Status,
+) -> Result<Option<String>, Error> {
     let name = match from {
         Some(from) => connection
             .prepare_cached("SELECT name FROM project_statuses WHERE id = ?1")?
@@ -795,8 +909,7 @@ pub(crate) fn carried(
     }
     .unwrap_or_else(|| kind.to_string())
     .to_lowercase();
-    let owner = owner_of(connection, project_id)?;
-    let own = rows(connection, owner.as_deref())?;
+    let own = rows_for_type(connection, project, type_id)?;
     Ok(source_choice::carried_row(&own, from, &name, kind).map(|row| row.id.clone()))
 }
 
@@ -807,23 +920,36 @@ pub(crate) fn set_project(
     ticket_id: &str,
     project_id: Option<&str>,
 ) -> Result<(), Error> {
-    let (current, kind, stored): (Option<String>, String, Option<String>) = connection
-        .prepare_cached("SELECT project_id, status, project_status_id FROM tickets WHERE id = ?1")?
-        .query_row([ticket_id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })?;
+    let (current, type_id, kind, stored): (Option<String>, Option<String>, String, Option<String>) =
+        connection
+            .prepare_cached(
+                "SELECT project_id, type_id, status, project_status_id FROM tickets WHERE id = ?1",
+            )?
+            .query_row([ticket_id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })?;
     if current.as_deref() == project_id {
         return Ok(());
     }
-    let status = if owner_of(connection, current.as_deref())? == owner_of(connection, project_id)? {
+    let status = if owner_for_type(connection, current.as_deref(), type_id.as_deref())?
+        == owner_for_type(connection, project_id, type_id.as_deref())?
+    {
         stored
     } else {
         let kind: Status = kind.parse()?;
         let shown = match stored {
             Some(id) => Some(id),
-            None => default_of(connection, current.as_deref(), kind)?,
+            None => {
+                default_status_for_type(connection, current.as_deref(), type_id.as_deref(), kind)?
+            }
         };
-        carried(connection, shown.as_deref(), project_id, kind)?
+        carried_for_type(
+            connection,
+            shown.as_deref(),
+            project_id,
+            type_id.as_deref(),
+            kind,
+        )?
     };
     connection
         .prepare_cached("UPDATE tickets SET project_id = ?1, project_status_id = ?2 WHERE id = ?3")?
@@ -831,34 +957,25 @@ pub(crate) fn set_project(
     Ok(())
 }
 
-/// The tickets that name `status_id` but cannot show it: it is deleted, or of another
-/// kind or Project.
-pub(crate) fn stranded(connection: &Connection, status_id: &str) -> Result<Vec<String>, Error> {
-    Ok(connection
-        .prepare_cached(&format!(
-            "SELECT t.id FROM tickets t
-                WHERE t.project_status_id IS NOT NULL
-                AND (t.project_status_id = ?1 OR t.project_id = (
-                    SELECT project_id FROM project_statuses WHERE id = ?1
-                )) AND NOT EXISTS (
-                    SELECT 1 FROM project_statuses s WHERE s.id = t.project_status_id
-                      AND s.project_id IS {} AND s.kind = t.status AND s.trashed = 0)",
-            owner_sql("t.project_id")
-        ))?
-        .query_map([status_id], |row| row.get(0))?
-        .collect::<Result<_, _>>()?)
-}
-
 /// Give a stranded ticket the status it would take on a move to its own Project. Its
 /// kind stays.
 pub(crate) fn reshow(connection: &Connection, ticket_id: &str) -> Result<(), Error> {
-    let (project, kind, stored): (Option<String>, String, Option<String>) = connection
-        .prepare_cached("SELECT project_id, status, project_status_id FROM tickets WHERE id = ?1")?
-        .query_row([ticket_id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })?;
+    let (project, type_id, kind, stored): (Option<String>, Option<String>, String, Option<String>) =
+        connection
+            .prepare_cached(
+                "SELECT project_id, type_id, status, project_status_id FROM tickets WHERE id = ?1",
+            )?
+            .query_row([ticket_id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })?;
     let kind: Status = kind.parse()?;
-    let status = carried(connection, stored.as_deref(), project.as_deref(), kind)?;
+    let status = carried_for_type(
+        connection,
+        stored.as_deref(),
+        project.as_deref(),
+        type_id.as_deref(),
+        kind,
+    )?;
     write(connection, ticket_id, kind, status.as_deref(), None, None)
 }
 
@@ -868,15 +985,13 @@ pub(crate) enum Named {
     Kind(Status),
 }
 
-/// A status of the ticket's Project, by name or id, whatever the capital letters; then
-/// a kind.
-pub(crate) fn resolve(
+pub(crate) fn resolve_for_type(
     connection: &Connection,
-    project_id: Option<&str>,
+    project: Option<&str>,
+    type_id: Option<&str>,
     text: &str,
 ) -> Result<Named, Error> {
-    let own = rows_for_project(connection, project_id)?;
-    resolve_in(&own, text)
+    resolve_in(&rows_for_type(connection, project, type_id)?, text)
 }
 
 pub(crate) fn resolve_in(own: &[Row], text: &str) -> Result<Named, Error> {
@@ -902,16 +1017,6 @@ pub(crate) fn resolve_in(own: &[Row], text: &str) -> Result<Named, Error> {
         "'{text}' is not a status; choose one of: {}",
         choices.join(", ")
     )))
-}
-
-/// The Project's status with exactly this name, whatever the capital letters.
-pub(crate) fn named(
-    connection: &Connection,
-    project_id: Option<&str>,
-    name: &str,
-) -> Result<Option<String>, Error> {
-    let own = rows_for_project(connection, project_id)?;
-    named_in(&own, name)
 }
 
 pub(crate) fn named_in(own: &[Row], name: &str) -> Result<Option<String>, Error> {
@@ -1061,6 +1166,10 @@ const BUILT_IN: [(Status, TicketTagColor); 5] = [
     (Status::Done, TicketTagColor::Green),
     (Status::Canceled, TicketTagColor::Neutral),
 ];
+
+pub(crate) fn builtin_steps() -> impl Iterator<Item = (Status, TicketTagColor)> {
+    BUILT_IN.into_iter()
+}
 
 /// The ID of one of the four statuses a first change creates: the same on every
 /// desktop, so that two that customize one Project apart make the same rows.

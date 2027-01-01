@@ -182,6 +182,7 @@ pub(super) struct PlannedConversion {
     pub preview: TagConversionPreview,
     pub affected: BTreeSet<String>,
     pub basis_members: Vec<ReviewMembership>,
+    pub replacements: BTreeMap<String, String>,
     pub kept: Vec<String>,
 }
 
@@ -212,6 +213,7 @@ pub(super) fn plan(
     let mut all_tickets = BTreeSet::new();
     let mut affected = BTreeSet::new();
     let mut basis_members = Vec::new();
+    let mut replacements = BTreeMap::new();
     let mut rows = Vec::new();
     let mut kept = Vec::new();
     for tag in candidates {
@@ -251,8 +253,13 @@ pub(super) fn plan(
         match chosen {
             Some(TagConversionDecision::KeepTag) => kept.push(tag.id),
             Some(decision) => {
-                take_alias(connection, types, &tag, decision)?;
-                affected.extend(attached.iter().map(|row| row.0.clone()));
+                let destination = take_alias(connection, types, &tag, decision)?;
+                for (id, chosen, _, _, _) in &attached {
+                    affected.insert(id.clone());
+                    if chosen.is_none() {
+                        replacements.insert(id.clone(), destination.clone());
+                    }
+                }
             }
             None => {}
         }
@@ -282,6 +289,7 @@ pub(super) fn plan(
         },
         affected,
         basis_members,
+        replacements,
         kept,
     })
 }
@@ -298,9 +306,11 @@ fn take_alias(
     types: &mut BTreeMap<String, StoredType>,
     tag: &Candidate,
     decision: &TagConversionDecision,
-) -> Result<(), Error> {
+) -> Result<String, Error> {
     let id = match decision {
-        TagConversionDecision::KeepTag => return Ok(()),
+        TagConversionDecision::KeepTag => {
+            return Err(validation("only converted tags name a destination type"));
+        }
         TagConversionDecision::ExistingType { type_id } => type_id.clone(),
         TagConversionDecision::NewType { name } => {
             let entries = TypeEntries {
@@ -350,7 +360,7 @@ fn take_alias(
         target.ticket_type.took_tags.push(tag.name.clone());
         target.ticket_type.took_tags.sort_unstable();
     }
-    Ok(())
+    Ok(id)
 }
 
 pub(crate) fn aliases(connection: &Connection) -> Result<BTreeMap<String, String>, Error> {
@@ -414,39 +424,88 @@ pub(crate) fn quietly<T>(
 
 pub(crate) fn refresh_tag(connection: &Connection, name: &str) -> Result<(), Error> {
     let target = alias(connection, name)?;
+    let tickets = connection
+        .prepare_cached(
+            "SELECT t.id, COALESCE(c.id, ?2)
+           FROM tickets t LEFT JOIN ticket_types c ON c.id = t.chosen_type AND c.trashed = 0
+          WHERE t.type_tag = ?1 OR (?2 IS NOT NULL AND t.id IN (
+             SELECT ticket_id FROM ticket_tags WHERE tag_name = ?1
+          ))",
+        )?
+        .query_map(params![name, target], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
     quietly(connection, || {
+        for (id, effective) in tickets {
+            let active_tag = target.as_ref().map(|_| name);
+            if active_tag.is_none() {
+                // The remembered raw tag is still available as an ordinary assignment.
+                restore_explicit_tag(connection, &id, name)?;
+            }
+            project_ticket(connection, &id, active_tag, effective.as_deref())?;
+        }
         if target.is_some() {
-            connection.execute(
-                "UPDATE tickets SET type_tag = ?1
-                 WHERE id IN (SELECT ticket_id FROM ticket_tags WHERE tag_name = ?1)",
-                [name],
-            )?;
             connection.execute("DELETE FROM ticket_tags WHERE tag_name = ?1", [name])?;
         }
-        connection.execute(
-            "UPDATE tickets SET type_id = COALESCE(
-                 (SELECT id FROM ticket_types WHERE id = chosen_type AND trashed = 0), ?2)
-             WHERE type_tag = ?1",
-            params![name, target],
-        )?;
-        if target.is_none() {
-            connection.execute(
-                "INSERT OR IGNORE INTO ticket_tags(ticket_id, tag_name)
-                 SELECT t.id, t.type_tag FROM tickets t WHERE t.type_tag = ?1
-                 AND NOT EXISTS (
-                     SELECT 1 FROM ticket_tags a JOIN ticket_tag_definitions d ON d.tag_name = a.tag_name
-                     WHERE a.ticket_id = t.id AND d.group_id = (
-                         SELECT group_id FROM ticket_tag_definitions WHERE tag_name = ?1
-                     )
-                 )",
-                [name],
-            )?;
-            connection.execute(
-                "UPDATE tickets SET type_tag = NULL WHERE type_tag = ?1",
-                [name],
-            )?;
-        }
         Ok(())
+    })
+}
+
+fn project_ticket(
+    connection: &Connection,
+    id: &str,
+    tag: Option<&str>,
+    effective: Option<&str>,
+) -> Result<(), Error> {
+    let (project, kind, current_step, current_type): (
+        Option<String>,
+        String,
+        Option<String>,
+        Option<String>,
+    ) = connection
+        .prepare_cached(
+            "SELECT project_id, status, project_status_id, type_id FROM tickets WHERE id = ?1",
+        )?
+        .query_row([id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?;
+    let write = |step: Option<&str>| {
+        connection.prepare_cached(
+            "UPDATE tickets SET type_tag = ?2, type_id = ?3, project_status_id = ?4
+             WHERE id = ?1 AND (type_tag IS NOT ?2 OR type_id IS NOT ?3 OR project_status_id IS NOT ?4)",
+        )?.execute(params![id, tag, effective, step])?;
+        Ok(())
+    };
+    let old_owner =
+        crate::statuses::owner_for_type(connection, project.as_deref(), current_type.as_deref())?;
+    let new_owner = crate::statuses::owner_for_type(connection, project.as_deref(), effective)?;
+    let kind = kind.parse()?;
+    let current_fits = match current_step.as_ref() {
+        Some(step) => crate::statuses::belongs_for_type(
+            connection,
+            step,
+            project.as_deref(),
+            effective,
+            kind,
+        )?,
+        None => true,
+    };
+    if old_owner == new_owner && current_fits {
+        return write(current_step.as_deref());
+    }
+    crate::sync::engine::preserve_status_during_type_projection(connection, id, |wanted| {
+        let Some(wanted) = wanted else {
+            return write(None);
+        };
+        let step = crate::statuses::carried_for_type(
+            connection,
+            Some(wanted),
+            project.as_deref(),
+            effective,
+            kind,
+        )?;
+        write(step.as_deref())
     })
 }
 
@@ -506,34 +565,37 @@ pub(crate) fn raw_tag(connection: &Connection, id: &str) -> Result<Option<String
         .query_row([id], |row| row.get(0))?)
 }
 
-pub(crate) fn project_incoming_tags(
+pub(crate) fn take_incoming_alias(
     connection: &Connection,
-    id: &str,
     assignments: &mut BTreeSet<String>,
-) -> Result<(), Error> {
-    let mut selected = None;
-    for tag in assignments.iter() {
-        if let Some(target) = alias(connection, tag)? {
-            selected = Some((tag.clone(), target));
-            break;
-        }
-    }
-    let (tag, projected) = selected.unzip();
-    if let Some(tag) = &tag {
+) -> Result<Option<(String, String)>, Error> {
+    let aliases = aliases(connection)?;
+    let selected = assignments
+        .iter()
+        .find_map(|tag| aliases.get(tag).map(|target| (tag.clone(), target.clone())));
+    if let Some((tag, _)) = &selected {
         assignments.remove(tag);
     }
-    quietly(connection, || {
-        connection
-            .prepare_cached(
-                "UPDATE tickets SET type_tag = ?2, type_id = COALESCE(
-                    (SELECT id FROM ticket_types WHERE id = chosen_type AND trashed = 0), ?3
-                 ) WHERE id = ?1 AND (type_tag IS NOT ?2 OR type_id IS NOT COALESCE(
-                    (SELECT id FROM ticket_types WHERE id = chosen_type AND trashed = 0), ?3
-                 ))",
-            )?
-            .execute(params![id, tag, projected])?;
-        Ok(())
-    })
+    Ok(selected)
+}
+
+pub(super) fn restore_alias_to_ticket(
+    connection: &Connection,
+    id: &str,
+    name: &str,
+) -> Result<(), Error> {
+    if let Some(target) = alias(connection, name)? {
+        let effective = connection.prepare_cached(
+            "SELECT COALESCE((SELECT id FROM ticket_types WHERE id = t.chosen_type AND trashed = 0), ?2)
+             FROM tickets t WHERE t.id = ?1",
+        )?.query_row(params![id, target], |row| row.get::<_, String>(0))?;
+        quietly(connection, || {
+            project_ticket(connection, id, Some(name), Some(&effective))
+        })?;
+    } else {
+        restore_explicit_tag(connection, id, name)?;
+    }
+    Ok(())
 }
 
 pub(super) fn turn_back_tag(kind: &TicketType) -> Option<&str> {

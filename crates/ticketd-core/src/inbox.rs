@@ -177,7 +177,8 @@ fn inbox_attention_reviews_sql() -> String {
     );
     format!(
         "WITH review_tickets AS MATERIALIZED (
-             SELECT t.id, t.reference, t.status, t.number, t.project_id, t.project_status_id
+             SELECT t.id, t.reference, t.status, t.number, t.project_id, t.project_status_id,
+                    t.type_id
                FROM json_each(?1) j
                JOIN tickets t ON t.id = j.value
          ),

@@ -37,7 +37,7 @@ impl Fixture {
             fs::write(source.join(path), "before\n").unwrap();
         }
         commit(&source, "Project base");
-        let mut workspace = Workspace::open(&temp.path().join("workspace.sqlite3")).unwrap();
+        let mut workspace = Workspace::open(temp.path().join("workspace.sqlite3")).unwrap();
         let project = workspace
             .create_project("Project", source.to_str().unwrap())
             .unwrap();
@@ -442,7 +442,7 @@ fn a_project_without_git_gets_a_typed_result_without_a_worktree() {
     let temp = TempDir::new().unwrap();
     let folder = temp.path().join("plain");
     fs::create_dir(&folder).unwrap();
-    let mut workspace = Workspace::open(&temp.path().join("workspace.sqlite3")).unwrap();
+    let mut workspace = Workspace::open(temp.path().join("workspace.sqlite3")).unwrap();
     let project = workspace
         .create_project("Project", folder.to_str().unwrap())
         .unwrap();
@@ -610,7 +610,7 @@ fn prepare_holds_the_worktree_claim_but_not_a_workspace_write_lock_while_git_wai
         &["config", "remote.origin.uploadpack", &quote(&upload)],
     );
 
-    let mut writer = Workspace::open(&fixture.temp.path().join("workspace.sqlite3")).unwrap();
+    let mut writer = Workspace::open(fixture.temp.path().join("workspace.sqlite3")).unwrap();
     let (sent, received) = mpsc::channel();
     thread::scope(|scope| {
         let prepare = scope.spawn(|| fixture.ready(&[linked]));

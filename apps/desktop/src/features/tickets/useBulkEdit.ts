@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
   client,
   type BulkChange,
   type Ticket,
   type TicketMetadata,
 } from "@/lib/api/client";
+import { TicketMoveContext } from "@/features/workflow/TicketMoveReview";
 import { ticketTypesClient } from "@/lib/api/ticket-types";
 import type { StatusLine } from "@/components/ui/use-status-line";
 import { ticketTypeUndo } from "./ticket-type-undo";
@@ -82,6 +83,7 @@ export type BulkFailure = {
 export function useBulkEdit(
   report: (returned?: readonly Ticket[]) => Promise<void>,
 ) {
+  const move = useContext(TicketMoveContext);
   const [selection, setSelection] = useState<string[]>([]);
   const [ownerView, setOwnerView] = useState<string | null>(null);
   const [failure, setFailure] = useState<BulkFailure | null>(null);
@@ -166,13 +168,39 @@ export function useBulkEdit(
       generationRef.current === startedGen;
     let settledGen = startedGen;
     try {
-      const typeChange =
+      const to =
         change.kind === "type"
-          ? await ticketTypesClient.changeTickets(requestId, {
+          ? { kind: "type" as const, id: change.ticketType }
+          : change.kind === "organization" &&
+              change.change.project_id !== undefined
+            ? { kind: "project" as const, id: change.change.project_id }
+            : null;
+      const applyMove = to && move;
+      const moved =
+        to && applyMove
+          ? await applyMove({
+              requestId,
               tickets: submittedSelection,
-              ticket_type: change.ticketType,
+              to,
+              title:
+                to.kind === "type"
+                  ? "Change the selected ticket types?"
+                  : "Move the selected tickets?",
+              label: to.kind === "type" ? "Change type" : "Move tickets",
             })
-          : null;
+          : change.kind === "type"
+            ? await ticketTypesClient.changeTickets(requestId, {
+                tickets: submittedSelection,
+                ticket_type: change.ticketType,
+              })
+            : null;
+      if (applyMove && !moved) {
+        if (stillActive()) {
+          request.current = null;
+          lastChange.current = null;
+        }
+        return;
+      }
       const returned =
         change.kind === "status"
           ? await client.bulkStatus(
@@ -181,13 +209,13 @@ export function useBulkEdit(
               requestId,
               change.own,
             )
-          : change.kind === "organization"
+          : change.kind === "organization" && !moved
             ? await client.bulkChange(
                 submittedSelection,
                 change.change,
                 requestId,
               )
-            : typeChange?.tickets;
+            : moved?.tickets;
       if (stillActive()) {
         settledGen = ++generationRef.current;
         request.current = null;
@@ -195,8 +223,8 @@ export function useBulkEdit(
         setSelection([]);
         setNotice({
           message: change.summary,
-          ...(typeChange && {
-            undo: (line) => ticketTypeUndo(typeChange.change, report, line),
+          ...(moved && {
+            undo: (line) => ticketTypeUndo(moved.change, report, line),
           }),
         });
       }

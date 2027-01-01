@@ -158,6 +158,25 @@ Before working on a typed ticket, read `type_instructions` from
 `ticketd show T-KQ1`. The JSON also includes `ticket_type` when the ticket has
 one. For plain text, use `ticketd show T-KQ1 --text`.
 
+## Workflows
+
+```sh
+ticketd workflows
+ticketd workflows show "Bug Fixing"
+ticketd workflows --project PROJECT_ID
+ticketd change T-KQ1 --status "Fixing"
+```
+
+Everyday contains the Workspace's original statuses. A type can follow a named
+Workflow. A Project that keeps private or built-in statuses uses those first.
+Create and edit named Workflows in Settings → Workflow. The list command names
+known computers that need an update before you create a named Workflow.
+
+After changing a type or Project, read the returned ticket's status. Commands
+pick the closest suitable status. For a ticket following a named Workflow the
+JSON includes `place.workflow` and `place.step`. A command setting In review
+still works in a Workflow without a status of that kind.
+
 ## Workspace and Project statuses
 
 The Workspace owns the named statuses of tickets without a Project and Projects

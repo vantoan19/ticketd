@@ -301,17 +301,17 @@ test("moves selected tickets to a project from the direct Project control", asyn
     list_projects: () => [
       { id: "p1", name: "Project one", path: "/p", paths: ["/p"] },
     ],
-    bulk_change: (args: { references: string[]; change: unknown }) => {
-      expect(args.references).toEqual(["T-KQ1"]);
-      changes.push(args.change);
-      return [];
+    change_tickets: (args: { request: { tickets: string[]; to: unknown } }) => {
+      expect(args.request.tickets).toEqual(["T-KQ1"]);
+      changes.push(args.request.to);
+      return { kind: "applied", change: "moved", tickets: [] };
     },
   });
   fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
   openMenu("Project of selected tickets");
   fireEvent.click(screen.getByRole("menuitem", { name: "Project one" }));
   await act(async () => {});
-  expect(changes).toEqual([{ project_id: "p1" }]);
+  expect(changes).toEqual([{ kind: "project", id: "p1" }]);
 });
 
 test("a bulk change reloads the list once: its write report already moves the shared version", async () => {
@@ -325,7 +325,7 @@ test("a bulk change reloads the list once: its write report already moves the sh
     list_projects: () => [
       { id: "p1", name: "Project one", path: "/p", paths: ["/p"] },
     ],
-    bulk_change: () => [],
+    change_tickets: () => ({ kind: "applied", change: "moved", tickets: [] }),
   });
   const before = lists;
   fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
