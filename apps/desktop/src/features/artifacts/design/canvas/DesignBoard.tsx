@@ -288,9 +288,10 @@ export function DesignBoard({
     };
   });
   const restAt = camera.rest;
+  // Also as another version arrives, so that the place names what is shown.
   useEffect(() => {
     if (restAt) stay.current();
-  }, [restAt, page]);
+  }, [restAt, page, version]);
   // At one screen it would lie over the one beside it. The entries of what was
   // left out stand in the same place, so only one of the two is open.
   const searchOpen = !entriesOpen && (searching ?? (panel && !here));
