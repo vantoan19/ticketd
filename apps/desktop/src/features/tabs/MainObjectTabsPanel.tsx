@@ -51,7 +51,17 @@ function TicketTabStatusIcon({
 }) {
   if (!ticket?.status) return <DesktopIcon name="Ticket" />;
   return (
-    <StatusIcon status={ticket.status} own={ticket.project_status} size={15} />
+    <>
+      <StatusIcon
+        status={ticket.status}
+        own={ticket.project_status}
+        size={15}
+        decorative
+      />
+      <span className="sr-only">
+        {ticket.project_status?.name ?? ticket.status}
+      </span>
+    </>
   );
 }
 
@@ -258,6 +268,7 @@ export function MainObjectTabsPanel({
           title: tab.title,
           preview: tab.preview,
           icon: defaultTabIcon(tab),
+          describeIcon: tab.kind === "record" && tab.recordKind === "ticket",
           ...(tab.kind === "record" &&
             tab.recordKind === "ticket" &&
             hasReads && {

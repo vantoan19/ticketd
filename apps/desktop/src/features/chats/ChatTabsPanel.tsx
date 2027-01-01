@@ -275,6 +275,7 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
         title: tab.title,
         preview: tab.preview,
         icon: tabIcon(tab, ticketStatusByRef),
+        describeIcon: tab.kind === "record" && tab.recordKind === "ticket",
         ...(unsaved[tab.key] && { mark: "unsaved" as const }),
         ...(tab.kind === "record" &&
           tab.recordKind === "ticket" &&
@@ -294,6 +295,7 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
         key: TICKET_TAB_KEY,
         title: besideReference,
         preview: false,
+        describeIcon: true,
         icon: (
           <TicketTabIcon
             reference={besideReference}

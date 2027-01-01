@@ -33,6 +33,13 @@ it("names each status once and keeps canceled and duplicate distinct from Done",
   render(<Standalone />);
   expect(screen.getByRole("img", { name: "In review" })).toBeDefined();
 });
+it("names and colors the standalone icon with the Project status", () => {
+  const { NamedStatus } = composeStories(status);
+  render(<NamedStatus />);
+  const icon = screen.getByRole("img", { name: "Fixing" });
+  expect(icon.getAttribute("data-status")).toBe("In progress");
+  expect(icon.getAttribute("data-color")).toBe("teal");
+});
 it("counts only active and completed work and describes the split in words", () => {
   const { UnderReview, NoCountableWork } = composeStories(plans);
   const { unmount } = render(<UnderReview />);

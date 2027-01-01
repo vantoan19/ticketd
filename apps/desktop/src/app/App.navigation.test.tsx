@@ -67,6 +67,7 @@ import {
   renderBulk,
   resizeViewport,
   setupAppTestLifecycle,
+  tagVocabularyFixture,
   sidebarNewTicket,
   viewportState,
   withHealthyCli,
@@ -79,12 +80,18 @@ setupAppTestLifecycle();
 function unfilteredOnly(args: unknown) {
   const filter = (
     args as {
-      filter?: { query?: string; tags?: string[]; status?: string | null };
+      filter?: {
+        query?: string;
+        tags?: string[];
+        tag_ids?: string[];
+        status?: string | null;
+      };
     }
   )?.filter;
   const narrowed =
     Boolean(filter?.query) ||
     (filter?.tags?.length ?? 0) > 0 ||
+    (filter?.tag_ids?.length ?? 0) > 0 ||
     Boolean(filter?.status);
   return narrowed ? [] : [bulkTicket(1)];
 }
@@ -1244,7 +1251,8 @@ test("multiple tag filters count as one active dimension and clear together", as
   vi.useFakeTimers();
   bridge.invoke.mockImplementation((command: string, args?: unknown) => {
     if (command === "find_tickets") return unfilteredOnly(args);
-    if (command === "search_tags") return ["bug", "ui"];
+    if (command === "ticket_tag_vocabulary")
+      return tagVocabularyFixture("bug", "ui");
     return bridgeDefault(command);
   });
   render(<App />);
@@ -1919,13 +1927,16 @@ test("a ticket opened from a Chat's chip opens beside it, and Escape brings the 
   const { ChatClientContext } = await import("@/features/chats/client");
   const { createMockChatClient, chatState } =
     await import("@/features/chats/mock-client");
-  const ticket = bulkTicket(1);
+  const ticket = bulkTicket(1, {
+    status: "In progress",
+    project_status: { id: "drafting", name: "Drafting", color: "teal" },
+  });
   const link = {
     kind: "ticket" as const,
     id: ticket.id,
     reference: ticket.reference,
     title: "First",
-    status: "Todo",
+    status: ticket.status,
   };
   const client = createMockChatClient({
     records: [link],
@@ -1994,9 +2005,14 @@ test("a ticket opened from a Chat's chip opens beside it, and Escape brings the 
   expect(workspace?.getAttribute("data-single")).toBe("detail");
   expect(screen.getByRole("button", { name: "Expand Chat list" })).toBeTruthy();
   expect(chats.getAttribute("aria-current")).toBe("page");
-  expect(
-    within(panel).getByRole("tab", { name: "T-KQ1", selected: true }),
-  ).toBeTruthy();
+  const ticketTab = within(panel).getByRole("tab", {
+    name: "T-KQ1",
+    selected: true,
+    description: /Drafting.*Double-click or press Enter/,
+  });
+  expect(ticketTab.querySelector("svg")?.getAttribute("data-color")).toBe(
+    "teal",
+  );
   expect(
     within(panel).getByRole("tab", { name: "notes.txt", selected: false }),
   ).toBeTruthy();
