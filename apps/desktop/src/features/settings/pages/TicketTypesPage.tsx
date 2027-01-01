@@ -183,20 +183,14 @@ export function TicketTypesPage({
     }
   }
 
-  async function save(type: TicketType, entries: TypeEntries) {
-    const answer = await changeSetup({
-      changes: [{ kind: "save_type", id: type.id, entries }],
-    });
+  async function save(change: SetupChange, message: string) {
+    const answer = await changeSetup({ changes: [change] });
     if (answer.kind === "review") {
       throw new Error(
         "The ticket type changed. Review the current settings and try again.",
       );
     }
-    void refresh(answer.setup);
-    const message =
-      entries.name && entries.name !== type.name
-        ? `Renamed ${type.name} to ${entries.name}`
-        : `Updated ${type.name}`;
+    await refresh(answer.setup);
     report(message, answer.change);
   }
 
@@ -221,7 +215,20 @@ export function TicketTypesPage({
           key={type.id}
           type={type}
           onBack={() => setSelected(null)}
-          onSave={(entries) => save(type, entries)}
+          onSave={(entries: TypeEntries) =>
+            save(
+              { kind: "save_type", id: type.id, entries },
+              entries.name && entries.name !== type.name
+                ? `Renamed ${type.name} to ${entries.name}`
+                : `Updated ${type.name}`,
+            )
+          }
+          onSaveFields={(field_ids) =>
+            save(
+              { kind: "set_type_fields", id: type.id, field_ids },
+              `Updated fields for ${type.name}`,
+            )
+          }
           onDelete={() => {
             const next = { kind: "delete", type } as const;
             openReview(next);

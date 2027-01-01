@@ -164,6 +164,13 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     section: "tags",
   },
   {
+    title: "Ticket types",
+    description: sectionMeta("ticket-types").lede,
+    keywords:
+      "bug feature task category starting description fields default agent",
+    section: "ticket-types",
+  },
+  {
     title: "Storage",
     description: sectionMeta("files").lede,
     section: "files",

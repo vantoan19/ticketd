@@ -7,6 +7,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
@@ -17,6 +18,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip } from "@/components/ui/tooltip";
 import { agentsRead } from "@/features/agents/reads";
@@ -29,6 +31,8 @@ import {
 } from "@/features/settings/layout/SettingsList";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import { TagIconPicker } from "@/features/settings/tags/TagIconPicker";
+import { FIELD_ICONS } from "@/features/tickets/field-look";
+import { projectFieldsRead } from "@/features/workflow/fields-read";
 import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
 import {
   describeFailure,
@@ -158,16 +162,25 @@ export function TicketTypeDetails({
   onBack,
   onDelete,
   onSave,
+  onSaveFields,
   onOpenWorkflow,
 }: {
   type: TicketType;
   onBack: () => void;
   onDelete: () => void;
   onSave: Save;
+  onSaveFields: (ids: string[]) => Promise<void>;
   onOpenWorkflow?: () => void;
 }) {
   const agents = useRead(agentsRead, null);
   const look = useSaveAction(onSave);
+  const fields = useRead(projectFieldsRead, null);
+  const placements = useSaveAction(onSaveFields);
+  const selectedFields =
+    fields.value
+      ?.filter((field) => field.types.includes(type.id))
+      .map(({ id }) => id) ?? [];
+
   const defaultAgent = useSaveAction(onSave);
   const icon = type.icon
     ? { kind: "builtin" as const, glyph: type.icon }
@@ -243,6 +256,50 @@ export function TicketTypeDetails({
             onSave={(description) => onSave({ description })}
           />
         </SettingsList>
+      </SettingsSection>
+
+      <SettingsSection title="Fields it asks for">
+        {fields.failure && (
+          <FailureAlert
+            failure={fields.failure}
+            onRetry={() => void fields.retry()}
+            size="compact"
+          />
+        )}
+        {placements.failure && (
+          <FailureAlert failure={placements.failure} size="compact" />
+        )}
+        {fields.value &&
+          (fields.value.length ? (
+            <SettingsList>
+              {fields.value.map((field) => (
+                <SettingsRow
+                  key={field.id}
+                  tight
+                  title={field.name}
+                  leading={<DesktopIcon name={FIELD_ICONS[field.type]} />}
+                  trailing={
+                    <Switch
+                      size="compact"
+                      aria-label={`${type.name} has ${field.name}`}
+                      checked={selectedFields.includes(field.id)}
+                      disabled={placements.saving}
+                      onCheckedChange={(checked) => {
+                        const next = checked
+                          ? [...selectedFields, field.id]
+                          : selectedFields.filter((id) => id !== field.id);
+                        void placements.commit(next);
+                      }}
+                    />
+                  }
+                />
+              ))}
+            </SettingsList>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              There are no Workspace fields to choose.
+            </p>
+          ))}
       </SettingsSection>
 
       <SettingsSection title="Agents">

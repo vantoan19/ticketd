@@ -129,6 +129,7 @@ test("deleting a type refreshes the review when usage changes and preserves a ne
       case "preview_setup":
         return preview;
       case "agent_list":
+      case "workspace_fields":
         return [];
       case "change_setup":
         if (args?.request.basis === "design-before") {
@@ -190,5 +191,87 @@ test("deleting a type refreshes the review when usage changes and preserves a ne
   ).toBeTruthy();
   expect(
     await screen.findByText("Undone. 1 ticket kept its newer type."),
+  ).toBeTruthy();
+});
+
+test("a type changes the Workspace field placement with one undoable write", async () => {
+  const bug = {
+    id: "bugs",
+    name: "Bug",
+    icon: "bug",
+    color: "red",
+    about: "",
+    description: "",
+    instructions: "",
+    agent_id: null,
+  };
+  const setup = { ticket_types: [bug] };
+  let placement: string[] = [];
+  invoke.mockImplementation(async (command, args) => {
+    switch (command) {
+      case "workflow_setup":
+        return setup;
+      case "workflow_counts":
+        return { ticket_types: {} };
+      case "agent_list":
+        return [];
+      case "workspace_fields":
+        return [
+          {
+            id: "severity",
+            name: "Severity",
+            type: "text",
+            workspace: true,
+            types: placement,
+            on_cards: false,
+            tickets: 0,
+            kept: 0,
+          },
+        ];
+      case "change_setup":
+        expect(args?.request.changes).toEqual([
+          { kind: "set_type_fields", id: "bugs", field_ids: ["severity"] },
+        ]);
+        placement = ["bugs"];
+        return {
+          kind: "applied",
+          change: "bug-fields",
+          setup,
+          affected_tickets: 0,
+        };
+      case "undo_setup":
+        expect(args?.change).toBe("bug-fields");
+        placement = [];
+        return { setup, restored_tickets: 0, skipped_tickets: [] };
+      default:
+        throw new Error(`Unexpected command ${command}`);
+    }
+  });
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <TicketTypesPage />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "Open Bug" }));
+  const field = await screen.findByRole("switch", {
+    name: "Bug has Severity",
+    checked: false,
+  });
+  fireEvent.click(field);
+  expect(
+    await screen.findByRole("switch", {
+      name: "Bug has Severity",
+      checked: true,
+    }),
+  ).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  expect(
+    await screen.findByRole("switch", {
+      name: "Bug has Severity",
+      checked: false,
+    }),
   ).toBeTruthy();
 });

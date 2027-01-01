@@ -29,7 +29,8 @@ export type TypeEntries = {
 };
 export type SetupChange =
   | { kind: "save_type"; id: string | null; entries: TypeEntries }
-  | { kind: "delete_type"; id: string };
+  | { kind: "delete_type"; id: string }
+  | { kind: "set_type_fields"; id: string; field_ids: string[] };
 export type SetupRequest = { changes: SetupChange[]; basis?: string };
 
 const setupSchema = lazySchema(() =>

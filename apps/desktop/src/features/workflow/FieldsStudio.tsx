@@ -52,6 +52,7 @@ import { useWrote } from "@/lib/workspace-reads/use-wrote";
 import { aside, dragFrom, landing, moved, zoomOf } from "./drag";
 import "./workflow.css";
 import "./fields-studio.css";
+import { projectFieldsRead as fieldsRead } from "./fields-read";
 import { FieldPlacement, FieldSettings, type Saved } from "./FieldSettings";
 import { ShownValue, TypeNames, type Shown } from "./FieldLooks";
 import {
@@ -64,11 +65,6 @@ import {
 } from "./field-types";
 import { WorkflowNavigation } from "./navigation";
 
-const fieldsRead = read({
-  key: "project-fields",
-  call: client.list,
-  failure: "load the fields",
-});
 const excludedFieldsRead = read({
   key: "excluded-project-fields",
   call: client.excluded,
