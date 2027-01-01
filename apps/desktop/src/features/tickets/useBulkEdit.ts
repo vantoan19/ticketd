@@ -5,6 +5,9 @@ import {
   type Ticket,
   type TicketMetadata,
 } from "@/lib/api/client";
+import { ticketTypesClient } from "@/lib/api/ticket-types";
+import type { StatusLine } from "@/components/ui/use-status-line";
+import { ticketTypeUndo } from "./ticket-type-undo";
 import { toFailure } from "@/lib/api/bridge-failure";
 import {
   describeFailure,
@@ -55,7 +58,8 @@ type Change =
       own?: { projectStatus?: string; expected?: Record<string, string> };
       summary: string;
     }
-  | { kind: "organization"; change: BulkChange; summary: string };
+  | { kind: "organization"; change: BulkChange; summary: string }
+  | { kind: "type"; ticketType: string | null; summary: string };
 
 export type BulkFailure = {
   /** The ticket that prevented the batch, when the core named one. */
@@ -81,7 +85,10 @@ export function useBulkEdit(
   const [selection, setSelection] = useState<string[]>([]);
   const [ownerView, setOwnerView] = useState<string | null>(null);
   const [failure, setFailure] = useState<BulkFailure | null>(null);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<{
+    message: string;
+    undo?: (line: StatusLine) => () => Promise<void>;
+  } | null>(null);
   const [pending, setPending] = useState(false);
   const request = useRef<{ key: string; id: string } | null>(null);
   const lastChange = useRef<Change | null>(null);
@@ -91,7 +98,7 @@ export function useBulkEdit(
 
   useEffect(() => {
     if (!notice) return;
-    const timer = setTimeout(() => setNotice(""), NOTICE_MS);
+    const timer = setTimeout(() => setNotice(null), NOTICE_MS);
     return () => clearTimeout(timer);
   }, [notice]);
 
@@ -112,7 +119,7 @@ export function useBulkEdit(
     setSelection([]);
     setPending(false);
     setFailure(null);
-    setNotice("");
+    setNotice(null);
     request.current = null;
     lastChange.current = null;
   }, []);
@@ -137,7 +144,11 @@ export function useBulkEdit(
     const startedView = viewKeyRef.current;
     const submittedSelection = selection;
     const payload =
-      change.kind === "status" ? [change.status, change.own] : change.change;
+      change.kind === "status"
+        ? [change.status, change.own]
+        : change.kind === "type"
+          ? change.ticketType
+          : change.change;
     const key = JSON.stringify([submittedSelection, change.kind, payload]);
     const retried = request.current?.key === key;
     const current =
@@ -149,12 +160,19 @@ export function useBulkEdit(
     lastChange.current = change;
     setPending(true);
     setFailure(null);
-    setNotice("");
+    setNotice(null);
     const stillActive = () =>
       viewKeyRef.current === startedView &&
       generationRef.current === startedGen;
     let settledGen = startedGen;
     try {
+      const typeChange =
+        change.kind === "type"
+          ? await ticketTypesClient.changeTickets(requestId, {
+              tickets: submittedSelection,
+              ticket_type: change.ticketType,
+            })
+          : null;
       const returned =
         change.kind === "status"
           ? await client.bulkStatus(
@@ -163,17 +181,24 @@ export function useBulkEdit(
               requestId,
               change.own,
             )
-          : await client.bulkChange(
-              submittedSelection,
-              change.change,
-              requestId,
-            );
+          : change.kind === "organization"
+            ? await client.bulkChange(
+                submittedSelection,
+                change.change,
+                requestId,
+              )
+            : typeChange?.tickets;
       if (stillActive()) {
         settledGen = ++generationRef.current;
         request.current = null;
         lastChange.current = null;
         setSelection([]);
-        setNotice(change.summary);
+        setNotice({
+          message: change.summary,
+          ...(typeChange && {
+            undo: (line) => ticketTypeUndo(typeChange.change, report, line),
+          }),
+        });
       }
       await report(retried ? undefined : returned);
     } catch (reason) {
@@ -197,7 +222,8 @@ export function useBulkEdit(
   return {
     selection,
     failure,
-    notice,
+    notice: notice?.message ?? "",
+    noticeUndo: notice?.undo,
     pending,
     bindView,
     /**
@@ -230,6 +256,8 @@ export function useBulkEdit(
     ) => submit({ kind: "status", status, summary, ...(own && { own }) }),
     applyOrganization: (change: BulkChange, summary: string) =>
       submit({ kind: "organization", change, summary }),
+    applyType: (ticketType: string | null, summary: string) =>
+      submit({ kind: "type", ticketType, summary }),
     /** Resends the failed change; the same selection reuses its request ID. */
     retry: () => (lastChange.current ? submit(lastChange.current) : undefined),
   };

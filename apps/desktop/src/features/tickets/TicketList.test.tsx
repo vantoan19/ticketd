@@ -1121,3 +1121,37 @@ test("moving selection with ArrowDown and ArrowUp in a 50-row list redraws only 
   expect(counter.total()).toBeGreaterThan(0);
   expect(counter.total()).toBeLessThanOrEqual(15_000);
 });
+
+test("a type change updates only the affected row", () => {
+  const original = [
+    ticket({ id: "1", reference: "T-KQ1", title: "First" }),
+    ticket({ id: "2", reference: "T-KQ2", title: "Second" }),
+    ticket({ id: "3", reference: "T-KQ3", title: "Third" }),
+  ];
+  const changed = {
+    ...original[1]!,
+    ticket_type: { id: "bug", name: "Bug", color: "red", icon: "bug" } as const,
+  };
+  const menu = { projects: [], plans: [] };
+  const onOpen = vi.fn();
+  const onToggle = vi.fn();
+  const view = (tickets: Ticket[]) => (
+    <TestReads>
+      <TicketList
+        tickets={tickets}
+        selected={null}
+        onOpen={onOpen}
+        bulkSelection={[]}
+        onToggle={onToggle}
+        selectable={false}
+        menu={menu}
+        scope={scope}
+      />
+    </TestReads>
+  );
+  const { rerender } = render(view(original));
+  rowDraws.length = 0;
+  rerender(view([original[0]!, changed, original[2]!]));
+  expect(screen.getByRole("button", { name: /Second.*Bug/ })).toBeTruthy();
+  expect(new Set(rowDraws)).toEqual(new Set(["T-KQ2"]));
+});

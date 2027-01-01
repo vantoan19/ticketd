@@ -101,6 +101,7 @@ function bulkEdit(selection: string[]) {
     selection,
     failure: null,
     notice: "",
+    noticeUndo: undefined,
     pending: false,
     bindView: vi.fn(),
     captureSelectionGuard: () => () => true,
@@ -111,6 +112,7 @@ function bulkEdit(selection: string[]) {
     reset: vi.fn(),
     applyStatus: vi.fn(),
     applyOrganization: vi.fn(),
+    applyType: vi.fn(),
     retry: vi.fn(),
   } satisfies BulkEdit;
 }
@@ -145,6 +147,47 @@ const row = (n: number) =>
   });
 const writes = (command: string) =>
   bridge.invoke.mock.calls.filter(([name]) => name === command);
+
+test("a row's Type menu assigns a type to that ticket", async () => {
+  const bug = { id: "bug", name: "Bug", icon: "bug", color: "red" };
+  const fallback = bridge.invoke.getMockImplementation();
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "workflow_setup") {
+      return {
+        ticket_types: [
+          {
+            ...bug,
+            about: "",
+            description: "",
+            agent_id: null,
+            instructions: "",
+          },
+        ],
+      };
+    }
+    if (command === "change_tickets") {
+      return {
+        change: "type-change",
+        tickets: [{ ...saved["T-KQ1"], ticket_type: bug }],
+      };
+    }
+    return fallback?.(command, args);
+  });
+  renderList();
+  fireEvent.contextMenu(row(1));
+  const type = await screen.findByRole("menuitem", { name: "Type" });
+  fireEvent.keyDown(type, { key: "ArrowRight" });
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: "Bug" }));
+  expect(writes("change_tickets")).toEqual([
+    [
+      "change_tickets",
+      {
+        requestId: expect.any(String),
+        request: { tickets: ["T-KQ1"], ticket_type: "bug" },
+      },
+    ],
+  ]);
+});
 
 test("right-click on a row offers single-ticket triage in the approved order", async () => {
   renderList();

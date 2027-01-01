@@ -1,3 +1,6 @@
+import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
+import { ticketTypeChoices } from "./ticket-type-choices";
+import { useTicketTypeChange } from "./use-ticket-type-change";
 import { TodayMenuItem } from "@/features/today/TodayMenuItem";
 import { Fragment, useContext } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -225,6 +228,7 @@ export function TicketActions({
               <StatusChoices {...choices} />
             </SubContent>
           </Sub>
+          <TicketTypeActions ticket={ticket} />
           <Sub>
             <SubTrigger aria-label="Project">
               <DesktopIcon name="Folder" size="inherit" />
@@ -306,6 +310,42 @@ export function TicketActions({
         }}
       />
     </>
+  );
+}
+
+function TicketTypeActions({ ticket }: { ticket: BrowseTicket }) {
+  const { Sub, SubTrigger, SubContent, RadioGroup, RadioItem } = useMenuParts();
+  const types = useWorkflowSetup().value?.ticket_types ?? [];
+  const { pending, blocked, choose } = useTicketTypeChange(ticket);
+  if (types.length === 0 && !ticket.ticket_type) return null;
+  const options = ticketTypeChoices(types);
+  return (
+    <Sub>
+      <SubTrigger aria-label="Type">
+        <DesktopIcon name="Shapes" size="inherit" />
+        Type
+      </SubTrigger>
+      <SubContent indicators>
+        <RadioGroup
+          value={ticket.ticket_type?.id ?? ""}
+          onValueChange={(value) => {
+            const option = options.find((item) => item.value === value);
+            if (option) choose(option.value, option.label);
+          }}
+        >
+          {options.map((choice) => (
+            <RadioItem
+              key={choice.value}
+              value={choice.value}
+              disabled={pending || blocked}
+            >
+              {choice.icon}
+              {choice.label}
+            </RadioItem>
+          ))}
+        </RadioGroup>
+      </SubContent>
+    </Sub>
   );
 }
 
