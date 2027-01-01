@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -157,17 +157,19 @@ export function ArtifactTabStage({
     shown.artifact_type === "design" &&
     shown.version_id === shown.current_version_id;
   const attempts = useRead(artifactAttemptsRead, currentDesign ? id : skip);
-  const conflict = attempts.value?.find(
+  const conflicts = attempts.value?.filter(
     (attempt) =>
       attempt.reason === "save_failed" &&
       attempt.error_code === "newer_version" &&
       attempt.starting_version_id !== shown?.current_version_id,
   );
-  const [dismissed, setDismissed] = useState<string>();
-  const review =
-    currentDesign && conflict && conflict.id !== dismissed
-      ? conflict.id
-      : undefined;
+  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const review = currentDesign
+    ? conflicts?.find((attempt) => !dismissed.has(attempt.id))?.id
+    : undefined;
+  const hasConflict = currentDesign && Boolean(conflicts?.length);
   const { value: detail } = useRead(artifactAttemptRead, review ?? skip);
   const recovery =
     detail?.design && detail.id === review && detail.reason === "save_failed"
@@ -207,13 +209,38 @@ export function ArtifactTabStage({
   const { connect, width } = useContainerWidth();
   const sideBySide = shown?.artifact_type === "design" && width >= TALK_BESIDE;
   const [versionsOpen, setVersionsOpen] = useState(false);
+  const recoveryTarget = useRef<HTMLElement | null>(null);
+  const revealFocus = useRef(false);
+  const focusRecovery = useCallback(
+    (element: HTMLElement | null) => {
+      recoveryTarget.current = element;
+      if (!element || !revealFocus.current) return;
+      revealFocus.current = false;
+      if (active) element.focus({ preventScroll: true });
+    },
+    [active],
+  );
+  const reviewSave = () => {
+    revealFocus.current = true;
+    flushSync(() => {
+      if (!review) setDismissed(new Set());
+      setPanel(null);
+      setComparing(undefined);
+      at.openMember(null);
+    });
+    focusRecovery(recoveryTarget.current);
+  };
   const discussion = useArtifactDiscussions({
     view: shown ?? null,
     member,
     cover: cover.value?.thumbnail ?? null,
     open: panel === "discussion",
     timeLine: versionsOpen,
-    tab: { active, beside: sideBySide },
+    tab: {
+      active,
+      beside: sideBySide,
+      onReviewSave: hasConflict && !sideBySide ? reviewSave : undefined,
+    },
     onOpenChange: (open) => {
       if (open) setPanel("discussion");
       // Uncovered at once, so the button under the panel can take focus back.
@@ -378,6 +405,7 @@ export function ArtifactTabStage({
                 size="icon-compact"
                 favorite={shown.favorite}
                 onDetails={() => setPanel("details")}
+                onReviewSave={hasConflict && !review ? reviewSave : undefined}
                 onFavorite={() =>
                   void write(() =>
                     artifacts.setFavorite(shown.id, !shown.favorite),
@@ -446,7 +474,12 @@ export function ArtifactTabStage({
                     <NewerDesign
                       detail={recovery}
                       view={shown}
-                      onLater={() => setDismissed(review)}
+                      onFocusTarget={focusRecovery}
+                      onLater={() => {
+                        if (review)
+                          setDismissed((ids) => new Set([...ids, review]));
+                        menuButton.current?.focus();
+                      }}
                       onSaved={(artifactId) => {
                         if (artifactId === id) {
                           if (version !== undefined) onVersion(null);

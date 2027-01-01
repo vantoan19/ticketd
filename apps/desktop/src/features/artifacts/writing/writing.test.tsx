@@ -1,10 +1,17 @@
 // @vitest-environment jsdom
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useContext } from "react";
 import type { ArtifactAttempt } from "@/lib/api/artifact-attempts";
 import type { ArtifactView } from "@/lib/api/artifacts";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { renderWithReads } from "@/test/render-with-reads";
 import { ProposalContext } from "../design/canvas/proposal";
 import { DesignBoard } from "../design/canvas/DesignBoard";
@@ -362,6 +369,7 @@ describe("a Design overtaken by a newer version", () => {
         {proposal?.over}
         <textarea aria-label="Ask" />
         {proposal?.shown && <p>What would be saved</p>}
+        {proposal?.shown?.session && <p>Candidate preview ready</p>}
       </>
     );
   }
@@ -478,9 +486,19 @@ describe("a Design overtaken by a newer version", () => {
     );
   });
 
-  it("shows the result and saves it only when every overlap is chosen", async () => {
+  it("saves only after every overlap is chosen and the chosen preview is ready", async () => {
     let finished: unknown;
     const onSaved = vi.fn();
+    const preview = (token: string) => ({
+      url: `http://127.0.0.1:4000/p/${token}/pay.html`,
+      origin: "http://127.0.0.1:4000",
+      token,
+      nonce: token,
+      linkNonce: token,
+      pages: ["pay.html"],
+    });
+    const chosenPreview = deferred<ReturnType<typeof preview>>();
+    let previews = 0;
     mockIPC((command, args) => {
       const sent = args as {
         decisions?: Record<string, "yours" | "theirs">;
@@ -489,6 +507,10 @@ describe("a Design overtaken by a newer version", () => {
         return { ...attempt, parts: [], files: [], design, chat: null };
       if (command === "combine_artifact_attempt")
         return combined(sent.decisions?.button ?? null);
+      if (command === "open_artifact_combined_preview")
+        return ++previews === 1
+          ? preview("a".repeat(64))
+          : chosenPreview.promise;
       if (command === "finish_artifact_attempt") {
         finished = args;
         return { status: "saved", artifact_id: "a", version_id: "v5" };
@@ -513,13 +535,19 @@ describe("a Design overtaken by a newer version", () => {
     // The field stays under the notice and under what would be saved.
     screen.getByRole("textbox", { name: "Ask" });
     fireEvent.click(screen.getByRole("button", { name: "Apply to current" }));
-    await screen.findByText("What would be saved");
+    await screen.findByText("Candidate preview ready");
     screen.getByRole("textbox", { name: "Ask" });
     const save = await screen.findByRole("button", { name: "Save version" });
     // Words are their two rows, without pictures.
     expect(screen.queryByRole("figure")).toBeNull();
     expect((save as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("radio", { name: /Pay \$76/ }));
+    await waitFor(() => expect(previews).toBe(2));
+    expect((save as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText("Candidate preview ready")).toBeNull();
+    expect(finished).toBeUndefined();
+
+    await act(async () => chosenPreview.resolve(preview("b".repeat(64))));
     await waitFor(() =>
       expect(
         (

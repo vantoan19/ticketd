@@ -100,6 +100,7 @@ export type DesignTalkProps = Omit<
   changed?: string;
   doing?: Doing;
   onClose: () => void;
+  onReviewSave?: (() => void) | undefined;
   /** The field, or what stands in its place. */
   footer?: ReactNode;
 };
@@ -112,6 +113,7 @@ export function DesignTalk({
   changed,
   doing = () => undefined,
   onClose,
+  onReviewSave,
   footer,
   ...given
 }: DesignTalkProps) {
@@ -163,6 +165,13 @@ export function DesignTalk({
           </IconButton>
         </div>
       </header>
+      {onReviewSave && (
+        <div className="design-talk-recovery">
+          <Button variant="outline" size="compact" onClick={onReviewSave}>
+            Review competing saves
+          </Button>
+        </div>
+      )}
       {failure && (
         <FailureAlert size="compact" failure={failure} onRetry={reload} />
       )}
