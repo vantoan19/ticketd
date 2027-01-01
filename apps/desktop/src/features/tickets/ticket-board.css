@@ -75,8 +75,8 @@
   flex: none;
   align-items: center;
   gap: 8px;
-  height: 40px;
-  padding-inline: 14px 8px;
+  min-height: 40px;
+  padding: 6px 8px 6px 14px;
 }
 .board-column-header h2 {
   flex: none;
@@ -895,18 +895,17 @@
 /* A card's own status word, after its reference, where the columns are kinds. */
 .board-card-own {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
-.board-card-own::before {
-  content: "·";
-  margin-inline-end: 6px;
+.board-card-own > svg {
+  display: inline-block;
+  margin-inline-end: 4px;
+  vertical-align: text-bottom;
 }
 .board-card-top:has(.board-card-own) {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 /* The name can continue under its reference when the type and Agent are present. */
 .board-card-container:has(> .board-card-type)
@@ -919,13 +918,12 @@
   white-space: normal;
 }
 
-/* A Project's own column names: a long one shortens; count and buttons stay. */
+/* Keep the column name readable when its controls share the header. */
 .ticket-board[data-own-statuses] .board-column-header h2 {
   flex: 0 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 /* In a narrower column the name gets Fold's room until pointer or focus is on the head. */
 @media (hover: hover) {

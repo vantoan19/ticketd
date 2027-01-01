@@ -1056,3 +1056,157 @@ fn moving_2500_tickets_rolls_back_on_a_late_failure_and_succeeds_as_one_setup_ch
         2500
     );
 }
+
+#[test]
+fn a_board_uses_its_project_plan_and_types_to_choose_columns() {
+    use ticketd_core::{BoardStatusScope, TicketTypeFilter};
+
+    let (dir, mut workspace) = work();
+    let bug_type = configure_bug_workflow(&mut workspace).setup.ticket_types[0]
+        .id
+        .clone();
+    let project = workspace
+        .create_project("Press", dir.path().to_str().unwrap())
+        .unwrap();
+    let plan = workspace.create_plan("Release").unwrap();
+    workspace
+        .add_workspace_status("Triage", Status::Todo, TicketTagColor::Teal, None)
+        .unwrap();
+    let bug = workspace
+        .create_ticket_with_patch(
+            "Broken link",
+            Some(&project.id),
+            Some(&plan.id),
+            patch(Some(&bug_type)),
+        )
+        .unwrap();
+    let untyped = workspace
+        .create_ticket_with_patch(
+            "Launch notes",
+            Some(&project.id),
+            Some(&plan.id),
+            TicketPatch {
+                project_status: Some("Triage".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    workspace.add_tag(&bug.reference, "web").unwrap();
+
+    let filter = TicketFilter {
+        project: Some(project.id.clone()),
+        plan: Some(plan.id),
+        query: "Broken link".into(),
+        tags: vec!["web".into()],
+        status: Some(Status::Todo),
+        limit: 1,
+        ..Default::default()
+    };
+    let summary = workspace.count_board_with_layout(&filter).unwrap();
+    assert_eq!(summary.layout.scope, BoardStatusScope::Kinds);
+    assert_eq!(summary.counts.todo, 1);
+
+    let bugs = TicketFilter {
+        ticket_types: Some(TicketTypeFilter {
+            ids: vec![bug_type],
+            include_empty: false,
+        }),
+        query: "Missing".into(),
+        ..filter
+    };
+    let summary = workspace.count_board_with_layout(&bugs).unwrap();
+    assert_eq!(
+        summary
+            .layout
+            .columns
+            .iter()
+            .map(|column| column.id.as_str())
+            .collect::<Vec<_>>(),
+        [BUG_QUEUE, BUG_FIX, BUG_DONE]
+    );
+    assert_eq!(summary.counts.todo, 0);
+
+    let mut triage = TicketFilter {
+        project: Some(project.id),
+        ..Default::default()
+    };
+    workspace.filter_status(&mut triage, "Triage").unwrap();
+    let rows = workspace.find_ticket_rows(&triage).unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|row| row.reference.as_str())
+            .collect::<Vec<_>>(),
+        [untyped.reference.as_str(), bug.reference.as_str()]
+    );
+}
+
+#[test]
+fn bug_groups_page_in_workflow_order_and_kind_moves_use_bug_defaults() {
+    use ticketd_core::{TicketOrder, TicketTypeFilter};
+
+    let (_dir, mut workspace) = work();
+    let bug = configure_bug_workflow(&mut workspace).setup.ticket_types[0]
+        .id
+        .clone();
+    let closed = workspace
+        .create_ticket_with_patch("Closed issue", None, None, patch(Some(&bug)))
+        .unwrap();
+    let fix = workspace
+        .create_ticket_with_patch("Issue being fixed", None, None, patch(Some(&bug)))
+        .unwrap();
+    let triage = workspace
+        .create_ticket_with_patch("Untriaged issue", None, None, patch(Some(&bug)))
+        .unwrap();
+    for (ticket, kind, step) in [
+        (&closed, Status::Done, BUG_DONE),
+        (&fix, Status::InProgress, BUG_FIX),
+    ] {
+        let moved = workspace
+            .change_ticket(
+                &ticket.reference,
+                TicketPatch {
+                    status: Some(kind),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(moved.project_status.unwrap().id, step);
+    }
+    let mut filter = TicketFilter {
+        order: TicketOrder::Workflow,
+        limit: 1,
+        ticket_types: Some(TicketTypeFilter {
+            ids: vec![bug],
+            include_empty: false,
+        }),
+        ..Default::default()
+    };
+    for (ticket, step) in [(&triage, BUG_QUEUE), (&fix, BUG_FIX), (&closed, BUG_DONE)] {
+        let page = workspace.find_ticket_row_page(&filter).unwrap();
+        assert_eq!(page.rows[0].reference, ticket.reference);
+        assert_eq!(page.rows[0].project_status.as_ref().unwrap().id, step);
+        filter.offset += 1;
+    }
+    assert!(
+        workspace
+            .find_ticket_row_page(&filter)
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+
+    let mut deleting = setup_request(serde_json::json!([{ "kind": "delete_step", "id": BUG_FIX }]));
+    deleting.basis = Some(workspace.preview_setup(&deleting).unwrap().basis);
+    applied(workspace.change_setup("delete-fixing", &deleting).unwrap());
+    let paused = TicketFilter {
+        project_statuses: vec![BUG_FIX.into()],
+        limit: 10,
+        offset: 0,
+        ..filter
+    };
+    assert_eq!(workspace.count_tickets(&paused).unwrap().total(), 3);
+    assert_eq!(
+        workspace.find_ticket_row_page(&paused).unwrap().rows.len(),
+        3
+    );
+}

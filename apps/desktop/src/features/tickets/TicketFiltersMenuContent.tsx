@@ -38,6 +38,7 @@ import type { FieldChoice, TicketFieldCondition } from "./field-views";
 import {
   builtInBoardColumns,
   columnById,
+  statusFilterOptions,
   type BoardColumnSpec,
 } from "./board-columns";
 import { statusCountKey } from "@/lib/statuses";
@@ -180,11 +181,20 @@ export function TicketFiltersMenuContent(
       ? undefined
       : column.unmapped
         ? p.counts[statusCountKey[column.kind]]
-        : source.total(p.counts, column);
+        : column.matchingIds
+          ? p.counts.project_statuses &&
+            column.matchingIds.reduce(
+              (total, id) => total + (p.counts?.project_statuses?.[id] ?? 0),
+              0,
+            )
+          : column.id === column.kind ||
+              source.columns.some(({ id }) => id === column.id)
+            ? source.total(p.counts, column)
+            : p.counts.project_statuses?.[column.id];
   const chosen =
     p.status && !p.statusMissing ? columnById(source, p.status) : undefined;
   // Optional kinds stay hidden when their filters have no matches.
-  const statusOptions = source.columns.filter(
+  const statusOptions = statusFilterOptions(source).filter(
     (column) => !column.hideWhenEmpty || statusCount(column) !== 0,
   );
   const sub = (dimension: Dimension) => ({
@@ -232,7 +242,11 @@ export function TicketFiltersMenuContent(
             >
               {statusOptions.map((column) => (
                 <DropdownMenuRadioItem key={column.id} value={column.id}>
-                  <StatusIcon status={column.kind} decorative />
+                  <StatusIcon
+                    status={column.kind}
+                    color={column.color}
+                    decorative
+                  />
                   {statusFilterLabel(column)}
                   <MenuCount value={statusCount(column)} />
                 </DropdownMenuRadioItem>

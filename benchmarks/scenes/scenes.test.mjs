@@ -24,8 +24,14 @@ import {
   countDeliveredPerfSteps,
 } from "./scenes.mjs";
 
-test("goals: defines all eleven specification goals", () => {
-  assert.equal(SPEC_GOALS.length, 11);
+test("goals: defines the specification and workflow Board targets", () => {
+  assert.equal(SPEC_GOALS.length, 13);
+  assert.deepEqual(
+    SPEC_GOALS.filter(({ scene }) => scene === "workflow-board").map(
+      ({ target }) => target,
+    ),
+    [400, 150],
+  );
   for (const goal of SPEC_GOALS) {
     assert.ok(goal.id && goal.label && goal.unit);
     assert.equal(typeof goal.target, "number");

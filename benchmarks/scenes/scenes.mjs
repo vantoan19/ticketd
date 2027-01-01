@@ -21,6 +21,7 @@ export const ALL_SCENES = [
   "working",
   "typing",
   "interact",
+  "workflow-board",
   "saving-herd",
   "rpwaits",
   "launch",
@@ -1244,6 +1245,118 @@ export async function runCliScene({
   }
 }
 
+export async function runWorkflowBoardScene({
+  exe,
+  isolatedRoot,
+  sourceWorkspace,
+  manifest,
+  runLabel,
+}) {
+  if (!manifest.workflowBoard) {
+    return {
+      metrics: {},
+      details: {
+        skipped: "Requires a scale 7 Workspace with workflow storage",
+      },
+    };
+  }
+  const { workspace } = copyRunWorkspace({
+    isolatedRoot,
+    runLabel: `workflow-board-${runLabel}`,
+    sourceWorkspace,
+  });
+  const app = await startApp({ exe, isolatedRoot, workspace });
+  try {
+    const { page } = app;
+    await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+    const allTickets = "nav button";
+    const heading = "h1, h2";
+    const board = '[aria-label="Ticket status board"]';
+    const card = "[data-ticket-reference]";
+    const firstStep = JSON.stringify(
+      `${manifest.workflowBoard.firstStep} column`,
+    );
+    const filteredBoard = `${board} [aria-label=${firstStep}] ${card}`;
+    const ready = async (selector, measure = false) => {
+      const until = Date.now() + 15000;
+      do {
+        const elapsed = await page.evaluate(
+          (target, timed) => {
+            const visible = [...document.querySelectorAll(target)].some((el) =>
+              el.checkVisibility({ visibilityProperty: true }),
+            );
+            if (!visible || (timed && !window.__boardClickAt)) return null;
+            return timed ? performance.now() - window.__boardClickAt : 0;
+          },
+          selector,
+          measure,
+        );
+        if (elapsed !== null) return +elapsed.toFixed(1);
+        await sleep(16);
+      } while (Date.now() < until);
+      throw new Error(`Board scene timed out waiting for ${selector}`);
+    };
+    const open = async (selector, label, destination) => {
+      await page.evaluate(() => {
+        window.__boardClickAt = 0;
+        addEventListener(
+          "click",
+          (event) => {
+            window.__boardClickAt = event.timeStamp;
+          },
+          { capture: true, once: true },
+        );
+      });
+      await clickElement(page, selector, label);
+      return ready(destination, true);
+    };
+
+    await ready(allTickets);
+    const listMs = await open(allTickets, "All tickets", "button.ticket-row");
+    await clickElement(page, "[data-view-picker]", "Display: List");
+    await ready('[aria-label="Display"] [role="radio"]');
+    const boardMs = await open(
+      '[aria-label="Display"] [role="radio"]',
+      "Board",
+      `${board} ${card}`,
+    );
+
+    await clickElement(page, "[data-ticket-filters-trigger]");
+    await ready('[data-filters-menu] [aria-haspopup="menu"]');
+    await clickElement(
+      page,
+      '[data-filters-menu] [aria-haspopup="menu"]',
+      "Type",
+    );
+    await ready('[aria-label="Type"] [role="menuitemcheckbox"]');
+    await clickElement(
+      page,
+      '[aria-label="Type"] [role="menuitemcheckbox"]',
+      manifest.workflowBoard.type,
+    );
+    const typeMs = await open(heading, "All tickets", filteredBoard);
+
+    await clickElement(page, allTickets, "Chats");
+    await ready("li.chat-row-item");
+    const returnMs = await open(allTickets, "All tickets", filteredBoard);
+    return {
+      metrics: {
+        workflow_board_first_max_ms: Math.max(listMs, boardMs, typeMs),
+        workflow_board_return_ms: returnMs,
+      },
+      details: {
+        listMs,
+        boardMs,
+        typeMs,
+        returnMs,
+        tickets: manifest.counts.tickets,
+      },
+    };
+  } finally {
+    await app.stop();
+  }
+}
+
 export async function runSceneByName(scene, context) {
   switch (scene) {
     case "openchat":
@@ -1254,6 +1367,8 @@ export async function runSceneByName(scene, context) {
       return runTypingScene(context);
     case "interact":
       return runInteractScene(context);
+    case "workflow-board":
+      return runWorkflowBoardScene(context);
     case "saving-herd":
       return runSavingHerdScene(context);
     case "rpwaits":

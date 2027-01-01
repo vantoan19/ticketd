@@ -81,6 +81,9 @@
   flex: 0 1 auto;
 }
 .ticket-row-own {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   flex: none;
   max-width: 40%;
   margin-inline-start: 6px;
@@ -90,6 +93,13 @@
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+}
+.ticket-row-own > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ticket-list:where([data-width~="max-619"]) .ticket-row-own {
+  display: none;
 }
 /* The type icon takes the status glyph's lane. */
 .ticket-list-primary-icon {

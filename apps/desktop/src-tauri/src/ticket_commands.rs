@@ -122,8 +122,7 @@ fn count_snapshot(
                 .find_ticket_metadata(&filter, Some(MetadataSelection::Ids(ids)), false)?
                 .items
             {
-                if !summary.layout.columns.is_empty()
-                    && let Some(shown) = ticket.project_status
+                if let Some(shown) = ticket.project_status
                     && summary.project_statuses.contains_key(&shown.id)
                 {
                     counted_statuses.insert(ticket.id.clone(), shown.id);
