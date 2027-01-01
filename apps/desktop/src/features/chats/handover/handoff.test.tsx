@@ -16,6 +16,7 @@ import {
   ChatClientContext,
   ChatError,
   type ChatClient,
+  type LinkedRecord,
 } from "@/features/chats/client";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import { notifyOwnerTerminalsChanged } from "@/features/tabs/terminal/use-owner-terminals";
@@ -51,15 +52,17 @@ const WORDS = "Check the retry for duplicate charges.";
 /** A Chat on screen, with a Turn at work when `working`. */
 async function open({
   working = false,
+  links = [],
   send,
   preview,
 }: {
   working?: boolean;
+  links?: LinkedRecord[];
   send?: ChatClient["sendHandover"];
   preview?: ChatClient["previewHandover"];
 } = {}) {
   const mock = createMockChatClient({
-    chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+    chats: [{ chat: chatState({ id: "c1", title: "Retry", links }) }],
   });
   if (working) await mock.send("c1", "Make the retry safe.", []);
   const sendHandover = vi.fn(send ?? mock.sendHandover!);
@@ -417,41 +420,58 @@ test("opening the preview while a new draft is checked does not show the old fac
   ).toBeTruthy();
 });
 
-test("a terminal that becomes visible refreshes the open access list", async () => {
-  const plain = createMockChatClient({
-    chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
-  });
-  let visible = false;
-  const { user, pickReviewer } = await open({
-    preview: async (input) => {
-      const result = await plain.previewHandover!(input);
-      return {
-        ...result,
-        access: {
-          ...result.access,
-          terminals: visible
-            ? [
-                {
-                  id: "term",
-                  title: "Retry logs",
-                  shell_name: "sh",
-                  running: true,
-                },
-              ]
-            : [],
+test.each([
+  { kind: "chat", id: "c1" },
+  { kind: "ticket", id: "T-CK42" },
+] as const)(
+  "a terminal for $kind that becomes visible refreshes the access list",
+  async (owner) => {
+    const plain = createMockChatClient({
+      chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+    });
+    let visible = false;
+    const { user, pickReviewer } = await open({
+      links: [
+        {
+          kind: "ticket",
+          id: "ticket-uuid",
+          reference: "T-CK42",
+          title: "Check retries",
+          status: "Todo",
         },
-      };
-    },
-  });
-  await pickReviewer();
-  await user.click(screen.getByRole("button", { name: "What Reviewer gets" }));
-  await screen.findByRole("region", { name: "Reviewer can also open" });
-  expect(screen.queryByText("Retry logs")).toBeNull();
-  act(() => {
-    visible = true;
-    notifyOwnerTerminalsChanged({ kind: "chat", id: "c1" });
-  });
-  expect(
-    await screen.findByText("Retry logs", {}, { timeout: 2000 }),
-  ).toBeTruthy();
-});
+      ],
+      preview: async (input) => {
+        const result = await plain.previewHandover!(input);
+        return {
+          ...result,
+          access: {
+            ...result.access,
+            terminals: visible
+              ? [
+                  {
+                    id: "term",
+                    title: "Retry logs",
+                    shell_name: "sh",
+                    running: true,
+                  },
+                ]
+              : [],
+          },
+        };
+      },
+    });
+    await pickReviewer();
+    await user.click(
+      screen.getByRole("button", { name: "What Reviewer gets" }),
+    );
+    await screen.findByRole("region", { name: "Reviewer can also open" });
+    expect(screen.queryByText("Retry logs")).toBeNull();
+    act(() => {
+      visible = true;
+      notifyOwnerTerminalsChanged(owner);
+    });
+    expect(
+      await screen.findByText("Retry logs", {}, { timeout: 2000 }),
+    ).toBeTruthy();
+  },
+);
