@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { agentsClient } from "@/features/agents/client";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import {
   act,
@@ -15,6 +16,8 @@ import {
   type PlaceMarks,
 } from "../preview-discussion";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import type { ChangeSignal } from "@/lib/workspace-reads/change-signal";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { ChatClientContext } from "@/features/chats/client";
 import { createHostChatClient } from "@/features/chats/host-client";
 import { discussions } from "@/lib/api/discussions";
@@ -86,7 +89,9 @@ function backend(
     status: "ready",
     url: "data:image/png;base64,AAAA",
   }),
+  requests: unknown[] = [],
 ) {
+  const asked = vi.fn();
   mockIPC((command, payload) => {
     if (command === "artifact_design") return { status: "ready", design };
     if (command === "open_artifact_preview") return session;
@@ -94,10 +99,14 @@ function backend(
     if (command === "design_picture")
       return picture(payload as { versionId: string; screen: string });
     if (command === "design_waiting") return [];
-    if (command === "design_requests") return { requests: [], maker: null };
+    if (command === "design_requests") {
+      asked();
+      return { requests, maker: null, held: [] };
+    }
     if (command === "agent_list") return [];
     return null;
   });
+  return { asked };
 }
 
 const marks = (older: PlaceMarks["older"] = []): PlaceMarks => ({
@@ -116,12 +125,18 @@ const harnesses = {
     Promise.resolve([{ id: "codex", name: "Codex", mark_id: "openai" }]),
 } as never;
 
-function open(given = marks(), at?: string) {
+function open(
+  given = marks(),
+  at?: string,
+  showOriginal = vi.fn<(id: string) => void>(),
+  fieldPlace: HTMLElement | null = null,
+  signal?: ChangeSignal,
+) {
   render(
     <ChatClientContext value={harnesses}>
-      <TestReads>
+      <TestReads {...(signal && { signal })}>
         <PreviewDiscussionContext.Provider
-          value={{ onFacts: vi.fn(), marks: given }}
+          value={{ onFacts: vi.fn(), marks: given, showOriginal, fieldPlace }}
         >
           <DesignViewer
             artifactId="a"
@@ -201,6 +216,19 @@ describe("what a new version changed", () => {
     await waitFor(() => expect(mark.querySelector("path")).not.toBeNull());
   });
 
+  it("draws a Personal Agent's own face where she saved it", async () => {
+    vi.spyOn(agentsClient, "list").mockResolvedValue([
+      { id: "m", name: "Mira", handle: "mira", avatar: "🦊" },
+    ] as never);
+    backend({ by: "Mira" });
+    open();
+    const said = (await line(changes.note)) as HTMLElement;
+
+    await waitFor(() =>
+      expect(said.querySelector(".agent-face")).not.toBeNull(),
+    );
+  });
+
   it("says the note, leads to the screen and shows how it was before", async () => {
     backend();
     open();
@@ -222,6 +250,17 @@ describe("what a new version changed", () => {
     expect(within(name).queryByText(`v${changes.base_number}`)).toBeNull();
     expect(screen.getByLabelText("Payment, before")).toBe(before);
     expect(before.hasAttribute("data-shown")).toBe(false);
+  });
+
+  it("keeps only Before and Now on the canvas while the Discussion is open", async () => {
+    backend();
+    open(marks(), "payment", undefined, document.createElement("div"));
+
+    const before = await screen.findByRole("radio", { name: "Before" });
+    const line = before.closest("[role=status]") as HTMLElement;
+    // The words stand in the conversation.
+    expect(line.textContent).not.toContain(changes.note);
+    within(line).getByRole("button", { name: "Hide" });
   });
 
   it("outlines the new parts of the open screen until something is done", async () => {
@@ -331,10 +370,12 @@ describe("what a new version changed", () => {
               harness: "codex",
               agent_id: null,
               note: null,
+              answer: null,
               changed: [],
             },
           ],
           maker: null,
+          held: [],
         };
       if (command === "design_waiting") return [];
       if (command === "agent_list") return [];
@@ -404,10 +445,12 @@ describe("what a new version changed", () => {
               harness: "codex",
               agent_id: null,
               note: null,
+              answer: null,
               changed: [],
             },
           ],
           maker: null,
+          held: [],
         };
       if (command === "design_waiting") return [];
       if (command === "agent_list") return [];
@@ -423,6 +466,10 @@ describe("what a new version changed", () => {
           current: false,
           versionNumber: 1,
           ids: ["one", "two"],
+          items: [
+            { id: "one", words: "Bigger" },
+            { id: "two", words: "Green" },
+          ],
           locator: {
             kind: "design",
             screen: "payment",
@@ -464,6 +511,76 @@ describe("what a new version changed", () => {
     expect(screen.queryByRole("radio", { name: "Before" })).toBeNull();
   });
 
+  it("is past once a later request has ended without a version", async () => {
+    const request = (id: string, state: string, number: number | null) => ({
+      request_id: id,
+      chat_id: "c",
+      message_id: id,
+      version_id: "v1",
+      state,
+      paused: false,
+      result: number == null ? null : { version_id: "v2", number },
+      waiting_version: null,
+      comments: [],
+      ask: false,
+      answered_by: "Codex",
+      harness: "codex",
+      agent_id: null,
+      note: null,
+      answer: null,
+      changed: [],
+    });
+    const { asked } = backend({}, undefined, [
+      request("r1", "answered", 2),
+      request("r2", "unanswered", null),
+    ]);
+    open();
+
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    // Long enough for the line to have been drawn if it were going to be.
+    await new Promise((done) => setTimeout(done, 100));
+    expect(screen.queryByRole("radio", { name: "Before" })).toBeNull();
+  });
+
+  it("leaves Before when its line goes while you look", async () => {
+    const requests: unknown[] = [];
+    backend({}, undefined, requests);
+    const signal = fakeChangeSignal();
+    open(marks(), "payment", undefined, null, signal);
+    await line(changes.note);
+    const before = await screen.findByLabelText("Payment, before");
+    fireEvent.click(screen.getByRole("radio", { name: "Before" }));
+    expect(before.hasAttribute("data-shown")).toBe(true);
+
+    requests.push({
+      request_id: "r",
+      chat_id: "c",
+      message_id: "r",
+      version_id: "v2",
+      state: "unanswered",
+      paused: false,
+      result: null,
+      waiting_version: null,
+      comments: [],
+      ask: false,
+      answered_by: "Codex",
+      harness: "codex",
+      agent_id: null,
+      note: null,
+      answer: null,
+      changed: [],
+    });
+    act(() => signal.change());
+
+    await waitFor(() =>
+      expect(screen.queryByRole("radio", { name: "Before" })).toBeNull(),
+    );
+    expect(
+      screen.queryByLabelText("Payment, before")?.hasAttribute("data-shown") ??
+        false,
+    ).toBe(false);
+  });
+
   it("stays away once it is hidden", async () => {
     backend();
     open();
@@ -477,7 +594,27 @@ describe("what a new version changed", () => {
   });
 
   it("moves a pin to the new version when exactly one part fits", async () => {
-    backend();
+    backend({}, undefined, [
+      {
+        request_id: "send",
+        chat_id: "maker",
+        message_id: "m",
+        version_id: "v1",
+        state: "answered",
+        paused: false,
+        result: { version_id: "v2", number: 2 },
+        waiting_version: null,
+        comments: [
+          { discussion_id: "moved", reply_entry_id: "e", general: true },
+        ],
+        ask: false,
+        answered_by: "Codex",
+        harness: "codex",
+        agent_id: null,
+        note: null,
+        changed: [],
+      },
+    ]);
     const pinned = (id: string, number: number, words: string) => ({
       id,
       number,
@@ -485,6 +622,7 @@ describe("what a new version changed", () => {
       current: false,
       versionNumber: 1,
       ids: [id],
+      items: [{ id, words }],
       locator: {
         kind: "design" as const,
         screen: "payment",
@@ -501,7 +639,7 @@ describe("what a new version changed", () => {
         height: 10,
       },
     });
-    open(marks([pinned("one", 1, "Pay button"), pinned("two", 2, "Gone")]));
+    open(marks([pinned("moved", 1, "Pay button"), pinned("lost", 2, "Gone")]));
     await answer(
       () => document.querySelector("iframe.design-probe"),
       "elements",
@@ -518,7 +656,61 @@ describe("what a new version changed", () => {
         },
       ],
     );
-    await screen.findByRole("button", { name: "Comment 1 on Pay button" });
+    const moved = await screen.findByRole("button", {
+      name: "Comment 1 on Pay button",
+    });
     expect(screen.queryByRole("button", { name: /^Comment 2 on/ })).toBeNull();
+    // Its general answer came with this version and is not read yet.
+    await waitFor(() => expect(moved.hasAttribute("data-fresh")).toBe(true));
+  });
+
+  it("says once that a comment whose part is gone stayed behind", async () => {
+    backend();
+    const showOriginal = vi.fn<(id: string) => void>();
+    const gone = {
+      id: "stayed",
+      number: 1,
+      count: 1,
+      current: false,
+      versionNumber: 1,
+      ids: ["stayed"],
+      items: [{ id: "stayed", words: "What about four digits?" }],
+      locator: {
+        kind: "design" as const,
+        screen: "payment",
+        state: null,
+        flow: null,
+        step: null,
+        title: "Payment",
+        selector: "#app > p",
+        words: "“Use the three digits”",
+        control: false,
+        x: 0,
+        y: 0,
+        width: 10,
+        height: 10,
+      },
+    };
+    open(marks([gone]), undefined, showOriginal);
+    await answer(
+      () => document.querySelector("iframe.design-probe"),
+      "elements",
+      [],
+    );
+    await screen.findByText("One comment stayed behind");
+    screen.getByText(
+      "“Use the three digits” was removed. Its comment stays on v1.",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "View on v1" }));
+
+    expect(showOriginal).toHaveBeenCalledWith("stayed");
+    await waitFor(() =>
+      expect(screen.queryByText("One comment stayed behind")).toBeNull(),
+    );
+    cleanup();
+    open(marks([gone]));
+    await screen.findByRole("button", { name: "More for Payment" });
+    expect(screen.queryByText("One comment stayed behind")).toBeNull();
   });
 });

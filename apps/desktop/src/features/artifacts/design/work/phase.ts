@@ -45,6 +45,19 @@ export function about(
   return named.length === 1 ? named[0]! : `${named.length} screens`;
 }
 
+/** What a job does now: a screen this version lacks is drawn, another changed. */
+export function doing(
+  job: WorkJob,
+  {
+    titles,
+    added,
+  }: { titles: ReadonlyMap<string, string>; added: ReadonlySet<string> },
+): string {
+  const named = job.screens.filter((id) => titles.has(id));
+  const drawn = named.length > 0 && named.every((id) => added.has(id));
+  return `is ${drawn ? "drawing" : "changing"} ${about(job, titles)}`;
+}
+
 /** The job the line speaks about: the chosen Chat's first, then what needs a person. */
 export function shownJob(
   jobs: WorkJob[],

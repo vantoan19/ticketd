@@ -322,3 +322,73 @@ fn a_shared_file_names_every_screen_it_touches() {
     assert_eq!(choices[0].title, "Payment, Done");
     assert_eq!(choices[0].subject, "style");
 }
+
+/// Pages often are one long line, so a line says nothing: a choice shows the piece that
+/// differs.
+#[test]
+fn a_choice_shows_the_piece_that_differs() {
+    const PAGE: &str = "<style>.scr{color:#111}</style><body><div class=\"scr\"><h1>Payment</h1>\
+                        <button class=\"go\">Pay</button><p>We charge your card.</p></div></body>";
+    let page = |from: &str, to: &str| PAGE.replacen(from, to, 1);
+    let cases = [
+        (
+            "a button's words",
+            page(">Pay<", ">Pay $76<"),
+            page(">Pay<", ">Place order<"),
+            "button text",
+            ("Pay $76", "Place order"),
+        ),
+        (
+            "part of a sentence",
+            page("your card", "your card today"),
+            page("your card", "your card on Monday"),
+            "text",
+            (
+                "We charge your card today.",
+                "We charge your card on Monday.",
+            ),
+        ),
+        (
+            "a style",
+            page("#111", "#222"),
+            page("#111", "#333"),
+            "style",
+            ("…222…", "…333…"),
+        ),
+        (
+            "what is inside a tag",
+            page("class=\"go\"", "class=\"go wide\""),
+            page("class=\"go\"", "class=\"go tall\""),
+            "code",
+            (
+                "…<button class=\"go wide\">…",
+                "…<button class=\"go tall\">…",
+            ),
+        ),
+    ];
+    let start: Side = &[("a.html", PAGE)];
+    for (name, yours, theirs, subject, said) in cases {
+        let (yours, theirs) = ([("a.html", &*yours)], [("a.html", &*theirs)]);
+        let (_, choices) = run(start, &yours, &theirs, &BTreeMap::new());
+        let [choice] = choices.as_slice() else {
+            panic!("{name}: {choices:?}");
+        };
+        assert_eq!(
+            (choice.subject.as_str(), (&*choice.yours, &*choice.theirs)),
+            (subject, said),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn two_sides_that_read_the_same_are_no_choice() {
+    let (got, choices) = run(
+        &[("a.html", "<b>Go</b>\n")],
+        &[("a.html", "<b>Pay</b>  \n")],
+        &[("a.html", "<b>Pay</b>\n")],
+        &BTreeMap::new(),
+    );
+    assert_eq!(choices, []);
+    assert_eq!(got, set(&[("a.html", "<b>Pay</b>\n")]));
+}

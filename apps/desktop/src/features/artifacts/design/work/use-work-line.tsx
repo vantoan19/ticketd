@@ -3,16 +3,19 @@ import { Suspense, useContext, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
+import { Square } from "@/lib/icons";
 import { ChatRequestsContext } from "@/features/chats/chat-contexts";
 import { RunningTime } from "../../writing/RunningTime";
 import { PreviewDiscussionContext } from "../../preview-discussion";
 import { BesideChatContext } from "../comments/beside";
 import { CommentsContext } from "../comments/context";
 import { FieldLine } from "../comments/FieldLine";
+import { Unchanged } from "../comments/unchanged";
 import { useActions, useDismiss } from "./actions";
+import { heldBecause } from "./held";
 import { WorkContext } from "./context";
 import { ChooseAnother, Mark, Next, RequestCard } from "./parts";
-import { about, phaseOf, shownJob } from "./phase";
+import { doing, phaseOf, shownJob } from "./phase";
 import "./work.css";
 
 const clock = (at: number) =>
@@ -48,7 +51,56 @@ export function useWorkLine() {
   const next = (
     <Next jobs={queued} takeBack={(each) => void actions.takeBack(each)} />
   );
-  if (!job) return queued.length ? next : null;
+  const openChat = (chatId: string) =>
+    requests && (
+      <Button
+        variant="edge"
+        size="compact"
+        onClick={() =>
+          requests.requestChat({ kind: "open", chatId, retention: "active" })
+        }
+      >
+        Open Chat
+      </Button>
+    );
+  if (!job) {
+    const held = queued.find((each) => heldBecause(each));
+    if (!held) return queued.length ? next : null;
+    const same = queued.filter((each) => each.chat_id === held.chat_id);
+    return (
+      <>
+        <FieldLine
+          mark={<Mark job={held} />}
+          wrap
+          actions={
+            <>
+              {openChat(held.chat_id)}
+              <ChooseAnother
+                work={work}
+                job={held}
+                moves
+                onChoose={(to, continues) =>
+                  void actions.askInstead(
+                    same,
+                    (each) =>
+                      !!comments?.send.requests.find(
+                        (sent) => sent.request_id === each.request_id,
+                      )?.ask,
+                    to,
+                    continues,
+                  )
+                }
+              />
+            </>
+          }
+        >
+          {heldBecause(held)}
+          {actions.failure && <span> {actions.failure}</span>}
+        </FieldLine>
+        {next}
+      </>
+    );
+  }
   const phase = phaseOf(job);
   const name = job.name;
   const close = (
@@ -68,7 +120,7 @@ export function useWorkLine() {
       size="compact"
       onClick={() => void actions.stop(job)}
     >
-      <DesktopIcon name="Square" size={14} />
+      <Square className="chat-stop-mark" fill="currentColor" />
       Stop
     </Button>
   );
@@ -88,7 +140,7 @@ export function useWorkLine() {
       return (
         <>
           <FieldLine mark={mark} actions={stop}>
-            {name} is changing {about(job, work.titles)}
+            {name} {doing(job, work)}
             {job.since && (
               // Read once with the words, not every second.
               <span aria-hidden="true">
@@ -103,26 +155,7 @@ export function useWorkLine() {
       );
     case "unconfirmed":
       return (
-        <FieldLine
-          mark={mark}
-          actions={
-            requests && (
-              <Button
-                variant="edge"
-                size="compact"
-                onClick={() =>
-                  requests.requestChat({
-                    kind: "open",
-                    chatId: job.chat_id,
-                    retention: "active",
-                  })
-                }
-              >
-                Open Chat
-              </Button>
-            )
-          }
-        >
+        <FieldLine mark={mark} actions={openChat(job.chat_id)}>
           Not certain that {name} got it.
         </FieldLine>
       );
@@ -195,6 +228,8 @@ export function useWorkLine() {
     case "unchanged":
       return (
         <FieldLine
+          mark={mark}
+          wrap
           actions={
             <>
               {!!job.comments.length && (
@@ -210,8 +245,7 @@ export function useWorkLine() {
             </>
           }
         >
-          <span className="design-answer">{job.answer}</span>
-          <span> No new version was saved.</span>
+          <Unchanged said={job.answer} />
           {failed}
         </FieldLine>
       );

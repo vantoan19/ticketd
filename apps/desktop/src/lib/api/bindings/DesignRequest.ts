@@ -33,6 +33,10 @@ harness: string, agent_id: string | null,
  */
 note: string | null, 
 /**
+ * What was said to typed words that led to no version.
+ */
+answer: string | null, 
+/**
  * The screens that version added or changed.
  */
 changed: Array<DesignChangedScreen>, };

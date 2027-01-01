@@ -54,6 +54,7 @@ const pageSchema = lazySchema(() => {
     answer: z
       .object({
         by: z.string(),
+        at: z.string().nullable(),
         agent_id: z.string().nullable(),
         harness: z.string(),
         text: z.string().nullable(),

@@ -1,5 +1,11 @@
 /** The field's place: at the bottom of the canvas, or at the end of the conversation. */
-import { useContext, useEffect, useLayoutEffect, useState } from "react";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { PreviewDiscussionContext } from "../../preview-discussion";
 import { TIGHT } from "../canvas/camera";
@@ -20,6 +26,9 @@ import {
   useRemovedLine,
 } from "./lines";
 
+const DISCUSSION_BUTTONS =
+  '[data-artifact-discussion], [aria-label="Close Discussion"]';
+
 export function FieldSlot() {
   const comments = useContext(CommentsContext);
   const inChat = !!useContext(BesideChatContext);
@@ -33,11 +42,27 @@ export function FieldSlot() {
   });
   const [own, setOwn] = useState<HTMLDivElement | null>(null);
   const target = place ?? own;
+  // Whether you were writing, so that closing the conversation leaves you at it.
+  const writing = useRef(false);
+  useEffect(() => {
+    const moved = ({ target }: Event) => {
+      if (!(target instanceof Element)) return;
+      if (host.contains(target)) writing.current = true;
+      // The Discussion's own buttons only move the field.
+      else if (!target.closest(DISCUSSION_BUTTONS)) writing.current = false;
+    };
+    document.addEventListener("focusin", moved, true);
+    document.addEventListener("pointerdown", moved, true);
+    return () => {
+      document.removeEventListener("focusin", moved, true);
+      document.removeEventListener("pointerdown", moved, true);
+    };
+  }, [host]);
   useLayoutEffect(() => {
     if (!target) return;
     target.append(host);
     // Opening the conversation, you write at its end.
-    if (target === place)
+    if (target === place || writing.current)
       host.querySelector("textarea")?.focus({ preventScroll: true });
     return () => host.remove();
   }, [target, place, host]);
@@ -79,14 +104,14 @@ export function FieldSlot() {
   // One line says what happened: the first of these with something to say. A ticket writes its line as a hook in its own folder and adds it
   // at its place; every hook runs each time.
   const lines = [
-    // a deleted comment or note, with Undo
-    useRemovedLine(),
     // a Send that failed
     useFailedLine(),
     // who was chosen cannot answer
     useCannotAnswerLine(),
     // your own unsaved edits
     useHandLine(),
+    // a deleted comment or note, with Undo: never over what needs the person
+    useRemovedLine(),
     // an Agent works, asks or was stopped
     useWorkLine(),
     useOnTheWayLine(),

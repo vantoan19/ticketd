@@ -4,6 +4,7 @@
  * way up.
  */
 import {
+  useEffect,
   useCallback,
   useLayoutEffect,
   useRef,
@@ -22,9 +23,10 @@ import type {
   TalkEntry,
   TalkFilter,
 } from "@/lib/api/design-conversation";
+import { artifactDesign } from "@/lib/api/artifact-design";
 import { useDesignQuestions } from "../questions/use-questions";
 import { Entry, type Doing } from "./Entry";
-import { TalkContext, type TalkActions } from "./actions";
+import { TalkContext, type TalkActions, type TalkScreen } from "./actions";
 import { useTalk } from "./use-talk";
 import "@/features/discussions/discussions.css";
 import "./talk.css";
@@ -60,14 +62,40 @@ function walk(event: KeyboardEvent<HTMLDivElement>) {
   next.focus();
 }
 
+const NO_SCREENS: TalkScreen[] = [];
+
+/** The names of the screens of the version on the canvas. */
+function useScreens(artifactId: string, versionId: string) {
+  const [screens, setScreens] = useState(NO_SCREENS);
+  useEffect(() => {
+    let cancelled = false;
+    void artifactDesign.status(artifactId, versionId).then(
+      (found) => {
+        if (!cancelled && found.status === "ready")
+          setScreens(found.design.screens);
+      },
+      // Without the list the words are only words.
+      () => {},
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [artifactId, versionId]);
+  return screens;
+}
+
 export type DesignTalkProps = Omit<
   TalkActions,
-  "versionNumber" | "questions"
+  "versionNumber" | "questions" | "screens"
 > & {
   /** The version on the canvas: the conversation follows it. */
   versionId: string;
   /** The comment that is open on the canvas. */
   current?: string | null;
+  /** What the Discussion button counts: "Open" says the same. */
+  open?: number;
+  /** An earlier version is looked at, or the time line is open: its chapter stands out. */
+  looking?: boolean;
   changed?: string;
   doing?: Doing;
   onClose: () => void;
@@ -78,6 +106,8 @@ export type DesignTalkProps = Omit<
 export function DesignTalk({
   versionId,
   current = null,
+  open,
+  looking = false,
   changed,
   doing = () => undefined,
   onClose,
@@ -85,7 +115,8 @@ export function DesignTalk({
   ...given
 }: DesignTalkProps) {
   const questions = useDesignQuestions(given.artifactId);
-  const actions = { ...given, questions };
+  const screens = useScreens(given.artifactId, versionId);
+  const actions = { ...given, questions, screens };
   const [filter, setFilter] = useState<TalkFilter>("all");
   const { page, failure, loadOlder, reload } = useTalk(
     actions.artifactId,
@@ -115,7 +146,7 @@ export function DesignTalk({
               {
                 value: "open",
                 label: "Open",
-                ...(page && { count: page.open }),
+                ...(page && { count: open ?? page.open }),
               },
               { value: "resolved", label: "Resolved" },
             ]}
@@ -140,6 +171,7 @@ export function DesignTalk({
         actions={actions}
         versionId={versionId}
         current={current}
+        looking={looking}
         doing={doing}
         loadOlder={loadOlder}
       />
@@ -154,6 +186,7 @@ function Conversation({
   actions,
   versionId,
   current,
+  looking,
   doing,
   loadOlder,
 }: {
@@ -162,6 +195,7 @@ function Conversation({
   actions: Omit<TalkActions, "versionNumber">;
   versionId: string;
   current: string | null;
+  looking: boolean;
   doing: Doing;
   loadOlder: () => void;
 }) {
@@ -276,6 +310,10 @@ function Conversation({
                         aria-label={`Show ${heading}`}
                         aria-current={
                           version.version_id === versionId || undefined
+                        }
+                        data-marked={
+                          (looking && version.version_id === versionId) ||
+                          undefined
                         }
                         onClick={() => actions.showVersion(version.version_id)}
                       >

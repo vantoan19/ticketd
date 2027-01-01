@@ -1036,6 +1036,30 @@ pub(crate) fn set_resolved(conn: &Connection, id: &str, resolved: bool) -> Resul
     Ok(())
 }
 
+/// A comment that reached nobody goes again. One that a sync folder already holds,
+/// or that somebody has since replied to, cannot be removed: it is resolved instead,
+/// so that no Send takes it up.
+pub(crate) fn take_away(conn: &Connection, id: &str) -> Result<(), Error> {
+    let stays: bool = conn
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM sync_files WHERE kind = 'discussion' AND id = ?1)
+                 OR EXISTS (SELECT 1 FROM discussion_outcomes WHERE discussion_id = ?1)
+                 OR (SELECT COUNT(*) FROM discussion_entries WHERE discussion_id = ?1) > 1",
+        )?
+        .query_row([id], |row| row.get(0))?;
+    if stays {
+        return set_resolved(conn, id, true);
+    }
+    for sql in [
+        "DELETE FROM discussion_file_anchors WHERE discussion_id = ?1",
+        "DELETE FROM discussion_entries WHERE discussion_id = ?1",
+        "DELETE FROM discussions WHERE id = ?1",
+    ] {
+        conn.execute(sql, [id])?;
+    }
+    Ok(())
+}
+
 fn touch(conn: &Connection, id: &str) -> Result<(), Error> {
     conn.execute(
         "UPDATE discussions SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1",
@@ -1232,7 +1256,7 @@ impl Workspace {
                     "SELECT {COLUMNS} FROM discussions d
                      WHERE d.source_kind = ?1 AND d.source_id = ?2
                        AND (?3 OR d.resolved_at IS NULL)
-                     ORDER BY d.created_at, d.id LIMIT ?4 OFFSET ?5"
+                     ORDER BY d.created_at, d.rowid LIMIT ?4 OFFSET ?5"
                 ))?;
                 statement
                     .query_map(
