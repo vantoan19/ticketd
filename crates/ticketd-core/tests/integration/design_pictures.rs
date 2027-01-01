@@ -155,3 +155,60 @@ fn a_backup_and_a_restored_workspace_hold_no_pictures() {
     let restored = Workspace::open(&path).unwrap();
     assert_eq!(kept(&restored, &saved, &key("pay", false)), None);
 }
+
+/// A Design of one page and the stylesheet it names, and the stylesheet's File.
+fn styled(workspace: &mut Workspace, folder: &Path) -> (Artifact, String) {
+    let saved = workspace
+        .save_artifact(
+            "save",
+            NewArtifact {
+                title: "Checkout".into(),
+                summary: None,
+                artifact_type: ArtifactType::Design,
+                members: vec![
+                    member(folder, "index.html", "<link href=look.css>"),
+                    member(folder, "look.css", "p { color: red }"),
+                ],
+                primary: Some("index.html".into()),
+                agent: None,
+                alternative_of: None,
+                note: None,
+            },
+        )
+        .unwrap();
+    let style = saved.version.members[1].file_id.clone();
+    (saved, style)
+}
+
+fn quarantined_elsewhere(database: &Path, file: &str) {
+    rusqlite::Connection::open(database)
+        .unwrap()
+        .execute(
+            "UPDATE attachments SET quarantined = 1 WHERE id = ?1",
+            [file],
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_removal_heard_of_drops_the_old_picture_once_and_keeps_the_new_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&database).unwrap();
+    let (saved, style) = styled(&mut workspace, dir.path());
+    let pay = key("pay", false);
+    let draw = |workspace: &Workspace, png: &[u8]| {
+        let (_, session) = workspace
+            .open_artifact_html_preview(&saved.id, &saved.version.id)
+            .unwrap();
+        assert!(session.keep_picture(workspace, &pay, png).unwrap());
+    };
+    draw(&workspace, b"styled");
+
+    quarantined_elsewhere(&database, &style);
+
+    assert_eq!(kept(&workspace, &saved, &pay), None);
+    draw(&workspace, b"bare");
+    assert_eq!(kept(&workspace, &saved, &pay), Some(b"bare".to_vec()));
+    assert_eq!(kept(&workspace, &saved, &pay), Some(b"bare".to_vec()));
+}
