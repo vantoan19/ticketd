@@ -1,4 +1,5 @@
 import { cn } from "cn";
+import { ConnectorLogos } from "@/features/settings/plugins/ConnectorLogos";
 import { ConnectorMark } from "@/features/settings/plugins/PluginsPicture";
 import {
   ConnectorApprovalDetails,
@@ -1190,62 +1191,66 @@ export function ActivityDock({
   // Always drawn (empty it takes no room): a request or the queue that leaves
   // fades out here while the tray closes its space (DockSlot).
   return (
-    <div ref={dockRef} className="chat-activity">
-      <div className="sr-only" aria-live="polite">
-        {announcement}
-      </div>
-      {lead}
-      {/* One request at a time: the next waits for the answered one to leave. */}
-      <Presence initial={false} mode="wait">
-        {request && (
-          <Request
-            key={request.id}
-            request={request}
-            position={activeIndex + 1}
-            count={requests.length}
-            onStep={stepRequest}
-            restorePagerFocus={
-              pagerFocus?.id === request.id ? pagerFocus : null
+    <ConnectorLogos
+      ids={requests.map((item) => item.connector_approval?.connector)}
+    >
+      <div ref={dockRef} className="chat-activity">
+        <div className="sr-only" aria-live="polite">
+          {announcement}
+        </div>
+        {lead}
+        {/* One request at a time: the next waits for the answered one to leave. */}
+        <Presence initial={false} mode="wait">
+          {request && (
+            <Request
+              key={request.id}
+              request={request}
+              position={activeIndex + 1}
+              count={requests.length}
+              onStep={stepRequest}
+              restorePagerFocus={
+                pagerFocus?.id === request.id ? pagerFocus : null
+              }
+              onPagerFocusRestored={clearPagerFocus}
+              onAnswer={(answer) => onAnswer(request.id, answer)}
+              answerInComposer={composerQuestion === request.id}
+              answerDraft={activeDraft}
+              questionDrafts={questionDrafts}
+              canChoose={canChoose}
+              onLeave={onLeave}
+              {...(onAnswered && { onAnswered })}
+              name={recordNamer(chat.links)}
+              {...(asker && { asker })}
+              focusTitle={focusTitle}
+            />
+          )}
+        </Presence>
+        {(plan || strip || tasks) && (
+          <section
+            className="chat-activity-slot"
+            data-line={
+              [plan, strip, tasks].filter(Boolean).length > 1 ? "" : undefined
             }
-            onPagerFocusRestored={clearPagerFocus}
-            onAnswer={(answer) => onAnswer(request.id, answer)}
-            answerInComposer={composerQuestion === request.id}
-            answerDraft={activeDraft}
-            questionDrafts={questionDrafts}
-            canChoose={canChoose}
-            onLeave={onLeave}
-            {...(onAnswered && { onAnswered })}
-            name={recordNamer(chat.links)}
-            {...(asker && { asker })}
-            focusTitle={focusTitle}
+          >
+            {plan}
+            {strip}
+            {tasks}
+          </section>
+        )}
+        {showQueue && onSendNow && onEdit && onRemove && onResume && (
+          <ChatQueueSection
+            chat={chat}
+            onSendNow={onSendNow}
+            queueEdits={queueEdits ?? []}
+            draftLocked={draftLocked ?? false}
+            onEdit={onEdit}
+            onRemove={onRemove}
+            {...(onReorder && { onReorder })}
+            onResume={onResume}
           />
         )}
-      </Presence>
-      {(plan || strip || tasks) && (
-        <section
-          className="chat-activity-slot"
-          data-line={
-            [plan, strip, tasks].filter(Boolean).length > 1 ? "" : undefined
-          }
-        >
-          {plan}
-          {strip}
-          {tasks}
-        </section>
-      )}
-      {showQueue && onSendNow && onEdit && onRemove && onResume && (
-        <ChatQueueSection
-          chat={chat}
-          onSendNow={onSendNow}
-          queueEdits={queueEdits ?? []}
-          draftLocked={draftLocked ?? false}
-          onEdit={onEdit}
-          onRemove={onRemove}
-          {...(onReorder && { onReorder })}
-          onResume={onResume}
-        />
-      )}
-    </div>
+      </div>
+    </ConnectorLogos>
   );
 }
 

@@ -17,6 +17,7 @@ import {
 import { ChatConnectorRecovery } from "@/features/chats/ChatConnectorRecovery";
 import type { ConnectorRecovery } from "@/lib/api/bindings/ConnectorRecovery";
 import { ConnectorMark } from "@/features/settings/plugins/PluginsPicture";
+import { ConnectorLogosContext } from "@/features/settings/plugins/connector-logos";
 import { NoteSentence } from "@/features/chats/note-receipt";
 import { BoardChatContext } from "@/features/chats/board-chat";
 import { SentNotes } from "@/features/chats/shared-notes";
@@ -3543,10 +3544,8 @@ export const Transcript = memo(function Transcript({
       ),
     [itemsRoot],
   );
-  const connectorNames = useInstalledConnectorNames(
-    chatId,
-    needsConnectorNames,
-  );
+  const { names: connectorNames, logos: connectorLogos } =
+    useInstalledConnectorNames(chatId, needsConnectorNames);
   const userIds = useMemo(
     () =>
       itemsRoot
@@ -3886,7 +3885,9 @@ export const Transcript = memo(function Transcript({
   );
   return (
     <ConnectorNamesContext value={connectorNames}>
-      {transcript}
+      <ConnectorLogosContext value={connectorLogos}>
+        {transcript}
+      </ConnectorLogosContext>
     </ConnectorNamesContext>
   );
 });

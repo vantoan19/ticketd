@@ -43,6 +43,7 @@ test("a remembered choice is dated and can be taken back for one tool", async ()
     choice: "allow",
     review: null,
     always_at: "2026-12-24T09:00:00Z",
+    service_changed: false,
   };
   const added = {
     ...remembered,
@@ -51,6 +52,7 @@ test("a remembered choice is dated and can be taken back for one tool", async ()
     choice: "block",
     review: "new",
     always_at: null,
+    service_changed: false,
   };
   vi.mocked(invoke)
     .mockResolvedValueOnce([remembered, added])
@@ -99,6 +101,7 @@ test("a newly discovered tool can be explicitly kept blocked", async () => {
     choice: "block",
     review: "new",
     always_at: null,
+    service_changed: false,
   };
   vi.mocked(invoke)
     .mockResolvedValueOnce([tool])
@@ -131,6 +134,7 @@ test("the summary says in words what agents may do as the choices change", async
     choice,
     review: null,
     always_at: null,
+    service_changed: false,
   });
   let settings = [
     tool("Read an issue", "read", "allow"),
@@ -205,6 +209,7 @@ test.each(["block", "allow"] as const)(
       choice: "allow",
       review: null,
       always_at: null,
+      service_changed: false,
     };
     const { promise: pending, resolve: finishSave } = deferred<void>();
     let settings = [tool];
@@ -272,6 +277,7 @@ test("the group names its pending and saved choices while a second choice is que
     choice: "allow",
     review: null,
     always_at: null,
+    service_changed: false,
   };
   const second = {
     ...tool,
@@ -341,6 +347,7 @@ test("reopening a connector queues Block after earlier permission choices", asyn
     choice: "allow",
     review: null,
     always_at: null,
+    service_changed: false,
   };
   const { promise: pending, resolve: finishSave } = deferred<void>();
   const started: string[] = [];
@@ -383,6 +390,7 @@ test("a queued successful choice clears only the failure for the same tool", asy
     choice: "allow",
     review: null,
     always_at: null,
+    service_changed: false,
   };
   const second = {
     ...tool,
@@ -446,6 +454,7 @@ test("a successful group choice clears errors only for tools covered by the save
     choice: "allow",
     review: null,
     always_at: null,
+    service_changed: false,
   };
   const newRead = {
     ...read,
@@ -529,4 +538,35 @@ test("a successful group choice clears errors only for tools covered by the save
   choose("Add a comment", "Block");
   await act(async () => {});
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a tool the service changed says what to do, unless something else comes first", async () => {
+  const tool = {
+    connector: "atlassian",
+    tool: "createJiraIssue",
+    kind: "change",
+    revision: "f4beea9b-038b-4cd0-a3b6-3591f68b0001",
+    description: "Create an issue",
+    choice: "ask",
+    review: null,
+    always_at: null,
+    service_changed: true,
+  };
+  vi.mocked(invoke).mockResolvedValue([tool]);
+  const { unmount } = render(
+    <ConnectorPermissions connectorId="atlassian" changedBy="Atlassian" />,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Send and change" }),
+  );
+  expect(
+    screen.getByText("Atlassian changed this tool. Connect again to use it."),
+  ).toBeTruthy();
+  unmount();
+
+  render(<ConnectorPermissions connectorId="atlassian" />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Send and change" }),
+  );
+  expect(screen.queryByText(/Connect again to use it/)).toBeNull();
 });

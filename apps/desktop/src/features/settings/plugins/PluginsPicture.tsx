@@ -1,4 +1,12 @@
-import type { CSSProperties } from "react";
+import {
+  useContext,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
+import type { PluginLogo } from "@/lib/api/plugin-folders";
+import { useDarkTheme } from "@/lib/preferences";
+import { ConnectorLogosContext } from "./connector-logos";
 import { IconTile } from "@/components/ui/icon-tile";
 import { DrawnPath } from "@/components/ui/motion";
 import { HarnessMark } from "@/features/chats/HarnessMark";
@@ -139,7 +147,42 @@ export function ConnectorConnectionMarks({
   );
 }
 
+/**
+ * A plugin's own image, drawn only as an image so nothing in a file can run.
+ * Without one, or when it will not load, the icon the plugin has today stays.
+ */
+export function LogoMark({
+  logo,
+  fallback,
+  size,
+}: {
+  logo: PluginLogo | null | undefined;
+  fallback: ReactNode;
+  /** Where the tile around it does not already size an icon. */
+  size?: number;
+}) {
+  const dark = useDarkTheme();
+  const [broken, setBroken] = useState<string | null>(null);
+  const src = (dark && logo?.dark) || logo?.light;
+  if (!src || broken === src) return fallback;
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="18"
+      height="18"
+      aria-hidden="true"
+      {...(size && { style: { width: size, height: size } })}
+    >
+      <image href={src} width="24" height="24" onError={() => setBroken(src)} />
+    </svg>
+  );
+}
+
+/** A connector's mark: its service's own, or a plugin's logo for a `plugin:` id. */
 export function ConnectorMark({ id }: { id: string }) {
+  const known = useContext(ConnectorLogosContext);
+  if (id.startsWith("plugin:"))
+    return <LogoMark logo={known.get(id)} fallback={<Plug size={18} />} />;
   if (id === "github") return <GithubMark />;
   if (id === "linear") return <LinearMark />;
   if (id === "notion") return <NotionMark />;

@@ -1,4 +1,5 @@
 import type { DesktopIconName } from "@/components/ui/desktop-icon";
+import type { ItemName } from "@/lib/api/bindings/ItemName";
 import type {
   PluginFolder,
   PluginFolderServer,
@@ -30,6 +31,19 @@ export function toolWords(ids: readonly string[]): string[] {
 
 export function capitalize(text: string) {
   return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/**
+ * What a ticket source calls its items. `place` is the container ("Board"),
+ * never the noun, so a source without names says "issues".
+ */
+export function itemNames(tickets?: { items?: ItemName | undefined } | null) {
+  return tickets?.items ?? { one: "issue", many: "issues" };
+}
+
+/** A ticket source as a title or chip: "Print jobs", or "Issues". */
+export function sourceTitle(tickets: Parameters<typeof itemNames>[0]) {
+  return capitalize(itemNames(tickets).many);
 }
 
 /** Every declared tool, as what an agent just does and what it asks for first. */
@@ -77,7 +91,7 @@ export type LeftOut = {
 
 const ESCAPED = String.raw`"((?:[^"\\]|\\.)*)"`;
 const LEFT_OUT = new RegExp(
-  `^Skipped (?:(skill|link|server|tickets for) )?${ESCAPED}\\. (.+)$`,
+  `^Skipped (?:(skill|link|server|tickets for|logo|item name for) )?${ESCAPED}\\. (.+)$`,
 );
 const UNKNOWN_FIELD = new RegExp(
   `^plugin\\.json ignores the unknown field ${ESCAPED}\\.$`,
@@ -133,6 +147,10 @@ export function leftOut(warning: string): LeftOut {
         kind: "Ticket source",
         reason,
       };
+    case "logo":
+      return { icon: "Image", name, code: true, kind: "Logo", reason };
+    case "item name for":
+      return { icon: "Tag", name, code: true, kind: "Item name", reason };
   }
   if (unused && name === "skills")
     return {

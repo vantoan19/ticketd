@@ -365,10 +365,14 @@ pub(super) fn check_shape(
     live: &Tool,
     shape: &ToolShape,
 ) -> Result<(), ReadError> {
-    if !verified_tool(shape.name.as_str(), shape, std::slice::from_ref(live))
-        || adapter
-            .classify_live(live)
-            .is_some_and(|kind| kind != shape.kind)
+    if !verified_tool(
+        adapter,
+        shape.name.as_str(),
+        shape,
+        std::slice::from_ref(live),
+    ) || adapter
+        .classify_live(live)
+        .is_some_and(|kind| kind != shape.kind)
     {
         return Err(changed_tool());
     }

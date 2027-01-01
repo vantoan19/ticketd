@@ -95,3 +95,28 @@ test("the downloadable Sample Board program answers agent and ticket reads over 
     content: [{ type: "text", text: "[not found] Unknown issue" }],
   });
 });
+
+test("the guide shows the example's own plugin.json and mcp.json and links every file of it", () => {
+  const root = new URL(
+    "../../public/examples/plugins/sample-board/",
+    import.meta.url,
+  );
+  const guide = readFileSync(
+    new URL("../../content/docs/plugins/author.mdx", import.meta.url),
+    "utf8",
+  );
+  for (const file of ["plugin.json", "mcp.json"]) {
+    const text = readFileSync(new URL(file, root), "utf8").trimEnd();
+    expect(guide, file).toContain("```json\n" + text + "\n```");
+  }
+  for (const file of [
+    "plugin.json",
+    "mcp.json",
+    "server.mjs",
+    "assets/logo.svg",
+    "assets/logo-dark.svg",
+  ]) {
+    readFileSync(new URL(file, root));
+    expect(guide).toContain(`(/examples/plugins/sample-board/${file})`);
+  }
+});
