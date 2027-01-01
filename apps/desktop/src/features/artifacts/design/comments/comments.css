@@ -596,7 +596,9 @@
     flex-wrap: wrap;
     justify-content: flex-end;
   }
-  .design-field-row textarea {
+  /* With focus too: the words keep their own row. */
+  .design-field-row textarea,
+  .design-field-row textarea:focus-visible {
     flex: 1 0 100%;
     order: -1;
   }

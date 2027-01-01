@@ -23,6 +23,7 @@ import {
   captureChatAttachment,
   NO_ATTACHMENTS,
 } from "@/features/chats/composer-attachments";
+import { ChatRequestsContext } from "@/features/chats/chat-contexts";
 import { ComposerDraft } from "@/features/chats/drafts";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { ComposerDesignComments } from "./comments/ComposerDesignComments";
@@ -719,6 +720,39 @@ describe("comments on a Design", () => {
     screen.getByText("Chats about Checkout");
   });
 
+  it("opens the chosen Chat from the end of the field's list", async () => {
+    backend();
+    mocked = true;
+    const requestChat = vi.fn();
+    render(
+      <TestReads>
+        <ChatClientContext.Provider value={chats}>
+          <ChatRequestsContext.Provider value={{ requestChat } as never}>
+            <PreviewDiscussionContext.Provider
+              value={{ onFacts: vi.fn(), marks: marks() }}
+            >
+              <DesignViewer artifactId="a" versionId="v" member="index.html" />
+            </PreviewDiscussionContext.Provider>
+          </ChatRequestsContext.Provider>
+        </ChatClientContext.Provider>
+      </TestReads>,
+    );
+
+    fireEvent.keyDown(
+      await screen.findByRole("button", { name: /^Sending to Bag page/ }),
+      { key: "Enter" },
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Open the Chat" }),
+    );
+
+    expect(requestChat).toHaveBeenCalledWith({
+      kind: "open",
+      chatId: "maker",
+      retention: "active",
+    });
+  });
+
   it("sends every waiting comment together, but no note", async () => {
     const at = backend([
       waits({ discussion_id: "w1" }),
@@ -1189,6 +1223,72 @@ describe("a comment the conversation leads to", () => {
     });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(onAsked).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("what waits, in the Discussion", () => {
+  it("stands as rows above the words, without the chip that counts them", async () => {
+    backend([waits({ discussion_id: "w1", words: "Say the total" })]);
+    mocked = true;
+    const panel = document.createElement("div");
+    document.body.append(panel);
+    render(
+      <TestReads>
+        <ChatClientContext.Provider value={chats}>
+          <PreviewDiscussionContext.Provider
+            value={{ onFacts: vi.fn(), marks: marks(), fieldPlace: panel }}
+          >
+            <DesignViewer artifactId="a" versionId="v" member="index.html" />
+          </PreviewDiscussionContext.Provider>
+        </ChatClientContext.Provider>
+      </TestReads>,
+    );
+
+    const rows = await within(panel).findByRole("list", {
+      name: "Waiting comments",
+    });
+    within(rows).getByRole("button", { name: /^Say the total/ });
+    within(rows).getByRole("button", { name: "Delete comment" });
+    expect(
+      within(panel).queryByRole("button", { name: "1 comment" }),
+    ).toBeNull();
+    panel.remove();
+  });
+});
+
+describe("the field when the Discussion closes", () => {
+  it.each([
+    ["you were writing", true],
+    ["you had left it", false],
+  ])("keeps the keys only if %s", async (_, writing) => {
+    backend();
+    mocked = true;
+    const given = marks();
+    const panel = document.createElement("div");
+    document.body.append(panel);
+    const drawn = (fieldPlace: HTMLElement | null) => (
+      <TestReads>
+        <ChatClientContext.Provider value={chats}>
+          <PreviewDiscussionContext.Provider
+            value={{ onFacts: vi.fn(), marks: given, fieldPlace }}
+          >
+            <DesignViewer artifactId="a" versionId="v" member="index.html" />
+          </PreviewDiscussionContext.Provider>
+        </ChatClientContext.Provider>
+      </TestReads>
+    );
+    const { rerender } = render(drawn(null));
+    const words = await screen.findByRole("textbox", { name: "Ask" });
+    words.focus();
+
+    // Opening it puts you in the field, at its end.
+    rerender(drawn(panel));
+    if (!writing) fireEvent.pointerDown(document.body);
+    (document.activeElement as HTMLElement).blur();
+    rerender(drawn(null));
+
+    expect(document.activeElement === words).toBe(writing);
+    panel.remove();
   });
 });
 

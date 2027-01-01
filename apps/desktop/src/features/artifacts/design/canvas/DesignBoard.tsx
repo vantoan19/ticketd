@@ -550,6 +550,7 @@ export function DesignBoard({
       missing,
       report: reportPicture,
       words,
+      watch: camera.watch,
       open: (id) => latest.current.open(id),
       play: can.play ? (id) => latest.current.play?.(id) : undefined,
       move: can.move ? (id) => latest.current.move?.(id) : undefined,
@@ -570,6 +571,7 @@ export function DesignBoard({
       can.comment,
       can.move,
       words,
+      camera.watch,
     ],
   );
 

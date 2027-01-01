@@ -1,5 +1,5 @@
 /** The line that says what the new version changed, with the ways to see it. */
-import { useContext, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -15,6 +15,7 @@ import { PreviewDiscussionContext } from "../../preview-discussion";
 import { CanvasContext } from "../canvas/canvas-context";
 import { BroughtLine } from "./BroughtLine";
 import type { Changes } from "./context";
+import { inSight } from "./use-changes";
 import { changeWords } from "./words";
 
 /** A press held longer than this shows the version before only while it lasts. */
@@ -22,14 +23,14 @@ const HELD_MS = 350;
 
 function Links({ changes }: { changes: Changes }) {
   const canvas = useContext(CanvasContext)!;
-  const { different, here } = changes;
+  const { different } = changes;
   const open = (id: string) => {
     canvas.open(id);
     changes.setFlash(true);
   };
   if (!different.length) return null;
   if (different.length === 1)
-    return different[0]!.id === here ? null : (
+    return (
       <Button variant="ghost" size="sm" onClick={() => open(different[0]!.id)}>
         Show {different[0]!.title}
       </Button>
@@ -51,6 +52,28 @@ function Links({ changes }: { changes: Changes }) {
       </DropdownMenuContent>
     </DropdownMenu>
   );
+}
+
+/** Whether a changed screen is the open one, or is in sight with all screens. */
+function useSeen({ different, here }: Changes): boolean {
+  const { watch } = useContext(CanvasContext)!;
+  const [inView, setInView] = useState<ReadonlySet<string | undefined>>(
+    new Set(),
+  );
+  useEffect(() => {
+    let frame = 0;
+    const look = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => setInView(inSight()));
+    };
+    look();
+    const stop = watch?.((_, moving) => !moving && look());
+    return () => {
+      cancelAnimationFrame(frame);
+      stop?.();
+    };
+  }, [watch]);
+  return different.some(({ id }) => (here ? id === here : inView.has(id)));
 }
 
 function BeforeNow({ changes }: { changes: Changes }) {
@@ -132,7 +155,9 @@ function Resolve({
 }
 
 export function ChangesLine({ changes }: { changes: Changes }) {
-  const comparable = changes.old && changes.different.length > 0;
+  // The line leads to what changed, or compares what is already in sight.
+  const seen = useSeen(changes);
+  const comparable = !!changes.old && seen;
   const [failed, setFailed] = useState(false);
   const controls = (
     <>
@@ -166,7 +191,7 @@ export function ChangesLine({ changes }: { changes: Changes }) {
         if (!changes.before) changes.setFlash(resting);
       }}
       links={
-        changes.compared ? (
+        comparable ? null : changes.compared ? (
           <Links changes={changes} />
         ) : (
           <span className="design-brought-quiet">Comparing…</span>

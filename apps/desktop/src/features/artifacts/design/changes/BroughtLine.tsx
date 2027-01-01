@@ -1,7 +1,9 @@
 /** What the last request brought, on the line above the field. */
 import type { ReactNode } from "react";
+import { AgentFace } from "@/features/agents/AgentFace";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { FieldLine } from "../comments/FieldLine";
+import { useAgentNamed } from "../comments/use-agent-named";
 import { useHarnessNamed } from "./use-harness-named";
 
 export function BroughtLine({
@@ -24,16 +26,20 @@ export function BroughtLine({
   onPoint?: (resting: boolean) => void;
 }) {
   const harness = useHarnessNamed(by);
+  const agent = useAgentNamed(by);
   return (
     <FieldLine
       mark={
-        mark ?? (
+        mark ??
+        (agent ? (
+          <AgentFace agent={agent} size={18} />
+        ) : (
           <HarnessMark
             harness={harness?.id ?? by}
             markId={harness?.mark_id}
             name={harness?.name ?? by}
           />
-        )
+        ))
       }
       actions={actions}
     >
