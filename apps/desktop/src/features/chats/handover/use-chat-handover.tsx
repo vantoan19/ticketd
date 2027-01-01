@@ -59,7 +59,7 @@ export function useChatHandover({
   chat,
   draft,
   agents,
-  answering,
+  turnRecipient,
   messageBox,
   editing,
   run,
@@ -73,8 +73,8 @@ export function useChatHandover({
   draft: ComposerDraft;
   /** The Agents this Chat can address, for their handles. */
   agents: readonly AgentChoice[] | undefined;
-  /** Who is answering now, when somebody is. */
-  answering: { id: string } | null | undefined;
+  /** The Agent addressed by the active Turn, when it names one. */
+  turnRecipient: string | null | undefined;
   messageBox: RefObject<HTMLTextAreaElement | null>;
   /** A new Chat is being drafted from an earlier message: no handoff there. */
   editing: boolean;
@@ -187,9 +187,9 @@ export function useChatHandover({
             guest:
               running &&
               Boolean(
-                answering &&
+                turnRecipient &&
                 pick.from.agent &&
-                answering.id !== pick.from.agent.id,
+                turnRecipient !== pick.from.agent.id,
               ),
             restartAt: chat.continue_at,
             over,
@@ -239,7 +239,9 @@ export function useChatHandover({
       signedIn,
       folder: chat.folder.name,
       guest: Boolean(
-        answering && held.from.agent && answering.id !== held.from.agent.id,
+        turnRecipient &&
+        held.from.agent &&
+        turnRecipient !== held.from.agent.id,
       ),
     });
     const message = (queued: ChatState["queue"][number]): WaitingMessage => ({

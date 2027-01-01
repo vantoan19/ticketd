@@ -49,24 +49,52 @@ afterEach(() => {
 });
 
 const BUILDER = { id: "mock-builder", name: "Builder", handle: "builder" };
+const GUEST = {
+  id: "security",
+  name: "Security Expert",
+  handle: "security",
+};
 const WORDS = "Check the retry for duplicate charges.";
 
 /** A Chat on screen, with a Turn at work when `working`. */
 async function open({
   working = false,
+  guest = false,
   handover,
   links = [],
   send,
   preview,
 }: {
   working?: boolean;
+  guest?: boolean;
   handover?: HandoverState;
   links?: LinkedRecord[];
   send?: ChatClient["sendHandover"];
   preview?: ChatClient["previewHandover"];
 } = {}) {
   const mock = createMockChatClient({
-    chats: [{ chat: chatState({ id: "c1", title: "Retry", links, handover }) }],
+    chats: [
+      {
+        chat: chatState({
+          id: "c1",
+          title: "Retry",
+          links,
+          handover,
+          ...(guest && { agent_name: BUILDER.name, activity: "working" }),
+        }),
+        ...(guest && {
+          items: [
+            {
+              id: "guest-question",
+              kind: "user",
+              delivery: "delivered",
+              at: "2027-01-01T10:48:00Z",
+              text: "Please check whether this retry can charge twice.",
+            },
+          ],
+        }),
+      },
+    ],
   });
   if (working) await mock.send("c1", "Make the retry safe.", []);
   const sendHandover = vi.fn(send ?? mock.sendHandover!);
@@ -79,8 +107,16 @@ async function open({
     // The composer names who answers only with something to preview.
     previewContext: async () => [],
     agents: async () => ({
-      choices: [BUILDER],
-      inputs: [],
+      choices: [BUILDER, ...(guest ? [GUEST] : [])],
+      inputs: guest
+        ? [
+            {
+              message_id: "guest-question",
+              agent_id: GUEST.id,
+              agent_name: GUEST.name,
+            },
+          ]
+        : [],
       // The Agent who answers here, whom a handoff leaves.
       answering: BUILDER,
     }),
@@ -247,6 +283,23 @@ test("while a Turn runs the message waits above the box, and Edit brings it back
     screen.queryByRole("region", { name: "Handoff to Reviewer" }),
   ).toBeNull();
   expect(line(/Reviewer takes over/)).toBeTruthy();
+});
+
+test("a guest's answer leaves Builder responsible for the handoff", async () => {
+  const { pickReviewer, write, enter, ordinary } = await open({ guest: true });
+  await pickReviewer();
+  const words = "Reviewer takes over from Builder after this answer";
+  expect(await screen.findByText(words)).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Stay with Builder" }),
+  ).toBeTruthy();
+  write(WORDS);
+  enter();
+  const waiting = await screen.findByRole("region", {
+    name: "Handoff to Reviewer",
+  });
+  expect(waiting.textContent).toContain(words);
+  expect(ordinary).not.toHaveBeenCalled();
 });
 
 test.each([

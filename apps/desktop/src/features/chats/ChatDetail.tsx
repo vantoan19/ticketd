@@ -2639,7 +2639,7 @@ function Conversation({
     chat,
     draft,
     agents: chatAgents?.choices,
-    answering: chatAgents?.answering,
+    turnRecipient,
     messageBox: typingBox,
     editing: Boolean(editingBranch),
     run,
