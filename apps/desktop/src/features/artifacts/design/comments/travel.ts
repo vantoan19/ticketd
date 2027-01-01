@@ -3,8 +3,7 @@
  * the field, or beside a Chat to the comments above its box. With reduced motion
  * nothing travels.
  */
-const WAITS =
-  ".design-foot .design-field button[aria-expanded], .chat-notes-tray";
+const WAITS = ".design-field button[aria-expanded], .chat-notes-tray";
 
 export function travel(from: DOMRect | null, canvas: Element | null) {
   if (!from || !canvas) return;

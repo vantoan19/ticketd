@@ -930,6 +930,50 @@ pub(crate) fn settled_statuses(
     Ok(out)
 }
 
+/// The last words of a turn that ended well, and the message that ends them; none where
+/// they are not complete.
+pub(crate) fn final_words(
+    connection: &Connection,
+    chat_id: &str,
+    turn_id: &str,
+) -> Result<Option<(String, String)>, Error> {
+    // Words before a later Step were on the way to an answer, not the answer. Records
+    // ticketd writes itself are not Steps of the agent.
+    let last_step: i64 = connection
+        .prepare_cached(
+            "SELECT COALESCE(MAX(position), 0) FROM chat_tools
+             WHERE chat_id = ?1 AND turn_id = ?2 AND sub_agent_id IS NULL AND name NOT LIKE 'ticketd %'",
+        )?
+        .query_row([chat_id, turn_id], |row| row.get(0))?;
+    let mut statement = connection.prepare_cached(
+        "SELECT id, text, complete FROM chat_messages
+         WHERE chat_id = ?1 AND turn_id = ?2 AND role = 'assistant' AND sub_agent_id IS NULL AND position > ?3
+         ORDER BY position",
+    )?;
+    let words = statement
+        .query_map(params![chat_id, turn_id, last_step], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, bool>(2)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let text = words
+        .iter()
+        .map(|(_, text, _)| text.trim())
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let Some((message_id, ..)) = words.last() else {
+        return Ok(None);
+    };
+    if text.is_empty() || words.iter().any(|(_, _, complete)| !complete) {
+        return Ok(None);
+    }
+    Ok(Some((message_id.clone(), text)))
+}
+
 fn settled(
     connection: &Connection,
     chat_id: &str,
@@ -991,41 +1035,9 @@ fn settled(
         }
         ChatTurnState::Completed => {}
     }
-    // Words before a later Step were on the way to an answer, not the answer. Records
-    // ticketd writes itself are not Steps of the agent.
-    let last_step: i64 = connection
-        .prepare_cached(
-            "SELECT COALESCE(MAX(position), 0) FROM chat_tools
-             WHERE chat_id = ?1 AND turn_id = ?2 AND sub_agent_id IS NULL AND name NOT LIKE 'ticketd %'",
-        )?
-        .query_row([chat_id, &turn_id], |row| row.get(0))?;
-    let mut statement = connection.prepare_cached(
-        "SELECT id, text, complete FROM chat_messages
-         WHERE chat_id = ?1 AND turn_id = ?2 AND role = 'assistant' AND sub_agent_id IS NULL AND position > ?3
-         ORDER BY position",
-    )?;
-    let words = statement
-        .query_map(params![chat_id, turn_id, last_step], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, bool>(2)?,
-            ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    let text = words
-        .iter()
-        .map(|(_, text, _)| text.trim())
-        .filter(|text| !text.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    let Some((message_id, ..)) = words.last() else {
+    let Some((message_id, text)) = final_words(connection, chat_id, &turn_id)? else {
         return Ok(ChatSettledResult::Unanswered { turn_id, state });
     };
-    if text.is_empty() || words.iter().any(|(_, _, complete)| !complete) {
-        return Ok(ChatSettledResult::Unanswered { turn_id, state });
-    }
-    let message_id = message_id.clone();
     let mut statement = connection.prepare_cached(
         "SELECT a.message_id
          FROM chat_messages m

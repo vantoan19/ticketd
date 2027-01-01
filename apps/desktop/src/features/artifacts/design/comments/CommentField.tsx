@@ -47,7 +47,10 @@ const typed = new Map<string, string>();
 export function CommentField({
   inChat,
   comments,
+  viewer,
 }: {
+  /** The canvas the field belongs to, wherever it stands. */
+  viewer: Element | null;
   /** The comments wait in the Chat's box, so there is no second field here. */
   inChat: boolean;
   comments: CanvasComments;
@@ -56,12 +59,7 @@ export function CommentField({
     () => typed.get(comments.artifactId) ?? "",
   );
   const [listed, setListed] = useState(false);
-  const [viewer, setViewer] = useState<Element | null>(null);
   const row = useRef<HTMLFormElement | null>(null);
-  const attach = useCallback((form: HTMLFormElement | null) => {
-    row.current = form;
-    setViewer(form?.closest(".design-viewer") ?? null);
-  }, []);
   const here = useHere(viewer);
   const unsaved = useContext(HandContext)?.unsaved ?? 0;
   const { waiting, send, design, artifactId } = comments;
@@ -86,7 +84,7 @@ export function CommentField({
     !!send.chosen &&
     !send.busy &&
     pictures.items.every((item) => item.state === "ready");
-  const go = async (viewer: Element | null) => {
+  const go = async () => {
     if (!ready) return;
     let sent: boolean;
     if (count) sent = await comments.sendAll(said || undefined);
@@ -135,12 +133,12 @@ export function CommentField({
       )}
       <FieldPictures pictures={pictures} busy={send.busy} />
       <form
-        ref={attach}
+        ref={row}
         className="design-field-row"
         {...pictures.field}
         onSubmit={(event) => {
           event.preventDefault();
-          void go(event.currentTarget.closest(".design-viewer"));
+          void go();
         }}
       >
         <WhoAnswers send={send} />
