@@ -5,8 +5,8 @@
 
 use ticketd_core::{
     BeginHandover, BriefEdit, ChatAttachmentContent, ChatDispatch, ChatObservation,
-    ChatSubmissionIntent, ChatTurnState, Error, HandoverGroup, HandoverPhase, HandoverTiming,
-    HandoverTo, HandoverWait, OutgoingEnd, SendHandover, Workspace,
+    ChatSubmissionIntent, ChatTurnState, DocumentPatch, Error, HandoverGroup, HandoverPhase,
+    HandoverTiming, HandoverTo, HandoverWait, OutgoingEnd, SendHandover, Workspace, WriteRequest,
 };
 
 use crate::chat_handover_continue::{Fixture, acknowledged, ended, fixture, identified, started};
@@ -186,6 +186,53 @@ fn a_message_goes_by_itself_once_and_what_was_sent_can_be_read_again() {
         .unwrap();
     assert_eq!(waits(&f, &id), Some(HandoverWait::Refused));
     assert_eq!(names(&f, &id), ["notes.txt"]);
+}
+
+#[test]
+fn a_changed_workflow_guide_holds_the_first_message_until_start() {
+    let mut f = fixture();
+    f.workspace
+        .write(Some("guide"), WriteRequest::CreateWorkflowGuide)
+        .unwrap();
+    let guide = f.workspace.active_workflow_guide().unwrap().unwrap();
+    // Until the first submission, the Chat follows the current guide choice.
+    let id = send(&mut f, "sent");
+    f.workspace
+        .change_document(
+            &guide.id,
+            DocumentPatch {
+                body: Some("Record which retry was checked.".into()),
+                ..DocumentPatch::default()
+            },
+        )
+        .unwrap();
+    f.workspace.record_chat_release(&id).unwrap();
+
+    let mut automatic = f.workspace.chat_handover_to_claim(&id).unwrap().unwrap();
+    automatic.request_id = "automatic".into();
+    let Error::HandoverWaits { why, message } =
+        f.workspace.claim_chat_handover(&automatic).unwrap_err()
+    else {
+        panic!("the changed guide must hold the handoff");
+    };
+    assert_eq!(why, HandoverWait::Changed);
+    assert_eq!(message, "The workflow guide changed since you sent this.");
+    f.workspace
+        .hold_chat_handover(&id, why, Some(&message))
+        .unwrap();
+    let waiting = f.workspace.chat_handover(&id).unwrap();
+    assert_eq!(waiting.refusal.as_deref(), Some(message.as_str()));
+    assert!(waiting.message_id.is_none());
+    assert!(f.workspace.chat_handover_to_claim(&id).unwrap().is_none());
+
+    f.workspace.start_chat_handover(&id).unwrap();
+    claim(&mut f, &id, "manual");
+
+    let shared = f.workspace.chat_handover_sent(&id).unwrap();
+    assert!(shared.iter().any(|section| {
+        section.label.starts_with("Workflow guide:")
+            && section.text.contains("Record which retry was checked.")
+    }));
 }
 
 #[test]
