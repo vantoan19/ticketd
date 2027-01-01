@@ -219,7 +219,9 @@ const FILE_FORMAT_WITH_STATUS_DAY: i64 = 23;
 const FILE_FORMAT_WITH_AUTOMATION_CONNECTORS: i64 = 24;
 /// The highest format this version reads. A file that says a higher number
 /// is left alone until this desktop runs a ticketd that reads it.
-const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_AUTOMATION_CONNECTORS;
+pub(crate) const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_WORKFLOWS;
+/// Ticket Types, Workflow steps, results and work origins share one format fence.
+pub(crate) const FILE_FORMAT_WITH_WORKFLOWS: i64 = 25;
 
 pub(crate) const PROJECT_STATUS_SOURCE: &str = "status_source";
 pub(crate) const PROJECT_STATUS: &str = "project_status";
@@ -403,6 +405,8 @@ enum Type {
     ProjectGuide,
     /// A mapping of field ids to values.
     FieldValues,
+    /// Structured workflow data kept as canonical JSON text in the merge base.
+    WorkflowData,
 }
 
 /// Name, type, and whether the field is required.
@@ -420,11 +424,6 @@ const RECORD_ORIGIN: &[Field] = &[
     ("source_label", Type::OriginLabel, false),
     ("from_status", Type::Status, false),
     ("to_status", Type::Status, false),
-    (
-        "work_action",
-        Type::Choice(crate::TicketWorkAction::KEYS),
-        false,
-    ),
 ];
 
 const TICKET: &[Field] = &[
@@ -934,6 +933,39 @@ impl Block {
     }
 }
 
+/// Format-25 entries without Workspace columns in the reader release.
+fn workflow_field(block: Block, name: &str) -> Option<Type> {
+    match (block, name) {
+        (Block::Record(SyncKind::Ticket), "type")
+        | (Block::Record(SyncKind::ProjectStatus), "workflow")
+        | (Block::Record(SyncKind::RecordOrigin), "agent") => Some(Type::Id),
+        (Block::Record(SyncKind::Project), "typed_tickets") => Some(Type::Choice(&["types"])),
+        (Block::Record(SyncKind::ProjectStatus), "about" | "says")
+        | (Block::Record(SyncKind::RecordOrigin), "revision") => Some(Type::Text),
+        (Block::Record(SyncKind::ProjectStatus), "start" | "only_outcomes" | "always_asks") => {
+            Some(Type::Flag)
+        }
+        (Block::Record(SyncKind::ProjectStatus), "who")
+        | (Block::Record(SyncKind::RecordOrigin), "outcome" | "looked_at") => {
+            Some(Type::WorkflowData)
+        }
+        (Block::Record(SyncKind::ProjectStatus), name)
+            if name.strip_prefix("outcome_").is_some_and(is_guid) =>
+        {
+            Some(Type::WorkflowData)
+        }
+        (Block::Record(SyncKind::RecordOrigin), "waited_for") => Some(Type::Ids),
+        _ => None,
+    }
+}
+
+fn unprojected_workflow_field(block: Block, name: &str, value: &SyncValue) -> bool {
+    workflow_field(block, name).is_some()
+        || matches!(block, Block::Record(SyncKind::RecordOrigin))
+            && name == "work_action"
+            && matches!(value, SyncValue::Text(action) if action == "stop")
+}
+
 /// The header fields of a block, and whether Markdown text follows its header.
 fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + Clone, bool) {
     let (fields, has_body): (&[Field], bool) = match block {
@@ -972,6 +1004,19 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         Block::Part(SyncPartKind::ArtifactAcceptance) => (ARTIFACT_ACCEPTANCE, false),
         Block::Part(SyncPartKind::ArtifactGrouping) => (ARTIFACT_GROUPING, false),
         Block::Part(SyncPartKind::ArtifactRelease) => (ARTIFACT_RELEASE, false),
+    };
+    let work_action: &[Field] = match block {
+        Block::Record(SyncKind::RecordOrigin) if format >= FILE_FORMAT_WITH_WORKFLOWS => &[(
+            "work_action",
+            Type::Choice(&["start", "progress", "finish", "stop"]),
+            false,
+        )],
+        Block::Record(SyncKind::RecordOrigin) => &[(
+            "work_action",
+            Type::Choice(crate::TicketWorkAction::KEYS),
+            false,
+        )],
+        _ => &[],
     };
     let versioned_fields: &[Field] = match block {
         Block::Record(SyncKind::ProjectStatus) if format >= FILE_FORMAT_WITH_WORKSPACE_STATUS => {
@@ -1082,6 +1127,7 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
     (
         fields
             .iter()
+            .chain(work_action)
             .chain(agent_profile)
             .chain(agent_advisers)
             .chain(agent_connectors)
@@ -1323,6 +1369,7 @@ fn removal_number(item: &str) -> bool {
 fn expected(kind: Type) -> String {
     match kind {
         Type::Text => "text; put the value in quotes".into(),
+        Type::WorkflowData => "a workflow value representable in JSON".into(),
         Type::OriginLabel => "a short origin label with no path separators".into(),
         Type::OriginKind => "an attributable record kind".into(),
         Type::Name => "text that is not blank".into(),
@@ -1389,6 +1436,9 @@ fn check(name: &str, kind: Type, value: &SyncValue) -> Result<(), Error> {
         | (Type::FieldValues, _) => false,
         (Type::Count, SyncValue::Text(text)) => text.parse::<u32>().is_ok_and(|count| count > 0),
         (Type::Text, SyncValue::Text(_)) => true,
+        (Type::WorkflowData, SyncValue::Text(text)) => {
+            serde_json::from_str::<serde_json::Value>(text).is_ok()
+        }
         (Type::Pixels, SyncValue::Text(text)) => text.parse::<i32>().is_ok(),
         (Type::OriginLabel, SyncValue::Text(text)) => {
             provenance::label(text).as_deref() == Some(text)
@@ -1422,15 +1472,15 @@ fn check(name: &str, kind: Type, value: &SyncValue) -> Result<(), Error> {
 fn validate(block: Block, format: i64, id: &str, fields: &Fields) -> Result<(), Error> {
     let (mut schema, has_body) = shape(block, format);
     let grouped = reads_group_values(block, format);
-    let block = block.name();
+    let block_name = block.name();
     if !is_guid(id) {
         return Err(bad(format!(
-            "field 'id' of a {block} must be {}",
+            "field 'id' of a {block_name} must be {}",
             expected(Type::Id)
         )));
     }
     for (name, value) in fields {
-        if matches!(block, "ticket")
+        if block_name == "ticket"
             && format >= FILE_FORMAT_WITH_SCOPED_TAGS
             && name == ticket_tags::SCOPED_TICKET
         {
@@ -1442,7 +1492,7 @@ fn validate(block: Block, format: i64, id: &str, fields: &Fields) -> Result<(), 
             continue;
         }
         // A ticket's file may name these; `resolve_ticket_names` turns names into ids.
-        if block == "ticket"
+        if block_name == "ticket"
             && matches!(
                 name.as_str(),
                 "status" | PROJECT_STATUS | DUPLICATE_RESTORE_PROJECT_STATUS | ASSIGNED_AGENT
@@ -1451,7 +1501,7 @@ fn validate(block: Block, format: i64, id: &str, fields: &Fields) -> Result<(), 
         {
             continue;
         }
-        if block == "ticket" && name.starts_with(FIELD_PREFIX) {
+        if block_name == "ticket" && name.starts_with(FIELD_PREFIX) {
             let valid = match value {
                 SyncValue::Text(_) | SyncValue::Flag(true) => true,
                 SyncValue::Number(number) => number
@@ -1476,14 +1526,19 @@ fn validate(block: Block, format: i64, id: &str, fields: &Fields) -> Result<(), 
             schema
                 .clone()
                 .find(|field| field.0 == name)
-                .ok_or_else(|| bad(format!("unknown field '{name}' in a {block}")))?
-                .1
+                .map(|field| field.1)
+                .or_else(|| {
+                    (format >= FILE_FORMAT_WITH_WORKFLOWS)
+                        .then(|| workflow_field(block, name))
+                        .flatten()
+                })
+                .ok_or_else(|| bad(format!("unknown field '{name}' in a {block_name}")))?
         };
         check(name, kind, value)?;
     }
     match schema.find(|field| field.2 && !fields.contains_key(field.0)) {
         Some(field) => Err(bad(format!(
-            "a {block} is missing its required field '{}'",
+            "a {block_name} is missing its required field '{}'",
             field.0
         ))),
         None => Ok(()),
@@ -1596,6 +1651,17 @@ fn write_block(
             .keys()
             .any(|field| ticket_tags::group_id(field).is_some());
     let format = match block {
+        Block::Record(SyncKind::Automation)
+            if crate::automations::requires_workflow_format(text(fields, "body").unwrap_or("")) =>
+        {
+            FILE_FORMAT_WITH_WORKFLOWS
+        }
+        _ if fields
+            .iter()
+            .any(|(name, value)| unprojected_workflow_field(block, name, value)) =>
+        {
+            FILE_FORMAT_WITH_WORKFLOWS
+        }
         Block::Record(SyncKind::TicketField | SyncKind::TicketFieldOption)
             if present(fields, FIELD_PROMOTION_FENCE).is_some() =>
         {
@@ -1716,8 +1782,16 @@ fn write_block(
     out.push_str("id: ");
     write_quoted_labeled(out, id, labels);
     out.push('\n');
-    for (name, kind, _) in schema {
-        if *name == ticket_tags::GROUP_VALUES {
+    let workflow_fields = fields.keys().filter_map(|name| {
+        (format >= FILE_FORMAT_WITH_WORKFLOWS)
+            .then(|| workflow_field(block, name).map(|kind| (name.as_str(), kind)))
+            .flatten()
+    });
+    for (name, kind) in schema
+        .map(|&(name, kind, _)| (name, kind))
+        .chain(workflow_fields)
+    {
+        if name == ticket_tags::GROUP_VALUES {
             // A Project topic Document needs format 11 even with no grouped tags,
             // and a ticket with entries needs format 20 even with none.
             if marks_group_values_by_presence(block, format) && !grouped {
@@ -1736,13 +1810,15 @@ fn write_block(
             }
             continue;
         }
-        if *name == FIELDS {
+        if name == FIELDS {
             write_field_values(out, fields, labels);
             continue;
         }
-        match fields.get(*name) {
+        match fields.get(name) {
             // Checked to be digits when the record was read.
-            Some(SyncValue::Text(text)) if matches!(kind, Type::Count | Type::Pixels) => {
+            Some(SyncValue::Text(text))
+                if matches!(kind, Type::Count | Type::Pixels | Type::WorkflowData) =>
+            {
                 let _ = writeln!(out, "{name}: {text}");
             }
             Some(SyncValue::Text(text)) => {
@@ -1903,6 +1979,30 @@ fn raw(node: &Yaml<'_>) -> Raw {
     }
 }
 
+impl Raw {
+    fn workflow_json(self) -> Option<serde_json::Value> {
+        use serde_json::{Number, Value};
+        match self {
+            Self::Null => Some(Value::Null),
+            Self::Flag(flag) => Some(Value::Bool(flag)),
+            Self::Integer(integer) => Some(Value::Number(integer.into())),
+            Self::Decimal(decimal) => Number::from_f64(decimal).map(Value::Number),
+            Self::Text(text) => Some(Value::String(text)),
+            Self::List(items) => items
+                .into_iter()
+                .map(Self::workflow_json)
+                .collect::<Option<_>>()
+                .map(Value::Array),
+            Self::Map(entries) => entries
+                .into_iter()
+                .map(|(name, value)| Some((name, value.workflow_json()?)))
+                .collect::<Option<_>>()
+                .map(Value::Object),
+            Self::Other => None,
+        }
+    }
+}
+
 /// Split a block into its header entries and the text after the header.
 fn read_block(block: &str) -> Result<(Vec<(String, Raw)>, String), Error> {
     let is_rule = |line: &str| line.trim_end_matches(['\r', '\n']) == "---";
@@ -1982,7 +2082,7 @@ fn typed(
     body: String,
 ) -> Result<(String, Fields), Error> {
     let (schema, has_body) = shape(block, format);
-    let block = block.name();
+    let block_name = block.name();
     let mut id = None;
     let mut fields = Fields::new();
     for (name, value) in entries {
@@ -1995,11 +2095,19 @@ fn typed(
         let kind = schema
             .clone()
             .find(|field| field.0 == name)
-            .ok_or_else(|| bad(format!("unknown field '{name}' in a {block}")))?
-            .1;
+            .map(|field| field.1)
+            .or_else(|| {
+                (format >= FILE_FORMAT_WITH_WORKFLOWS)
+                    .then(|| workflow_field(block, &name))
+                    .flatten()
+            })
+            .ok_or_else(|| bad(format!("unknown field '{name}' in a {block_name}")))?;
         let invalid = || bad(format!("field '{name}' must be {}", expected(kind)));
         let value = match (kind, value) {
             (_, Raw::Null) => continue,
+            (Type::WorkflowData, value) => {
+                SyncValue::Text(value.workflow_json().ok_or_else(invalid)?.to_string())
+            }
             (Type::FieldValues, Raw::Map(values)) => {
                 for (field, value) in values {
                     let value = field_value(value).ok_or_else(|| {
@@ -2079,9 +2187,9 @@ fn typed(
     if has_body {
         fields.insert("body".into(), SyncValue::Text(body));
     } else if !body.trim().is_empty() {
-        return Err(bad(format!("a {block} has no text after its header")));
+        return Err(bad(format!("a {block_name} has no text after its header")));
     }
-    let id = id.ok_or_else(|| bad(format!("a {block} is missing its required field 'id'")))?;
+    let id = id.ok_or_else(|| bad(format!("a {block_name} is missing its required field 'id'")))?;
     Ok((id, fields))
 }
 
@@ -2267,9 +2375,41 @@ impl SyncRecord {
                 }))
     }
 
+    /// Keep format-25 fields beside the current database projection. There is
+    /// no local change to these fields until a release stores them in the Workspace.
+    pub(crate) fn retain_workflow_entries(&mut self, base: &Self) {
+        let block = Block::Record(self.kind);
+        self.fields.extend(
+            base.fields
+                .iter()
+                .filter(|(name, value)| unprojected_workflow_field(block, name, value))
+                .map(|(name, value)| (name.clone(), value.clone())),
+        );
+    }
+
+    pub(crate) fn without_unstored_workflow_entries(&self) -> std::borrow::Cow<'_, Self> {
+        let block = Block::Record(self.kind);
+        if self
+            .fields
+            .iter()
+            .any(|(name, value)| unprojected_workflow_field(block, name, value))
+        {
+            let mut projected = self.clone();
+            projected
+                .fields
+                .retain(|name, value| !unprojected_workflow_field(block, name, value));
+            std::borrow::Cow::Owned(projected)
+        } else {
+            std::borrow::Cow::Borrowed(self)
+        }
+    }
+
     pub(crate) fn ticket_entries_format(&self) -> Option<i64> {
         if self.kind != SyncKind::Ticket {
             return None;
+        }
+        if self.fields.contains_key("type") {
+            return Some(FILE_FORMAT_WITH_WORKFLOWS);
         }
         if workspace_status_fence(self.kind, &self.fields) {
             return Some(FILE_FORMAT_WITH_WORKSPACE_STATUS);
@@ -5391,7 +5531,7 @@ impl Workspace {
                 };
                 // A Project status whose definition has not arrived could still be shared.
                 if linked_ticket && status.is_none_or(|(_, owner)| owner.is_none()) {
-                    ticket_format = Some(FILE_FORMAT_WITH_WORKSPACE_STATUS);
+                    ticket_format = ticket_format.max(Some(FILE_FORMAT_WITH_WORKSPACE_STATUS));
                 }
                 if let Some((status, _)) = status {
                     labels.insert(id.to_owned(), status.clone());
@@ -5417,7 +5557,7 @@ impl Workspace {
                     .unwrap_or(false),
             };
             if workspace_or_built_in {
-                ticket_format = Some(FILE_FORMAT_WITH_WORKSPACE_STATUS);
+                ticket_format = ticket_format.max(Some(FILE_FORMAT_WITH_WORKSPACE_STATUS));
             }
         }
         let custom_fields: Vec<(&str, &SyncValue)> = record
@@ -5514,6 +5654,13 @@ impl Workspace {
     ) -> Result<Vec<MissingTarget>, Error> {
         record.validate()?;
         record.validate_agent_command_policy()?;
+        if record.kind == SyncKind::ProjectStatus && record.fields.contains_key("workflow") {
+            return Err(Error::SyncFileFromNewer(
+                "this step belongs to a Workflow".into(),
+            ));
+        }
+        let projected = record.without_unstored_workflow_entries();
+        let record = projected.as_ref();
         if record.holds_names() {
             return Err(bad(
                 "a ticket's record names something in place of its id; sync looks names up",
@@ -5989,7 +6136,7 @@ review_decision: dismissed changed_at deferred_until
         );
         assert_ne!(format_21, format_20);
         assert_ne!(format_24, format_23);
-        assert_eq!(LATEST_FILE_FORMAT, 24);
+        assert_eq!(LATEST_FILE_FORMAT, 25);
         for (format, expected) in [
             (1, FORMAT_1),
             (2, FORMAT_1),

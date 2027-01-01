@@ -231,7 +231,7 @@ impl Error {
             Self::SourceAvailable { .. } => "source_available",
             Self::SourceRepositoryNotListed(_) => "source_repository_not_listed",
             Self::Sync(_) => "sync",
-            Self::SyncFile(_) => "sync_file",
+            Self::SyncFile(_) | Self::SyncFileFromNewer(_) => "sync_file",
             Self::SyncFileIdentityCollision => "sync_file_identity_collision",
             Self::SyncReviewChanged => "sync_review_changed",
             Self::TagBecameGroupChoice => "tag_became_group_choice",
@@ -496,6 +496,7 @@ impl Error {
             | Self::NoCheckoutFolder(_)
             | Self::Path(_)
             | Self::SyncFile(_)
+            | Self::SyncFileFromNewer(_)
             | Self::SyncFileIdentityCollision
             | Self::Sync(_)
             | Self::NewerSchema(_)

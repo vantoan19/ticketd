@@ -300,3 +300,28 @@ fn a_set_emptied_on_one_side_still_merges_with_changes_on_the_other() {
     }
     assert_eq!(merge(&base, &emptied, &emptied).fields, Fields::new());
 }
+
+#[test]
+fn changing_a_step_agent_and_changing_access_do_not_combine() {
+    use ticketd_core::SyncRecord;
+
+    let read = |agent, access| {
+        SyncRecord::parse(&format!(
+            "---\nkind: project_status\nformat: 25\nid: \"00000000-0000-4000-8000-000000000001\"\nname: Check\nstatus_kind: \"In progress\"\ncolor: neutral\nwho: {{agent: {agent}, starts: by_hand, access: {access}}}\n---\n"
+        )).unwrap().fields
+    };
+    let base = read("Ada", "read_only");
+    let local = read("Lin", "read_only");
+    let remote = read("Ada", "edit_files");
+    let merged = merge(&base, &local, &remote);
+    assert_eq!(merged.fields["who"], local["who"]);
+    assert_eq!(
+        merged.conflicts,
+        [Conflict {
+            field: "who".into(),
+            base: Some(base["who"].clone()),
+            local: Some(local["who"].clone()),
+            remote: Some(remote["who"].clone()),
+        }]
+    );
+}
