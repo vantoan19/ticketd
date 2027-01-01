@@ -12,6 +12,7 @@ export const handoverPartySchema = z.object({
   model: z.string().optional(),
   effort: z.string().optional(),
   permission: z.object({ id: z.string(), label: z.string() }).optional(),
+  /** Display name of the signed-in account, when known. */
   account: z.string().optional(),
   /** The Agent is on another Harness than their profile names, here only. */
   for_this_chat_only: z.boolean().optional(),
