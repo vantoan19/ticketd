@@ -23,6 +23,8 @@ import { notifyOwnerTerminalsChanged } from "@/features/tabs/terminal/use-owner-
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { handoverSituation } from "./situations";
+import type { HandoverState } from "./state";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: async (command: string) =>
@@ -52,17 +54,19 @@ const WORDS = "Check the retry for duplicate charges.";
 /** A Chat on screen, with a Turn at work when `working`. */
 async function open({
   working = false,
+  handover,
   links = [],
   send,
   preview,
 }: {
   working?: boolean;
+  handover?: HandoverState;
   links?: LinkedRecord[];
   send?: ChatClient["sendHandover"];
   preview?: ChatClient["previewHandover"];
 } = {}) {
   const mock = createMockChatClient({
-    chats: [{ chat: chatState({ id: "c1", title: "Retry", links }) }],
+    chats: [{ chat: chatState({ id: "c1", title: "Retry", links, handover }) }],
   });
   if (working) await mock.send("c1", "Make the retry safe.", []);
   const sendHandover = vi.fn(send ?? mock.sendHandover!);
@@ -243,6 +247,28 @@ test("while a Turn runs the message waits above the box, and Edit brings it back
     screen.queryByRole("region", { name: "Handoff to Reviewer" }),
   ).toBeNull();
   expect(line(/Reviewer takes over/)).toBeTruthy();
+});
+
+test("Take over now explains stopped work and retained changes on keyboard focus", async () => {
+  const { user } = await open({
+    handover: handoverSituation("queued", {
+      would_stop: {
+        turn: true,
+        sub_agents: 1,
+        background_tasks: 2,
+        advice: 2,
+        stay_running: 0,
+      },
+    }),
+  });
+  const takeOver = await screen.findByRole("button", { name: "Take over now" });
+  screen.getByRole("button", { name: "Edit in the message box" }).focus();
+  await user.tab({ shift: true });
+
+  expect(document.activeElement).toBe(takeOver);
+  expect((await screen.findByRole("tooltip")).textContent).toBe(
+    "Stops Builder, a Sub-agent and 2 commands first. Withdraws 2 unanswered Advice questions. Edits and changes already made in outside services stay.",
+  );
 });
 
 test("a message made too long holds Send until it is shortened", async () => {
