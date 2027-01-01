@@ -952,7 +952,7 @@ function rowsOf(
   members: TranscriptItem[],
   running: Step["state"],
   launched: ReadonlySet<string> = new Set(),
-  retries = stepRetries(members),
+  retries: ReadonlyMap<string, Retry> = stepRetries(members),
   seenThrough?: string,
 ) {
   const rows: (TurnRow | DraftResponse)[] = [];
