@@ -5336,11 +5336,7 @@ impl Apply<'_> {
                 || present(&current.fields, "trashed") != present(&record.fields, "trashed"))
         {
             let active = record.fields.get("trashed") != Some(&SyncValue::Flag(true));
-            c.prepare_cached(
-                "UPDATE tickets SET type_id = CASE WHEN ?2 THEN chosen_type END
-                 WHERE chosen_type = ?1 AND type_id IS NOT CASE WHEN ?2 THEN chosen_type END",
-            )?
-            .execute(params![&record.id, active])?;
+            crate::workflows::refresh_effective_type(c, &record.id, active)?;
         }
         if created {
             // Text that arrived earlier may link to this record; its links resolve now.
