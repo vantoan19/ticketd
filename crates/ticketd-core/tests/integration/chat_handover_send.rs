@@ -1217,6 +1217,42 @@ fn approved_access_is_checked_again_during_harness_start() {
 }
 
 #[test]
+fn two_start_actions_from_an_old_wait_cannot_approve_an_unseen_link_change() {
+    use ticketd_core::{ChatLink, ChatLinkKind};
+
+    let mut f = fixture();
+    running(&mut f);
+    let id = send(&mut f, "sent");
+    f.workspace
+        .hold_chat_handover(&id, HandoverWait::Stopped, None)
+        .unwrap();
+    released(&mut f, &id);
+    let mut other = Workspace::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+    let first_view = f.workspace.chat_handover(&id).unwrap();
+    let second_view = other.chat_handover(&id).unwrap();
+    assert_eq!(first_view.waits, Some(HandoverWait::Stopped));
+    assert_eq!(second_view.waits, Some(HandoverWait::Stopped));
+
+    let plan = other.create_plan("NEW-PLAN").unwrap();
+    other
+        .set_chat_link(
+            &f.chat,
+            ChatLink {
+                kind: ChatLinkKind::Plan,
+                id: plan.id,
+            },
+            true,
+        )
+        .unwrap();
+
+    let disclosed = f.workspace.start_chat_handover(&first_view.id).unwrap();
+    assert_eq!(disclosed.waits, Some(HandoverWait::Changed));
+    let still_waiting = other.start_chat_handover(&second_view.id).unwrap();
+    assert_eq!(still_waiting.waits, Some(HandoverWait::Changed));
+    assert!(other.chat_handover_to_claim(&id).unwrap().is_none());
+}
+
+#[test]
 fn start_after_stop_or_reopen_surfaces_each_new_link_change_first() {
     use ticketd_core::{Addressing, ChatLink, ChatLinkKind};
 
