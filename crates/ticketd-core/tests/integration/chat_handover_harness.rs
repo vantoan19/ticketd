@@ -541,3 +541,94 @@ fn a_cross_harness_handoff_does_not_resume_an_unbound_system_codex_guest() {
         .unwrap();
     assert_eq!(resume(&t), None);
 }
+
+#[test]
+fn a_claude_round_trip_does_not_resume_an_unbound_guest() {
+    let mut t = team();
+    let guest = t.f.security.clone();
+    t.f.said(Some(&guest), "Guest before the switch", "claude-login-a");
+    let participant = t.f.workspace.chat_participant(&t.f.chat).unwrap().unwrap();
+    let resume = |t: &Team| t.f.workspace.chat(&t.f.chat).unwrap().native_session_id;
+    t.f.said(None, "Return to the plain Chat", "ordinary");
+    t.f.workspace
+        .set_chat_participant(&t.f.chat, Some(&participant))
+        .unwrap();
+    assert_eq!(resume(&t).as_deref(), Some("claude-login-a"));
+    t.f.said(None, "Switch Harnesses", "ordinary");
+
+    for harness in ["codex", "claude-code"] {
+        t.moved(HandoverTo {
+            harness: Some(harness.into()),
+            ..HandoverTo::default()
+        });
+    }
+    assert_eq!(resume(&t).as_deref(), Some("session-2"));
+
+    t.f.workspace
+        .set_chat_participant(&t.f.chat, Some(&participant))
+        .unwrap();
+    assert_eq!(resume(&t), None);
+}
+
+#[test]
+fn a_codex_owner_change_does_not_resume_an_unbound_third_guest() {
+    codex_guest_after_owner_change(None, None);
+}
+
+#[test]
+fn a_codex_owner_change_preserves_a_guest_under_the_same_named_profile() {
+    let account = ticketd_core::CodexAccount {
+        id: uuid::Uuid::new_v4(),
+        name: "Synthetic profile".into(),
+        recovery: None,
+    };
+    codex_guest_after_owner_change(Some(&account), Some("codex-guest"));
+}
+
+fn codex_guest_after_owner_change(
+    account: Option<&ticketd_core::CodexAccount>,
+    expected_guest_session: Option<&str>,
+) {
+    let mut t = team();
+    t.f.chat =
+        t.f.workspace
+            .create_chat_for_first_message(
+                "codex-change-owner",
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: t.f.dir.path().to_string_lossy().into_owned(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+                ticketd_core::ChatStartPicks {
+                    codex_account: account,
+                    ..ticketd_core::ChatStartPicks::default()
+                },
+                "Start here.",
+                &[],
+            )
+            .unwrap()
+            .id;
+    let (builder, reviewer, guest) = (t.builder.clone(), t.reviewer.clone(), t.f.security.clone());
+    for agent in [&reviewer, &guest] {
+        t.f.workspace
+            .update_agent(agent, runs(AgentHarness::Codex, "codex-model"))
+            .unwrap();
+    }
+    t.moved(to(&builder, None));
+    t.f.said(Some(&guest), "Guest before the owner change", "codex-guest");
+    let participant = t.f.workspace.chat_participant(&t.f.chat).unwrap().unwrap();
+    let resume = |t: &Team| t.f.workspace.chat(&t.f.chat).unwrap().native_session_id;
+    assert_eq!(resume(&t).as_deref(), Some("codex-guest"));
+
+    t.f.said(None, "Return to Builder", "session-1");
+    t.moved(to(&reviewer, None));
+    assert_eq!(resume(&t).as_deref(), Some("session-2"));
+    assert_eq!(t.f.owner().as_deref(), Some("Reviewer"));
+
+    t.f.workspace
+        .set_chat_participant(&t.f.chat, Some(&participant))
+        .unwrap();
+    assert_eq!(resume(&t).as_deref(), expected_guest_session);
+}
