@@ -2,10 +2,13 @@ import { useContext, useEffect, useMemo, type ReactNode } from "react";
 import { FailureState } from "@/components/ui/failure-alert";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
 import { PreviewDiscussionContext } from "../preview-discussion";
-import { DesignBoard } from "./canvas/DesignBoard";
+import { DesignBoard, type DesignBoardProps } from "./canvas/DesignBoard";
 import { CommentsContext } from "./comments/context";
-import { COMMENT_SLOTS } from "./comments/slots";
 import { useCanvasComments } from "./comments/use-canvas-comments";
+import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
+import { COMMENT_AND_WORK_SLOTS, WORK_SLOTS } from "./work/slots";
+import { useUnfinished } from "./work/use-unfinished";
+import { DesignWorkProvider } from "./work/use-design-work";
 import { useDesignPreview } from "./use-design";
 import "./canvas/canvas.css";
 import "./comments/comments.css";
@@ -35,7 +38,29 @@ export type DesignViewerProps = {
 };
 
 /** A Design's screens, states and flows over the preview of one version. */
-export function DesignViewer({
+export function DesignViewer(props: DesignViewerProps) {
+  const { artifactId, versionId } = props;
+  const preview = useDesignPreview(artifactId, versionId);
+  const found =
+    preview.preview.state === "loading" || preview.preview.state === "failed"
+      ? null
+      : preview.preview.status.status === "ready"
+        ? preview.preview.status.design
+        : null;
+  const titles = useMemo(() => titlesOf(found), [found]);
+  // Around the whole viewer: what is typed goes to whoever is at work.
+  return (
+    <DesignWorkProvider
+      artifactId={found?.screens.length ? artifactId : null}
+      versionId={versionId}
+      titles={titles}
+    >
+      <Viewed {...props} {...preview} />
+    </DesignWorkProvider>
+  );
+}
+
+function Viewed({
   artifactId,
   versionId,
   fallback,
@@ -48,9 +73,10 @@ export function DesignViewer({
   page,
   onPage,
   old = false,
-}: DesignViewerProps) {
+  preview,
+  retry,
+}: DesignViewerProps & ReturnType<typeof useDesignPreview>) {
   const discussion = useContext(PreviewDiscussionContext);
-  const { preview, retry } = useDesignPreview(artifactId, versionId);
   const ready =
     preview.state !== "loading" &&
     preview.state !== "failed" &&
@@ -94,8 +120,9 @@ export function DesignViewer({
   if (status.status !== "ready" || !status.design.screens.length)
     return <>{fallback}</>;
   const board = (
-    <DesignBoard
-      key={`${artifactId}/${versionId}`}
+    <WorkBoard
+      // The view stays when a version is saved; another Design starts over.
+      key={artifactId}
       design={status.design}
       session={session}
       pictures={pictures}
@@ -107,12 +134,37 @@ export function DesignViewer({
       page={page}
       onPage={onPage}
       marks={comments.marks}
-      slots={comments.marks ? COMMENT_SLOTS : undefined}
+      slots={comments.marks ? COMMENT_AND_WORK_SLOTS : WORK_SLOTS}
+      current={!old}
     />
   );
   return (
     <CommentsContext.Provider value={comments.marks ? comments.context : null}>
       {board}
     </CommentsContext.Provider>
+  );
+}
+
+const titlesOf = (design: ArtifactDesign | null) =>
+  new Map(
+    [...(design?.screens ?? []), ...(design?.states ?? [])].map(
+      ({ id, title }) => [id, title],
+    ),
+  );
+
+/** The board of a version, with what an Agent has made of it so far on top. */
+function WorkBoard({
+  current,
+  design,
+  ...board
+}: DesignBoardProps & { current: boolean }) {
+  const unfinished = useUnfinished(design);
+  const shown = current ? unfinished : null;
+  return (
+    <DesignBoard
+      {...board}
+      design={shown?.design ?? design}
+      handed={shown ?? undefined}
+    />
   );
 }

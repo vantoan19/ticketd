@@ -1907,7 +1907,7 @@ impl Supervisor {
                 && has_images
                 && self.images_refused(false)
                 && !model_changing
-                && (mode != SendMode::Auto
+                && (mode == SendMode::Queue
                     || !self.can_steer_input(has_images)
                     || self.linked_input_waits_for_new_turn(input.clone()).await?)
             {
@@ -1937,7 +1937,7 @@ impl Supervisor {
         }
         let chat = self.chat_id.clone();
         let runtime = self.runtime.as_ref().map(|runtime| runtime.generation);
-        let auto = mode == SendMode::Auto;
+        let auto = mode != SendMode::Queue;
         let (receipt, linked, older) = self
             .write_user_input(move |core| {
                 let (receipt, linked) = if let Some(check) = admission {
@@ -1980,7 +1980,9 @@ impl Supervisor {
             self.discard_held_direct();
             // Use the turn that is live now. A loss during the write leaves
             // the input saved for explicit recovery.
-            let steers = self.can_steer_input(has_images) && !is_slash_command(&message.text);
+            let steers = mode == SendMode::Auto
+                && self.can_steer_input(has_images)
+                && !is_slash_command(&message.text);
             self.schedule_saved(message, self.active.is_none() || steers, older);
         }
         Ok(receipt)
@@ -2291,13 +2293,22 @@ impl Supervisor {
             .read_workspace_command(move |core| {
                 let chat = core.chat(&chat_id)?;
                 let current = core.chat_latest_turn(&chat_id)?;
-                Ok(!chat.archived
-                    && !chat.trashed
-                    && current.is_some_and(|turn| {
-                        turn.id == turn_id
-                            && turn.position > chat.attention_dismissed_through
-                            && TurnEnding::of(&turn).is_some_and(|ending| ending.can_continue())
-                    }))
+                let Some(turn) = current.filter(|turn| {
+                    !chat.archived
+                        && !chat.trashed
+                        && turn.id == turn_id
+                        && turn.position > chat.attention_dismissed_through
+                }) else {
+                    return Ok(false);
+                };
+                Ok(match TurnEnding::of(&turn) {
+                    Some(ending) if ending.can_continue() => true,
+                    // A request from a Design is one the person can take up again.
+                    Some(TurnEnding::StoppedByPerson) => {
+                        core.chat_turn_serves_a_design(&chat_id, &turn.id)?
+                    }
+                    _ => false,
+                })
             })
             .await?;
         if !can_continue {

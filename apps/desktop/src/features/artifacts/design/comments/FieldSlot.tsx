@@ -3,6 +3,7 @@ import { useContext, useEffect } from "react";
 import { BesideChatContext } from "./beside";
 import { CommentField } from "./CommentField";
 import { CommentsContext } from "./context";
+import { useWorkLine } from "../work/use-work-line";
 import {
   useAskedLine,
   useCannotAnswerLine,
@@ -63,18 +64,28 @@ export function FieldSlot() {
     useCannotAnswerLine(),
     // your own unsaved edits (T-AX750)
     // an Agent works, asks or was stopped (T-UB1206, T-AX747)
+    useWorkLine(),
     useOnTheWayLine(),
     // what the last request brought (T-UB1201, T-UB1205)
     useAskedLine(),
   ];
   // Said under that line: it is about where the words go, not about what happened.
   const newChat = useNewChatLine();
-  if (!comments) return null;
+  const line = lines.find(Boolean);
+  // Where nothing can be said, as on an older version, only the line stands.
+  if (!comments)
+    return line ? (
+      <div className="design-foot">
+        <div className="design-field" data-float="" data-box-part="">
+          {line}
+        </div>
+      </div>
+    ) : null;
   return (
     <div className="design-foot">
       <div className="design-sheet" ref={sheet} />
       <div className="design-field" data-float="" data-box-part="">
-        {lines.find(Boolean)}
+        {line}
         {newChat}
         <CommentField inChat={inChat} comments={comments} />
       </div>

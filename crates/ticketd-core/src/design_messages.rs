@@ -12,6 +12,10 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde::{Deserialize, Serialize};
 
+mod work;
+
+pub use work::{DesignWork, DesignWorkJob};
+
 use crate::chats::addressing::{ParticipantKey, SettledStatus, settled_statuses, turns_answering};
 use crate::chats::journal::workspace_generation;
 use crate::design_waiting::DesignSpot;
@@ -21,8 +25,8 @@ use crate::harnesses::{HARNESS_DESCRIPTORS, find_descriptor};
 use crate::participation::answered_by;
 use crate::{
     AgentRequestState, ArtifactDesignStatus, ArtifactOriginChat, ArtifactType, ChatSettledResult,
-    ChatTurnState, DiscussionEntry, Error, FileLocator, FileRevisionRef, Workspace, artifact_links,
-    write_scope,
+    ChatTurnState, DiscussionEntry, DiscussionThread, Error, FileLocator, FileRevisionRef,
+    Workspace, artifact_links, write_scope,
 };
 
 /// The entry of a turn that answered a comment with its last words is cut here.
@@ -317,7 +321,16 @@ fn read_sent(
     filter: &str,
     params: &[&dyn rusqlite::ToSql],
 ) -> Result<Vec<Sent>, Error> {
-    let mut statement = conn.prepare_cached(&format!("{SENT} AND {filter} ORDER BY rowid"))?;
+    sent_rows(conn, &format!("{SENT} AND {filter} ORDER BY rowid"), params)
+}
+
+/// `sql` selects the columns that [`SENT`] does.
+fn sent_rows(
+    conn: &Connection,
+    sql: &str,
+    params: &[&dyn rusqlite::ToSql],
+) -> Result<Vec<Sent>, Error> {
+    let mut statement = conn.prepare_cached(sql)?;
     let rows = statement.query_map(params, |row| {
         Ok(Sent {
             request_id: row.get(0)?,
@@ -1239,6 +1252,27 @@ impl Workspace {
             .collect::<Result<_, _>>()?)
     }
 
+    /// Where a comment of a request sits, and its Discussion once it has one. A new
+    /// comment that waits has only its place.
+    fn carried_comment(
+        &self,
+        request_id: &str,
+        discussion_id: &str,
+    ) -> Result<(Option<FileRevisionRef>, Option<DiscussionThread>), Error> {
+        let waiting =
+            crate::design_waiting::carried_place(&self.connection, request_id, discussion_id)?;
+        let thread = if crate::discussions::exists(&self.connection, discussion_id)? {
+            Some(self.discussion(discussion_id, EARLIER_ENTRIES, 0)?)
+        } else {
+            None
+        };
+        let pinned = waiting.or_else(|| {
+            let file = thread.as_ref()?.discussion.file.as_ref()?;
+            Some(file.pinned.clone())
+        });
+        Ok((pinned, thread))
+    }
+
     /// What the harness is told with a message that was sent from a Design.
     pub fn design_message_context(
         &self,
@@ -1267,20 +1301,7 @@ impl Workspace {
             text.push_str("\nThey ask for these changes:");
             for (comment, words) in sent.comments(&self.connection)? {
                 let discussion = &comment.discussion_id;
-                let waiting = crate::design_waiting::carried_place(
-                    &self.connection,
-                    &sent.request_id,
-                    discussion,
-                )?;
-                let thread = if crate::discussions::exists(&self.connection, discussion)? {
-                    Some(self.discussion(discussion, EARLIER_ENTRIES, 0)?)
-                } else {
-                    None
-                };
-                let pinned = waiting.or_else(|| {
-                    let file = thread.as_ref()?.discussion.file.as_ref()?;
-                    Some(file.pinned.clone())
-                });
+                let (pinned, thread) = self.carried_comment(&sent.request_id, discussion)?;
                 let Some(pinned) = pinned else { continue };
                 text.push_str(&format!("\n\nComment {discussion}"));
                 if let Some(place) = place(&pinned) {

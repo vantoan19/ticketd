@@ -10,7 +10,7 @@ use std::{collections::BTreeMap, path::Path};
 use super::working_copy::copy_folder;
 use super::*;
 use crate::app_channel::AppCaller;
-use crate::chats::addressing::ParticipantKey;
+use crate::chats::addressing::{ParticipantKey, turns_answering};
 use crate::design_messages::{self, Sent};
 use crate::discussions::revisions::{self, Request};
 use crate::harnesses::{HARNESS_DESCRIPTORS, find_descriptor};
@@ -483,6 +483,10 @@ fn judge(tx: &Connection, caller: &AppCaller, artifact_id: &str) -> Result<Verdi
             })
         })
         .collect::<Result<Vec<_>, Error>>()?;
+    let stopped = match &caller.turn_id {
+        Some(turn) => stopped_by_person(tx, &caller.chat_id, turn, artifact_id)?,
+        None => false,
+    };
     let may = who_may_change(&Facts {
         run: caller.run_id.is_some(),
         adviser: caller.advice_lead_chat_id.is_some(),
@@ -491,7 +495,34 @@ fn judge(tx: &Connection, caller: &AppCaller, artifact_id: &str) -> Result<Verdi
         participant: caller.participant_id.as_deref(),
         messages: &messages,
     });
+    let may = match may {
+        Ok(_) if stopped => Err(Refused::Stopped),
+        may => may,
+    };
     Ok(Verdict { requests, may })
+}
+
+/// The person stopped only the unfinished version while a turn ran: that turn, and what
+/// the harness starts by itself after it, may not take it up. A later message or
+/// Continue may.
+fn stopped_by_person(
+    tx: &Connection,
+    chat_id: &str,
+    turn_id: &str,
+    artifact_id: &str,
+) -> Result<bool, Error> {
+    for turn in turns_answering(tx, chat_id, turn_id)? {
+        if super::stopped_in(tx, artifact_id, chat_id, &turn)? {
+            return Ok(true);
+        }
+        let continued: bool = tx
+            .prepare_cached("SELECT origin_by IS 'ticketd_continue' FROM chat_turns WHERE id = ?1")?
+            .query_row([&turn], |row| row.get(0))?;
+        if continued {
+            break;
+        }
+    }
+    Ok(false)
 }
 
 /// An Artifact's ID out of what names it: the ID or a link.

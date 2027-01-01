@@ -1,0 +1,64 @@
+/**
+ * The new and changed screens of the unfinished version an Agent writes, to be shown
+ * on the canvas of the version it started from.
+ */
+import { useContext, useMemo } from "react";
+import { artifactAttemptRead } from "../../writing/writing-reads";
+import { useAttemptPreview } from "../../writing/use-attempt-preview";
+import { skip, useRead } from "@/lib/workspace-reads";
+import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
+import type { HtmlPreviewSession } from "@/lib/api/attachments";
+import type { FrameState } from "../design-model";
+import { WorkContext } from "./context";
+
+export type Unfinished = {
+  /** The list of screens with those the work adds. */
+  design: ArtifactDesign;
+  session: HtmlPreviewSession | null;
+  /** How a screen or state stands, where the work changed it or plans it. */
+  stateOf: (id: string) => FrameState | undefined;
+  keyOf: (id: string) => string;
+};
+
+const NONE: ReadonlyMap<string, string> = new Map();
+
+export function useUnfinished(base: ArtifactDesign): Unfinished | null {
+  const work = useContext(WorkContext);
+  // The newest work that handed something over.
+  const job = work?.jobs.filter((each) => each.handed.length > 0).at(-1);
+  const detail = useRead(artifactAttemptRead, job?.attempt_id ?? skip).value;
+  const current = detail?.id === job?.attempt_id ? detail : undefined;
+  const delivered = useMemo(() => {
+    if (!current) return NONE;
+    const files = new Map(
+      current.files.map((file) => [file.name, file.locator]),
+    );
+    return new Map(
+      current.parts
+        .filter((part) => part.delivered)
+        .map((part) => [
+          part.screen.id,
+          part.files.map((name) => files.get(name)).join("\n"),
+        ]),
+    );
+  }, [current]);
+  const preview = useAttemptPreview(current?.id ?? "", delivered);
+  const design = current?.design;
+  return useMemo(() => {
+    if (!design) return null;
+    const screenOf = (id: string) =>
+      design.states.find((state) => state.id === id)?.screen ?? id;
+    const listed = new Set(base.screens.map((screen) => screen.id));
+    return {
+      design,
+      session: preview.session,
+      stateOf: (id) => {
+        const screen = screenOf(id);
+        if (preview.screens.has(screen)) return "ready";
+        if (delivered.has(screen)) return "loading";
+        return listed.has(screen) ? undefined : "planned";
+      },
+      keyOf: (id) => preview.screens.get(screenOf(id)) ?? "",
+    };
+  }, [base, design, delivered, preview.session, preview.screens]);
+}
