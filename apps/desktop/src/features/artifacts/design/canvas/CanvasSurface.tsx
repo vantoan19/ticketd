@@ -123,6 +123,7 @@ function useKeptNodes(nodes: CanvasNode[]) {
     const old = before.get(node.id);
     if (
       old &&
+      old.zIndex === node.zIndex &&
       old.width === node.width &&
       old.height === node.height &&
       same(old.position, node.position) &&
@@ -381,16 +382,22 @@ export function CanvasSurface({
                   : null,
             },
           })),
-          ...screens.map((screen) => ({
-            id: screen.id,
-            type: "screen" as const,
-            position: { x: screen.x, y: screen.y },
-            width: screen.width,
-            height: screen.height,
-            data: dataOf(screen.id),
-            // Nodes that neither drag nor select would let the pointer through.
-            style: SEEN,
-          })),
+          ...screens.map((screen, at) => {
+            const data = dataOf(screen.id);
+            return {
+              id: screen.id,
+              type: "screen" as const,
+              position: { x: screen.x, y: screen.y },
+              width: screen.width,
+              height: screen.height,
+              data,
+              // A pin hangs over the screen beside it, so its own screen is
+              // drawn above that one, and above those that follow.
+              zIndex: data.comments > 0 ? screens.length - at : 0,
+              // Nodes that neither drag nor select would let the pointer through.
+              style: SEEN,
+            };
+          }),
           ...notes.map((note) => ({
             id: `note:${note.id}`,
             type: "note" as const,

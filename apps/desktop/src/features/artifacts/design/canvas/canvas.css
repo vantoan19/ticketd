@@ -101,6 +101,10 @@
 .design-canvas .react-flow__node {
   cursor: inherit;
 }
+/* Boxes and outlines stay above the screens that pins raise. */
+.design-canvas .react-flow__viewport-portal {
+  z-index: 1000;
+}
 
 /* A screen: its name strip over its page. */
 .design-screen {

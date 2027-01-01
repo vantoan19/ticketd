@@ -623,6 +623,35 @@ describe("comments on a Design", () => {
     );
   });
 
+  it("draws a screen with pins above the ones that follow it", async () => {
+    const two = {
+      ...design,
+      screens: ["payment", "receipt"].map((id) => ({
+        ...design.screens[0]!,
+        id,
+        title: id,
+        destination: { file: "index.html", query: "", hash: id },
+      })),
+    };
+    mockIPC((command) => {
+      if (command === "artifact_design")
+        return { status: "ready", design: two };
+      if (command === "open_artifact_preview") return session;
+      if (command === "design_waiting") return [];
+      return null;
+    });
+    mocked = true;
+    open(marks({ pins: [sentPin("one", "Wider")] }));
+    await screen.findByRole("button", { name: /^Comment 1 on/ });
+    const layer = (id: string) =>
+      Number(
+        document.querySelector<HTMLElement>(
+          `.react-flow__node[data-id="${id}"]`,
+        )!.style.zIndex,
+      );
+    expect(layer("payment")).toBeGreaterThan(layer("receipt"));
+  });
+
   it("names each pin for a screen reader and marks its screen", async () => {
     const given = marks({
       pins: [
