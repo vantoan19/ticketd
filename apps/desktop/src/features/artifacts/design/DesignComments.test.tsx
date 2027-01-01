@@ -22,9 +22,11 @@ import {
   captureChatAttachment,
   NO_ATTACHMENTS,
 } from "@/features/chats/composer-attachments";
+import { Composer } from "@/features/chats/Composer";
 import { ComposerDraft } from "@/features/chats/drafts";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { ComposerDesignComments } from "./comments/ComposerDesignComments";
+import { showBeside } from "./comments/beside";
 import { DesignViewer } from "./DesignViewer";
 
 window.ResizeObserver = class {
@@ -738,28 +740,40 @@ describe("comments on a Design", () => {
     });
   });
 
-  it("sends what waits from the box of the Chat beside the Design", async () => {
+  it("sends what waits with the Send of the Chat's own box, words or none", async () => {
     const at = backend([waits({})]);
     mocked = true;
+    const box = new ComposerDraft(NO_ATTACHMENTS);
+    const onSend = vi.fn(async () => {});
+    const stops = showBeside(box, {
+      chatId: "beside",
+      artifactId: "a",
+      versionId: "v",
+      title: "Checkout",
+    });
     render(
       <TestReads>
-        <ComposerDesignComments
-          box={new ComposerDraft(NO_ATTACHMENTS)}
-          design={{
-            chatId: "beside",
-            artifactId: "a",
-            versionId: "v",
-            title: "Checkout",
-          }}
+        <Composer
+          draft={box}
+          placeholder="Message"
+          controls={(text, hasAttachments) => ({
+            send: "send",
+            enabled: text.trim() !== "" || hasAttachments,
+          })}
+          onSend={onSend}
         />
       </TestReads>,
     );
     const tray = await screen.findByRole("group", {
       name: "Comments on Checkout",
     });
-    expect(tray.textContent).toContain("Make it wider");
+    // The words first, then the part they are about.
+    expect(tray.textContent).toContain(`Make it wider ${place.words}`);
+    expect(
+      screen.queryByRole("button", { name: /^Send comment/ }),
+    ).toBeNull();
     const send = screen.getByRole<HTMLButtonElement>("button", {
-      name: "Send comment",
+      name: "Send",
     });
     await waitFor(() => expect(send.disabled).toBe(false));
     fireEvent.click(send);
@@ -771,6 +785,8 @@ describe("comments on a Design", () => {
         chat_id: "beside",
       }),
     });
+    expect(onSend).not.toHaveBeenCalled();
+    stops();
   });
 
   it("lets a click made before the page answered take the part it hit", async () => {

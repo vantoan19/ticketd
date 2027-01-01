@@ -86,10 +86,14 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
   const takes = (count > 0 || !!asked) && !!send.chosen;
   useEffect(() => {
     if (!takes) return;
-    return takeWithWords(box, async (words) => {
-      if (!(await taker.current(words))) throw new Error("not sent");
-    });
-  }, [box, takes]);
+    return takeWithWords(
+      box,
+      async (words) => {
+        if (!(await taker.current(words))) throw new Error("not sent");
+      },
+      count > 0,
+    );
+  }, [box, takes, count]);
 
   const card = asked && (
     <ChatQuestionCard
@@ -116,16 +120,19 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
         className="chat-notes-tray"
         role="group"
         aria-label={`Comments on ${design.title}`}
+        title={savesFirst(unsaved, send.requests)}
       >
         {waiting.map((each) => (
           <div key={each.discussion_id} className="chat-notes-row">
-            <span className="chat-note-pin">
+            <span className="chat-note-pin" data-color="purple">
               <DesktopIcon name="MessageSquare" size={14} />
             </span>
             <span className="chat-notes-text">
-              {each.locator.kind === "design" && `${each.locator.words}: `}
-              {each.words}
-              {each.note && " · note"}
+              {each.words}{" "}
+              <span className="design-tray-part">
+                {each.locator.kind === "design" && each.locator.words}
+                {each.note && " · note"}
+              </span>
             </span>
             {!each.sending && (
               <IconButton
@@ -161,20 +168,6 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
           <p role="alert" className="chat-notes-row">
             Not sent. {send.why} Your comments still wait.
           </p>
-        )}
-        {count > 0 && (
-          <div className="chat-notes-row">
-            <span className="chat-notes-text">Comments on {design.title}</span>
-            <Button
-              type="button"
-              size="control"
-              disabled={!send.chosen || send.busy}
-              title={savesFirst(unsaved, send.requests)}
-              onClick={() => void sendAll()}
-            >
-              {count > 1 ? `Send ${count} comments` : "Send comment"}
-            </Button>
-          </div>
         )}
       </div>
     </>
