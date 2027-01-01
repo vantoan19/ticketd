@@ -449,7 +449,11 @@ impl ChatHost {
             ) else {
                 return Ok(None);
             };
-            let changed = handover.refusal.as_deref() == Some(target.changed_reason());
+            let changed = handover.refusal.as_deref().is_some_and(|reason| {
+                reason == target.changed_reason()
+                    || (target == AccountTarget::ClaudeCode
+                        && reason == account::CLAUDE_ACCOUNT_CHANGED)
+            });
             let accounts = &host.inner_lifecycle().handovers.accounts;
             if !changed
                 && handover.waits != Some(HandoverWait::SignIn)
@@ -619,7 +623,7 @@ impl ChatHost {
                 .wait_for_person(chat_id, &id, HandoverWait::Folder, None)
                 .await;
         }
-        let approved_codex_account = if let Some(target) = AccountTarget::for_destination(
+        let approved_account = if let Some(target) = AccountTarget::for_destination(
             &chat,
             &handover.to.harness,
             handover.to.account_id.as_deref(),
@@ -672,7 +676,7 @@ impl ChatHost {
         }
         request.request_id = uuid::Uuid::new_v4().to_string();
         match self
-            .claim_and_open(chat_id, request, stop_epoch, approved_codex_account)
+            .claim_and_open(chat_id, request, stop_epoch, approved_account)
             .await
         {
             Err(HostError::Core(Error::HandoverWaits { why, message })) => {
@@ -752,7 +756,7 @@ impl ChatHost {
         chat_id: &str,
         request: ContinueHandover,
         stop_epoch: u64,
-        approved_codex_account: Option<String>,
+        approved_account: Option<account::OpeningAccount>,
     ) -> Result<(), HostError> {
         let chat = chat_id.to_owned();
         let claimed = self
@@ -783,7 +787,7 @@ impl ChatHost {
             message_id,
             to: claimed.to.clone(),
             stop_epoch,
-            approved_codex_account,
+            approved_account,
         };
         let started = match self.replace_supervisor(chat_id).await {
             Ok(fresh) => {

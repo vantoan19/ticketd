@@ -25,7 +25,7 @@ use crate::{
 
 use crate::attachment_input::AttachmentFiles;
 use crate::connection::MAX_FRAME_BYTES;
-use crate::handover::account::{ACCOUNT_CHANGED, OPENING_CODEX_ACCOUNT};
+use crate::handover::account::{ACCOUNT_CHANGED, OPENING_ACCOUNT, OpeningAccount};
 use crate::json_rpc::{self, CallOutcome, Connection, Incoming, Peer, Reply, Response, RpcError};
 use crate::stdio::Io;
 
@@ -685,7 +685,10 @@ pub(super) async fn open_over(
             }
         }
     }
-    let expected_account = OPENING_CODEX_ACCOUNT.try_with(Clone::clone).ok().flatten();
+    let expected_account = match OPENING_ACCOUNT.try_with(Clone::clone) {
+        Ok(Some(OpeningAccount::SystemCodex(identity))) => Some(identity),
+        _ => None,
+    };
     match connection
         .open_thread(request, expected_account.as_deref())
         .await

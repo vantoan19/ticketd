@@ -11,8 +11,16 @@ use crate::{ChatHost, LoginState};
 
 pub(crate) const ACCOUNT_CHANGED: &str = "The system Codex login changed or could not be verified. Review the destination and start again.";
 
+pub(crate) const CLAUDE_ACCOUNT_CHANGED: &str = "The Claude Code login in this Chat's folder changed or could not be verified. Check Claude Code's sign-in and local settings, then start again.";
+
+#[derive(Clone)]
+pub(crate) enum OpeningAccount {
+    SystemCodex(String),
+    ClaudeCode { identity: Option<String> },
+}
+
 tokio::task_local! {
-    pub(crate) static OPENING_CODEX_ACCOUNT: Option<String>;
+    pub(crate) static OPENING_ACCOUNT: Option<OpeningAccount>;
 }
 
 #[derive(Default)]
@@ -136,7 +144,7 @@ impl AccountApprovals {
         handover: &str,
         target: AccountTarget,
         current: Observation,
-    ) -> Result<Option<String>, Reason> {
+    ) -> Result<Option<OpeningAccount>, Reason> {
         if current.login == LoginState::SignedOut {
             return Err((HandoverWait::SignIn, None));
         }
@@ -155,13 +163,15 @@ impl AccountApprovals {
             ));
         }
         if current.may_confirm(target, false) && approved == Some(&current) {
-            Ok(
-                if target == AccountTarget::SystemCodex && current.login == LoginState::SignedIn {
-                    current.identity
-                } else {
-                    None
-                },
-            )
+            Ok(match (target, current.login) {
+                (AccountTarget::SystemCodex, LoginState::SignedIn) => {
+                    current.identity.map(OpeningAccount::SystemCodex)
+                }
+                (AccountTarget::SystemCodex, _) => None,
+                (AccountTarget::ClaudeCode, _) => Some(OpeningAccount::ClaudeCode {
+                    identity: current.identity,
+                }),
+            })
         } else {
             Err((
                 HandoverWait::Changed,
