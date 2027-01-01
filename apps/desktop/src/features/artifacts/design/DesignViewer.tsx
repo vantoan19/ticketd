@@ -26,7 +26,7 @@ import { TweaksButton, TweaksPanel } from "./tweaks/Tweaks";
 import { ChangesContext } from "./changes/context";
 import { PinProbe } from "./changes/PinProbe";
 import { useChanges } from "./changes/use-changes";
-import { useMovedPins } from "./changes/pin-moves";
+import { placeOn, useMovedPins } from "./changes/pin-moves";
 import { useCanvasComments } from "./comments/use-canvas-comments";
 import { SOLO_SCREEN, useSoloDesign } from "./SoloDesign";
 import { useDesignPreview } from "./use-design";
@@ -226,6 +226,20 @@ function Viewed({
     ],
   });
   const moved = useMovedPins(drawn, discussion?.marks);
+  // A comment the conversation asks for, made on another version, is looked for here.
+  const asked = discussion?.ask;
+  const place =
+    asked?.at &&
+    (asked.at.versionId === drawn
+      ? asked.at.locator
+      : placeOn(drawn, asked.id));
+  const probed =
+    asked?.at && place === undefined
+      ? [
+          ...(discussion?.marks?.older ?? []),
+          { id: asked.id, locator: asked.at.locator },
+        ]
+      : discussion?.marks?.older;
   const comments = useCanvasComments({
     artifactId,
     versionId: drawn,
@@ -315,13 +329,20 @@ function Viewed({
   const { close } = comments.context;
   useEffect(() => close, [close, drawn]);
   // The conversation leads to a comment once its pin is on the canvas.
-  const asked = discussion?.ask;
   const onCurrent = discussion?.onCurrent;
   const answered = useRef(0);
   useEffect(() => {
     if (!asked || answered.current === asked.n || drawn !== versionId) return;
+    if (asked.at && asked.at.on !== drawn) return;
+    // Not looked for yet, or its part is not here.
+    if (place === undefined && asked.at) return;
+    if (place === null) {
+      answered.current = asked.n;
+      discussion?.onMissing?.(asked.n);
+      return;
+    }
     // Not yet while the Design or its pins are still being read.
-    if (!comments.context.openPin(asked.id)) return;
+    if (!comments.context.openPin(asked.id, false, place)) return;
     answered.current = asked.n;
     discussion?.onAsked?.();
   });
@@ -412,7 +433,7 @@ function Viewed({
               versionId={drawn}
               design={(status as { design: ArtifactDesign }).design}
               session={session}
-              pins={discussion?.marks?.older}
+              pins={probed}
             />
           )}
         </ChangesContext.Provider>

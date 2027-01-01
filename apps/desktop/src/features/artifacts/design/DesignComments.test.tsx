@@ -1192,6 +1192,52 @@ describe("a comment the conversation leads to", () => {
   });
 });
 
+describe("a comment with no pin on the version looked at", () => {
+  function lead(screen: string) {
+    mocked = true;
+    backend([], { requests: [] });
+    const onMissing = vi.fn();
+    render(
+      <TestReads>
+        <ChatClientContext.Provider value={chats}>
+          <PreviewDiscussionContext.Provider
+            value={{
+              onFacts: vi.fn(),
+              marks: marks(),
+              ask: {
+                id: "done",
+                n: 1,
+                at: {
+                  on: "v",
+                  versionId: "earlier",
+                  // An area has no part to look for: it stays with its screen.
+                  locator: { ...place, screen, selector: null } as never,
+                },
+              },
+              onMissing,
+            }}
+          >
+            <DesignViewer artifactId="a" versionId="v" member="index.html" />
+          </PreviewDiscussionContext.Provider>
+        </ChatClientContext.Provider>
+      </TestReads>,
+    );
+    return onMissing;
+  }
+
+  it("opens here when its part is here", async () => {
+    const onMissing = lead("payment");
+    await screen.findByRole("dialog");
+    expect(onMissing).not.toHaveBeenCalled();
+  });
+
+  it("says so when its screen is gone", async () => {
+    const onMissing = lead("gone");
+    await waitFor(() => expect(onMissing).toHaveBeenCalledWith(1));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
 const question = {
   discussion_id: "q1",
   artifact_id: "a",

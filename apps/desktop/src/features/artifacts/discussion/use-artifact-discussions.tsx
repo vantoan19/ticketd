@@ -684,7 +684,9 @@ export function useArtifactDiscussions({
 
   const { requestChat } = useContext(ChatFeatureContext);
   const [fieldPlace, setFieldPlace] = useState<HTMLElement | null>(null);
-  const [ask, setAsk] = useState<{ id: string; n: number } | null>(null);
+  const [ask, setAsk] = useState<NonNullable<PreviewDiscussion["ask"]> | null>(
+    null,
+  );
   const askCount = useRef(0);
   // Once opened it is forgotten: a canvas drawn again does not open it twice.
   const asked = useCallback(() => setAsk(null), []);
@@ -703,14 +705,39 @@ export function useArtifactDiscussions({
       place,
     });
   };
+  /**
+   * Opens a comment where its part is: on the version looked at, else on the newest,
+   * and only a comment that stayed behind on the version it was made on.
+   */
+  const lead = (
+    id: string,
+    made: { versionId: string; locator: FileLocator },
+    on: string,
+  ) => {
+    const there =
+      on === made.versionId ? made.locator : (placeOn(on, id) ?? undefined);
+    showAt(on, viewerPlaceOf(there ?? made.locator));
+    setAsk({ id, n: ++askCount.current, at: { on, ...made } });
+  };
   const goTo = (pin: TalkPin) => {
     const spot = pin.pinned?.artifact;
     const locator = pin.pinned?.locator;
-    if (!spot || !locator) return;
-    // A comment that found its part on the version on screen is there.
-    const here = placeOn(versionId, pin.discussion_id);
-    showAt(here ? versionId : spot.version_id, viewerPlaceOf(here ?? locator));
-    setAsk({ id: pin.discussion_id, n: ++askCount.current });
+    if (spot && locator)
+      lead(
+        pin.discussion_id,
+        { versionId: spot.version_id, locator },
+        versionId,
+      );
+  };
+  const onMissing = (n: number) => {
+    if (!view || ask?.n !== n || !ask.at) return;
+    const { on, versionId: made, locator } = ask.at;
+    const newest = view.current_version_id;
+    lead(
+      ask.id,
+      { versionId: made, locator },
+      on !== newest && placeOn(newest, ask.id) !== null ? newest : made,
+    );
   };
   const showOriginal = (id: string) => {
     const file = items.find((each) => each.id === id)?.file;
@@ -882,6 +909,7 @@ export function useArtifactDiscussions({
       fieldPlace,
       ask,
       onAsked: asked,
+      onMissing,
       onCurrent: setOnCanvas,
       onDoing: setAtWork,
       setAnswerer,
