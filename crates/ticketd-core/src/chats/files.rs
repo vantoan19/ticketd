@@ -19,42 +19,26 @@ struct ScopedPath {
 }
 
 impl ScopedPath {
-    fn new(folder: &Path, path: &Path, allow_missing: bool) -> Result<Self, Error> {
+    fn new(folder: &Path, path: &Path) -> Result<Self, Error> {
         let outside = || invalid("That file is outside the Chat's folder.");
-        if path
-            .components()
-            .any(|component| component == Component::ParentDir)
-        {
+        let root = local_path_syntax(folder)?;
+        let path = local_path_syntax(path)?;
+        if !root.is_absolute() {
             return Err(outside());
         }
-        let root = folder.canonicalize()?;
-        let candidate = folder.join(path);
-        let requested = candidate
-            .strip_prefix(folder)
-            .or_else(|_| candidate.strip_prefix(&root))
-            .map_err(|_| outside())?;
-        let resolved = if allow_missing {
-            canonical_path_for_diff(&candidate)?
-        } else {
-            candidate.canonicalize()?
-        };
-        let path = resolved.strip_prefix(&root).map_err(|_| outside())?;
-        if path.as_os_str().is_empty() {
+        let candidate = root.join(path);
+        let requested = candidate.strip_prefix(&root).map_err(|_| outside())?;
+        if requested.as_os_str().is_empty() {
             return Err(invalid("Choose a file inside the Chat's folder."));
         }
-        let path = if allow_missing {
-            // Git and captured patches name the requested file, not a link's target.
-            // Keep its lexical identity and refuse aliases that a text diff cannot show.
-            refuse_symlink(&root, requested)?;
-            requested.to_owned()
-        } else {
-            path.to_owned()
-        };
-        Ok(Self { root, path })
+        Ok(Self {
+            root,
+            path: requested.to_owned(),
+        })
     }
 
     fn read(&self, limit: u64) -> Result<Vec<u8>, Error> {
-        let file = open_regular(&self.root.join(&self.path))?;
+        let file = open_local(&self.root.join(&self.path), false, true)?;
         let metadata = file.metadata()?;
         if !metadata.is_file() {
             return Err(invalid("Choose an ordinary file inside the Chat's folder."));
@@ -71,54 +55,212 @@ impl ScopedPath {
     }
 }
 
-fn refuse_symlink(root: &Path, requested: &Path) -> Result<(), Error> {
-    let mut current = root.to_path_buf();
-    for component in requested.components() {
-        current.push(component.as_os_str());
-        let metadata = match fs::symlink_metadata(&current) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => break,
-            Err(error) => return Err(error.into()),
-        };
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            if metadata.file_attributes() & 0x400 != 0 {
-                return Err(invalid("Cannot show a diff for a symbolic link."));
-            }
-        }
-        if metadata.is_symlink() {
-            return Err(invalid("Cannot show a diff for a symbolic link."));
-        }
+fn local_path_syntax(path: &Path) -> Result<PathBuf, Error> {
+    let invalid_path = || invalid("Choose an ordinary local file inside the Chat's folder.");
+    let raw = path.to_str().ok_or_else(invalid_path)?;
+    // Older Chats may store a canonical Windows disk path. Recognize just this
+    // spelling and apply the same checks as for an ordinary drive-letter path.
+    #[cfg(windows)]
+    let raw = match raw.strip_prefix(r"\\?\") {
+        Some(verbatim) if verbatim.as_bytes().get(1..3) == Some(b":\\") => verbatim,
+        Some(_) => return Err(invalid_path()),
+        None => raw,
+    };
+    if raw.starts_with("//") || raw.starts_with('\\') || raw.contains('\0') {
+        return Err(invalid_path());
     }
-    Ok(())
+    let path = Path::new(raw);
+    let mut normalized = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => return Err(invalid_path()),
+            Component::CurDir => continue,
+            #[cfg(windows)]
+            Component::Prefix(prefix) => {
+                use std::path::Prefix;
+                let Prefix::Disk(drive) = prefix.kind() else {
+                    return Err(invalid_path());
+                };
+                if !path.has_root() {
+                    return Err(invalid_path());
+                }
+                normalized.push(format!("{}:", char::from(drive)));
+                continue;
+            }
+            #[cfg(windows)]
+            Component::Normal(name) => {
+                let name = name.to_str().ok_or_else(invalid_path)?;
+                let device = name
+                    .split('.')
+                    .next()
+                    .unwrap_or_default()
+                    .trim_end()
+                    .to_ascii_uppercase();
+                if name.contains([':', '*', '?', '<', '>', '|', '"'])
+                    || name.ends_with([' ', '.'])
+                    || matches!(
+                        device.as_str(),
+                        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+                    )
+                    || ["COM", "LPT"].iter().any(|prefix| {
+                        device.strip_prefix(prefix).is_some_and(|suffix| {
+                            matches!(
+                                suffix,
+                                "1" | "2"
+                                    | "3"
+                                    | "4"
+                                    | "5"
+                                    | "6"
+                                    | "7"
+                                    | "8"
+                                    | "9"
+                                    | "¹"
+                                    | "²"
+                                    | "³"
+                            )
+                        })
+                    })
+                {
+                    return Err(invalid_path());
+                }
+            }
+            _ => {}
+        }
+        normalized.push(part.as_os_str());
+    }
+    #[cfg(windows)]
+    if normalized.has_root() && !normalized.is_absolute() {
+        return Err(invalid_path());
+    }
+    Ok(normalized)
 }
 
-/// A tracked file and its parent directories may already be deleted. Resolve the
-/// nearest existing ancestor, while treating a dangling link as an error.
-fn canonical_path_for_diff(candidate: &Path) -> Result<PathBuf, Error> {
-    let mut path = candidate;
-    let mut missing = Vec::new();
-    loop {
-        match path.canonicalize() {
-            Ok(mut resolved) => {
-                resolved.extend(missing.into_iter().rev());
-                return Ok(resolved);
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                match fs::symlink_metadata(path) {
-                    Err(metadata) if metadata.kind() == io::ErrorKind::NotFound => {}
-                    _ => return Err(error.into()),
-                }
-                let Some((parent, name)) = path.parent().zip(path.file_name()) else {
-                    return Err(error.into());
-                };
-                missing.push(name);
-                path = parent;
-            }
-            Err(error) => return Err(error.into()),
+#[cfg(target_os = "macos")]
+fn open_local(path: &Path, directory: bool, _read: bool) -> io::Result<File> {
+    use rustix::fs::{Mode, OFlags, open, openat};
+
+    // mount without a target lists the kernel mount table without opening the candidate.
+    let mounts = Command::new("/sbin/mount").output()?;
+    if !mounts.status.success() {
+        return Err(io::Error::other("Could not check which folders are local."));
+    }
+    let mounts = std::str::from_utf8(&mounts.stdout).map_err(io::Error::other)?;
+    if mounts.is_empty() {
+        return Err(io::Error::other("Could not check which folders are local."));
+    }
+    for line in mounts.lines() {
+        let (_, mounted) = line
+            .split_once(" on ")
+            .ok_or_else(|| io::Error::other("Unknown mount"))?;
+        let (mount, options) = mounted
+            .rsplit_once(" (")
+            .ok_or_else(|| io::Error::other("Unknown mount"))?;
+        if options
+            .trim_end_matches(')')
+            .split(", ")
+            .any(|flag| flag == "local")
+        {
+            continue;
+        }
+        let target = path
+            .to_str()
+            .ok_or_else(|| io::Error::other("Unknown path spelling"))?;
+        // APFS can resolve names case-insensitively. Refuse comparisons where
+        // escaping or Unicode variants make the mount's spelling ambiguous.
+        if !mount.starts_with('/')
+            || mount.contains('\\')
+            || !mount.is_ascii()
+            || !target.is_ascii()
+            || Path::new(&target.to_ascii_lowercase()).starts_with(mount.to_ascii_lowercase())
+        {
+            return Err(io::Error::other(
+                "This location could be on another computer.",
+            ));
         }
     }
+    const DIRECTORY: OFlags = OFlags::RDONLY
+        .union(OFlags::DIRECTORY)
+        .union(OFlags::NOFOLLOW)
+        .union(OFlags::CLOEXEC);
+    let mut at = open("/", DIRECTORY, Mode::empty())?;
+    let descend = if directory {
+        path
+    } else {
+        path.parent()
+            .ok_or_else(|| io::Error::other("missing parent folder"))?
+    };
+    for part in descend.components() {
+        if let Component::Normal(name) = part {
+            at = openat(&at, name, DIRECTORY, Mode::empty())?;
+        }
+    }
+    if directory {
+        return Ok(File::from(at));
+    }
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::other("missing file name"))?;
+    let checked = rustix::fs::statat(&at, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW)?;
+    if rustix::fs::FileType::from_raw_mode(checked.st_mode.into())
+        != rustix::fs::FileType::RegularFile
+    {
+        return Err(io::Error::other(
+            "Choose an ordinary local file inside the Chat's folder.",
+        ));
+    }
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let file = openat(at, name, flags, Mode::empty())?;
+    let opened = rustix::fs::fstat(&file)?;
+    if checked.st_ino != opened.st_ino || checked.st_dev != opened.st_dev {
+        return Err(io::Error::other("The file changed while opening it."));
+    }
+    Ok(File::from(file))
+}
+
+#[cfg(target_os = "linux")]
+fn open_local(path: &Path, directory: bool, read: bool) -> io::Result<File> {
+    use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, open, openat2};
+
+    let relative = path.strip_prefix("/").map_err(io::Error::other)?;
+    let root = openat2(
+        CWD,
+        "/",
+        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::NO_SYMLINKS,
+    )?;
+    // No lookup may cross into a separately mounted filesystem or follow any alias.
+    let target = if relative.as_os_str().is_empty() {
+        root
+    } else {
+        openat2(
+            root,
+            relative,
+            OFlags::PATH | OFlags::CLOEXEC,
+            Mode::empty(),
+            ResolveFlags::NO_XDEV | ResolveFlags::NO_SYMLINKS,
+        )?
+    };
+    let file = File::from(target);
+    let info = file.metadata()?;
+    if if directory {
+        !info.is_dir()
+    } else {
+        !info.is_file()
+    } {
+        return Err(io::Error::other(
+            "Choose an ordinary local file inside the Chat's folder.",
+        ));
+    }
+    if !read {
+        return Ok(file);
+    }
+    use std::os::fd::AsRawFd;
+    Ok(File::from(open(
+        format!("/proc/self/fd/{}", file.as_raw_fd()),
+        OFlags::RDONLY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?))
 }
 
 /// Open each canonical directory by its own handle so a concurrent replacement with
@@ -157,7 +299,6 @@ pub(super) use open_regular as open_selected_file;
 fn open_directories(path: &Path) -> io::Result<Vec<File>> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 
-    const REPARSE: u32 = 0x400;
     const BACKUP_SEMANTICS: u32 = 0x0200_0000;
     const SHARE_READ_WRITE: u32 = 3;
     let mut directories = Vec::new();
@@ -168,10 +309,10 @@ fn open_directories(path: &Path) -> io::Result<Vec<File>> {
             let directory = File::options()
                 .access_mode(0)
                 .share_mode(SHARE_READ_WRITE)
-                .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT)
+                .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT | OPEN_NO_RECALL)
                 .open(&prefix)?;
             let info = directory.metadata()?;
-            if !info.is_dir() || info.file_attributes() & REPARSE != 0 {
+            if !info.is_dir() || info.file_attributes() & UNSAFE_FILE_ATTRIBUTES != 0 {
                 return Err(io::Error::other("expected an ordinary directory"));
             }
             // No delete sharing while opening descendants, so these directories
@@ -184,6 +325,61 @@ fn open_directories(path: &Path) -> io::Result<Vec<File>> {
 
 #[cfg(windows)]
 const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+#[cfg(windows)]
+const OPEN_NO_RECALL: u32 = 0x0010_0000;
+
+#[cfg(windows)]
+const UNSAFE_FILE_ATTRIBUTES: u32 = 0x400 | 0x1000 | 0x4_0000 | 0x40_0000;
+
+#[cfg(windows)]
+fn open_local(path: &Path, directory: bool, read: bool) -> io::Result<File> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use std::path::Prefix;
+    use winsafe::co::DRIVE;
+
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return Err(io::Error::other("This location has no local drive."));
+    };
+    let Prefix::Disk(drive) = prefix.kind() else {
+        return Err(io::Error::other("This location has no local drive."));
+    };
+    let root = format!("{}:\\", char::from(drive));
+    if !matches!(
+        winsafe::GetDriveType(Some(&root)),
+        DRIVE::FIXED | DRIVE::REMOVABLE | DRIVE::RAMDISK | DRIVE::CDROM
+    ) {
+        return Err(io::Error::other("This location has no local drive."));
+    }
+    if directory {
+        return open_directories(path)?
+            .pop()
+            .ok_or_else(|| io::Error::other("Choose a folder within the drive."));
+    }
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::other("missing parent folder"))?;
+    let _directories = open_directories(parent)?;
+    let file = File::options()
+        .access_mode(0)
+        .share_mode(3)
+        .custom_flags(OPEN_REPARSE_POINT | OPEN_NO_RECALL)
+        .open(path)?;
+    let info = file.metadata()?;
+    if !info.is_file() || info.file_attributes() & UNSAFE_FILE_ATTRIBUTES != 0 {
+        return Err(io::Error::other(
+            "Choose an ordinary local file inside the Chat's folder.",
+        ));
+    }
+    if read {
+        return File::options()
+            .read(true)
+            .share_mode(3)
+            .custom_flags(OPEN_REPARSE_POINT | OPEN_NO_RECALL)
+            .open(path);
+    }
+    Ok(file)
+}
 
 #[cfg(windows)]
 pub(super) fn open_regular(path: &Path) -> io::Result<File> {
@@ -218,19 +414,65 @@ fn open_regular_with_sharing(path: &Path, share_mode: u32) -> io::Result<File> {
 
 /// The bytes of an ordinary file inside a Chat's folder.
 pub(super) fn read_in_folder(folder: &Path, path: &Path, limit: u64) -> Result<Vec<u8>, Error> {
-    ScopedPath::new(folder, path, false)?.read(limit)
+    ScopedPath::new(folder, path)?.read(limit)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ChatLocalFilePreview {
+    Text { text: String },
+    Image { src: String },
+    Unsupported,
+}
+
+fn local_image(bytes: &[u8]) -> Option<String> {
+    let media = attachment_previews::classify(&bytes[..bytes.len().min(16)])
+        .filter(|media| media.starts_with("image/"))?;
+    Some(format!("data:{media};base64,{}", STANDARD.encode(bytes)))
+}
+
+/// Check an ordinary path from a Chat before passing it to the OS opener.
+pub fn chat_local_file_path(folder: &Path, path: &Path) -> Result<PathBuf, Error> {
+    let scoped = ScopedPath::new(folder, path)?;
+    let path = scoped.root.join(scoped.path);
+    open_local(&path, false, false)?;
+    Ok(path)
 }
 
 impl Workspace {
     /// A passive image by header, bounded independently of the workspace upload limit.
     pub fn chat_read_local_image(&self, chat_id: &str, path: &Path) -> Result<String, Error> {
         let chat = self.chat(chat_id)?;
-        let scoped = ScopedPath::new(Path::new(&chat.execution_folder), path, false)?;
+        let scoped = ScopedPath::new(Path::new(&chat.execution_folder), path)?;
         let bytes = scoped.read(LOCAL_IMAGE_BYTES)?;
-        let media = attachment_previews::classify(&bytes[..bytes.len().min(16)])
-            .filter(|media| media.starts_with("image/"))
-            .ok_or_else(|| invalid("This file is not a supported image."))?;
-        Ok(format!("data:{media};base64,{}", STANDARD.encode(bytes)))
+        local_image(&bytes).ok_or_else(|| invalid("This file is not a supported image."))
+    }
+
+    pub fn chat_has_local_file(&self, chat_id: &str, path: &Path) -> Result<bool, Error> {
+        let chat = self.chat(chat_id)?;
+        Ok(chat_local_file_path(Path::new(&chat.execution_folder), path).is_ok())
+    }
+
+    pub fn chat_preview_local_file(
+        &self,
+        chat_id: &str,
+        path: &Path,
+    ) -> Result<ChatLocalFilePreview, Error> {
+        let chat = self.chat(chat_id)?;
+        let scoped = ScopedPath::new(Path::new(&chat.execution_folder), path)?;
+        let bytes = scoped.read(LOCAL_IMAGE_BYTES)?;
+        if let Some(src) = local_image(&bytes) {
+            return Ok(ChatLocalFilePreview::Image { src });
+        }
+        if bytes.len() as u64 > DIFF_FILE_BYTES {
+            return Err(invalid("This text file is too large to preview."));
+        }
+        if !bytes.contains(&0)
+            && let Ok(text) = String::from_utf8(bytes)
+        {
+            return Ok(ChatLocalFilePreview::Text { text });
+        }
+        Ok(ChatLocalFilePreview::Unsupported)
     }
 }
 
@@ -316,7 +558,7 @@ impl Workspace {
     ) -> Result<ChatFileDiff, Error> {
         let chat = self.chat(chat_id)?;
         let folder = Path::new(&chat.execution_folder);
-        let scoped = ScopedPath::new(folder, path, true)?;
+        let scoped = ScopedPath::new(folder, path)?;
         let name = scoped
             .path
             .components()
@@ -325,7 +567,7 @@ impl Workspace {
             .ok_or_else(|| invalid("The file path is not valid Unicode."))?
             .join("/");
         let mut matching = patches.iter().filter(|patch| {
-            ScopedPath::new(folder, Path::new(&patch.path), true)
+            ScopedPath::new(folder, Path::new(&patch.path))
                 .is_ok_and(|other| other.path == scoped.path)
         });
         // Several different patches for the same file are not a single report diff.
@@ -350,6 +592,7 @@ impl Workspace {
                 }
             }
         }
+        let _root = open_local(&scoped.root, true, false)?;
         let folder = DiffFolder::bind(&scoped.root)?;
         let current = match scoped.read(DIFF_FILE_BYTES) {
             Ok(bytes) => Some(bytes),

@@ -26,7 +26,7 @@ export function openFileLineTarget(
   if (!open) return;
   const title = fileTabTitle(path);
   open(
-    { kind: "diff", title, path, ...(line !== undefined && { line }) },
+    { kind: "file", title, path, ...(line !== undefined && { line }) },
     opener,
   );
 }
@@ -65,8 +65,12 @@ export function modeOfTab(tab: TabTarget | undefined): InspectMode {
 
 /** Focuses a file preview region when present, or falls back to the panel itself. */
 export function focusChatFilePreview(panel: HTMLElement | null) {
-  const reader = panel?.querySelector<HTMLElement>(".attachment-preview-stage");
+  const selected =
+    panel?.querySelector<HTMLElement>("[data-tab-stage-active]") ?? panel;
+  const reader = selected?.querySelector<HTMLElement>(
+    ".attachment-preview-stage",
+  );
   if (!reader?.contains(document.activeElement)) {
-    (reader ?? panel)?.focus({ preventScroll: true });
+    (reader ?? selected)?.focus({ preventScroll: true });
   }
 }

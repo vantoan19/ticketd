@@ -7875,6 +7875,22 @@ impl Chats {
         Ok(bytes)
     }
 
+    pub fn has_local_file(&self, chat_id: &str, path: &str) -> Outcome<bool> {
+        Ok(self
+            .workspace()?
+            .chat_has_local_file(chat_id, Path::new(path))?)
+    }
+
+    pub fn preview_local_file(
+        &self,
+        chat_id: &str,
+        path: &str,
+    ) -> Outcome<ticketd_core::ChatLocalFilePreview> {
+        self.workspace()?
+            .chat_preview_local_file(chat_id, Path::new(path))
+            .map_err(|error| local_file_failure(path, error))
+    }
+
     /// A file in the Chat's folder, for the system to open: one a step named
     /// (relative to the folder) or one a turn reported changing (absolute). A path
     /// that resolves outside the folder, through `..` or a link, is refused; a file
@@ -7923,38 +7939,28 @@ pub fn runs_when_opened(path: &Path) -> bool {
     named || executable
 }
 
-/// `path` inside `folder`, resolved through links.
+/// An ordinary local path inside the Chat's folder.
 fn file_in(folder: &Path, path: &str) -> Outcome<PathBuf> {
-    let outside = || failed("that file is outside the Chat's folder");
-    let candidate = folder.join(path);
-    let name = candidate.file_name().map_or_else(
-        || path.to_owned(),
-        |name| name.to_string_lossy().into_owned(),
-    );
-    let gone = || ChatFailure {
-        code: "gone",
-        message: format!("{name} is no longer in this folder."),
-        prepared_worktree: None,
-    };
-    if let (Ok(root), Ok(file)) = (folder.canonicalize(), candidate.canonicalize()) {
-        if !file.starts_with(&root) {
-            return Err(outside());
-        }
-        return if file.is_file() {
-            Ok(file)
-        } else {
-            Err(gone())
+    ticketd_core::chat_local_file_path(folder, Path::new(path))
+        .map_err(|error| local_file_failure(path, error))
+}
+
+fn local_file_failure(path: &str, error: ticketd_core::Error) -> ChatFailure {
+    if matches!(&error, ticketd_core::Error::Directory(io) if io.kind() == std::io::ErrorKind::NotFound)
+    {
+        return ChatFailure {
+            code: "gone",
+            message: format!(
+                "{} is no longer in this folder.",
+                Path::new(path)
+                    .file_name()
+                    .unwrap_or_else(|| path.as_ref())
+                    .to_string_lossy()
+            ),
+            prepared_worktree: None,
         };
     }
-    // Nothing is there to resolve: refuse what names a place outside the folder
-    // as written, and call the rest gone.
-    let climbs = Path::new(path)
-        .components()
-        .any(|part| matches!(part, std::path::Component::ParentDir));
-    if climbs || !candidate.starts_with(folder) {
-        return Err(outside());
-    }
-    Err(gone())
+    error.into()
 }
 
 fn inbox_overview(workspace: &Workspace, rows: &[Summary]) -> Outcome<Overview> {

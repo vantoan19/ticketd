@@ -1041,7 +1041,7 @@ export const RightChatSidebar = memo(function RightChatSidebar({
     syncSubAgentLinkWorkspaceGeneration(client, workspaceGeneration);
   }, [client, workspaceGeneration]);
   const statusLine = useStatusLine();
-  const menu = useChatMenuActions();
+  const menu = useChatMenuActions(chat.id);
   const { copied, copy } = useCopy();
   const removeLink = (record: LinkedRecord) => {
     const link = { kind: record.kind, id: record.id };

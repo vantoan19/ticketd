@@ -13,7 +13,7 @@ import { attachments } from "@/lib/api/attachments";
 import { recordChatGitCommit } from "./chat-git";
 import { InlineDiffView } from "./InlineDiffView";
 import { ChatFileStage } from "./ChatFileStage";
-import { ChatClientContext, type ChatClient } from "./client";
+import { ChatClientContext, ChatError, type ChatClient } from "./client";
 import { clearReviewComments } from "./diff-review-drafts";
 import { createMockChatClient } from "./mock-client";
 import { clearQuoteDrafts, quoteDraft } from "./quotes";
@@ -92,6 +92,48 @@ test("Turn Changes focuses the requested file and unfolds captured context", asy
   fireEvent.click(toggle);
   expect(disclosure?.open).toBe(true);
   expect(screen.getByText("context before the edit")).toBeTruthy();
+});
+
+test("a working file's missing state stays in its preview", async () => {
+  show(
+    {
+      key: "file",
+      kind: "file",
+      title: "stall.ts",
+      path: "src/stall.ts",
+      preview: true,
+    },
+    {
+      previewLocalFile: async () => {
+        throw new ChatError("gone", "File no longer in this folder.");
+      },
+    },
+  );
+  expect(
+    await screen.findByText("stall.ts is no longer in this folder."),
+  ).toBeTruthy();
+  expect(screen.queryByText(/couldn.t open/i)).toBeNull();
+});
+
+test("a working Markdown file has a passive page and a source view", async () => {
+  const text = "# Results\n\n![Remote chart](https://example.test/chart.png)";
+  show(
+    {
+      key: "file",
+      kind: "file",
+      title: "readme.md",
+      path: "readme.md",
+      preview: true,
+    },
+    { previewLocalFile: async () => ({ kind: "text", text }) },
+  );
+  expect(await screen.findByRole("heading", { name: "Results" })).toBeTruthy();
+  expect(screen.queryByRole("img", { name: "Remote chart" })).toBeNull();
+  expect(
+    screen.getByRole("link", { name: "Remote chart" }).getAttribute("href"),
+  ).toBe("https://example.test/chart.png");
+  fireEvent.click(screen.getByRole("button", { name: "Source" }));
+  expect(await screen.findByText("# Results")).toBeTruthy();
 });
 
 test("sent HTML opens as a static sandboxed snapshot and can be exported", async () => {

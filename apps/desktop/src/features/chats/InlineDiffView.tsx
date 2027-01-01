@@ -45,6 +45,12 @@ const languages = new Map([
   ["svg", "xml"],
 ]);
 
+export function languageOf(path: string) {
+  const extension =
+    path.split(/[/\\]/).at(-1)?.split(".").at(-1)?.toLowerCase() ?? "";
+  return languages.get(extension) ?? extension;
+}
+
 type OpenDraft = {
   line: number;
   side: DiffReviewSide;
@@ -328,9 +334,7 @@ export function InlineDiffView({
     return map.size > 0 ? map : null;
   }, [comments, diff.path, reviewEnabled]);
 
-  const extension =
-    diff.path.split("/").at(-1)?.split(".").at(-1)?.toLowerCase() ?? "";
-  const language = languages.get(extension) ?? extension;
+  const language = languageOf(diff.path);
   const highlighter = useSyntaxHighlighting(
     !diff.binary && !!diff.hunks.length,
   );

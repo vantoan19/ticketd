@@ -14,6 +14,7 @@ import {
   chatChangeSchema,
   chatFileDiffSchema,
   turnChangesSchema,
+  localFilePreviewSchema,
   chatGitCommitResultSchema,
   chatGitStatusSchema,
   chatImageSource,
@@ -705,7 +706,12 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
       settingChangeSchema.parse(
         await call("chat_change_setting", { chatId: id, setting, value }),
       ),
-    openFile: (id, path) => run("chat_open_file", { chatId: id, path }),
+    openFile: (id, path, reveal) =>
+      run("chat_open_file", {
+        chatId: id,
+        path,
+        ...(reveal && { reveal }),
+      }),
     readStepPicture: async (chatId, id, original) =>
       rawBytes(
         await call("chat_read_step_picture", { chatId, id, original }),
@@ -714,6 +720,14 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
     readLocalImage: async (id, path) =>
       chatImageSource.parse(
         await call("chat_read_local_image", { chatId: id, path }),
+      ),
+    hasLocalFile: async (id, path) =>
+      z
+        .boolean()
+        .parse(await call("chat_has_local_file", { chatId: id, path })),
+    previewLocalFile: async (id, path) =>
+      localFilePreviewSchema.parse(
+        await call("chat_preview_local_file", { chatId: id, path }),
       ),
     fileDiff: async (id, path, toolId) =>
       chatFileDiffSchema.parse(

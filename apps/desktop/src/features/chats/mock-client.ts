@@ -1759,6 +1759,8 @@ export function createMockChatClient(
     readLocalImage: async () => {
       throw new ChatError("gone", "The image could not be found.");
     },
+    hasLocalFile: async () => false,
+    previewLocalFile: async () => ({ kind: "unsupported" }),
     fileDiff: async (_id, path) => ({ path, binary: false, hunks: [] }),
     turnChanges: async () => ({ files: [], commands: [], incomplete: false }),
     async exportAttachment() {},

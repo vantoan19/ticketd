@@ -101,33 +101,42 @@ import {
 const MarkdownSource = createContext("");
 export type FileLineOpenHandler = (
   path: string,
-  line: number,
+  line: number | undefined,
   opener: HTMLElement,
 ) => void;
 const FileLineOpener = createContext<FileLineOpenHandler | null>(null);
+export const LocalFileLinks = createContext<{
+  check: (path: string) => Promise<boolean>;
+  pathFromLink: (href: string) => string | null;
+} | null>(null);
 
 const FILE_LINE_PATTERN =
   /(?:https?:\/\/|ticketd:\/\/|file:\/\/)\S+|((?:[\w.~@-]+\/)+[\w.-]+|[\w.-]+\.[A-Za-z][A-Za-z0-9]{0,9}):(\d+(?::\d+)?(?:-\d+)?)(?=$|[\s)\].,;!?'"”’])/g;
+const FILE_PATH_PATTERN =
+  /(?:[a-z][\w+.-]*:\/\/)\S+|((?:[\w.~@-]+[/\\])*[\w.-]+\.[A-Za-z][A-Za-z0-9]{0,9})(?::(\d+(?::\d+)?(?:-\d+)?))?(?=$|[\s)\].,;!?'"”’])/gi;
 
 type FileLineRun =
-  { text: string } | { text: string; path: string; line: number };
+  { text: string } | { text: string; path: string; line?: number };
 
-function splitFileLineRuns(text: string): FileLineRun[] {
-  FILE_LINE_PATTERN.lastIndex = 0;
+function splitFileLineRuns(text: string, includeNames = false): FileLineRun[] {
   const runs: FileLineRun[] = [];
   let cursor = 0;
-  for (const match of text.matchAll(FILE_LINE_PATTERN)) {
+  for (const match of text.matchAll(
+    includeNames ? FILE_PATH_PATTERN : FILE_LINE_PATTERN,
+  )) {
     const start = match.index ?? 0;
     const raw = match[0];
     const path = match[1];
     const lineSpec = match[2];
     const prev = start > 0 ? (text[start - 1] ?? "") : "";
     const validBoundary = start === 0 || /[\s(["'’‘,]/.test(prev);
-    if (!path || !lineSpec || !validBoundary) continue;
-    const line = Number.parseInt(lineSpec, 10);
-    if (!Number.isFinite(line) || line <= 0) continue;
+    if (!path || !validBoundary) continue;
+    const line =
+      lineSpec === undefined ? undefined : Number(lineSpec.split(/[:\-]/)[0]);
+    if (line !== undefined && (!Number.isSafeInteger(line) || line <= 0))
+      continue;
     if (start > cursor) runs.push({ text: text.slice(cursor, start) });
-    runs.push({ text: raw, path, line });
+    runs.push({ text: raw, path, ...(line !== undefined && { line }) });
     cursor = start + raw.length;
   }
   if (cursor < text.length) runs.push({ text: text.slice(cursor) });
@@ -137,23 +146,57 @@ function splitFileLineRuns(text: string): FileLineRun[] {
 function renderFileLineChip(
   label: string,
   path: string,
-  line: number,
+  line: number | undefined,
   open: FileLineOpenHandler | null,
   key?: number,
 ) {
-  return open ? (
+  return (
+    <FilePathChip key={key} path={path} line={line} open={open}>
+      {label}
+    </FilePathChip>
+  );
+}
+
+function FilePathChip({
+  path,
+  line,
+  open,
+  children,
+}: {
+  path: string;
+  line?: number | undefined;
+  open: FileLineOpenHandler | null;
+  children: ReactNode;
+}) {
+  const scope = useContext(LocalFileLinks);
+  const [checked, setChecked] = useState<{
+    scope: typeof scope;
+    path: string;
+  }>();
+  useEffect(() => {
+    if (!scope || !open) return;
+    let active = true;
+    void scope.check(path).then(
+      (exists) => {
+        if (active && exists) setChecked({ scope, path });
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [scope, path, open]);
+  return open &&
+    (!scope || (checked?.scope === scope && checked.path === path)) ? (
     <button
-      key={key}
       type="button"
       className="file-line-chip"
       onClick={(event) => open(path, line, event.currentTarget)}
     >
-      {label}
+      {children}
     </button>
   ) : (
-    <code key={key} className="file-line-chip">
-      {label}
-    </code>
+    <code className="file-line-chip">{children}</code>
   );
 }
 
@@ -167,7 +210,7 @@ export function FileLineText({
 }) {
   const openFromContext = useContext(FileLineOpener);
   const open = onOpen ?? openFromContext;
-  const runs = splitFileLineRuns(text);
+  const runs = splitFileLineRuns(text, Boolean(useContext(LocalFileLinks)));
   if (runs.every((run) => !("path" in run))) return <>{text}</>;
   return (
     <>
@@ -184,7 +227,7 @@ export function FileLineText({
 
 function isFileLineRun(
   run: FileLineRun | undefined,
-): run is { text: string; path: string; line: number } {
+): run is { text: string; path: string; line?: number } {
   return Boolean(run && "path" in run);
 }
 
@@ -198,7 +241,7 @@ export function InlineCodeChip({
 }) {
   const openFromContext = useContext(FileLineOpener);
   const open = onOpen ?? openFromContext;
-  const runs = splitFileLineRuns(text);
+  const runs = splitFileLineRuns(text, Boolean(useContext(LocalFileLinks)));
   const single = runs.length === 1 ? runs[0] : undefined;
   if (isFileLineRun(single) && single.text === text) {
     return renderFileLineChip(text, single.path, single.line, open);
@@ -265,7 +308,7 @@ function parseCalloutChildren(
 function decorateFileLineNodes(children: ReactNode): ReactNode {
   return Children.map(children, (child) => {
     if (typeof child === "string") {
-      const runs = splitFileLineRuns(child);
+      const runs = splitFileLineRuns(child, true);
       return runs.some((run) => "path" in run) ? (
         <FileLineText text={child} />
       ) : (
@@ -315,6 +358,9 @@ const urlTransform = (url: string) =>
 
 /** Keep paths as data for the Chat's resolver, away from the browser's image loader. */
 const scopedImageUrl: UrlTransform = (url, key, node) => {
+  if (node.tagName === "a" && key === "href") {
+    node.properties.dataOriginalHref = url;
+  }
   if (
     node.tagName === "img" &&
     key === "src" &&
@@ -744,6 +790,8 @@ function DocumentLink(props: DocumentLinkProps) {
 }
 
 function MarkdownLink({ href, children, node }: DocumentLinkProps) {
+  const localFiles = useContext(LocalFileLinks);
+  const openFile = useContext(FileLineOpener);
   const { select, revision } = useContext(TicketNavigation);
   const openDocument = useContext(DocumentNavigation);
   const openPlan = useContext(PlanNavigation);
@@ -752,6 +800,16 @@ function MarkdownLink({ href, children, node }: DocumentLinkProps) {
   const { requestChat } = useChatRequests();
   const replacement = useContext(AttachmentReplacement);
   const glyph = useContext(AttachmentCards);
+  const localHref = node?.properties.dataOriginalHref;
+  const localPath =
+    typeof localHref === "string" && localFiles?.pathFromLink(localHref);
+  if (localPath && openFile) {
+    return (
+      <FilePathChip path={localPath} open={openFile}>
+        {children}
+      </FilePathChip>
+    );
+  }
   if (href?.startsWith("ticketd://attachment/"))
     return (
       <AttachmentLink
@@ -894,7 +952,7 @@ function linkHost(href: string): string {
  * (in-app Browser tab, system browser, or link-choice popover), and any other
  * address does nothing, so a link in someone else's text cannot replace the app.
  */
-function ExternalLink({
+export function ExternalLink({
   href,
   children,
 }: {

@@ -38,6 +38,10 @@ import { formatSize } from "./format-size";
 import type { StageKeys } from "./PdfStage";
 import { ViewBar, ViewBarGroup } from "./ViewBar";
 import {
+  highlightedCode,
+  useSyntaxHighlighting,
+} from "@/features/markdown/use-syntax-highlighting";
+import {
   BLOCK_LINES,
   HANG,
   LINE_HEIGHT,
@@ -90,6 +94,8 @@ export function TextStage({
   keysRef,
   reachable,
   dismissFind,
+  lineJump,
+  language,
 }: StageSource<string> & {
   scope: Scope;
   /** Bumped by Retry: the text is read again. */
@@ -101,6 +107,8 @@ export function TextStage({
   /** The text takes a Tab stop itself (where the stage is not already one). */
   reachable: boolean;
   dismissFind?: Ref<() => boolean> | undefined;
+  lineJump?: { line: number; id: number | undefined } | undefined;
+  language?: string | undefined;
 }) {
   const key = `${workspace}/${file.id}/${attempt}`;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -157,6 +165,8 @@ export function TextStage({
       keysRef={keysRef}
       reachable={reachable}
       dismissFind={dismissFind}
+      lineJump={lineJump}
+      language={language}
     />
   );
 }
@@ -228,6 +238,8 @@ function TextLines({
   keysRef,
   reachable,
   dismissFind,
+  lineJump,
+  language,
 }: {
   name: string;
   index: SearchIndex;
@@ -240,6 +252,8 @@ function TextLines({
   keysRef: StageKeys;
   reachable: boolean;
   dismissFind?: Ref<() => boolean> | undefined;
+  lineJump?: { line: number; id: number | undefined } | undefined;
+  language?: string | undefined;
   /** The Table and Text choice of a CSV file. */
   views?: ReactNode;
   /** Find was asked for from the table: it opens with the text. */
@@ -364,6 +378,26 @@ function TextLines({
       offset += rowsOf(lines[line]!.length, columns, wrap) * LINE_HEIGHT;
     return offset;
   }
+  const selectedLine = lineJump && lineJump.line - firstLine - dropped;
+  const lastJump = useRef<typeof lineJump>(undefined);
+  useLayoutEffect(() => {
+    const stage = scrollerRef.current;
+    if (
+      !stage ||
+      !lineJump ||
+      lastJump.current === lineJump ||
+      selectedLine === undefined ||
+      selectedLine < 0 ||
+      selectedLine >= lines.length
+    )
+      return;
+    lastJump.current = lineJump;
+    stage.scrollTop = Math.max(
+      0,
+      offsetOfLine(selectedLine) - stage.clientHeight / 2,
+    );
+    setScrollTop(stage.scrollTop);
+  });
   /** Scroll so the match is in view: by estimate now, then exactly once it is drawn. */
   function showMatch(match: Match) {
     reveal.current = match;
@@ -630,6 +664,8 @@ function TextLines({
         offset={firstLine + dropped - 1}
         matches={matches}
         current={block === currentBlock ? active : -1}
+        selectedLine={selectedLine}
+        language={language}
       />,
     );
   const above = blocks ? tops[first]! : 0;
@@ -834,6 +870,8 @@ const Block = memo(function Block({
   offset,
   matches,
   current,
+  selectedLine,
+  language,
 }: {
   block: number;
   lines: readonly string[];
@@ -842,10 +880,13 @@ const Block = memo(function Block({
   matches: readonly Match[];
   /** The index of the current match when it is in this block, else -1. */
   current: number;
+  selectedLine: number | undefined;
+  language: string | undefined;
 }) {
   const from = block * BLOCK_LINES;
   const to = Math.min(from + BLOCK_LINES, lines.length);
   const rows: ReactNode[] = [];
+  const highlighter = useSyntaxHighlighting(Boolean(language));
   let next = matches.length ? firstMatchFrom(matches, from) : 0;
   for (let line = from; line < to; line++) {
     const start = next;
@@ -853,13 +894,18 @@ const Block = memo(function Block({
     rows.push(
       <div
         key={line}
-        className="attachment-text-line"
+        className={
+          selectedLine === line
+            ? "attachment-text-line bg-accent"
+            : "attachment-text-line"
+        }
+        aria-current={selectedLine === line ? "location" : undefined}
         data-line={line}
         data-n={offset + line + 1}
       >
         <span className="attachment-text-content">
           {start === next
-            ? lines[line]
+            ? highlightedCode(highlighter, language ?? "", lines[line]!)
             : marked(lines[line]!, matches, start, next, current)}
         </span>
       </div>,

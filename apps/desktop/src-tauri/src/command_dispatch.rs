@@ -165,7 +165,12 @@ pub(crate) const SCRATCH_WINDOW_COMMANDS: &[&str] = &[
 pub(crate) fn window_may_call(label: &str, command: &str) -> bool {
     if matches!(
         command,
-        "source_extension_pending"
+        "chat_has_local_file"
+            | "chat_preview_local_file"
+            | "chat_open_file"
+            | "chat_read_local_image"
+            | "chat_file_diff"
+            | "source_extension_pending"
             | "source_extension_prepare"
             | "source_extension_add"
             | "source_extension_cancel"

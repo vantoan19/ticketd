@@ -97,6 +97,7 @@ type SwitcherEntry = {
 };
 
 function InspectorSwitcher({
+  chatId,
   label,
   folder,
   entries,
@@ -105,6 +106,7 @@ function InspectorSwitcher({
   isSelected,
   onSelect,
 }: {
+  chatId: string;
   label: string;
   folder: string;
   entries: readonly SwitcherEntry[];
@@ -113,7 +115,7 @@ function InspectorSwitcher({
   isSelected: (target: TabTarget) => boolean;
   onSelect: (target: TabTarget) => void;
 }) {
-  const menu = useChatMenuActions();
+  const menu = useChatMenuActions(chatId);
   if (entries.length < minItems) return null;
   return (
     <div className="diff-file-switcher" role="group" aria-label={label}>
@@ -913,6 +915,7 @@ export function ChatArtifactInspector({
             refreshToken={gitRefreshToken}
             fileSwitcher={
               <InspectorSwitcher
+                chatId={chat.id}
                 label="Changed files"
                 folder={chat.folder.path}
                 entries={changeCandidates}
@@ -926,6 +929,7 @@ export function ChatArtifactInspector({
         )}
         {activeMode === "preview" && !quickLook && (
           <InspectorSwitcher
+            chatId={chat.id}
             label="Preview files"
             folder={chat.folder.path}
             entries={previewCandidates}
@@ -937,6 +941,7 @@ export function ChatArtifactInspector({
         )}
         {activeMode === "tasklog" && (
           <InspectorSwitcher
+            chatId={chat.id}
             label="Background tasks"
             folder={chat.folder.path}
             entries={taskCandidates}
