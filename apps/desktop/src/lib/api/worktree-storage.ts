@@ -103,6 +103,10 @@ export type StorageOutcome = z.infer<
   typeof storageFreeSchema
 >["outcomes"][number];
 
+export function storageItemKey(item: StorageItem) {
+  return `${item.kind}:${item.id}`;
+}
+
 export const storageApi = {
   async openFolder(item: StorageItem) {
     await invoke("storage_open_folder", { item });

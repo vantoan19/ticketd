@@ -9,6 +9,7 @@ import {
 } from "@/lib/api/describe-failure";
 import {
   storageApi,
+  storageItemKey,
   type StorageBlocker,
   type StorageDepth,
   type StorageItem,
@@ -38,10 +39,6 @@ const reasons: Record<StorageBlocker, string> = {
   ignored_files: "Git cannot restore these ignored files.",
   no_build_files: "There are no build files to remove.",
 };
-
-export function storageItemKey(item: StorageItem) {
-  return `${item.kind}:${item.id}`;
-}
 
 type Stage =
   | { kind: "select" }

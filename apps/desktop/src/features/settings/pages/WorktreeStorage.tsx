@@ -20,6 +20,7 @@ import {
 } from "@/lib/api/describe-failure";
 import {
   storageApi,
+  storageItemKey,
   type StorageBlocker,
   type StorageDepth,
   type StorageOutcome,
@@ -28,7 +29,7 @@ import {
 } from "@/lib/api/worktree-storage";
 import { SettingsSection } from "../layout/SettingsSection";
 import { formatBytes } from "../settings-format";
-import { storageItemKey, WorktreeRemovalDialog } from "./WorktreeRemovalDialog";
+import { WorktreeRemovalDialog } from "./WorktreeRemovalDialog";
 import "./worktree-storage.css";
 
 const folderState: Record<StorageBlocker, string> = {
