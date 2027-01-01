@@ -494,6 +494,7 @@ export type BridgeCommand =
   | "quick_capture_shortcut_status"
   | "quick_capture_submit"
   | "quick_capture_take_pending_open"
+  | "read_waiting_reply"
   | "recent_documents"
   | "record_attachment_open"
   | "record_attachment_pdf_pages"

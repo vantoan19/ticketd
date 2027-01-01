@@ -14,6 +14,7 @@ import {
 } from "@/features/chats/handover/commands";
 import type { HeldMessage, SendHeld } from "@/features/chats/handover/held";
 import type { HandoverParty } from "@/features/chats/handover/party";
+import type { WaitingReply } from "@/features/chats/handover/replies";
 import type { HandoverState } from "@/features/chats/handover/state";
 
 /** What the mock Chat host lets a handoff read and change. */
@@ -24,6 +25,7 @@ export interface HandoverHost {
   restartAt(chatId: string, at: string | undefined): void;
   hold(chatId: string, held: HeldMessage[] | undefined): void;
   send(chatId: string, text: string): void;
+  replies(chatId: string, replies: WaitingReply[] | undefined): void;
   push(chatId: string, item: TranscriptItem): void;
   now: string;
 }
@@ -252,6 +254,18 @@ export function mockHandovers(host: HandoverHost) {
         });
         open.delete(state.id);
         host.set(chatId, undefined);
+        // Asked in private by the one before, whom the new Agent doesn't replace there.
+        host.replies(chatId, [
+          {
+            advice_id: `${state.id}-reply`,
+            adviser_name: "Security Expert",
+            asked_by: state.from.agent?.name ?? "Builder",
+            standing: {
+              kind: "withheld",
+              reason: "Reviewer may not ask Security Expert.",
+            },
+          },
+        ]);
         // Written for the earlier Agent before the handoff, so it waits.
         host.hold(chatId, [
           {
@@ -300,6 +314,14 @@ export function mockHandovers(host: HandoverHost) {
       const rest = held.filter((item) => item !== message);
       host.hold(input.chat_id, rest.length ? rest : undefined);
       host.send(input.chat_id, message.text);
+    },
+    async readWaitingReply(chatId: string, adviceId: string) {
+      const replies = host.chat(chatId).waiting_replies ?? [];
+      if (!replies.some((reply) => reply.advice_id === adviceId))
+        throw new ChatError("failed", "That reply is not waiting.");
+      const rest = replies.filter((reply) => reply.advice_id !== adviceId);
+      host.replies(chatId, rest.length ? rest : undefined);
+      return "A retry can charge twice without an idempotency key.";
     },
     handoverReview: async (handoverId: string) => review(handoverId),
     async changeHandoverDestination(input: ChangeHandover) {

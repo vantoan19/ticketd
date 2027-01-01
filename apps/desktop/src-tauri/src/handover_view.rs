@@ -13,7 +13,7 @@ use ticketd_core::{
 use uuid::Uuid;
 
 use crate::chat_view::{Item, harness_name, model_label};
-use crate::chats::recorded_start_settings;
+use crate::chats::{WaitingReplyView, recorded_start_settings};
 
 /// An Agent or a Harness under its name.
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -131,6 +131,10 @@ pub struct HandoverState {
     #[cfg_attr(test, ts(as = "Option<_>", optional))]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub set_aside: bool,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
+    /// Private replies that wait for the handoff to settle.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub replies: Vec<WaitingReplyView>,
 }
 
 /// On a message a handoff sent, when nobody knows whether it arrived.
@@ -312,6 +316,7 @@ pub fn pending(
         since: handover.started_at,
         sent_at,
         set_aside: handover.set_aside_at.is_some(),
+        replies: Vec::new(),
     })))
 }
 

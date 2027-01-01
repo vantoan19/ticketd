@@ -545,6 +545,8 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
     sendHeld: async (input) => {
       await call("chat_send_held", { input });
     },
+    readWaitingReply: async (chatId, adviceId) =>
+      z.string().parse(await call("read_waiting_reply", { chatId, adviceId })),
     continueHandover: async (input) =>
       handoverContinuedSchema.parse(
         await call("continue_chat_handover", { input }),

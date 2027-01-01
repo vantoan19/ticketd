@@ -139,6 +139,16 @@ async fn continue_chat_handover(
     bridge.chats().continue_handover(input, access_now).await
 }
 
+/// The text of a private reply that waits. Reading it makes it the person's to pass on.
+#[tauri::command]
+async fn read_waiting_reply(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    advice_id: String,
+) -> Outcome<String> {
+    bridge.chats().read_waiting_reply(chat_id, advice_id).await
+}
+
 /// Sends one of the messages a handoff left waiting.
 #[tauri::command]
 async fn chat_send_held(bridge: State<'_, ChatBridge>, input: SendHeldInput) -> Outcome<()> {
@@ -160,4 +170,5 @@ command_family![
     stop_chat_handover_work,
     continue_chat_handover,
     chat_send_held,
+    read_waiting_reply,
 ];

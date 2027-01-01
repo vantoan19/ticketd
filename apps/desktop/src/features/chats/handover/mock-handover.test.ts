@@ -37,6 +37,14 @@ describe("a handoff through the mock client", () => {
     expect(chat.handover).toBeUndefined();
     expect(items.map((item) => item.kind)).toEqual(["handover", "user"]);
 
+    // A reply the new Agent may not have waits for the person, without its text.
+    const [reply] = chat.waiting_replies!;
+    expect(reply).not.toHaveProperty("answer");
+    await expect(
+      client.readWaitingReply!("c1", reply!.advice_id),
+    ).resolves.toContain("retry");
+    expect((await client.openChat("c1")).chat.waiting_replies).toBeUndefined();
+
     // What was written for the earlier Agent waits until the person sends it.
     const [waiting] = chat.held!;
     await client.sendHeld!({

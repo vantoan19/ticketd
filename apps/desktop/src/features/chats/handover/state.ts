@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { handoverPartySchema } from "@/features/chats/handover/party";
+import { waitingReplySchema } from "@/features/chats/handover/replies";
 import type { HandoverState as WireState } from "@/lib/api/bindings/HandoverState";
 import type { ValidatedWire } from "@/lib/api/validated-wire";
 
@@ -43,6 +44,8 @@ export const handoverStateSchema = z.object({
   sent_at: z.string().optional(),
   /** The person set it aside, and the destination's program has yet to end. */
   set_aside: z.boolean().optional(),
+  /** Private replies that wait for the handoff to settle. */
+  replies: z.array(waitingReplySchema).optional(),
 });
 
 export type HandoverOutstanding = z.infer<typeof handoverOutstandingSchema>;

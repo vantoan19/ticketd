@@ -44,6 +44,7 @@ use crate::handover_view;
 mod advice;
 mod handover;
 mod held;
+mod replies;
 pub(crate) use advice::tend_advice;
 mod participation;
 mod planning;
@@ -63,6 +64,7 @@ pub use participation::{
 pub(crate) use readiness::{HarnessReadiness, HarnessSnapshotView, LiveProfiles};
 #[cfg(test)]
 pub(crate) use readiness::{TargetCatalogView, TargetUsageView};
+pub(crate) use replies::WaitingReplyView;
 use ticketd_chat_host::attention::Rank;
 use ticketd_chat_host::conditions::{ChatProblemKind, HarnessState, HarnessWord};
 
@@ -1683,6 +1685,7 @@ impl Chats {
                     queue,
                     held,
                     handover: None,
+                    waiting_replies: Vec::new(),
                     handed_to: None,
                 },
                 cursor,
@@ -1704,6 +1707,7 @@ impl Chats {
             cached_local_codex_name(&self.codex_accounts, id)
         })?;
         around.handed_to = workspace.chat_handed_to(&chat.id)?;
+        replies::place(workspace, &chat.id, &mut around)?;
         Ok((around, cursor))
     }
 }

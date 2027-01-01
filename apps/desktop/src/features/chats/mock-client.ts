@@ -1696,6 +1696,8 @@ export function createMockChatClient(
       push: (id, item) => commit(get(id), () => push(id, item)),
       hold: (id, held) => commit(get(id), () => patch(id, { held })),
       send: (id, text) => commit(get(id), () => send(id, text)),
+      replies: (id, waiting_replies) =>
+        commit(get(id), () => patch(id, { waiting_replies })),
       now,
     }),
     handoverBrief: async (handoverId) => briefs.read(handoverId),

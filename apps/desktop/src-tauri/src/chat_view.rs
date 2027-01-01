@@ -28,6 +28,7 @@ use crate::background_task_output;
 use crate::chat_reports::{self, ContextView, FileView, PlanStepView, Report, SettingsView};
 use crate::chat_ticketd::{self, Call};
 use crate::chats::HeldMessage;
+use crate::chats::WaitingReplyView;
 use crate::folder_probe::Branch;
 use crate::handover_view::{self, HandoverParty, HandoverState, HandoverUnconfirmed};
 use ticketd_chat_host::{ApprovalOptionKind, step_kind};
@@ -834,6 +835,10 @@ pub struct ChatState {
     /// The handoff that holds this Chat, absent without one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub handover: Option<Box<HandoverState>>,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
+    /// Private replies nobody was given yet, without a handoff to hold them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waiting_replies: Vec<WaitingReplyView>,
     #[cfg_attr(test, ts(optional))]
     /// The Agent responsible for a Chat that was handed over.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1244,6 +1249,8 @@ pub struct Surroundings {
     pub handover: Option<Box<HandoverState>>,
     /// Who an accepted handoff left responsible.
     pub handed_to: Option<ticketd_core::ChatResponsible>,
+    /// Replies that wait; an open handoff carries them itself.
+    pub waiting_replies: Vec<WaitingReplyView>,
 }
 
 /// A submission waiting for the person's decision about whether it arrived.
@@ -3909,6 +3916,7 @@ pub(crate) fn chat_state_changed(prev: &ChatState, next: &ChatState) -> bool {
         restart_notice: p_restart_notice,
         continue_at: p_continue_at,
         handover: p_handover,
+        waiting_replies: p_waiting_replies,
         agent_name: p_agent_name,
         for_this_chat_only: p_for_this_chat_only,
         continued_from: p_continued_from,
@@ -3953,6 +3961,7 @@ pub(crate) fn chat_state_changed(prev: &ChatState, next: &ChatState) -> bool {
         restart_notice: n_restart_notice,
         continue_at: n_continue_at,
         handover: n_handover,
+        waiting_replies: n_waiting_replies,
         agent_name: n_agent_name,
         for_this_chat_only: n_for_this_chat_only,
         continued_from: n_continued_from,
@@ -3999,6 +4008,7 @@ pub(crate) fn chat_state_changed(prev: &ChatState, next: &ChatState) -> bool {
         || p_restart_notice != n_restart_notice
         || p_continue_at != n_continue_at
         || p_handover != n_handover
+        || p_waiting_replies != n_waiting_replies
         || p_agent_name != n_agent_name
         || p_for_this_chat_only != n_for_this_chat_only
         || p_continued_from != n_continued_from
@@ -4824,6 +4834,7 @@ pub fn chat_state(
             .handover
             .as_deref()
             .map(|saved| handover_view::now(saved, chat, live)),
+        waiting_replies: around.waiting_replies.clone(),
         agent_name: around
             .handed_to
             .as_ref()

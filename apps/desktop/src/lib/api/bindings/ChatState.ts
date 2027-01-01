@@ -18,6 +18,7 @@ import type { RestartNotice } from "./RestartNotice";
 import type { SettingsView } from "./SettingsView";
 import type { Steering } from "./Steering";
 import type { SubAgentView } from "./SubAgentView";
+import type { WaitingReplyView } from "./WaitingReplyView";
 
 export type ChatState = { id: string, title: string, harness: HarnessRef, codex_account?: CodexAccountView, folder: Folder, retention: string, activity: string,
 /**
@@ -38,6 +39,10 @@ continue_at?: string,
  * The handoff that holds this Chat, absent without one.
  */
 handover?: HandoverState,
+/**
+ * Private replies nobody was given yet, without a handoff to hold them.
+ */
+waiting_replies?: Array<WaitingReplyView>,
 /**
  * The Agent responsible for a Chat that was handed over.
  */

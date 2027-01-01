@@ -317,6 +317,7 @@ const LAZY_ASYNC_METHODS = [
   "removeHandoverDraftFile",
   "continueHandover",
   "sendHeld",
+  "readWaitingReply",
   "continueChat",
   "startTicketAgent",
   "previewContext",

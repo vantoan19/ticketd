@@ -25,6 +25,7 @@ import {
   type SendHeld,
 } from "@/features/chats/handover/held";
 import { handoverPartySchema } from "@/features/chats/handover/party";
+import { waitingReplySchema } from "@/features/chats/handover/replies";
 import { handoverStateSchema } from "@/features/chats/handover/state";
 import type { ContinueChatInput } from "@/lib/api/bindings/ContinueChatInput";
 import type { StartTicketInput } from "@/lib/api/bindings/StartTicketInput";
@@ -1549,6 +1550,8 @@ export const chatStateSchema = z.object({
   continue_at: z.string().nullish(),
   /** The handoff that holds this Chat; absent without one. */
   handover: handoverStateSchema.optional(),
+  /** Private replies nobody was given yet, without a handoff to hold them. */
+  waiting_replies: z.array(waitingReplySchema).optional(),
   agent_name: z.string().optional(),
   for_this_chat_only: z.boolean().optional(),
   /** Source Chat and message when this Chat branched from an earlier message. */
@@ -1983,6 +1986,8 @@ export interface ChatClient {
   continueHandover?(input: ContinueHandover): Promise<HandoverContinued>;
   /** Sends a message a handoff left waiting. One `command_id` per click. */
   sendHeld?(input: SendHeld): Promise<void>;
+  /** The text of a waiting reply. From then on it is the person's to pass on. */
+  readWaitingReply?(chatId: string, adviceId: string): Promise<string>;
   /** Who this Chat can address and which of its inputs were addressed. */
   agents?(id: string): Promise<ChatAgents>;
   /** Exactly what a message typed now would be given, in order. Reads only. */

@@ -14,6 +14,8 @@ use ticketd_test_support::chat::Written;
 use super::super::settle;
 use super::{Three, permission, recorded, settings, submissions, words};
 
+mod replies;
+
 fn runs(harness: &str) -> AgentChanges {
     AgentChanges {
         runs_with: Some(RunsWith {

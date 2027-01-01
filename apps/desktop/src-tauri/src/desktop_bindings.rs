@@ -288,6 +288,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         crate::chats::HandoverSetAside,
         crate::chats::HeldMessage,
         crate::chats::SendHeldInput,
+        crate::chats::WaitingReplyView,
     );
 
     // Chat snapshots, list, transcript items, and the typed Chat inputs.
