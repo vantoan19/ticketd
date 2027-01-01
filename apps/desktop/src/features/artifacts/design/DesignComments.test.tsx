@@ -151,6 +151,8 @@ function backend(
     refuses?: number;
     /** A Send takes what it carries from what waits, as the Workspace does. */
     takes?: boolean;
+    /** What the Workspace numbers each comment. */
+    numbers?: Record<string, number>;
   } = {},
 ) {
   const kept = [...waiting];
@@ -161,6 +163,7 @@ function backend(
     if (command === "artifact_design") return { status: "ready", design };
     if (command === "open_artifact_preview") return session;
     if (command === "design_waiting") return [...kept];
+    if (command === "design_comment_numbers") return stands.numbers ?? {};
     if (command === "design_requests")
       return {
         requests: stands.requests ?? [],
@@ -1211,20 +1214,23 @@ describe("comments on a Design", () => {
   it("counts two comments on one part in one pin, beside a new one's number", async () => {
     mocked = true;
     // The second thread is an earlier version's, moved onto the same part.
-    backend([
-      waits({
-        discussion_id: "w1",
-        // Far enough from the button that the two pins do not stand as one.
-        locator: { ...place, selector: "h1", y: 1000 },
-      }),
-    ]);
+    backend(
+      [
+        waits({
+          discussion_id: "w1",
+          // Far enough from the button that the two pins do not stand as one.
+          locator: { ...place, selector: "h1", y: 1000 },
+        }),
+      ],
+      // The third is resolved or elsewhere: its number stays taken.
+      { numbers: { d1: 1, d2: 2, w1: 4 } },
+    );
     open(
       marks({
         pins: [
           sentPin("d1", "Make it wider"),
           { ...sentPin("d2", "Say the total"), number: 2 },
         ],
-        places: 3,
       }),
     );
     await screen.findByRole("button", {
@@ -1255,7 +1261,7 @@ describe("comments on a Design", () => {
     await act(async () => {});
     screen.getByRole("button", waiting);
     // Listed: the same pin, filled.
-    marked(marks({ pins: [sentPin("w1", "Make it wider")], places: 1 }));
+    marked(marks({ pins: [sentPin("w1", "Make it wider")] }));
     await screen.findByRole("button", {
       name: "Comment 1 on Pay $54.00 button",
     });

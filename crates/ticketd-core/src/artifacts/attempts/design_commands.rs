@@ -176,6 +176,9 @@ pub struct DesignScreenFile {
 pub struct DesignComment {
     /// The comment's discussion.
     pub id: String,
+    /// The number the person sees it by; none for one without a pin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
     pub words: String,
     pub screen: Option<String>,
     /// The part of the screen it points at, in that part's own words.
@@ -855,18 +858,20 @@ impl Workspace {
             }
         };
         let mut asked = Vec::new();
+        let numbers = crate::design_waiting::numbers(&self.connection, artifact_id)?;
         for &at in mine {
             match &requests[at] {
                 Asking::Request(request) => asked.push(self.design_comment(
                     request.asked.discussion_id(),
                     request.question.clone(),
                     &design,
+                    &numbers,
                 )?),
                 Asking::Send(sent) => {
                     for (comment, words) in sent.comments(&self.connection)? {
                         let id = &comment.discussion_id;
                         if crate::discussions::exists(&self.connection, id)? {
-                            asked.push(self.design_comment(id, words, &design)?);
+                            asked.push(self.design_comment(id, words, &design, &numbers)?);
                         }
                     }
                 }
@@ -930,6 +935,7 @@ impl Workspace {
         id: &str,
         words: String,
         design: &ArtifactDesign,
+        numbers: &HashMap<String, u32>,
     ) -> Result<DesignComment, Error> {
         let thread = self.discussion(id, 20, 0)?;
         let pinned = thread.discussion.file.map(|file| file.pinned);
@@ -967,6 +973,7 @@ impl Workspace {
         };
         Ok(DesignComment {
             id: id.to_owned(),
+            number: numbers.get(id).copied(),
             words,
             screen,
             part,

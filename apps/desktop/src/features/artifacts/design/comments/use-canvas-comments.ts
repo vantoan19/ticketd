@@ -16,13 +16,7 @@ import {
   useDesignRequests,
 } from "../../discussion/design-states";
 import type { PinItem } from "./pins";
-import {
-  heldBeside,
-  leaving,
-  toCarry,
-  useSend,
-  whatWaits,
-} from "./use-send";
+import { heldBeside, leaving, toCarry, useSend, whatWaits } from "./use-send";
 import { takePictures } from "./pictures";
 import { useDesignQuestions } from "../questions/use-questions";
 import type { DesignQuestion } from "@/lib/api/design-questions";
@@ -34,8 +28,7 @@ function pinsWith(
   waiting: DesignWaiting[],
   current: string | null,
   writing: DesignPlace | null,
-  /** The places that have a number already. */
-  places: number,
+  numbers: ReadonlyMap<string, number>,
 ): PlaceMark[] {
   const pins = new Map<string, PlaceMark>();
   for (const pin of shared) {
@@ -58,7 +51,11 @@ function pinsWith(
         : { ...pin, current: also },
     );
   }
-  let number = Math.max(places, ...shared.map((pin) => pin.number));
+  // For what is not numbered yet: the next one.
+  let last = Math.max(
+    0,
+    ...(numbers.size ? numbers.values() : shared.map((pin) => pin.number)),
+  );
   for (const each of waiting) {
     if (!isDesignPlace(each.locator) || each.gone) continue;
     // A reply belongs to the pin of its thread, which now waits.
@@ -75,7 +72,7 @@ function pinsWith(
     pins.set(key, {
       // A shared pin still leads to its Discussion.
       id: there ? there.id : each.discussion_id,
-      number: there?.number ?? ++number,
+      number: there?.number ?? numbers.get(item.id) ?? ++last,
       locator: each.locator,
       count: (there?.count ?? 0) + 1,
       current: !!there?.current || each.discussion_id === current,
@@ -93,7 +90,7 @@ function pinsWith(
         ? { ...there, current: true }
         : {
             id: "next",
-            number: number + 1,
+            number: last + 1,
             locator: writing,
             // Not a comment yet, so no screen counts it.
             count: 0,
@@ -101,30 +98,33 @@ function pinsWith(
           },
     );
   }
-  return [...pins.values()];
+  return [...pins.values()].map((pin) => {
+    const items = pin.items?.map((item) => {
+      const number = numbers.get(item.id);
+      return number ? { ...item, number } : item;
+    });
+    // A pin of several comments is named by its first.
+    const first = Math.min(
+      ...(items ?? []).flatMap((item) => item.number ?? []),
+    );
+    return {
+      ...pin,
+      ...(items && { items }),
+      number: Number.isFinite(first) ? first : pin.number,
+    };
+  });
 }
 
-/**
- * A pin that holds only a question carries its asker's mark. It takes no number,
- * so yours count on without a gap.
- */
+/** A pin that holds only a question carries its asker's mark, also once answered. */
 function askedPins(pins: PlaceMark[], questions: DesignQuestion[]) {
-  const asked = (pin: PlaceMark) =>
-    (pin.items?.length ?? 0) <= 1 && !pin.waits
-      ? questions.find(
-          (each) =>
-            each.open && each.discussion_id === (pin.items?.[0]?.id ?? pin.id),
-        )
-      : undefined;
-  const theirs = pins.filter(asked).map((pin) => pin.number);
   return pins.map((pin) => {
-    const question = asked(pin);
-    return question
-      ? { ...pin, asker: question.asked_by }
-      : {
-          ...pin,
-          number: pin.number - theirs.filter((n) => n < pin.number).length,
-        };
+    const question =
+      (pin.items?.length ?? 0) <= 1
+        ? questions.find(
+            (each) => each.discussion_id === (pin.items?.[0]?.id ?? pin.id),
+          )
+        : undefined;
+    return question ? { ...pin, asker: question.asked_by } : pin;
   });
 }
 
@@ -195,7 +195,7 @@ export function useCanvasComments({
 }): { context: CanvasComments; marks: PlaceMarks | undefined } {
   // Read only where comments are, and only for a Design that has a canvas.
   const read = marks && design ? artifactId : null;
-  const { waiting, reload } = useWaiting(read);
+  const { waiting, numbers, reload } = useWaiting(read);
   const send = useSend(read, versionId, name);
   const questions = useDesignQuestions(read);
   const [open, setOpen] = useState<OpenBox | null>(null);
@@ -394,7 +394,7 @@ export function useCanvasComments({
         old ? [] : onPins,
         current,
         open && !current ? open.place : null,
-        marks.places ?? 0,
+        numbers,
       ),
       questions,
     ).map((pin) => {
