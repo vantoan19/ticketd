@@ -1115,20 +1115,64 @@ fn numbered<'a>(words: impl Iterator<Item = &'a String>) -> String {
         .collect()
 }
 
+/// The part and screen of a place, as the canvas names them: none for the whole Design.
+fn about(locator: &FileLocator) -> Option<String> {
+    let FileLocator::Design {
+        title,
+        words,
+        selector,
+        ..
+    } = locator
+    else {
+        return None;
+    };
+    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    // A part the person pointed at has an address; these two words name what has none.
+    Some(match (words.as_str(), selector) {
+        ("", None) => return None,
+        ("Area", None) => format!("an area of {title}"),
+        ("Whole screen", None) | ("", Some(_)) => title.clone(),
+        _ => format!("{words}, {title}"),
+    })
+}
+
 /// A sent message without the comments closed since: what was typed stays, and the
-/// list is written again. A message that has no list, such as typed words, is kept.
-fn without_closed(text: String, all: &[String], left: &[String]) -> String {
-    if all.len() == left.len() {
+/// list is written again from its own lines. `all` are the words of every comment it
+/// listed, `kept` which of them stay. A message that has no list is kept.
+fn without_closed(text: String, all: &[String], kept: &[bool]) -> String {
+    if kept.iter().all(|&kept| kept) {
         return text;
     }
-    let shorter = text
-        .strip_suffix(&numbered(all.iter()))
-        .and_then(|head| head.rsplit_once(&format!("Make {}", counted(all.len()))))
-        .map(|(typed, rest)| {
-            let list = numbered(left.iter());
-            format!("{typed}Make {}{rest}{list}", counted(left.len()))
-        });
-    shorter.unwrap_or(text)
+    shorter(&text, all, kept).unwrap_or(text)
+}
+
+fn shorter(text: &str, all: &[String], kept: &[bool]) -> Option<String> {
+    let header = format!("Make {}", counted(all.len()));
+    let (typed, rest) = text.rsplit_once(&header)?;
+    // Where each line starts; behind its words a line may say more.
+    let mut marks: Vec<(usize, usize)> = Vec::new();
+    for (position, words) in all.iter().enumerate() {
+        let from = marks.last().map_or(0, |&(_, words_at)| words_at);
+        let number = format!("\n{}. ", position + 1);
+        let at = from + rest[from..].find(&format!("{number}{words}"))?;
+        marks.push((at, at + number.len()));
+    }
+    let lines: Vec<String> = marks
+        .iter()
+        .enumerate()
+        .map(|(position, &(_, start))| {
+            let end = marks.get(position + 1).map_or(rest.len(), |&(at, _)| at);
+            rest[start..end].to_owned()
+        })
+        .zip(kept)
+        .filter_map(|(line, &kept)| kept.then_some(line))
+        .collect();
+    let (head, _) = rest.split_at(marks.first()?.0);
+    let count = counted(lines.len());
+    Some(format!(
+        "{typed}Make {count}{head}{}",
+        numbered(lines.iter())
+    ))
 }
 
 /// A place of a Design in words an Agent can use: pixels of the screen where the list
@@ -1470,17 +1514,17 @@ impl Workspace {
         let source = self.sent_request(from, artifact_id)?;
         let (text, files) = crate::chats::saved_message(&self.connection, &source.message_id)?
             .ok_or_else(|| Error::Artifact("that message is not here any more".into()))?;
-        let all: Vec<String> = source
-            .comments(&self.connection)?
-            .into_iter()
-            .map(|(_, words)| words)
-            .collect();
-        let left: Vec<String> = self
+        let left: HashSet<String> = self
             .comments_left(&source)?
             .into_iter()
-            .map(|(_, words)| words)
+            .map(|(id, _)| id)
             .collect();
-        Ok((without_closed(text, &all, &left), files))
+        let (all, kept): (Vec<String>, Vec<bool>) = source
+            .comments(&self.connection)?
+            .into_iter()
+            .map(|(comment, words)| (words, left.contains(&comment.discussion_id)))
+            .unzip();
+        Ok((without_closed(text, &all, &kept), files))
     }
 
     /// The files of the message that `changes` sends again; none for a fresh Send, whose
@@ -1785,6 +1829,15 @@ impl Workspace {
         }
         let artifact = self.artifact(&changes.artifact_id, Some(&changes.version_id))?;
         let count = counted(comments.len());
+        let lines = comments
+            .iter()
+            .map(|(id, words)| {
+                Ok(match self.said_about(id)? {
+                    Some(about) => format!("{words} ({about})"),
+                    None => words.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
         let mut text = changes
             .typed()
             .map_or_else(String::new, |words| format!("{words}\n\n"));
@@ -1792,8 +1845,23 @@ impl Workspace {
             "Make {count} to {} v{}:",
             artifact.title, artifact.version.number
         ));
-        text.push_str(&numbered(comments.iter().map(|(_, words)| words)));
+        text.push_str(&numbered(lines.iter()));
         Ok(text)
+    }
+
+    /// The part and screen a comment sits on, as the message says them behind its words.
+    fn said_about(&self, discussion_id: &str) -> Result<Option<String>, Error> {
+        let waiting = crate::design_waiting::place_of(&self.connection, discussion_id)?;
+        let pinned = match waiting {
+            Some(pinned) => Some(pinned),
+            None if crate::discussions::exists(&self.connection, discussion_id)? => self
+                .discussion(discussion_id, 1, 0)?
+                .discussion
+                .file
+                .map(|file| file.pinned),
+            None => None,
+        };
+        Ok(pinned.and_then(|pinned| about(&pinned.locator)))
     }
 
     /// The Sends of a Design and where each stands, in a fixed number of reads.

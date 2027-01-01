@@ -223,6 +223,14 @@ pub(crate) fn to_send(
         .map(|row| (row.words, row.reply)))
 }
 
+/// Where a waiting comment or reply sits.
+pub(crate) fn place_of(
+    conn: &Connection,
+    discussion_id: &str,
+) -> Result<Option<FileRevisionRef>, Error> {
+    Ok(find(conn, discussion_id)?.map(|row| row.pinned))
+}
+
 /// The place of the waiting comment that the Send of `request_id` carries.
 pub(crate) fn carried_place(
     conn: &Connection,

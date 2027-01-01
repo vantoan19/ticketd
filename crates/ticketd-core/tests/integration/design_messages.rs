@@ -760,6 +760,91 @@ fn on_a_part(screen: &str) -> FileLocator {
 }
 
 #[test]
+fn the_message_says_which_part_and_screen_each_comment_is_about() {
+    let mut desk = desk();
+    let design = desk.artifact("checkout", ArtifactType::Design);
+    let on = |words: &str| match on_a_part("bag") {
+        FileLocator::Design {
+            screen,
+            title,
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => FileLocator::Design {
+            screen,
+            state: None,
+            flow: None,
+            step: None,
+            title,
+            selector: None,
+            words: words.into(),
+            control: false,
+            x,
+            y,
+            width,
+            height,
+            wish: None,
+        },
+        _ => unreachable!(),
+    };
+    let discussion_ids: Vec<String> = [
+        (on("Pay"), "Too small"),
+        (on("Whole screen"), "Too busy"),
+        (on("Area"), "Too empty"),
+        (FileLocator::Whole, "Too slow"),
+    ]
+    .into_iter()
+    .map(|(at, said)| {
+        desk.workspace
+            .start_artifact_discussion(&design.id, &design.version.id, "bag.html", &at, said, None)
+            .unwrap()
+            .id
+    })
+    .collect();
+    let mut changes = DesignChanges {
+        artifact_id: design.id.clone(),
+        version_id: design.version.id.clone(),
+        discussion_ids: discussion_ids.clone(),
+        ..DesignChanges::default()
+    };
+    desk.workspace
+        .prepare_design_changes("send", &desk.chat, &changes)
+        .unwrap();
+    let text = desk
+        .workspace
+        .design_changes_message("send", &changes)
+        .unwrap();
+    assert_eq!(
+        text,
+        "Make these 4 changes to Checkout v1:\n1. Too small (Pay, Bag)\n2. Too busy (Bag)\n\
+         3. Too empty (an area of Bag)\n4. Too slow"
+    );
+    desk.workspace
+        .save_chat_input(Some("send"), &desk.chat, &text)
+        .unwrap();
+
+    // Sent again without a comment closed since, the others keep theirs.
+    desk.workspace
+        .set_discussion_resolved(&discussion_ids[0], true)
+        .unwrap();
+    changes = DesignChanges {
+        artifact_id: design.id.clone(),
+        version_id: design.version.id.clone(),
+        again: Some("send".into()),
+        ..DesignChanges::default()
+    };
+    assert_eq!(
+        desk.workspace
+            .design_changes_message("again", &changes)
+            .unwrap(),
+        "Make these 3 changes to Checkout v1:\n1. Too busy (Bag)\n\
+         2. Too empty (an area of Bag)\n3. Too slow"
+    );
+}
+
+#[test]
 fn an_agent_is_told_places_in_pixels_or_as_a_share_of_the_screen() {
     // The list says Bag is 390 by 844 pixels, and nothing about a screen it no longer has.
     for (screen, place) in [
