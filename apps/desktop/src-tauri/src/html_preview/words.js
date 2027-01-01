@@ -76,8 +76,9 @@ function previewWords({ nonce, parentOrigin }, doc = document) {
     span.setAttribute("contenteditable", "plaintext-only");
     span.setAttribute("role", "textbox");
     span.setAttribute("aria-label", "Text");
+    // pre-wrap: else the engine writes a typed space as a no-break one, which is kept.
     span.style.cssText =
-      "-webkit-user-select:text;user-select:text;cursor:text;outline:2px solid #2563eb;outline-offset:2px;border-radius:2px";
+      "white-space:pre-wrap;-webkit-user-select:text;user-select:text;cursor:text;outline:2px solid #2563eb;outline-offset:2px;border-radius:2px";
     span.textContent = words;
     const lead = doc.createTextNode(before);
     const trail = doc.createTextNode(after);

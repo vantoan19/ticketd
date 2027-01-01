@@ -6,7 +6,7 @@
 //! from a loopback preview and reach no other address and no part of ticketd.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 #[cfg(windows)]
@@ -28,6 +28,38 @@ const BLANK: &str = "about:blank";
 /// A window can drop an address it is sent to while it is still leaving a page, and
 /// the next document can keep the old theme. What has not arrived by now is sent again.
 const SEND_AGAIN: Duration = Duration::from_secs(2);
+
+/// Where the window may go, and what the page being drawn did about it.
+#[derive(Default)]
+struct Gate {
+    /// The only address prefix the window may go to: the current page's origin.
+    origin: String,
+    /// The address of the page being drawn.
+    page: String,
+    /// How often the window was sent to `page`, and how often it went there.
+    sent: u32,
+    went: u32,
+    /// The page tried to go to a website.
+    elsewhere: bool,
+}
+
+impl Gate {
+    /// Whether the window may go there, noting what the page does on its own.
+    fn asks(&mut self, url: &Url) -> bool {
+        let allowed = may_go(url, &self.origin);
+        if url.as_str() == self.page {
+            self.went += 1;
+        } else if !allowed && matches!(url.scheme(), "http" | "https") {
+            self.elsewhere = true;
+        }
+        allowed
+    }
+
+    /// Whether the page reloaded itself or set out for a website.
+    fn left(&self) -> bool {
+        self.elsewhere || self.went > self.sent
+    }
+}
 
 /// One picture to take.
 pub struct Shot {
@@ -73,32 +105,28 @@ impl std::fmt::Display for Missed {
 /// Where the window may go. WebView2 asks this for the top document only; WKWebView
 /// asks for frames too and does not say which, so there a page's own `data:` and
 /// `blob:` frames pass, under the policy of the page that made them.
-fn may_go(url: &Url, origin: &Mutex<String>) -> bool {
+fn may_go(url: &Url, origin: &str) -> bool {
     match url.scheme() {
         "about" => matches!(url.as_str(), BLANK | "about:srcdoc"),
         "data" | "blob" => cfg!(target_os = "macos"),
-        _ => {
-            let origin = origin.lock().unwrap_or_else(PoisonError::into_inner);
-            !origin.is_empty() && url.as_str().starts_with(origin.as_str())
-        }
+        _ => !origin.is_empty() && url.as_str().starts_with(origin),
     }
 }
 
 /// The unseen window. Dropping it closes it.
 pub struct PictureWindow<R: Runtime> {
     window: WebviewWindow<R>,
-    /// The only address prefix the window may go to: the current page's origin.
-    allowed: Arc<Mutex<String>>,
-    /// The last thing asked of the page went unanswered.
-    silent: AtomicBool,
+    gate: Arc<Mutex<Gate>>,
+    /// The last page asked for did not draw, so it may still be running.
+    unfinished: AtomicBool,
 }
 
 impl<R: Runtime> Drop for PictureWindow<R> {
     fn drop(&mut self) {
-        // WebKit keeps the process of a closed page running while a question to it
-        // waits for an answer, so a page that hangs would heat the computer until
-        // ticketd quits.
-        if self.silent.load(Ordering::Relaxed)
+        // A page that hangs or keeps reloading outlives its window: WebKit keeps its
+        // process while a question to it waits for an answer, and gives the next
+        // window for that address the same process, which then never answers.
+        if self.unfinished.load(Ordering::Relaxed)
             && let Err(error) = platform::end_page_process(&self.window)
         {
             tracing::debug!(%error, "could not end the picture window's page");
@@ -112,8 +140,8 @@ impl<R: Runtime> Drop for PictureWindow<R> {
 impl<R: Runtime> PictureWindow<R> {
     /// Opens the window. `label` must be one that no capability names.
     pub fn open(app: &AppHandle<R>, label: &str) -> Result<Self, String> {
-        let allowed = Arc::new(Mutex::new(String::new()));
-        let gate = Arc::clone(&allowed);
+        let gate = Arc::new(Mutex::new(Gate::default()));
+        let asked = Arc::clone(&gate);
         let blank: Url = BLANK.parse().map_err(|_| "No blank page.".to_owned())?;
         let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(blank))
             .title("ticketd pictures")
@@ -124,7 +152,12 @@ impl<R: Runtime> PictureWindow<R> {
             .initialization_script_for_all_frames(SCRIPT)
             // A Design's page is given no camera, microphone or anything else.
             .on_permission_request(|_, _| tauri::webview::PermissionResponse::Deny)
-            .on_navigation(move |url| may_go(url, &gate))
+            .on_navigation(move |url| {
+                asked
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .asks(url)
+            })
             .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
             .on_download(|_, _| false);
         // macOS orders it in itself, transparent first, so it is never seen.
@@ -153,8 +186,8 @@ impl<R: Runtime> PictureWindow<R> {
         let window = builder.build().map_err(|error| error.to_string())?;
         let picture = Self {
             window,
-            allowed,
-            silent: AtomicBool::new(false),
+            gate,
+            unfinished: AtomicBool::new(false),
         };
         platform::prepare(&picture.window)?;
         Ok(picture)
@@ -188,7 +221,24 @@ impl<R: Runtime> PictureWindow<R> {
         })
     }
 
+    fn gate(&self) -> MutexGuard<'_, Gate> {
+        self.gate.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     async fn draw(&self, shot: &Shot) -> Result<(), Missed> {
+        self.unfinished.store(true, Ordering::Relaxed);
+        let drawn = self.load(shot).await;
+        match drawn {
+            Ok(()) => {
+                self.unfinished.store(false, Ordering::Relaxed);
+                Ok(())
+            }
+            Err(Missed::NotDrawn(_)) if self.gate().left() => Err(Missed::NotDrawn("left")),
+            Err(missed) => Err(missed),
+        }
+    }
+
+    async fn load(&self, shot: &Shot) -> Result<(), Missed> {
         let started = Instant::now();
         self.go(BLANK)?;
         self.wait_for(
@@ -200,7 +250,11 @@ impl<R: Runtime> PictureWindow<R> {
         .await?;
         platform::frame(&self.window, shot).map_err(Missed::Failed)?;
         let origin = shot.url.origin().ascii_serialization();
-        *self.allowed.lock().unwrap_or_else(PoisonError::into_inner) = format!("{origin}/");
+        *self.gate() = Gate {
+            origin: format!("{origin}/"),
+            page: shot.url.as_str().to_owned(),
+            ..Gate::default()
+        };
         self.go(shot.url.as_str())?;
         // A page that sent itself to a `data:` or `blob:` document is not pictured.
         let drawn = format!(
@@ -218,13 +272,19 @@ impl<R: Runtime> PictureWindow<R> {
         match tokio::time::timeout(SNAPSHOT_TIMEOUT, receiver).await {
             Ok(Ok(result)) => result.map_err(Missed::Failed),
             Ok(Err(_)) | Err(_) => {
-                self.silent.store(true, Ordering::Relaxed);
+                self.unfinished.store(true, Ordering::Relaxed);
                 Err(Missed::NotDrawn("no snapshot"))
             }
         }
     }
 
     fn go(&self, url: &str) -> Result<(), Missed> {
+        {
+            let mut gate = self.gate();
+            if url == gate.page {
+                gate.sent += 1;
+            }
+        }
         let url = url
             .parse()
             .map_err(|_| Missed::Failed("The page address is invalid.".to_owned()))?;
@@ -248,7 +308,6 @@ impl<R: Runtime> PictureWindow<R> {
             .await
             .ok()
             .and_then(Result::ok);
-        self.silent.store(answer.is_none(), Ordering::Relaxed);
         Ok(answer)
     }
 

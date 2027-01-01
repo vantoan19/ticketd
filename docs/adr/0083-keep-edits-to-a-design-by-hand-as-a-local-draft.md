@@ -32,3 +32,10 @@ Turning a control (ADR 0066) is one more edit of the draft: the property's value
 screen's page, from what it said to what was chosen. It goes onto a newer version while
 the property still says the same, and otherwise the person decides. Cancel in the panel
 of controls takes the steps it made out of the draft and leaves every other step.
+
+## Amendment, 2027-01-01: a draft always reads
+
+An edit the current version leaves no room for, such as removing a section title that
+now holds screens, waits for the person, who can only take theirs. A place written
+down along with a move is let go instead. A draft that cannot be read for another
+reason says so and can be discarded.

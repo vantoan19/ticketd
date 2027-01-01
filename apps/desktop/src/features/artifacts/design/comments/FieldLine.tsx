@@ -9,6 +9,7 @@ export function FieldLine({
   children,
   actions,
   wrap,
+  short,
   hold,
 }: {
   /** A harness's mark, an Agent's face or an icon. */
@@ -19,6 +20,8 @@ export function FieldLine({
   actions?: ReactNode;
   /** The words may take a second line: they say what to do. */
   wrap?: boolean;
+  /** Only as wide as what it says, with its words cut short. */
+  short?: boolean;
   /** What keeps a line that leaves by itself while somebody is at it. */
   hold?: HTMLAttributes<HTMLDivElement>;
 }) {
@@ -28,6 +31,7 @@ export function FieldLine({
       role="status"
       className="design-line"
       data-wrap={wrap || undefined}
+      data-short={short || undefined}
     >
       {mark}
       <p>{children}</p>

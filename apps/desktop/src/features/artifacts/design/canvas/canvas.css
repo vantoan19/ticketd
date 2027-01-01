@@ -945,6 +945,19 @@
 .artifact-tab-bar .design-header-actions {
   flex: none;
 }
+/* Beside a Chat, Play is a plain icon among the others. */
+.artifact-tab [data-play-button] {
+  width: 28px;
+  min-width: 28px;
+  padding: 0;
+  color: var(--icon-foreground);
+  background: transparent;
+  box-shadow: none;
+}
+.artifact-tab [data-play-button]:hover {
+  color: var(--foreground);
+  background: var(--ghost-hover);
+}
 @container artifact-main (width < 600px) {
   .artifacts-viewer [data-play-button],
   .artifacts-viewer [data-tweaks-button] {

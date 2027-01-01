@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import type { DesignHand } from "@/lib/api/design-hand";
 import {
   cleanup,
   fireEvent,
@@ -111,7 +112,7 @@ const found = (id: string, value: string | null) => ({
 function backend({ controls = design.controls as object[] } = {}) {
   let kept: object[][] = [];
   const calls: [string, Record<string, unknown>][] = [];
-  const hand = () =>
+  const hand = (): DesignHand | null =>
     kept.length
       ? {
           artifact_id: "a",
@@ -119,7 +120,10 @@ function backend({ controls = design.controls as object[] } = {}) {
           version_number: 1,
           carried_from: null,
           choices: [],
-          steps: [...kept],
+          by: null,
+          was: {},
+          buttons: [],
+          steps: [...kept] as DesignHand["steps"],
           redo: false,
         }
       : null;

@@ -4,14 +4,15 @@
 //! the list of screens: each names its kind, what it changes and what it expects to
 //! find there. Saving changes the text of the list and nothing else.
 
-use std::{fs, io::Read as _, path::Path};
+use std::collections::{BTreeMap, BTreeSet};
+use std::{fs, path::Path};
 
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    ARTIFACT_DESIGN_MEMBER, CombineChoice, CombineSide, DesignPosition, MANIFEST_BYTES,
+    CombineChoice, CombineSide, DesignPosition, MANIFEST_BYTES,
     hand_carry::{Carried, Decisions},
     list, parse,
 };
@@ -145,6 +146,12 @@ pub struct DesignHand {
     pub carried_from: Option<u32>,
     /// What both sides changed, for the person to decide. Nothing is saved before.
     pub choices: Vec<CombineChoice>,
+    /// Who saved the current version; absent for a person.
+    pub by: Option<String>,
+    /// By choice: the words as they were before both changes, where words were changed.
+    pub was: BTreeMap<String, String>,
+    /// The choices that are about the words of a button.
+    pub buttons: BTreeSet<String>,
     /// The steps in effect, oldest first.
     pub steps: Vec<Vec<DesignEdit>>,
     /// Something was undone and can be done again.
@@ -264,6 +271,11 @@ impl Workspace {
             number(&draft.version_id)?
         };
         let version_number = number(&current)?.ok_or_else(|| refused("the version is gone"))?;
+        let by = self
+            .artifact(artifact_id, Some(&current))?
+            .version
+            .origin
+            .agent();
         // Everything in it is there already, such as after a save that was cut off.
         if carried.steps.is_empty() && carried.choices.is_empty() && !redo {
             return Ok(None);
@@ -274,6 +286,9 @@ impl Workspace {
             version_number,
             carried_from,
             choices: carried.choices,
+            by,
+            was: carried.was,
+            buttons: carried.buttons,
             steps: carried.steps,
             redo,
         }))
@@ -286,6 +301,8 @@ impl Workspace {
             return Ok(Carried {
                 steps: draft.kept().to_vec(),
                 choices: Vec::new(),
+                was: BTreeMap::new(),
+                buttons: BTreeSet::new(),
             });
         }
         self.carry_design_hand(
@@ -321,8 +338,8 @@ impl Workspace {
         };
         draft.steps.truncate(draft.done);
         let carried = self.carried(artifact_id, version_id, &draft)?;
-        let (text, members) = self.design_list_text(artifact_id, version_id)?;
-        let before = applied(&text, &carried.steps)?;
+        let files = self.hand_files(artifact_id, version_id)?;
+        let before = applied(&files.list()?, &carried.steps)?;
         let after = apply(&before, &edits)?;
         check(&before, &after)?;
         offered(&after, &edits)?;
@@ -330,11 +347,9 @@ impl Workspace {
             .iter()
             .any(|edit| matches!(edit, DesignEdit::Text { .. } | DesignEdit::Value { .. }))
         {
-            let version = self.artifact(artifact_id, Some(version_id))?.version;
-            debug_assert_eq!(version.members.len(), members.len());
             let mut steps = carried.steps;
             steps.push(edits.clone());
-            self.worded_pages(&version.members, &steps)?;
+            self.worded_pages(&files, &steps)?;
         }
         draft.steps.push(edits);
         draft.done = draft.steps.len();
@@ -448,17 +463,16 @@ impl Workspace {
         if steps.is_empty() {
             return Err(refused("there is nothing to save"));
         }
-        let (text, members) = self.design_list_text(artifact_id, &current)?;
-        let text = applied(&text, steps)?;
-        let version = self.artifact(artifact_id, Some(&current))?.version;
-        let mut pages = self.worded_pages(&version.members, steps)?;
-        pages.insert(ARTIFACT_DESIGN_MEMBER.into(), text.into_bytes());
+        let files = self.hand_files(artifact_id, &current)?;
+        let text = applied(&files.list()?, steps)?;
+        let pages = self.worded_pages(&files, steps)?;
+        let (made, primary) = files.made(pages, text);
         let folder = tempfile::tempdir()?;
-        let members = members
+        let members = made
             .into_iter()
             .enumerate()
-            .map(|(at, (name, role))| {
-                let source = match pages.get(&name) {
+            .map(|(at, (name, role, bytes))| {
+                let source = match bytes {
                     Some(bytes) => {
                         // A version keeps the file's own name, which says what it is.
                         let own = folder.path().join(at.to_string());
@@ -482,7 +496,7 @@ impl Workspace {
             ArtifactRevision {
                 expected_version_id: current,
                 members,
-                primary: None,
+                primary,
                 agent: None,
                 note: Some(note.to_owned()),
             },
@@ -562,31 +576,6 @@ impl Workspace {
                 .iter()
                 .any(|attempt| attempt.state == ArtifactAttemptState::Writing))
     }
-
-    /// The text of a version's list of screens, and the names and roles of its members.
-    pub(super) fn design_list_text(
-        &self,
-        artifact_id: &str,
-        version_id: &str,
-    ) -> Result<(String, Vec<(String, String)>), Error> {
-        let version = self.artifact(artifact_id, Some(version_id))?.version;
-        let member = version
-            .members
-            .iter()
-            .find(|member| member.name == ARTIFACT_DESIGN_MEMBER)
-            .filter(|member| member.size_bytes <= MANIFEST_BYTES)
-            .ok_or_else(|| refused("this version has no list of screens to change"))?;
-        let mut text = String::new();
-        self.open_member(member)?
-            .take(MANIFEST_BYTES)
-            .read_to_string(&mut text)?;
-        let members = version
-            .members
-            .into_iter()
-            .map(|member| (member.name, member.role))
-            .collect();
-        Ok((text, members))
-    }
 }
 
 fn refused(why: &str) -> Error {
@@ -594,7 +583,7 @@ fn refused(why: &str) -> Error {
 }
 
 /// The list after an edit must be read as well as before it.
-fn check(before: &str, after: &str) -> Result<(), Error> {
+pub(super) fn check(before: &str, after: &str) -> Result<(), Error> {
     if after.len() as u64 > MANIFEST_BYTES {
         return Err(refused("the list of screens would be larger than 256 KiB"));
     }

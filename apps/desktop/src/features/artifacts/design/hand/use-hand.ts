@@ -59,6 +59,8 @@ export function useHand({
   const saved = useRef<string>(undefined);
   const spent = savedFrom === versionId;
   const [saving, setSaving] = useState(false);
+  /** Why the draft of this Design could not be read. */
+  const [unreadable, setUnreadable] = useState<string>();
   /** The panel was closed with these choices in it. */
   const [closed, setClosed] = useState("");
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -76,9 +78,20 @@ export function useHand({
     queue.current = queue.current.then(() => {
       if (saved.current === versionId) return;
       return designHand.get(artifactId).then(
-        (hand) => current && take(hand),
+        (hand) => {
+          if (!current) return;
+          setUnreadable(undefined);
+          take(hand);
+        },
         // The Design reads without its draft, and cannot be edited.
-        () => {},
+        (error: unknown) => {
+          if (!current) return;
+          const { sentence } = describeFailure(
+            error,
+            "read your edits by hand",
+          );
+          setUnreadable(sentence);
+        },
       );
     });
     return () => {
@@ -194,14 +207,16 @@ export function useHand({
   });
   const actions = useMemo<HandActions>(
     () => ({
-      line:
-        said?.kind === "failed"
+      line: unreadable
+        ? { kind: "unreadable", words: unreadable }
+        : said?.kind === "failed"
           ? said
           : (words && !spent) || choices.length
             ? { kind: "draft", words }
             : said,
       choices,
       number: here ? hand!.version_number : null,
+      draft: here ? hand! : null,
       reviewing,
       review: (open) => setClosed(open ? "" : question),
       decide: (choice, side) =>
@@ -237,10 +252,12 @@ export function useHand({
       discard: () =>
         run(async () => {
           await designHand.discard(artifactId);
+          setUnreadable(undefined);
           take(null);
         }, "discard these changes"),
     }),
     [
+      unreadable,
       said,
       words,
       saving,

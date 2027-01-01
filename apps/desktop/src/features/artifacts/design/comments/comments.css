@@ -589,7 +589,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.design-tray li span {
+.design-tray li span,
+.design-tray-part {
   color: var(--muted-foreground);
 }
 
