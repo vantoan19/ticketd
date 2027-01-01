@@ -249,8 +249,7 @@ function Places({
     const screen = screenOf(id);
     if (preview.screens.has(screen)) return "ready";
     if (contents.has(screen)) return "loading";
-    if (detail.state !== "writing")
-      return had.has(screen) ? "kept" : "missing";
+    if (detail.state !== "writing") return had.has(screen) ? "kept" : "missing";
     return screen === detail.missing[0] ? "writing" : "planned";
   };
   return (

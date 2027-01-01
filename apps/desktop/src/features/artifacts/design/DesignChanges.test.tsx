@@ -118,18 +118,18 @@ const harnesses = {
 function open(given = marks(), at?: string) {
   render(
     <ChatClientContext value={harnesses}>
-    <TestReads>
-      <PreviewDiscussionContext.Provider
-        value={{ onFacts: vi.fn(), marks: given }}
-      >
-        <DesignViewer
-          artifactId="a"
-          versionId="v2"
-          member="index.html"
-          screen={at}
-        />
-      </PreviewDiscussionContext.Provider>
-    </TestReads>
+      <TestReads>
+        <PreviewDiscussionContext.Provider
+          value={{ onFacts: vi.fn(), marks: given }}
+        >
+          <DesignViewer
+            artifactId="a"
+            versionId="v2"
+            member="index.html"
+            screen={at}
+          />
+        </PreviewDiscussionContext.Provider>
+      </TestReads>
     </ChatClientContext>,
   );
 }
