@@ -94,7 +94,7 @@ fn space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c')
 }
 
-fn collapsed(text: &str) -> String {
+pub(super) fn collapsed(text: &str) -> String {
     text.split(space)
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()

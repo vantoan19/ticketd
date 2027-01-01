@@ -8,7 +8,7 @@ use serde::Serialize;
 use super::{
     ArtifactDesignStatus, DesignDestination, DesignEdit, WordsRefused,
     controls::{find_property, plain},
-    words::{find_words, with_words},
+    words::{collapsed, find_words, with_words},
 };
 use crate::artifacts::ArtifactMember;
 use crate::{Error, Workspace};
@@ -49,7 +49,7 @@ pub(super) fn changed(page: &[u8], edit: &DesignEdit) -> Result<Vec<u8>, Error> 
         } => {
             let at = find_words(page, from, Some(address))
                 .map_err(|_| refused("these words were changed in the meantime"))?;
-            let to = to.split_whitespace().collect::<Vec<_>>().join(" ");
+            let to = collapsed(to);
             if to.is_empty() {
                 return Err(refused("a text cannot be left empty"));
             }

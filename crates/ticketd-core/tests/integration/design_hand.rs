@@ -750,3 +750,34 @@ fn words_follow_a_screen_that_a_newer_version_moved_to_another_file() {
     );
     assert_eq!(desk.contents(&saved, "pay.html"), PAY);
 }
+
+#[test]
+fn a_no_break_space_in_changed_words_stays_one() {
+    let mut desk = desk();
+    let price = "<p>12&nbsp;000&nbsp;€</p>";
+    agent_saves(&mut desk, "one", price, LIST);
+    let version = desk.current().version.id;
+    let from = "12\u{a0}000\u{a0}€";
+    let address = "body > p:nth-of-type(1)";
+    let DesignWords::Editable { file, digest, .. } = desk
+        .workspace
+        .design_words(&desk.design.id, &version, "pay", from, address)
+        .unwrap()
+    else {
+        panic!("not editable");
+    };
+    let edit = DesignEdit::Text {
+        screen: "pay".into(),
+        file,
+        from: from.into(),
+        to: " 13\u{a0}500\u{a0}€  net ".into(),
+        address: address.into(),
+        digest,
+    };
+    desk.keep(vec![edit]);
+    let saved = save(&mut desk);
+    assert_eq!(
+        desk.contents(&saved, "pay.html"),
+        "<p>13\u{a0}500\u{a0}€ net</p>"
+    );
+}
