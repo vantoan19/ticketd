@@ -62,6 +62,8 @@ export type ScreenNodeType = Node<ScreenData, "screen">;
 function words(state: FrameState) {
   if (state === "writing") return "Being written";
   if (state === "planned") return "Not written yet";
+  // The version before has it, and nothing new was written for it.
+  if (state === "kept") return "Not changed";
   return state === "missing" ? "Not written" : "";
 }
 

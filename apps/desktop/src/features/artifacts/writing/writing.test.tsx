@@ -149,6 +149,52 @@ describe("a Design while it is written", () => {
   });
 });
 
+describe("a Design that was stopped", () => {
+  beforeEach(() => {
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1000);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(700);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("says Not written only for screens the version before did not have", async () => {
+    const screenNamed = (title: string) => ({
+      id: title,
+      title,
+      width: 340,
+      height: 648,
+      destination: { file: `${title}.html`, query: "", hash: "" },
+    });
+    const list = (names: string[]) => ({
+      screens: names.map(screenNamed),
+      states: [],
+      flows: [],
+    });
+    mockIPC((command) => {
+      if (command === "artifact_attempt")
+        return {
+          ...attempt,
+          reason: "stopped",
+          parts: [],
+          files: [],
+          design: list(["Bag", "Payment", "Receipt"]),
+          chat: null,
+        };
+      if (command === "artifact_design")
+        return { status: "ready", design: list(["Bag", "Payment"]) };
+      return null;
+    });
+    renderWithReads(
+      <AttemptStage attempt={attempt} view={view} {...actions}>
+        <p>Current</p>
+      </AttemptStage>,
+    );
+    await waitFor(() =>
+      expect(screen.getAllByText("Not changed")).toHaveLength(2),
+    );
+    expect(screen.getAllByText("Not written")).toHaveLength(1);
+  });
+});
+
 describe("a version that wasn’t saved", () => {
   it("says what is safe after a full disk and saves again", async () => {
     const asked = notSaved();
