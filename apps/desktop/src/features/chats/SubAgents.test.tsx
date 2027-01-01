@@ -167,7 +167,7 @@ test("each Sub-agent keeps its newest available screenshot from work through com
   ).toBeTruthy();
   available.add(ids[3]!);
   act(() => client.push(chat.chat.id, pictures[3]!));
-  await screen.findByRole("button", screenshot(DEMO.docs), undefined, {
+  await screen.findByRole("button", screenshot(DEMO.docs), {
     timeout: 4000,
   });
   fireEvent.click(first);
