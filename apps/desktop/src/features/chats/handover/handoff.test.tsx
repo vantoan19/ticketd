@@ -967,6 +967,22 @@ test("a shortened omission list explains that it does not show every earlier mes
   ).toBeTruthy();
 });
 
+test("the preview identifies the destination account before sending", async () => {
+  const plain = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+  });
+  const { user, pickReviewer, sendHandover } = await open({
+    preview: async (input) => {
+      const result = await plain.previewHandover!(input);
+      return { ...result, to: { ...result.to, account: "Retry QA account" } };
+    },
+  });
+  await pickReviewer();
+  await user.click(screen.getByRole("button", { name: "What Reviewer gets" }));
+  expect(await screen.findByText("Account: Retry QA account")).toBeTruthy();
+  expect(sendHandover).not.toHaveBeenCalled();
+});
+
 test("the preview identifies different service choices and checks it could not make", async () => {
   const plain = createMockChatClient({
     chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
@@ -1008,6 +1024,7 @@ test("the preview identifies different service choices and checks it could not m
   const access = await screen.findByRole("region", {
     name: "Reviewer can also open",
   });
+  expect(screen.queryByText(/^Account: /)).toBeNull();
   expect(access.textContent).toContain(
     "Read: Allow · Send: Ask · Delete: Block",
   );

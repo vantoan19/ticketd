@@ -492,6 +492,11 @@ export function Gets({
           {(refreshing || (problem && !emptyExcerpt)) && (
             <p role="status">{refreshing ? "Refreshing preview…" : problem}</p>
           )}
+          {!editingOnly && preview?.to.account && (
+            <p className="handover-records-note wrap-anywhere">
+              Account: {preview.to.account}
+            </p>
+          )}
           {preview && (!editingOnly || hasEdits) && (
             <SentWith
               chat={chat}
