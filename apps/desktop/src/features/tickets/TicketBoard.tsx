@@ -1772,23 +1772,27 @@ const BoardCard = memo(function BoardCard({
               className="board-card-top"
               data-tag-disclosure={!!describedPrimary || undefined}
             >
-              <Reference>{ticket.reference}</Reference>{" "}
-              <span className="sr-only">
-                {/* A Project's own columns say the card's own word. */}
-                {showsOwnStatus
-                  ? ticket.status
-                  : (ticket.project_status?.name ?? ticket.status)}
-              </span>{" "}
-              {ownStatus && (
-                <span className="board-card-own">
-                  {ownStatus}
-                  {becomes && (
-                    <>
-                      {" → "}
-                      <b>{becomes}</b>
-                    </>
-                  )}
+              {ownStatus ? (
+                <span className="board-card-identity">
+                  <Reference>{ticket.reference}</Reference>{" "}
+                  <span className="sr-only">{ticket.status}</span>{" "}
+                  <span className="board-card-own">
+                    {ownStatus}
+                    {becomes && (
+                      <>
+                        {" → "}
+                        <b>{becomes}</b>
+                      </>
+                    )}
+                  </span>
                 </span>
+              ) : (
+                <>
+                  <Reference>{ticket.reference}</Reference>{" "}
+                  <span className="sr-only">
+                    {ticket.project_status?.name ?? ticket.status}
+                  </span>
+                </>
               )}
               {primary?.icon || (!primary && primaryHasIcons && !ownStatus) ? (
                 <span aria-hidden className="ticket-tag-icon-slot" />

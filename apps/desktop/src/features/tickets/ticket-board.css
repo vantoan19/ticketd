@@ -892,29 +892,29 @@
   border-radius: var(--radius-segment);
 }
 
-/* A card's own status word, after its reference, where the columns are kinds. */
+/* The separator follows the step rather than the reference. The clip
+   hides it when the step starts at the left edge of a new line. */
+.board-card-identity {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  overflow: clip;
+}
 .board-card-own {
+  position: relative;
   min-width: 0;
   overflow-wrap: anywhere;
+  white-space: normal;
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
 .board-card-own::before {
+  position: absolute;
+  inset-inline-end: calc(100% + 2px);
   content: "·";
-  margin-inline-end: 6px;
-}
-.board-card-top:has(.board-card-own) {
-  flex-wrap: wrap;
-}
-/* The name can continue under its reference when the type and Agent are present. */
-.board-card-container:has(> .board-card-type)
-  .board-card-top:has(.board-card-own) {
-  align-items: baseline;
-  flex-wrap: wrap;
-}
-.board-card-container:has(> .board-card-type) .board-card-own {
-  overflow-wrap: anywhere;
-  white-space: normal;
 }
 
 /* Keep the column name readable when its controls share the header. */

@@ -377,7 +377,13 @@ export function layoutBoardColumns(
     total(counts, column) {
       if (column.waiting) return count(counts);
       const total = source.total(counts, column);
-      return !source.defaultColumn && column.kind === waiting.kind
+      const ordinaryTodo =
+        column.id === column.kind && column.kind === waiting.kind;
+      const separated =
+        source.defaultColumn &&
+        layout.scope === "workspace" &&
+        counts.unmapped_statuses;
+      return ordinaryTodo && !separated
         ? Math.max(0, total - count(counts))
         : total;
     },
