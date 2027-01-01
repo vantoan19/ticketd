@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { agentsClient } from "@/features/agents/client";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import {
   act,
@@ -205,6 +206,19 @@ describe("what a new version changed", () => {
       name: "Codex",
     });
     await waitFor(() => expect(mark.querySelector("path")).not.toBeNull());
+  });
+
+  it("draws a Personal Agent's own face where she saved it", async () => {
+    vi.spyOn(agentsClient, "list").mockResolvedValue([
+      { id: "m", name: "Mira", handle: "mira", avatar: "🦊" },
+    ] as never);
+    backend({ by: "Mira" });
+    open();
+    const said = (await line(changes.note)) as HTMLElement;
+
+    await waitFor(() =>
+      expect(said.querySelector(".agent-face")).not.toBeNull(),
+    );
   });
 
   it("says the note, leads to the screen and shows how it was before", async () => {

@@ -11,10 +11,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { AgentFace } from "@/features/agents/AgentFace";
-import { useAgents } from "@/features/discussions/use-agents";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import type { Answerer } from "@/lib/api/design-requests";
 import { Check, ChevronDown } from "@/lib/icons";
+import { useAgentNamed } from "./use-agent-named";
 import type { Send } from "./use-send";
 
 /** A Personal Agent's face, else the harness's mark. */
@@ -27,8 +27,8 @@ export function AnswererMark({
   agentId: string | null;
   name: string;
 }) {
-  const agents = useAgents(!!agentId);
-  const agent = agentId && agents?.find((each) => each.id === agentId);
+  // A Chat of hers is named for her and records no ID here.
+  const agent = useAgentNamed(name, agentId);
   return agent ? (
     <AgentFace agent={agent} size={18} />
   ) : (

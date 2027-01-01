@@ -12,17 +12,21 @@ import {
   type ReactNode,
 } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { AgentFace } from "@/features/agents/AgentFace";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useNow } from "@/lib/use-now";
 import { savedAgo } from "../../history/history-words";
 import { useHarnessNamed } from "../changes/use-harness-named";
+import { useAgentNamed } from "../comments/use-agent-named";
 import type { DesignVersion } from "./use-versions";
 import "./timeline.css";
 
 function Maker({ version }: { version: DesignVersion }) {
   const harness = useHarnessNamed(version.by);
+  const agent = useAgentNamed(version.by);
+  if (agent) return <AgentFace agent={agent} size={18} />;
   if (harness)
     return (
       <HarnessMark
