@@ -90,7 +90,12 @@ function TitleNode({ data }: NodeProps<TitleNodeType>) {
 }
 
 type NoteNodeType = Node<
-  { text: string; fit: number; box: number; editing: Editing | null },
+  {
+    text: string;
+    fit: number;
+    room: number | undefined;
+    editing: Editing | null;
+  },
   "note"
 >;
 
@@ -100,11 +105,10 @@ function NoteNode({ data }: NodeProps<NoteNodeType>) {
     <div
       className="design-note"
       data-keep-size="k"
-      data-note-fit={data.fit}
       style={
         {
           "--note-fit": data.fit,
-          "--note-box": `${data.box}px`,
+          "--note-room": data.room && `${data.room}px`,
         } as CSSProperties
       }
       role="note"
@@ -421,7 +425,7 @@ export function CanvasSurface({
             data: {
               text: note.text,
               fit: note.fit,
-              box: note.height,
+              room: note.room,
               editing:
                 hand.editing?.node === `note:${note.id}` ? hand.editing : null,
             },

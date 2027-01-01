@@ -316,13 +316,19 @@
   /* Never larger than the words fit into the note's box at (arrange.ts). */
   --note-scale: min(var(--k), var(--note-fit));
   width: calc(100% / var(--note-scale));
-  max-height: calc(var(--note-box) / var(--note-scale));
+  max-height: calc(var(--note-room, 100000px) / var(--note-scale));
   overflow: hidden;
   padding: 12px 14px;
   border-radius: var(--radius);
   background: var(--face-yellow);
   box-shadow: var(--shadow-screen);
-  color: var(--paper-ink);
+  /* Under 5px nobody reads them: only the colored area stays. */
+  color: color-mix(
+    in srgb,
+    var(--paper-ink)
+      calc(clamp(0, (var(--note-fit) - 0.38 * var(--k)) * 1000, 1) * 100%),
+    transparent
+  );
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   white-space: pre-wrap;
@@ -342,9 +348,6 @@
 /* From far away a note is a small picture, like the screens. */
 .design-canvas[data-small] .design-note {
   --note-scale: min(2.77, var(--note-fit));
-}
-.design-note[data-blank] {
-  color: transparent;
 }
 .design-left-out {
   min-height: 0;

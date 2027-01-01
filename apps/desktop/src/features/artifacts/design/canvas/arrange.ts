@@ -11,6 +11,8 @@ export type PlacedNote = Rect & {
   text: string;
   /** The largest its letters get, as a factor: above it they leave the box. */
   fit: number;
+  /** The height it may not pass: only where its place leaves it less. */
+  room?: number;
 };
 
 const GAP = 80;
@@ -27,16 +29,23 @@ const NOTE_WIDTH = 390;
 const LARGEST = 2.77;
 /** The note's own sizes at a factor of one: canvas.css `.design-note`. */
 const NOTE = { sides: 28, ends: 24, line: 18, letter: 6.5 };
+/** Words wrap, so a box counts on fewer letters to a line than fit in one. */
+const WRAPPED = 7.4;
 /** Between a note and what stands beside or under it. */
 const NOTE_CLEAR = 20;
 /** What a section's title takes above its place. */
 const TITLE_BAND = 200;
 const TITLE_REACH = 900;
 
-function noteHeight(text: string, width: number, factor: number) {
+function noteHeight(
+  text: string,
+  width: number,
+  factor: number,
+  letter = NOTE.letter,
+) {
   const across = Math.max(
     1,
-    Math.floor((width - NOTE.sides * factor) / (NOTE.letter * factor)),
+    Math.floor((width - NOTE.sides * factor) / (letter * factor)),
   );
   const lines = text
     .split("\n")
@@ -53,7 +62,7 @@ function noteFit(text: string, width: number, height: number) {
   let high = LARGEST;
   for (let step = 0; step < 12; step++) {
     const half = (low + high) / 2;
-    if (noteHeight(text, width, half) <= height) low = half;
+    if (noteHeight(text, width, half, WRAPPED) <= height) low = half;
     else high = half;
   }
   return Math.round(low * 100) / 100;
@@ -74,15 +83,17 @@ const noteAt = (note: DesignNote, x: number, y: number): PlacedNote => {
 
 /**
  * A note that was placed keeps to the room its place leaves: it never lies over
- * a screen or a section's title.
+ * a screen, another note or a section's title.
  */
 function boxed(
   note: PlacedNote,
   screens: PlacedScreen[],
   titles: PlacedTitle[],
+  notes: PlacedNote[],
 ): PlacedNote {
   const taken = [
     ...screens,
+    ...notes.filter((other) => other.id !== note.id),
     ...titles.map(({ x, y }) => ({
       x,
       y: y - TITLE_BAND,
@@ -90,7 +101,7 @@ function boxed(
       height: TITLE_BAND,
     })),
   ];
-  let { width, height } = note;
+  let { width } = note;
   for (const each of taken)
     if (
       each.x > note.x &&
@@ -99,18 +110,25 @@ function boxed(
       each.y + each.height > note.y
     )
       width = Math.max(each.x - note.x - NOTE_CLEAR, 160);
+  let room = Infinity;
   for (const each of taken)
     if (
       each.y > note.y &&
       each.x < note.x + width &&
       each.x + each.width > note.x
     )
-      height = Math.min(height, Math.max(each.y - note.y - NOTE_CLEAR, 40));
-  if (width === note.width && height === note.height) return note;
-  const natural = noteHeight(note.text, width, LARGEST);
-  return natural <= height
-    ? { ...note, width, height: natural }
-    : { ...note, width, height, fit: noteFit(note.text, width, height) };
+      room = Math.min(room, Math.max(each.y - note.y - NOTE_CLEAR, 40));
+  if (noteHeight(note.text, width, LARGEST, WRAPPED) > room)
+    return {
+      ...note,
+      width,
+      height: room,
+      room,
+      fit: noteFit(note.text, width, room),
+    };
+  return width === note.width
+    ? note
+    : { ...note, width, height: noteHeight(note.text, width, LARGEST) };
 }
 
 type Section = { title: string; ids: string[] };
@@ -237,7 +255,7 @@ export function arrange(
     screens,
     titles,
     notes: notes.map((note) =>
-      placed.has(note.id) ? boxed(note, screens, titles) : note,
+      placed.has(note.id) ? boxed(note, screens, titles, notes) : note,
     ),
     sections: listed(design, page, screens, titles),
   };
