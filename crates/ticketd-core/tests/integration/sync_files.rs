@@ -1136,7 +1136,12 @@ fn format_25_reader_keeps_workflow_fields_when_it_edits_existing_records() {
     devices.sync(0);
     devices.sync(1);
 
-    let chosen = "00000000-0000-4000-8000-000000000001";
+    let chosen = super::ticket_type_sync::create_type(
+        &mut devices.workspaces[0],
+        "Bug",
+        ticketd_core::TypeEntries::default(),
+    );
+    devices.sync(0);
     let outcome = "00000000-0000-4000-8000-000000000002";
     let extensions = [
         (
@@ -1267,4 +1272,25 @@ fn format_25_reader_keeps_workflow_fields_when_it_edits_existing_records() {
     }
     let settled = devices.sync(1);
     assert_eq!((settled.uploaded, settled.skipped), (0, 0));
+}
+
+#[test]
+fn format_25_recognizes_ticket_type_definitions() {
+    let file = "\
+---
+kind: ticket_type
+format: 25
+id: 9b039683-8cdf-569c-be97-460352feba4b
+key: bug
+name: Bug
+color: neutral
+position: \"0\"
+---
+";
+    let definition = SyncRecord::parse(file).unwrap();
+    assert_eq!(
+        SyncRecord::parse(&definition.to_markdown()).unwrap(),
+        definition
+    );
+    assert!(definition.to_markdown().contains("format: 25"));
 }
