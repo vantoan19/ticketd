@@ -115,7 +115,7 @@ impl Fixture {
                 turn_id: Some(turn.clone()),
                 owner: ChatOwner::Main,
                 text: reply.into(),
-                complete: true,
+                complete: state == ChatTurnState::Completed,
             },
             ChatObservation::TurnEnded {
                 turn_id: turn,
@@ -450,7 +450,8 @@ fn an_interrupted_text_only_turn_is_recorded_in_the_opening_and_sent_details() {
         let interrupted = BriefSource::Turn(format!("turn-{}", f.said));
         let reviewer = f.agent("Reviewer");
         let handover = f.handover_to(&reviewer);
-        let message = f.claim(&handover, "Pick up the check", &[]);
+        let brief = f.brief(&handover);
+        let message = f.hand_over(&handover, "Pick up the check", &[]);
 
         let opening = f.opening(&message);
         let sent = f.workspace.chat_handover_sent(&handover).unwrap();
@@ -465,7 +466,7 @@ fn an_interrupted_text_only_turn_is_recorded_in_the_opening_and_sent_details() {
         assert!(opening.contains(&stopped.text), "{opening}");
         assert!(!opening.contains("INCOMPLETE-ANSWER"), "{opening}");
         assert!(
-            !f.brief(&handover).sections.iter().any(|section| {
+            !brief.sections.iter().any(|section| {
                 section.kind == BriefKind::Answer
                     && section.body.contains("EARLIER-COMPLETED-ANSWER")
             }),
@@ -1135,6 +1136,10 @@ fn including_a_previously_edited_goal_never_restores_its_original_words() {
 fn nothing_from_before_a_fresh_session_is_offered() {
     let mut f = fixture();
     f.said("OLD-MARKER", "OLD-ANSWER");
+    f.said("OLD-CORRECTION", "Understood.");
+    let reviewer = f.agent("Reviewer");
+    let first = f.handover_to(&reviewer);
+    f.hand_over(&first, "OLD-OPENING", &[]);
     f.observe(vec![ChatObservation::SessionIdentified {
         native_session_id: "fresh".into(),
         origin: ChatSessionOrigin::FreshSession,
@@ -1144,7 +1149,9 @@ fn nothing_from_before_a_fresh_session_is_offered() {
     f.said("New goal", "New answer.");
     let handover = f.handover();
 
-    assert_eq!(bodies(&f.brief(&handover)), ["New goal", "New answer."]);
+    let brief = f.brief(&handover);
+    assert_eq!(bodies(&brief), ["New goal", "New answer."]);
+    assert!(omitted(&brief, BriefOmission::Earlier).is_empty());
 }
 
 #[test]
@@ -1327,8 +1334,10 @@ fn a_file_left_out_is_neither_named_nor_copied_for_the_destination() {
         assert!(listed.iter().any(|section| section.text == body));
     }
     assert!(sent.contains("Fix the double charge"), "{sent}");
+    let listed = format!("{listed:?}");
     for left in ["notes.txt", "trace.log", "SMALL-BYTES"] {
         assert!(!sent.contains(left), "{left}: {sent}");
+        assert!(!listed.contains(left), "{left}: {listed}");
     }
     assert!(
         f.workspace
