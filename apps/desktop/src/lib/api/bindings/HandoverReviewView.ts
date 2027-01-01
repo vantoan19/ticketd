@@ -12,7 +12,7 @@ export type HandoverReviewView = {
 /**
  * Why Continue would be refused as things stand.
  */
-blocker?: HandoverRefusal, to: HandoverParty, draft: string, draft_revision: number, handover_id: string, chat_id: string, destination: HandoverTarget,
+blocker?: HandoverRefusal, to: HandoverParty, draft: string, draft_revision: number, parts: Array<PartVersion>, version: string, handover_id: string, chat_id: string, destination: HandoverTarget,
 /**
  * The destination had a session in this Chat before. It starts fresh all the
  * same, and gets what happened since.
@@ -29,14 +29,4 @@ over: number,
 /**
  * What the person should know first, as it stands now.
  */
-notes: Array<string>,
-/**
- * Everything that can change, each with its own version: `destination`,
- * `account`, `folder`, `assignment`, each section, each linked record and each
- * connected service. Continue names the ones that were read.
- */
-parts: Array<PartVersion>,
-/**
- * Changes when any part does.
- */
-version: string, };
+notes: Array<string>, };

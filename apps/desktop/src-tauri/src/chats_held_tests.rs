@@ -3,14 +3,11 @@
 use ticketd_core::{AgentChanges, AgentHarness, HandoverTiming, RunsWith};
 
 use super::*;
-use crate::chats::{
-    BeginHandoverInput, ContinueHandoverInput, SendHeldInput,
-    handover::{HandoverContinued, HandoverToInput},
-};
+use crate::chats::{BeginHandoverInput, SendHeldInput, handover::HandoverToInput};
 
 impl Fixture {
     /// A Chat handed to Reviewer while each of `waiting` was in its Queue, with a view
-    /// that was open all along. The number is how much that view had been told before Continue.
+    /// that was open all along. The number is how much that view had been told before the send.
     async fn handed_over(&self, waiting: &[&str]) -> (String, Arc<Mutex<Vec<Value>>>, usize) {
         let id = self.chat().await;
         let reviewer = self
@@ -27,60 +24,36 @@ impl Fixture {
             .unwrap()
             .agent
             .id;
+        let (_, seen) = self.open(&id).await;
+        // While the first Turn works, so that both are in the Queue at the handoff.
+        for text in waiting {
+            self.chats.send(&id, text, SendMode::Queue).await.unwrap();
+        }
+        let handover = self
+            .chats
+            .send_handoff(
+                BeginHandoverInput {
+                    cancel_restart: None,
+                    request_id: "begin".into(),
+                    chat_id: id.clone(),
+                    to: HandoverToInput {
+                        agent_id: Some(reviewer),
+                        ..HandoverToInput::default()
+                    },
+                    timing: HandoverTiming::AfterTurn,
+                },
+                "Take over.",
+            )
+            .await
+            .unwrap();
+        settle().await;
+        let told = seen.lock().unwrap().len();
         self.emit(EventKind::TurnEnded {
             turn: turn(),
             outcome: TurnOutcome::Completed,
             submissions: Vec::new(),
         })
         .await;
-        let (_, seen) = self.open(&id).await;
-        let handover = self
-            .chats
-            .begin_handover(BeginHandoverInput {
-                cancel_restart: None,
-                request_id: "begin".into(),
-                chat_id: id.clone(),
-                to: HandoverToInput {
-                    agent_id: Some(reviewer),
-                    ..HandoverToInput::default()
-                },
-                timing: HandoverTiming::Now,
-            })
-            .await
-            .unwrap();
-        wait_until("the review is ready", || {
-            self.core().chat_handover(&handover).unwrap().phase
-                == ticketd_core::HandoverPhase::Review
-        })
-        .await;
-        for text in waiting {
-            self.chats.send(&id, text, SendMode::Auto).await.unwrap();
-        }
-        let draft_revision = self
-            .chats
-            .save_handover_draft(handover.clone(), "Take over.".into())
-            .await
-            .unwrap();
-        let review = self.chats.handover_review(handover.clone()).await.unwrap();
-        settle().await;
-        let told = seen.lock().unwrap().len();
-        let sent = self
-            .chats
-            .continue_handover(
-                ContinueHandoverInput {
-                    request_id: "continue".into(),
-                    handover_id: handover.clone(),
-                    text: "Take over.".into(),
-                    draft_revision,
-                    left_out: Vec::new(),
-                    seen: review.review.parts,
-                    access: Vec::new(),
-                },
-                Vec::new(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(sent, HandoverContinued::Sent);
         wait_until("the handoff is accepted", || {
             self.core().chat_handover(&handover).unwrap().phase
                 == ticketd_core::HandoverPhase::Accepted

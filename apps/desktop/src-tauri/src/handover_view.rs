@@ -340,7 +340,8 @@ pub fn pending(
         to,
         running: false,
         ended: workspace.chat_outgoing_end(&chat.id)?,
-        draft_revision: handover.draft_revision,
+        // The window still asks for it; nothing saves a draft piece by piece now.
+        draft_revision: 0,
         outstanding: Vec::new(),
         refusal: handover.refusal,
         instruction: claimed.then_some(handover.draft),

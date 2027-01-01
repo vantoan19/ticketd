@@ -123,25 +123,20 @@ async fn a_waiting_reply_is_shown_without_its_text_until_the_person_reads_it() {
     let reviewer = f.saved_agent("Reviewer", &[]);
     let id = f.chat().await;
     f.turn_ends("turn-1").await;
-    let first = f.reviews(&id, &builder, "take").await;
-    let draft_revision = f
+    let first = f
         .chats
-        .save_handover_draft(first.clone(), "Take over.".into())
-        .await
-        .unwrap();
-    let review = f.chats.handover_review(first.clone()).await.unwrap();
-    f.chats
-        .continue_handover(
-            crate::chats::ContinueHandoverInput {
-                request_id: "continue".into(),
-                handover_id: first.clone(),
-                text: "Take over.".into(),
-                draft_revision,
-                left_out: Vec::new(),
-                seen: review.review.parts,
-                access: Vec::new(),
+        .send_handoff(
+            crate::chats::BeginHandoverInput {
+                request_id: "take".into(),
+                chat_id: id.clone(),
+                to: HandoverToInput {
+                    agent_id: Some(builder.clone()),
+                    ..HandoverToInput::default()
+                },
+                timing: HandoverTiming::Now,
+                cancel_restart: None,
             },
-            Vec::new(),
+            "Take over.",
         )
         .await
         .unwrap();

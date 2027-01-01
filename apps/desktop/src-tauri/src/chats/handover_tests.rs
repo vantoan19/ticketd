@@ -2,7 +2,9 @@
 
 //! What a person is offered and told while handing a Chat off.
 
-use ticketd_chat_host::{ChatLive, HarnessUsage, Inspection, LoginState, UsageState, UsageWindow};
+use ticketd_chat_host::{
+    ChatLive, HarnessUsage, HostError, Inspection, LoginState, UsageState, UsageWindow,
+};
 use ticketd_core::{AgentChanges, AgentHarness, NewChat, RunsWith};
 
 use super::*;
@@ -147,13 +149,9 @@ fn beginning_writes_the_asking_permission_and_can_be_repeated_but_not_doubled() 
     );
 
     let id = f.workspace.open_chat_handover(&f.chat).unwrap().unwrap().id;
-    f.workspace
-        .save_chat_handover_draft(&id, "Check the retry.")
-        .unwrap();
     let view = review(&f.workspace, &id, |_| ChatLive::idle(), &|_| None).unwrap();
-    assert_eq!(view.draft, "Check the retry.");
     assert_eq!(view.to.agent.unwrap().name, "Reviewer");
-    assert!(!view.review.parts.is_empty());
+    assert!(!view.review.sections.is_empty());
 }
 
 #[test]
@@ -205,37 +203,6 @@ fn a_running_chat_offers_after_the_turn_first_and_keeps_its_queue() {
         ),
         (true, 0, 0, 0, 0)
     );
-}
-
-#[test]
-fn another_destination_is_written_with_its_own_asking_permission() {
-    let mut f = fixture();
-    let request = begin_request(&f.workspace, f.input("first", Some("plan")), &[]).unwrap();
-    f.workspace.begin_chat_handover(&request).unwrap();
-    let reviewer = HandoverToInput {
-        agent_id: Some(f.reviewer.clone()),
-        ..HandoverToInput::default()
-    };
-
-    // The pending handoff is no reason against another destination.
-    let offered = f.choices();
-    assert!(offered.agents.iter().any(|choice| choice.blocker.is_none()));
-    let changed = changed_to(&f.workspace, &f.chat, reviewer, &[]).unwrap();
-
-    assert_eq!(changed.permission.as_deref(), Some("default"));
-}
-
-#[test]
-fn a_review_that_changed_is_answered_with_the_parts_that_did() {
-    let changed = continued::<()>(Err(HostError::Core(ticketd_core::Error::HandoverChanged {
-        changed: vec!["account".into()],
-    })))
-    .unwrap();
-    assert_eq!(
-        serde_json::to_value(changed).unwrap(),
-        serde_json::json!({ "outcome": "changed", "changed": ["account"] })
-    );
-    assert_eq!(continued(Ok(())).unwrap(), HandoverContinued::Sent);
 }
 
 /// What the monitor knows of a Harness, as the new-Chat picker would read it.

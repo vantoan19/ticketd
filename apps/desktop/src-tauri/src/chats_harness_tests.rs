@@ -5,10 +5,8 @@ use ticketd_core::{
     AgentChanges, AgentHarness, ChatListFilter, HandoverPhase, HandoverTiming, RunsWith,
 };
 
-use std::sync::atomic::Ordering;
-
 use super::*;
-use crate::chats::{BeginHandoverInput, ContinueHandoverInput, handover::HandoverToInput};
+use crate::chats::{BeginHandoverInput, handover::HandoverToInput};
 
 impl Fixture {
     /// Hands the Chat to Builder, on `harness` when one is picked, up to the Continue
@@ -20,46 +18,31 @@ impl Fixture {
         harness: Option<&str>,
         request: &str,
     ) {
-        let handover = self
-            .chats
-            .begin_handover(BeginHandoverInput {
-                cancel_restart: None,
-                request_id: request.into(),
-                chat_id: chat.into(),
-                to: HandoverToInput {
-                    agent_id: Some(agent.into()),
-                    harness: harness.map(Into::into),
-                    ..HandoverToInput::default()
-                },
-                timing: HandoverTiming::Now,
-            })
-            .await
-            .unwrap();
-        wait_until("the review is ready", || {
-            self.core().chat_handover(&handover).unwrap().phase
-                == ticketd_core::HandoverPhase::Review
-        })
-        .await;
         self.chats
-            .save_handover_draft(handover.clone(), "Take over.".into())
-            .await
-            .unwrap();
-        let review = self.chats.handover_review(handover.clone()).await.unwrap();
-        self.chats
-            .continue_handover(
-                ContinueHandoverInput {
-                    request_id: format!("continue-{request}"),
-                    handover_id: handover,
-                    text: "Take over.".into(),
-                    draft_revision: review.draft_revision,
-                    left_out: Vec::new(),
-                    seen: review.review.parts,
-                    access: Vec::new(),
+            .send_handoff(
+                BeginHandoverInput {
+                    cancel_restart: None,
+                    request_id: request.into(),
+                    chat_id: chat.into(),
+                    to: HandoverToInput {
+                        agent_id: Some(agent.into()),
+                        harness: harness.map(Into::into),
+                        ..HandoverToInput::default()
+                    },
+                    timing: HandoverTiming::Now,
                 },
-                Vec::new(),
+                "Take over.",
             )
             .await
             .unwrap();
+        wait_until("the message is sent", || {
+            !self
+                .core()
+                .open_chat_handover(chat)
+                .unwrap()
+                .is_some_and(|open| open.phase != HandoverPhase::Accepted)
+        })
+        .await;
         settle().await;
     }
 }
@@ -276,134 +259,32 @@ async fn until_the_destination_has_the_message_the_chat_shows_who_works_in_it() 
     assert_eq!((harness.as_str(), account), ("claude-code", None));
 }
 
-/// Switches the Chat to Claude Code, up to the Continue that sends the message.
+/// Switches the Chat to Claude Code, up to the message being sent.
 async fn switch(f: &Fixture, chat: &str, request: &str) -> String {
-    let (handover, go_on) = reviewed(f, chat, request).await;
-    f.chats
-        .continue_handover(go_on(), Vec::new())
-        .await
-        .unwrap();
-    settle().await;
-    handover
-}
-
-/// A switch to Claude Code that waits for the person, and the Continue they would send.
-async fn reviewed(
-    f: &Fixture,
-    chat: &str,
-    request: &str,
-) -> (String, impl Fn() -> ContinueHandoverInput + use<>) {
     let handover = f
         .chats
-        .begin_handover(BeginHandoverInput {
-            cancel_restart: None,
-            request_id: request.into(),
-            chat_id: chat.into(),
-            to: HandoverToInput {
-                harness: Some("claude-code".into()),
-                ..HandoverToInput::default()
+        .send_handoff(
+            BeginHandoverInput {
+                cancel_restart: None,
+                request_id: request.into(),
+                chat_id: chat.into(),
+                to: HandoverToInput {
+                    harness: Some("claude-code".into()),
+                    ..HandoverToInput::default()
+                },
+                timing: HandoverTiming::Now,
             },
-            timing: HandoverTiming::Now,
-        })
-        .await
-        .unwrap();
-    wait_until("the review is ready", || {
-        f.core().chat_handover(&handover).unwrap().phase == HandoverPhase::Review
-    })
-    .await;
-    f.chats
-        .save_handover_draft(handover.clone(), "Take over.".into())
-        .await
-        .unwrap();
-    let review = f.chats.handover_review(handover.clone()).await.unwrap();
-    let (id, request) = (handover.clone(), format!("continue-{request}"));
-    let go_on = move || ContinueHandoverInput {
-        request_id: request.clone(),
-        handover_id: id.clone(),
-        text: "Take over.".into(),
-        draft_revision: review.draft_revision,
-        left_out: Vec::new(),
-        seen: review.review.parts.clone(),
-        access: Vec::new(),
-    };
-    (handover, go_on)
-}
-
-/// By the wall clock: a planning Turn runs on the app's own runtime, which has no other.
-#[tokio::test]
-async fn the_planning_turn_of_a_handoff_is_followed_through_a_busy_workspace() {
-    let claude = FakeAdapter::claude();
-    let f = Fixture::with_adapters(FakeAdapter::codex(), Some(claude.clone())).await;
-    let planning = || {
-        let core = f.core();
-        let day = core.today_day(chrono::Local::now()).unwrap();
-        core.latest_planning_turn(day).unwrap().unwrap()
-    };
-    f.chats
-        .start_today_planning(
-            Some(ticketd_core::today::PlanningHelper::App { id: "codex".into() }),
-            false,
+            "Take over.",
         )
         .await
         .unwrap();
-    let id = planning().chat_id;
-    f.wait_for_turn(&id, ChatTurnState::Active).await;
-    f.end_turn().await;
-    wait_until("the first plan is made", || planning().state == "finished").await;
-
-    let (_, go_on) = reviewed(&f, &id, "plan").await;
-    f.chats
-        .continue_handover(go_on(), Vec::new())
-        .await
-        .unwrap();
-    wait_until("the message is written", || {
-        claude
-            .written()
-            .iter()
-            .any(|written| matches!(written, Written::Submit(_)))
+    wait_until("the message is sent", || {
+        !matches!(
+            f.core().chat_handover(&handover).unwrap().phase,
+            HandoverPhase::Waiting | HandoverPhase::Review | HandoverPhase::Starting
+        )
     })
     .await;
-    // Longer than it takes whoever follows the Turn to look again.
-    f.storage_locked.store(true, Ordering::SeqCst);
-    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-    f.storage_locked.store(false, Ordering::SeqCst);
-    let submission = claude
-        .written()
-        .into_iter()
-        .find_map(|written| match written {
-            Written::Submit(submission) => Some(submission.submission),
-            _ => None,
-        })
-        .unwrap();
-    let turn = NativeTurnId::new("claude-turn");
-    for kind in [
-        EventKind::TurnStarted {
-            turn: turn.clone(),
-            origin: None,
-        },
-        EventKind::SubmissionEvidence {
-            submission,
-            evidence: DeliveryEvidence::Processing { turn: turn.clone() },
-        },
-    ] {
-        assert!(claude.emit(kind).await);
-        settle().await;
-    }
-    // The same press again, answered again.
-    f.chats
-        .continue_handover(go_on(), Vec::new())
-        .await
-        .unwrap();
-    assert_eq!(planning().state, "working");
-    assert!(
-        claude
-            .emit(EventKind::TurnEnded {
-                turn,
-                outcome: TurnOutcome::Completed,
-                submissions: Vec::new(),
-            })
-            .await
-    );
     settle().await;
-    wait_until("the new plan is made", || planning().state == "finished").await;
+    handover
 }
