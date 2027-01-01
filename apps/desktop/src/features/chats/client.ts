@@ -2085,8 +2085,12 @@ export interface ChatClient {
     original: boolean,
   ): Promise<Uint8Array>;
   listStepPictures(chatId: string): Promise<string[]>;
-  hasLocalFile(id: string, path: string): Promise<boolean>;
+  hasLocalFile(id: string, path: string): Promise<boolean | "ask">;
   previewLocalFile(id: string, path: string): Promise<LocalFilePreview>;
+  previewClickedFile(
+    id: string,
+    path: string,
+  ): Promise<LocalFilePreview | null>;
   /** One bounded unified diff, preferring the captured patch of a Step or files report. */
   fileDiff(id: string, path: string, toolId?: string): Promise<ChatFileDiff>;
   turnChanges(id: string, toolId: string): Promise<TurnChanges>;

@@ -416,6 +416,25 @@ async function runViewport(page, capture, width) {
     name: "src/stall.ts:50",
     exact: true,
   });
+  const scratch = page.getByRole("button", {
+    name: "Open /tmp/retries.txt",
+    exact: true,
+  });
+  await scratch.evaluate((button) => button.click());
+  assert.equal(
+    await page.evaluate(() => window.clearerChats.openedPath),
+    undefined,
+  );
+  await scratch.focus();
+  await page.keyboard.press("Enter");
+  await page.getByText("Retry succeeded after 30 seconds.").waitFor();
+  assert.equal(
+    await page.evaluate(() => window.clearerChats.openedPath),
+    "/tmp/retries.txt",
+  );
+  await assertNoOverflow(page, `${prefix} outside file`);
+  await capture(`${prefix}-06a-scratch-preview`);
+  await page.keyboard.press("Escape");
   await lineLink.focus();
   await page.keyboard.press("Enter");
   const line = page

@@ -728,8 +728,12 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
       ),
     hasLocalFile: async (id, path) =>
       z
-        .boolean()
+        .union([z.boolean(), z.literal("ask")])
         .parse(await call("chat_has_local_file", { chatId: id, path })),
+    previewClickedFile: async (id, path) =>
+      localFilePreviewSchema
+        .nullable()
+        .parse(await call("chat_preview_clicked_file", { chatId: id, path })),
     previewLocalFile: async (id, path) =>
       localFilePreviewSchema.parse(
         await call("chat_preview_local_file", { chatId: id, path }),

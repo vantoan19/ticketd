@@ -104,6 +104,7 @@ export type FileLineOpenHandler = (
   path: string,
   line: number | undefined,
   opener: HTMLElement,
+  activation?: MouseEvent,
 ) => void;
 const FileLineOpener = createContext<FileLineOpenHandler | null>(null);
 
@@ -169,13 +170,15 @@ function FilePathChip({
   const [checked, setChecked] = useState<{
     scope: typeof scope;
     path: string;
+    ask: boolean;
   }>();
   useEffect(() => {
     if (!scope || !open) return;
     let active = true;
     void scope.check(path).then(
       (exists) => {
-        if (active && exists) setChecked({ scope, path });
+        if (active && exists)
+          setChecked({ scope, path, ask: exists === "ask" });
       },
       () => {},
     );
@@ -183,12 +186,35 @@ function FilePathChip({
       active = false;
     };
   }, [scope, path, open]);
-  return open &&
-    (!scope || (checked?.scope === scope && checked.path === path)) ? (
+  const current = checked?.scope === scope && checked?.path === path;
+  if (open && current && checked.ask) {
+    return (
+      <>
+        {children}{" "}
+        <button
+          type="button"
+          className="file-line-chip max-w-full"
+          aria-label={`Open ${path}`}
+          onClick={(event) => {
+            if (event.nativeEvent.isTrusted)
+              open(path, line, event.currentTarget, event.nativeEvent);
+          }}
+        >
+          Open{children !== path && <bdi className="wrap-anywhere">{path}</bdi>}
+          …
+        </button>
+      </>
+    );
+  }
+  return open && (!scope || current) ? (
     <button
       type="button"
       className="file-line-chip"
-      onClick={(event) => open(path, line, event.currentTarget)}
+      onClick={(event) => {
+        if (scope || !event.nativeEvent.isTrusted)
+          open(path, line, event.currentTarget);
+        else open(path, line, event.currentTarget, event.nativeEvent);
+      }}
     >
       {children}
     </button>

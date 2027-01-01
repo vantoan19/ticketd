@@ -1,15 +1,19 @@
 import { createContext } from "react";
 import type { TabTarget } from "@/features/tabs/owner-tabs";
+import type { LocalFilePreview } from "./client";
 
 export type { ChatOutput } from "@/features/tabs/owner-tabs";
 
 export const ActiveChatTabContext = createContext<string | null>(null);
+export const CurrentFileOpener = createContext<OpenChatFile | undefined>(
+  undefined,
+);
 
 export type OpenChatFile = (
   file: TabTarget,
   opener?: HTMLElement,
   messageFiles?: readonly TabTarget[],
-  options?: { keep?: boolean },
+  options?: { keep?: boolean; activation?: MouseEvent },
 ) => void;
 
 /** A file tab is titled with the file name; the full path lives in its tooltip. */
@@ -17,18 +21,33 @@ export function fileTabTitle(path: string): string {
   return path.split(/[/\\]/).filter(Boolean).pop() ?? path;
 }
 
+// Kept by tab spreads, omitted by JSON. Restoring a tab can only use the scoped reader.
+export const clickedPreview = Symbol("clickedPreview");
+export type ClickedResult = { value: LocalFilePreview } | { error: unknown };
+export type WorkingFile = Extract<TabTarget, { kind: "file" }> & {
+  [clickedPreview]?: {
+    chatId: string;
+    path: string;
+    id: number;
+  } & ClickedResult;
+};
+
 export function openFileLineTarget(
   path: string,
   line: number | undefined,
   open: OpenChatFile | undefined,
   opener?: HTMLElement,
+  activation?: MouseEvent,
 ) {
   if (!open) return;
-  const title = fileTabTitle(path);
-  open(
-    { kind: "file", title, path, ...(line !== undefined && { line }) },
-    opener,
-  );
+  const file: WorkingFile = {
+    kind: "file",
+    title: fileTabTitle(path),
+    path,
+    ...(line !== undefined && { line }),
+  };
+  if (activation?.isTrusted) open(file, opener, undefined, { activation });
+  else open(file, opener);
 }
 
 export function turnChangesScope(

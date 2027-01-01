@@ -581,6 +581,10 @@ function pathFromLink(href: string) {
     const path = localChatImagePath(href.slice(7));
     return path?.match(/^\/[a-z]:[/\\]/i) ? path.slice(1) : path;
   }
+  if (/^file:\/\/[^/]/i.test(href)) {
+    const share = localChatImagePath(href.slice(7));
+    return share ? `//${share}` : null;
+  }
   return localChatImagePath(href);
 }
 
@@ -601,10 +605,12 @@ export function ChatMarkdown({
 }) {
   const client = useChatClient();
   const fileLinks = useMemo(() => {
-    const checks = new Map<string, Promise<boolean>>();
+    const checks = new Map<string, Promise<boolean | "ask">>();
     return {
       pathFromLink,
       check(path: string) {
+        if (path.startsWith("//") || path.startsWith("\\\\"))
+          return Promise.resolve("ask" as const);
         if (!folder) return Promise.resolve(false);
         const cached = checks.get(path);
         if (cached) return cached;
@@ -652,7 +658,8 @@ export function ChatMarkdown({
     [chatId, folder, openMessageFile],
   );
   const openFileLine = useCallback<FileLineOpenHandler>(
-    (path, line, opener) => openFileLineTarget(path, line, onOpen, opener),
+    (path, line, opener, event) =>
+      openFileLineTarget(path, line, onOpen, opener, event),
     [onOpen],
   );
   const renderTicketCard = useCallback(

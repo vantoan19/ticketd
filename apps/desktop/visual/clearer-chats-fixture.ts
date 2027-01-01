@@ -19,6 +19,7 @@ declare global {
     clearerChats: {
       openSourceChatTitle: string;
       failNextBranch?: boolean;
+      openedPath?: string;
     };
     unknownCommands: string[];
   }
@@ -656,7 +657,7 @@ const branchedChat: MockChat = {
       turn_id: "bc-t1",
       at: iso(-260),
       kind: "response",
-      text: "Applied full jitter capped at 30s in src/stall.ts:50 and added deterministic seed tests.",
+      text: "Applied full jitter capped at 30s in src/stall.ts:50 and added deterministic seed tests. [Retry trace](/tmp/retries.txt)",
       state: "complete",
     },
   ],
@@ -683,7 +684,14 @@ const baseClient = createMockChatClient({
 export const chatClient: ChatClient = {
   ...baseClient,
   async hasLocalFile(_, path) {
+    if (path === "/tmp/retries.txt") return "ask";
     return path === "src/stall.ts";
+  },
+  async previewClickedFile(_, path) {
+    window.clearerChats.openedPath = path;
+    if (path !== "/tmp/retries.txt")
+      throw new ChatError("gone", "File missing");
+    return { kind: "text", text: "Retry succeeded after 30 seconds." };
   },
   async previewLocalFile(_, path) {
     if (path !== "src/stall.ts") throw new ChatError("gone", "File missing");

@@ -13,6 +13,7 @@ import { attachments } from "@/lib/api/attachments";
 import { recordChatGitCommit } from "./chat-git";
 import { InlineDiffView } from "./InlineDiffView";
 import { ChatFileStage } from "./ChatFileStage";
+import { clickedPreview, type WorkingFile } from "./chat-file-tabs";
 import { ChatClientContext, ChatError, type ChatClient } from "./client";
 import { clearReviewComments } from "./diff-review-drafts";
 import { createMockChatClient } from "./mock-client";
@@ -100,6 +101,63 @@ test("Turn Changes focuses the requested file and unfolds captured context", asy
   fireEvent.click(toggle);
   expect(disclosure?.open).toBe(true);
   expect(screen.getByText("context before the edit")).toBeTruthy();
+});
+
+test("a clicked file belongs to this Chat and disappears from saved tab state", async () => {
+  const path = "C:/Temp/review.txt";
+  const target: WorkingFile = {
+    kind: "file",
+    title: "review.txt",
+    path,
+    [clickedPreview]: {
+      id: 1,
+      chatId: "current-chat",
+      path,
+      value: { kind: "text", text: "Private working notes" },
+    },
+  };
+  const tab = { ...target, preview: true, key: path };
+  const passive = vi
+    .fn<ChatClient["previewLocalFile"]>()
+    .mockRejectedValue(new ChatError("gone", "Missing"));
+  const clicked = vi.fn<ChatClient["previewClickedFile"]>();
+  const client = { previewLocalFile: passive, previewClickedFile: clicked };
+  show(tab, client);
+  expect(await screen.findByText("Private working notes")).toBeTruthy();
+  expect(passive).not.toHaveBeenCalled();
+  cleanup();
+  const saved = JSON.stringify(tab);
+  expect(saved).not.toContain("Private working notes");
+  show(JSON.parse(saved) as OwnerTab, client);
+  expect(
+    await screen.findByText("review.txt is no longer in this folder."),
+  ).toBeTruthy();
+  cleanup();
+  show({ ...tab, path: "C:/Temp/changed.txt" }, client);
+  expect(
+    await screen.findByText("review.txt is no longer in this folder."),
+  ).toBeTruthy();
+  expect(clicked).not.toHaveBeenCalled();
+});
+
+test("a device refusal explains why there is no file to preview", async () => {
+  const path = "C:/Temp/NUL.txt";
+  const target: WorkingFile = {
+    kind: "file",
+    title: "NUL.txt",
+    path,
+    [clickedPreview]: {
+      id: 1,
+      chatId: "current-chat",
+      path,
+      error: new ChatError("not_regular_file", "Device"),
+    },
+  };
+  show({ ...target, preview: true, key: path }, {});
+  expect(
+    await screen.findByText("Only ordinary files can be previewed."),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
 });
 
 test("a working file's missing state stays in its preview", async () => {

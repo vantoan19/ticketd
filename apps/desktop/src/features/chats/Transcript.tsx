@@ -386,8 +386,8 @@ const SentText = memo(function SentText({ text }: { text: string }) {
   const { links, trashed } = useContext(SentLinksContext);
   const { preview, open } = useContext(ChatFilesContext);
   const openFileLine = useCallback<FileLineOpenHandler>(
-    (path, line, opener) => {
-      if (preview) openFileLineTarget(path, line, preview, opener);
+    (path, line, opener, event) => {
+      if (preview) openFileLineTarget(path, line, preview, opener, event);
       else if (open) void open(path);
     },
     [preview, open],

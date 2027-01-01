@@ -113,7 +113,13 @@ export function FileName({
             return;
           }
           if (preview) {
-            openFileLineTarget(path, undefined, preview, event.currentTarget);
+            openFileLineTarget(
+              path,
+              undefined,
+              preview,
+              event.currentTarget,
+              event.nativeEvent,
+            );
             return;
           }
           void open?.(path).then(

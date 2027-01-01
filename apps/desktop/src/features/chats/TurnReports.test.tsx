@@ -472,6 +472,16 @@ test("changed files below the response open every recorded file in one tab", asy
   ).toBeTruthy();
   expect(readChanges).toHaveBeenCalledExactlyOnceWith("c1", "files-1");
   expect(client.openedFiles).toEqual([]);
+  const clicked = vi.spyOn(client, "previewClickedFile");
+  const read = vi
+    .spyOn(client, "previewLocalFile")
+    .mockResolvedValue({ kind: "text", text: "Latest limiter" });
+  fireEvent.click(
+    changes.getByRole("button", { name: "Open current file src/limiter.ts" }),
+  );
+  expect(await panel.findByText("Latest limiter")).toBeTruthy();
+  expect(read).toHaveBeenCalledWith("c1", "src/limiter.ts");
+  expect(clicked).not.toHaveBeenCalled();
 });
 
 test("during a live turn, the changed files row waits until the turn ends", async () => {

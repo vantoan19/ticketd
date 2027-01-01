@@ -19,6 +19,7 @@ import {
   type Ref,
 } from "react";
 import { Button } from "@/components/ui/button";
+import { clickedPreview, type WorkingFile } from "./chat-file-tabs";
 import { FailureState } from "@/components/ui/failure-alert";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -737,16 +738,34 @@ function WorkingFileStage({
   tab,
 }: {
   chatId: string;
-  tab: Extract<OwnerTab, { kind: "file" }>;
+  tab: WorkingFile;
 }) {
   const client = useChatClient();
   const { path, title, line, jumpId } = tab;
-  const read = useCallback(
-    () => client.previewLocalFile(chatId, path),
-    [client, chatId, path],
-  );
+  const clicked = tab[clickedPreview];
+  const current =
+    clicked?.chatId === chatId && clicked.path === path ? clicked : undefined;
+  const read = useCallback(async () => {
+    if (!current) return client.previewLocalFile(chatId, path);
+    if ("error" in current) throw current.error;
+    return current.value;
+  }, [client, chatId, path, current]);
   const { result, attempt, retry } = useStageRead(read, "show the file");
   const file = result && "value" in result ? result.value : undefined;
+  const [scoped, setScoped] = useState(false);
+  useEffect(() => {
+    if (!current || !file) return;
+    let active = true;
+    void client.hasLocalFile(chatId, path).then(
+      (found) => {
+        if (active) setScoped(found === true);
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [current, file, client, chatId, path]);
   const [layout, setLayout] = useState<{
     jump: number | undefined;
     source: boolean;
@@ -796,7 +815,7 @@ function WorkingFileStage({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem
-                disabled={!file}
+                disabled={!file || Boolean(current && !scoped)}
                 onSelect={() => {
                   setOpenFailure(undefined);
                   void client
@@ -822,6 +841,15 @@ function WorkingFileStage({
           <FileUnavailable>
             {title} is no longer in this folder.
           </FileUnavailable>
+        ) : current &&
+          "error" in current &&
+          current.error instanceof ChatError &&
+          current.error.code === "not_regular_file" ? (
+          <FileUnavailable>
+            Only ordinary files can be previewed.
+          </FileUnavailable>
+        ) : current ? (
+          <FailureState failure={result.failure} />
         ) : (
           <FailureState failure={result.failure} onRetry={retry} />
         )
@@ -922,7 +950,13 @@ export const ChatFileStage = memo(function ChatFileStage({
 }) {
   switch (tab.kind) {
     case "file":
-      return <WorkingFileStage key={tab.key} chatId={chatId} tab={tab} />;
+      return (
+        <WorkingFileStage
+          key={tab.key + ":" + ((tab as WorkingFile)[clickedPreview]?.id ?? "")}
+          chatId={chatId}
+          tab={tab}
+        />
+      );
     case "attachment":
       return (
         <WorkspaceStage

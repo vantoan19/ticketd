@@ -1,4 +1,7 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useContext, useLayoutEffect, useRef, type ReactNode } from "react";
+import { IconButton } from "@/components/ui/icon-button";
+import { File } from "@/lib/icons";
+import { CurrentFileOpener, openFileLineTarget } from "./chat-file-tabs";
 import { plural } from "@/lib/format";
 import { diffWords, type DiffPart } from "@/features/sync-review/text-diff";
 import { commandMayHaveChangedFiles } from "./chat-git";
@@ -105,6 +108,7 @@ export function TurnChangesStage({
   jumpId: number | undefined;
 }) {
   const target = useRef<HTMLHeadingElement>(null);
+  const open = useContext(CurrentFileOpener);
   useLayoutEffect(() => {
     if (path === undefined || jumpId === undefined) return;
     target.current?.scrollIntoView?.({ block: "start" });
@@ -135,17 +139,36 @@ export function TurnChangesStage({
       )}
       {changes.files.map((file, index) => (
         <section key={index} className="border-b">
-          <h3
-            ref={
-              path !== undefined && file.paths.includes(path)
-                ? target
-                : undefined
-            }
-            tabIndex={-1}
-            className="sticky top-0 z-10 border-y bg-(--surface) px-3 py-2 font-mono wrap-anywhere focus-visible:outline-2 focus-visible:outline-ring"
-          >
-            <PathText path={file.path} />
-          </h3>
+          <div className="sticky top-0 z-10 flex items-center gap-2 border-y bg-(--surface) px-3 py-2">
+            <h3
+              ref={
+                path !== undefined && file.paths.includes(path)
+                  ? target
+                  : undefined
+              }
+              tabIndex={-1}
+              className="min-w-0 flex-1 font-mono wrap-anywhere focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <PathText path={file.path} />
+            </h3>
+            {open && file.diffs.at(-1)?.change !== "deleted" && (
+              <IconButton
+                size="icon-compact"
+                label={`Open current file ${file.path}`}
+                onClick={(event) =>
+                  openFileLineTarget(
+                    file.path,
+                    undefined,
+                    open,
+                    event.currentTarget,
+                    event.nativeEvent,
+                  )
+                }
+              >
+                <File aria-hidden />
+              </IconButton>
+            )}
+          </div>
           {file.from && (
             <p className="px-3 py-1 text-muted-foreground">
               Moved from {file.from}

@@ -164,7 +164,14 @@ import {
   BackgroundTasksContext,
   type BackgroundTasks,
 } from "./background-task-context";
-import { focusChatFilePreview, type OpenChatFile } from "./chat-file-tabs";
+import {
+  clickedPreview,
+  CurrentFileOpener,
+  focusChatFilePreview,
+  type ClickedResult,
+  type OpenChatFile,
+  type WorkingFile,
+} from "./chat-file-tabs";
 import { ChatBreadcrumbs } from "@/features/chats/ChatBreadcrumbs";
 import {
   ChatActionsMenu,
@@ -3931,7 +3938,7 @@ export const ChatDetail = memo(function ChatDetail({
       earlierTasks: new Set(),
     });
   }
-  const openPreview = useCallback<OpenChatFile>(
+  const showPreview = useCallback<OpenChatFile>(
     (file, opener, messageFiles = []) => {
       const scroller = opener?.closest<HTMLElement>(".chat-scroll");
       const card = opener?.closest<HTMLElement>("[data-chat-file-opener]");
@@ -3984,6 +3991,50 @@ export const ChatDetail = memo(function ChatDetail({
       detailsDocked,
       setSidebarPreference,
     ],
+  );
+
+  const pendingFile = useRef(0);
+  const openPreview = useCallback<OpenChatFile>(
+    (file, opener, group, options) => {
+      const request = ++pendingFile.current;
+      const event = options?.activation;
+      if (file.kind !== "file" || !event) {
+        showPreview(file, opener, group);
+        return;
+      }
+      // Only the current top-level control can request an unscoped read.
+      if (
+        !opener?.isConnected ||
+        opener.ownerDocument !== document ||
+        window !== window.top ||
+        !event.isTrusted ||
+        event.type !== "click" ||
+        !event.composedPath().includes(opener)
+      )
+        return;
+      const selection = tabs.snapshot();
+      const { path } = file;
+      const reveal = (result: ClickedResult) => {
+        if (
+          request !== pendingFile.current ||
+          !opener.isConnected ||
+          selection !== tabs.snapshot()
+        )
+          return;
+        const target: WorkingFile = {
+          ...file,
+          [clickedPreview]: { chatId: id, path, id: request, ...result },
+        };
+        showPreview(target, opener, group ?? [file]);
+      };
+      void client.previewClickedFile(id, path).then(
+        (value) => {
+          if (value) reveal({ value });
+        },
+        (error: unknown) => reveal({ error }),
+      );
+    },
+    [client, id, tabs, showPreview],
   );
 
   const openDocumentInChatTabs = useCallback<MainObjectDocumentOpener>(
@@ -5127,7 +5178,9 @@ export const ChatDetail = memo(function ChatDetail({
                 onOpen={chatRecordTabsEnabled ? openArtifactFromChat : null}
                 chatId={id}
               >
-                {body}
+                <CurrentFileOpener value={openPreview}>
+                  {body}
+                </CurrentFileOpener>
               </ArtifactTabLinks>
             </WebLinkNavigationProvider>
           </BackgroundTasksContext>

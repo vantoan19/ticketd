@@ -78,6 +78,60 @@ test("Chat Markdown only draws an image accepted by the scoped host, with plain 
   );
 });
 
+test("an unverified answer path needs a real activation on its own Open action", async () => {
+  const client = createMockChatClient();
+  const onOpen = vi.fn();
+  const clicked = vi.fn();
+  render(
+    <ChatClientContext
+      value={{
+        ...client,
+        hasLocalFile: async () => "ask",
+        previewClickedFile: clicked,
+      }}
+    >
+      <ChatMarkdown
+        chatId="c1"
+        folder="/work/project"
+        source="[View report](/tmp/review.txt) and ![Secret](/tmp/private.png)"
+        onOpen={onOpen}
+      />
+    </ChatClientContext>,
+  );
+  const action = await screen.findByRole("button", {
+    name: "Open /tmp/review.txt",
+  });
+  expect(screen.queryByRole("button", { name: "View report" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /private\.png/ })).toBeNull();
+  expect(clicked).not.toHaveBeenCalled();
+  fireEvent.click(action);
+  window.postMessage({ type: "open", path: "/tmp/private.png" }, "*");
+  await act(async () => {});
+  expect(clicked).not.toHaveBeenCalled();
+  expect(onOpen).not.toHaveBeenCalled();
+});
+
+test("an explicit network file link offers its actual destination separately", async () => {
+  const check = vi.fn<ChatClient["hasLocalFile"]>().mockResolvedValue("ask");
+  const client = createMockChatClient();
+  render(
+    <ChatClientContext value={{ ...client, hasLocalFile: check }}>
+      <ChatMarkdown
+        chatId="c1"
+        folder="C:/Project"
+        source="[Example](file://reports/finance/q1.txt) and [website](https://reports/finance/q1.txt)"
+        onOpen={vi.fn()}
+      />
+    </ChatClientContext>,
+  );
+  expect(
+    await screen.findByRole("button", {
+      name: "Open //reports/finance/q1.txt",
+    }),
+  ).toBeTruthy();
+  expect(check).not.toHaveBeenCalled();
+});
+
 test("uses a titled warning's first line as its heading and keeps title and body links", async () => {
   const open = vi.fn();
   const client = createMockChatClient();
