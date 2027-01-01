@@ -1392,13 +1392,14 @@
 
 .chat-picture-gallery {
   display: grid;
-  grid-template-rows: auto auto auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
   flex: 1;
   min-height: 0;
   min-width: 0;
 }
 
 .chat-gallery-tools,
+.chat-gallery-film,
 .chat-gallery-strip {
   display: flex;
   align-items: center;
@@ -1414,8 +1415,20 @@
   overflow-wrap: anywhere;
 }
 
+.chat-gallery-film {
+  min-width: 0;
+  border-top: 1px solid var(--group-hairline);
+}
+
+.chat-gallery-film > .chat-fine {
+  white-space: nowrap;
+}
+
 .chat-gallery-strip {
+  flex: 1;
+  min-width: 0;
   overflow-x: auto;
+  padding: 2px;
 }
 
 .chat-gallery-strip > button {
