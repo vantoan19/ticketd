@@ -335,11 +335,13 @@ async fn handoff_while_a_command_runs(harness: &str) {
         "the destination did not have the word"
     );
     assert_eq!(live.owner(), Some(reviewer.clone()));
+    let session = live.session();
+    assert!(session.is_some());
     let next = word("NEXT");
     let answer = live.ask(&only(&next)).await;
     assert!(answer.contains(&next), "the next message was not answered");
-    let inputs = live.core().chat_agent_inputs(&live.chat.id).unwrap();
-    assert_eq!(inputs.last().map(|input| &input.agent_id), Some(&reviewer));
+    assert_eq!(live.owner(), Some(reviewer));
+    assert_eq!(live.session(), session, "another session took the message");
     assert!(live.host.quit().await.is_empty());
     assert_eq!(git_state(&folder), before);
 }
