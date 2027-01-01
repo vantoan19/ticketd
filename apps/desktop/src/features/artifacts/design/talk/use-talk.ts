@@ -15,7 +15,12 @@ import { useWorkspaceChange } from "@/lib/workspace-change";
 
 type Read = { key: string; page: DesignTalkPage };
 
-export function useTalk(artifactId: string, filter: TalkFilter) {
+export function useTalk(
+  artifactId: string,
+  filter: TalkFilter,
+  /** Changes when a comment is written from here. */
+  changed = "",
+) {
   const key = `${artifactId}/${filter}`;
   const { revision } = useChatFeature();
   const changes = useWorkspaceChange();
@@ -46,7 +51,7 @@ export function useTalk(artifactId: string, filter: TalkFilter) {
             setFailure(describeFailure(error, "read the Discussion"));
         },
       );
-  }, [artifactId, filter, key, revision, changes, asked]);
+  }, [artifactId, filter, key, revision, changes, changed, asked]);
 
   const before = page?.before ?? null;
   const loadOlder = useCallback(() => {

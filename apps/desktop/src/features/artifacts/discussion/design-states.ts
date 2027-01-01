@@ -64,26 +64,6 @@ export function commentStates(
   return states;
 }
 
-/** The reply under which each request's result for a comment belongs, by outcome. */
-export function outcomeReplies(
-  requests: Request[],
-): ReadonlyMap<string, string> {
-  return new Map(
-    requests.flatMap((request) =>
-      request.comments.flatMap((comment): [string, string][] =>
-        comment.reply_entry_id
-          ? [
-              [
-                `${request.request_id}:${comment.discussion_id}`,
-                comment.reply_entry_id,
-              ],
-            ]
-          : [],
-      ),
-    ),
-  );
-}
-
 /** Null until read, and for what is not a Design. */
 export function useDesignRequests(
   artifactId: string | null,

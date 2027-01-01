@@ -113,6 +113,7 @@ export type TalkMessage = Extract<
 export type TalkAnswer = NonNullable<TalkMessage["answer"]>;
 export type TalkPin = TalkMessage["pins"][number];
 export type TalkChange = NonNullable<TalkAnswer["change"]>;
+export type TalkQuestion = NonNullable<TalkAnswer["question"]>;
 
 export type TalkFilter = "all" | "open" | "resolved";
 

@@ -1,10 +1,15 @@
 /** One entry of the conversation. */
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { ChatMarkdown } from "@/features/chats/ChatMarkdown";
 import type {
   TalkAnswer,
   TalkEntry,
   TalkMessage,
+  TalkQuestion,
 } from "@/lib/api/design-conversation";
+import type { AtWork } from "../../preview-discussion";
 import { useTalkActions, whereIn } from "./actions";
 import { Shots } from "./Shots";
 import { Mine, Pinned, Sign, TalkEvent, Theirs } from "./Voices";
@@ -41,7 +46,52 @@ function From({ message }: { message: TalkMessage }) {
 }
 
 /** What an Agent is doing now, in the words the canvas uses. */
-export type Doing = (chatId: string) => string | undefined;
+export type Doing = (chatId: string) => ReturnType<AtWork["get"]>;
+
+/** What an Agent asks, with its ready answers while it waits for one. */
+function Question({
+  question,
+  current,
+}: {
+  question: TalkQuestion;
+  current: string | null;
+}) {
+  const { answer } = useTalkActions();
+  const [sent, setSent] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const give = async (words: string) => {
+    setSent(true);
+    const failed = await answer(question, words);
+    setFailure(failed);
+    if (failed) setSent(false);
+  };
+  return (
+    <div
+      className="talk-words"
+      data-discussion={question.discussion_id}
+      aria-current={current === question.discussion_id || undefined}
+    >
+      <p>{question.question}</p>
+      {question.open && question.chat_id && question.answers.length > 0 && (
+        <div className="talk-answers" role="group" aria-label="Answers">
+          {question.answers.map((words) => (
+            <Button
+              key={words}
+              type="button"
+              variant="edge"
+              size="compact"
+              disabled={sent}
+              onClick={() => void give(words)}
+            >
+              {words}
+            </Button>
+          ))}
+        </div>
+      )}
+      {failure && <p role="alert">{failure}</p>}
+    </div>
+  );
+}
 
 function Answer({
   message,
@@ -56,16 +106,32 @@ function Answer({
 }) {
   const { openChat } = useTalkActions();
   const open = () => openChat(message.chat_id, message.message_id);
-  if (message.state === "working")
+  if (message.state === "working") {
+    const now = doing(message.chat_id);
     return (
       <Theirs
         by={answer.by}
         agentId={answer.agent_id}
         harness={answer.harness}
-        doing={doing(message.chat_id) ?? "is working"}
+        doing={now?.words ?? "is working"}
         onOpen={open}
-      />
+      >
+        {now && (
+          <div className="talk-answers">
+            <Button
+              type="button"
+              variant="edge"
+              size="compact"
+              onClick={now.stop}
+            >
+              <DesktopIcon name="Square" size={14} />
+              Stop
+            </Button>
+          </div>
+        )}
+      </Theirs>
     );
+  }
   const replies = message.pins.filter((pin) => pin.reply);
   const { text, change, question } = answer;
   if (!text && !change && !replies.length && !question) return null;
@@ -89,14 +155,7 @@ function Answer({
         </div>
       )}
       {change && <Shots change={change} pins={message.pins} />}
-      {question && (
-        <div
-          className="talk-words"
-          aria-current={current === question.discussion_id || undefined}
-        >
-          <p>{question.question}</p>
-        </div>
-      )}
+      {question && <Question question={question} current={current} />}
     </Theirs>
   );
 }
@@ -218,13 +277,13 @@ export function Entry({
         <>
           {by ? (
             <Theirs by={by} at={entry.at}>
-              <div className="talk-words">
-                {question ? (
-                  <p>{question.question}</p>
-                ) : (
+              {question ? (
+                <Question question={question} current={current} />
+              ) : (
+                <div className="talk-words">
                   <Pinned pin={pin} current={current === pin.discussion_id} />
-                )}
-              </div>
+                </div>
+              )}
             </Theirs>
           ) : (
             <Mine note>

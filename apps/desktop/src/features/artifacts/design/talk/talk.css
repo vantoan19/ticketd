@@ -1,11 +1,26 @@
 /* Discussion of a Design: a conversation, version by version. The column is the one
    Discussion has everywhere; these are its words. */
 
+.artifacts-page > .artifact-discussions.design-talk {
+  width: 380px;
+}
+.artifacts-page[data-discussion-covers] > .artifact-discussions.design-talk {
+  width: 100%;
+}
+.artifact-tab[data-discussion-beside] > .artifact-tab-under {
+  margin-right: 380px;
+}
+.artifact-tab[data-discussion-beside] > .artifact-discussions.design-talk {
+  left: auto;
+  width: 380px;
+  border-left: 1px solid var(--border);
+}
+
 /* The scrollbar always has its own room, so the words end where the field does. */
 .design-talk .discussion-scroll {
   overflow-y: scroll;
 }
-.design-talk .discussion-body {
+.artifact-discussions.design-talk .discussion-body {
   gap: 0;
   max-width: none;
   padding: 0 calc(var(--spacing) * 3 - var(--scrollbar-size))
@@ -14,7 +29,12 @@
 .design-talk .discussion-foot {
   padding: 0 12px 12px;
 }
-.design-talk .discussion-foot:empty {
+.design-talk .discussion-foot .design-field {
+  border: 1px solid var(--hairline);
+  box-shadow: none;
+}
+.design-talk
+  .discussion-foot:not(:has(.design-field-host > *, .artifact-discussion-old)) {
   display: none;
 }
 .design-talk .discussion-bar-actions {
@@ -232,6 +252,12 @@ button.talk-chapter:is(:hover, [aria-current]) {
 }
 .talk-shots + .talk-words {
   margin-top: 12px;
+}
+.talk-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
 }
 .talk-on {
   display: flex;

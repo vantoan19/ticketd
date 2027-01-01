@@ -7,6 +7,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatClientContext, type ChatClient } from "@/features/chats/client";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -83,7 +84,55 @@ const message = entry("m:1", "v2", {
   },
 });
 
-function backend() {
+const working = entry("m:2", null, {
+  kind: "message",
+  message: {
+    ...(message.body.message as Record<string, unknown>),
+    message_id: "2",
+    request_id: "more",
+    words: "And the title.",
+    pins: [],
+    state: "working",
+    answer: {
+      by: "Codex",
+      agent_id: null,
+      harness: "codex",
+      text: null,
+      change: null,
+      question: null,
+    },
+  },
+});
+const asks = entry("c:2", null, {
+  kind: "comment",
+  comment: {
+    pin: {
+      discussion_id: "q1",
+      words: "Which colour?",
+      pinned: null,
+      resolved: false,
+      shared: true,
+      reply: null,
+      more: [],
+    },
+    by: "Codex",
+    question: {
+      discussion_id: "q1",
+      artifact_id: "a",
+      title: "Checkout",
+      question: "Which colour?",
+      answers: ["Green", "Blue"],
+      asked_by: "Codex",
+      asked_at: at,
+      open: true,
+      pinned: null,
+      chat_id: "chat",
+      agent_id: null,
+    },
+  },
+});
+
+function backend(more: ReturnType<typeof entry>[] = []) {
   const queries: Record<string, unknown>[] = [];
   mockIPC((command, payload) => {
     if (command !== "design_conversation") return null;
@@ -97,6 +146,7 @@ function backend() {
               entry("v:v2", "v2", { kind: "chapter" }),
               message,
               entry("a:1", "v2", { kind: "approved", by: null }),
+              ...more,
             ]
           : [],
       before: null,
@@ -107,13 +157,14 @@ function backend() {
   return { queries };
 }
 
-function open() {
+function open(extra: Partial<ComponentProps<typeof DesignTalk>> = {}) {
   const actions = {
     showVersion: vi.fn(),
     goTo: vi.fn(),
     showChange: vi.fn(),
     openChat: vi.fn(),
     resolve: vi.fn(),
+    answer: vi.fn(async () => null),
     numberOf: () => 1,
     onClose: vi.fn(),
   };
@@ -129,7 +180,7 @@ function open() {
   render(
     <TestReads>
       <ChatClientContext value={client}>
-        <DesignTalk artifactId="a" versionId="v2" {...actions} />
+        <DesignTalk artifactId="a" versionId="v2" {...actions} {...extra} />
       </ChatClientContext>
     </TestReads>,
   );
@@ -167,6 +218,28 @@ describe("the conversation about a Design", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Resolve comment" }));
     expect(actions.resolve).toHaveBeenCalledWith("c1", true);
+  });
+
+  it("says what an Agent is doing, and stops it", async () => {
+    backend([working]);
+    const stop = vi.fn();
+    open({ doing: () => ({ words: "is changing Payment", stop }) });
+
+    const next = await screen.findByRole("list", { name: "Next version" });
+    expect(within(next).getByText("is changing Payment")).toBeDefined();
+    fireEvent.click(within(next).getByRole("button", { name: "Stop" }));
+    expect(stop).toHaveBeenCalled();
+  });
+
+  it("takes one of an Agent's ready answers", async () => {
+    backend([asks]);
+    const actions = open();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Blue" }));
+    expect(actions.answer).toHaveBeenCalledWith(
+      expect.objectContaining({ discussion_id: "q1" }),
+      "Blue",
+    );
   });
 
   it("shows only what is open or resolved when asked", async () => {

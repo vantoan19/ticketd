@@ -64,6 +64,7 @@ export type DesignTalkProps = Omit<TalkActions, "versionNumber"> & {
   versionId: string;
   /** The comment that is open on the canvas. */
   current?: string | null;
+  changed?: string;
   doing?: Doing;
   onClose: () => void;
   /** The field, or what stands in its place. */
@@ -73,6 +74,7 @@ export type DesignTalkProps = Omit<TalkActions, "versionNumber"> & {
 export function DesignTalk({
   versionId,
   current = null,
+  changed,
   doing = () => undefined,
   onClose,
   footer,
@@ -82,10 +84,11 @@ export function DesignTalk({
   const { page, failure, loadOlder, reload } = useTalk(
     actions.artifactId,
     filter,
+    changed,
   );
   return (
     <aside
-      className="document-discussions design-talk"
+      className="document-discussions artifact-discussions design-talk"
       aria-label="Discussion"
       onKeyDown={(event) => {
         if (event.key !== "Escape" || event.defaultPrevented) return;

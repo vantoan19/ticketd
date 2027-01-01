@@ -1,5 +1,7 @@
 /** The field's place at the bottom of the canvas, and the sheet above it. */
-import { useContext, useEffect } from "react";
+import { useContext, useEffect, useLayoutEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import { PreviewDiscussionContext } from "../../preview-discussion";
 import { useChangesLine } from "../changes/use-changes-line";
 import { BesideChatContext } from "./beside";
 import { CommentField } from "./CommentField";
@@ -20,18 +22,30 @@ export function FieldSlot() {
   const inChat = !!useContext(BesideChatContext);
   const sendAll = comments?.sendAll;
   const sheet = comments?.setSheet;
+  // One field, moved between the canvas and the conversation with all it holds.
+  const place = useContext(PreviewDiscussionContext)?.fieldPlace ?? null;
+  const [host] = useState(() => {
+    const element = document.createElement("div");
+    element.className = "design-field-host";
+    return element;
+  });
+  const [own, setOwn] = useState<HTMLDivElement | null>(null);
+  const target = place ?? own;
+  useLayoutEffect(() => {
+    if (!target) return;
+    target.append(host);
+    return () => host.remove();
+  }, [target, host]);
+  const viewer = own?.closest(".design-viewer") ?? null;
   // Letters typed on the canvas are words for the field.
   useEffect(() => {
     const letters = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.defaultPrevented || !/^\p{L}$/u.test(event.key)) return;
       const from = event.target instanceof Element ? event.target : null;
-      const viewer = from?.closest(".design-viewer");
-      if (!viewer || from?.closest("textarea, input, [contenteditable]"))
-        return;
-      const field = viewer.querySelector<HTMLTextAreaElement>(
-        ".design-field textarea",
-      );
+      if (!viewer || from?.closest(".design-viewer") !== viewer) return;
+      if (from.closest("textarea, input, [contenteditable]")) return;
+      const field = host.querySelector("textarea");
       if (!field) return;
       // Before the app's shortcuts read it; the letter still lands in the field.
       event.stopPropagation();
@@ -39,7 +53,7 @@ export function FieldSlot() {
     };
     window.addEventListener("keydown", letters, true);
     return () => window.removeEventListener("keydown", letters, true);
-  }, []);
+  }, [host, viewer]);
   // Ctrl and Enter send what waits, from anywhere on the canvas.
   useEffect(() => {
     if (!sendAll) return;
@@ -77,22 +91,25 @@ export function FieldSlot() {
   // Said under that line: it is about where the words go, not about what happened.
   const newChat = useNewChatLine();
   // Where no comments are written, the line stands alone.
-  if (!comments)
-    return line ? (
-      <div className="design-foot">
-        <div className="design-field" data-float="" data-box-part="">
-          {line}
-        </div>
-      </div>
-    ) : null;
+  const field = (comments || line) && (
+    <>
+      {line}
+      {comments && newChat}
+      {comments && (
+        <CommentField inChat={inChat} comments={comments} viewer={viewer} />
+      )}
+    </>
+  );
   return (
     <div className="design-foot">
-      <div className="design-sheet" ref={sheet} />
-      <div className="design-field" data-float="" data-box-part="">
-        {line}
-        {newChat}
-        <CommentField inChat={inChat} comments={comments} />
-      </div>
+      {comments && <div className="design-sheet" ref={sheet} />}
+      <div
+        ref={setOwn}
+        className="design-field"
+        data-float=""
+        data-box-part=""
+      />
+      {createPortal(field, host)}
     </div>
   );
 }
