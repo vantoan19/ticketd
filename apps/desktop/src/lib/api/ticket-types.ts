@@ -7,6 +7,7 @@ import { ticketTypeRefSchema } from "./ticket-type-ref";
 import {
   mappingGroupSchema,
   workflowSchema,
+  workflowFollowSchema,
   type StatusMoves,
   type TicketMoveRequest,
   type WorkflowChange,
@@ -52,6 +53,7 @@ const setupSchema = lazySchema(() =>
       .array(g.object({ id: g.string(), name: g.string() }))
       .optional(),
     workflows: g.array(workflowSchema).default(() => []),
+    follows: g.array(workflowFollowSchema).default(() => []),
   }),
 );
 export type WorkflowSetup = ValidatedWire<

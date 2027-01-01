@@ -6,7 +6,11 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
 import { sectionMeta } from "@/features/settings/settings-sections";
 import type { Project } from "@/lib/api/client";
-import { EVERYDAY_WORKFLOW_ID } from "@/lib/api/workflow-contract";
+import {
+  EVERYDAY_WORKFLOW_ID,
+  type ProjectWorkflowEdit,
+  type Workflow,
+} from "@/lib/api/workflow-contract";
 import {
   useWorkflowCounts,
   useWorkflowSetup,
@@ -22,7 +26,9 @@ import { FieldsStudio } from "./FieldsStudio";
 import { NamedWorkflowEditor } from "./NamedWorkflowEditor";
 import { NewWorkflowDialog } from "./NewWorkflowDialog";
 import { WorkflowSetupReview } from "./WorkflowSetupReview";
-import { useWorkflowChange } from "./use-workflow-change";
+import { useWorkflowChange, type SetupOperation } from "./use-workflow-change";
+import { ProjectWorkflowDirectory } from "./ProjectWorkflowDirectory";
+import { ProjectWorkflowScopeDialog } from "./ProjectWorkflowScopeDialog";
 import { StatusFlow, type WorkflowView } from "./StatusFlow";
 import { EVERYDAY, WorkflowDirectory } from "./WorkflowDirectory";
 import { WorkflowScopePicker } from "./WorkflowScopePicker";
@@ -72,24 +78,44 @@ export function SettingsWorkflow({
   const active = projects.filter(({ archived }) => !archived);
   const project = active.find(({ id }) => id === projectId);
   const workspaceWorkflows = tab === "statuses" && !project;
-  const setup = useWorkflowSetup(workspaceWorkflows).value;
+  const setup = useWorkflowSetup(tab === "statuses").value;
+  const [keptOpen, setKeptOpen] = useState(false);
+  const [scope, setScope] = useState<{
+    workflow: Workflow;
+    operation?: SetupOperation;
+  }>();
   const workflows = setup?.workflows ?? [];
   const [namedId, setNamedId] = useState(initialDestination?.id);
   const [dialog, setDialog] = useState<WorkflowDialog>();
   const [adding, setAdding] = useState(false);
   const dialogOpener = useRef<HTMLElement | null>(null);
   const operation = useWorkflowChange();
-  const named = workspaceWorkflows
-    ? workflows.find(({ id }) => id === namedId && id !== EVERYDAY_WORKFLOW_ID)
-    : undefined;
+  const named =
+    tab === "statuses"
+      ? workflows.find(
+          ({ id, project_id }) =>
+            id === namedId &&
+            id !== EVERYDAY_WORKFLOW_ID &&
+            (project_id === null || project_id === project?.id),
+        )
+      : undefined;
   const everyday = workspaceWorkflows && everydayOpen && !named;
   const directory = workspaceWorkflows && !named && !everydayOpen;
+  const projectDirectory =
+    tab === "statuses" &&
+    !!project &&
+    !named &&
+    !keptOpen &&
+    !!setup &&
+    setup.follows.length > 0 &&
+    !!setup.ticket_types.length;
   const hasNamedWorkflows = workflows.some(
     ({ id, project_id }) => id !== EVERYDAY_WORKFLOW_ID && project_id === null,
   );
   const counts = useWorkflowCounts(
-    null,
-    named !== undefined ||
+    project?.id ?? null,
+    projectDirectory ||
+      named !== undefined ||
       (directory && hasNamedWorkflows) ||
       (dialog?.action === "usage" && dialog.id !== EVERYDAY_WORKFLOW_ID),
   ).value;
@@ -143,11 +169,124 @@ export function SettingsWorkflow({
       : undefined;
   }
 
+  function workflowReach(id: string) {
+    const relevant =
+      setup?.follows.filter(({ workflow_id }) => workflow_id === id) ?? [];
+    const names = projects
+      .filter(({ id }) => relevant.some(({ project_id }) => project_id === id))
+      .map(({ name }) => name);
+    if (relevant.some(({ project_id }) => project_id === null))
+      names.push("tickets without a Project");
+    return names.length
+      ? `Used by ${new Intl.ListFormat().format(names)}.`
+      : "Future tickets that follow this workflow use the change.";
+  }
+
+  function scopedApply(next: SetupOperation) {
+    if (project && named?.project_id === null) {
+      setScope({ workflow: named, operation: next });
+      return Promise.resolve();
+    }
+    return operation.apply(next);
+  }
+
+  function copyHere() {
+    if (!project || !scope) return;
+    const edits: ProjectWorkflowEdit[] =
+      scope.operation?.request.changes.flatMap(
+        (change): ProjectWorkflowEdit[] => {
+          switch (change.kind) {
+            case "save_step":
+              return [
+                {
+                  kind: "save_step",
+                  id: change.id ?? null,
+                  entries: change.entries,
+                },
+              ];
+            case "delete_step":
+              return [{ kind: "delete_step", id: change.id }];
+            case "order_steps":
+              return [{ kind: "order_steps", steps: change.steps }];
+            case "save_workflow":
+              return typeof change.name === "string"
+                ? [{ kind: "rename", name: change.name }]
+                : [];
+            default:
+              return [];
+          }
+        },
+      ) ?? [];
+    if (
+      scope.operation &&
+      edits.length !== scope.operation.request.changes.length
+    ) {
+      return;
+    }
+    const workflow = scope.workflow;
+    setScope(undefined);
+    void operation.apply({
+      request: {
+        changes: [
+          {
+            kind: "copy_project_workflow",
+            project: project.id,
+            workflow: workflow.id,
+            edits,
+          },
+        ],
+      },
+      title: `Give ${project.name} its own copy?`,
+      label: `Give ${project.name} its own copy`,
+      message: `${project.name} now has its own ${workflow.name}`,
+      onApplied: (setup) => {
+        const copy = setup.workflows.find(
+          ({ project_id, copy_of }) =>
+            project_id === project.id && copy_of === workflow.id,
+        );
+        if (copy) openEditor(copy.id);
+        setAdding(false);
+      },
+    });
+  }
+
+  function restoreWorkspace({
+    name,
+    workflow,
+  }: {
+    name: string;
+    workflow?: string;
+  }) {
+    if (!project) return;
+    void operation.apply({
+      request: {
+        changes: [
+          workflow
+            ? {
+                kind: "restore_workspace_workflow",
+                project: project.id,
+                workflow,
+              }
+            : { kind: "use_workspace_workflows", project: project.id },
+        ],
+      },
+      title: `Use the Workspace’s ${name}?`,
+      label: `Use the Workspace’s ${name}`,
+      message: `${project.name} uses the Workspace’s ${name}`,
+      onApplied: () => {
+        returning.current = true;
+        setNamedId(undefined);
+        setKeptOpen(false);
+      },
+    });
+  }
+
   function openEditor(id: string, last?: StatusReference) {
     returnScroll.current =
       shell.current?.closest<HTMLElement>(".settings-page")?.scrollTop ?? 0;
     opening.current = true;
     if (id === EVERYDAY_WORKFLOW_ID) {
+      setKeptOpen(true);
       setWorkspaceStatusEdit(
         last ? { action: "insert", step: last } : undefined,
       );
@@ -194,19 +333,28 @@ export function SettingsWorkflow({
             <WorkflowName
               key={named.id}
               workflow={named}
-              operation={operation}
+              operation={{ ...operation, apply: scopedApply }}
             />
           ) : everyday ? (
             EVERYDAY
+          ) : project && keptOpen ? (
+            project.status_source === "built_in" ? (
+              "Built-in statuses"
+            ) : project.status_source === "private" ? (
+              "Project statuses"
+            ) : (
+              EVERYDAY
+            )
           ) : undefined
         }
-        {...((everyday || named) && {
+        {...((everyday || named || keptOpen) && {
           drillIn: {
             parent: "Workflow",
             onBack: () => {
               returning.current = true;
               returningId.current = named?.id;
               setEverydayOpen(false);
+              setKeptOpen(false);
               setNamedId(undefined);
               setAdding(false);
             },
@@ -215,18 +363,56 @@ export function SettingsWorkflow({
         endSlot={
           named ? (
             <>
-              <WorkflowUsage
-                workflow={named}
-                types={setup?.ticket_types ?? []}
-                projects={projects}
-                total={totalFor(named.id)}
-              />
-              <WorkflowMenu
-                name={named.name}
-                onAction={(action, button) =>
-                  activate(named.id, action, button)
-                }
-              />
+              {!project && (
+                <WorkflowUsage
+                  workflow={named}
+                  types={setup?.ticket_types ?? []}
+                  projects={projects}
+                  total={totalFor(named.id)}
+                />
+              )}
+              {project ? (
+                named.project_id === project.id && named.copy_of ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-auto whitespace-normal text-start"
+                    onClick={() =>
+                      restoreWorkspace({
+                        name:
+                          workflows.find(({ id }) => id === named.copy_of)
+                            ?.name ?? named.name,
+                        workflow: named.copy_of ?? named.id,
+                      })
+                    }
+                  >
+                    Use the Workspace’s{" "}
+                    {workflows.find(({ id }) => id === named.copy_of)?.name ??
+                      named.name}
+                  </Button>
+                ) : named.project_id === null &&
+                  named.steps.length > 0 &&
+                  !workflows.some(
+                    ({ project_id, copy_of }) =>
+                      project_id === project.id && copy_of === named.id,
+                  ) ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-auto whitespace-normal text-start"
+                    onClick={() => setScope({ workflow: named })}
+                  >
+                    Give {project.name} its own copy
+                  </Button>
+                ) : undefined
+              ) : (
+                <WorkflowMenu
+                  name={named.name}
+                  onAction={(action, button) =>
+                    activate(named.id, action, button)
+                  }
+                />
+              )}
             </>
           ) : directory ? (
             <Button
@@ -263,6 +449,7 @@ export function SettingsWorkflow({
               setEverydayOpen(false);
               setNamedId(undefined);
               setAdding(false);
+              setKeptOpen(false);
               setProjectId(id);
             }}
           />
@@ -312,22 +499,48 @@ export function SettingsWorkflow({
               )
             }
           />
-        ) : named ? (
-          <NamedWorkflowEditor
-            key={named.id}
-            workflow={named}
-            projects={projects}
+        ) : projectDirectory ? (
+          <ProjectWorkflowDirectory
+            project={project}
+            setup={setup}
             counts={counts?.steps}
-            view={view}
-            adding={adding}
-            onAdding={setAdding}
-            operation={operation}
-            initiallyOpen={
-              named.id === initialDestination?.id
-                ? initialDestination.step
-                : undefined
-            }
+            onOpen={openEditor}
+            onCopy={(workflow) => setScope({ workflow })}
+            onRestore={(workflow) => {
+              if (workflow.copy_of)
+                restoreWorkspace({
+                  name:
+                    workflows.find(({ id }) => id === workflow.copy_of)?.name ??
+                    workflow.name,
+                  workflow: workflow.copy_of,
+                });
+            }}
+            onUseWorkspace={() => restoreWorkspace({ name: "workflows" })}
+            onOpenKept={() => setKeptOpen(true)}
           />
+        ) : named ? (
+          <>
+            {project && (
+              <p className="wf-directory-note">
+                Counts show tickets in {project.name}.
+              </p>
+            )}
+            <NamedWorkflowEditor
+              key={named.id}
+              workflow={named}
+              projects={projects}
+              counts={counts?.steps}
+              view={view}
+              adding={adding}
+              onAdding={setAdding}
+              operation={{ ...operation, apply: scopedApply }}
+              initiallyOpen={
+                named.id === initialDestination?.id
+                  ? initialDestination.step
+                  : undefined
+              }
+            />
+          </>
         ) : tab === "statuses" ? (
           <div className="auto-editor wf-settings-status-flow">
             <StatusFlow
@@ -365,6 +578,20 @@ export function SettingsWorkflow({
           />
         )}
       </SettingsPage>
+      {project && scope && (
+        <ProjectWorkflowScopeDialog
+          project={project.name}
+          workflow={scope.workflow.name}
+          copying={!scope.operation}
+          reach={workflowReach(scope.workflow.id)}
+          onClose={() => setScope(undefined)}
+          onEveryone={() => {
+            if (scope.operation) void operation.apply(scope.operation);
+            setScope(undefined);
+          }}
+          onProject={copyHere}
+        />
+      )}
       {dialog?.action === "create" && (
         <NewWorkflowDialog
           open={!operation.review}

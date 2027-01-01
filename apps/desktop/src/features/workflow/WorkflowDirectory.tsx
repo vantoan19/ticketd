@@ -166,7 +166,7 @@ export function WorkflowDirectory({
   );
 }
 
-function WorkflowRow({
+export function WorkflowRow({
   name,
   description,
   trailing,

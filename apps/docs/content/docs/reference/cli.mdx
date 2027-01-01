@@ -46,6 +46,8 @@ with the returned `value.change` and a new request ID.
 | `workspace statuses`                                             | List Workspace statuses and ticket counts.                                               |
 | `workspace status add\|edit\|move\|delete NAME`                  | Change Workspace statuses. Preview a deletion before choosing a replacement.             |
 | `project statuses PROJECT_ID`                                    | List a Project's statuses and which set it uses.                                         |
+| `workflows [--project PROJECT_ID]`                             | List Workflows. With a Project, list its effective Workflows, including its copies and kept statuses. |
+| `workflows [--project PROJECT_ID] show NAME`                   | Show the named Workflow and its steps. Use its ID when names repeat.                     |
 | `project status use PROJECT_ID workspace\|copy\|built-in`        | Choose its workflow. Use `--preview` to see the impact.                                  |
 | `project status undo-use RECEIPT`                                | Restore the earlier workflow using the saved JSON output of `project status use`.        |
 | `project status add\|edit\|move\|delete PROJECT_ID NAME`         | Change them (`delete` needs `--to` when tickets use it, except for the last Canceled).   |

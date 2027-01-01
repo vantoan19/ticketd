@@ -137,6 +137,8 @@ statuses it moved between, or null for built-in ones. A move within a kind has
 equal `from_value` and `to_value`. A status row in `record_origins` carries the
 same two IDs.
 
+`ticket_types.projects` maps Project GUIDs to Workflow GUIDs or `own`. `projects.typed_tickets` is `types` for a private or built-in choice that applies to untyped tickets or types explicitly following it. `workflows.project_id` and `copy_of` identify a Project’s copy and its original Workflow. All three tables retain their existing export format.
+
 `workflows` contains named Workflow definitions, including their optional Project and copy source. Everyday has a record only after a change to the definition itself. `workflow_steps` records explicitly configured starts by status ID.
 
 The `ticket_types` array has each Workspace definition, including its immutable `key`

@@ -2320,6 +2320,16 @@ fn settle_statuses_many(
                       JOIN ticket_types k ON k.id = t.type_id
                       JOIN changed_workflows w ON k.workflow_id = w.id
                     UNION
+                    SELECT t.id FROM tickets t
+                      JOIN ticket_types k ON k.id = t.type_id
+                      JOIN json_each(k.projects) rule ON rule.key = t.project_id
+                      JOIN changed_workflows w ON w.id = rule.value
+                    UNION
+                    SELECT t.id FROM tickets t
+                      JOIN ticket_types k ON k.id = t.type_id
+                      JOIN workflows copy ON copy.project_id = t.project_id AND copy.copy_of = k.workflow_id
+                      JOIN changed_workflows w ON w.id = copy.id
+                    UNION
                     SELECT t.id FROM tickets t JOIN changed_statuses s ON t.project_status_id = s.id
                     UNION
                     SELECT t.id FROM tickets t JOIN project_statuses ps ON ps.project_id = t.project_id
@@ -4242,10 +4252,17 @@ impl Workspace {
                     // what each desktop did to them is a change to how they started.
                     // After a restore or a reconnect the difference may be between an
                     // old value and a newer one, so it goes to review.
-                    let first =
-                        (kind == SyncKind::ProjectStatus && base.is_none() && synced_before)
-                            .then(|| crate::statuses::first_record(&local))
-                            .flatten();
+                    let first = if base.is_none() && synced_before {
+                        match kind {
+                            SyncKind::Workflow | SyncKind::ProjectStatus => {
+                                crate::workflows::first_copy_record(&workspace.connection, id)?
+                                    .or_else(|| crate::statuses::first_record(&local))
+                            }
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
                     // Likewise a tag's color before its first appearance file was
                     // Neutral. A desktop that has not synced may hold an older color.
                     let neutral = SyncValue::Text(TicketTagColor::Neutral.as_str().into());

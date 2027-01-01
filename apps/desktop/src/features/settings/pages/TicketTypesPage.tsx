@@ -50,6 +50,7 @@ import {
   type TicketType,
   type TypeEntries,
 } from "@/lib/api/ticket-types";
+import type { Project } from "@/lib/api/client";
 import { useRead, useWrote } from "@/lib/workspace-reads";
 import {
   fillWorkflowSetup,
@@ -90,8 +91,10 @@ function CompatibilityWarning({ preview }: { preview: SetupPreview }) {
 
 export function TicketTypesPage({
   onOpenWorkflow,
+  projects = [],
 }: {
   onOpenWorkflow?: (id: string) => void;
+  projects?: readonly Project[];
 }) {
   const types = useWorkflowSetup();
   const counts = useWorkflowCounts(null);
@@ -318,7 +321,34 @@ export function TicketTypesPage({
             openReview(next);
             void apply(next, [{ kind: "delete_type", id: type.id }]);
           }}
-          workflows={workflows}
+          workflows={types.value?.workflows ?? []}
+          projects={projects.filter(({ archived }) => !archived)}
+          follows={
+            types.value?.follows.filter(
+              ({ ticket_type_id }) => ticket_type_id === type.id,
+            ) ?? []
+          }
+          onFollowInProject={(id, choice, label) => {
+            const project = projects.find(
+              ({ id: projectId }) => projectId === id,
+            );
+            if (!project) return;
+            void follow.apply({
+              request: {
+                changes: [
+                  {
+                    kind: "follow_in_project",
+                    project: id,
+                    ticket_type: type.id,
+                    choice,
+                  },
+                ],
+              },
+              title: `Change how ${type.name} works in ${project.name}?`,
+              label,
+              message: `Updated ${type.name} in ${project.name}`,
+            });
+          }}
           onFollow={(workflow, workflowName) =>
             void follow.apply({
               request: {

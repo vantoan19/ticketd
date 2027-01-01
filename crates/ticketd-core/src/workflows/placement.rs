@@ -19,6 +19,8 @@ pub(super) struct Move {
     pub(super) destination: Position,
     pub(super) source_status: Option<String>,
     pub(super) group: Option<String>,
+    #[serde(default)]
+    pub(super) copied: bool,
 }
 
 pub(super) struct Moves {
@@ -132,23 +134,6 @@ fn steps_for<'a>(
         .map_or(&[], |owner| owner.workflow.steps.as_slice())
 }
 
-fn follow(
-    owners: &BTreeMap<String, StoredWorkflow>,
-    type_id: Option<&str>,
-    types: &BTreeMap<String, StoredType>,
-) -> Option<String> {
-    type_id
-        .and_then(|id| types.get(id))
-        .filter(|stored| !stored.trashed)
-        .and_then(|stored| stored.ticket_type.workflow_id.as_ref())
-        .filter(|id| {
-            owners
-                .get(*id)
-                .is_some_and(|owner| !owner.trashed && !owner.workflow.steps.is_empty())
-        })
-        .cloned()
-}
-
 fn choices(steps: &[WorkflowStep], proposed: &StatusChoice) -> Vec<StatusChoice> {
     let mut choices: Vec<_> = if steps.is_empty() {
         definitions::virtual_steps()
@@ -208,70 +193,168 @@ pub(super) fn plan_setup(
     new_owners: &BTreeMap<String, StoredWorkflow>,
     old_types: &BTreeMap<String, StoredType>,
     new_types: &BTreeMap<String, StoredType>,
+    old_projects: &BTreeMap<String, project::Policy>,
+    new_projects: &BTreeMap<String, project::Policy>,
 ) -> Result<Moves, Error> {
-    let affected: Vec<_> = old_types
-        .values()
-        .filter(|old| {
-            let id = Some(old.ticket_type.id.as_str());
-            let previous = follow(old_owners, id, old_types);
-            let next = follow(new_owners, id, new_types);
-            previous != next
-                || (!old.trashed
-                    && new_types
-                        .get(&old.ticket_type.id)
-                        .is_some_and(|new| new.trashed))
-                || previous.as_deref().is_some_and(|id| {
-                    status_changes(
-                        steps_for(old_owners, Some(id)),
-                        steps_for(new_owners, Some(id)),
-                    )
-                })
+    let types_changed = new_types.iter().any(|(id, next)| {
+        old_types.get(id).is_none_or(|old| {
+            old.trashed != next.trashed
+                || old.projects != next.projects
+                || old.ticket_type.workflow_id != next.ticket_type.workflow_id
         })
-        .map(|old| old.ticket_type.id.as_str())
-        .collect();
-    if affected.is_empty() {
+    });
+    let statuses_changed = new_owners.iter().any(|(id, next)| {
+        old_owners.get(id).is_none_or(|old| {
+            old.trashed != next.trashed || status_changes(&old.workflow.steps, &next.workflow.steps)
+        })
+    });
+    if !types_changed && !statuses_changed && old_projects == new_projects {
         return Ok(Moves {
             tickets: Vec::new(),
             groups: Vec::new(),
         });
     }
-    let ids = serde_json::to_string(&affected)?;
+    let mut owners = BTreeMap::new();
+    let mut steps = BTreeMap::new();
+    let mut pairs = connection
+        .prepare_cached("SELECT DISTINCT project_id, chosen_type, type_id FROM tickets")?;
+    let pairs = pairs.query_map([], |row| {
+        Ok((
+            row.get::<_, Option<String>>(0)?,
+            row.get::<_, Option<String>>(1)?,
+            row.get::<_, Option<String>>(2)?,
+        ))
+    })?;
+    for pair in pairs {
+        let (project, chosen, previous_type) = pair?;
+        let live_type = chosen
+            .as_ref()
+            .filter(|id| new_types.get(*id).is_some_and(|stored| !stored.trashed))
+            .cloned();
+        let policy = |projects: &BTreeMap<String, project::Policy>| {
+            project.as_ref().and_then(|id| projects.get(id)).cloned()
+        };
+        let old = project::owner(
+            old_owners,
+            project.as_deref(),
+            policy(old_projects).as_ref(),
+            previous_type.as_ref().and_then(|id| old_types.get(id)),
+        )
+        .map(str::to_owned);
+        let new = project::owner(
+            new_owners,
+            project.as_deref(),
+            policy(new_projects).as_ref(),
+            live_type.as_ref().and_then(|id| new_types.get(id)),
+        )
+        .map(str::to_owned);
+        let definitions_changed = status_changes(
+            steps_for(old_owners, old.as_deref()),
+            steps_for(new_owners, new.as_deref()),
+        );
+        if old == new && !definitions_changed && previous_type == live_type {
+            continue;
+        }
+        for owner in [&old, &new].into_iter().flatten() {
+            if !old_owners.contains_key(owner)
+                && !new_owners.contains_key(owner)
+                && !steps.contains_key(owner)
+            {
+                steps.insert(owner.clone(), owner_steps(connection, Some(owner))?);
+            }
+        }
+        owners.insert((project, chosen, previous_type), (old, new, live_type));
+    }
+    if owners.is_empty() {
+        return Ok(Moves {
+            tickets: Vec::new(),
+            groups: Vec::new(),
+        });
+    }
+    let filters = serde_json::to_string(&owners.keys().collect::<Vec<_>>())?;
     let mut stmt = connection.prepare_cached(&format!(
-        "SELECT {ASSIGNMENT_COLUMNS} FROM tickets t
-         WHERE t.chosen_type IN (SELECT value FROM json_each(?1)) ORDER BY t.id",
+        "SELECT {ASSIGNMENT_COLUMNS} FROM json_each(?1) f
+         JOIN tickets t ON t.project_id IS json_extract(f.value, '$[0]')
+                       AND t.chosen_type IS json_extract(f.value, '$[1]')
+                       AND t.type_id IS json_extract(f.value, '$[2]')
+         ORDER BY t.id",
     ))?;
     let mut groups = BTreeMap::new();
-    let mut projects = std::collections::HashMap::<Option<String>, Option<String>>::new();
     let mut tickets = Vec::new();
-    for before in stmt.query_map([ids], assignment)? {
+    for before in stmt.query_map([filters], assignment)? {
         let before = before?;
         let Some(position) = before.position.as_ref() else {
             continue;
         };
-        let project_owner = match projects.entry(position.project.clone()) {
-            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(statuses::owner_of(connection, position.project.as_deref())?)
-            }
+        let key = (
+            position.project.clone(),
+            before.chosen.clone(),
+            position.type_id.clone(),
+        );
+        let Some((old, new, live_type)) = owners.get(&key) else {
+            continue;
         };
-        let live_type = before
-            .chosen
-            .as_ref()
-            .filter(|id| new_types.get(*id).is_some_and(|ty| !ty.trashed))
-            .cloned();
         let mut destination = position.clone();
-        destination.type_id.clone_from(&live_type);
-        let mut source_status = position.step.clone();
+        destination.type_id.clone_from(live_type);
+        let source_status;
         let mut group = None;
-        if project_owner.is_none() {
-            let old = follow(old_owners, position.type_id.as_deref(), old_types);
-            let new = follow(new_owners, live_type.as_deref(), new_types);
-            let old_steps = steps_for(old_owners, old.as_deref());
-            let new_steps = steps_for(new_owners, new.as_deref());
+        let mut copied = false;
+        {
+            let old_steps = old
+                .as_ref()
+                .and_then(|owner| steps.get(owner))
+                .map_or_else(|| steps_for(old_owners, old.as_deref()), Vec::as_slice);
+            let new_steps = new
+                .as_ref()
+                .and_then(|owner| steps.get(owner))
+                .map_or_else(|| steps_for(new_owners, new.as_deref()), Vec::as_slice);
             let source = shown(old_steps, position);
             source_status = stored(&source);
-            if old != new {
-                let (proposed, _) = closest(old_steps, new_steps, &source);
+            let copied_step = new
+                .as_ref()
+                .and_then(|id| new_owners.get(id))
+                .filter(|stored| {
+                    old.is_some()
+                        && stored.workflow.project_id == position.project
+                        && &stored.workflow.copy_of == old
+                })
+                .and_then(|stored| {
+                    let id = definitions::copy_step_id(&stored.workflow.id, &source.id);
+                    new_steps.iter().find(|step| step.id == id)
+                });
+            if let Some(step) = copied_step.filter(|step| step.kind == source.kind) {
+                destination.step = Some(step.id.clone());
+                copied = true;
+            } else if old != new
+                && new
+                    .as_ref()
+                    .and_then(|id| new_owners.get(id))
+                    .is_some_and(|stored| {
+                        old.is_some()
+                            && stored.workflow.project_id == position.project
+                            && &stored.workflow.copy_of == old
+                            && source_status.is_none()
+                            && step_for_kind(new_steps, source.kind).is_none()
+                    })
+            {
+                copied = true;
+            } else if old != new {
+                let restored_step = old
+                    .as_ref()
+                    .and_then(|id| old_owners.get(id))
+                    .filter(|stored| {
+                        stored.workflow.project_id == position.project
+                            && stored.workflow.copy_of.is_some()
+                            && &stored.workflow.copy_of == new
+                    })
+                    .and_then(|stored| {
+                        new_steps.iter().find(|step| {
+                            definitions::copy_step_id(&stored.workflow.id, &step.id) == source.id
+                        })
+                    });
+                let proposed = restored_step
+                    .map(StatusChoice::from)
+                    .unwrap_or_else(|| closest(old_steps, new_steps, &source).0);
                 destination.kind = proposed.kind;
                 destination.step = stored(&proposed);
                 group = Some(mapping(
@@ -309,13 +392,14 @@ pub(super) fn plan_setup(
                 ));
             }
         }
-        if &destination != position || live_type != before.chosen || group.is_some() {
+        if &destination != position || live_type != &before.chosen || group.is_some() {
             tickets.push(Move {
                 before,
-                chosen: live_type,
+                chosen: live_type.clone(),
                 destination,
                 source_status,
                 group,
+                copied,
             });
         }
     }
@@ -414,6 +498,7 @@ pub(super) fn plan_home(
         destination,
         source_status: stored(&source),
         group,
+        copied: false,
     }))
 }
 
