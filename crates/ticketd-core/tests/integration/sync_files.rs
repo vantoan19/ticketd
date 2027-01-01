@@ -1074,6 +1074,9 @@ fn only_the_workspace_setting_guid_can_carry_the_guide_choice() {
         file,
         format!("---\nkind: workspace_instructions\nformat: 6\nid: \"{fixed_id}\"\n---\n")
     );
+    let invalid = file.replacen("\n---\n", "\nguide: not-a-guid\n---\n", 1);
+    let error = SyncRecord::parse(&invalid).unwrap_err().to_string();
+    assert!(error.contains("an Agent guide GUID"), "{error}");
     let mut wrong_id = setting;
     wrong_id.id = "0c0ffee0-0000-4000-8000-000000000001".to_owned();
     assert!(SyncRecord::parse(&wrong_id.to_markdown()).is_err());
