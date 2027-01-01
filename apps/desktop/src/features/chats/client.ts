@@ -7,18 +7,15 @@ import {
   type ChatAttachment,
   chatAttachmentSchema,
 } from "@/features/chats/chat-attachment";
-import type { HandoverAccess } from "@/features/chats/handover/access";
-import type { BriefEdit, HandoverBrief } from "@/features/chats/handover/brief";
 import type {
-  BeginHandover,
-  ChangeHandover,
-  ContinueHandover,
-  HandoverDraft,
   HandoverCheck,
   HandoverChoices,
-  HandoverContinued,
-  HandoverReview,
+  HandoverPreview,
+  HandoverSent,
   HandoverSetAside,
+  PreviewHandover,
+  SendHandover,
+  TakenBack,
 } from "@/features/chats/handover/commands";
 import {
   heldMessageSchema,
@@ -1955,46 +1952,27 @@ export interface ChatClient {
   ): Promise<void>;
   /** The notes each message shared. Refetch on `revision`. */
   sharedNotes?(id: string): Promise<ChatSharedNotes[]>;
-  /** What a pending handoff's destination can still open. Reads only. */
-  handoverAccess?(handoverId: string): Promise<HandoverAccess>;
-  /** What a pending handoff tells the next Agent. Reads only. */
-  handoverBrief?(handoverId: string): Promise<HandoverBrief>;
-  /** Saves changes to its excerpts as they are made, and answers the whole brief. */
-  editHandoverBrief?(
-    handoverId: string,
-    edits: readonly BriefEdit[],
-  ): Promise<HandoverBrief>;
   /** Who has the Chat and who could take over, with what stands in the way. */
   handoverChoices?(chatId: string): Promise<HandoverChoices>;
-  /** Holds the Chat for a handoff, and answers its ID. Safe to repeat. */
-  beginHandover?(input: BeginHandover): Promise<string>;
+  /** What the destination would get. Saves nothing, and works while a Turn runs. */
+  previewHandover?(input: PreviewHandover): Promise<HandoverPreview>;
+  /** Saves the message with its handoff and answers its ID. Safe to repeat. */
+  sendHandover?(input: SendHandover): Promise<string>;
+  /** Stops the outgoing side, so that the waiting message goes. */
+  takeOverNow?(handoverId: string): Promise<void>;
+  /** Start, Try again: agrees to everything as it is now. */
+  startHandover?(handoverId: string): Promise<void>;
+  /** The message with its files and choices, cancelling its handoff. */
+  takeBackHandover?(handoverId: string): Promise<TakenBack>;
   /** Looks again at what the outgoing side still has running. Safe to repeat. */
   checkHandover?(chatId: string): Promise<HandoverCheck>;
   cancelHandover?(handoverId: string): Promise<void>;
   /** Gives up on a message nobody can say arrived. It is never sent again. */
   setAsideHandover?(handoverId: string): Promise<HandoverSetAside>;
-  /** Everything that will be sent to the destination. Reads only. */
-  handoverReview?(handoverId: string): Promise<HandoverReview>;
-  /** Picks another Agent or Harness; the review is read again. Safe to repeat. */
-  changeHandoverDestination?(input: ChangeHandover): Promise<void>;
   /** Stops one thing the outgoing side still runs. The handoff goes on. */
   stopHandoverWork?(chatId: string, workId: string): Promise<HandoverCheck>;
-  /**
-   * Keeps what the person has written for the destination so far, and answers the
-   * draft's revision. Only Continue sends it.
-   */
-  saveHandoverDraft?(handoverId: string, text: string): Promise<number>;
-  handoverDraft?(handoverId: string): Promise<HandoverDraft>;
-  addHandoverDraftFiles?(
-    handoverId: string,
-    attachments: ChatAttachmentInput[],
-  ): Promise<HandoverDraft>;
-  removeHandoverDraftFile?(
-    handoverId: string,
-    fileId: string,
-  ): Promise<HandoverDraft>;
-  /** Sends the handoff, unless what the person read has changed. */
-  continueHandover?(input: ContinueHandover): Promise<HandoverContinued>;
+  /** What went with an accepted handoff's first message. */
+  handoverSent?(handoverId: string): Promise<HandoverSent>;
   /** Sends a message a handoff left waiting. One `command_id` per click. */
   sendHeld?(input: SendHeld): Promise<void>;
   /** The text of a waiting reply. From then on it is the person's to pass on. */
