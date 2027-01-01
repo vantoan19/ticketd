@@ -999,16 +999,15 @@ fn plan_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupPl
                 ticket_type,
                 workflow,
             } => {
-                if let Some(workflow) = workflow.as_deref().filter(|id| *id != EVERYDAY) {
-                    if definitions::live(&after_workflows, workflow)?
+                if let Some(workflow) = workflow.as_deref().filter(|id| *id != EVERYDAY)
+                    && definitions::live(&after_workflows, workflow)?
                         .workflow
                         .project_id
                         .is_some()
-                    {
-                        return Err(validation(
-                            "choose a Workspace Workflow for the Workspace type",
-                        ));
-                    }
+                {
+                    return Err(validation(
+                        "choose a Workspace Workflow for the Workspace type",
+                    ));
                 }
                 let target = editable_type(&mut after, ticket_type)?;
                 target.ticket_type.workflow_id = workflow.clone().filter(|id| id != EVERYDAY);
