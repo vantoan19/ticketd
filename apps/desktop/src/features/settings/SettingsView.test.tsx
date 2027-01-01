@@ -370,26 +370,52 @@ function storageTestRows() {
 }
 
 test("Storage reviews selected folders together and explains why one stayed", async () => {
-  const rows = storageTestRows();
-  let snapshot = { rows, bytes: 5120, reclaimable_bytes: 2048, unmeasured: 0 };
+  const activeItem = {
+    kind: "worktree",
+    id: "3ae0f40c-aa9c-4ca0-8178-5c6d20787ce7",
+  };
+  const activeRow = {
+    item: activeItem,
+    owner: "Report in progress",
+    path: "/workspace/worktrees/active",
+    branch: "ticketd/active",
+    bytes: 128,
+    measured_at: "2027-01-01T00:00:00Z",
+    last_file_edit: null,
+    reclaimable_bytes: 0,
+    blocker: "active_use",
+  };
+  const rows = [...storageTestRows(), activeRow];
+  let snapshot = { rows, bytes: 5248, reclaimable_bytes: 2048, unmeasured: 0 };
   const review = {
     depth: "everything",
     entries: [
       {
         item: checkoutItem,
-        bytes: null,
-        removed_paths: [],
+        removal_depth: "build_files",
+        bytes: 1024,
+        removed_paths: ["build/"],
         kept_paths: [".env"],
         blocker: "ignored_files",
-        fingerprint: null,
+        fingerprint: "reviewed-build",
       },
       {
         item: scratchItem,
+        removal_depth: "everything",
         bytes: 1024,
         removed_paths: [],
         kept_paths: [],
         blocker: null,
         fingerprint: "reviewed-scratch",
+      },
+      {
+        item: activeItem,
+        removal_depth: null,
+        bytes: null,
+        removed_paths: [],
+        kept_paths: [],
+        blocker: "active_use",
+        fingerprint: null,
       },
     ],
   };
@@ -402,15 +428,21 @@ test("Storage reviews selected folders together and explains why one stayed", as
         return Promise.resolve(review);
       case "storage_free":
         snapshot = {
-          rows: rows.slice(0, 1),
-          bytes: 4096,
-          reclaimable_bytes: 1024,
+          rows: [
+            ...rows
+              .slice(0, 1)
+              .map((row) => ({ ...row, bytes: 3072, reclaimable_bytes: 0 })),
+            activeRow,
+          ],
+          bytes: 3200,
+          reclaimable_bytes: 0,
           unmeasured: 0,
         };
         return Promise.resolve({
           outcomes: [
-            { kind: "stayed", item: checkoutItem, blocker: "ignored_files" },
+            { kind: "freed", item: checkoutItem, bytes: 1024 },
             { kind: "freed", item: scratchItem, bytes: 1024 },
+            { kind: "stayed", item: activeItem, blocker: "active_use" },
           ],
           snapshot,
         });
@@ -432,10 +464,18 @@ test("Storage reviews selected folders together and explains why one stayed", as
     name: "Review folder removal",
   });
   expect(invoke).toHaveBeenCalledWith("storage_review", {
-    items: [checkoutItem, scratchItem],
+    items: [checkoutItem, scratchItem, activeItem],
     depth: "everything",
   });
   expect(within(confirm).getByText(".env")).toBeTruthy();
+  expect(
+    within(confirm).getByText(
+      "Folder stays. Git cannot restore these ignored files.",
+    ),
+  ).toBeTruthy();
+  expect(
+    within(confirm).getByText("Build files will be removed."),
+  ).toBeTruthy();
   expect(
     within(confirm).getByText("Chat folder will be removed."),
   ).toBeTruthy();
@@ -445,12 +485,14 @@ test("Storage reviews selected folders together and explains why one stayed", as
     ),
   );
   fireEvent.click(
-    within(confirm).getByRole("button", { name: "Remove folders" }),
+    within(confirm).getByRole("button", { name: "Free up space" }),
   );
   const result = await screen.findByRole("dialog", { name: "Storage updated" });
   expect(invoke).toHaveBeenCalledWith("storage_free", { review });
   expect(
-    within(result).getByText("Stayed. Git cannot restore these ignored files."),
+    within(result).getByText(
+      "Stayed. A Chat, Agent or Terminal is using this folder.",
+    ),
   ).toBeTruthy();
   fireEvent.click(within(result).getByRole("button", { name: "Close" }));
   await waitFor(() => expect(document.activeElement).toBe(open));
@@ -460,7 +502,7 @@ test("Storage reviews selected folders together and explains why one stayed", as
   expect(
     screen
       .getAllByRole("status")
-      .some((status) => status.textContent === "1.0 KB freed."),
+      .some((status) => status.textContent === "2.0 KB freed."),
   ).toBe(true);
 });
 
@@ -482,6 +524,7 @@ test("Storage opens folders and a row review can be canceled and refuses stale r
           entries: [
             {
               item: checkoutItem,
+              removal_depth: "build_files",
               bytes: 1024,
               removed_paths: ["build/"],
               kept_paths: [".env"],
@@ -554,6 +597,7 @@ test("Storage returns focus to Worktrees when the last folder is removed", async
           entries: [
             {
               item: scratchItem,
+              removal_depth: "everything",
               bytes: 1024,
               removed_paths: [],
               kept_paths: [],

@@ -184,7 +184,10 @@ impl Workspace {
         let directories = if storage {
             worktree_review(&stored, &git_review, StorageDepth::Everything)
                 .ok()
-                .filter(|(fresh, _)| fresh.fingerprint.as_deref() == Some(review))
+                .filter(|(fresh, _)| {
+                    fresh.removal_depth == Some(StorageDepth::Everything)
+                        && fresh.fingerprint.as_deref() == Some(review)
+                })
                 .map(|(_, directories)| directories)
         } else {
             git_review
@@ -360,28 +363,30 @@ impl Workspace {
         if depth == StorageDepth::Everything {
             let review = self.review_worktree_storage(id, depth)?;
             if review.fingerprint.as_deref() != Some(fingerprint) {
-                return Ok(stayed_after_review(item, review.blocker));
+                return Ok(changed_storage_review(&review));
             }
-            return Ok(
-                match self.remove_reviewed_worktree(id, fingerprint, true, true)? {
-                    WorktreeRemovalOutcome::Removed { .. } => StorageFreed::Freed {
-                        item,
-                        bytes: review.bytes.unwrap_or_default(),
+            if review.removal_depth == Some(StorageDepth::Everything) {
+                return Ok(
+                    match self.remove_reviewed_worktree(id, fingerprint, true, true)? {
+                        WorktreeRemovalOutcome::Removed { .. } => StorageFreed::Freed {
+                            item,
+                            bytes: review.bytes.unwrap_or_default(),
+                        },
+                        WorktreeRemovalOutcome::ReviewAgain => StorageFreed::ReviewAgain { item },
+                        WorktreeRemovalOutcome::GitRefused { .. }
+                        | WorktreeRemovalOutcome::PartialRemoval { .. } => {
+                            StorageFreed::Failed { item }
+                        }
                     },
-                    WorktreeRemovalOutcome::ReviewAgain => StorageFreed::ReviewAgain { item },
-                    WorktreeRemovalOutcome::GitRefused { .. }
-                    | WorktreeRemovalOutcome::PartialRemoval { .. } => {
-                        StorageFreed::Failed { item }
-                    }
-                },
-            );
+                );
+            }
         }
         let Ok(_claim) = self.claim_managed_worktree_removal(id) else {
             let review = self.review_worktree_storage(id, depth)?;
-            return Ok(stayed_after_review(item, review.blocker));
+            return Ok(changed_storage_review(&review));
         };
         let stored = self.removal_record(id)?;
-        let (preview, git) = self.inspect_removal_for(&stored, Some(StorageDepth::BuildFiles))?;
+        let (preview, git) = self.inspect_removal_for(&stored, Some(depth))?;
         let Some(git) = git else {
             return Ok(stayed_after_review(item, preview.blocker));
         };
@@ -389,16 +394,37 @@ impl Workspace {
             Ok(review) => review,
             Err(blocker) => return Ok(stayed_after_review(item, Some(blocker))),
         };
-        if review.fingerprint.as_deref() != Some(fingerprint) {
-            return Ok(stayed_after_review(item, review.blocker));
+        if review.removal_depth != Some(StorageDepth::BuildFiles)
+            || review.fingerprint.as_deref() != Some(fingerprint)
+        {
+            return Ok(changed_storage_review(&review));
         }
         for directory in directories {
             boundary::remove_tree(&stored.worktree.path, &directory)?;
         }
-        Ok(StorageFreed::Freed {
+        let bytes = review.bytes.unwrap_or_default();
+        let remaining = preview.size_bytes.map(|total| total.saturating_sub(bytes));
+        let blocker = if preview.clean == Some(false) {
+            Some(WorktreeRemovalBlocker::LocalChanges)
+        } else if !review.kept_paths.is_empty() {
+            Some(WorktreeRemovalBlocker::IgnoredFiles)
+        } else {
+            None
+        };
+        self.save_storage_inspection(
             item,
-            bytes: review.bytes.unwrap_or_default(),
-        })
+            Inspection {
+                bytes: remaining,
+                last_file_edit: None,
+                reclaimable_bytes: if blocker.is_none() {
+                    remaining.unwrap_or_default()
+                } else {
+                    0
+                },
+                blocker,
+            },
+        )?;
+        Ok(StorageFreed::Freed { item, bytes })
     }
 
     pub(super) fn reconcile_interrupted_removal(
@@ -688,6 +714,14 @@ fn stayed_after_review(item: StorageItem, blocker: Option<WorktreeRemovalBlocker
     }
 }
 
+fn changed_storage_review(review: &StorageEntryReview) -> StorageFreed {
+    if review.fingerprint.is_some() {
+        StorageFreed::ReviewAgain { item: review.item }
+    } else {
+        stayed_after_review(review.item, review.blocker)
+    }
+}
+
 fn worktree_review(
     stored: &StoredWorktree,
     git: &GitReview,
@@ -703,25 +737,25 @@ fn worktree_review(
             review.kept_paths.push(display);
         }
     }
-    match depth {
-        StorageDepth::BuildFiles => {
-            if review.removed_paths.is_empty() {
-                review.blocker = Some(WorktreeRemovalBlocker::NoBuildFiles);
-            } else {
-                review.bytes = Some(scan.build_bytes);
-            }
-        }
+    let has_build_files = !review.removed_paths.is_empty();
+    review.removal_depth = match depth {
+        StorageDepth::Everything if review.kept_paths.is_empty() => Some(StorageDepth::Everything),
         StorageDepth::Everything => {
-            if review.kept_paths.is_empty() {
-                review.bytes = Some(scan.bytes);
-            } else {
-                review.removed_paths.clear();
-                review.blocker = Some(WorktreeRemovalBlocker::IgnoredFiles);
-            }
+            review.blocker = Some(WorktreeRemovalBlocker::IgnoredFiles);
+            has_build_files.then_some(StorageDepth::BuildFiles)
         }
-    }
-    if review.blocker.is_none() {
-        review.fingerprint = Some(format!("{depth:?}:{}", scan.fingerprint));
+        StorageDepth::BuildFiles if has_build_files => Some(StorageDepth::BuildFiles),
+        StorageDepth::BuildFiles => {
+            review.blocker = Some(WorktreeRemovalBlocker::NoBuildFiles);
+            None
+        }
+    };
+    if let Some(removal) = review.removal_depth {
+        review.bytes = Some(match removal {
+            StorageDepth::BuildFiles => scan.build_bytes,
+            StorageDepth::Everything => scan.bytes,
+        });
+        review.fingerprint = Some(format!("{depth:?}:{removal:?}:{}", scan.fingerprint));
     }
     Ok((review, scan.directories.into_values().collect()))
 }

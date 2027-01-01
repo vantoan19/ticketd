@@ -60,6 +60,7 @@ const storageReviewSchema = lazySchema(() =>
     entries: z.array(
       z.object({
         item: storageItemSchema,
+        removal_depth: storageDepthSchema.nullable(),
         bytes: z.number().nonnegative().nullable(),
         removed_paths: z.array(z.string()),
         kept_paths: z.array(z.string()),

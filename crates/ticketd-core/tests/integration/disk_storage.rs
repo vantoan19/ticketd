@@ -13,9 +13,6 @@ fn storage_preserves_an_ignored_file_while_removing_an_ignored_directory() {
     let temp = TempDir::new().unwrap();
     let (mut workspace, source, checkout) = removal_fixture(&temp);
     fs::write(source.join(".git/info/exclude"), "build/\n.env\n").unwrap();
-    let build = checkout.path.join("build");
-    fs::create_dir(&build).unwrap();
-    fs::write(build.join("output"), b"generated output").unwrap();
     let secret = checkout.path.join(".env");
     fs::write(&secret, b"only copy").unwrap();
 
@@ -29,6 +26,17 @@ fn storage_preserves_an_ignored_file_while_removing_an_ignored_directory() {
     );
     assert_eq!(review.entries[0].kept_paths, [".env"]);
     assert!(review.entries[0].fingerprint.is_none());
+    let review = workspace
+        .review_storage(&item, StorageDepth::BuildFiles)
+        .unwrap();
+    assert_eq!(
+        review.entries[0].blocker,
+        Some(WorktreeRemovalBlocker::NoBuildFiles)
+    );
+
+    let build = checkout.path.join("build");
+    fs::create_dir(&build).unwrap();
+    fs::write(build.join("output"), b"generated output").unwrap();
 
     let review = workspace
         .review_storage(&item, StorageDepth::BuildFiles)
@@ -332,4 +340,111 @@ fn an_ignored_directory_with_its_own_repository_stays() {
     }
     assert_eq!(fs::read(nested.join("notes")).unwrap(), b"separate work");
     assert!(nested.join(".git").is_dir());
+}
+
+#[test]
+fn everything_reviews_build_files_when_an_ignored_file_keeps_the_checkout() {
+    use ticketd_core::{NewChat, StorageFreed};
+    use uuid::Uuid;
+
+    let temp = TempDir::new().unwrap();
+    let (mut workspace, source, checkout) = removal_fixture(&temp);
+    fs::write(source.join(".git/info/exclude"), "build/\n.env\n").unwrap();
+    let build = checkout.path.join("build");
+    fs::create_dir(&build).unwrap();
+    fs::write(build.join("artifact"), b"generated").unwrap();
+    let env = checkout.path.join(".env");
+    fs::write(&env, b"secret").unwrap();
+    let scratch_id = Uuid::new_v4();
+    let scratch = workspace
+        .managed_chat_folders()
+        .unwrap()
+        .join(scratch_id.to_string());
+    fs::create_dir_all(&scratch).unwrap();
+    fs::write(scratch.join("notes"), b"scratch").unwrap();
+    workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: Some("Synthetic planning Chat".into()),
+                harness: "claude-code".into(),
+                execution_folder: scratch.to_str().unwrap().to_owned(),
+                folder_managed: true,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    let first = StorageItem::Worktree(checkout.id);
+    let second = StorageItem::ChatFolder(scratch_id);
+    let items = [first, second];
+    let review = workspace
+        .review_storage(&items, StorageDepth::Everything)
+        .unwrap();
+    let trim = &review.entries[0];
+    assert_eq!(trim.removal_depth, Some(StorageDepth::BuildFiles));
+    assert_eq!(trim.blocker, Some(WorktreeRemovalBlocker::IgnoredFiles));
+    assert_eq!(trim.removed_paths, ["build/"]);
+    assert_eq!(trim.kept_paths, [".env"]);
+    assert_eq!(trim.bytes, Some(9));
+    assert_eq!(
+        review.entries[1].removal_depth,
+        Some(StorageDepth::Everything)
+    );
+    assert_eq!(
+        workspace.free_storage(&review).unwrap(),
+        [
+            StorageFreed::Freed {
+                item: first,
+                bytes: 9
+            },
+            StorageFreed::Freed {
+                item: second,
+                bytes: 7
+            }
+        ],
+    );
+    assert!(!build.exists());
+    assert!(!scratch.exists());
+    assert_eq!(fs::read(&env).unwrap(), b"secret");
+    assert_eq!(
+        fs::read(checkout.path.join("tracked.txt")).unwrap(),
+        b"first"
+    );
+    let snapshot = workspace.storage().unwrap();
+    assert_eq!(snapshot.bytes, 11);
+    assert_eq!(snapshot.reclaimable_bytes, 0);
+
+    fs::create_dir(&build).unwrap();
+    fs::write(build.join("artifact"), b"generated again").unwrap();
+    let tracked = checkout.path.join("tracked.txt");
+    fs::write(&tracked, b"unsaved edit").unwrap();
+    let blocked = workspace
+        .review_storage(&[first], StorageDepth::Everything)
+        .unwrap();
+    assert_eq!(
+        blocked.entries[0].blocker,
+        Some(WorktreeRemovalBlocker::LocalChanges)
+    );
+    assert!(blocked.entries[0].fingerprint.is_none());
+    fs::write(&tracked, b"first").unwrap();
+
+    let partial = workspace
+        .review_storage(&[first], StorageDepth::Everything)
+        .unwrap();
+    fs::remove_file(&env).unwrap();
+    assert_eq!(
+        workspace.free_storage(&partial).unwrap(),
+        [StorageFreed::ReviewAgain { item: first }]
+    );
+    assert!(build.is_dir());
+    let whole = workspace
+        .review_storage(&[first], StorageDepth::Everything)
+        .unwrap();
+    fs::write(&env, b"new secret").unwrap();
+    assert_eq!(
+        workspace.free_storage(&whole).unwrap(),
+        [StorageFreed::ReviewAgain { item: first }]
+    );
+    assert_eq!(fs::read(&env).unwrap(), b"new secret");
+    assert!(build.is_dir());
 }

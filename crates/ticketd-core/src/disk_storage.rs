@@ -51,9 +51,11 @@ pub struct StorageReview {
 #[derive(Debug, Deserialize, Serialize)]
 pub struct StorageEntryReview {
     pub item: StorageItem,
+    pub removal_depth: Option<StorageDepth>,
     pub bytes: Option<u64>,
     pub removed_paths: Vec<String>,
     pub kept_paths: Vec<String>,
+    /// Why the full folder stays, including when its build directories can go.
     pub blocker: Option<WorktreeRemovalBlocker>,
     pub fingerprint: Option<String>,
 }
@@ -62,6 +64,7 @@ impl StorageEntryReview {
     pub(crate) fn new(item: StorageItem) -> Self {
         Self {
             item,
+            removal_depth: None,
             bytes: None,
             removed_paths: Vec::new(),
             kept_paths: Vec::new(),

@@ -243,6 +243,7 @@ impl Workspace {
             }
             Ok(folder) => match folder.scan(true) {
                 Ok((bytes, fingerprint)) => {
+                    review.removal_depth = Some(StorageDepth::Everything);
                     review.bytes = Some(bytes);
                     review.fingerprint = fingerprint;
                 }

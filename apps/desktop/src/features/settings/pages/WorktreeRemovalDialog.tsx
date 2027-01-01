@@ -163,6 +163,12 @@ export function WorktreeRemovalDialog({
   const removable = review?.entries.filter((entry) => entry.fingerprint) ?? [];
   const selecting = stage.kind === "select";
   const confirming = removable.length > 0;
+  const freeingFolders = removable.some(
+    (entry) => entry.removal_depth === "everything",
+  );
+  const trimming = removable.some(
+    (entry) => entry.removal_depth === "build_files",
+  );
   const finished =
     stage.kind === "result" || (stage.kind === "ready" && !confirming);
 
@@ -191,9 +197,11 @@ export function WorktreeRemovalDialog({
         selecting
           ? "Review selected"
           : confirming
-            ? depth === "build_files"
-              ? "Remove build files"
-              : "Remove folders"
+            ? freeingFolders
+              ? trimming
+                ? "Free up space"
+                : "Remove folders"
+              : "Remove build files"
             : stage.kind === "error"
               ? "Review again"
               : null
@@ -287,15 +295,24 @@ export function WorktreeRemovalDialog({
               return (
                 <li key={key}>
                   <strong>{row?.owner ?? "Folder"}</strong>
-                  <p>
-                    {entry.blocker
-                      ? `Stays. ${reasons[entry.blocker]}`
-                      : depth === "build_files"
-                        ? "Build files will be removed."
-                        : row?.branch
-                          ? "Folder will be removed. Branch kept."
-                          : "Chat folder will be removed."}
-                  </p>
+                  {entry.removal_depth === "build_files" && (
+                    <p>Build files will be removed.</p>
+                  )}
+                  {entry.removal_depth === "everything" && (
+                    <p>
+                      {row?.branch
+                        ? "Folder will be removed. Branch kept."
+                        : "Chat folder will be removed."}
+                    </p>
+                  )}
+                  {entry.blocker && (
+                    <p>
+                      {entry.removal_depth === "build_files"
+                        ? "Folder stays."
+                        : "Stays."}{" "}
+                      {reasons[entry.blocker]}
+                    </p>
+                  )}
                   {entry.removed_paths.length > 0 && (
                     <ul>
                       {entry.removed_paths.map((path) => (
