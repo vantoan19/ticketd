@@ -12,7 +12,7 @@ import {
   type DesignLooking,
 } from "@/lib/api/design-requests";
 import { describeFailure } from "@/lib/api/describe-failure";
-import type { DesignWaiting } from "@/lib/api/design-waiting";
+import { designWaiting, type DesignWaiting } from "@/lib/api/design-waiting";
 import {
   designQuestions,
   type DesignQuestion,
@@ -23,6 +23,7 @@ import type { ChatAttachmentInput } from "@/features/chats/composer-attachments"
 import { WorkContext, type WorkJob } from "../work/context";
 import { busy as atWork, phaseOf, shownJob } from "../work/phase";
 import { BesideChatContext } from "./beside";
+import { keepOpenBoxes, leftWith } from "./open-boxes";
 
 /** What a Send takes: not notes, and nothing gone or already on its way. */
 export const toSend = (waiting: DesignWaiting[]) =>
@@ -44,6 +45,12 @@ export const toCarry = (waiting: DesignWaiting[], held: DesignHeldComment[]) =>
   [...toSend(waiting), ...heldBeside(waiting, held)].map(
     (each) => each.discussion_id,
   );
+
+/** What waits now, with what was typed a moment ago; none where that was not kept. */
+export const whatWaits = async (artifactId: string) =>
+  (await keepOpenBoxes(artifactId))
+    ? await designWaiting.list(artifactId)
+    : null;
 
 const CHAT = "chat:";
 const key = (artifactId: string) => `ticketd.design-who.${artifactId}`;
@@ -235,6 +242,7 @@ export function useSend(
       });
       request.current = null;
       setWhy(null);
+      leftWith(artifactId, ids);
       // The new Chat answers from now on, not one more new one.
       if (!beside && !to.startsWith(CHAT)) {
         if (row) setMade({ ...row, value: CHAT + done.chat_id, kind: "chat" });

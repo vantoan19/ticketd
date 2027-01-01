@@ -16,7 +16,13 @@ import {
   useDesignRequests,
 } from "../../discussion/design-states";
 import type { PinItem } from "./pins";
-import { heldBeside, leaving, toCarry, useSend } from "./use-send";
+import {
+  heldBeside,
+  leaving,
+  toCarry,
+  useSend,
+  whatWaits,
+} from "./use-send";
 import { takePictures } from "./pictures";
 import { useDesignQuestions } from "../questions/use-questions";
 import type { DesignQuestion } from "@/lib/api/design-questions";
@@ -325,7 +331,8 @@ export function useCanvasComments({
   };
   // Read afresh: what was typed a moment ago goes along.
   const sendAll = async (words?: string) => {
-    const now = await designWaiting.list(artifactId);
+    const now = await whatWaits(artifactId);
+    if (!now) return false;
     const pictures = takePictures(artifactId);
     if (!pictures) return false;
     const sent = await send.send(

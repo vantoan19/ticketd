@@ -1262,6 +1262,38 @@ describe("comments on a Design", () => {
     expect(screen.queryByRole("button", waiting)).toBeNull();
   });
 
+  it("sends the newest words of an open box with the field's Send, and closes the box", async () => {
+    mocked = true;
+    const at = backend([waits({})], { takes: true });
+    open(marks());
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Comment 1 on Pay $54.00 button. Waits for Send",
+      }),
+    );
+    const box = await screen.findByRole("dialog");
+    // Typed a moment ago, not kept yet.
+    fireEvent.change(within(box).getByRole("textbox"), {
+      target: { value: "Make it full width" },
+    });
+    const field = screen.getByRole("textbox", { name: "Ask" }).closest("form")!;
+    const send = within(field).getByRole("button", { name: "Send" });
+    await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(send);
+
+    // It is gone with the words it had, so a second press cannot send it again.
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const order = at.calls
+      .map(([command]) => command)
+      .filter((command) =>
+        ["design_waiting_keep", "design_send"].includes(command),
+      );
+    expect(order).toEqual(["design_waiting_keep", "design_send"]);
+    expect(at.sent("design_waiting_keep")[0]).toMatchObject({
+      draft: { words: "Make it full width" },
+    });
+  });
+
   it("shows no waiting pin on an earlier version", async () => {
     mocked = true;
     const at = backend([waits({})]);
