@@ -173,11 +173,7 @@ function Answer({
         </div>
       )}
       {question && (
-        <Question
-          question={question}
-          current={current}
-          said={said}
-        />
+        <Question question={question} current={current} said={said} />
       )}
     </Theirs>
   );
