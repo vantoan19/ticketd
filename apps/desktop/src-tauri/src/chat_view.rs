@@ -3331,7 +3331,6 @@ fn steps_while(
         let output = words.answer.as_deref().map(output_tail).map(str::to_owned);
         return vec![Step {
             target: words.name,
-            targets: Vec::new(),
             description: Some(words.label),
             output,
             ..base
