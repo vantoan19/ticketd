@@ -174,6 +174,9 @@ pub struct TicketRow {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assigned_agent: Option<crate::AssignedAgent>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket_type: Option<crate::TicketTypeRef>,
     /// The values of its fields, left out when it has none.
     #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1464,13 +1467,14 @@ impl Workspace {
                 "NULL"
             };
             let base_columns = format!(
-                "t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, t.number, {status_col}, {}",
+                "t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, t.number, {status_col}, {}, {}",
                 crate::readiness::indicator_sql_with(
                     "t",
                     presence.external_ownership,
                     presence.dependencies,
                 ),
                 crate::assigned_agent::ref_sql("t"),
+                crate::workflows::ref_sql("t"),
             );
             let (sql, values): (String, Vec<Value>) = if filter.order == TicketOrder::Workflow
                 && filter.status.is_none()
@@ -1555,6 +1559,7 @@ impl Workspace {
                             local_number: row.get(9)?,
                             project_status: None,
                             assigned_agent: row.get(11)?,
+                            ticket_type: row.get(12)?,
                             fields: Vec::new(),
                             tags: Vec::new(),
                             latest_update: None,
@@ -1565,7 +1570,7 @@ impl Workspace {
                             first_unresolved: None,
                             publication_pending: false,
                             cover_image: None,
-                            sort_value: row.get(12)?,
+                            sort_value: row.get(13)?,
                         },
                         row.get::<_, Option<String>>(10)?,
                     ))

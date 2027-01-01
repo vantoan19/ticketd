@@ -400,13 +400,14 @@ pub(crate) fn inlined_meta_sql(alias: &str, presence: TablePresence) -> (String,
     let cols = format!(
         "{alias}.updated_at, {activity_cols}, \
          (SELECT MAX(h.number) FROM ticket_history h WHERE h.ticket_id = {alias}.id AND h.kind = 'status'), \
-         {status_col}, {}, {sourced_sql}, {publishing_sql}",
+         {status_col}, {}, {sourced_sql}, {publishing_sql}, {}",
         crate::assigned_agent::ref_sql(alias),
+        crate::workflows::ref_sql(alias),
     );
     (cols, activity_join)
 }
 
-/// Decodes the 9 columns produced by [`inlined_meta_sql`] starting at `start_col`.
+/// Decodes the 10 columns produced by [`inlined_meta_sql`] starting at `start_col`.
 pub(crate) fn apply_inlined_meta(
     ticket: &mut Ticket,
     row: &rusqlite::Row<'_>,
@@ -425,6 +426,7 @@ pub(crate) fn apply_inlined_meta(
     ticket.project_status = None;
     let project_status_id = row.get(start_col + 5)?;
     ticket.assigned_agent = row.get(start_col + 6)?;
+    ticket.ticket_type = row.get(start_col + 9)?;
     Ok(RowMetaFlags {
         sourced: row.get(start_col + 7)?,
         publishing: row.get(start_col + 8)?,
@@ -433,7 +435,7 @@ pub(crate) fn apply_inlined_meta(
 }
 
 /// Reads a listed ticket row whose columns 0..=9 match [`crate::listed_ticket_from_row`]
-/// followed by the 9 columns of [`inlined_meta_sql`].
+/// followed by the 10 columns of [`inlined_meta_sql`].
 pub(crate) fn listed_ticket_with_meta_from_row(
     row: &rusqlite::Row<'_>,
 ) -> rusqlite::Result<(Ticket, RowMetaFlags)> {
@@ -449,6 +451,7 @@ struct LatestMeta {
     status_history_number: Option<i64>,
     project_status_id: Option<String>,
     assigned_agent: Option<crate::AssignedAgent>,
+    ticket_type: Option<crate::TicketTypeRef>,
     sourced: bool,
     publishing: bool,
 }
@@ -639,6 +642,7 @@ pub(crate) fn hydrate_with_presence(
                 assigned_agent: row.get(7)?,
                 sourced: row.get(8)?,
                 publishing: row.get(9)?,
+                ticket_type: row.get(10)?,
             })
         },
     )?;
@@ -660,6 +664,7 @@ pub(crate) fn hydrate_with_presence(
             stored_status_ids.push(meta.project_status_id);
         }
         ticket.assigned_agent = meta.assigned_agent;
+        ticket.ticket_type = meta.ticket_type;
         ticket.source = None;
         if meta.sourced {
             sourced_indices.push(index);
@@ -953,7 +958,7 @@ pub(crate) fn one(connection: &Connection, reference: &str) -> Result<Ticket, Er
                     (EXISTS (SELECT 1 FROM ticket_parents WHERE child_id = t.id) \
                      OR EXISTS (SELECT 1 FROM ticket_parents WHERE parent_id = t.id)), \
                     (EXISTS (SELECT 1 FROM duplicate_tickets WHERE source_id = t.id) \
-                     OR EXISTS (SELECT 1 FROM duplicate_tickets WHERE canonical_id = t.id)) \
+                     OR EXISTS (SELECT 1 FROM duplicate_tickets WHERE canonical_id = t.id)), {}, {} \
                FROM tickets t \
                LEFT JOIN activities a ON a.number = (SELECT number FROM activities WHERE ticket_id = t.id ORDER BY number DESC LIMIT 1) \
               WHERE t.reference = ?1",
@@ -961,6 +966,8 @@ pub(crate) fn one(connection: &Connection, reference: &str) -> Result<Ticket, Er
             crate::statuses::ref_sql("t"),
             crate::assigned_agent::ref_sql("t"),
             crate::fields::row_sql("t"),
+            crate::workflows::ref_sql("t"),
+            crate::workflows::instructions_sql("t"),
         )
     });
     let found = connection
@@ -993,6 +1000,8 @@ pub(crate) fn one(connection: &Connection, reference: &str) -> Result<Ticket, Er
                 has_parents_or_children: row.get(22)?,
                 has_duplicates: row.get(23)?,
             };
+            ticket.ticket_type = row.get(24)?;
+            ticket.type_instructions = row.get(25)?;
             Ok((ticket, flags))
         })
         .optional()?;
