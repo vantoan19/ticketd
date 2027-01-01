@@ -119,7 +119,7 @@ function Hold({
         </strong>
         <p>Your work is here. Continue in a new turn.</p>
       </div>
-      <Button variant="edge" size="control" busy={sending} onClick={goOn}>
+      <Button variant="edge" size="compact" busy={sending} onClick={goOn}>
         Continue
       </Button>
     </div>

@@ -97,7 +97,7 @@ export function Next({
           </p>
           <IconButton
             label="Take back"
-            size="icon-compact"
+            size="icon-row-action"
             onClick={() => takeBack(job)}
           >
             <DesktopIcon name="X" />

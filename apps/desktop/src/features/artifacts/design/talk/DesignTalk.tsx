@@ -363,7 +363,7 @@ function Conversation({
       {away && (
         <div className="talk-latest">
           <Button variant="outline" size="compact" onClick={toEnd}>
-            <DesktopIcon name="ArrowDown" />
+            <DesktopIcon name="ArrowDown" size={14} />
             Jump to latest
           </Button>
         </div>

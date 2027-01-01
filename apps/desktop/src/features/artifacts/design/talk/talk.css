@@ -58,7 +58,8 @@
   flex-wrap: wrap;
 }
 .design-talk .design-field-row textarea {
-  flex: 1 0 100%;
+  flex: 1 0 calc(100% - var(--spacing) * 4);
+  margin-inline: 8px;
   order: -1;
 }
 .design-talk .design-field-row > [data-attach] {

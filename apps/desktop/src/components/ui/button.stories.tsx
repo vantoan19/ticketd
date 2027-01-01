@@ -52,6 +52,8 @@ const meta = {
         "xs",
         "compact",
         "compact-caption",
+        "field-action",
+        "field-picker",
         "compact-wrap",
         "compact-responsive",
         "quiet",

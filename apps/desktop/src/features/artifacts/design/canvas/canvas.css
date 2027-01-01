@@ -1014,6 +1014,10 @@
 .artifact-tab-bar .design-header-actions {
   flex: none;
 }
+.artifact-tab :is([data-play-button], [data-tweaks-button]) > svg {
+  width: calc(var(--spacing) * 4);
+  height: calc(var(--spacing) * 4);
+}
 /* Beside a Chat, Play is a plain icon among the others. */
 .artifact-tab [data-play-button] {
   width: 28px;
@@ -1028,11 +1032,24 @@
   background: var(--ghost-hover);
 }
 @container artifact-main (width < 600px) {
-  .artifacts-viewer [data-play-button],
   .artifacts-viewer [data-tweaks-button] {
     width: 28px;
     min-width: 28px;
     padding: 0;
+  }
+  .artifacts-viewer
+    > .ui-pane-header:has(.design-path)
+    [data-artifact-discussion]:has(> .ui-count) {
+    width: auto;
+    padding-inline: calc(var(--spacing) * 2);
+  }
+  .artifacts-viewer
+    > .ui-pane-header:has(.design-path)
+    [data-artifact-discussion]:not(:has(> .ui-count))
+    > .talk-asks {
+    position: absolute;
+    inset-block-start: 3px;
+    inset-inline-end: 3px;
   }
   .artifacts-viewer [data-play-button] .design-word,
   .artifacts-viewer [data-tweaks-button] .design-word,

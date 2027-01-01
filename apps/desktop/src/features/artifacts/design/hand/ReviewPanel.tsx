@@ -65,12 +65,15 @@ export function ReviewPanel({
           <>
             <Button
               variant="outline"
-              size="sm"
+              size="compact"
               onClick={() => hand.decide(choice.id, "theirs")}
             >
               Keep current
             </Button>
-            <Button size="sm" onClick={() => hand.decide(choice.id, "yours")}>
+            <Button
+              size="compact"
+              onClick={() => hand.decide(choice.id, "yours")}
+            >
               {choice.subject === "text" ? "Use my text" : "Use mine"}
             </Button>
           </>
@@ -78,14 +81,14 @@ export function ReviewPanel({
           <>
             <Button
               variant="outline"
-              size="sm"
+              size="compact"
               onClick={() => hand.decide(choice.id, "theirs")}
             >
               Discard my change
             </Button>
             {onComment && (
               <Button
-                size="sm"
+                size="compact"
                 onClick={() =>
                   void onComment(choice).then(() =>
                     hand.decide(choice.id, "theirs"),

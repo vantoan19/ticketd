@@ -571,7 +571,15 @@
   background: var(--track);
 }
 .design-field-row [data-comments] > svg {
+  width: calc(var(--spacing) * 3.5);
+  height: calc(var(--spacing) * 3.5);
   color: var(--tag-purple-glyph);
+}
+.design-field-row [data-field-send]:disabled {
+  font-weight: 500;
+}
+.design-field-row [data-field-send][data-composing-comment] {
+  font-weight: 400;
 }
 .design-tray {
   display: grid;
@@ -633,6 +641,11 @@
   .design-field-row > [data-attach] {
     margin-left: auto;
   }
+  .design-field-row
+    [data-who]:disabled:has(.harness-mark, .agent-face)
+    > [data-who-name] {
+    display: none;
+  }
 }
 /* The name is read like your words; grey only while an Agent works. */
 .design-field-row [data-who] {
@@ -649,7 +662,13 @@
 .design-field-row [data-who]:disabled > svg {
   opacity: 0;
 }
-[data-who] > span:not(.harness-mark, .agent-face) {
+.design-talk
+  .design-field-row
+  [data-who]:disabled:has(.harness-mark, .agent-face)
+  > [data-who-name] {
+  display: none;
+}
+[data-who] > [data-who-name] {
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -673,7 +692,8 @@
 }
 
 /* Stop's sign is the Chat's own, small and filled. */
-:is(.design-canvas, .talk-answers) .chat-stop-mark.chat-stop-mark {
+:is(.design-canvas, .design-field-row, .talk-answers)
+  .chat-stop-mark.chat-stop-mark {
   width: 10px;
   height: 10px;
 }

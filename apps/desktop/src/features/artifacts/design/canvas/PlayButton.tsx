@@ -46,7 +46,7 @@ export function PlayButton({
       title={hint}
       {...(!offers && { onClick: () => (playing ? onStop() : onPlay()) })}
     >
-      <DesktopIcon name="Play" />
+      <DesktopIcon name="Play" size="inherit" />
       {/* Where there is only room for the icon, this is what leaves. */}
       <span className="design-word">Play</span>
     </Button>

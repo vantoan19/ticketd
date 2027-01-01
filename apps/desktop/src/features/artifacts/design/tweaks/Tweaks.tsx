@@ -58,7 +58,7 @@ export function TweaksButton({
       aria-expanded={openAt === at}
       onClick={() => (openAt === at ? onClose() : onOpen(at))}
     >
-      <DesktopIcon name="SlidersHorizontal" />
+      <DesktopIcon name="SlidersHorizontal" size="inherit" />
       <span className="design-word">Tweaks</span>
     </Button>
   );

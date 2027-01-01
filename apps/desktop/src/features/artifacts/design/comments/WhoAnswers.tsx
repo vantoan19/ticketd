@@ -23,15 +23,17 @@ export function AnswererMark({
   harness,
   agentId,
   name,
+  faceSize = 18,
 }: {
   harness: string;
   agentId: string | null;
   name: string;
+  faceSize?: 18 | 20;
 }) {
   // A Chat of hers is named for her and records no ID here.
   const agent = useAgentNamed(name, agentId);
   return agent ? (
-    <AgentFace agent={agent} size={18} />
+    <AgentFace agent={agent} size={faceSize} />
   ) : (
     <HarnessMark harness={harness} name={name} decorative />
   );
@@ -79,7 +81,7 @@ export function WhoAnswers({
         <Button
           type="button"
           variant="ghost"
-          size="control"
+          size="field-picker"
           data-who=""
           disabled={!found || !!send.working}
           aria-label={
@@ -96,10 +98,11 @@ export function WhoAnswers({
                 harness={row.harness}
                 agentId={row.agent_id}
                 name={row.name}
+                faceSize={20}
               />
             )
           )}
-          <span>{name}</span>
+          <span data-who-name="">{name}</span>
           <ChevronDown aria-hidden />
         </Button>
       </DropdownMenuTrigger>

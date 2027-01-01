@@ -18,7 +18,7 @@ export function NewDesignPane({ onClose }: { onClose: () => void }) {
           {NEW_DESIGN_TITLE}
           <IconButton
             label={`Close ${NEW_DESIGN_TITLE}`}
-            size="icon-compact"
+            size="icon-row-action"
             onClick={onClose}
           >
             <DesktopIcon name="X" />

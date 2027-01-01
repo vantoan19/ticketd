@@ -205,7 +205,7 @@ export function CommentField({
           <Button
             type="button"
             variant={ready ? "ghost" : "secondary"}
-            size="control"
+            size="compact"
             onClick={() => void actions.stop(working)}
           >
             <Square className="chat-stop-mark" fill="currentColor" />
@@ -215,9 +215,12 @@ export function CommentField({
         {(!working || ready) && (
           <Button
             type="submit"
-            size="control"
+            size="field-action"
             variant={ready && !working ? "default" : "secondary"}
             data-field-send=""
+            data-composing-comment={
+              comments.open && !comments.open.thread ? "" : undefined
+            }
             title={working ? undefined : savesFirst(unsaved, send.atWork)}
             disabled={!ready}
           >
