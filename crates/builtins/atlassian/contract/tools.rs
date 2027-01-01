@@ -41,6 +41,11 @@ pub const ATLASSIAN_TOOLS: &[AtlassianTool] = &[
         kind: ToolKind::Read,
     },
     AtlassianTool {
+        name: "listJiraIssueTransitions",
+        description: "Read an issue’s next statuses",
+        kind: ToolKind::Read,
+    },
+    AtlassianTool {
         name: "searchConfluence",
         description: "Search pages",
         kind: ToolKind::Read,

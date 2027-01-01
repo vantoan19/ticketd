@@ -254,9 +254,8 @@ test("page zoom keeps the applied value on native failure, exposes raw Details a
     expect(await screen.findByText("Zoom 110%")).toBeTruthy();
     fail = true;
     fireEvent.keyDown(document.body, { key: "=", ctrlKey: true });
-    expect((await screen.findByRole("alert")).textContent).toContain(
-      "Couldn’t change zoom.",
-    );
+    const first = await screen.findByRole("alert");
+    expect(first.textContent).toContain("Couldn’t change zoom.");
     expect(screen.queryByText("Zoom 125%")).toBeNull();
     expect(screen.queryByText(/native diagnostic/)).toBeNull();
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
@@ -268,7 +267,12 @@ test("page zoom keeps the applied value on native failure, exposes raw Details a
     expect(option.textContent).toContain("110%");
     // The palette retries the same native action and retains the same prior zoom.
     await user.click(option);
-    const failure = await screen.findByRole("alert");
+    // Its own failure replaces the first line, which would close Details opened there.
+    const failure = await waitFor(() => {
+      const alert = screen.getByRole("alert");
+      expect(alert).not.toBe(first);
+      return alert;
+    });
     await user.click(within(failure).getByRole("button", { name: "Details" }));
     expect(
       await screen.findByText(

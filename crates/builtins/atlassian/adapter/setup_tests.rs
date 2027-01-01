@@ -90,38 +90,27 @@ async fn atlassian_withholds_edits_when_the_comparison_reads_are_unavailable() {
         (true, false, false),
         (true, false, true),
     ] {
-        let string = json!({"type":"string"});
-        let mut jira = json!({"name":"getJiraIssue","inputSchema":{"type":"object","properties":{
-            "cloudId":string,"issueIdOrKey":string
-        }},"annotations":{"readOnlyHint":jira_reads}});
-        if jira_requires_extra_input {
-            jira["inputSchema"]["properties"]["workspace"] = string.clone();
-            jira["inputSchema"]["required"] = json!(["cloudId", "issueIdOrKey", "workspace"]);
-        }
-        let mut tools = vec![
-            json!({"name":RESOURCES,"inputSchema":{"type":"object"}}),
-            json!({"name":IDENTITY,"inputSchema":{"type":"object"}}),
-            jira,
-            json!({"name":"createJiraIssue","inputSchema":{"type":"object","properties":{
-                "cloudId":string,"projectKey":string,"issueTypeName":string,"summary":string,"description":string
-            }}}),
-            json!({"name":"editJiraIssue","inputSchema":{"type":"object","properties":{
-                "cloudId":string,"issueIdOrKey":string,"fields":{"type":"object"}
-            }}}),
-            json!({"name":"transitionJiraIssue","inputSchema":{"type":"object","properties":{
-                "cloudId":string,"issueIdOrKey":string,"transition":{"type":"object"}
-            }}}),
-            json!({"name":"updateConfluenceContent","inputSchema":{"type":"object","properties":{
-                "cloudId":string,"pageId":string,"version":{"type":"integer"},
-                "contentUpdates":{"type":"array","items":{"type":"object","properties":{"old":string,"new":string}}}
-            }}}),
+        let mut names = vec![
+            RESOURCES,
+            IDENTITY,
+            "getJiraIssue",
+            "createJiraIssue",
+            "editJiraIssue",
+            "transitionJiraIssue",
+            "updateConfluenceContent",
         ];
         if confluence_reads {
-            tools.push(
-                json!({"name":"getConfluenceContent","inputSchema":{"type":"object","properties":{
-                    "cloudId":string,"pageId":string
-                }}}),
-            );
+            names.push("getConfluenceContent");
+        }
+        let mut tools = atlassian_tools(&names);
+        let jira = tools
+            .iter_mut()
+            .find(|tool| tool["name"] == "getJiraIssue")
+            .unwrap();
+        jira["annotations"]["readOnlyHint"] = json!(jira_reads);
+        if jira_requires_extra_input {
+            jira["inputSchema"]["properties"]["workspace"] = json!({"type":"string"});
+            jira["inputSchema"]["required"] = json!(["cloudId", "issueIdOrKey", "workspace"]);
         }
         let (result, requests) = fixture_with(
             &[
