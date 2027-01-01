@@ -6,6 +6,8 @@
   position: absolute;
   inset: 0;
   z-index: 2;
+  /* The keyboard's ring goes round the screen's own corners. */
+  border-radius: var(--radius-tray);
   cursor: crosshair;
   touch-action: none;
 }
