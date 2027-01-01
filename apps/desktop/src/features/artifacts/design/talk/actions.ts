@@ -7,6 +7,9 @@ import type {
 } from "@/lib/api/design-conversation";
 import type { FileLocator } from "@/lib/api/discussions";
 
+/** A screen of the Design on the canvas, by the name people use. */
+export type TalkScreen = { id: string; title: string };
+
 export type TalkActions = {
   artifactId: string;
   /** The version a chapter stands for. */
@@ -17,6 +20,9 @@ export type TalkActions = {
   moveOf?: (pin: TalkPin) => { label: string; run: () => void } | undefined;
   /** To the Design as it was right after an answer, at this screen. */
   showChange: (change: TalkChange, screen: string) => void;
+  /** The screens that words can name, and the way to one. */
+  screens: TalkScreen[];
+  showScreen: (screenId: string) => void;
   openChat: (chatId: string, messageId: string | null) => void;
   resolve: (discussionId: string, resolved: boolean) => void;
   /** Answers an Agent's question; true once the words are away. */

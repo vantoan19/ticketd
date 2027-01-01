@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { artifactDesign } from "@/lib/api/artifact-design";
 import { ChatClientContext, type ChatClient } from "@/features/chats/client";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { DesignTalk } from "./DesignTalk";
@@ -164,6 +165,7 @@ function open(extra: Partial<ComponentProps<typeof DesignTalk>> = {}) {
   const actions = {
     showVersion: vi.fn(),
     goTo: vi.fn(),
+    showScreen: vi.fn(),
     showChange: vi.fn(),
     openChat: vi.fn(),
     resolve: vi.fn(),
@@ -253,6 +255,51 @@ describe("the conversation about a Design", () => {
       expect.objectContaining({ discussion_id: "q1" }),
       "Blue",
     );
+  });
+
+  it("says a question once, and leads to a screen it names", async () => {
+    vi.spyOn(artifactDesign, "status").mockResolvedValue({
+      status: "ready",
+      design: {
+        screens: [
+          { id: "card", title: "Card" },
+          { id: "declined", title: "Card declined" },
+        ],
+      },
+    } as unknown as Awaited<ReturnType<typeof artifactDesign.status>>);
+    const question = "Should Card declined show the total too?";
+    backend([
+      entry("m:3", "v2", {
+        kind: "message",
+        message: {
+          ...(message.body.message as Record<string, unknown>),
+          message_id: "3",
+          request_id: "asked",
+          pins: [],
+          answer: {
+            by: "Codex",
+            at: null,
+            agent_id: null,
+            harness: "codex",
+            text: `I also looked at the screens after it. ${question}`,
+            change: null,
+            question: {
+              ...(asks.body.comment as { question: object }).question,
+              question,
+              answers: ["Yes, add it"],
+            },
+          },
+        },
+      }),
+    ]);
+    const actions = open();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Card declined" }),
+    );
+    expect(actions.showScreen).toHaveBeenCalledWith("declined");
+    expect(screen.getAllByText(/show the total too\?/)).toHaveLength(1);
+    screen.getByRole("button", { name: "Yes, add it" });
   });
 
   it("shows only what is open or resolved when asked", async () => {

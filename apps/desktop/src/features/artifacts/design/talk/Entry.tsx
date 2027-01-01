@@ -12,19 +12,28 @@ import type {
 import type { AtWork } from "../../preview-discussion";
 import { ReadyAnswers } from "../questions/QuestionAnswers";
 import { useTalkActions, whereIn } from "./actions";
+import { paragraphs, saysAlready } from "./screen-names";
+import { ScreenWords } from "./ScreenWords";
 import { Shots } from "./Shots";
 import { Mine, Pinned, Sign, TalkEvent, Theirs } from "./Voices";
 
 /** An Agent's words, drawn as the Chat draws them. */
 function Words({ chatId, source }: { chatId: string; source: string }) {
-  const { openChat } = useTalkActions();
-  return (
-    <ChatMarkdown
-      chatId={chatId}
-      folder=""
-      source={source}
-      onOpen={() => openChat(chatId, null)}
-    />
+  const { openChat, screens } = useTalkActions();
+  return paragraphs(source, screens).map((part, index) =>
+    part.plain ? (
+      <p className="talk-plain" key={index}>
+        <ScreenWords text={part.text} />
+      </p>
+    ) : (
+      <ChatMarkdown
+        key={index}
+        chatId={chatId}
+        folder=""
+        source={part.text}
+        onOpen={() => openChat(chatId, null)}
+      />
+    ),
   );
 }
 
@@ -53,9 +62,12 @@ export type Doing = (chatId: string) => ReturnType<AtWork["get"]>;
 function Question({
   question: told,
   current,
+  said = false,
 }: {
   question: TalkQuestion;
   current: string | null;
+  /** The words over it end with it, so only the answers follow. */
+  said?: boolean;
 }) {
   const { answer, questions } = useTalkActions();
   const question =
@@ -67,7 +79,11 @@ function Question({
       data-discussion={question.discussion_id}
       aria-current={current === question.discussion_id || undefined}
     >
-      <p>{question.question}</p>
+      {!said && (
+        <p>
+          <ScreenWords text={question.question} />
+        </p>
+      )}
       <ReadyAnswers
         question={question}
         disabled={sent}
@@ -153,7 +169,13 @@ function Answer({
           <Words chatId={message.chat_id} source={text} />
         </div>
       )}
-      {question && <Question question={question} current={current} />}
+      {question && (
+        <Question
+          question={question}
+          current={current}
+          said={!!text && saysAlready(text, question.question)}
+        />
+      )}
     </Theirs>
   );
 }

@@ -4,6 +4,7 @@
  * way up.
  */
 import {
+  useEffect,
   useCallback,
   useLayoutEffect,
   useRef,
@@ -22,9 +23,10 @@ import type {
   TalkEntry,
   TalkFilter,
 } from "@/lib/api/design-conversation";
+import { artifactDesign } from "@/lib/api/artifact-design";
 import { useDesignQuestions } from "../questions/use-questions";
 import { Entry, type Doing } from "./Entry";
-import { TalkContext, type TalkActions } from "./actions";
+import { TalkContext, type TalkActions, type TalkScreen } from "./actions";
 import { useTalk } from "./use-talk";
 import "@/features/discussions/discussions.css";
 import "./talk.css";
@@ -60,9 +62,31 @@ function walk(event: KeyboardEvent<HTMLDivElement>) {
   next.focus();
 }
 
+const NO_SCREENS: TalkScreen[] = [];
+
+/** The names of the screens of the version on the canvas. */
+function useScreens(artifactId: string, versionId: string) {
+  const [screens, setScreens] = useState(NO_SCREENS);
+  useEffect(() => {
+    let cancelled = false;
+    void artifactDesign.status(artifactId, versionId).then(
+      (found) => {
+        if (!cancelled && found.status === "ready")
+          setScreens(found.design.screens);
+      },
+      // Without the list the words are only words.
+      () => {},
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [artifactId, versionId]);
+  return screens;
+}
+
 export type DesignTalkProps = Omit<
   TalkActions,
-  "versionNumber" | "questions"
+  "versionNumber" | "questions" | "screens"
 > & {
   /** The version on the canvas: the conversation follows it. */
   versionId: string;
@@ -85,7 +109,8 @@ export function DesignTalk({
   ...given
 }: DesignTalkProps) {
   const questions = useDesignQuestions(given.artifactId);
-  const actions = { ...given, questions };
+  const screens = useScreens(given.artifactId, versionId);
+  const actions = { ...given, questions, screens };
   const [filter, setFilter] = useState<TalkFilter>("all");
   const { page, failure, loadOlder, reload } = useTalk(
     actions.artifactId,

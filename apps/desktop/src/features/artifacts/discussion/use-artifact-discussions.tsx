@@ -754,6 +754,9 @@ export function useArtifactDiscussions({
         onOpenVersion(view.id, toVersion);
       }}
       goTo={goTo}
+      showScreen={(screen) =>
+        showAt(view.version_id, { kind: "screen", id: screen, focus: true })
+      }
       moveOf={moveOf}
       showChange={(change: TalkChange, screen: string) =>
         showAt(change.version_id, { kind: "screen", id: screen, focus: true })

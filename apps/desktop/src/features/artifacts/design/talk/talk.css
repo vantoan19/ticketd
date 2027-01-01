@@ -358,6 +358,18 @@ button.talk-chapter:is(:hover, [aria-current]) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A screen named in the words. */
+.talk-screen {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--link-foreground);
+  text-underline-offset: 2px;
+}
 .talk-move {
   align-self: flex-start;
   margin: 4px 0 2px 28px;
