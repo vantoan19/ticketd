@@ -987,6 +987,11 @@ export const turnChangesSchema = z.object({
       from: z.string().nullable(),
       incomplete: z.boolean(),
       changed_again: z.boolean().optional(),
+      change: z.enum(["added", "deleted"]).optional(),
+      fold_reason: z.enum(["font", "generated", "lock_file"]).optional(),
+      pictures: z
+        .object({ before: chatImageSource, after: chatImageSource })
+        .optional(),
       diffs: z.array(chatFileDiffSchema),
     }),
   ),

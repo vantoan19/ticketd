@@ -3,6 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use sha2::{Digest, Sha256};
+
 use super::*;
 
 const GIT_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
@@ -35,6 +37,8 @@ pub struct GitComparisonCommit {
 pub struct GitChangeFile {
     pub path: String,
     pub from: Option<String>,
+    pub change: Option<ChatFileDiffKind>,
+    pub pictures: Option<[String; 2]>,
     pub diff: Option<ChatFileDiff>,
 }
 
@@ -42,6 +46,14 @@ pub struct GitChangeFile {
 pub struct GitChanges {
     pub files: Vec<GitChangeFile>,
     pub incomplete: bool,
+}
+
+struct ComparisonFiles {
+    changes: GitChanges,
+    remaining: usize,
+    // Only one removed path and one added path with the same content prove a move here.
+    removed: BTreeMap<[u8; 32], Vec<usize>>,
+    added: BTreeMap<[u8; 32], Vec<usize>>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -383,8 +395,7 @@ impl ChatGitComparison {
         };
         let after_bytes = self.tree(Some(&after))?;
         let after = entries(&after_bytes)?;
-        let mut changes = GitChanges::default();
-        let mut budget = MAX_DIFF_BYTES;
+        let mut files = ComparisonFiles::new();
         let paths = before
             .keys()
             .chain(after.keys())
@@ -396,17 +407,21 @@ impl ChatGitComparison {
             if old == new {
                 continue;
             }
-            if changes.files.len() == MAX_FILES || budget == 0 {
-                changes.incomplete = true;
+            if files.full() {
+                files.changes.incomplete = true;
                 break;
             }
-            let diff = self.blob(old).and_then(|old| {
+            let change = file_change(old.is_some(), new.is_some());
+            let read = self.blob(old).and_then(|old| {
                 let new = self.blob(new)?;
-                diff_bytes(path, old.as_deref(), new.as_deref())
+                Ok((old, new))
             });
-            changes.add(path, diff.ok(), &mut budget);
+            match read {
+                Ok((old, new)) => files.add(path, old.as_deref(), new.as_deref(), change),
+                Err(_) => files.unavailable(path, change),
+            }
         }
-        Ok(changes)
+        Ok(files.finish())
     }
 
     fn uncommitted(&self, before: &BTreeMap<&str, Blob<'_>>) -> Result<GitChanges, Error> {
@@ -436,14 +451,12 @@ impl ChatGitComparison {
             .copied()
             .chain(untracked.split_terminator('\0'))
             .collect::<BTreeSet<_>>();
-        let mut changes = GitChanges::default();
-        let mut budget = MAX_DIFF_BYTES;
+        let mut files = ComparisonFiles::new();
         let mut read_bytes = 0;
         let batch = LocalFileBatch::new(&self.root)?;
         for path in paths {
-            if changes.files.len() == MAX_FILES || budget == 0 || read_bytes >= WORKTREE_READ_BYTES
-            {
-                changes.incomplete = true;
+            if files.full() || read_bytes >= WORKTREE_READ_BYTES {
+                files.changes.incomplete = true;
                 break;
             }
             let old = before.get(path);
@@ -470,34 +483,31 @@ impl ChatGitComparison {
                 Ok(bytes) => bytes,
                 Err(Error::Directory(error)) if error.kind() == io::ErrorKind::NotFound => None,
                 Err(_) => {
-                    changes.add(path, None, &mut budget);
+                    files.unavailable(path, None);
                     continue;
                 }
             };
             read_bytes += current.as_ref().map_or(0, |bytes| bytes.len() as u64);
-            let diff = self.blob(old).and_then(|old_bytes| {
-                let current = current.as_deref();
-                let before = old_bytes.as_deref();
-                if same_text(before, current) {
-                    return if old == staged {
-                        Ok(None)
-                    } else {
-                        Ok(Some(diff_bytes(
-                            path,
-                            before,
-                            self.blob(staged)?.as_deref(),
-                        )?))
-                    };
-                }
-                Ok(Some(diff_bytes(path, before, current)?))
-            });
-            if matches!(diff, Ok(None)) {
+            let Ok(before) = self.blob(old) else {
+                files.unavailable(path, file_change(old.is_some(), current.is_some()));
                 continue;
+            };
+            if same_text(before.as_deref(), current.as_deref()) {
+                if old == staged {
+                    continue;
+                }
+                let change = file_change(old.is_some(), staged.is_some());
+                match self.blob(staged) {
+                    Ok(staged) => files.add(path, before.as_deref(), staged.as_deref(), change),
+                    Err(_) => files.unavailable(path, change),
+                }
+            } else {
+                let change = file_change(old.is_some(), current.is_some());
+                files.add(path, before.as_deref(), current.as_deref(), change);
             }
-            changes.add(path, diff.ok().flatten(), &mut budget);
         }
         self.folder.verify(&self.root)?;
-        Ok(changes)
+        Ok(files.finish())
     }
 }
 
@@ -516,8 +526,52 @@ fn same_text(before: Option<&[u8]>, after: Option<&[u8]>) -> bool {
         && before.replace("\r\n", "\n") == after.replace("\r\n", "\n")
 }
 
-impl GitChanges {
-    fn add(&mut self, path: &str, diff: Option<ChatFileDiff>, budget: &mut usize) {
+fn file_change(before: bool, after: bool) -> Option<ChatFileDiffKind> {
+    match (before, after) {
+        (false, true) => Some(ChatFileDiffKind::Added),
+        (true, false) => Some(ChatFileDiffKind::Deleted),
+        _ => None,
+    }
+}
+
+fn picture(bytes: &[u8]) -> Option<String> {
+    let media = attachment_previews::classify(&bytes[..bytes.len().min(16)])?;
+    attachment_previews::bounded_picture_size(bytes, media)?;
+    local_image(bytes)
+}
+
+impl ComparisonFiles {
+    fn new() -> Self {
+        Self {
+            changes: GitChanges::default(),
+            remaining: MAX_DIFF_BYTES,
+            removed: BTreeMap::new(),
+            added: BTreeMap::new(),
+        }
+    }
+
+    fn full(&self) -> bool {
+        self.changes.files.len() == MAX_FILES || self.remaining == 0
+    }
+
+    fn unavailable(&mut self, path: &str, change: Option<ChatFileDiffKind>) {
+        self.changes.files.push(GitChangeFile {
+            path: path.to_owned(),
+            from: None,
+            change,
+            pictures: None,
+            diff: None,
+        });
+    }
+
+    fn add(
+        &mut self,
+        path: &str,
+        before: Option<&[u8]>,
+        after: Option<&[u8]>,
+        change: Option<ChatFileDiffKind>,
+    ) {
+        let diff = diff_bytes(path, before, after).ok();
         let size = diff.as_ref().map_or(0, |diff| {
             diff.hunks
                 .iter()
@@ -525,17 +579,71 @@ impl GitChanges {
                 .map(|line| line.text.len() + 30)
                 .sum()
         });
-        let diff = if size <= *budget {
+        let diff = if size <= self.remaining {
             diff
         } else {
-            self.incomplete = true;
+            self.changes.incomplete = true;
             None
         };
-        *budget = budget.saturating_sub(size);
-        self.files.push(GitChangeFile {
+        self.remaining = self.remaining.saturating_sub(size);
+        let pictures = before.zip(after).and_then(|(before, after)| {
+            if !diff.as_ref().is_some_and(|diff| diff.binary) {
+                return None;
+            }
+            let pictures = [picture(before)?, picture(after)?];
+            let size = pictures.iter().map(String::len).sum();
+            if size > self.remaining {
+                return None;
+            }
+            self.remaining -= size;
+            Some(pictures)
+        });
+        let edge = match change {
+            Some(ChatFileDiffKind::Added) => after.map(|bytes| (&mut self.added, bytes)),
+            Some(ChatFileDiffKind::Deleted) => before.map(|bytes| (&mut self.removed, bytes)),
+            None => None,
+        };
+        if let Some((edges, bytes)) = edge.filter(|(_, bytes)| !bytes.is_empty()) {
+            edges
+                .entry(Sha256::digest(bytes).into())
+                .or_default()
+                .push(self.changes.files.len());
+        }
+        self.changes.files.push(GitChangeFile {
             path: path.to_owned(),
             from: None,
+            change,
+            pictures,
             diff,
         });
+    }
+
+    fn finish(mut self) -> GitChanges {
+        if self.changes.incomplete {
+            return self.changes;
+        }
+        let files = &mut self.changes.files;
+        let mut moved = BTreeSet::new();
+        for (digest, removed) in self.removed {
+            let ([before], Some([after])) = (
+                removed.as_slice(),
+                self.added.get(&digest).map(Vec::as_slice),
+            ) else {
+                continue;
+            };
+            let from = files[*before].path.clone();
+            let file = &mut files[*after];
+            file.from = Some(from);
+            file.change = None;
+            file.diff = read_patch(&file.path, "").ok();
+            moved.insert(*before);
+        }
+        let mut index = 0;
+        files.retain(|_| {
+            let keep = !moved.contains(&index);
+            index += 1;
+            keep
+        });
+        self.changes
     }
 }

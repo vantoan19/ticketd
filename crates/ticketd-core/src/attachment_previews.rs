@@ -1017,13 +1017,7 @@ fn classify_media_head(
     let picture = media_type
         .starts_with("image/")
         .then(|| {
-            image_dimensions(header, media_type)
-                .filter(|&(width, height)| {
-                    (1..=16_384).contains(&width)
-                        && (1..=16_384).contains(&height)
-                        && u64::from(width) * u64::from(height) <= 40_000_000
-                })
-                .map(|(width, height)| PictureSize { width, height })
+            bounded_picture_size(header, media_type)
                 .ok_or_else(|| SnapshotFailure::new(
                     PreviewStatus::TooLarge,
                     "Image dimensions exceed preview limits or could not be checked safely. Export it or open it explicitly.",
@@ -1554,6 +1548,14 @@ pub(crate) fn classify(header: &[u8]) -> Option<&'static str> {
         return Some("audio/mpeg");
     }
     None
+}
+
+pub(crate) fn bounded_picture_size(header: &[u8], mime: &str) -> Option<PictureSize> {
+    let (width, height) = image_dimensions(header, mime)?;
+    ((1..=16_384).contains(&width)
+        && (1..=16_384).contains(&height)
+        && u64::from(width) * u64::from(height) <= 40_000_000)
+        .then_some(PictureSize { width, height })
 }
 
 fn image_dimensions(header: &[u8], mime: &str) -> Option<(u32, u32)> {

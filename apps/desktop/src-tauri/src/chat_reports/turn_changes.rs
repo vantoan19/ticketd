@@ -8,8 +8,8 @@ use ticketd_chat_host::{
     read_tool_steps,
 };
 use ticketd_core::{
-    Chat, ChatFileDiff, ChatGitComparison, ChatPatch, ChatTool, ChatToolState, Error, GitChanges,
-    GitComparisonScope, recorded_diffs,
+    Chat, ChatFileDiff, ChatFileDiffKind, ChatGitComparison, ChatPatch, ChatTool, ChatToolState,
+    Error, GitChanges, GitComparisonScope, recorded_diffs,
 };
 
 use super::{FILES_RECORD_NAME, FilesRecord, absolute, records};
@@ -40,6 +40,62 @@ struct TurnChangeFile {
     diffs: Vec<ChatFileDiff>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     changed_again: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    change: Option<ChatFileDiffKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fold_reason: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pictures: Option<TurnChangePictures>,
+}
+
+#[derive(Debug, Serialize)]
+struct TurnChangePictures {
+    before: String,
+    after: String,
+}
+
+fn order_files(files: &mut [TurnChangeFile]) {
+    for file in files.iter_mut() {
+        let path = file.path.to_ascii_lowercase();
+        let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
+        let extension = name.rsplit_once('.').map(|(_, extension)| extension);
+        file.fold_reason = if matches!(
+            extension,
+            Some("woff" | "woff2" | "otf" | "ttf" | "eot" | "ttc")
+        ) {
+            Some("font")
+        } else if matches!(extension, Some("lock"))
+            || matches!(
+                name,
+                "package-lock.json"
+                    | "npm-shrinkwrap.json"
+                    | "pnpm-lock.yaml"
+                    | "packages.lock.json"
+                    | "deno.lock"
+            )
+        {
+            Some("lock_file")
+        } else if path
+            .split(['/', '\\'])
+            .any(|part| matches!(part, "dist" | "generated" | "__generated__"))
+            || [
+                ".generated.ts",
+                ".g.dart",
+                ".pb.go",
+                ".min.js",
+                ".min.css",
+                ".js.map",
+                ".css.map",
+            ]
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
+        {
+            Some("generated")
+        } else {
+            None
+        };
+    }
+    files.sort_by_key(|file| file.fold_reason.is_some());
 }
 
 #[derive(Default)]
@@ -139,6 +195,7 @@ fn turn_changes(chat: &Chat, steps: &[&ChatTool]) -> TurnChangesView {
                 patched.insert(path_key(folder, to));
             }
             patched.insert(path_key(folder, &patch.path));
+            files[index].file.change = None;
             files[index].edits.push(Some(patch.change));
         }
 
@@ -175,20 +232,23 @@ fn turn_changes(chat: &Chat, steps: &[&ChatTool]) -> TurnChangesView {
                 continue;
             }
             incomplete |= step.omitted_files.is_some();
-            let targets = match step.action {
-                StepAction::Edit { targets, .. } | StepAction::Create { targets, .. } => {
-                    match targets {
-                        FileTargets::Paths(paths) => paths,
-                        FileTargets::Plan { .. } => continue,
-                    }
-                }
-                StepAction::Delete { paths, .. } => paths,
+            let (targets, change) = match step.action {
+                StepAction::Edit {
+                    targets: FileTargets::Paths(paths),
+                    ..
+                } => (paths, None),
+                StepAction::Create {
+                    targets: FileTargets::Paths(paths),
+                    ..
+                } => (paths, Some(ChatFileDiffKind::Added)),
+                StepAction::Delete { paths, .. } => (paths, Some(ChatFileDiffKind::Deleted)),
                 _ => continue,
             };
             for path in targets {
                 if !patched.contains(&path_key(folder, &path)) {
                     let index = file_index(&mut files, &mut by_path, folder, &path, &tool.id);
                     files[index].edits.push(None);
+                    files[index].file.change = change;
                 }
             }
         }
@@ -362,27 +422,37 @@ pub fn comparison(
     }
     changes.choices = choices;
     changes.selected = selected.to_owned();
+    order_files(&mut changes.files);
     Ok(changes)
 }
 
 pub fn from_git(changes: GitChanges, folder: &str) -> TurnChangesView {
+    let mut files = changes
+        .files
+        .into_iter()
+        .map(|file| {
+            let path = file.path;
+            let mut paths = vec![path.clone(), absolute(&path, folder)];
+            if let Some(from) = &file.from {
+                paths.extend([from.clone(), absolute(from, folder)]);
+            }
+            TurnChangeFile {
+                paths,
+                path,
+                incomplete: file.diff.is_none(),
+                diffs: file.diff.into_iter().collect(),
+                from: file.from,
+                change: file.change,
+                pictures: file
+                    .pictures
+                    .map(|[before, after]| TurnChangePictures { before, after }),
+                ..Default::default()
+            }
+        })
+        .collect::<Vec<_>>();
+    order_files(&mut files);
     TurnChangesView {
-        files: changes
-            .files
-            .into_iter()
-            .map(|file| {
-                let path = file.path;
-                TurnChangeFile {
-                    paths: vec![path.clone(), absolute(&path, folder)],
-                    path,
-                    anchor: None,
-                    incomplete: file.diff.is_none(),
-                    diffs: file.diff.into_iter().collect(),
-                    from: file.from,
-                    changed_again: false,
-                }
-            })
-            .collect(),
+        files,
         commands: Vec::new(),
         incomplete: changes.incomplete,
         choices: Vec::new(),
