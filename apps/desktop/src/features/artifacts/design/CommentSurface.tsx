@@ -87,9 +87,14 @@ export function CommentSurface({
   // A box that closes gives the keys back to the screen, where they were.
   const surface = useRef<HTMLDivElement>(null);
   const had = useRef(boxed);
+  // The parts are still known then, so the page is not asked again.
+  const returning = useRef(false);
   useEffect(() => {
-    if (had.current && !boxed && document.activeElement === document.body)
+    if (had.current && !boxed && document.activeElement === document.body) {
+      returning.current = true;
       surface.current?.focus({ preventScroll: true });
+      returning.current = false;
+    }
     had.current = boxed;
   }, [boxed]);
   // The page may still be loading, so it is asked again when it has.
@@ -189,7 +194,9 @@ export function CommentSurface({
       aria-label={`Comment on ${destination.title}. Tab chooses a part, Enter comments. Click a part, or drag to mark an area.`}
       tabIndex={0}
       onKeyDown={keys}
-      onFocus={() => bridge.listElements()}
+      onFocus={() => {
+        if (!returning.current) bridge.listElements();
+      }}
       onPointerEnter={() => elements.length || bridge.listElements()}
       onPointerDown={(event) => {
         // The middle button and Space and drag still move the canvas.
