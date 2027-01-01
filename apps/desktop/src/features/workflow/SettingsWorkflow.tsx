@@ -289,23 +289,16 @@ export function SettingsWorkflow({
             />
           </div>
         ) : (
-          <>
-            <p className="wf-scope-note">
-              {project
-                ? `Placement changes apply only to ${project.name}. Workspace field definitions are shared.`
-                : "Workspace fields are available to tickets with or without a Project."}
-            </p>
-            <FieldsStudio
-              key={project?.id ?? "workspace"}
-              project={project}
-              projects={projects}
-              initialField={project ? undefined : workspaceField}
-              onWorkspaceFields={(field) => {
-                setWorkspaceField(field);
-                setProjectId(undefined);
-              }}
-            />
-          </>
+          <FieldsStudio
+            key={project?.id ?? "workspace"}
+            project={project}
+            projects={projects}
+            initialField={project ? undefined : workspaceField}
+            onWorkspaceFields={(field) => {
+              setWorkspaceField(field);
+              setProjectId(undefined);
+            }}
+          />
         )}
       </SettingsPage>
       {creating && (

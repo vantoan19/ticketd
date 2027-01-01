@@ -542,6 +542,48 @@ test("Fields shows and edits the same stable ticket type placement as Ticket typ
   ]);
 });
 
+test("the type picker previews fields while keeping the sample ticket's values", async () => {
+  const incident: TicketType = {
+    id: "236c297b-7059-48f6-b4de-2f35a01b4719",
+    name: "Incident",
+    color: "red",
+    icon: "bug",
+    about: "",
+    description: "",
+    instructions: "",
+    agent_id: null,
+  };
+  typeTags = [];
+  groups = [];
+  ticketTypes = [incident];
+  fields = [
+    def("h", "Headline", { types: [incident.id] }),
+    def("w", "Word count", { type: "number", types: [incident.id] }),
+  ];
+  await open();
+
+  const preview = screen.getByRole("region", { name: /On the ticket/ });
+  expect(within(preview).getByText("No type")).toBeTruthy();
+  expect(screen.getByText(/Type is available on every ticket/)).toBeTruthy();
+  expect(row(/^Headline, Text/).textContent).toContain("Not on this ticket");
+  expect(row(/^Word count, Number/).textContent).toContain("450");
+
+  await press(/^Word count, Number/);
+  expect(screen.getByText("T-KQ1 has a value and keeps it.")).toBeTruthy();
+  await userEvent.click(
+    screen.getByRole("button", { name: "Show the fields on: No type" }),
+  );
+  await userEvent.click(
+    await screen.findByRole("option", { name: "Incident" }),
+  );
+  expect(
+    screen.getByRole("button", { name: "Show the fields on: Incident" }),
+  ).toBeTruthy();
+  expect(row(/^Headline, Text/).textContent).toContain("Paper you can feel");
+  expect(row(/^Word count, Number/).textContent).toContain("450");
+  expect(writes()).toEqual([]);
+});
+
 test("Shows on is left out when there are no ticket types", async () => {
   typeTags = [];
   await open();
