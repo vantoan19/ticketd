@@ -22,10 +22,12 @@ export function ChatStatus({
   /** Show the activity indicator beside Working. */
   spinner?: boolean;
 }) {
+  // A handoff on its way works also while no Turn of anybody's runs.
   const working =
     status.rank === "working" &&
-    (activity === "working" || activity === "waiting") &&
-    (status.word === "Working" || status.word === "Stopping");
+    (/^(Handing off$|Starting )/.test(status.word) ||
+      ((activity === "working" || activity === "waiting") &&
+        (status.word === "Working" || status.word === "Stopping")));
   const monitoring = status.rank === "monitoring";
   const signal = needsYou(status) || status.unseen || working || monitoring;
   const dot = needsYou(status)

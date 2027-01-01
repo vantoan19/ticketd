@@ -97,14 +97,16 @@ function DestinationRow({
 function useDestinations(chatId: string, open: boolean) {
   const client = useChatClient();
   const choices = useHandoverChoices(chatId, open);
+  // An Automation's Chat keeps the Agent and Harness it was set up with.
   const agents: Destination[] = choices?.from.agent
-    ? choices.agents.map((one) => ({
-        to: one.to,
-        kind: "agent",
-        refused: one.blocker?.sentence,
-      }))
+    ? choices.agents
+        .filter((one) => one.blocker?.code !== "automation")
+        .map((one) => ({
+          to: one.to,
+          kind: "agent",
+          refused: one.blocker?.sentence,
+        }))
     : [];
-  // An Automation's Chat keeps the Harness it was set up with.
   const harnesses: Destination[] =
     choices?.harnesses
       .filter((one) => one.blocker?.code !== "automation")

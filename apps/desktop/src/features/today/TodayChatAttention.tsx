@@ -100,6 +100,11 @@ export function TodayChatAttention({
       </>
     );
 
+  // The sent message waits in the Chat, and its buttons are there. Anything sent
+  // from here would queue behind it.
+  if (chat.handoff_waits)
+    return menu ? null : <div className="mt-2">{open}</div>;
+
   const recovery = problem?.kind ?? chat.problem;
   const setupProblem =
     recovery === "not_installed" ||
