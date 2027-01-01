@@ -1231,10 +1231,10 @@ function RecoveredDocumentEditor({
       !trashed && row?.active_workflow_guide ? (
         <>
           <StatusDot tone="positive" size={6} />
-          Active workflow guide
+          Active agent guide
         </>
       ) : (
-        "Workflow guide"
+        "Agent guide"
       )
     ) : undefined;
   const heading =

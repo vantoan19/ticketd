@@ -85,8 +85,8 @@ named provider link without a download or native-file conversion.
 
 `ticketd export-markdown --instructions --output FOLDER` writes the saved
 Workspace and Project guidance to `content.md`. It includes the Workspace's
-guide choice, every Project's choice including archived Projects, all Workflow
-guide and topic Documents including those in Trash, and frozen Chat guide
+guide choice, every Project's choice including archived Projects, all Agent guide
+and topic Documents including those in Trash, and frozen Chat guide
 snapshots including decisions to send no guide. Chat entries contain the Chat
 ID and its frozen choice. Chats awaiting their first submission are omitted
 along with transcripts and ordinary Documents.

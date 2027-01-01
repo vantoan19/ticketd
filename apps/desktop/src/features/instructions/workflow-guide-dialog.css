@@ -1,4 +1,4 @@
-/* The workflow guide opened as a dialog: the shared Document editor under a 48px
+/* The agent guide opened as a dialog: the shared Document editor under a 48px
    title bar, with the guide's own reading size. */
 .ui-dialog:has([data-slot="dialog-title-icon"].lucide-book-open-text) {
   .dialog-shell-compact-header {

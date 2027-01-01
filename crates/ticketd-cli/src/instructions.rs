@@ -13,7 +13,7 @@ pub struct Arguments {
     /// Return saved instructions as JSON without inferring a Project from the current directory
     #[arg(long)]
     json: bool,
-    /// Read a particular workflow guide by Document ID
+    /// Read a particular agent guide by Document ID
     #[arg(
         long,
         requires = "json",
@@ -75,7 +75,7 @@ enum Command {
         /// Change how this Project topic combines with Workspace instructions
         #[arg(long, requires = "project")]
         mode: Option<InstructionMode>,
-        /// Edit a particular workflow guide by Document ID
+        /// Edit a particular agent guide by Document ID
         #[arg(long)]
         guide: bool,
         /// The revision from the Instructions JSON read
@@ -100,7 +100,7 @@ enum Command {
         #[arg(long)]
         request_id: Option<String>,
     },
-    /// Choose the workflow guide a Project uses
+    /// Choose the agent guide a Project uses
     #[command(group(clap::ArgGroup::new("choice").required(true).args(["inherit", "guide", "no_guide"])))]
     SetGuide {
         /// The Project ID
@@ -109,10 +109,10 @@ enum Command {
         /// Use the Workspace default
         #[arg(long)]
         inherit: bool,
-        /// Use this saved workflow guide
+        /// Use this saved agent guide
         #[arg(long, value_name = "DOCUMENT_ID")]
         guide: Option<String>,
-        /// Use no workflow guide for this Project
+        /// Use no agent guide for this Project
         #[arg(long)]
         no_guide: bool,
         /// Makes retries safe when repeated with the same input
@@ -363,7 +363,7 @@ fn overview(
             (None, _) if project.is_none() && topics.is_empty() => {
                 "No instructions in this Workspace.".to_owned()
             }
-            (None, _) => "No workflow guide in use.".to_owned(),
+            (None, _) => "No agent guide in use.".to_owned(),
         };
         let result = match &project {
             Some(project) => {
@@ -401,7 +401,7 @@ fn document_text(document: &Document, annotation: &str) -> String {
         .filter(|title| !title.trim().is_empty())
         .unwrap_or(&document.heading);
     let (role, break_before_body) = if document.role == Some(DocumentRole::WorkflowGuide) {
-        (" · the workflow guide in use", "\n\n")
+        (" · the agent guide in use", "\n\n")
     } else {
         ("", "\n")
     };

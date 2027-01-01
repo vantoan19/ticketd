@@ -7,7 +7,7 @@ export function projectInstructionOverrides(
   const guide = summary.has_trashed_guide
     ? "Guide in Trash"
     : summary.guide_mode === "none"
-      ? "No workflow guide"
+      ? "No agent guide"
       : summary.guide_mode === "guide"
         ? summary.guide_title
           ? `Guide: ${summary.guide_title}`
