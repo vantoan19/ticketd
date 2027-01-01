@@ -542,8 +542,8 @@ test("switching from a live tab to a kept-version tab while the live response re
 
 test("a Plan's file tab compares its kept and current versions without closing the tab", async () => {
   const currentId = "rev-current";
-  const before = "# print --color";
-  const now = "# print --plain";
+  const before = "# print --color\nred blue";
+  const now = "# print --plain\nblue red";
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     const id = (args as { id?: string } | undefined)?.id;
     if (command === "attachment_workspace_id") return WORKSPACE_ID;
@@ -569,6 +569,8 @@ test("a Plan's file tab compares its kept and current versions without closing t
     }
     if (command === "attachment_text")
       return new TextEncoder().encode(id === KEPT_TARGET ? before : now);
+    if (command === "open_attachment")
+      throw new Error("No default application");
     return bridgeDefault(command, args as { id?: string });
   });
   const { store } = renderPanel({ kind: "plan", id: "plan-compare" });
@@ -596,15 +598,21 @@ test("a Plan's file tab compares its kept and current versions without closing t
     name: "Before text",
   });
   const nowText = within(group).getByRole("region", { name: "Now text" });
-  expect(beforeText.textContent).toBe(before);
+  expect(beforeText.textContent).toBe(before.replace("\n", ""));
   expect(beforeText.querySelector("del")?.textContent).toBe("--color");
-  expect(nowText.textContent).toBe(now);
+  expect(nowText.textContent).toBe(now.replace("\n", ""));
   expect(nowText.querySelector("ins")?.textContent).toBe("--plain");
+  expect(beforeText.querySelectorAll("del")[1]?.textContent).toBe("red ");
+  expect(nowText.querySelectorAll("ins")[1]?.textContent).toBe(" red");
   expect(invoke).toHaveBeenCalledWith("attachment_text", {
     workspace: WORKSPACE_ID,
     id: `${FILE_ID}~${currentId}`,
   });
   expect(document.activeElement).toBe(group);
+  fireEvent.click(
+    within(activePane()).getByRole("button", { name: "Open externally" }),
+  );
+  await within(group).findByText("Couldn't open the file");
   fireEvent.keyDown(group, { key: "Escape" });
   expect(
     within(activePane()).queryByRole("group", { name: "File comparison" }),

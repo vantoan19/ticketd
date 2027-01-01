@@ -741,6 +741,55 @@ const reportSession = {
   pages: [],
 };
 
+test("Escape inside either compared report closes comparison and returns to Compare", async () => {
+  const version = {
+    filename: reportFile.original_filename,
+    size_bytes: reportFile.size_bytes,
+    saved_at: "2026-12-01T12:00:00Z",
+    first_saved_at: "2026-12-01T12:00:00Z",
+    author: null,
+    label: null,
+  };
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_preview") return reportPreview;
+    if (command === "open_html_preview") return reportSession;
+    if (command === "attachment_history")
+      return [
+        { ...version, id: "latest", current: true },
+        { ...version, id: "earlier", current: false, label: "Review version" },
+      ];
+    return null;
+  });
+  const user = userEvent.setup();
+  const onClose = vi.fn();
+  render(
+    <AttachmentPreview target={{ id: reportFile.id }} onClose={onClose} />,
+  );
+  await screen.findByLabelText("Report: E2E report");
+  await user.click(screen.getByRole("button", { name: "History" }));
+  await user.click(
+    await screen.findByRole("button", { name: /Review version/ }),
+  );
+
+  for (const side of ["Before", "Now"]) {
+    const compare = screen.getByRole("button", { name: "Compare" });
+    await user.click(compare);
+    const comparison = screen.getByRole("group", { name: "File comparison" });
+    const frame = await within(
+      within(comparison).getByRole("region", { name: side }),
+    ).findByLabelText("Report: E2E report");
+    reportMessage(frame, { type: "location", path: "index.html" });
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    frame.focus();
+    reportMessage(frame, { type: "escape" });
+
+    expect(screen.queryByRole("group", { name: "File comparison" })).toBeNull();
+    expect(document.activeElement).toBe(compare);
+    expect(onClose).not.toHaveBeenCalled();
+  }
+});
+
 test("replacing the open HTML file in the browse list retires the old report", async () => {
   const next = nextReportSession(reportSession);
   const revised = { ...reportFile, locator: "report-1/bytes/revised.html" };

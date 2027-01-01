@@ -51,6 +51,11 @@ export function AttachmentTabStage({
   const preview = useHistoricalPreview(current, historical, active);
   const comparing =
     comparison?.id === current.file?.id ? comparison : undefined;
+  const comparedBefore = useHistoricalPreview(
+    current,
+    comparing?.pair.before,
+    active,
+  );
   const comparedNow = useHistoricalPreview(
     current,
     comparing?.pair.now,
@@ -226,9 +231,11 @@ export function AttachmentTabStage({
         {comparing && (
           <CompareFileVersions
             active={active}
-            preview={current}
+            before={comparedBefore}
+            now={comparedNow}
             pair={comparing.pair}
             stageRef={compareStage}
+            onClose={closeComparison}
           />
         )}
         {managed && current.file && history && (
@@ -237,6 +244,7 @@ export function AttachmentTabStage({
               key={current.file.id}
               id={current.file.id}
               attempt={current.attempt}
+              locator={current.file.locator}
               selected={historical?.id}
               onSelect={(revision) => {
                 if (current.file)

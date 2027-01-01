@@ -670,6 +670,8 @@ export function AttachmentPreview({
     fileComparison?.target === viewerTarget && fileComparison.id === file?.id
       ? fileComparison
       : undefined;
+  const comparedBefore = useHistoricalPreview(preview, comparison?.pair.before);
+  const comparedNow = useHistoricalPreview(preview, comparison?.pair.now);
   function closeComparison() {
     focusComparison.current = comparison?.anchor ?? "stage";
     setFileComparison(undefined);
@@ -1349,6 +1351,7 @@ export function AttachmentPreview({
                         key={file.id}
                         id={file.id}
                         attempt={preview.attempt}
+                        locator={file.locator}
                         selected={historical?.id}
                         onSelect={chooseRevision}
                         onCompare={
@@ -1426,9 +1429,11 @@ export function AttachmentPreview({
                   alternateStage={
                     comparison ? (
                       <CompareFileVersions
-                        preview={preview}
+                        before={comparedBefore}
+                        now={comparedNow}
                         pair={comparison.pair}
                         stageRef={stage}
+                        onClose={closeComparison}
                         toolbar={
                           <FileCompareButton
                             pressed
