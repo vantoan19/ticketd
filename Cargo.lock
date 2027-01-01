@@ -6022,6 +6022,7 @@ dependencies = [
 name = "ticketd-browser-use"
 version = "0.2.0"
 dependencies = [
+ "aho-corasick",
  "base64 0.22.1",
  "bytes",
  "flate2",

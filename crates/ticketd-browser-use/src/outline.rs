@@ -2,8 +2,8 @@
 //! nothing said twice.
 
 use std::{
-    collections::{BTreeSet, HashMap},
-    ops::Range,
+    collections::{HashMap, HashSet},
+    sync::Arc,
 };
 
 use serde::Deserialize;
@@ -11,11 +11,13 @@ use ticketd_core::browser_use::Reference;
 
 use crate::{
     page::SHORTEST_SECRET,
-    secrets::{names_a_secret, values_in_addresses},
+    secrets::{HIDDEN, Secrets, names_a_secret},
 };
 
-/// What stands in for a value the agent must not read.
-pub(crate) const HIDDEN: &str = "[hidden]";
+/// What counts of one name or value. A page can make them as long as it likes.
+const LONGEST: usize = 32 << 10;
+/// And of the name of a part that stands around a control.
+const LONGEST_AROUND: usize = 500;
 
 /// Parts that only carry layout. Without a name they say nothing.
 const WRAPPERS: [&str; 10] = [
@@ -46,11 +48,19 @@ pub(crate) struct Named {
 pub(crate) struct Control {
     pub role: String,
     pub name: String,
-    /// The named parts around it, outermost first, each as role and name.
-    pub inside: Vec<(String, String)>,
+    /// The nearest named part around it.
+    pub inside: Option<Arc<Part>>,
     /// The driver's own number for it. It stays as long as the element does, and no other element of this
     /// driver ever gets it.
     pub driver: u32,
+}
+
+/// A named part of the page. All that stands in it shares it: a page can put any number of controls there.
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Part {
+    role: String,
+    name: String,
+    around: Option<Arc<Part>>,
 }
 
 /// The numbers that agents use. One number means one element as it was told: an answer names only what
@@ -109,6 +119,10 @@ struct Raw {
     value: String,
 }
 
+fn cut(text: &str, limit: usize) -> &str {
+    &text[..text.floor_char_boundary(limit)]
+}
+
 fn raw_line(text: &str) -> Option<Raw> {
     let line = text.trim_start_matches(' ');
     let depth = (text.len() - line.len()) / 2;
@@ -144,9 +158,9 @@ fn raw_line(text: &str) -> Option<Raw> {
     Some(Raw {
         depth,
         role: role.to_owned(),
-        name: name.trim().to_owned(),
+        name: cut(name.trim(), LONGEST).to_owned(),
         notes,
-        value: value.to_owned(),
+        value: cut(value, LONGEST).to_owned(),
     })
 }
 
@@ -156,11 +170,11 @@ fn raw_lines(outline: &str) -> Vec<Raw> {
         match (raw_line(text), lines.last_mut()) {
             (Some(line), _) => lines.push(line),
             // A value of several lines goes on here.
-            (None, Some(last)) => {
+            (None, Some(last)) if last.value.len() < LONGEST => {
                 last.value.push(' ');
-                last.value.push_str(text.trim());
+                last.value.push_str(cut(text.trim(), LONGEST));
             }
-            (None, None) => {}
+            (None, _) => {}
         }
     }
     lines
@@ -175,13 +189,14 @@ impl Outline {
         numbers: &mut Numbers,
     ) -> Self {
         let mut read = Self::default();
-        // Named parts that are still open, and the printed lines they belong to.
-        let mut open: Vec<(usize, Option<usize>, String, String)> = Vec::new();
+        // Parts that are still open, the printed lines they belong to, and the nearest named one from there.
+        let mut open: Vec<(usize, Option<usize>, Option<Arc<Part>>)> = Vec::new();
         for raw in raw_lines(outline) {
             while open.last().is_some_and(|(depth, ..)| *depth >= raw.depth) {
                 open.pop();
             }
-            let parent = open.iter().rev().find_map(|(_, printed, ..)| *printed);
+            let parent = open.iter().rev().find_map(|(_, printed, _)| *printed);
+            let around = open.last().and_then(|(.., part)| part.clone());
             if raw.role == "StaticText" {
                 read.text(parent, &raw.name);
                 continue;
@@ -192,7 +207,7 @@ impl Outline {
                 .find_map(|note| note.strip_prefix("ref="))
                 .filter(|key| {
                     named.get(*key).is_some_and(|known| {
-                        known.role == raw.role && known.name.trim() == raw.name
+                        known.role == raw.role && cut(known.name.trim(), LONGEST) == raw.name
                     })
                 })
                 .and_then(|key| key.strip_prefix('e')?.parse::<u32>().ok())
@@ -200,13 +215,7 @@ impl Outline {
                     let control = Control {
                         role: raw.role.clone(),
                         name: raw.name.clone(),
-                        inside: open
-                            .iter()
-                            .filter(|(.., role, name)| {
-                                !name.is_empty() && !WRAPPERS.contains(&role.as_str())
-                            })
-                            .map(|(.., role, name)| (role.clone(), name.clone()))
-                            .collect(),
+                        inside: around.clone(),
                         driver,
                     };
                     let number = numbers.of(&control);
@@ -243,7 +252,16 @@ impl Outline {
                 });
                 read.lines.len() - 1
             });
-            open.push((raw.depth, printed, raw.role, raw.name));
+            let part = if raw.name.is_empty() || WRAPPERS.contains(&raw.role.as_str()) {
+                around
+            } else {
+                Some(Arc::new(Part {
+                    role: raw.role,
+                    name: cut(&raw.name, LONGEST_AROUND).to_owned(),
+                    around,
+                }))
+            };
+            open.push((raw.depth, printed, part));
         }
         read.drop_labels();
         read.drop_empty_parts();
@@ -329,15 +347,16 @@ impl Outline {
     /// Takes out what the agent must not read: the values of these fields, each a role and a name, and of
     /// the fields that their own name calls secret, these secrets wherever they stand, and the secret parts
     /// of addresses. The values found by their name join the secrets.
-    pub(crate) fn hide(&mut self, fields: &[(String, String)], secrets: &mut BTreeSet<String>) {
+    pub(crate) fn hide(&mut self, fields: &[(String, String)], secrets: &mut Secrets) {
+        let fields: HashSet<(&str, String)> = (fields.iter())
+            .map(|(role, name)| (role.as_str(), one_line(cut(name, LONGEST))))
+            .collect();
         for line in &mut self.lines {
-            let is_secret = |(role, name): &(String, String)| {
-                *role == line.role && one_line(name) == one_line(&line.name)
-            };
+            let is_secret = || fields.contains(&(line.role.as_str(), one_line(&line.name)));
             let labelled = names_a_secret(&line.name);
             // Only what was typed: what a list or a switch shows is a word of the page, such as "Read".
             let typed = matches!(line.role.as_str(), "textbox" | "searchbox" | "spinbutton");
-            if !line.value.is_empty() && (labelled || fields.iter().any(is_secret)) {
+            if !line.value.is_empty() && (labelled || is_secret()) {
                 if labelled
                     && typed
                     && line.value != HIDDEN
@@ -352,14 +371,14 @@ impl Outline {
         // Only now, so that a value is also hidden where the page repeats it above its field.
         for line in &mut self.lines {
             for text in [&mut line.name, &mut line.value, &mut line.text] {
-                *text = hide_secrets(text, secrets);
+                *text = secrets.hide(text);
             }
         }
     }
 
     /// A page can split what it shows into texts side by side. Where they hide more when they are put
     /// together than each alone, they are shown as one.
-    fn join_split_secrets(&mut self, secrets: &BTreeSet<String>) {
+    fn join_split_secrets(&mut self, secrets: &Secrets) {
         let plain = |line: &Line| {
             !line.parts.is_empty()
                 && line.name.is_empty()
@@ -371,9 +390,9 @@ impl Outline {
             .chunk_by_mut(|one, next| plain(one) && plain(next))
         {
             let parts = || run.iter().flat_map(|line| &line.parts);
-            let alone: String = parts().map(|part| hide_secrets(part, secrets)).collect();
+            let alone: String = parts().map(|part| secrets.hide(part)).collect();
             let joined: String = parts().map(String::as_str).collect();
-            let together = hide_secrets(&joined, secrets);
+            let together = secrets.hide(&joined);
             if together != alone {
                 run.iter_mut().for_each(|line| line.text.clear());
                 run[0].text = together;
@@ -409,12 +428,19 @@ impl Outline {
 
     /// The whole page, or what fits: first what blocks the work, then the controls, then the rest.
     pub(crate) fn show(&self, limit: usize) -> Shown {
-        let whole: Vec<String> = self.lines.iter().map(Line::show).collect();
+        let mut whole: Vec<String> = self.lines.iter().map(Line::show).collect();
         if whole.iter().map(|line| line.len() + 1).sum::<usize>() <= limit {
             return Shown {
                 text: whole.join("\n"),
                 left_out: 0,
             };
+        }
+        // One long text must not take the place of everything else.
+        for line in &mut whole {
+            if line.len() > limit / 4 {
+                line.truncate(line.floor_char_boundary(limit / 4));
+                line.push('…');
+            }
         }
         let mut order: Vec<usize> = (0..whole.len()).collect();
         // A dialog's words and buttons stand in the lines below it, and go with it.
@@ -455,9 +481,22 @@ impl Outline {
     pub(crate) fn find(&self, words: &str) -> Self {
         let words = words.to_lowercase();
         let mut kept = vec![false; self.lines.len()];
-        for index in 0..self.lines.len() {
-            if self.lines[index].show().to_lowercase().contains(&words) {
-                self.keep_with_parents(index, &mut kept);
+        let mut open: Vec<usize> = Vec::new();
+        for (index, line) in self.lines.iter().enumerate() {
+            while open
+                .last()
+                .is_some_and(|&above| self.lines[above].depth >= line.depth)
+            {
+                open.pop();
+            }
+            open.push(index);
+            if line.show().to_lowercase().contains(&words) {
+                // Above one that is kept, all are.
+                for &above in open.iter().rev() {
+                    if std::mem::replace(&mut kept[above], true) {
+                        break;
+                    }
+                }
             }
         }
         self.only(&kept)
@@ -539,91 +578,6 @@ impl Outline {
                 .any(|text| text.contains(words))
         })
     }
-}
-
-/// A text without these secrets and without the secret parts of addresses.
-pub(crate) fn hide_secrets(text: &str, secrets: &BTreeSet<String>) -> String {
-    let mut shown = String::with_capacity(text.len());
-    let mut from = 0;
-    for hidden in hidden_ranges(text, secrets) {
-        shown.push_str(&text[from..hidden.start]);
-        shown.push_str(HIDDEN);
-        from = hidden.end;
-    }
-    shown.push_str(&text[from..]);
-    shown
-}
-
-/// Where a text shows these secrets, or a secret part of an address. In their order, and those that
-/// overlap are one.
-pub(crate) fn hidden_ranges(text: &str, secrets: &BTreeSet<String>) -> Vec<Range<usize>> {
-    let mut found = values_in_addresses(text);
-    let bytes = text.as_bytes();
-    for secret in secrets {
-        let Some(&first) = secret.as_bytes().first() else {
-            continue;
-        };
-        for start in 0..bytes.len() {
-            // Nothing else can begin it.
-            if (bytes[start] == first || matches!(bytes[start], b'%' | b'+'))
-                && let Some(length) = written_at(&bytes[start..], secret)
-            {
-                found.push(start..start + length);
-            }
-        }
-    }
-    found.sort_by_key(|range| range.start);
-    let mut merged: Vec<Range<usize>> = Vec::with_capacity(found.len());
-    for range in found {
-        match merged.last_mut() {
-            Some(last) if range.start < last.end => last.end = last.end.max(range.end),
-            _ => merged.push(range),
-        }
-    }
-    merged
-}
-
-/// How long the secret is where the text begins with it. Each of its letters can stand there as it is,
-/// or as an address writes it: the percent codes of its bytes, and a space also as `+`.
-fn written_at(text: &[u8], secret: &str) -> Option<usize> {
-    // Every length that the letters so far can have: a `%` can be read in two ways.
-    let mut ends = vec![0];
-    for letter in secret.chars() {
-        let mut buffer = [0; 4];
-        let letter = letter.encode_utf8(&mut buffer).as_bytes();
-        let mut next = Vec::new();
-        for at in ends {
-            let rest = &text[at..];
-            if rest.starts_with(letter) {
-                next.push(at + letter.len());
-            }
-            if letter == b" " && rest.starts_with(b"+") {
-                next.push(at + 1);
-            }
-            if is_encoded(rest, letter) {
-                next.push(at + 3 * letter.len());
-            }
-        }
-        if next.is_empty() {
-            return None;
-        }
-        next.sort_unstable();
-        next.dedup();
-        ends = next;
-    }
-    ends.pop()
-}
-
-/// Whether the text begins with the percent codes of these bytes, in either case.
-fn is_encoded(text: &[u8], bytes: &[u8]) -> bool {
-    let digit = |it: u8| char::from(it).to_digit(16);
-    let (codes, _) = text.as_chunks::<3>();
-    codes.len() >= bytes.len()
-        && bytes.iter().zip(codes).all(|(byte, &[sign, high, low])| {
-            sign == b'%'
-                && digit(high) == Some(u32::from(byte >> 4))
-                && digit(low) == Some(u32::from(byte & 15))
-        })
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -839,7 +793,11 @@ contentinfo: Build 82"#
             Some(&Control {
                 role: "button".to_owned(),
                 name: "Save".to_owned(),
-                inside: vec![("form".to_owned(), "Rename issue 42".to_owned())],
+                inside: Some(Arc::new(Part {
+                    role: "form".to_owned(),
+                    name: "Rename issue 42".to_owned(),
+                    around: None,
+                })),
                 driver: 4,
             })
         );
@@ -877,6 +835,12 @@ contentinfo: Build 82"#
         );
     }
 
+    fn known(secret: &str) -> Secrets {
+        let mut secrets = Secrets::default();
+        secrets.insert(secret.to_owned());
+        secrets
+    }
+
     #[test]
     fn protected_values_and_known_secrets_are_hidden() {
         let page = "- textbox \"Password\" [ref=e1]: hunter2\n- StaticText \"Your key is made-up-key-123, keep it\"\n- textbox \"Name\" [ref=e2]: Ann";
@@ -884,7 +848,7 @@ contentinfo: Build 82"#
         let mut outline = read(page, &names);
         outline.hide(
             &[("textbox".to_owned(), "Password".to_owned())],
-            &mut BTreeSet::from(["made-up-key-123".to_owned()]),
+            &mut known("made-up-key-123"),
         );
         assert_eq!(
             outline.show(4096).text,
@@ -897,7 +861,7 @@ contentinfo: Build 82"#
         // The key stands above its field, and on the next look without it.
         let page = "- StaticText \"Use made-up-key-7 today\"\n- textbox \"API key\" [ref=e1]: made-up-key-7\n- textbox \"PIN\" [ref=e2]: 42";
         let names = named(&[("e1", "textbox", "API key"), ("e2", "textbox", "PIN")]);
-        let mut secrets = BTreeSet::new();
+        let mut secrets = Secrets::default();
         let mut outline = read(page, &names);
         outline.hide(&[], &mut secrets);
         assert_eq!(
@@ -905,7 +869,7 @@ contentinfo: Build 82"#
             "text: Use [hidden] today\ntextbox \"API key\" = \"[hidden]\" [e1]\ntextbox \"PIN\" = \"[hidden]\" [e2]"
         );
         // Too short to look for elsewhere.
-        assert_eq!(secrets, BTreeSet::from(["made-up-key-7".to_owned()]));
+        assert_eq!(secrets.hide("42"), "42");
         let mut later = read("- StaticText \"made-up-key-7 was used\"", &names);
         later.hide(&[], &mut secrets);
         assert_eq!(later.show(4096).text, "text: [hidden] was used");
@@ -914,45 +878,13 @@ contentinfo: Build 82"#
     #[test]
     fn only_a_typed_value_is_hidden_wherever_else_it_stands() {
         let page = "- combobox \"Token scope\" [ref=e1]: Read\n- StaticText \"Read the docs\"";
-        let mut secrets = BTreeSet::new();
+        let mut secrets = Secrets::default();
         let mut outline = read(page, &named(&[("e1", "combobox", "Token scope")]));
         outline.hide(&[], &mut secrets);
         assert_eq!(
             outline.show(4096).text,
             "combobox \"Token scope\" = \"[hidden]\" [e1]\ntext: Read the docs"
         );
-    }
-
-    #[test]
-    fn a_secret_is_hidden_as_an_address_writes_it_and_the_longest_first() {
-        let secrets = ["ab+c/d=", "clé-ü", "test", "test-9f3"].map(str::to_owned);
-        let secrets = BTreeSet::from(secrets);
-        for text in [
-            "/reset/ab%2Bc%2Fd%3D",
-            "/reset/ab%2bc%2fd%3d",
-            "/reset/cl%C3%A9-%C3%BC",
-            "/reset/cl%c3%a9-%c3%bc",
-            "/reset/test-9f3",
-        ] {
-            assert_eq!(hide_secrets(text, &secrets), "/reset/[hidden]", "{text}");
-        }
-    }
-
-    #[test]
-    fn a_secret_is_hidden_however_an_address_encodes_it() {
-        let secrets = BTreeSet::from(["p@ss word".to_owned(), "a%b c".to_owned()]);
-        for text in [
-            "/in/p%40ss+word",
-            "/in/p%40ss%20word",
-            "/in/%70%40ss word",
-            "/in/a%25b+c",
-            "/in/a%b c",
-        ] {
-            assert_eq!(hide_secrets(text, &secrets), "/in/[hidden]", "{text}");
-        }
-        // Two that overlap leave nothing of either.
-        let secrets = BTreeSet::from(["abcd".to_owned(), "cdef".to_owned()]);
-        assert_eq!(hide_secrets("x abcdef y", &secrets), "x [hidden] y");
     }
 
     #[test]
@@ -964,7 +896,7 @@ contentinfo: Build 82"#
             "- StaticText \"made-up-\"\n- mark\n  - StaticText \"Pa\"\n- StaticText \"55\"",
         ] {
             let mut outline = read(page, &HashMap::new());
-            outline.hide(&[], &mut BTreeSet::from(["made-up-Pa55".to_owned()]));
+            outline.hide(&[], &mut known("made-up-Pa55"));
             let shown = outline.show(4096).text;
             assert!(shown.contains(HIDDEN), "{shown}");
             for part in ["abc123", "made-up", "55"] {
@@ -976,8 +908,59 @@ contentinfo: Build 82"#
             "- StaticText \"Version\"\n- StaticText \"1\"",
             &HashMap::new(),
         );
-        outline.hide(&[], &mut BTreeSet::new());
+        outline.hide(&[], &mut Secrets::default());
         assert_eq!(outline.show(4096).text, "text: Version\ntext: 1");
+    }
+
+    /// A page can be made so that each of its lines costs as much as the whole page.
+    #[test]
+    fn a_page_made_to_be_slow_is_read_like_any_other() {
+        let long = "x".repeat(1_500_000);
+        let mut page = format!("- region \"{long}\"\n");
+        let mut names = HashMap::new();
+        for number in 1..=10_000 {
+            page.push_str(&format!(
+                "  - button [ref=e{number}]\n  - StaticText \"y\"\n"
+            ));
+            let button = Named {
+                role: "button".to_owned(),
+                name: String::new(),
+            };
+            names.insert(format!("e{number}"), button);
+        }
+        let mut outline = read(&page, &names);
+        let fields: Vec<(String, String)> = (0..10_000)
+            .map(|number| ("textbox".to_owned(), format!("{number}{long:.1000}")))
+            .collect();
+        outline.hide(&fields, &mut Secrets::default());
+        assert_eq!(outline.controls.len(), 10_000);
+        let around = |number| {
+            (outline
+                .control(Reference::new(number))
+                .unwrap()
+                .inside
+                .as_ref())
+            .unwrap()
+        };
+        assert!(Arc::ptr_eq(around(1), around(10_000)));
+        assert_eq!(outline.find("button").lines.len(), 10_001);
+    }
+
+    #[test]
+    fn one_long_text_leaves_room_for_the_rest() {
+        let page = format!(
+            "- textbox \"Notes\" [ref=e1]: {}\n- button \"Save\" [ref=e2]",
+            "é".repeat(5000)
+        );
+        let names = named(&[("e1", "textbox", "Notes"), ("e2", "button", "Save")]);
+        let shown = read(&page, &names).show(1000);
+        assert!(shown.text.starts_with("textbox \"Notes\" = \"éé"));
+        assert!(
+            shown.text.ends_with("é…\nbutton \"Save\" [e2]"),
+            "{}",
+            shown.text
+        );
+        assert_eq!(shown.left_out, 0);
     }
 
     #[test]

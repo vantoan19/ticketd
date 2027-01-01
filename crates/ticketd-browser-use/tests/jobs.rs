@@ -95,6 +95,12 @@ for (let i = 0; i < 40; i++) new Image().src = `http://${"a".repeat(60)}.host${i
 const LATER: &str = r#"<!doctype html><title>Later</title><img src="/slow" alt="">
 <script>onload = () => document.body.append("All here");</script>"#;
 
+/// Its password and its address are long and alike. Looking for the one in the other letter by letter takes
+/// hours.
+const ENDLESS: &str = r#"<!doctype html><title>Endless</title><h1>Endless</h1><input type="password">
+<script>document.querySelector("input").value = "a".repeat(location.search.slice(1)) + "b";
+location.hash = "a".repeat(1900000);</script>"#;
+
 const SLOW: &str = "<!doctype html><title>Slow</title><p>Too late</p>";
 
 /// Its title changes without a navigation, which Chromium tells nobody.
@@ -167,6 +173,7 @@ impl Site {
                         "/touch" => ("200 OK", "text/html", TOUCH),
                         "/typed" => ("200 OK", "text/html", TYPED),
                         "/slow" => ("200 OK", "text/html", SLOW),
+                        "/endless?200000" | "/endless?300000" => ("200 OK", "text/html", ENDLESS),
                         "/ticking" => ("200 OK", "text/html", TICKING),
                         "/long" => ("200 OK", "text/html", LONG_PAGE),
                         "/later" => ("200 OK", "text/html", LATER),
@@ -990,6 +997,24 @@ async fn a_title_made_of_an_address_keeps_its_secret() {
     let view = desk.see(|view| view.title.contains("/reset")).await;
     assert!(!view.title.contains("made-up-token"), "{}", view.title);
     desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn a_page_cannot_keep_ticketd_busy_with_its_secrets() {
+    let programs = programs();
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    let long = desk.ask(&agent, desk.open("/endless?200000")).await;
+    assert!(long.text.contains("heading \"Endless\""));
+    // More than ticketd looks for, so nothing of it is shown.
+    let too_long = desk.ask(&agent, desk.open("/endless?300000")).await;
+    assert_eq!(too_long.code, Some("held_back"));
+    assert!(!too_long.text.contains("Endless"));
+    let stop = desk.jobs.control(desk.views()[0].id, Control::Stop);
+    let stopped = tokio::time::timeout(HANGS, stop).await;
+    stopped.unwrap().unwrap();
+    assert_eq!(desk.left(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1879,7 +1904,7 @@ async fn an_agent_hears_why_a_page_that_loads_with_post_stays_empty() {
         assert_eq!(waited.code, None);
         let told = [open.text, waited.text].concat();
         assert!(
-            told.contains("wanted to change or send: POST /graphql."),
+            told.contains(r#"wanted to change or send: "POST /graphql"."#),
             "{told}"
         );
     }

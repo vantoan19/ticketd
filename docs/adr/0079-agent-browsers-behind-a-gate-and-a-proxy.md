@@ -19,10 +19,13 @@ that is deleted afterwards. A new crate, `ticketd-browser-use`, owns it from the
 first request to the last file. The CLI only passes the request on through the
 [authenticated app channel](0078-authorize-app-commands-by-live-session.md).
 
-ticketd starts Chromium itself and speaks to it through a pipe, so there is no
-port. The driver gets one connection through a gate. The gate is open only
+ticketd starts Chromium itself and speaks to it through a pipe, so the browser
+has no port. The driver gets one connection through a gate. The gate is open only
 while ticketd runs a step, passes on a fixed list of commands and never takes a
 second connection. The driver doesn't decide whether a step is allowed.
+
+The driver has a port of its own. No release offers this feature until the
+driver is isolated.
 
 Every request of the page goes through a proxy that knows one site and decides
 for each request whether it may change something. One call closes the gate and

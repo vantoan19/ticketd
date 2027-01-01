@@ -2,7 +2,7 @@
 //! step after the other. Taking access away waits for nothing: it closes both ways on the caller's thread.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, HashMap},
     io::Read,
     path::PathBuf,
     slice::from_ref,
@@ -28,11 +28,12 @@ use crate::{
     install::Source,
     jobs::{Allowed, BrowserView, Ended, Inner, PageQuestion, Permit, Refused, Stage, Told, Who},
     line::{Line, LineError},
-    outline::{Changes, Named, Numbers, Outline, hide_secrets},
+    outline::{Changes, Named, Numbers, Outline},
     page::{Answers, Input, Page, Picture, Seen, Unmet},
     picture::{Area, LONGEST_SIDE, finish},
     programs::Programs,
     proxy::{Blocked, Proxy, Writes},
+    secrets::Secrets,
     site::{NoServer, Server, Site, Still},
 };
 
@@ -134,7 +135,7 @@ struct State {
     /// The latest later Turn that heard the page is still held.
     kept_out: Option<u64>,
     /// The secrets of the latest look, so that what the page changes by itself stays hidden too.
-    secrets: BTreeSet<String>,
+    secrets: Arc<Secrets>,
     /// The SHA-256 and the file of each picture that is still there. The agent can write in that
     /// folder, so only what matches is kept as a File.
     taken: BTreeMap<u32, (PathBuf, [u8; 32])>,
@@ -218,7 +219,7 @@ struct Room {
     taken: u32,
     numbers: Numbers,
     /// Every secret seen so far, because a page can repeat one elsewhere.
-    secrets: BTreeSet<String>,
+    secrets: Secrets,
     /// How many blocked requests the agent has heard of.
     blocked: usize,
     /// The same for what Chromium refused.
@@ -260,14 +261,14 @@ impl Job {
                 kept_out: None,
                 taken: BTreeMap::new(),
                 questions: 0,
-                secrets: BTreeSet::new(),
+                secrets: Arc::default(),
                 looked: None,
                 view: BrowserView {
                     id: Uuid::nil(),
                     chat: who.chat.clone(),
                     agent: who.agent.clone(),
                     stage: Stage::Queued,
-                    address: shown_address(&task.address, &BTreeSet::new()),
+                    address: shown_address(&task.address, &Secrets::default()),
                     title: String::new(),
                     build: None,
                     purpose: task.purpose.clone(),
@@ -827,7 +828,7 @@ impl Job {
             asked: Instant::now(),
             taken: 0,
             numbers: Numbers::default(),
-            secrets: BTreeSet::new(),
+            secrets: Secrets::default(),
             blocked: 0,
             unmet: 0,
             meanwhile: false,
@@ -892,11 +893,14 @@ impl Job {
                 } else if server != Still::Same {
                     job.cut(Ended::SiteChanged);
                 }
+                // The page chooses how long these are, and Stop never waits for a page: so not under the lock.
+                let secrets = Arc::clone(&job.state().secrets);
+                let shown = (address.starts_with("http"))
+                    .then(|| (shown_address(&address, &secrets), secrets.hide(&title)));
                 job.change(|state| {
-                    let State { view, secrets, .. } = state;
-                    if address.starts_with("http") {
-                        view.address = shown_address(&address, secrets);
-                        view.title = hide_secrets(&title, secrets);
+                    let view = &mut state.view;
+                    if let Some((address, title)) = shown {
+                        (view.address, view.title) = (address, title);
                     }
                     view.question = question.map(|question| PageQuestion {
                         kind: question.kind,
@@ -1927,6 +1931,7 @@ impl Room {
         };
         let mut held_back = false;
         let mut fields = Vec::new();
+        self.secrets.make_room();
         for protected in [earlier, later] {
             match protected {
                 Ok(protected) => {
@@ -1940,6 +1945,7 @@ impl Room {
             }
         }
         outline.hide(&fields, &mut self.secrets);
+        held_back |= self.secrets.are_too_many();
         self.page.refresh().await;
         job.unsure.store(false, Ordering::Relaxed);
         let Seen { address, title, .. } = self.page.seen().borrow().clone();
@@ -1956,8 +1962,9 @@ impl Room {
             title: self.hidden(&title),
             held_back,
         };
+        let secrets = Arc::new(self.secrets.clone());
         job.change(|state| {
-            state.secrets.clone_from(&self.secrets);
+            state.secrets = secrets;
             state.looked =
                 (!held_back && address.starts_with("http")).then(|| look.address.clone());
             if address.starts_with("http") {
@@ -1970,7 +1977,7 @@ impl Room {
 
     /// The page's words outside its outline, without what nobody may read.
     fn hidden(&self, text: &str) -> String {
-        hide_secrets(text, &self.secrets)
+        self.secrets.hide(text)
     }
 
     fn show_part(
@@ -2120,7 +2127,7 @@ impl Room {
         ] {
             let what: Vec<String> = (blocked.iter())
                 .filter(|(it, _)| *it == kind)
-                .map(|(_, what)| short(&self.hidden(what), 80))
+                .map(|(_, what)| format!("{:?}", short(&self.hidden(what), 80)))
                 .collect();
             if what.is_empty() {
                 continue;
@@ -2173,8 +2180,8 @@ fn held_back(mut said: String) -> Told {
 
 /// A page's address as it is told, also in ticketd's own sentences: without what nobody may read. A page can
 /// make it as long as it likes.
-fn shown_address(address: &str, secrets: &BTreeSet<String>) -> String {
-    short(&hide_secrets(address, secrets), 500)
+fn shown_address(address: &str, secrets: &Secrets) -> String {
+    short(&secrets.hide(address), 500)
 }
 
 /// The agent's own words, said back. A long one must not push the look out of the answer.

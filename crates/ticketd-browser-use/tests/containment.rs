@@ -462,7 +462,7 @@ async fn a_page_reaches_its_site_and_nothing_else() {
     for reason in [
         "other addresses: ",
         "nothing encrypted on, also not to the site",
-        "The site refused a live connection (WebSocket) of the page: /socket-to-the-site (status 404)",
+        r#"The site refused a live connection (WebSocket) of the page: "/socket-to-the-site (status 404)""#,
         "no service workers",
     ] {
         assert!(said.contains(reason), "{reason}");
@@ -995,10 +995,13 @@ async fn a_redirect_a_frame_and_a_socket_that_leave_are_each_named() {
     for (path, told) in [
         (
             "/redirect",
-            "requests to other addresses: redirected.invalid",
+            r#"requests to other addresses: "redirected.invalid:80""#,
         ),
-        ("/frame", "requests to other addresses: framed.invalid"),
-        ("/socket", "requests to other addresses: socket.invalid"),
+        ("/frame", r#"requests to other addresses: "framed.invalid:80""#),
+        (
+            "/socket",
+            r#"requests to other addresses: "socket.invalid:80""#,
+        ),
     ] {
         let open = desk.open(path).await;
         // A page may try only after it has loaded.

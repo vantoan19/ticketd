@@ -208,7 +208,10 @@ describe("an agent's browser", () => {
   it("asks the page's question, and answers only for the person", async () => {
     const question = { kind: "confirm", words: "Leave <b>this</b> page?" };
     const pane = await open(browser({ question }));
-    expect(screen.getByText("Leave <b>this</b> page?")).toBeTruthy();
+    // Its words can look like ticketd's own.
+    expect(
+      screen.getByText("The page asks: Leave <b>this</b> page?"),
+    ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "OK" })).toBeNull();
     await pane.change({ question, holder: "person" });
     expect(screen.getByRole("status").textContent).toBe(

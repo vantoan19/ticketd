@@ -26,11 +26,12 @@ use ticketd_browser_use::{
 use ticketd_chat_host::{CallerAdmission, HostError, PersonTurn, SiteAnswer};
 use ticketd_connectors::reads::ReadError;
 use ticketd_core::{
-    Workspace,
+    AttachmentUploadDestination, Workspace,
     app_channel::{AppCaller, AppReply},
     browser_use::{
         BrowserAction, KeepOn, KeepQuestion, PART, SiteQuestion, Unreadable, offered_in,
     },
+    drive::{GoogleDrive, PlatformCredentialStore},
 };
 use tokio::{sync::watch, time::Interval};
 use uuid::Uuid;
@@ -256,30 +257,23 @@ fn save_picture(
     let destination = workspace
         .begin_attachment_upload(request_id, None)
         .map_err(not_saved)?;
-    let in_drive = matches!(
-        destination,
-        ticketd_core::AttachmentUploadDestination::GoogleDrive { .. }
-    );
-    // The File takes its name from the path. The path is part of the request, so it comes from the
-    // request ID: the same one again is then the same request.
-    let folder = std::env::temp_dir().join(format!("ticketd-{}", request_id.replace(':', "-")));
-    let path = folder.join(name);
-    let stored = std::fs::create_dir_all(&folder)
-        .and_then(|()| std::fs::write(&path, png))
-        .map_err(ticketd_core::Error::from)
-        .and_then(|()| {
-            let path = path.to_string_lossy().into_owned();
-            workspace.store_attachment(request_id, destination, path, None)
-        });
-    let _ = std::fs::remove_dir_all(&folder);
-    let file = stored.map_err(|error| {
-        if in_drive {
+    // Never by way of a file: an agent could put another picture in its place after the person said yes.
+    let file = match &destination {
+        AttachmentUploadDestination::Local => workspace
+            .import_attachment_bytes(request_id, name, png, |_, _| true)
+            .map_err(not_saved),
+        AttachmentUploadDestination::GoogleDrive { destination, .. } => {
+            let provider = GoogleDrive::new(
+                &destination.connection_id,
+                &PlatformCredentialStore,
+                crate::sync_commands::shared_google_transport(),
+            );
             // A lost answer doesn't say whether the picture arrived.
-            format!("The upload to Drive did not finish: {error}. Tell the person, and don't ask again before they looked there.")
-        } else {
-            not_saved(error)
+            workspace
+                .upload_drive_bytes(request_id, name, png, destination, &provider, |_, _| true)
+                .map_err(|error| format!("The upload to Drive did not finish: {error}. Tell the person, and don't ask again before they looked there."))
         }
-    })?;
+    }?;
     let (linked, record) = match on {
         KeepOn::Ticket(reference) => (
             workspace

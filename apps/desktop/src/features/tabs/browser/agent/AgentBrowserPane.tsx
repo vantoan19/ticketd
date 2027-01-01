@@ -522,7 +522,7 @@ function Pane({
       )}
       {open && browser.question && (
         <div className="ab-notice" role="group" aria-label="The page asks">
-          <p>{browser.question.words}</p>
+          <p>The page asks: {browser.question.words}</p>
           {person && (
             <>
               <Button

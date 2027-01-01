@@ -8,9 +8,8 @@ use serde_json::{Value, json};
 
 use crate::{
     line::LineError,
-    outline::hidden_ranges,
     page::{Page, SHORTEST_SECRET, secret_fields},
-    secrets::names_a_secret,
+    secrets::{Secrets, names_a_secret},
 };
 
 /// What the longer side of a picture may have at most.
@@ -105,7 +104,7 @@ impl Page {
 
     /// Finds every place that shows a secret, and adds the secrets of fields to `secrets`. An error means
     /// that some part could not be looked at, or that a frame which runs apart shows something protected.
-    pub(crate) async fn places(&self, secrets: &mut BTreeSet<String>) -> Result<Places, LineError> {
+    pub(crate) async fn places(&self, secrets: &mut Secrets) -> Result<Places, LineError> {
         let sessions = self.sessions()?;
         let view = self.view().await?;
         let mut snapshots = Vec::new();
@@ -149,11 +148,14 @@ impl Page {
             fields.push((found, drawn));
             snapshots.push(snapshot);
         }
+        if secrets.are_too_many() {
+            return Err(LineError::Refused("too many secrets".to_owned()));
+        }
         let mut areas = Vec::new();
         for ((session, snapshot), (mut found, drawn)) in sessions.iter().zip(&snapshots).zip(fields)
         {
             // Only now, when every secret is known.
-            let hides = |text: &String| !hidden_ranges(text, secrets).is_empty();
+            let hides = |text: &String| !secrets.ranges(text).is_empty();
             found.extend(
                 drawn
                     .iter()
@@ -269,11 +271,7 @@ fn shown<'a>(snapshot: &'a Value, document: &'a Value) -> impl Iterator<Item = S
 
 /// The shown nodes that are `found`, or whose text shows a secret, alone or together with the texts
 /// around it.
-fn showing_secrets(
-    snapshot: &Value,
-    found: &BTreeSet<i64>,
-    secrets: &BTreeSet<String>,
-) -> BTreeSet<i64> {
+fn showing_secrets(snapshot: &Value, found: &BTreeSet<i64>, secrets: &Secrets) -> BTreeSet<i64> {
     let mut nodes = BTreeSet::new();
     for document in list(&snapshot["documents"]) {
         let shown: Vec<Shown> = shown(snapshot, document).collect();
@@ -282,10 +280,7 @@ fn showing_secrets(
                 .iter()
                 .filter(|it| {
                     found.contains(&it.node)
-                        || it
-                            .texts
-                            .iter()
-                            .any(|text| !hidden_ranges(text, secrets).is_empty())
+                        || it.texts.iter().any(|text| !secrets.ranges(text).is_empty())
                 })
                 .map(|it| it.node),
         );
@@ -300,7 +295,7 @@ fn showing_secrets(
                     (start..joined.len(), it.node)
                 })
                 .collect();
-            for hidden in hidden_ranges(&joined, secrets) {
+            for hidden in secrets.ranges(&joined) {
                 let touched = spans.iter().filter(|(span, _)| {
                     !span.is_empty() && span.start < hidden.end && hidden.start < span.end
                 });
@@ -501,8 +496,8 @@ mod tests {
     #[tokio::test]
     async fn a_frame_that_runs_apart_holds_back_only_when_it_shows_a_secret() {
         let (page, _line) = page_with_a_frame("Oak").await;
-        assert!(page.places(&mut BTreeSet::new()).await.is_ok());
+        assert!(page.places(&mut Secrets::default()).await.is_ok());
         let (page, _line) = page_with_a_frame("/reset?token=made-up").await;
-        assert!(page.places(&mut BTreeSet::new()).await.is_err());
+        assert!(page.places(&mut Secrets::default()).await.is_err());
     }
 }

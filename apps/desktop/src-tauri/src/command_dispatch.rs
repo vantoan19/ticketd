@@ -197,6 +197,7 @@ pub(crate) fn window_may_call(label: &str, command: &str) -> bool {
             | "cancel_plugin_connector_browser"
             | "agent_browser_settings"
             | "agent_browser_turn"
+            | "agent_browser_asked_pictures"
             | "agent_browser_forget"
             | "agent_browsers"
             | "agent_browser_watch"
@@ -399,6 +400,20 @@ mod tests {
             assert!(window_may_call("main", command));
             assert!(!window_may_call("quick-capture", command));
             assert!(!window_may_call("scratch-browser-2", command));
+        }
+    }
+
+    #[test]
+    fn only_the_main_window_has_to_do_with_agents_browsers() {
+        let commands: Vec<_> = (COMMAND_FAMILIES.iter())
+            .flat_map(|(names, _)| names.iter().map(|(name, _)| *name))
+            .filter(|name| name.starts_with("agent_browser"))
+            .collect();
+        assert!(commands.contains(&"agent_browser_asked_pictures"));
+        for command in commands {
+            assert!(window_may_call("main", command), "{command}");
+            assert!(!window_may_call("quick-capture", command), "{command}");
+            assert!(!window_may_call("scratch-browser-2", command), "{command}");
         }
     }
 

@@ -59,6 +59,7 @@ These cost time to find out. Check them again with each new pair.
 - Chromium sends a request again by itself when a kept-open connection closes without an answer. The proxy answers the page instead.
 - Chromium asks the proxy for a tunnel (`CONNECT`) for every socket, also an unencrypted one. The proxy speaks HTTP and WebSocket inside that tunnel, so it sees the handshake and each message.
 - Development servers need that socket. A page of Next.js doesn't start without it, and `next dev` refuses it when the page was opened at `127.0.0.1` and the server was started without that name.
+- The driver has a port of its own. Isolation is required before release ([ADR 0079](../adr/0079-agent-browsers-behind-a-gate-and-a-proxy.md)).
 - agent-browser's background program outlives the command that started it. It writes warnings to a pipe that nobody reads any more, and then loses the answer to the step it is running.
 - agent-browser refuses every step while it believes that a dialog is open. ticketd answers dialogs itself, so the gate never tells the driver of one.
 
