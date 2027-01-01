@@ -274,6 +274,8 @@ export function useHandoverPreview(
   const [read, setRead] = useState<{
     chatId: string;
     to: string;
+    signal: unknown;
+    refreshing?: boolean;
     preview?: HandoverPreview;
     failure?: unknown;
   }>();
@@ -296,11 +298,11 @@ export function useHandoverPreview(
       void client.previewHandover?.({ chat_id, to, edits, text }).then(
         (preview) => {
           if (!current || revision !== askedRevision) return;
-          setRead({ chatId: chat_id, to: key, preview });
+          setRead({ chatId: chat_id, to: key, signal, preview });
         },
         (failure: unknown) => {
           if (current && revision === askedRevision)
-            setRead({ chatId: chat_id, to: key, failure });
+            setRead({ chatId: chat_id, to: key, signal, failure });
         },
       );
     };
@@ -316,6 +318,11 @@ export function useHandoverPreview(
       if (text === typed) return;
       typed = text;
       revision += 1;
+      setRead((last) =>
+        last?.chatId === chat_id && last.to === key && !last.refreshing
+          ? { ...last, refreshing: true }
+          : last,
+      );
       soon(300);
     });
     return () => {
@@ -330,5 +337,9 @@ export function useHandoverPreview(
   return {
     preview: own ? read.preview : undefined,
     failure: own ? read.failure : undefined,
+    refreshing: Boolean(
+      client.previewHandover &&
+      (!own || read.refreshing || read.signal !== signal),
+    ),
   };
 }

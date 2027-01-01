@@ -522,7 +522,10 @@ const main: MockChat = {
   }),
 };
 
-const mock = story.client(main);
+const mock = story.client(
+  main,
+  scene.waiting?.waits?.why === "sign_in" ? to.harness.id : undefined,
+);
 const from = taken;
 const pick = scene.pick;
 

@@ -2,6 +2,7 @@
 import {
   useEffect,
   useRef,
+  useState,
   useSyncExternalStore,
   type ReactNode,
   type RefObject,
@@ -50,6 +51,7 @@ import {
 import { useHarnessModels } from "@/features/chats/handover/use-harness-models";
 import { turnRuns, type ComposerControls } from "@/features/chats/model";
 import type { AgentChoice } from "@/features/chats/recipient";
+import { subscribeAnyOwnerTerminals } from "@/features/tabs/terminal/use-owner-terminals";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 
@@ -113,10 +115,24 @@ export function useChatHandover({
   }, [pickedTo, messageBox]);
 
   const workspace = useWorkspaceChange();
-  const { preview, failure } = useHandoverPreview(
+  const [terminalRevision, setTerminalRevision] = useState(0);
+  const picking = Boolean(pick);
+  useEffect(() => {
+    if (!picking) return;
+    return subscribeAnyOwnerTerminals((owner) => {
+      if (
+        (owner.kind === "chat" && owner.id === id) ||
+        chat.links.some(
+          (link) => link.kind === owner.kind && link.id === owner.id,
+        )
+      )
+        setTerminalRevision((revision) => revision + 1);
+    });
+  }, [chat.links, id, picking]);
+  const { preview, failure, refreshing } = useHandoverPreview(
     id,
     pick,
-    `${workspace} ${running} ${JSON.stringify(chat.links)}`,
+    `${workspace} ${terminalRevision} ${running} ${JSON.stringify(chat.links)}`,
   );
 
   const to: HandoverParty | undefined = held?.to ?? pick?.to;
@@ -199,6 +215,7 @@ export function useChatHandover({
             chat={chat}
             name={name}
             preview={preview}
+            refreshing={refreshing}
             pick={pick}
             onKeep={destination.keep}
             onEdit={destination.edit}

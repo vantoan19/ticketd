@@ -2,7 +2,7 @@ import { useId, type ReactNode } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import type { ChatState } from "@/features/chats/client";
 import type { HandoverAccess } from "@/features/chats/handover/access";
-import { StatusIcon } from "@/features/tickets/StatusIcon";
+import { RecordIcon } from "@/features/chats/handover/RecordIcon";
 
 const CHOICE = { allow: "Allow", ask: "Ask", block: "Block", mixed: "Mixed" };
 const ACTION = {
@@ -11,32 +11,6 @@ const ACTION = {
   change: "Change",
   delete: "Delete",
 };
-const RECORD_ICON = {
-  project: "Folder",
-  ticket: "Ticket",
-  plan: "Layers",
-  document: "FileText",
-} as const;
-
-/** A record as the Chat knows it: a ticket keeps its status mark. */
-export function recordIcon(
-  kind: keyof typeof RECORD_ICON,
-  id: string,
-  links: ChatState["links"],
-) {
-  const link = links.find((each) => each.id === id);
-  return link?.kind === "ticket" ? (
-    <StatusIcon
-      status={link.status}
-      own={link.project_status}
-      size={14}
-      decorative
-    />
-  ) : (
-    <DesktopIcon name={RECORD_ICON[kind]} size={14} />
-  );
-}
-
 function Item({
   icon,
   name,
@@ -125,7 +99,9 @@ export function AccessDetails({
         {records?.map((record) => (
           <Item
             key={record.id}
-            icon={recordIcon(record.kind, record.id, links)}
+            icon={
+              <RecordIcon kind={record.kind} id={record.id} links={links} />
+            }
             name={record.reference ?? record.title}
           />
         ))}

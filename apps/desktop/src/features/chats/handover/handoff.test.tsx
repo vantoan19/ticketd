@@ -18,6 +18,7 @@ import {
   type ChatClient,
 } from "@/features/chats/client";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
+import { notifyOwnerTerminalsChanged } from "@/features/tabs/terminal/use-owner-terminals";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -370,4 +371,87 @@ test("the preview identifies different service choices and checks it could not m
     "Couldn’t check folder, linked records or terminals.",
   );
   expect(access.textContent).toContain("Harness tools could not be checked.");
+});
+
+test("opening the preview while a new draft is checked does not show the old facts", async () => {
+  const plain = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+  });
+  let refreshed: () => void = () => {};
+  const waiting = new Promise<void>((resolve) => {
+    refreshed = resolve;
+  });
+  const preview = vi.fn<NonNullable<ChatClient["previewHandover"]>>(
+    async (input) => {
+      if (input.text) await waiting;
+      const result = await plain.previewHandover!(input);
+      const first = result.sections[0]!;
+      return {
+        ...result,
+        sections: [
+          {
+            ...first,
+            id: "memory:match",
+            body: input.text ? "New matching fact." : "Old matching fact.",
+          },
+          ...result.sections,
+        ],
+      };
+    },
+  );
+  const { user, pickReviewer, write } = await open({ preview });
+  await pickReviewer();
+  await user.click(screen.getByRole("button", { name: "What Reviewer gets" }));
+  await screen.findByText("Old matching fact.", {}, { timeout: 2000 });
+  await user.keyboard("{Escape}");
+
+  write("Check the refunds.");
+  await user.click(screen.getByRole("button", { name: "What Reviewer gets" }));
+  expect(screen.getByText("Refreshing preview…")).toBeTruthy();
+  expect(screen.queryByText("Old matching fact.")).toBeNull();
+  await act(async () => {
+    refreshed();
+  });
+  expect(
+    await screen.findByText("New matching fact.", {}, { timeout: 2000 }),
+  ).toBeTruthy();
+});
+
+test("a terminal that becomes visible refreshes the open access list", async () => {
+  const plain = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+  });
+  let visible = false;
+  const { user, pickReviewer } = await open({
+    preview: async (input) => {
+      const result = await plain.previewHandover!(input);
+      return {
+        ...result,
+        access: {
+          ...result.access,
+          terminals: visible
+            ? [
+                {
+                  id: "term",
+                  title: "Retry logs",
+                  shell_name: "sh",
+                  running: true,
+                },
+              ]
+            : [],
+        },
+      };
+    },
+  });
+  await pickReviewer();
+  await user.click(screen.getByRole("button", { name: "What Reviewer gets" }));
+  await screen.findByRole("region", { name: "Reviewer can also open" });
+  expect(screen.queryByText("Retry logs")).toBeNull();
+  act(() => {
+    visible = true;
+    notifyOwnerTerminalsChanged({ kind: "chat", id: "c1" });
+  });
+  expect(
+    await screen.findByText("Retry logs", {}, { timeout: 2000 }),
+  ).toBeTruthy();
 });

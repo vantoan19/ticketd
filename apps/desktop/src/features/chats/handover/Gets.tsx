@@ -19,10 +19,8 @@ import type {
   HandoverPreviewSection,
 } from "@/features/chats/handover/commands";
 import type { HandoverPick } from "@/features/chats/handover/use-handover";
-import {
-  AccessDetails,
-  recordIcon,
-} from "@/features/chats/handover/AccessDetails";
+import { AccessDetails } from "@/features/chats/handover/AccessDetails";
+import { RecordIcon } from "@/features/chats/handover/RecordIcon";
 import { formatTime } from "@/lib/format";
 import "./handover.css";
 
@@ -265,7 +263,9 @@ function SentWith({
         id: section.id,
         name: record.reference ?? record.title,
         title: record.reference ? record.title : undefined,
-        icon: recordIcon(record.kind, record.id, chat.links),
+        icon: (
+          <RecordIcon kind={record.kind} id={record.id} links={chat.links} />
+        ),
       });
     else others.push(section);
   }
@@ -414,6 +414,7 @@ export function Gets({
   chat,
   name,
   preview,
+  refreshing,
   pick,
   onKeep,
   onEdit,
@@ -423,6 +424,7 @@ export function Gets({
   /** Who gets it. */
   name: string;
   preview: HandoverPreview | undefined;
+  refreshing: boolean;
   pick: HandoverPick;
   onKeep: (sectionId: string, kept: boolean) => void;
   onEdit: (change: BriefEdit) => void;
@@ -451,18 +453,22 @@ export function Gets({
         aria-label={`What ${name} gets`}
       >
         <div className="takes-over-gets">
-          {preview && (
-            <>
-              <SentWith
-                chat={chat}
-                preview={preview}
-                pick={pick}
-                onKeep={onKeep}
-                onEdit={onEdit}
-                onShow={onShow}
-              />
-              <StillOpen chat={chat} name={name} preview={preview} />
-            </>
+          {refreshing ? (
+            <p role="status">Refreshing preview…</p>
+          ) : (
+            preview && (
+              <>
+                <SentWith
+                  chat={chat}
+                  preview={preview}
+                  pick={pick}
+                  onKeep={onKeep}
+                  onEdit={onEdit}
+                  onShow={onShow}
+                />
+                <StillOpen chat={chat} name={name} preview={preview} />
+              </>
+            )
           )}
         </div>
       </PopoverContent>
