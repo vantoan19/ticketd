@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useState } from "react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import {
   act,
@@ -1133,6 +1134,62 @@ describe("an opened comment that was answered", () => {
       );
     },
   );
+});
+
+describe("a comment the conversation leads to", () => {
+  it("opens its box once, also when the canvas is drawn again", async () => {
+    mocked = true;
+    backend([], { requests: [request()] });
+    const given = marks({
+      pins: [sentPin("d1", "This button is too small.")],
+    });
+    const onAsked = vi.fn();
+    // As the Discussion does: what was opened is forgotten.
+    function Conversation({ drawing }: { drawing: number }) {
+      const [ask, setAsk] = useState<{ id: string; n: number } | undefined>({
+        id: "d1",
+        n: 1,
+      });
+      return (
+        <PreviewDiscussionContext.Provider
+          value={{
+            onFacts: vi.fn(),
+            marks: given,
+            ...(ask && { ask }),
+            onAsked: () => {
+              onAsked();
+              setAsk(undefined);
+            },
+          }}
+        >
+          <DesignViewer
+            key={drawing}
+            artifactId="a"
+            versionId="v"
+            member="index.html"
+          />
+        </PreviewDiscussionContext.Provider>
+      );
+    }
+    const drawn = (drawing: number) => (
+      <TestReads>
+        <ChatClientContext.Provider value={chats}>
+          <Conversation drawing={drawing} />
+        </ChatClientContext.Provider>
+      </TestReads>
+    );
+    const { rerender } = render(drawn(1));
+
+    await screen.findByRole("dialog");
+    expect(onAsked).toHaveBeenCalledTimes(1);
+
+    rerender(drawn(2));
+    await screen.findByRole("button", {
+      name: "Comment 1 on Pay $54.00 button",
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(onAsked).toHaveBeenCalledTimes(1);
+  });
 });
 
 const question = {
