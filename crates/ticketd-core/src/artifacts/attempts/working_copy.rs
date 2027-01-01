@@ -375,16 +375,23 @@ impl Workspace {
             return Ok(());
         }
         let record = read_record(&self.connection, &copy.attempt_id)?;
-        if record.attempt.artifact_id.is_none()
-            || record.attempt.state == ArtifactAttemptState::Finished
+        if record.attempt.state == ArtifactAttemptState::Finished
             || record.attempt.reason == Some(ArtifactAttemptReason::SaveFailed)
             || !delivered_parts(&self.connection, &copy.attempt_id)?.is_empty()
         {
             return Ok(());
         }
-        let base = self.attempt_base(&record.attempt)?;
-        if record.design != Some(self.base_design(base.as_ref())?) {
-            return Ok(());
+        // A new Design with no screen handed over leaves no trace; any other attempt
+        // that creates an Artifact is the Agent's to keep.
+        if record.attempt.artifact_id.is_none() {
+            if !crate::design_messages::is_new_attempt(&self.connection, &copy.attempt_id)? {
+                return Ok(());
+            }
+        } else {
+            let base = self.attempt_base(&record.attempt)?;
+            if record.design != Some(self.base_design(base.as_ref())?) {
+                return Ok(());
+            }
         }
         self.discard_artifact_attempt(&copy.attempt_id)?;
         if let Some(scratchpad) = copy.folder.parent()
@@ -571,7 +578,9 @@ impl Workspace {
         // A new list of screens decides which files are pages.
         let mut relisted = false;
         if let Some(found) = scan.files.get(ARTIFACT_DESIGN_MEMBER)
-            && only_the_agent_changed(ARTIFACT_DESIGN_MEMBER, found, &kept)
+            && (only_the_agent_changed(ARTIFACT_DESIGN_MEMBER, found, &kept)
+                // The first list of a Design that does not exist yet.
+                || base.is_none() && !saved.contains_key(ARTIFACT_DESIGN_MEMBER))
         {
             let mut bytes = Vec::new();
             File::open(&found.staged)?
@@ -685,7 +694,8 @@ impl Workspace {
                     self.dispute(&folder, member, &found.sha256, &mut kept)?;
                     copy.differing.push(name.clone());
                 }
-            } else if pages.contains(name.as_str())
+            } else if relisted && name == ARTIFACT_DESIGN_MEMBER
+                || pages.contains(name.as_str())
                 || ASSETS.contains(&extension(name).as_str())
                     && texts.iter().any(|text| text.contains(name.as_str()))
             {
@@ -740,7 +750,9 @@ impl Workspace {
                         Some(found) => {
                             let role = saved.get(name).map_or_else(
                                 || {
-                                    if matches!(extension(name).as_str(), "html" | "htm") {
+                                    if name == ARTIFACT_DESIGN_MEMBER {
+                                        DESIGN_ROLE.to_owned()
+                                    } else if matches!(extension(name).as_str(), "html" | "htm") {
                                         "page".to_owned()
                                     } else {
                                         "asset".to_owned()
@@ -915,9 +927,14 @@ impl Workspace {
                 .filter(|part| part.delivered)
                 .map(|part| part.screen.id)
                 .collect();
+            let open = if crate::design_messages::is_new_attempt(&self.connection, &attempt.id)? {
+                "design open"
+            } else {
+                "artifact attempt continue"
+            };
             lines.push(format!(
                 "Design work of this Chat is saved and unfinished: attempt {id}, screens {screens}, \
-                 last saved {at}. To go on, run `ticketd artifact attempt continue {id}`: it puts \
+                 last saved {at}. To go on, run `ticketd {open} {id}`: it puts \
                  your copy back in your scratchpad. Check those screens before you change more.",
                 id = attempt.id,
                 screens = screens.join(", "),

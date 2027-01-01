@@ -20,7 +20,11 @@ pub(super) enum Command {
     /// Put a Design into your scratchpad, and read what is asked and whether you may save
     Open {
         /// The Artifact ID or its ticketd://artifact/… link
-        design: String,
+        #[arg(required_unless_present = "new")]
+        design: Option<String>,
+        /// Start the New Design the person asked for in this Chat, under a short name
+        #[arg(long, value_name = "NAME", conflicts_with = "design")]
+        new: Option<String>,
     },
     /// Make one version of what is in the folder that open named
     Save {
@@ -69,7 +73,13 @@ pub(super) fn run(
     command: Command,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (command, retry) = match command {
-        Command::Open { design } => (DesignCommand::Open { design }, None),
+        Command::Open { design, new } => (
+            DesignCommand::Open {
+                design: design.unwrap_or_default(),
+                new,
+            },
+            None,
+        ),
         Command::Save {
             design,
             note,

@@ -57,7 +57,7 @@ pub use artifacts::{
 };
 pub use artifacts::{
     DesignAnswer, DesignCommand, DesignComment, DesignFault, DesignFaultKind, DesignLook,
-    DesignLookPages, DesignLookScreen, DesignLooked, DesignOpened, DesignOutcome, DesignReplied,
+    DesignLookPages, DesignLookScreen, DesignLooked, DesignNew, DesignOpened, DesignOutcome, DesignReplied,
     DesignSaved, DesignScreenFile, DesignSeen, DesignVersion, DrawnPage, design_faults,
 };
 pub use artifacts::{DesignCopy, DesignCopySkip, has_design_copy};

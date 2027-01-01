@@ -301,16 +301,21 @@ pub(crate) struct Sent {
     pub(crate) version_id: String,
     pub(crate) sent_to: Option<String>,
     generation: String,
-    /// Words typed on the canvas: its result is an ordinary version, nothing is linked.
+    /// Words typed on the canvas, and New Design: the result is an ordinary version,
+    /// nothing is linked to it.
     pub(crate) ask: bool,
+    /// New Design: its Design is made by its first save.
+    pub(crate) new: bool,
     has_result: bool,
     result_version_id: Option<String>,
     waiting_attempt_id: Option<String>,
 }
 
-const SENT: &str = "SELECT request_id, chat_id, message_id, artifact_id, version_id, sent_to,
-    generation, has_result, result_version_id, waiting_attempt_id, purpose = 'ask'
-    FROM design_messages WHERE purpose IN ('change', 'ask') AND message_id IS NOT NULL";
+const SENT: &str = "SELECT request_id, chat_id, message_id, artifact_id,
+    COALESCE(version_id, ''), sent_to, generation, has_result, result_version_id,
+    waiting_attempt_id, purpose IN ('ask', 'new'), purpose = 'new'
+    FROM design_messages
+    WHERE purpose IN ('change', 'ask', 'new') AND message_id IS NOT NULL";
 
 fn read_sent(
     conn: &Connection,
@@ -331,6 +336,7 @@ fn read_sent(
             result_version_id: row.get(8)?,
             waiting_attempt_id: row.get(9)?,
             ask: row.get(10)?,
+            new: row.get(11)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -621,6 +627,101 @@ fn linked<'a>(text: &'a str, prefix: &str) -> Vec<(&'a str, Option<&'a str>)> {
         .collect()
 }
 
+/// What the Agent is told with the words that start a New Design.
+const NEW_CONTEXT: &str = "The person started New Design: they want a Design that does not exist \
+yet. Read `ticketd skills get design` first, and the Project's instructions and style files, then \
+make it look like the Project. If something would change what you make, ask at most three \
+questions, once, with your question cards (in words if you have none), and go on if they are \
+skipped. Then run `ticketd design open --new \"Short name\"`, write the list of screens and hand \
+over the first screen early (`ticketd design look`), and make the first version with `ticketd \
+design save ID`.";
+
+/// The records of New Design that have no Artifact yet.
+const PENDING_NEW: &str =
+    "purpose = 'new' AND chat_id = ?1 AND artifact_id NOT IN (SELECT id FROM artifacts)";
+
+/// New Design was started in this Chat. The next words of the person carry it; a Chat
+/// has one at a time.
+pub(crate) fn start_new(conn: &Connection, chat_id: &str) -> Result<(), Error> {
+    let there: bool = conn.query_row(
+        &format!("SELECT EXISTS(SELECT 1 FROM design_messages WHERE {PENDING_NEW})"),
+        [chat_id],
+        |row| row.get(0),
+    )?;
+    if !there {
+        conn.execute(
+            "INSERT INTO design_messages
+                 (request_id, artifact_id, chat_id, purpose, generation)
+             VALUES (?1, '', ?2, 'new', ?3)",
+            params![
+                uuid::Uuid::new_v4().to_string(),
+                chat_id,
+                workspace_generation(conn)?
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+/// The New Design of a Chat that has been said and has no Artifact yet.
+pub(crate) fn pending_new(conn: &Connection, chat_id: &str) -> Result<Option<Sent>, Error> {
+    Ok(read_sent(conn, PENDING_NEW, &[&chat_id])?.pop())
+}
+
+/// The unfinished version, or else the Artifact, of the latest New Design of a Chat;
+/// empty before there is either.
+pub(crate) fn latest_new(conn: &Connection, chat_id: &str) -> Result<Option<String>, Error> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT artifact_id FROM design_messages WHERE purpose = 'new' AND chat_id = ?1
+             ORDER BY rowid DESC LIMIT 1",
+        )?
+        .query_row([chat_id], |row| row.get(0))
+        .optional()?)
+}
+
+/// Point the New Design of a Chat at the unfinished version it is drawn in.
+pub(crate) fn draw_new(conn: &Connection, chat_id: &str, attempt_id: &str) -> Result<(), Error> {
+    conn.execute(
+        &format!("UPDATE design_messages SET artifact_id = ?2 WHERE {PENDING_NEW}"),
+        params![chat_id, attempt_id],
+    )?;
+    Ok(())
+}
+
+/// The first save made the Design: the record is about it from now on.
+pub(crate) fn made_new(
+    conn: &Connection,
+    attempt_id: &str,
+    artifact_id: &str,
+    version_id: &str,
+) -> Result<(), Error> {
+    conn.execute(
+        "UPDATE design_messages SET artifact_id = ?2, version_id = ?3
+         WHERE artifact_id = ?1 AND purpose = 'new'",
+        params![attempt_id, artifact_id, version_id],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn forget_new(conn: &Connection, chat_id: &str) -> Result<(), Error> {
+    conn.execute(
+        &format!("DELETE FROM design_messages WHERE {PENDING_NEW}"),
+        [chat_id],
+    )?;
+    Ok(())
+}
+
+/// Whether an unfinished version is what a New Design is drawn in.
+pub(crate) fn is_new_attempt(conn: &Connection, attempt_id: &str) -> Result<bool, Error> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM design_messages
+             WHERE artifact_id = ?1 AND purpose = 'new')",
+        )?
+        .query_row([attempt_id], |row| row.get(0))?)
+}
+
 /// Called by the save of a Chat message, in its transaction.
 pub(crate) struct SavedInput<'a> {
     pub(crate) chat_id: &'a str,
@@ -670,6 +771,14 @@ pub(crate) fn input_saved(conn: &Connection, input: &SavedInput<'_>) -> Result<(
                 params![old, input.request_id],
             )?;
         }
+    }
+    // New Design was started here: the next words of the person carry it.
+    if input.by_person {
+        conn.execute(
+            "UPDATE design_messages SET message_id = ?2
+             WHERE chat_id = ?1 AND purpose = 'new' AND message_id IS NULL",
+            params![input.chat_id, input.message_id],
+        )?;
     }
     let prepared = conn.execute(
         "UPDATE design_messages SET message_id = ?3
@@ -1129,7 +1238,7 @@ impl Workspace {
         self.read(|workspace| {
             let conn = &workspace.connection;
             let artifact = workspace.artifact(artifact_id, None)?;
-            let sent = read_sent(conn, "artifact_id = ?1", &[&artifact_id])?;
+            let sent = read_sent(conn, "artifact_id = ?1 AND purpose <> 'new'", &[&artifact_id])?;
             let numbers = |table: &str| -> Result<HashMap<String, u32>, Error> {
                 Ok(conn
                     .prepare_cached(&format!(
@@ -1252,6 +1361,10 @@ impl Workspace {
         )?;
         let mut told = Vec::new();
         for sent in sent {
+            if sent.new {
+                told.push(NEW_CONTEXT.to_owned());
+                continue;
+            }
             let id = &sent.artifact_id;
             let version = self.artifact(id, Some(&sent.version_id))?;
             let mut text = format!(

@@ -143,7 +143,7 @@ pub struct DesignOmission {
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactDesign {
     pub screens: Vec<DesignScreen>,
     pub states: Vec<DesignState>,

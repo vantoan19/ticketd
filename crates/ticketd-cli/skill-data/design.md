@@ -17,6 +17,15 @@ first: every screen, state and flow a person should be able to open.
 
 Work in your scratchpad folder, not in the Project.
 
+## New Design
+
+When the message says the person started New Design, ask and read as above, then:
+
+1. `ticketd design open --new "Short name"` answers with an ID and a folder.
+2. Write the list of screens and the first screen there and run
+   `ticketd design look ID` at once, so the person sees it. Then the rest.
+3. `ticketd design save ID` makes the Design. Until then nothing of it exists.
+
 ## The list of screens
 
 ```json

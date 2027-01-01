@@ -21,12 +21,14 @@ mod combine;
 mod design_commands;
 mod design_faults;
 mod design_look;
+mod new_design;
 mod working_copy;
 pub use combine::{ArtifactCombined, ArtifactCombinedSave};
 pub use design_commands::{
     DesignAnswer, DesignCommand, DesignComment, DesignOpened, DesignOutcome, DesignReplied,
     DesignSaved, DesignScreenFile, DesignVersion,
 };
+pub use new_design::DesignNew;
 pub use design_faults::{DesignFault, DesignFaultKind, DrawnPage, design_faults};
 pub use design_look::{DesignLook, DesignLookPages, DesignLookScreen, DesignLooked, DesignSeen};
 pub use working_copy::{DesignCopy, DesignCopySkip, has_design_copy};
@@ -1162,6 +1164,10 @@ impl Workspace {
                 }
                 Some(design::parse(&bytes, None, &Default::default())?)
             }
+            // New Design: the Agent writes the first list into its folder.
+            (None, ArtifactType::Design) if base.is_none() && session.is_some() => {
+                Some(ArtifactDesign::default())
+            }
             (None, ArtifactType::Design) => Some(self.base_design(base.as_ref())?),
             (Some(_), _) => return Err(invalid("only a Design declares screens")),
             (None, _) => {
@@ -1200,7 +1206,7 @@ impl Workspace {
             .transpose()?;
         // Without a list of its own an attempt keeps the starting version's.
         let manifest = match manifest {
-            None if design.is_some() => {
+            None if design.is_some() && base.is_some() => {
                 let member = NewArtifactMember {
                     name: Some(ARTIFACT_DESIGN_MEMBER.into()),
                     role: list_role.clone(),

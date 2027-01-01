@@ -72,6 +72,7 @@ mod current_work;
 mod design_messages;
 mod design_pictures;
 mod design_waiting;
+mod new_design;
 mod device_references;
 mod discussion_continuation;
 mod discussion_outcomes;
