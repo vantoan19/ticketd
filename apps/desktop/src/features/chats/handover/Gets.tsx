@@ -547,7 +547,7 @@ export function Gets({
         align="end"
         side="top"
         variant="form-footer"
-        className="w-auto"
+        className="w-170"
         aria-label={`What ${name} gets`}
       >
         <div className="takes-over-gets">

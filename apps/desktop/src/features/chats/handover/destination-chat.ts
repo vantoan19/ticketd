@@ -48,9 +48,11 @@ export function destinationChat(
   reason?: string | undefined,
 ): ChatState {
   const models = options?.models ?? [];
+  // A handoff may name the model by what it is called rather than by its id.
+  const wanted = choice.model ?? to.model;
   const model =
-    choice.model ??
-    to.model ??
+    models.find((one) => one.id === wanted || one.label === wanted)?.id ??
+    wanted ??
     models.find((one) => one.is_default)?.id ??
     models[0]?.id;
   const efforts = models.find((one) => one.id === model)?.efforts ?? [];
