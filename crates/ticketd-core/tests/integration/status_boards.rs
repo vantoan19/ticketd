@@ -1055,6 +1055,22 @@ fn a_multi_project_board_uses_the_shared_statuses_until_a_project_chooses_its_ow
         BoardStatusScope::Kinds
     );
     assert!(world.workspace.count_board(&all).unwrap().1.is_empty());
+    world.workspace.add_tag(&first, "newsletter").unwrap();
+    let tagged = TicketFilter {
+        tags: vec!["newsletter".to_owned()],
+        ..all.clone()
+    };
+    assert_eq!(
+        world.workspace.board_status_layout(&tagged).unwrap().scope,
+        BoardStatusScope::Workspace
+    );
+    assert_eq!(world.workspace.count_board(&tagged).unwrap().1[&next], 1);
+    world.workspace.add_tag(&second, "newsletter").unwrap();
+    assert_eq!(
+        world.workspace.board_status_layout(&tagged).unwrap().scope,
+        BoardStatusScope::Kinds
+    );
+
     assert_eq!(
         world.workspace.board_status_layout(&project).unwrap().scope,
         BoardStatusScope::Workspace

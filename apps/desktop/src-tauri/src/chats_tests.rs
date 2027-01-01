@@ -10237,7 +10237,7 @@ async fn list_attention_does_not_count_an_archived_approval_or_build_it_twice() 
 
 #[tokio::test(start_paused = true)]
 async fn list_attention_refreshes_linked_ticket_status_and_preserves_project_and_cut_title() {
-    use ticketd_core::{Status, TicketPatch};
+    use ticketd_core::{Status, TicketPatch, TicketTagColor};
 
     let f = Fixture::new().await;
     let project_dir = f.dir.path().join("web-app");
@@ -10251,6 +10251,15 @@ async fn list_attention_refreshes_linked_ticket_status_and_preserves_project_and
             .create_project("Web App", &project_dir.to_string_lossy())
             .unwrap();
         let t_first = core.create_ticket("First linked ticket").unwrap();
+        let t_first = core
+            .change_ticket(
+                &t_first.reference,
+                TicketPatch {
+                    project_id: Some(Some(project.id.clone())),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         let t_second = core.create_ticket("Second linked ticket").unwrap();
         let doc = core
             .create_document(Some("Architecture notes"), "Context body")
@@ -10392,12 +10401,22 @@ async fn list_attention_refreshes_linked_ticket_status_and_preserves_project_and
         vec![(t_first.reference.as_str(), "Todo")]
     );
 
-    // Move linked Ticket from Todo -> In review.
+    // Move the linked ticket to a named review status.
     f.core()
+        .add_project_status(
+            &project.id,
+            "Needs human review",
+            Status::InReview,
+            TicketTagColor::Purple,
+            None,
+        )
+        .unwrap();
+    let updated = f
+        .core()
         .change_ticket(
             &t_first.reference,
             TicketPatch {
-                status: Some(Status::InReview),
+                project_status: Some("Needs human review".to_owned()),
                 ..Default::default()
             },
         )
@@ -10420,27 +10439,19 @@ async fn list_attention_refreshes_linked_ticket_status_and_preserves_project_and
         "Todo"
     );
 
+    assert_eq!(
+        updated.project_status.as_ref().unwrap().name,
+        "Needs human review"
+    );
     let after = f.chats.list_attention().unwrap();
-    assert_eq!(
-        after
-            .active
-            .iter()
-            .find(|row| row.id == active_chat)
-            .unwrap()
-            .tickets[0]
-            .status,
-        "In review"
-    );
-    assert_eq!(
-        after
-            .archived
-            .iter()
-            .find(|row| row.id == archived_chat)
-            .unwrap()
-            .tickets[0]
-            .status,
-        "In review"
-    );
+    for (rows, id) in [
+        (&after.active, &active_chat),
+        (&after.archived, &archived_chat),
+    ] {
+        let row = rows.iter().find(|row| &row.id == id).unwrap();
+        assert_eq!(row.tickets[0].status, "In review");
+        assert_eq!(row.tickets[0].project_status, updated.project_status);
+    }
 }
 
 #[tokio::test(start_paused = true)]

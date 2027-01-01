@@ -16,11 +16,14 @@ import {
   useDraftRecovery,
 } from "@/lib/draft-recovery-context";
 import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
-import { keepUnchanged } from "@/lib/workspace-reads";
+import { keepUnchanged, skip, useRead } from "@/lib/workspace-reads";
 import { plural } from "@/lib/format";
 import { useKnownTicket, useOpenTicket } from "./open-ticket";
 import { useRequestedTicket } from "./ticket-agent-context";
 import { externalSource } from "./ticket-source";
+import { statusColumnsFor } from "./board-columns";
+import { projectsRead } from "./ticket-workspace-reads";
+import { useWorkspaceStatusColumns } from "./workspace-statuses";
 import {
   keepTicketUpdateDraft,
   readTicketUpdateDraft,
@@ -86,7 +89,12 @@ export type NextReview =
 
 type ReviewDecision = (
   | { kind: "done" }
-  | { kind: "sent back"; brief: string; delivery: ReviewDelivery | undefined }
+  | {
+      kind: "sent back";
+      brief: string;
+      destination: string;
+      delivery: ReviewDelivery | undefined;
+    }
 ) & {
   requestId: string;
   nextReview: NextReview;
@@ -144,6 +152,13 @@ export function useTicketReviewDecision(
     ticket.status === "In review" &&
     !requestShowing &&
     (!inbox || inbox.reviewNumber === reviewNumber);
+  const projects =
+    useRead(projectsRead, reviewVisible ? undefined : skip).value ?? [];
+  const workspaceStatuses = useWorkspaceStatusColumns();
+  const returnDestination =
+    statusColumnsFor(ticket.project_id, projects, workspaceStatuses)?.find(
+      (status) => status.default && status.kind === "In progress",
+    )?.name ?? "In progress";
   const paneLine = useStatusLine();
   const line = inbox?.line ?? paneLine;
   const { requestChat } = useChatRequests();
@@ -229,7 +244,14 @@ export function useTicketReviewDecision(
   const canSend = reviewVisible && !blocked && !opening && recoveryReady;
   const canMove =
     reviewVisible && !externalSource(ticket) && !blocked && !opening && !draft;
-  if (!active && decision) setDecision(null);
+  if (
+    decision &&
+    (!active ||
+      (ticket.status === "In review" &&
+        decision.statusHistoryNumber !== ticket.status_history_number))
+  ) {
+    setDecision(null);
+  }
   if (
     draft &&
     (!active || !reviewVisible || draft.reviewNumber !== reviewNumber)
@@ -398,6 +420,7 @@ export function useTicketReviewDecision(
             ? {
                 kind: "sent back",
                 brief: send.brief.trim(),
+                destination: statusWord(updated),
                 delivery: sent?.delivery,
                 ...receipt,
               }
@@ -534,9 +557,11 @@ export function useTicketReviewDecision(
   return {
     reviewVisible,
     decision:
-      decision?.statusHistoryNumber === ticket.status_history_number
+      decision?.statusHistoryNumber === ticket.status_history_number ||
+      (decision?.kind === "sent back" && ticket.status !== "In review")
         ? decision
         : null,
+    returnDestination,
     draft,
     pending,
     canMove,

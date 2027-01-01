@@ -3834,6 +3834,26 @@ test("the Chat header keeps the linked ticket reference compact and exposes its 
   expect(screen.queryByRole("group", { name: "Linked records" })).toBeNull();
 });
 
+test("a Chat row identifies the linked ticket's named status", async () => {
+  await open(
+    one({
+      id: "c1",
+      title: "Limiter",
+      links: [
+        {
+          ...demoTicket,
+          project_status: { id: "fixing", name: "Fixing", color: "teal" },
+        },
+      ],
+    }),
+  );
+  const list = screen.getByRole("list", { name: "Chats" });
+  const row = within(list).getByRole("button", { name: /^Limiter/ });
+  expect(within(row).getByRole("img", { name: "Fixing" }).dataset.color).toBe(
+    "teal",
+  );
+});
+
 test("the header says the full title in a tooltip only while the title is cut", async () => {
   const title = "A title long enough that the header has to cut it short";
   await open(one({ id: "c1", title }));

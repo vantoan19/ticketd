@@ -1249,7 +1249,7 @@ function filterPropsOf(w: TicketWorkspace) {
     setStatus: w.setStatus,
     tags: w.tags,
     setTags: w.setTags,
-    tagGroups: w.tagGroups,
+    tagGroups: w.tagGroupSelections,
     setTagGroups: w.setTagGroups,
     fields: w.fields,
     fieldChoices: w.fieldChoices,

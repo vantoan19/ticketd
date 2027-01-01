@@ -303,7 +303,7 @@ export const PlanOverview = memo(function PlanOverview({
                             </>
                           ) : null
                         }
-                        wrapUp={narrow ? wrapUp : null}
+                        wrapUp={planShown && !ticketsShown ? wrapUp : null}
                         start={planShown && !ticketsShown}
                         visible={shown && planShown}
                         shortcutsActive={
@@ -348,7 +348,7 @@ export const PlanOverview = memo(function PlanOverview({
                       failureHere={beside || !planShown}
                       head={beside || planShown ? null : head(titleId)}
                       page={!beside}
-                      lead={beside || narrow ? null : wrapUp}
+                      lead={ticketsShown ? wrapUp : null}
                     />
                   )}
                 </DeferredSlot>

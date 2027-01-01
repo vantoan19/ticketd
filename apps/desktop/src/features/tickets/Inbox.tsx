@@ -80,6 +80,7 @@ import {
   needsYou,
   countInboxNeeds,
   projectInboxAttention,
+  askingChat,
   delegatedAnswer,
   olderReview,
   snoozeChoices,
@@ -925,11 +926,19 @@ function InboxContent({
         .filter((entry) => entry.review_cycle)
         .map((entry) => entry.id),
     );
+    const waitingById = new Map(
+      attention.waitingChats.map((chat) => [chat.id, chat]),
+    );
     return {
       ...held,
       entries: held.entries.filter(
         (entry) => !entry.review_cycle || currentReviewIds.has(entry.id),
       ),
+      waitingChats: held.waitingChats.filter((chat) => {
+        if (!askingChat(chat)) return true;
+        const current = waitingById.get(chat.id);
+        return current !== undefined && askingChat(current);
+      }),
     };
   }, [held, attention]);
   const projection = useMemo(

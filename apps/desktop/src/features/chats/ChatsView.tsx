@@ -191,7 +191,11 @@ function RowContext({ chat }: { chat: ChatSummary }) {
   if (ticket)
     return (
       <span className="chat-row-context">
-        <StatusIcon status={ticket.status} size={12} decorative />
+        <StatusIcon
+          status={ticket.status}
+          own={ticket.project_status}
+          size={12}
+        />
         <Reference>{ticket.reference}</Reference>
         {more.length > 0 && <span>+{more.length}</span>}
       </span>

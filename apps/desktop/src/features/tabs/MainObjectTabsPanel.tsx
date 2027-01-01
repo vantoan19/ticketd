@@ -18,6 +18,7 @@ import { TooltipLayer } from "@/components/ui/tooltip";
 import { lazyView } from "@/app/lazy-view";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { useTicket } from "@/features/tickets/open-ticket/use-ticket";
+import type { Ticket } from "@/lib/api/client";
 import { ReadsContext } from "@/lib/workspace-reads/reads-context";
 const AttachmentTabStage = lazyView(() =>
   import("./AttachmentTabStage").then((module) => module.AttachmentTabStage),
@@ -41,18 +42,31 @@ import { useTabsShortcuts } from "./use-tabs-shortcuts";
 const ACTIVE_OVERLAY_SELECTOR =
   '[role="dialog"]:not([data-state="closed"]), [role="alertdialog"]:not([data-state="closed"]), [role="menu"]:not([data-state="closed"]), [role="listbox"]:not([data-state="closed"]), [data-slot="popover-content"]:not([data-state="closed"])';
 
+export type TicketTabStatus = Pick<Ticket, "status" | "project_status">;
+
+function TicketTabStatusIcon({
+  ticket,
+}: {
+  ticket?: TicketTabStatus | undefined;
+}) {
+  if (!ticket?.status) return <DesktopIcon name="Ticket" />;
+  return (
+    <StatusIcon status={ticket.status} own={ticket.project_status} size={15} />
+  );
+}
+
 function LiveTicketTabIcon({
   reference,
   fallbackStatus,
 }: {
   reference: string;
-  fallbackStatus?: string | undefined;
+  fallbackStatus?: TicketTabStatus | undefined;
 }) {
-  const status = useTicket(reference).value?.status ?? fallbackStatus;
-  if (status) {
-    return <StatusIcon status={status} size={15} decorative />;
-  }
-  return <DesktopIcon name="Ticket" />;
+  return (
+    <TicketTabStatusIcon
+      ticket={useTicket(reference).value ?? fallbackStatus}
+    />
+  );
 }
 
 /** Ticket tab icon: shows the live ticket status glyph when available, falling back to a Ticket icon. */
@@ -61,7 +75,7 @@ export function TicketTabIcon({
   fallbackStatus,
 }: {
   reference?: string | undefined;
-  fallbackStatus?: string | undefined;
+  fallbackStatus?: TicketTabStatus | undefined;
 }) {
   const hasReads = useContext(ReadsContext) !== null;
   if (hasReads && reference) {
@@ -72,10 +86,7 @@ export function TicketTabIcon({
       />
     );
   }
-  if (fallbackStatus) {
-    return <StatusIcon status={fallbackStatus} size={15} decorative />;
-  }
-  return <DesktopIcon name="Ticket" />;
+  return <TicketTabStatusIcon ticket={fallbackStatus} />;
 }
 
 /** A ticket's reference and its live title, for the All tabs list. */

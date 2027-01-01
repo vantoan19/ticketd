@@ -11,6 +11,7 @@ export function TicketSendBackForm({
   field,
   brief,
   sourceName,
+  destination = "In progress",
   meta,
   pending,
   disabled,
@@ -21,6 +22,7 @@ export function TicketSendBackForm({
   field: Ref<HTMLTextAreaElement>;
   brief: string;
   sourceName: string | undefined;
+  destination?: string;
   meta?: ReactNode;
   pending: boolean;
   disabled: boolean;
@@ -62,7 +64,7 @@ export function TicketSendBackForm({
         <div className="ticket-review-form-leading">
           {meta && <div className="ticket-review-meta">{meta}</div>}
           <span className="ticket-decision-byline">
-            Moves the ticket to In progress
+            Moves the ticket to {destination}
           </span>
           {sourceName && (
             <span className="ticket-decision-byline">
@@ -90,7 +92,7 @@ export function TicketSendBackForm({
               "ticket-review-send-back-submit",
             )}
           >
-            Ask for a change
+            Ask for a change · {destination}
             <ButtonKeyHint>
               {shortcutLabel("ticket-review-send-back-submit")}
             </ButtonKeyHint>

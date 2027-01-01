@@ -520,12 +520,13 @@ fn page_cte_sql(
 }
 
 fn resolve_workflow_layout(
+    workspace: &Workspace,
     connection: &Connection,
     filter: &TicketFilter,
     presence: crate::hydrate::TablePresence,
 ) -> Result<Option<crate::status_columns::BoardStatusLayout>, Error> {
     if filter.order == TicketOrder::Workflow && presence.project_statuses {
-        let layout = crate::status_columns::board_layout(connection, filter)?;
+        let layout = crate::status_columns::board_layout(workspace, connection, filter)?;
         Ok((!layout.columns.is_empty()).then_some(layout))
     } else {
         Ok(None)
@@ -1349,7 +1350,7 @@ impl Workspace {
             "t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, \
              {indicator}, t.number AS local_number, {meta_cols}"
         );
-        let workflow_layout = resolve_workflow_layout(connection, filter, presence)?;
+        let workflow_layout = resolve_workflow_layout(self, connection, filter, presence)?;
         let has_workflow_columns = workflow_layout.is_some();
         let limit = i64::from(filter.limit.clamp(1, 100));
         let offset = i64::from(filter.offset);
@@ -1455,7 +1456,7 @@ impl Workspace {
         let offset = i64::from(filter.offset);
         read_scope::run(&self.connection, |connection| {
             let presence = crate::hydrate::TablePresence::probe(connection)?;
-            let workflow_layout = resolve_workflow_layout(connection, filter, presence)?;
+            let workflow_layout = resolve_workflow_layout(self, connection, filter, presence)?;
             let has_workflow_columns = workflow_layout.is_some();
             let status_col = if presence.project_statuses {
                 "t.project_status_id"
@@ -1625,7 +1626,7 @@ impl Workspace {
     ) -> Result<TicketMetadataPage, Error> {
         read_scope::run(&self.connection, |tx| {
             let presence = crate::hydrate::TablePresence::probe(tx)?;
-            let workflow_layout = resolve_workflow_layout(tx, filter, presence)?;
+            let workflow_layout = resolve_workflow_layout(self, tx, filter, presence)?;
             let has_workflow_columns = workflow_layout.is_some();
             let columns = metadata_columns_with(presence);
             let limit = i64::from(filter.limit.clamp(1, 100));

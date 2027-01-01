@@ -83,3 +83,7 @@
 .board-card-container:has(> .board-card-agent) .board-card-top {
   padding-inline-end: 28px;
 }
+.board-card-container:has(> .board-card-agent):has(.board-card-primary-icon)
+  .board-card-top:has(.board-card-own) {
+  padding-inline-end: 54px;
+}

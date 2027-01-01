@@ -38,7 +38,13 @@ import type { BulkEdit } from "./useBulkEdit";
 
 type Detail = Pick<
   BrowseTicket,
-  "reference" | "status" | "project_status" | "project_id" | "plan_id" | "tags"
+  | "reference"
+  | "status"
+  | "project_status"
+  | "project_id"
+  | "plan_id"
+  | "tags"
+  | "source"
 >;
 
 /**
@@ -46,7 +52,10 @@ type Detail = Pick<
  * and a read of any selected ticket the list does not hold (another page, or
  * filtered out), so a count such as "2 of 3" covers the whole selection.
  */
-function useSelectionDetails(selection: string[], listed: BrowseTicket[]) {
+export function useSelectionDetails(
+  selection: string[],
+  listed: BrowseTicket[],
+) {
   const [read, setRead] = useState<Record<string, Detail>>({});
   const known = new Map(listed.map((ticket) => [ticket.reference, ticket]));
   const missing = selection.filter((reference) => !known.has(reference));

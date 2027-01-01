@@ -46,6 +46,28 @@ test("when an in-place action removes the focused button, focus lands on the new
   await waitFor(() => expect(document.activeElement).toBe(heading));
 });
 
+test("a removed focused action returns focus to its settings side panel", async () => {
+  function SidePanel() {
+    const [removed, setRemoved] = useState(false);
+    return (
+      <SettingsPage group="Workspace" label="Fields" icon={Settings}>
+        <aside className="flow-panel" aria-label="Edit field">
+          {!removed && <Button onClick={() => setRemoved(true)}>Remove</Button>}
+        </aside>
+      </SettingsPage>
+    );
+  }
+  render(<SidePanel />);
+  const action = screen.getByRole("button", { name: "Remove" });
+  action.focus();
+  fireEvent.click(action);
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("complementary", { name: "Edit field" }),
+    ),
+  );
+});
+
 test("without a marked step, focus falls back to the page title", async () => {
   render(<Flow marked={false} />);
   const button = screen.getByRole("button", { name: "Continue" });
