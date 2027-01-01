@@ -2387,6 +2387,15 @@ impl SyncRecord {
         );
     }
 
+    pub(crate) fn has_different_unstored_workflow_entries(&self, other: &Self) -> bool {
+        fn entries(record: &SyncRecord) -> impl Iterator<Item = (&String, &SyncValue)> {
+            record.fields.iter().filter(|(name, value)| {
+                unprojected_workflow_field(Block::Record(record.kind), name, value)
+            })
+        }
+        entries(self).ne(entries(other))
+    }
+
     pub(crate) fn without_unstored_workflow_entries(&self) -> std::borrow::Cow<'_, Self> {
         let block = Block::Record(self.kind);
         if self
