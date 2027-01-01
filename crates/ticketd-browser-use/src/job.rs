@@ -880,9 +880,13 @@ impl Job {
                     address,
                     title,
                     question,
+                    dialog,
                     crashed,
                 } = seen.borrow_and_update().clone();
                 let server = report.borrow_and_update().server;
+                if let Some(ways) = &job.state().ways {
+                    ways.proxy.hold(dialog);
+                }
                 if crashed {
                     job.cut(Ended::Failed);
                 } else if server != Still::Same {

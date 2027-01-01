@@ -46,6 +46,10 @@ const SETTLE: &str = "(since, still, quiet, longest) => new Promise((done) => {
 /// What a hung page may cost beyond that.
 const HUNG: Duration = Duration::from_secs(4);
 
+/// Chromium's words for an answer to a dialog when the next page has begun to arrive. Nothing can close the
+/// dialog then, and the next page waits for it: this tab hangs for good.
+const TOO_LATE: &str = "Not attached to an active page";
+
 /// Shorter secrets are hidden only in their own field: taking every "7" out of a page helps nobody.
 pub(crate) const SHORTEST_SECRET: usize = 4;
 
@@ -140,6 +144,9 @@ pub(crate) struct Seen {
     pub title: String,
     /// The page waits for an answer to this.
     pub question: Option<Question>,
+    /// Chromium shows a dialog. An answer that is still on its way closes nothing yet.
+    pub dialog: bool,
+    /// It is beyond help, or it hangs for good.
     pub crashed: bool,
 }
 
@@ -257,6 +264,7 @@ impl Page {
         if state.current.as_deref() != Some(target) {
             let watched = state.watched;
             self.shared.cast(&mut state, false);
+            self.shared.no_dialog();
             state.current = Some(target.to_owned());
             if watched {
                 self.shared.cast(&mut state, true);
@@ -569,10 +577,18 @@ impl Shared {
         let Some(session) = state.session() else {
             return;
         };
-        self.tell(
-            session,
+        let seen = self.seen.clone();
+        let answer = json!({"accept": yes});
+        // Fails only when the browser is gone, and its end is noticed elsewhere.
+        let _ = self.line.send(
+            Some(session),
             "Page.handleJavaScriptDialog",
-            json!({"accept": yes}),
+            answer,
+            move |it| {
+                if it.is_some_and(|it| it["error"]["message"] == TOO_LATE) {
+                    seen.send_modify(|seen| seen.crashed = true);
+                }
+            },
         );
         self.seen.send_modify(|seen| {
             if let Some(question) = seen.question.take() {
@@ -582,6 +598,15 @@ impl Shared {
                     state.unlisted += 1;
                 }
             }
+        });
+    }
+
+    fn no_dialog(&self) {
+        self.seen.send_if_modified(|seen| {
+            let had = seen.dialog;
+            seen.question = None;
+            seen.dialog = false;
+            had
         });
     }
 
@@ -687,7 +712,10 @@ impl Shared {
                     let only_tells = question.kind == "alert";
                     // A yes is for leaving this page and for the next one, not for what else this one asks.
                     let meant = state.next == Next::Open || question.kind == "beforeunload";
-                    self.seen.send_modify(|seen| seen.question = Some(question));
+                    self.seen.send_modify(|seen| {
+                        seen.question = Some(question);
+                        seen.dialog = true;
+                    });
                     match state.answers {
                         Answers::Person => {}
                         answers => {
@@ -696,6 +724,8 @@ impl Shared {
                         }
                     }
                 }
+                // Whoever answered it. Chromium does so itself when the driver of an open question ends.
+                "Page.javascriptDialogClosed" => self.no_dialog(),
                 "Page.frameNavigated" => {
                     let loader = params["frame"]["loaderId"].as_str().unwrap_or_default();
                     // The page before can load itself anew meanwhile, and that is still the page before.
@@ -970,6 +1000,53 @@ mod tests {
                 [("frame", "page"), ("inner", "page")].map(|(a, b)| (a.into(), b.into()))
             )
         );
+    }
+
+    #[tokio::test]
+    async fn the_page_before_is_still_that_page_when_it_loads_itself_anew() {
+        let page = Page {
+            shared: Arc::new(shared()),
+            listener: 0,
+        };
+        let event = |method: &str, params: Value| {
+            (page.shared).event(&json!({"method": method, "sessionId": "page", "params": params}));
+        };
+        page.shared.event(&json!({
+            "method": "Target.attachedToTarget",
+            "params": {"sessionId": "page", "targetInfo": {"targetId": "page"}},
+        }));
+        let asks = |words: &str| {
+            event(
+                "Page.javascriptDialogOpening",
+                json!({"type": "confirm", "message": words}),
+            );
+        };
+        let loads = |loader: &str| {
+            event(
+                "Page.frameNavigated",
+                json!({"frame": {"loaderId": loader}}),
+            );
+        };
+        page.answer_with(Answers::Yes);
+        page.leave();
+        asks("before the answer");
+        page.comes(&json!({"result": {"loaderId": "next"}}));
+        loads("its own");
+        asks("after its own");
+        loads("next");
+        asks("the next one's");
+        let (answered, unlisted) = page.answered();
+        let told = answered.iter().map(|(it, yes)| (it.words.as_str(), *yes));
+        assert_eq!(told.collect::<Vec<_>>(), [("the next one's", true)]);
+        assert_eq!(unlisted, 0);
+
+        // Without the next one, what this page asked counts again, and it got no yes.
+        page.leave();
+        page.comes(&json!({"result": {"loaderId": "next", "errorText": "net::ERR_ABORTED"}}));
+        asks("still here");
+        let (answered, _) = page.answered();
+        assert_eq!(answered[0].0.words, "still here");
+        assert!(!answered[0].1);
     }
 
     #[test]

@@ -50,12 +50,14 @@ These cost time to find out. Check them again with each new pair.
 
 - While a page's next address hasn't answered, Chromium holds back every command to that page. Commands to the browser itself still work.
 - Chromium answers `Page.navigate` before the new page is there. Its `loaderId` comes again in `Page.frameNavigated` when the page arrives, and is missing when only the part after `#` changes. `page.rs` tells the page before from the next one by it.
+- Once the next page begins to arrive, Chromium refuses every answer to a dialog of the page before. That dialog then keeps the next page away, and the tab hangs for good. So `proxy.rs` holds the next page back while a dialog is open, and a refused answer ends the browser. A next page that needs no request, such as a `blob:`, can't be held back, so there the browser ends.
 - The headless shell has a clipboard of its own, ignores links that open another app, cancels file dialogs and never grants a permission.
 - Chromium tells of a refused download (`Browser.downloadWillBegin`, also with `deny`), a new window (`Page.windowOpen`) and a link, script or frame to another app (`Page.frameRequestedNavigation`). It tells nothing of a redirect to another app: opening such an address only fails with `net::ERR_ABORTED`.
 - Chromium sends a request again by itself when a kept-open connection closes without an answer. The proxy answers the page instead.
 - Chromium asks the proxy for a tunnel (`CONNECT`) for every socket, also an unencrypted one. The proxy speaks HTTP and WebSocket inside that tunnel, so it sees the handshake and each message.
 - Development servers need that socket. A page of Next.js doesn't start without it, and `next dev` refuses it when the page was opened at `127.0.0.1` and the server was started without that name.
 - agent-browser's background program outlives the command that started it. It writes warnings to a pipe that nobody reads any more, and then loses the answer to the step it is running.
+- agent-browser refuses every step while it believes that a dialog is open. ticketd answers dialogs itself, so the gate never tells the driver of one.
 
 ## Trying it
 

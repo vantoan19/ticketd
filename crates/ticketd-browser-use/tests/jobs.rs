@@ -1038,6 +1038,7 @@ async fn a_browser_ends_with_its_turn_and_its_text_with_it() {
     let earlier = desk.ask(&next, BrowserAction::Result { id }).await;
     assert!(earlier.text.contains("Build 82"));
     assert!(!earlier.text.contains("Issue 42"));
+    assert!(earlier.text.contains("its browser went with it"));
     let another = Agent::new("another chat", 1);
     let refused = desk.ask(&another, BrowserAction::Result { id }).await;
     assert_eq!(refused.code, Some("unknown_request"));

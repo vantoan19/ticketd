@@ -121,6 +121,8 @@ struct Shared {
     state: Mutex<State>,
     report: watch::Sender<Report>,
     checked: tokio::sync::Mutex<Option<(Instant, Still)>>,
+    /// See [`Proxy::hold`].
+    holds: watch::Sender<bool>,
 }
 
 #[derive(Default)]
@@ -159,6 +161,7 @@ impl Proxy {
                 server: Still::Same,
             }),
             checked: tokio::sync::Mutex::default(),
+            holds: watch::Sender::default(),
         });
         shared.spawn(accept(listener, Arc::clone(&shared)));
         Ok(Self { address, shared })
@@ -206,6 +209,12 @@ impl Proxy {
             .send_modify(|report| report.refused.clear());
     }
 
+    /// While the page shows a dialog, the next page waits here. Once that one begins to arrive, Chromium takes
+    /// no answer any more.
+    pub(crate) fn hold(&self, on: bool) {
+        self.shared.holds.send_replace(on);
+    }
+
     /// Ends everything and waits for nothing: after this returns, no byte more goes to the site.
     pub(crate) fn cut(&self) {
         let mut state = self.shared.state();
@@ -236,9 +245,19 @@ async fn accept(listener: TcpListener, shared: Arc<Shared>) {
         };
         let requests = Arc::clone(&shared);
         shared.spawn(async move {
-            let service = service_fn(move |request| {
+            let service = service_fn(move |request: Request<Incoming>| {
                 let shared = Arc::clone(&requests);
-                async move { Ok::<_, Infallible>(shared.handle(request).await) }
+                // Chromium doesn't say what it wants from an address that isn't the site's.
+                let is_page =
+                    (request.headers().get("sec-fetch-dest")).is_none_or(|it| it == "document");
+                let mut holds = shared.holds.subscribe();
+                async move {
+                    let response = shared.handle(request).await;
+                    if is_page {
+                        let _ = holds.wait_for(|holds| !holds).await;
+                    }
+                    Ok::<_, Infallible>(response)
+                }
             });
             // A broken connection from the browser needs no answer and no record.
             let _ = hyper::server::conn::http1::Builder::new()

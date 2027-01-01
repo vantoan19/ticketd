@@ -415,11 +415,17 @@ impl Shared {
 /// driver's buffer holds. It then prints a warning, which costs it the answer to the command it is
 /// running (its error output is a pipe that nobody reads). Its `wait --load networkidle` would see no
 /// request at all: ticketd never sends it.
+///
+/// Dialogs are ticketd's to answer. The gate is shut between two steps, so the driver would miss that one
+/// is gone, and refuse every later step because of it.
 fn unread(method: &str) -> bool {
     method.starts_with("Network.")
         || matches!(
             method,
-            "Runtime.consoleAPICalled" | "Runtime.exceptionThrown"
+            "Runtime.consoleAPICalled"
+                | "Runtime.exceptionThrown"
+                | "Page.javascriptDialogOpening"
+                | "Page.javascriptDialogClosed"
         )
 }
 

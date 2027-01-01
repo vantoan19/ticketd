@@ -253,6 +253,13 @@ impl Told {
             page: None,
         }
     }
+
+    /// The page's words go with its browser. The agent reads there why.
+    fn lose_page(&mut self, why: Ended) {
+        if self.page.take().is_some() {
+            self.said = format!("{}\n\n{}", self.said, why.told().why);
+        }
+    }
 }
 
 impl From<Refused> for Told {
@@ -560,13 +567,17 @@ impl BrowserJobs {
                         // when it comes just after that, or after somebody took the page from the agent.
                         // The holder comes from `now`: the state's lock comes before this one.
                         let registry = inner.registry();
-                        match registry.jobs.get(&owner).filter(|job| !job.is_over()) {
-                            None => told.page = None,
-                            Some(job) => {
+                        match registry.jobs.get(&owner) {
+                            Some(job) if !job.is_over() => {
                                 let holder = job.holder();
                                 if holder != Holder::Agent && told.page.is_some() {
                                     told = held(holder).into();
                                 }
+                            }
+                            over => {
+                                let end = registry.ends.get(&owner).map(|(_, why)| *why);
+                                let why = over.map(|job| job.why()).or(end);
+                                told.lose_page(why.unwrap_or(Ended::Failed));
                             }
                         }
                         answer.told.send_replace(Some(told));
@@ -883,17 +894,18 @@ impl Registry {
     }
 
     /// Text of a page doesn't outlive its browser, and isn't read again once somebody took the page from
-    /// the agent. Such an answer then says who holds it.
-    fn forget_pages(&mut self, owner: &Owner, held_by: Option<Holder>) {
+    /// the agent. Such an answer then says why the browser ended, or who holds it.
+    fn forget_pages(&mut self, owner: &Owner, now: Result<Holder, Ended>) {
         for kept in self.answers.get(owner).into_iter().flatten() {
             kept.answer.told.send_if_modified(|told| {
-                told.as_mut().is_some_and(|told| {
-                    let had = told.page.take().is_some();
-                    if let Some(holder) = held_by.filter(|_| had) {
-                        *told = held(holder).into();
-                    }
-                    had
-                })
+                let Some(told) = told.as_mut().filter(|told| told.page.is_some()) else {
+                    return false;
+                };
+                match now {
+                    Ok(holder) => *told = held(holder).into(),
+                    Err(why) => told.lose_page(why),
+                }
+                true
             });
         }
     }
@@ -1392,11 +1404,11 @@ impl Inner {
         let owner = owner(who);
         let mut registry = self.registry();
         registry.ends.insert(owner.clone(), (who.turn, why));
-        registry.forget_pages(&owner, None);
+        registry.forget_pages(&owner, Err(why));
     }
 
     pub(crate) fn forget_pages(&self, who: &Who, held_by: Holder) {
-        self.registry().forget_pages(&owner(who), Some(held_by));
+        self.registry().forget_pages(&owner(who), Ok(held_by));
     }
 
     /// Nothing of a browser is left.

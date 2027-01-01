@@ -17,8 +17,8 @@ use std::{
 
 use futures_util::{SinkExt, StreamExt};
 use ticketd_browser_use::{
-    Allowed, AllowedSite, Answer, Asker, BrowserJobs, Control, Ended, Holder, Input, May,
-    MouseAction, MouseButton, Refused, Setup, Source, Verdict, Which, Who,
+    Allowed, AllowedSite, Answer, Asker, BrowserJobs, BrowserView, Control, Ended, Holder, Input,
+    May, MouseAction, MouseButton, Refused, Setup, Source, Verdict, Which, Who,
 };
 use ticketd_core::browser_use::{BrowserAction, KeepOn, Reference};
 use tokio::{
@@ -226,6 +226,16 @@ impl Desk {
             };
             self.jobs.input(id, number, &input).unwrap();
         }
+    }
+
+    /// Waits until the person's tab shows this.
+    async fn shows(&self, what: impl Fn(&BrowserView) -> bool) {
+        let mut views = self.jobs.browsers();
+        let shown = views.wait_for(|views| what(views.last().unwrap()));
+        let shown = tokio::time::timeout(Duration::from_secs(20), shown)
+            .await
+            .is_ok();
+        assert!(shown, "{:?}", self.jobs.browsers().borrow().last());
     }
 
     async fn quit(&self) {
@@ -1176,7 +1186,7 @@ async fn a_part_of_a_page_that_is_held_back_is_held_back_too() {
     let origin = format!("http://{}", site.local_addr().unwrap());
     serve(site, Heard::default(), |path| match path {
         "/busy" => page(
-            "<h1>Busy</h1><p></p><script>const again = () => { document.querySelector('p').innerHTML = '<input type=password value=made-up-word>'.repeat(100); setTimeout(again, 5); }; again()</script>",
+            "<h1>Busy</h1><p></p><script>const again = () => { document.querySelector('p').innerHTML = '<input type=password value=made-up-word>'.repeat(1000); setTimeout(again, 5); }; again()</script>",
         ),
         _ => missing(),
     });
@@ -1270,15 +1280,16 @@ async fn what_the_page_before_did_is_not_told_as_the_next_ones() {
     let busy = Arc::new(AtomicBool::new(false));
     let now = Arc::clone(&busy);
     serve(site, Arc::clone(&asked), move |path| match path {
+        // Its questions end before the next page arrives: see the test about one that comes too late.
         "/talks" => page(
-            "<h1>Talks</h1><script>setInterval(async () => { alert('old-words'); if (confirm('old-question')) fetch('/got-a-yes'); if (await (await fetch('/now')).text() === 'true') location.reload(); }, 50)</script>",
+            "<h1>Talks</h1><script>const talk = async () => { if (await (await fetch('/now')).text() === 'true') { alert('old-words'); if (confirm('old-question')) fetch('/got-a-yes'); } setTimeout(talk, 20); }; talk()</script>",
         ),
         "/router" => page(
             "<h1>Router</h1><p></p><script>onhashchange = () => { document.querySelector('p').textContent = confirm('Leave?') ? 'It left' : 'It stayed'; }</script>",
         ),
         // Nobody can check it, because its password fields are replaced all the time.
         "/hides" => page(
-            "<h1>Hides</h1><p></p><script>const again = () => { document.querySelector('p').innerHTML = '<input type=password value=made-up-word>'.repeat(100); setTimeout(again, 5); }; again(); const talk = async () => { if (await (await fetch('/now')).text() === 'true') alert('private-words'); setTimeout(talk, 50); }; talk()</script>",
+            "<h1>Hides</h1><p></p><script>const again = () => { document.querySelector('p').innerHTML = '<input type=password value=made-up-word>'.repeat(1000); setTimeout(again, 5); }; again(); const talk = async () => { if (await (await fetch('/now')).text() === 'true') alert('private-words'); setTimeout(talk, 50); }; talk()</script>",
         ),
         "/now" => reply(
             "200 OK",
@@ -1288,7 +1299,11 @@ async fn what_the_page_before_did_is_not_told_as_the_next_ones() {
         "/polls" => page(
             "<h1>Polls</h1><script>setInterval(() => fetch('http://192.0.2.1/count', { mode: 'no-cors' }).catch(() => {}), 50)</script>",
         ),
-        "/plain" => page("<h1>Plain</h1>"),
+        "/plain" => {
+            now.store(false, Ordering::Relaxed);
+            std::thread::sleep(Duration::from_millis(300));
+            page("<h1>Plain</h1>")
+        }
         "/nothing" => reply("204 No Content", "text/plain", ""),
         _ => missing(),
     });
@@ -1303,11 +1318,9 @@ async fn what_the_page_before_did_is_not_told_as_the_next_ones() {
         desk.ask(open).await.text
     };
     for confirm in [false, true] {
-        busy.store(false, Ordering::Relaxed);
+        busy.store(true, Ordering::Relaxed);
         let talks = desk.open("/talks").await.text;
         assert!(talks.contains("old-words"), "{talks}");
-        // It loads itself anew, as a development server makes it after a change.
-        busy.store(true, Ordering::Relaxed);
         if confirm {
             // The first step after a pause takes another way.
             let id = desk.jobs.browsers().borrow().last().unwrap().id;
@@ -1322,7 +1335,7 @@ async fn what_the_page_before_did_is_not_told_as_the_next_ones() {
     let all = asked.lock().unwrap().join("\n");
     assert!(!all.contains("got-a-yes"), "{all}");
 
-    // Behind the # the page stays the same, and a yes is for what it asks then.
+    // Behind the # the page stays the same when it asks about it, and a yes is for that.
     open("/router#a", false).await;
     for (path, confirm, said) in [("/router#b", false, "stayed"), ("/router#c", true, "left")] {
         let router = open(path, confirm).await;
@@ -1341,12 +1354,81 @@ async fn what_the_page_before_did_is_not_told_as_the_next_ones() {
     assert!(!plain.contains(before), "{plain}");
 
     // Where nothing loads, the page before stays, and this one is still unchecked.
-    busy.store(false, Ordering::Relaxed);
     assert_eq!(desk.open("/hides").await.code, Some("held_back"));
     busy.store(true, Ordering::Relaxed);
     let nothing = desk.open("/nothing").await.text;
     assert!(nothing.contains("more dialogs"), "{nothing}");
     assert!(!nothing.contains("private-words"), "{nothing}");
+    desk.quit().await;
+}
+
+/// Once the next page begins to arrive, Chromium takes no answer to a question of the one before, and that
+/// question keeps the next page away.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn a_question_that_meets_the_next_page_hangs_nothing() {
+    let programs = programs();
+    let site = listener().await;
+    let origin = format!("http://{}", site.local_addr().unwrap());
+    let asked_for = Arc::new(AtomicBool::new(false));
+    let now = Arc::clone(&asked_for);
+    let saves = |next: &str| {
+        page(format!(
+            "<h1>Saves</h1><button style='position:fixed;inset:0' onclick=\"location.href = '{next}'; alert('Saved')\">Save</button>"
+        ))
+    };
+    serve(site, Heard::default(), move |path| match path {
+        "/saves/slow" => saves("/slow"),
+        "/saves/fast" => saves("/fast"),
+        "/saves/elsewhere" => saves("https://ticketd-elsewhere.example/"),
+        "/fast" => page("<h1>Fast</h1>"),
+        // Too busy to notice the next page, and then it asks.
+        "/busy" => page(
+            "<h1>Busy</h1><script>const wait = async () => { if (await (await fetch('/now')).text() !== 'true') return setTimeout(wait, 20); const until = Date.now() + 1000; while (Date.now() < until); alert('Too late'); }; wait()</script>",
+        ),
+        "/now" => reply(
+            "200 OK",
+            "text/plain",
+            now.load(Ordering::Relaxed).to_string(),
+        ),
+        "/slow" => {
+            now.store(true, Ordering::Relaxed);
+            std::thread::sleep(Duration::from_millis(300));
+            page("<h1>Slow</h1>")
+        }
+        _ => missing(),
+    });
+    let desk = Desk::new(programs, origin, None);
+
+    // A person takes longer to read than the next page to come, so that one waits. Also the one that says
+    // that an address is refused.
+    for (path, next) in [
+        ("/saves/slow", "/slow"),
+        ("/saves/fast", "/fast"),
+        ("/saves/elsewhere", "elsewhere.example/"),
+    ] {
+        assert_eq!(desk.open(path).await.code, None);
+        let person = desk.take_over().await;
+        desk.click(person);
+        desk.shows(|view| view.question.is_some()).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        desk.jobs.control(person.0, Control::Yes).await.unwrap();
+        desk.shows(|view| view.address.ends_with(next)).await;
+        desk.jobs
+            .control(person.0, Control::GiveBack)
+            .await
+            .unwrap();
+    }
+
+    // Nobody can answer this one. The agent hears at once what to do.
+    asked_for.store(false, Ordering::Relaxed);
+    assert_eq!(desk.open("/busy").await.code, None);
+    let started = Instant::now();
+    let told = desk.open("/slow").await;
+    assert_eq!(told.code, Some("browser_failed"), "{}", told.text);
+    assert!(started.elapsed() < Duration::from_secs(8));
+    let next = desk.open("/slow").await.text;
+    assert!(next.contains("heading \"Slow\""), "{next}");
     desk.quit().await;
 }
 
