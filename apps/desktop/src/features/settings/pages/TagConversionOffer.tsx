@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
@@ -85,6 +85,21 @@ export function TagConversionOffer({
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [moves, setMoves] = useState<StatusMoves>({});
   const [changed, setChanged] = useState(false);
+  const rowList = useRef<HTMLUListElement>(null);
+  const mappingPanel = useRef<HTMLFieldSetElement>(null);
+  const focusAfterReview = useRef<"tags" | "statuses" | null>(null);
+
+  useLayoutEffect(() => {
+    if (!open || busy || !focusAfterReview.current) return;
+    const target =
+      focusAfterReview.current === "statuses"
+        ? mappingPanel.current?.querySelector<HTMLElement>('[role="combobox"]')
+        : (rowList.current?.querySelector<HTMLElement>("[data-undecided]") ??
+          rowList.current?.querySelector<HTMLElement>('[role="combobox"]'));
+    focusAfterReview.current = null;
+    target?.focus();
+  }, [open, busy, preview]);
+
   const vocabulary = useRead(ticketTagVocabularyRead, open ? null : skip).value;
   const rows = preview?.tag_conversion?.tags ?? [];
   const decisions = rows.map((row) => edits[row.tag_id] ?? row.decision);
@@ -110,6 +125,8 @@ export function TagConversionOffer({
   ).length;
 
   function showReview(next: SetupPreview, changed: boolean) {
+    if (next.mappings.length > 0) focusAfterReview.current = "statuses";
+    else if (!preview || changed) focusAfterReview.current = "tags";
     setPreview(next);
     setEdits({});
     setMoves({});
@@ -133,6 +150,7 @@ export function TagConversionOffer({
 
   function loadReview(nextGroup: string) {
     setGroup(nextGroup);
+    focusAfterReview.current = "tags";
     setOpen(true);
     setPreview(null);
     setChanged(false);
@@ -279,6 +297,7 @@ export function TagConversionOffer({
                   What each tag becomes
                 </h3>
                 <ul
+                  ref={rowList}
                   className="settings-list"
                   aria-label="What each tag becomes"
                 >
@@ -327,7 +346,11 @@ export function TagConversionOffer({
               {preview &&
                 preview.mappings.length > 0 &&
                 Object.keys(edits).length === 0 && (
-                  <fieldset className="grid gap-2" disabled={busy}>
+                  <fieldset
+                    ref={mappingPanel}
+                    className="grid gap-2"
+                    disabled={busy}
+                  >
                     <legend className="text-sm text-muted-foreground">
                       Where tickets go
                     </legend>
@@ -412,6 +435,7 @@ function ConversionRow({
           }}
         >
           <SelectTrigger
+            data-undecided={decision === null ? "" : undefined}
             size="compact"
             className="w-full"
             aria-label={`${row.name} becomes`}
