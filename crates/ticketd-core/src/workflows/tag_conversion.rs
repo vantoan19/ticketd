@@ -377,9 +377,9 @@ pub(crate) fn alias(connection: &Connection, tag: &str) -> Result<Option<String>
     let original_id = ticket_tag_groups::id_for_name(&tag);
     Ok(connection
         .prepare_cached(
-            "SELECT id FROM ticket_types, json_each(took_tags) alias
-             WHERE trashed = 0 AND alias.value = ?1
-             ORDER BY id <> ?2, id LIMIT 1",
+            "SELECT t.id FROM ticket_types t, json_each(t.took_tags) alias
+             WHERE t.trashed = 0 AND alias.value = ?1
+             ORDER BY t.id <> ?2, t.id LIMIT 1",
         )?
         .query_row(params![tag, original_id], |row| row.get(0))
         .optional()?)
