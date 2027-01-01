@@ -262,7 +262,8 @@ pub(crate) fn confirmed(conn: &Connection, attempt_id: Option<&str>) -> Result<V
                  SELECT 1 FROM chat_submission_attempts a
                  WHERE a.message_id = m.message_id AND (?1 IS NULL OR a.id = ?1)
                    AND (a.delivery = 'acknowledged' OR a.turn_id IS NOT NULL)
-                   AND a.delivery NOT IN ('not_delivered', 'rejected'))",
+                   AND a.delivery NOT IN ('not_delivered', 'rejected'))
+             ORDER BY w.rowid",
         )?
         .query_map(params![attempt_id, workspace_generation(conn)?], |row| {
             row.get(0)

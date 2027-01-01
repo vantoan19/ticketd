@@ -29,6 +29,7 @@ export function DesignArtifactViewer({
   return (
     <DesignViewer
       artifactId={view.id}
+      name={view.title}
       versionId={view.version_id}
       old={view.version_id !== view.current_version_id}
       resume={resume}

@@ -11,7 +11,9 @@ import {
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
+import { Square } from "@/lib/icons";
 import { ArrowUp } from "@/lib/icons";
+import { PreviewDiscussionContext } from "../../preview-discussion";
 import { destinationsOf } from "../design-model";
 import { questionOfChosen } from "../questions/use-questions";
 import { HandContext } from "../hand/context";
@@ -62,6 +64,8 @@ export function CommentField({
     () => typed.get(comments.artifactId) ?? "",
   );
   const [listed, setListed] = useState(false);
+  // In the Discussion what waits stands as rows; on the canvas a chip opens them.
+  const inTalk = !!useContext(PreviewDiscussionContext)?.fieldPlace;
   const row = useRef<HTMLFormElement | null>(null);
   const here = useHere(viewer);
   const unsaved = useContext(HandContext)?.unsaved ?? 0;
@@ -108,7 +112,7 @@ export function CommentField({
   };
   return (
     <>
-      {listed && waiting.length > 0 && (
+      {(inTalk || listed) && waiting.length > 0 && (
         <ul className="design-tray" aria-label="Waiting comments">
           {waiting.map((each) => (
             <li key={each.discussion_id}>
@@ -148,7 +152,7 @@ export function CommentField({
         {(actions.failure || pictures.failure) && (
           <span role="alert">{actions.failure || pictures.failure}</span>
         )}
-        {waiting.length > 0 && (
+        {!inTalk && waiting.length > 0 && (
           <Button
             type="button"
             variant="ghost"
@@ -201,7 +205,7 @@ export function CommentField({
             size="control"
             onClick={() => void actions.stop(working)}
           >
-            <DesktopIcon name="Square" size={14} />
+            <Square className="chat-stop-mark" fill="currentColor" />
             Stop
           </Button>
         )}
@@ -215,7 +219,6 @@ export function CommentField({
             disabled={!ready}
           >
             {working ? "Queue" : "Send"}
-            {count > 1 && ` ${count}`}
             {working ? (
               <DesktopIcon name="ListPlus" size={14} />
             ) : (

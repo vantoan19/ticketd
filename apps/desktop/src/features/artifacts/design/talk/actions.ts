@@ -13,6 +13,8 @@ export type TalkActions = {
   showVersion: (versionId: string) => void;
   /** To where a comment was made. */
   goTo: (pin: TalkPin) => void;
+  /** Moving a comment whose part is gone, where it is. */
+  moveOf?: (pin: TalkPin) => { label: string; run: () => void } | undefined;
   /** To the Design as it was right after an answer, at this screen. */
   showChange: (change: TalkChange, screen: string) => void;
   openChat: (chatId: string, messageId: string | null) => void;

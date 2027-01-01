@@ -1,7 +1,7 @@
 /** One entry of the conversation. */
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { Square } from "@/lib/icons";
 import { ChatMarkdown } from "@/features/chats/ChatMarkdown";
 import type {
   TalkAnswer,
@@ -112,7 +112,7 @@ function Answer({
               size="compact"
               onClick={now.stop}
             >
-              <DesktopIcon name="Square" size={14} />
+              <Square className="chat-stop-mark" fill="currentColor" />
               Stop
             </Button>
           </div>

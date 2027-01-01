@@ -16,6 +16,8 @@ import { useChat, useChatFeature } from "@/features/chats/use-chats";
 import { useAgents } from "@/features/discussions/use-agents";
 import { designWork, type DesignWorkJob } from "@/lib/api/design-work";
 import { useWorkspaceChange } from "@/lib/workspace-change";
+import { skip, useRead } from "@/lib/workspace-reads";
+import { artifactAttemptRead } from "../../writing/writing-reads";
 import { WorkContext, type Work, type WorkJob } from "./context";
 
 type Seen = { chat: ChatState; pending: PendingRequest[] };
@@ -100,6 +102,9 @@ export function DesignWorkProvider({
     .join(",");
   const { jobs, reload } = useJobs(design, moved);
   const chatIds = [...new Set(jobs.map((job) => job.chat_id))];
+  // A screen still being drawn is named only by the unfinished version.
+  const attempt = jobs.filter((job) => job.attempt_id).at(-1)?.attempt_id;
+  const unfinished = useRead(artifactAttemptRead, attempt ?? skip).value;
   const work = useMemo<Work | null>(() => {
     if (!design) return null;
     const full: WorkJob[] = jobs.map((job) => {
@@ -115,15 +120,34 @@ export function DesignWorkProvider({
           "An Agent",
       };
     });
+    const drawn =
+      unfinished && unfinished.id === attempt ? unfinished.design : null;
+    const added = new Map(
+      [...(drawn?.screens ?? []), ...(drawn?.states ?? [])]
+        .filter((each) => !titles.has(each.id))
+        .map((each) => [each.id, each.title]),
+    );
     return {
       artifactId: design,
       versionId,
       jobs: full,
-      titles,
+      titles: new Map([...titles, ...added]),
+      added: new Set(added.keys()),
       client,
       reload,
     };
-  }, [design, versionId, jobs, seen, agents, titles, client, reload]);
+  }, [
+    design,
+    versionId,
+    jobs,
+    seen,
+    agents,
+    titles,
+    attempt,
+    unfinished,
+    client,
+    reload,
+  ]);
   return (
     <WorkContext.Provider value={work}>
       {chatIds.map((id) => (

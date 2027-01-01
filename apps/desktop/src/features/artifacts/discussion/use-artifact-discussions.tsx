@@ -54,6 +54,7 @@ import {
 } from "./place-label";
 import { SendToChatDialog } from "./SendToChatDialog";
 import { useAsking } from "./use-asking";
+import { useWaiting } from "../design/comments/use-waiting";
 import { placeOn, useMoves } from "../design/changes/pin-moves";
 import { DesignTalk } from "../design/talk/DesignTalk";
 import {
@@ -176,10 +177,13 @@ export function useArtifactDiscussions({
       spot.member === shownMember
     );
   };
+  // A Design's Discussion is one conversation, and leads to places on its canvas.
+  const asTalk = view?.artifact_type === "design";
   const move = (id: string, locator: FileLocator) => {
     const to = at(locator);
     endRelocation();
-    found.setOpen(true);
+    // A Design's comment is moved on its canvas, which stays as it is.
+    if (!asTalk) found.setOpen(true);
     void found.list.write(
       JSON.stringify(["relocate", id, to]),
       "move the comment",
@@ -238,7 +242,9 @@ export function useArtifactDiscussions({
   if (
     relocation &&
     (relocation.artifactId !== artifactId ||
-      (open ? found.view !== relocation.id : relocation.on !== shown))
+      // A Design's is picked on the canvas, whatever the panel shows.
+      (!asTalk &&
+        (open ? found.view !== relocation.id : relocation.on !== shown)))
   )
     setRelocation(null);
   // The other viewers end their own picking on Escape.
@@ -313,6 +319,10 @@ export function useArtifactDiscussions({
                   locator: first.file!.pinned.locator,
                   count: earlier.length,
                   ids: earlier.map((item) => item.id),
+                  items: earlier.map((item) => ({
+                    id: item.id,
+                    words: item.first_entry?.body ?? "",
+                  })),
                   current: false,
                   versionNumber: first.file!.version_number!,
                 },
@@ -336,6 +346,7 @@ export function useArtifactDiscussions({
       current: open && listed && group.key === current,
     })),
     older,
+    places: groups.length,
     open: (id) => {
       const moved = older.find((each) => each.id === id);
       if (moved) {
@@ -350,6 +361,10 @@ export function useArtifactDiscussions({
       found.setView(hit.count > 1 ? null : id);
     },
     pick: (locator) => {
+      if (asTalk && relocating) {
+        move(relocating, locator);
+        return;
+      }
       // A slide or range already discussed is opened again; a Design spot takes another.
       const identity = JSON.stringify(placeIdentity(locator));
       const there =
@@ -562,9 +577,23 @@ export function useArtifactDiscussions({
     view?.artifact_type === "design" ? view.id : null,
   );
   const asks = open ? null : spokenQuestion(questions, null);
-  const buttonLabel = asks
-    ? `Discussion, ${asks.asked_by} asks you`
-    : "Discussion";
+  // A Design's button counts what is open, comments that still wait included.
+  const { waiting } = useWaiting(asTalk ? view.id : null);
+  const openCount = asTalk
+    ? new Set([
+        ...items.filter((item) => !item.resolved_at).map((item) => item.id),
+        ...waiting
+          .filter((each) => !each.reply && !each.gone)
+          .map((each) => each.discussion_id),
+      ]).size
+    : 0;
+  const buttonLabel = [
+    "Discussion",
+    openCount ? `${openCount} open` : null,
+    asks ? `${asks.asked_by} asks you` : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
   const dot = asks && (
     <span className="talk-asks">
       <StatusDot tone="attention" />
@@ -594,6 +623,7 @@ export function useArtifactDiscussions({
       >
         <DesktopIcon name="MessagesSquare" />
         <span className="artifact-bar-word">Discussion</span>
+        {openCount > 0 && <span className="ui-count">{openCount}</span>}
         {dot}
       </Button>
     ));
@@ -652,8 +682,6 @@ export function useArtifactDiscussions({
     </div>
   );
 
-  // A Design's Discussion is one conversation, and leads to places on its canvas.
-  const asTalk = view?.artifact_type === "design";
   const { requestChat } = useContext(ChatFeatureContext);
   const [fieldPlace, setFieldPlace] = useState<HTMLElement | null>(null);
   const [ask, setAsk] = useState<{ id: string; n: number } | null>(null);
@@ -684,6 +712,36 @@ export function useArtifactDiscussions({
     showAt(here ? versionId : spot.version_id, viewerPlaceOf(here ?? locator));
     setAsk({ id: pin.discussion_id, n: ++askCount.current });
   };
+  const showOriginal = (id: string) => {
+    const file = items.find((each) => each.id === id)?.file;
+    const spot = file?.pinned.artifact;
+    if (!file || !spot) return;
+    showAt(spot.version_id, viewerPlaceOf(file.pinned.locator));
+    setAsk({ id, n: ++askCount.current });
+  };
+  const moveTo =
+    asTalk && view && !view.unresolved
+      ? {
+          number: view.current_number,
+          run: (id: string) => {
+            setRelocation({ artifactId, id, on: null });
+            if (narrow) found.close();
+            if (view.version_id !== view.current_version_id)
+              onOpenVersion(view.id, view.current_version_id);
+          },
+        }
+      : undefined;
+  /** For a comment whose part is not on the newest version. */
+  const moveOf = (pin: TalkPin) => {
+    const spot = pin.pinned?.artifact;
+    if (!moveTo || !view || !spot || pin.resolved || !pin.shared) return;
+    if (spot.version_id === view.current_version_id) return;
+    if (placeOn(view.current_version_id, pin.discussion_id) !== null) return;
+    return {
+      label: `Move to v${moveTo.number}…`,
+      run: () => moveTo.run(pin.discussion_id),
+    };
+  };
   const talk = view && (
     <DesignTalk
       artifactId={view.id}
@@ -696,6 +754,7 @@ export function useArtifactDiscussions({
         onOpenVersion(view.id, toVersion);
       }}
       goTo={goTo}
+      moveOf={moveOf}
       showChange={(change: TalkChange, screen: string) =>
         showAt(change.version_id, { kind: "screen", id: screen, focus: true })
       }
@@ -823,6 +882,8 @@ export function useArtifactDiscussions({
       onCurrent: setOnCanvas,
       onDoing: setAtWork,
       setAnswerer,
+      showOriginal,
+      moveTo,
       overlay: found.overlay,
       pin: picture
         ? {

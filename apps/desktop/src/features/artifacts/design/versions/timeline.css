@@ -57,6 +57,15 @@
 .design-time-track {
   height: 44px;
   padding: 0 14px 4px;
+  /* What is further along fades out; at either end only the padding does. */
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    var(--foreground) 14px,
+    var(--foreground) calc(100% - 14px),
+    transparent
+  );
+  scroll-padding-inline: 14px;
   overflow-x: auto;
   overflow-y: hidden;
   outline: none;
@@ -115,6 +124,12 @@
 .design-time-track:focus-visible button[aria-current] {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
+}
+/* A click gives the line the keys without drawing where they are. */
+html[data-input="pointer"]
+  .design-time-track:focus-visible
+  button[aria-current] {
+  outline: none;
 }
 .design-time-initial {
   display: inline-grid;
