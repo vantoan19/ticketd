@@ -44,12 +44,7 @@ impl Handoff {
         assert_eq!(self.held().len(), 1, "{way} moved it");
     }
 
-    async fn begin_to(
-        &self,
-        request: &str,
-        agent_id: Option<String>,
-        harness: Option<&str>,
-    ) -> String {
+    async fn begin_to(&self, request: &str, agent_id: String) -> String {
         let handover = self
             .f
             .host
@@ -57,8 +52,7 @@ impl Handoff {
                 request_id: request.to_owned(),
                 chat_id: self.f.chat.clone(),
                 to: HandoverTo {
-                    agent_id,
-                    harness: harness.map(str::to_owned),
+                    agent_id: Some(agent_id),
                     ..HandoverTo::default()
                 },
                 timing: HandoverTiming::Now,
@@ -127,7 +121,7 @@ async fn nothing_but_the_person_sends_a_held_message() {
 
     // Back to the Harness it came from: it still waits, for the one it was written for.
     let builder = h.agent("Builder", CODEX.key.clone());
-    let back = h.begin_to("back", Some(builder), None).await;
+    let back = h.begin_to("back", builder).await;
     h.assert_still_held("beginning a handoff back").await;
     h.go_on(h.request(&back, "continue-back", "Back to you."))
         .await;
@@ -146,7 +140,7 @@ async fn a_finished_sub_agent_wakes_the_new_agent_without_the_held_message() {
     h.f.send("Build the refund page.").await;
     h.f.end_turn().await;
     let second = h.agent("Second", CODEX.key.clone());
-    let id = h.begin_to("to-second", Some(second), None).await;
+    let id = h.begin_to("to-second", second).await;
     h.f.send(MARKER).await;
     h.continue_with(&id, "Check duplicate charges.").await;
     assert_eq!(h.row(&id).phase, HandoverPhase::Accepted);
@@ -221,7 +215,8 @@ async fn a_held_message_sent_during_a_turn_goes_like_one_from_the_composer() {
 async fn a_held_message_is_not_sent_while_a_handoff_is_open() {
     let (h, _) = Handoff::holding().await;
     h.end_destination_turn().await;
-    h.begin_to("back", None, Some(CODEX.key.as_str())).await;
+    let builder = h.agent("Builder", CODEX.key.clone());
+    h.begin_to("back", builder).await;
     let message = h.held()[0].message.id.clone();
 
     assert!(
