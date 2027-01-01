@@ -7,6 +7,7 @@ use ticketd_chat_host::ChatLive;
 use ticketd_core::{
     AgentChanges, AgentHarness, BeginHandover, ChatDispatch, ChatObservation, ChatSessionOrigin,
     ChatSubmissionIntent, ContinueHandover, HandoverTiming, HandoverTo, NewChat, RunsWith,
+    SendHandover,
 };
 
 use super::*;
@@ -27,7 +28,7 @@ fn handed_over(waiting: &str) -> (Fixture, String) {
             NewChat {
                 title: None,
                 harness: "claude-code".into(),
-                execution_folder: "/work".into(),
+                execution_folder: std::env::temp_dir().to_string_lossy().into_owned(),
                 folder_managed: false,
                 links: Vec::new(),
             },
@@ -49,32 +50,35 @@ fn handed_over(waiting: &str) -> (Fixture, String) {
         .id;
     let message = workspace.save_chat_input(None, &chat, waiting).unwrap().id;
     let handover = workspace
-        .begin_chat_handover(&BeginHandover {
-            cancel_restart: None,
-            request_id: "begin".into(),
-            chat_id: chat.clone(),
-            to: HandoverTo {
-                agent_id: Some(reviewer),
-                ..HandoverTo::default()
+        .send_chat_handover(&SendHandover {
+            begin: BeginHandover {
+                cancel_restart: None,
+                request_id: "begin".into(),
+                chat_id: chat.clone(),
+                to: HandoverTo {
+                    agent_id: Some(reviewer),
+                    ..HandoverTo::default()
+                },
+                timing: HandoverTiming::Now,
             },
-            timing: HandoverTiming::Now,
+            text: "Take over.".into(),
+            files: Vec::new(),
+            left_out: Vec::new(),
+            edits: Vec::new(),
+            account: None,
         })
         .unwrap()
         .id;
     workspace.record_chat_release(&handover).unwrap();
-    let draft = workspace
-        .save_chat_handover_draft(&handover, "Take over.")
-        .unwrap();
-    let seen = workspace.chat_handover_review(&handover).unwrap().parts;
+    let claim = ContinueHandover {
+        request_id: "claim".into(),
+        ..workspace
+            .chat_handover_to_claim(&handover)
+            .unwrap()
+            .unwrap()
+    };
     let opening = workspace
-        .claim_chat_handover(&ContinueHandover {
-            handover_id: handover,
-            request_id: "continue".into(),
-            text: "Take over.".into(),
-            draft_revision: draft.draft_revision,
-            seen,
-            ..ContinueHandover::default()
-        })
+        .claim_chat_handover(&claim)
         .unwrap()
         .message_id
         .unwrap();

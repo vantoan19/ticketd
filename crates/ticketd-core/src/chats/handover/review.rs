@@ -70,14 +70,9 @@ pub struct HandoverReview {
     #[serde(skip)]
     #[cfg_attr(feature = "desktop-bindings", ts(skip))]
     pub blocker: Option<HandoverBlocker>,
-    /// Everything that can change, each with its own version: `destination`,
-    /// `account`, `folder`, `assignment`, each section, each linked record and each
-    /// connected service. Continue names the ones that were read.
-    pub parts: Vec<PartVersion>,
-    /// Changes when any part does.
-    pub version: String,
 }
 
+/// One thing the person agreed to, and how it was then.
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PartVersion {
@@ -86,7 +81,7 @@ pub struct PartVersion {
 }
 
 impl PartVersion {
-    fn of(id: impl Into<String>, value: &impl Serialize) -> Result<Self, Error> {
+    pub(super) fn of(id: impl Into<String>, value: &impl Serialize) -> Result<Self, Error> {
         Ok(Self {
             id: id.into(),
             version: fingerprint(value)?,
@@ -106,7 +101,7 @@ pub(super) fn pending(workspace: &Workspace, handover_id: &str) -> Result<ChatHa
 }
 
 impl Workspace {
-    /// What Continue would send now, for the instruction saved as the handover's draft.
+    /// What would be sent now, for the message saved with the handover.
     pub fn chat_handover_review(&self, handover_id: &str) -> Result<HandoverReview, Error> {
         self.read(|workspace| {
             let handover = pending(workspace, handover_id)?;
@@ -276,51 +271,8 @@ impl Workspace {
             .model
             .or_else(|| agent.and_then(|agent| agent.model_on(&handover.to.harness)));
         destination.account_id = self.destination_account(handover)?;
-        let access = self.access_of(&chat)?;
-        let without_account = HandoverTarget {
-            account_id: None,
-            ..destination.clone()
-        };
-        let mut parts = vec![
-            PartVersion::of("destination", &without_account)?,
-            PartVersion::of("account", &destination.account_id)?,
-            PartVersion::of(
-                "folder",
-                &(
-                    &chat.execution_folder,
-                    chat.folder_managed,
-                    self.chat_worktree_id(chat_id)?,
-                    &access.folder,
-                ),
-            )?,
-        ];
-        let taker = kinds::Taker {
-            agent_id: handover.to.agent_id.as_deref(),
-            agent_name: handover.to.agent_name.as_deref(),
-            harness: &handover.to.harness,
-            permission: handover.to.permission.as_deref(),
-        };
+        let taker = kinds::Taker::of(handover);
         let rule = self.kind_rule(chat_id, Some(&taker), Some(&live))?;
-        if !rule.assignments.is_empty() {
-            parts.push(PartVersion::of("assignment", &rule.assignments)?);
-        }
-        parts.extend(sections.iter().map(|section| PartVersion {
-            id: section.id.clone(),
-            version: section.version.clone(),
-        }));
-        for record in &access.records {
-            let id = format!(
-                "record:{}:{}",
-                kind_word(record.kind).to_ascii_lowercase(),
-                record.id
-            );
-            parts.push(PartVersion::of(id, record)?);
-        }
-        parts.extend(access.services.iter().map(|service| PartVersion {
-            id: format!("service:{}", service.connector),
-            version: service.version.clone(),
-        }));
-        let version = fingerprint(&parts)?;
         Ok(HandoverReview {
             handover_id: handover.id.clone(),
             chat_id: chat_id.to_owned(),
@@ -331,8 +283,6 @@ impl Workspace {
             over: brief.room.over,
             blocker: rule.blocker(&live),
             notes: rule.notes,
-            parts,
-            version,
         })
     }
 

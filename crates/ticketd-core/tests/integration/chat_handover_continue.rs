@@ -8,8 +8,8 @@ use ticketd_core::{
     AddressedInput, Addressing, AgentChanges, AgentHarness, BeginHandover, BriefEdit, ChatCatchUp,
     ChatDispatch, ChatItem, ChatLink, ChatLinkKind, ChatObservation, ChatOwner, ChatRecord,
     ChatSessionOrigin, ChatSubmissionIntent, ChatTurnState, ContinueHandover, DocumentPatch, Error,
-    HandoverBlockerCode, HandoverPhase, HandoverTiming, HandoverTo, NewAdvice, NewBranchChat,
-    NewChat, RunsWith, TicketPatch, TicketWorkAction, Workspace, WriteRequest,
+    HandoverBlockerCode, HandoverPhase, HandoverTiming, HandoverTo, HandoverWait, NewAdvice,
+    NewBranchChat, NewChat, RunsWith, TicketPatch, TicketWorkAction, Workspace, WriteRequest,
 };
 
 pub(crate) struct Fixture {
@@ -46,7 +46,7 @@ pub(crate) fn fixture() -> Fixture {
             NewChat {
                 title: None,
                 harness: "claude-code".into(),
-                execution_folder: "/work/app".into(),
+                execution_folder: std::env::temp_dir().to_string_lossy().into_owned(),
                 folder_managed: false,
                 links: Vec::new(),
             },
@@ -175,18 +175,8 @@ impl Fixture {
         request: &str,
         text: &str,
     ) -> ContinueHandover {
-        let saved = self
-            .workspace
-            .save_chat_handover_draft(handover, text)
-            .unwrap();
-        ContinueHandover {
-            draft_revision: saved.draft_revision,
-            handover_id: handover.to_owned(),
-            request_id: request.to_owned(),
-            text: text.to_owned(),
-            seen: self.workspace.chat_handover_review(handover).unwrap().parts,
-            ..ContinueHandover::default()
-        }
+        let database = self.database();
+        claim_of(&mut self.workspace, &database, handover, request, text)
     }
 
     /// Claimed and recorded as possibly sent, under the attempt `opening`.
@@ -248,6 +238,39 @@ impl Fixture {
             })
             .collect()
     }
+}
+
+/// The claim the host makes of a message with these words: saved as one sent with the
+/// hold, agreed to as things are now.
+pub(crate) fn claim_of(
+    workspace: &mut Workspace,
+    database: &Connection,
+    handover: &str,
+    request: &str,
+    text: &str,
+) -> ContinueHandover {
+    write(database, handover, text);
+    workspace
+        .hold_chat_handover(handover, HandoverWait::Refused, None)
+        .unwrap();
+    workspace.start_chat_handover(handover).unwrap();
+    let claim = workspace.chat_handover_to_claim(handover).unwrap();
+    ContinueHandover {
+        handover_id: handover.to_owned(),
+        request_id: request.to_owned(),
+        text: text.to_owned(),
+        ..claim.unwrap_or_default()
+    }
+}
+
+/// The message saved with a handover, for one that was only held.
+pub(crate) fn write(database: &Connection, handover: &str, text: &str) {
+    database
+        .execute(
+            "UPDATE chat_handovers SET draft = ?2 WHERE id = ?1",
+            params![handover, text],
+        )
+        .unwrap();
 }
 
 pub(crate) fn identified(session: &str) -> ChatObservation {
@@ -331,7 +354,7 @@ fn the_message_that_opened_a_handoff_cannot_be_edited_into_a_new_chat() {
                 chat: NewChat {
                     title: None,
                     harness: "claude-code".into(),
-                    execution_folder: "/work/app".into(),
+                    execution_folder: std::env::temp_dir().to_string_lossy().into_owned(),
                     folder_managed: false,
                     links: Vec::new(),
                 },
@@ -430,7 +453,10 @@ fn the_message_carries_exactly_the_reviewed_sections_and_is_sent_once() {
     request.left_out = vec![review.sections[2].id.clone()];
     assert!(matches!(
         f.workspace.claim_chat_handover(&request),
-        Err(Error::Chat(_))
+        Err(Error::HandoverWaits {
+            why: HandoverWait::Refused,
+            ..
+        })
     ));
     let answer = review.sections[2]
         .id
@@ -519,18 +545,16 @@ fn continue_is_refused_with_nothing_written() {
         );
     }
     let stale = f.request(&id, "stale", "Check it.");
+    let elsewhere = tempfile::tempdir().unwrap();
     f.workspace
-        .update_agent(
-            &f.reviewer,
-            AgentChanges {
-                instructions: Some("Report and fix.".into()),
-                ..AgentChanges::default()
-            },
-        )
+        .set_chat_execution_folder(&f.chat, &elsewhere.path().to_string_lossy(), false)
         .unwrap();
     assert!(matches!(
         f.workspace.claim_chat_handover(&stale),
-        Err(Error::HandoverChanged { .. })
+        Err(Error::HandoverWaits {
+            why: HandoverWait::Folder,
+            ..
+        })
     ));
 
     assert_eq!(f.phase(&id), HandoverPhase::Review);
@@ -562,13 +586,17 @@ fn a_message_that_did_not_arrive_gives_the_chat_back_with_the_draft() {
     assert_eq!(f.phase(&id), HandoverPhase::Starting);
     assert!(
         matches!(
-            f.workspace.return_chat_handover(&id, "Too long"),
+            f.workspace
+                .return_chat_handover(&id, HandoverWait::Refused, Some("Too long")),
             Err(Error::Chat(_))
         ),
         "the destination has to be proven gone first"
     );
     f.release(&id);
-    let returned = f.workspace.return_chat_handover(&id, "Too long").unwrap();
+    let returned = f
+        .workspace
+        .return_chat_handover(&id, HandoverWait::Refused, Some("Too long"))
+        .unwrap();
 
     assert_eq!(returned.phase, HandoverPhase::Review);
     assert_eq!(returned.refusal.as_deref(), Some("Too long"));
@@ -827,7 +855,9 @@ fn a_restart_is_kept_while_the_message_is_on_its_way_and_dropped_by_acceptance()
                 detail: None,
             }]);
             f.release(&id);
-            f.workspace.return_chat_handover(&id, "Too long").unwrap();
+            f.workspace
+                .return_chat_handover(&id, HandoverWait::Refused, Some("Too long"))
+                .unwrap();
             f.workspace.cancel_chat_handover(&id).unwrap();
             let chat = f.workspace.chat(&f.chat).unwrap();
             assert_eq!(chat.continue_at.as_deref(), Some(restart.as_str()));
@@ -933,7 +963,7 @@ fn a_handoff_leaves_the_work_where_it_is() {
 }
 
 #[test]
-fn the_guide_and_each_linked_record_are_parts_of_the_review() {
+fn the_guide_and_each_linked_record_are_sections_of_the_review() {
     let mut f = fixture();
     f.workspace
         .write(Some("guide"), WriteRequest::CreateWorkflowGuide)
@@ -948,16 +978,18 @@ fn the_guide_and_each_linked_record_are_parts_of_the_review() {
     let id = f.begin();
 
     let review = f.workspace.chat_handover_review(&id).unwrap();
-    let parts: Vec<&str> = review.parts.iter().map(|part| part.id.as_str()).collect();
+    let parts: Vec<&str> = review
+        .sections
+        .iter()
+        .map(|section| section.id.as_str())
+        .collect();
 
     assert!(
         parts.iter().any(|part| part.starts_with("guide:")),
         "{parts:?}"
     );
-    let record = format!("record:ticket:{}", ticket.id);
-    let section = format!("chat:{}:{record}", f.chat);
+    let section = format!("chat:{}:record:ticket:{}", f.chat, ticket.id);
     assert!(parts.contains(&section.as_str()), "{parts:?}");
-    assert!(parts.contains(&record.as_str()), "{parts:?}");
 }
 
 /// Which guide a Chat follows was settled by its first message, for every Agent in it.

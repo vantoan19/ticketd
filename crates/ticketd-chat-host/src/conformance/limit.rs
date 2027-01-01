@@ -5,7 +5,7 @@
 use ticketd_core::{BeginHandover, HandoverPhase, HandoverTiming, HandoverTo};
 
 use crate::OutstandingKind;
-use crate::host_script::{Builder, HostScript, fixture};
+use crate::host_script::{Builder, HostScript, fixture, hold_chat};
 
 #[tokio::test(start_paused = true)]
 async fn claude_reaches_its_limit_in_a_command_and_the_chat_switches_away() {
@@ -48,24 +48,21 @@ async fn switches_away(builder: Builder) {
     } else {
         "codex"
     };
-    let handover = h
-        .host()
-        .begin_handover(BeginHandover {
-            cancel_restart: None,
-            request_id: "switch".into(),
-            chat_id: chat.clone(),
-            to: HandoverTo {
-                harness: Some(other.into()),
-                ..HandoverTo::default()
-            },
-            timing: if runs_on {
-                HandoverTiming::AfterTurn
-            } else {
-                HandoverTiming::Now
-            },
-        })
-        .await
-        .unwrap();
+    let begin = BeginHandover {
+        cancel_restart: None,
+        request_id: "switch".into(),
+        chat_id: chat.clone(),
+        to: HandoverTo {
+            harness: Some(other.into()),
+            ..HandoverTo::default()
+        },
+        timing: if runs_on {
+            HandoverTiming::AfterTurn
+        } else {
+            HandoverTiming::Now
+        },
+    };
+    let handover = hold_chat(h.host(), h.core(), begin).await;
     if runs_on {
         h.settle().await;
         let outstanding = h.live().await.outstanding;

@@ -428,6 +428,8 @@ impl Chats {
     /// Follows the planning Turn that the opening of a handover is, as one the person
     /// wrote on Antigravity is followed; a Chat whose opening is none gets nothing.
     /// `earlier` is the Chat's last Turn before it.
+    // The Chat host sends the opening now: the window's side has to follow it from there.
+    #[allow(dead_code)]
     pub(super) fn follow_planning_opening(
         self: &Arc<Self>,
         chat_id: String,

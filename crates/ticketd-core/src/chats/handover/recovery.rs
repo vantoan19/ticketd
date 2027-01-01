@@ -3,7 +3,11 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::{ChatHandover, Evidence, HandoverPhase, claim, draft, open, read_one, settle_opening};
+use super::{
+    ChatHandover, Evidence, HandoverPhase, claim, draft,
+    held::{self, Holding},
+    open, read_one, settle_opening,
+};
 use crate::chats::{journal::workspace_generation, log, name, named, trim};
 use crate::{ChatDelivery, Error, Workspace};
 
@@ -198,6 +202,7 @@ impl Workspace {
             }
             let chat_id = handover.chat_id.as_str();
             claim::give_back(connection, &handover)?;
+            held::hold(connection, &handover, Holding::ForDestination)?;
             // Nothing is written after this one, so its files go now.
             draft::discard_files(connection, handover_id)?;
             connection.execute(

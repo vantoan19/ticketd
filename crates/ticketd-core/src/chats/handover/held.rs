@@ -45,11 +45,11 @@ const NOT_A_REPLY: &str = "This message carries a question from a discussion, so
 /// Which side of a handover the messages are held for.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Holding {
-    /// At acceptance: what was written before the handover's own message, for the one
-    /// who had the Chat.
+    /// At acceptance: what was written before the handover was sent, for the one who
+    /// had the Chat.
     ForSource,
-    /// When that message comes back unsent: what was written after it, for the one it
-    /// was written to.
+    /// When the handover ends without being accepted: what was written after it was
+    /// sent, for the one it was written to.
     ForDestination,
 }
 
@@ -66,7 +66,7 @@ fn hold_sql(holding: Holding) -> String {
             "h.from_agent_id",
             "h.from_agent_name",
             "h.from_harness",
-            "<",
+            "<=",
         ),
         Holding::ForDestination => (
             "COALESCE(h.to_agent_id, h.from_agent_id)",
@@ -84,15 +84,13 @@ fn hold_sql(holding: Holding) -> String {
              CASE WHEN r.rowid IS NULL THEN {agent_name} ELSE r.agent_name END,
              {harness}
          FROM chat_handovers h
-         JOIN chat_messages opening ON opening.id = h.message_id
-         JOIN chat_messages m ON m.chat_id = h.chat_id AND m.rowid {older} opening.rowid
+         JOIN chat_messages m ON m.chat_id = h.chat_id AND m.position {older} h.written_through
          LEFT JOIN chat_agent_requests r ON r.rowid = ({NAMED_REQUEST})
-         WHERE h.id = ?1 AND {UNSENT_CHAT_INPUT}"
+         WHERE h.id = ?1 AND m.id IS NOT h.message_id AND {UNSENT_CHAT_INPUT}"
     )
 }
 
-/// Holds what waits on one side of the handover's own message. It runs while that
-/// message's row is still there.
+/// Holds what waits on one side of the moment the handover was sent.
 pub(super) fn hold(
     connection: &Connection,
     handover: &ChatHandover,

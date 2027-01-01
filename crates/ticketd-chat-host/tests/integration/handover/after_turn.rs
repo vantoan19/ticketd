@@ -8,10 +8,10 @@ use ticketd_chat_host::{
     InteractionKind, InteractionRequest, NativeBackgroundTaskId, NativeRequestId, NativeSubAgentId,
     OutstandingKind, Problem, ProblemKind, SendMode, SessionStart, SubAgentStart, TurnOutcome,
 };
-use ticketd_core::{ChatHandover, HandoverPhase, OutgoingEnd};
+use ticketd_core::{ChatHandover, HandoverPhase, HandoverWait, OutgoingEnd, SendHandover};
 use ticketd_test_support::chat::{FakeAdapter, Written};
 
-use super::{Fixture, held_error, settle, start_host, turn};
+use super::{Fixture, held_error, request, settle, start_host, turn, write_message};
 
 impl Fixture {
     fn row(&self, id: &str) -> ChatHandover {
@@ -19,7 +19,7 @@ impl Fixture {
     }
 
     fn write_draft(&self, id: &str, text: &str) {
-        self.core().save_chat_handover_draft(id, text).unwrap();
+        write_message(&self.path, id, text);
     }
 
     fn outgoing_end(&self) -> Option<OutgoingEnd> {
@@ -141,10 +141,19 @@ async fn a_message_sent_as_the_handoff_begins_never_goes_out_after_it() {
     f.send("first").await;
     f.end_turn().await;
 
+    let handoff = SendHandover {
+        begin: request("handover", &f.chat),
+        text: "Carry on.".to_owned(),
+        files: Vec::new(),
+        left_out: Vec::new(),
+        edits: Vec::new(),
+        account: None,
+    };
     let (handover, sent) = tokio::join!(
-        f.begin(),
+        f.host.send_handover(handoff),
         f.host.send(&f.chat, None, "second", SendMode::Auto)
     );
+    let handover = handover.unwrap();
     sent.unwrap();
     settle(&f.host).await;
 
@@ -257,7 +266,7 @@ async fn a_turn_that_fails_at_a_limit_still_reaches_review_and_schedules_nothing
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_stop_while_the_handoff_waits_cancels_it_and_keeps_the_queue_paused() {
+async fn a_stop_while_the_handoff_waits_keeps_it_waiting_and_the_queue_paused() {
     let f = Fixture::new(FakeAdapter::codex());
     f.send("first").await;
     let handover = f.begin().await;
@@ -267,9 +276,10 @@ async fn a_stop_while_the_handoff_waits_cancels_it_and_keeps_the_queue_paused() 
     settle(&f.host).await;
 
     let row = f.row(&handover.id);
-    assert_eq!(row.phase, HandoverPhase::Cancelled);
+    assert_eq!(row.phase, HandoverPhase::Waiting);
+    assert_eq!(row.waits, Some(HandoverWait::Stopped));
     assert_eq!(row.draft, "Check duplicate charges.");
-    assert!(!f.live().await.held);
+    assert!(f.live().await.held);
     assert!(f.core().chat(&f.chat).unwrap().queue_paused);
     assert_eq!(f.interrupts(), 1);
 }
@@ -285,6 +295,7 @@ async fn a_stop_in_review_leaves_the_review() {
     settle(&f.host).await;
 
     assert_eq!(f.row(&handover.id).phase, HandoverPhase::Review);
+    assert_eq!(f.row(&handover.id).waits, Some(HandoverWait::Stopped));
 
     // Stop pressed twice, with the first one's save still on its way.
     let writer = rusqlite::Connection::open(&f.path).unwrap();
@@ -370,7 +381,7 @@ async fn after_a_restart_the_review_says_the_turn_was_lost_and_sends_nothing() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_stop_while_a_message_waits_for_a_busy_workspace_still_cancels_the_handoff() {
+async fn a_stop_while_a_message_waits_for_a_busy_workspace_still_holds_the_handoff() {
     let f = Fixture::new(FakeAdapter::codex());
     f.send("first").await;
     let handover = f.begin().await;
@@ -396,7 +407,7 @@ async fn a_stop_while_a_message_waits_for_a_busy_workspace_still_cancels_the_han
     stopped.unwrap();
     settle(&f.host).await;
 
-    assert_eq!(f.row(&handover.id).phase, HandoverPhase::Cancelled);
+    assert_eq!(f.row(&handover.id).waits, Some(HandoverWait::Stopped));
     assert!(f.core().chat(&f.chat).unwrap().queue_paused);
     assert_eq!(f.interrupts(), 1);
 }

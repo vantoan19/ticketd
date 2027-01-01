@@ -8,11 +8,13 @@ use ticketd_core::today::{PlanningHelper, TodayAction, TodayBucket, TodayDelegat
 use ticketd_core::{
     BeginHandover, ChatDispatch, ChatObservation, ChatSubmissionIntent, ChatTurnState,
     ContextSectionKind, ContinueHandover, Error, HandoverBlockerCode, HandoverPhase,
-    HandoverReview, HandoverTiming, HandoverTo, NewChat, Status, TicketPatch, WriteRequest,
-    WriteResult,
+    HandoverReview, HandoverTiming, HandoverTo, HandoverWait, NewChat, Status, TicketPatch,
+    WriteRequest, WriteResult,
 };
 
-use crate::chat_handover_continue::{Fixture, acknowledged, ended, fixture, identified, started};
+use crate::chat_handover_continue::{
+    Fixture, acknowledged, claim_of, ended, fixture, identified, started,
+};
 
 /// A to-do on Today's list, given to this Chat.
 fn given_a_todo(f: &mut Fixture) -> String {
@@ -108,19 +110,15 @@ fn begin(f: &mut Fixture, timing: HandoverTiming) -> Result<String, String> {
 
 fn request(f: &mut Fixture, handover: &str) -> (ContinueHandover, HandoverReview) {
     let text = "Check duplicate charges.";
-    let saved = f
-        .workspace
-        .save_chat_handover_draft(handover, text)
-        .unwrap();
+    let database = f.database();
+    let request = claim_of(
+        &mut f.workspace,
+        &database,
+        handover,
+        &uuid::Uuid::new_v4().to_string(),
+        text,
+    );
     let review = f.workspace.chat_handover_review(handover).unwrap();
-    let request = ContinueHandover {
-        draft_revision: saved.draft_revision,
-        handover_id: handover.to_owned(),
-        request_id: uuid::Uuid::new_v4().to_string(),
-        text: text.into(),
-        seen: review.parts.clone(),
-        ..ContinueHandover::default()
-    };
     (request, review)
 }
 
@@ -405,7 +403,11 @@ fn a_ticket_todo_stops_continue_only_when_it_was_taken_away() {
             Then::IsReadAgain => {
                 let changed = f.workspace.claim_chat_handover(&unread).expect_err(name);
                 assert!(
-                    matches!(&changed, Error::HandoverChanged { changed } if *changed == ["assignment"]),
+                    matches!(
+                        &changed,
+                        Error::HandoverWaits { why: HandoverWait::Changed, message }
+                            if message.starts_with("The task changed")
+                    ),
                     "{name}: {changed:?}"
                 );
                 let (read, review) = request(&mut f, &id);
@@ -549,7 +551,7 @@ fn the_opening_of_a_handoff_in_a_planning_chat_is_a_planning_turn() {
     // One that never reaches anyone ends its planning Turn.
     f.released(&id);
     f.workspace
-        .return_chat_handover(&id, "It could not start.")
+        .return_chat_handover(&id, HandoverWait::Refused, Some("It could not start."))
         .unwrap();
     assert_eq!(f.workspace.handover_planning_turn(&f.chat).unwrap(), None);
     assert_eq!(f.workspace.working_planning_turn(&f.chat).unwrap(), None);
@@ -642,7 +644,7 @@ fn a_planning_chat_is_not_handed_to_a_helper_who_has_one_or_with_other_permissio
             NewChat {
                 title: None,
                 harness: "claude-code".into(),
-                execution_folder: "/work".into(),
+                execution_folder: std::env::temp_dir().to_string_lossy().into_owned(),
                 folder_managed: false,
                 links: Vec::new(),
             },

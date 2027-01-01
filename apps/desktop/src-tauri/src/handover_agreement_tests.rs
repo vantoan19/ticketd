@@ -10,7 +10,7 @@ use ticketd_chat_host::{
 };
 use ticketd_connectors::reads::{ChangeApproval, ReadAdmission};
 use ticketd_core::{
-    ContinueHandover, HandoverPhase,
+    HandoverPhase, HandoverWait, SendHandover,
     app_channel::{AppReply, CallerClaims, SessionSecret},
     connector_calls::{CallPage, CallState, ConnectorAction},
     harnesses::ANTIGRAVITY,
@@ -298,20 +298,26 @@ async fn what_is_listed_is_what_the_calls_answer_and_the_agent_before_gets_nothi
     })
     .await;
 
-    let handover = host
-        .begin_handover(BeginHandover {
-            request_id: "switch".into(),
-            chat_id: chat.clone(),
-            to: HandoverTo {
-                harness: Some("antigravity".into()),
-                ..HandoverTo::default()
-            },
-            timing: HandoverTiming::Now,
-            cancel_restart: None,
-        })
-        .await
-        .unwrap()
-        .id;
+    let begin = BeginHandover {
+        request_id: "switch".into(),
+        chat_id: chat.clone(),
+        to: HandoverTo {
+            harness: Some("antigravity".into()),
+            ..HandoverTo::default()
+        },
+        timing: HandoverTiming::Now,
+        cancel_restart: None,
+    };
+    // Held with no message, so the release can be looked at before anything is sent.
+    let handover = {
+        let mut workspace = (f.open)().unwrap();
+        let id = workspace.begin_chat_handover(&begin).unwrap().id;
+        workspace
+            .hold_chat_handover(&id, HandoverWait::Reopened, None)
+            .unwrap();
+        id
+    };
+    host.notify_changed(&chat).await.unwrap();
     until("the Chat is released", || {
         (f.open)().unwrap().chat_handover(&handover).unwrap().phase == HandoverPhase::Review
     })
@@ -325,7 +331,7 @@ async fn what_is_listed_is_what_the_calls_answer_and_the_agent_before_gets_nothi
         &terminal_call(&registry, &before, TerminalIpcAction::List).await
     ));
 
-    // The list, then Continue with the Plan's record left out of the message.
+    // The list, then a message sent with the Plan's record left out of the message.
     let view = read_access(&f.open, &registry, &broker, &handover).unwrap();
     let listed: Vec<String> = view
         .terminals
@@ -344,26 +350,25 @@ async fn what_is_listed_is_what_the_calls_answer_and_the_agent_before_gets_nothi
         services,
         CHOICES.map(|(id, _, said)| (id.to_owned(), Some(said)))
     );
-    let mut workspace = (f.open)().unwrap();
-    let saved = workspace
-        .save_chat_handover_draft(&handover, "Check it.")
-        .unwrap();
-    let review = workspace.chat_handover_review(&handover).unwrap();
+    let review = (f.open)().unwrap().chat_handover_review(&handover).unwrap();
     let plan_record = format!("chat:{chat}:record:plan:{}", f.plan);
     assert!(review.sections.iter().any(|s| s.id == plan_record));
-    host.continue_handover(ContinueHandover {
-        handover_id: handover.clone(),
-        request_id: "continue".into(),
-        text: "Check it.".into(),
-        draft_revision: saved.draft_revision,
-        seen: review.parts,
-        left_out: vec![plan_record],
-        seen_elsewhere: view.parts,
-        found_elsewhere: access_parts(&f.open, &registry, &broker, &handover),
-        ..ContinueHandover::default()
-    })
-    .await
-    .unwrap();
+    host.cancel_handover(&handover).await.unwrap();
+    let handover = host
+        .send_handover(SendHandover {
+            begin: BeginHandover {
+                request_id: "send".into(),
+                ..begin
+            },
+            text: "Check it.".into(),
+            files: Vec::new(),
+            left_out: vec![plan_record],
+            edits: Vec::new(),
+            account: None,
+        })
+        .await
+        .unwrap()
+        .id;
     until("the next Agent is working", || {
         let workspace = (f.open)().unwrap();
         workspace.chat_handover(&handover).unwrap().phase == HandoverPhase::Accepted

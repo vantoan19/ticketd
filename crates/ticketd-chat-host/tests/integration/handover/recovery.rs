@@ -56,8 +56,11 @@ impl Handoff {
 
     /// What a supervisor leaves that claimed and recorded the message, and then ended.
     fn claim_and_record(&self, id: &str, record: bool) {
-        let request = self.request(id, "continue", TEXT);
+        write_message(&self.f.path, id, TEXT);
         let mut core: Workspace = self.f.core();
+        core.start_chat_handover(id).unwrap();
+        let mut request = core.chat_handover_to_claim(id).unwrap().unwrap();
+        request.request_id = "continue".to_owned();
         let message = core
             .claim_chat_handover(&request)
             .unwrap()
@@ -376,15 +379,15 @@ async fn a_restart_after_the_claim_gives_the_chat_back_and_after_the_attempt_lea
 #[tokio::test(start_paused = true)]
 async fn a_busy_workspace_refuses_continue_and_set_aside_and_loses_nothing() {
     let (h, id) = Handoff::reviewing().await;
-    let request = h.request(&id, "continue", TEXT);
+    h.message(&id, TEXT);
     let writer = busy(&h);
-    assert!(h.f.host.continue_handover(request.clone()).await.is_err());
+    assert!(h.f.host.start_handover(&id).await.is_err());
     free(&writer);
     assert_eq!(h.row(&id).draft, TEXT);
     assert!(h.received().is_empty());
 
     h.to.script_submit(SubmitReply::Timeout);
-    h.go_on(request).await;
+    h.go_on(&id).await;
     wait().await;
     settle(&h.f.host).await;
     let writer = busy(&h);

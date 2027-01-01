@@ -8,12 +8,12 @@ use ticketd_chat_host::{
     ToolStatus, TurnOutcome,
 };
 use ticketd_core::{
-    BeginHandover, ChatDispatch, ChatObservation, ChatSubmissionIntent, ContinueHandover, Error,
-    HandoverPhase, HandoverTiming, HandoverTo,
+    BeginHandover, ChatDispatch, ChatObservation, ChatSubmissionIntent, Error, HandoverPhase,
+    HandoverTiming, HandoverTo,
 };
 use ticketd_test_support::chat::Written;
 
-use super::super::{held_error, settle, turn};
+use super::super::{held_error, hold, sent_with, settle, sign_out, turn, write_message};
 use super::agents::to;
 use super::{Three, submissions, words};
 
@@ -100,23 +100,17 @@ impl Three {
         timing: HandoverTiming,
         cancel_restart: Option<String>,
     ) -> String {
-        let handover = self
-            .f
-            .host
-            .begin_handover(BeginHandover {
-                request_id: "at-the-limit".to_owned(),
-                chat_id: self.f.chat.clone(),
-                to: HandoverTo {
-                    harness: Some(to.to_owned()),
-                    ..HandoverTo::default()
-                },
-                timing,
-                cancel_restart,
-            })
-            .await
-            .unwrap();
-        settle(&self.f.host).await;
-        handover.id
+        let begin = BeginHandover {
+            request_id: "at-the-limit".to_owned(),
+            chat_id: self.f.chat.clone(),
+            to: HandoverTo {
+                harness: Some(to.to_owned()),
+                ..HandoverTo::default()
+            },
+            timing,
+            cancel_restart,
+        };
+        hold(&self.f.host, &self.f.path, begin).await.id
     }
 
     async fn cancels(&self, id: &str) {
@@ -190,7 +184,8 @@ async fn during_begin(
         timing: HandoverTiming::Now,
         cancel_restart,
     };
-    let begin = tokio::spawn(async move { host.begin_handover(request).await });
+    let request = sent_with(request, "Carry on.");
+    let begin = tokio::spawn(async move { host.send_handover(request).await });
     // Refused as held from the moment the mark is set, and changes nothing before.
     while !held_error(h.f.host.continue_interrupted(&h.f.chat, "none").await) {
         tokio::time::sleep(Duration::from_millis(5)).await;
@@ -216,13 +211,16 @@ async fn due_while_held(h: &Three) {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_restart_due_while_begin_is_saved_is_kept_by_the_handoff() {
+async fn a_restart_due_while_a_handoff_is_saved_never_runs() {
     let h = Three::new("codex");
     h.f.send("Run the tests.").await;
     h.hits_limit("codex").await;
     let at = h.schedules(LATER);
     // The timer has found it and asks next.
     assert_eq!(h.due_at(after_later()), std::slice::from_ref(&h.f.chat));
+
+    // Signed out, so the message waits instead of going.
+    sign_out(&h.claude).await;
 
     let id = during_begin(&h, "claude-code", Some(at.clone()), async || {
         due_while_held(&h).await;
@@ -231,7 +229,8 @@ async fn a_restart_due_while_begin_is_saved_is_kept_by_the_handoff() {
     .unwrap();
 
     h.cancels(&id).await;
-    assert_eq!(h.restart_time(), Some(at));
+    // Sending gave up the restart, as agreed, and cancelling doesn't bring it back.
+    assert_eq!(h.restart_time(), None);
     assert_eq!(submissions(&h.codex).len(), 1);
     assert!(submissions(&h.claude).is_empty());
 }
@@ -443,18 +442,12 @@ async fn a_turn_from_before_the_switch_is_not_continued_by_the_new_harness() {
     let id = h.switches("claude-code", HandoverTiming::Now, None).await;
 
     // Accepted by an acknowledgement alone: no Turn of the new Harness is saved yet.
+    write_message(&h.f.path, &id, "Carry on.");
     let mut core = h.f.core();
-    let saved = core.save_chat_handover_draft(&id, "Carry on.").unwrap();
-    let claimed = core
-        .claim_chat_handover(&ContinueHandover {
-            draft_revision: saved.draft_revision,
-            handover_id: id.clone(),
-            request_id: "continue".to_owned(),
-            text: "Carry on.".to_owned(),
-            seen: core.chat_handover_review(&id).unwrap().parts,
-            ..ContinueHandover::default()
-        })
-        .unwrap();
+    core.start_chat_handover(&id).unwrap();
+    let mut claim = core.chat_handover_to_claim(&id).unwrap().unwrap();
+    claim.request_id = "continue".to_owned();
+    let claimed = core.claim_chat_handover(&claim).unwrap();
     core.record_chat_dispatch(
         &h.f.chat,
         &claimed.message_id.unwrap(),

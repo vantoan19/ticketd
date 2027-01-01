@@ -13,7 +13,7 @@ mod stop;
 mod stop_program;
 mod switch;
 
-use crate::settle::settle;
+use crate::settle::{hold, sent_with, settle, sign_out, write_message};
 use crate::supervisor::{recorded, settings};
 use ticketd_chat_host::{
     Activity, AdviceCoordinator, ApprovalDecision, ChatHost, EventKind, HarnessAdapter, HostError,
@@ -122,13 +122,7 @@ impl Fixture {
     }
 
     async fn begin(&self) -> ChatHandover {
-        let handover = self
-            .host
-            .begin_handover(request("handover", &self.chat))
-            .await
-            .unwrap();
-        settle(&self.host).await;
-        handover
+        hold(&self.host, &self.path, request("handover", &self.chat)).await
     }
 
     async fn cancel(&self, handover: &ChatHandover) {
@@ -177,6 +171,15 @@ impl Fixture {
                 Written::Submit(submission) => Some(submission.text),
                 _ => None,
             })
+            .collect()
+    }
+
+    fn held_texts(&self) -> Vec<String> {
+        self.core()
+            .chat_held_messages(&self.chat)
+            .unwrap()
+            .into_iter()
+            .map(|held| held.message.text)
             .collect()
     }
 
@@ -284,9 +287,10 @@ async fn a_held_chat_saves_what_the_person_sends_and_gives_the_harness_nothing()
 
     f.cancel(&handover).await;
     assert!(!f.live().await.held);
-    assert_eq!(f.sent(), ["first"], "the Queue waits for the person");
     f.resume_queue().await;
-    assert_eq!(f.sent(), ["first", "new"]);
+    // Written for whoever would have taken over, so only the person sends them now.
+    assert_eq!(f.sent(), ["first"]);
+    assert_eq!(f.held_texts(), ["new", "waiting"]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -299,7 +303,8 @@ async fn a_held_chat_opens_no_program_for_a_new_message() {
     assert_eq!(f.fake.opens().len(), 0);
     f.cancel(&handover).await;
     f.resume_queue().await;
-    assert_eq!(f.sent(), ["hello"]);
+    assert!(f.sent().is_empty());
+    assert_eq!(f.held_texts(), ["hello"]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -662,13 +667,16 @@ async fn two_requests_at_once_hold_the_chat_once() {
     let f = Fixture::new(FakeAdapter::codex());
 
     let (first, repeat, other) = tokio::join!(
-        f.host.begin_handover(request("one", &f.chat)),
-        f.host.begin_handover(request("one", &f.chat)),
-        f.host.begin_handover(request("two", &f.chat)),
+        f.host
+            .send_handover(sent_with(request("one", &f.chat), "Carry on.")),
+        f.host
+            .send_handover(sent_with(request("one", &f.chat), "Carry on.")),
+        f.host
+            .send_handover(sent_with(request("two", &f.chat), "Carry on.")),
     );
 
     let (first, repeat) = (first.unwrap(), repeat.unwrap());
-    assert_eq!(first, repeat);
+    assert_eq!(first.id, repeat.id);
     assert!(held_error(other));
     // The refused request left the saved one holding.
     f.send("after").await;
@@ -681,7 +689,12 @@ async fn a_request_that_cannot_be_saved_leaves_the_chat_free() {
     let mut same = request("same", &f.chat);
     same.to.harness = Some("codex".into());
 
-    assert!(f.host.begin_handover(same).await.is_err());
+    assert!(
+        f.host
+            .send_handover(sent_with(same, "Carry on."))
+            .await
+            .is_err()
+    );
     f.send("after").await;
 
     assert_eq!(f.sent(), ["after"]);

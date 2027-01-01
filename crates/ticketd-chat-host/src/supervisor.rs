@@ -32,6 +32,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use ticketd_core::HandoverWait;
 use ticketd_core::{
     AddressedInput, Addressing, Chat, ChatAttachmentContent, ChatBackgroundTaskRuns,
     ChatContextRecord, ChatDispatch, ChatInputChange, ChatInputReceipt, ChatInteractionKind,
@@ -47,7 +48,6 @@ use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 use tracing::Instrument;
 use uuid::Uuid;
 
-use crate::handover::{CLOSED_BEFORE_SENT, STOPPED_BEFORE_SENT};
 use crate::host::{
     Activity, Board, CLOSE_TIMEOUT, CONTEXT_RECORD_NAME, ChatLive, ChatProblem, ChatView,
     ContextReport, ContextSource, DELIVERY_CONFIRMATION_TIMEOUT, HostError, HostLifecycle,
@@ -1139,7 +1139,7 @@ impl Supervisor {
                         self.shutting_down = true;
                         // Nothing is sent later by itself, also by a supervisor kept
                         // to finish its saves.
-                        self.end_opening(CLOSED_BEFORE_SENT);
+                        self.end_opening(HandoverWait::Reopened, None);
                         self.views.cancel_attaches();
                         let keep_permission_recovery = self.permissions.restart_pending()
                             && self.runtime.is_none()
@@ -1376,7 +1376,7 @@ impl Supervisor {
 
     fn pause(&mut self, problem: ChatProblem) {
         match &problem {
-            ChatProblem::OpenFailed { problem, .. } => self.fail_opening(&problem.message),
+            ChatProblem::OpenFailed { problem, .. } => self.fail_opening_with(problem),
             ChatProblem::DispatchRefused { detail } | ChatProblem::RuntimeLost { detail } => {
                 self.fail_opening(detail);
             }
@@ -2896,7 +2896,7 @@ impl Supervisor {
     /// nothing to hold back, and the pause would outlive the Stop: with no turn to end, no
     /// later wake or message would be dispatched, and the Chat would read as working.
     fn request_stop(&mut self, pause_queue: bool) -> Result<(), HostError> {
-        self.end_opening(STOPPED_BEFORE_SENT);
+        self.end_opening(HandoverWait::Stopped, None);
         self.handover.leaves_helpers = false;
         self.fence_queue_dispatch();
         let paused = if pause_queue {
@@ -5540,7 +5540,7 @@ impl Supervisor {
         match outcome {
             DispatchOutcome::NotSent(refusal) => {
                 let detail = if stopped {
-                    STOPPED_BEFORE_SENT.to_owned()
+                    "You stopped it before it was sent.".to_owned()
                 } else {
                     refusal.reason().to_owned()
                 };

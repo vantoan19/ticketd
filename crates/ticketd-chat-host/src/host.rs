@@ -196,7 +196,7 @@ pub(crate) fn is_refusal(error: &Error) -> bool {
             | Error::ChatTrashed(_)
             | Error::ChatSubmissionUnresolved(_)
             | Error::ChatHandoverPending(_)
-            | Error::HandoverChanged { .. }
+            | Error::HandoverWaits { .. }
             | Error::RestartScheduled { .. }
             | Error::RequestConflict(_)
             | Error::UploadLimit { .. }
@@ -1922,6 +1922,10 @@ impl ChatHost {
         &self.inner.handover_turns
     }
 
+    pub(crate) fn adapter(&self, harness_id: &str) -> Option<Arc<dyn HarnessAdapter>> {
+        self.inner.adapters.get(harness_id).cloned()
+    }
+
     /// Tells the Chat's supervisor, when it has one, that its hold changed.
     pub(crate) async fn tell_supervisor(&self, chat_id: &str) {
         let sender = self.chats().get(chat_id).cloned();
@@ -2124,7 +2128,7 @@ impl ChatHost {
         // A restored backup has no handover; a refused restore keeps the old ones.
         let loaded = self
             .workspace()
-            .and_then(|core| Ok(self.inner.lifecycle.load_holds(&core)?));
+            .and_then(|mut core| Ok(self.inner.lifecycle.load_holds(&mut core)?));
         if loaded.is_err() {
             tracing::warn!("could not load pending handoffs after a restore");
         }
@@ -2254,7 +2258,7 @@ impl ChatHost {
             self.closing_agents().clear();
         }
         self.inner.persistence.resume_on_workspace(&mut workspace)?;
-        self.inner.lifecycle.load_holds(&workspace)?;
+        self.inner.lifecycle.load_holds(&mut workspace)?;
         Ok(())
     }
 

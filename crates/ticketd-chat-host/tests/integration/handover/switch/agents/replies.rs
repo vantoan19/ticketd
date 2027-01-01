@@ -7,14 +7,14 @@ use ticketd_chat_host::{
     AdviceCoordinator, DeliveryEvidence, EventKind, NativeItemId, NativeSessionId, TurnOutcome,
 };
 use ticketd_core::{
-    AdviceState, AgentChanges, BeginHandover, HandoverPhase, HandoverTiming, HandoverTo, NewAdvice,
-    ReplyStanding,
+    AdviceState, AgentChanges, BeginHandover, HandoverPhase, HandoverTiming, HandoverTo,
+    HandoverWait, NewAdvice, ReplyStanding,
 };
 
 use super::to;
 use crate::handover::switch::{Three, submissions, words};
 use crate::handover::{opener, turn};
-use crate::settle::settle;
+use crate::settle::{hold, settle};
 
 const ANSWER: &str = "ANSWER-MARKER: the retry can charge twice";
 
@@ -147,24 +147,17 @@ impl Advised {
     }
 
     async fn begins(&self, agent: &str, timing: HandoverTiming) -> String {
-        let handover = self
-            .h
-            .f
-            .host
-            .begin_handover(BeginHandover {
-                request_id: "review".to_owned(),
-                chat_id: self.h.f.chat.clone(),
-                to: HandoverTo {
-                    agent_id: Some(agent.to_owned()),
-                    ..HandoverTo::default()
-                },
-                timing,
-                cancel_restart: None,
-            })
-            .await
-            .unwrap();
-        settle(&self.h.f.host).await;
-        handover.id
+        let begin = BeginHandover {
+            request_id: "review".to_owned(),
+            chat_id: self.h.f.chat.clone(),
+            to: HandoverTo {
+                agent_id: Some(agent.to_owned()),
+                ..HandoverTo::default()
+            },
+            timing,
+            cancel_restart: None,
+        };
+        hold(&self.h.f.host, &self.h.f.path, begin).await.id
     }
 
     fn waiting(&self) -> Vec<ReplyStanding> {
@@ -291,7 +284,7 @@ async fn a_late_reply_follows_the_same_agent_to_another_harness() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_stop_while_the_handoff_waits_gives_a_saved_reply_back_to_who_asked() {
+async fn a_cancel_after_a_stop_gives_a_saved_reply_back_to_who_asked() {
     let a = Advised::new("claude-code").await;
     let number = a.asks("answered").await;
     a.h.ends("codex", number).await;
@@ -313,7 +306,14 @@ async fn a_stop_while_the_handoff_waits_gives_a_saved_reply_back_to_who_asked() 
     )
     .await;
 
-    assert_eq!(a.h.phase(&id), HandoverPhase::Cancelled);
+    // The Stop keeps the message; giving the handoff up is the person's own step.
+    assert_eq!(a.h.phase(&id), HandoverPhase::Review);
+    assert_eq!(
+        a.h.f.core().chat_handover(&id).unwrap().waits,
+        Some(HandoverWait::Stopped)
+    );
+    a.h.f.host.cancel_handover(&id).await.unwrap();
+    settle(&a.h.f.host).await;
     let core = a.h.f.core();
     assert_eq!(
         core.advice("unanswered").unwrap().state,

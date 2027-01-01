@@ -11,13 +11,13 @@ use ticketd_chat_host::{
     SubAgentStart, Submission, ToolStatus, TurnOutcome,
 };
 use ticketd_core::{
-    BeginHandover, BriefEdit, ChatAttachmentContent, ChatItem, ContinueHandover, HandoverPhase,
-    HandoverTiming, HandoverTo, NewChat,
+    BeginHandover, BriefEdit, ChatAttachmentContent, ChatItem, HandoverPhase, HandoverTiming,
+    HandoverTo, HandoverWait, NewChat,
 };
 use ticketd_test_support::chat::{FakeAdapter, SubmitReply, Written};
 
 use super::r#continue::{antigravity, problem};
-use super::{Fixture, host_with, recorded, settings, settle, turn};
+use super::{Fixture, hold, host_with, recorded, sent_with, settings, settle, turn, write_message};
 
 mod agents;
 mod journey;
@@ -310,34 +310,19 @@ impl Three {
     }
 
     async fn begin_to(&self, request: &str, to: HandoverTo) -> String {
-        let handover = self
-            .f
-            .host
-            .begin_handover(BeginHandover {
-                cancel_restart: None,
-                request_id: request.to_owned(),
-                chat_id: self.f.chat.clone(),
-                to,
-                timing: HandoverTiming::Now,
-            })
-            .await
-            .unwrap();
-        settle(&self.f.host).await;
-        handover.id
+        let begin = BeginHandover {
+            cancel_restart: None,
+            request_id: request.to_owned(),
+            chat_id: self.f.chat.clone(),
+            to,
+            timing: HandoverTiming::Now,
+        };
+        hold(&self.f.host, &self.f.path, begin).await.id
     }
 
-    async fn go_on(&self, id: &str, request: &str) {
-        let mut core = self.f.core();
-        let saved = core.save_chat_handover_draft(id, "Carry on.").unwrap();
-        let request = ContinueHandover {
-            draft_revision: saved.draft_revision,
-            handover_id: id.to_owned(),
-            request_id: request.to_owned(),
-            text: "Carry on.".to_owned(),
-            seen: core.chat_handover_review(id).unwrap().parts,
-            ..ContinueHandover::default()
-        };
-        self.f.host.continue_handover(request).await.unwrap();
+    async fn go_on(&self, id: &str, _request: &str) {
+        write_message(&self.f.path, id, "Carry on.");
+        self.f.host.start_handover(id).await.unwrap();
         settle(&self.f.host).await;
     }
 
@@ -675,11 +660,10 @@ async fn a_new_chat_starts_as_it_did_before_the_switch() {
     assert_eq!(opens[1].codex_account, opens[0].codex_account);
 }
 
-/// A switch asked for while the Turn runs, with its own draft beside a queued message:
-/// neither the end of the Turn nor a restart sends or loses either, and Continue sends
-/// the draft once.
+/// A switch sent while the Turn runs, with a file, beside a message that was already
+/// queued: a restart keeps both unsent, and one click sends the switch's once.
 #[tokio::test(start_paused = true)]
-async fn a_switchs_draft_waits_through_the_turn_and_a_restart_and_is_sent_once() {
+async fn a_switch_waits_through_a_restart_and_is_sent_once() {
     let file = ChatAttachmentContent::from_data_url(
         "notes.txt",
         "data:text/plain;base64,c25hcHNob3Q=",
@@ -689,50 +673,43 @@ async fn a_switchs_draft_waits_through_the_turn_and_a_restart_and_is_sent_once()
     let mut h = Three::new("codex");
     h.f.send("Build the refund page.").await;
     h.takes("codex").await;
-    let id =
-        h.f.host
-            .begin_handover(BeginHandover {
-                cancel_restart: None,
-                request_id: "switch".into(),
-                chat_id: h.f.chat.clone(),
-                to: HandoverTo {
-                    harness: Some("claude-code".into()),
-                    ..HandoverTo::default()
-                },
-                timing: HandoverTiming::AfterTurn,
-            })
-            .await
-            .unwrap()
-            .id;
-    let mut core = h.f.core();
-    core.save_chat_handover_draft(&id, "Check duplicate charges.")
+    h.f.host
+        .send(
+            &h.f.chat,
+            None,
+            "publish the branch",
+            ticketd_chat_host::SendMode::Queue,
+        )
+        .await
         .unwrap();
-    core.add_chat_handover_draft_files(&id, std::slice::from_ref(&file))
-        .unwrap();
-    h.f.send("publish the branch").await;
+    let begin = BeginHandover {
+        cancel_restart: None,
+        request_id: "switch".into(),
+        chat_id: h.f.chat.clone(),
+        to: HandoverTo {
+            harness: Some("claude-code".into()),
+            ..HandoverTo::default()
+        },
+        timing: HandoverTiming::AfterTurn,
+    };
+    let mut handoff = sent_with(begin, "Check duplicate charges.");
+    handoff.files = vec![file.clone()];
+    let id = h.f.host.send_handover(handoff).await.unwrap().id;
 
-    h.ends("codex", 1).await;
-    let draft = core.chat_handover_draft(&id).unwrap();
+    // Closing ends the program, and with it the Turn the switch waited for.
+    h.f.host.quit().await;
     h.restart();
+    h.f.host.check_handover(&h.f.chat).await.unwrap();
     settle(&h.f.host).await;
 
     assert_eq!(h.phase(&id), HandoverPhase::Review);
-    assert_eq!(h.f.core().chat_handover_draft(&id).unwrap(), draft);
-    assert_eq!(h.f.queued(), ["publish the branch"]);
+    assert_eq!(
+        h.f.core().chat_handover(&id).unwrap().waits,
+        Some(HandoverWait::Reopened)
+    );
     assert!(submissions(&h.claude).is_empty());
 
-    let review = h.f.core().chat_handover_review(&id).unwrap();
-    h.f.host
-        .continue_handover(ContinueHandover {
-            draft_revision: h.f.core().chat_handover(&id).unwrap().draft_revision,
-            handover_id: id.clone(),
-            request_id: "continue".into(),
-            text: "Check duplicate charges.".into(),
-            seen: review.parts,
-            ..ContinueHandover::default()
-        })
-        .await
-        .unwrap();
+    h.f.host.start_handover(&id).await.unwrap();
     settle(&h.f.host).await;
     h.works("claude-code", "Done.").await;
     h.restart();

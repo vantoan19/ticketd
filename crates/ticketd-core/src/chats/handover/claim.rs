@@ -4,54 +4,30 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{
-    ChatHandover, HandoverPhase, draft,
-    held::{self, Holding},
-    kinds, read_one,
+    ChatHandover, HandoverPhase, HandoverWait, draft, read_one,
     review::{PartVersion, pending},
+    send,
 };
 use crate::chats::{
     CodexAccount, UNSENT_CHAT_INPUT, addressing::set_participant, delete_user_input, log, name,
     read_chat, trim,
 };
 use crate::today::{begin_planning_opening, fail_planning_opening};
-use crate::{ChatMessage, ContextSection, Error, Workspace};
+use crate::{ChatMessage, Error, Workspace};
 
-/// The person's Continue: the instruction, what they left out, and the review they read.
+/// The claim of a saved message: what was sent, and what the person agreed to.
 #[derive(Debug, Clone, Default)]
 pub struct ContinueHandover {
     pub handover_id: String,
     /// Repeating it returns the handover instead of sending again.
     pub request_id: String,
     pub text: String,
-    /// [`super::HandoverDraft::revision`] as the person's window has it. The files of
-    /// the draft are sent; another window's later save is never sent over unseen.
-    pub draft_revision: i64,
     /// The sign-in of the destination, when it is not the Chat's own.
     pub account: Option<CodexAccount>,
     /// Sections of the review to leave out.
     pub left_out: Vec<String>,
-    /// [`super::HandoverReview::parts`] as the person read them.
-    pub seen: Vec<PartVersion>,
-    /// Parts of what the destination can open that only the caller can read, such as
-    /// terminals: as the person read them, and as they are just before this claim. A
-    /// difference is refused like one of core's own.
-    pub seen_elsewhere: Vec<PartVersion>,
-    pub found_elsewhere: Vec<PartVersion>,
-}
-
-/// The parts that changed, appeared or went away since the person read them.
-fn differences(seen: &[PartVersion], now: &[PartVersion]) -> Vec<String> {
-    let version = |parts: &[PartVersion], id: &str| {
-        parts
-            .iter()
-            .find(|part| part.id == id)
-            .map(|part| part.version.clone())
-    };
-    let changed = now
-        .iter()
-        .filter(|part| version(seen, &part.id).as_ref() != Some(&part.version));
-    let gone = seen.iter().filter(|part| version(now, &part.id).is_none());
-    changed.chain(gone).map(|part| part.id.clone()).collect()
+    /// What the person agreed to.
+    pub agreed: Vec<PartVersion>,
 }
 
 /// Which program a Chat may run.
@@ -131,8 +107,6 @@ pub(super) fn give_back(connection: &Connection, handover: &ChatHandover) -> Res
     }
     write_binding(connection, handover, Binding::Source)?;
     fail_planning_opening(connection, &handover.id)?;
-    // What was written since Continue is for the destination, never for the source.
-    held::hold(connection, handover, Holding::ForDestination)?;
     if let Some(message) = &handover.message_id {
         connection.execute(
             "UPDATE chat_submission_attempts SET decision = 'discarded'
@@ -177,34 +151,31 @@ impl Workspace {
                 return Ok(handover);
             }
             let refused = |message: &str| Err(Error::Chat(message.to_owned()));
+            let waits = |(why, message)| Err(Error::HandoverWaits { why, message });
             let word = handover.word();
             match handover.phase {
                 HandoverPhase::Review => {}
                 HandoverPhase::Waiting => {
-                    return refused(&format!("This {word} is not ready to be reviewed yet."));
+                    return refused(&format!("This {word} is not ready to be sent yet."));
                 }
                 HandoverPhase::Starting
                 | HandoverPhase::Sending
                 | HandoverPhase::Unknown
                 | HandoverPhase::Accepted => {
-                    return refused(&format!(
-                        "This {word} was already continued in another window."
-                    ));
+                    return refused(&format!("This {word} was already sent."));
                 }
                 HandoverPhase::Cancelled | HandoverPhase::SetAside => {
                     return refused(&format!("This {word} was cancelled."));
                 }
             }
-            let text = request.text.trim_start();
-            if text.starts_with('/') || text.starts_with('!') {
-                return refused(&format!(
-                    "A {word} cannot start with a command. Write what should happen next."
-                ));
+            if let Some(why) = handover.waits {
+                return waits((why, handover.refusal.clone().unwrap_or_default()));
+            }
+            if let Some(why) = send::end_wait(&workspace.connection, &handover)? {
+                return waits((why, String::new()));
             }
             let files = draft::contents(&workspace.connection, id)?;
-            if text.is_empty() && files.is_empty() {
-                return refused("Write what should happen next.");
-            }
+            send::require_words(word, &request.text, !files.is_empty())?;
             let used: bool = workspace.connection.query_row(
                 "SELECT EXISTS(SELECT 1 FROM request_outcomes WHERE id = ?1)",
                 [&request.request_id],
@@ -214,70 +185,32 @@ impl Workspace {
                 return Err(Error::RequestConflict(request.request_id.clone()));
             }
             let chat_id = handover.chat_id.as_str();
-            // Asked again in this write, whatever the person reviewed: the work may have
-            // been taken back since.
-            let (agent_name, harness) = (handover.to.agent_name.clone(), &handover.to.harness);
-            let taker = kinds::Taker {
-                agent_id: handover.to.agent_id.as_deref(),
-                agent_name: agent_name.as_deref(),
-                harness,
-                permission: handover.to.permission.as_deref(),
-            };
-            let live = kinds::live_at_begin(&workspace.connection, id)?;
-            let rule = workspace.kind_rule(chat_id, Some(&taker), Some(&live))?;
-            if let Some(blocker) = rule.blocker(&live) {
-                return refused(&blocker.message);
-            }
-
-            let review = workspace.review_of(&handover, &request.text)?;
-            let mut changed = differences(&request.seen, &review.parts);
-            if request.draft_revision != handover.draft_revision {
-                changed.push("draft".to_owned());
-            }
-            for id in differences(&request.seen_elsewhere, &request.found_elsewhere) {
-                if !changed.contains(&id) {
-                    changed.push(id);
-                }
-            }
-            if !changed.is_empty() {
-                return Err(Error::HandoverChanged { changed });
-            }
-            if review.over > 0 {
-                return refused(&format!(
-                    "The excerpts are {} characters over what a handoff can carry. Edit or \
-                     remove some.",
-                    review.over
+            let chat = read_chat(&workspace.connection, chat_id)?;
+            if !workspace.chat_execution_folder_available(&chat)? {
+                return waits((
+                    HandoverWait::Folder,
+                    "This Chat's folder is not available.".to_owned(),
                 ));
             }
-            let mut sections: Vec<ContextSection> = Vec::new();
-            for section in &review.sections {
-                if request.left_out.contains(&section.id) && section.id.starts_with("handover:") {
-                    return refused("Remove that excerpt from the brief instead.");
-                }
-                if !request.left_out.contains(&section.id) {
-                    sections.push(section.clone().sent());
-                } else if !section.removable {
-                    return refused(&format!("\"{}\" cannot be left out.", section.title));
-                }
-            }
-            let chat = read_chat(&workspace.connection, chat_id)?;
-            let own = chat
-                .codex_account
-                .as_ref()
-                .filter(|own| Some(own.id.to_string()) == review.destination.account_id);
-            let account = match (&review.destination.account_id, &request.account, own) {
-                (None, _, _) => None,
-                (Some(_), _, Some(own)) => Some(serde_json::to_string(own)?),
-                (Some(wanted), Some(account), None) if account.id.to_string() == *wanted => {
-                    Some(serde_json::to_string(account)?)
-                }
-                _ => {
-                    return refused(&format!(
-                        "The sign-in chosen for this {word} is not available."
-                    ));
-                }
+            let checked = match workspace.checked(
+                &handover,
+                &request.text,
+                &request.left_out,
+                request.account.as_ref(),
+            )? {
+                Ok(checked) => checked,
+                Err(why) => return waits(why),
             };
-
+            let listed = workspace.listed(&handover, &checked.review, &request.left_out)?;
+            let now = workspace.agreed_parts(&handover, &checked.review)?;
+            if let Some(why) = send::difference(&request.agreed, &now) {
+                return waits(why);
+            }
+            let send::Checked {
+                review,
+                sections,
+                account,
+            } = checked;
             // The settings can have changed since the handover began.
             workspace.connection.execute(
                 "UPDATE chat_handovers SET
@@ -318,8 +251,8 @@ impl Workspace {
                 "UPDATE chat_handovers SET
                      continue_at = ?12, phase = ?2, message_id = ?3, sections = ?4, claim_request_id = ?5,
                      left_out = ?6, draft = ?7, to_participant = ?8, to_model = ?9,
-                     to_account = ?10, refusal = NULL, attempt_id = NULL, stopped = 0,
-                     told_links = NULL, told_links_seq = NULL, planning_claim = ?13,
+                     to_account = ?10, refusal = NULL, waits = NULL, attempt_id = NULL, stopped = 0,
+                     told_links = NULL, told_links_seq = NULL, planning_claim = ?13, listed = ?14,
                      sessions_through =
                          (SELECT COALESCE(MAX(position), 0) FROM chat_sessions WHERE chat_id = ?11)
                  WHERE id = ?1",
@@ -337,8 +270,17 @@ impl Workspace {
                     chat_id,
                     handover.continue_at,
                     planning,
+                    serde_json::to_string(&listed)?,
                 ],
             )?;
+            // What was written after the message is the destination's, and follows it.
+            for behind in send::behind(connection, id)? {
+                let position = log(connection, chat_id, "message", &behind)?;
+                connection.execute(
+                    "UPDATE chat_messages SET position = ?2, queue_position = NULL WHERE id = ?1",
+                    params![behind, position],
+                )?;
+            }
             let claimed = pending(workspace, id)?;
             move_binding(
                 connection,
@@ -353,11 +295,12 @@ impl Workspace {
     }
 
     /// For a destination that is proven gone and was never given the message: the
-    /// source has the Chat again, and the handover waits in review with its draft.
+    /// source has the Chat again, and the message waits for the person.
     pub fn return_chat_handover(
         &mut self,
         handover_id: &str,
-        reason: &str,
+        why: HandoverWait,
+        sentence: Option<&str>,
     ) -> Result<ChatHandover, Error> {
         self.chat_write(|connection| {
             let missing = || Error::Chat("that handoff was not found".to_owned());
@@ -370,7 +313,6 @@ impl Workspace {
             let chat_id = handover.chat_id.as_str();
             move_binding(connection, &handover, Binding::Source)?;
             fail_planning_opening(connection, handover_id)?;
-            held::hold(connection, &handover, Holding::ForDestination)?;
             if let Some(message) = &handover.message_id {
                 delete_user_input(connection, message)?;
                 log(connection, chat_id, "chat", chat_id)?;
@@ -378,12 +320,22 @@ impl Workspace {
             connection.execute(
                 "UPDATE chat_handovers SET
                      phase = ?2, message_id = NULL, attempt_id = NULL, sections = NULL,
-                     sessions_through = NULL,
+                     sessions_through = NULL, listed = NULL,
                      released_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
-                     refusal = COALESCE(refusal, ?3), told_links = NULL, told_links_seq = NULL,
+                     -- A Stop says more than what the program answered because of it.
+                     waits = CASE WHEN ?3 = 'stopped' THEN ?3 ELSE COALESCE(waits,
+                         CASE WHEN refusal IS NULL THEN ?3 ELSE 'refused' END) END,
+                     refusal = CASE WHEN ?3 = 'stopped' THEN NULL
+                         ELSE COALESCE(refusal, ?4) END,
+                     told_links = NULL, told_links_seq = NULL,
                      planning_claim = NULL
                  WHERE id = ?1",
-                params![handover_id, name(HandoverPhase::Review)?, reason],
+                params![
+                    handover_id,
+                    name(HandoverPhase::Review)?,
+                    name(why)?,
+                    sentence
+                ],
             )?;
             trim(connection, chat_id)?;
             read_one(connection, "id = ?1", [handover_id])?.ok_or_else(missing)

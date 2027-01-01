@@ -7,7 +7,7 @@ use ticketd_core::{
     Addressing, BackgroundTaskKind, BackgroundTaskState, BeginHandover, BriefEdit, ChatDispatch,
     ChatHandover, ChatItem, ChatObservation, ChatOwner, ChatSessionOrigin, ChatSubAgentState,
     ChatSubmissionIntent, ChatTurnState, ContextSectionKind, Error, HandoverBlockerCode,
-    HandoverPhase, HandoverTiming, HandoverTo, NewChat, Workspace,
+    HandoverPhase, HandoverTiming, HandoverTo, HandoverWait, NewChat, Workspace,
 };
 
 use crate::chat_handover_continue::{Fixture, ended, fixture};
@@ -26,7 +26,7 @@ fn new_chat(workspace: &mut Workspace, harness: &str) -> String {
             NewChat {
                 title: None,
                 harness: harness.into(),
-                execution_folder: "/work/app".into(),
+                execution_folder: std::env::temp_dir().to_string_lossy().into_owned(),
                 folder_managed: false,
                 links: Vec::new(),
             },
@@ -418,7 +418,9 @@ fn a_refusal_and_a_cancel_give_the_old_harness_back_with_its_session_and_setting
         },
     ]);
     f.released(&id);
-    f.workspace.return_chat_handover(&id, "Too long").unwrap();
+    f.workspace
+        .return_chat_handover(&id, HandoverWait::Refused, Some("Too long"))
+        .unwrap();
     assert_eq!(opens(&f), before);
 
     f.workspace.cancel_chat_handover(&id).unwrap();

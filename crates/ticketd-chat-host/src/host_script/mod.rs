@@ -1324,3 +1324,26 @@ fn line(item: &ChatItem, sub_agents: &[ChatSubAgent]) -> String {
         }
     }
 }
+
+/// A Chat held with no message saved, as after a restart: the host releases it, and
+/// stops its work when asked to, but has nothing to send.
+pub(crate) async fn hold_chat(
+    host: &ChatHost,
+    mut core: Workspace,
+    request: ticketd_core::BeginHandover,
+) -> ticketd_core::ChatHandover {
+    let handover = core
+        .begin_chat_handover(&request)
+        .expect("the Chat can be held");
+    core.hold_chat_handover(&handover.id, ticketd_core::HandoverWait::Reopened, None)
+        .expect("the row waits");
+    host.notify_changed(&request.chat_id)
+        .await
+        .expect("the host looks");
+    if request.timing == ticketd_core::HandoverTiming::Stop {
+        host.take_over_now(&handover.id)
+            .await
+            .expect("the work is stopped");
+    }
+    handover
+}

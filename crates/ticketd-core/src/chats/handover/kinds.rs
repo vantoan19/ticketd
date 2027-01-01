@@ -27,7 +27,16 @@ pub(super) struct Taker<'a> {
     pub permission: Option<&'a str>,
 }
 
-impl Taker<'_> {
+impl<'a> Taker<'a> {
+    pub(super) fn of(handover: &'a ChatHandover) -> Self {
+        Self {
+            agent_id: handover.to.agent_id.as_deref(),
+            agent_name: handover.to.agent_name.as_deref(),
+            harness: &handover.to.harness,
+            permission: handover.to.permission.as_deref(),
+        }
+    }
+
     fn name(&self) -> &str {
         self.agent_name
             .unwrap_or_else(|| harness_name(self.harness))

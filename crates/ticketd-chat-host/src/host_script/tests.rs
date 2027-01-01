@@ -6,8 +6,8 @@ use crate::{ChatUpdate, InteractionAnswer, QuestionAnswer, Subscription};
 use std::time::Duration;
 use ticketd_core::{
     BeginHandover, ChatInteractionKind, ChatInteractionState, ChatItem, ChatObservation,
-    ChatRecord, ChatRole, ChatTurnState, ContinueHandover, DocumentPatch, HandoverPhase,
-    HandoverTiming, HandoverTo, WriteRequest, WriteResult,
+    ChatRecord, ChatRole, ChatTurnState, DocumentPatch, HandoverPhase, HandoverTiming, HandoverTo,
+    SendHandover, WriteRequest, WriteResult,
 };
 
 #[tokio::test(start_paused = true)]
@@ -361,32 +361,25 @@ async fn a_switch_to_an_antigravity_without_an_asking_mode_gives_the_chat_back()
         .unwrap();
     let handover = h
         .host()
-        .begin_handover(BeginHandover {
-            cancel_restart: None,
-            request_id: "switch".into(),
-            chat_id: chat.clone(),
-            to: HandoverTo {
-                harness: Some("antigravity".into()),
-                ..HandoverTo::default()
+        .send_handover(SendHandover {
+            begin: BeginHandover {
+                cancel_restart: None,
+                request_id: "switch".into(),
+                chat_id: chat.clone(),
+                to: HandoverTo {
+                    harness: Some("antigravity".into()),
+                    ..HandoverTo::default()
+                },
+                timing: HandoverTiming::Now,
             },
-            timing: HandoverTiming::Now,
+            text: "Carry on.".into(),
+            files: Vec::new(),
+            left_out: Vec::new(),
+            edits: Vec::new(),
+            account: None,
         })
         .await
         .unwrap();
-    h.settle().await;
-    let mut core = h.core();
-    let saved = core
-        .save_chat_handover_draft(&handover.id, "Carry on.")
-        .unwrap();
-    let request = ContinueHandover {
-        handover_id: handover.id.clone(),
-        request_id: "continue".into(),
-        text: "Carry on.".into(),
-        draft_revision: saved.draft_revision,
-        seen: core.chat_handover_review(&handover.id).unwrap().parts,
-        ..ContinueHandover::default()
-    };
-    h.host().continue_handover(request).await.unwrap();
     // A scripted process does not exit when its input closes, so closing it takes as
     // long as it may.
     h.pass(crate::host::CLOSE_TIMEOUT).await;

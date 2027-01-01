@@ -24,7 +24,7 @@ use ticketd_core::{
     ChatSubAgentStopper, ChatToolState, ChatTurnState, HandoverPhase, HandoverTiming, HandoverTo,
 };
 
-use crate::host_script::{Builder, Fixture, HostScript, fixture};
+use crate::host_script::{Builder, Fixture, HostScript, fixture, hold_chat};
 use crate::{HostError, InteractionAnswer, OutstandingKind, Release};
 
 /// What the person does, in order, to bring a Chat to the moment they press Stop.
@@ -503,19 +503,17 @@ async fn hand_off(h: &HostScript, request: &str, timing: HandoverTiming) {
     } else {
         "codex"
     };
-    h.host()
-        .begin_handover(BeginHandover {
-            cancel_restart: None,
-            request_id: request.to_owned(),
-            chat_id: h.chat_id().to_owned(),
-            to: HandoverTo {
-                harness: Some(other.to_owned()),
-                ..HandoverTo::default()
-            },
-            timing,
-        })
-        .await
-        .unwrap();
+    let begin = BeginHandover {
+        cancel_restart: None,
+        request_id: request.to_owned(),
+        chat_id: h.chat_id().to_owned(),
+        to: HandoverTo {
+            harness: Some(other.to_owned()),
+            ..HandoverTo::default()
+        },
+        timing,
+    };
+    hold_chat(h.host(), h.core(), begin).await;
 }
 
 /// Asks for the release. A program that is closed exits once its input does.
@@ -542,8 +540,8 @@ fn outstanding(release: &Release, kind: OutstandingKind) -> usize {
 }
 
 /// Release names the Turn and every sub-agent while they run, closing nothing. The
-/// person's Stop ends them and the handoff that waited; the next one closes the program
-/// and leaves nothing running.
+/// person's Stop ends them and the handoff keeps waiting; the release then closes the
+/// program and leaves nothing running.
 async fn release_names_what_runs_then_leaves_nothing_running(declared: Declared) {
     let mut h = reach(&declared.in_turn).await;
     hold(&h, "while it runs").await;
@@ -571,7 +569,6 @@ async fn release_names_what_runs_then_leaves_nothing_running(declared: Declared)
     h.play_all().await;
     // Claude Code may go on by itself for a moment after a sub-agent ends.
     h.pass(Duration::from_secs(15)).await;
-    hold(&h, "after the Stop").await;
 
     assert_eq!(release(&mut h).await.outstanding, []);
     h.finish().await;

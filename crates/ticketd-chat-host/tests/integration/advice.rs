@@ -808,20 +808,18 @@ async fn advice_sent_into_a_held_chat_waits_in_its_queue() {
         .unwrap()
         .remove(0)
         .chat_id;
-    f.host
-        .begin_handover(ticketd_core::BeginHandover {
-            cancel_restart: None,
-            request_id: "handover".into(),
-            chat_id: adviser_chat.clone(),
-            to: ticketd_core::HandoverTo {
-                agent_id: Some(f.payments.clone()),
-                harness: Some("claude-code".into()),
-                ..ticketd_core::HandoverTo::default()
-            },
-            timing: ticketd_core::HandoverTiming::AfterTurn,
-        })
-        .await
-        .unwrap();
+    let begin = ticketd_core::BeginHandover {
+        cancel_restart: None,
+        request_id: "handover".into(),
+        chat_id: adviser_chat.clone(),
+        to: ticketd_core::HandoverTo {
+            agent_id: Some(f.payments.clone()),
+            harness: Some("claude-code".into()),
+            ..ticketd_core::HandoverTo::default()
+        },
+        timing: ticketd_core::HandoverTiming::AfterTurn,
+    };
+    crate::settle::hold(&f.host, &f.path, begin).await;
 
     f.tick().await;
 

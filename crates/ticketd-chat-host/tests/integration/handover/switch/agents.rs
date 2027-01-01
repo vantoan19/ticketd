@@ -6,12 +6,12 @@ use ticketd_chat_host::{
     NativeRequestId, SendMode, SessionStart,
 };
 use ticketd_core::{
-    AgentChanges, AgentHarness, ContinueHandover, HandoverPhase, HandoverTo, MemoryScope,
-    NewAgentMemory, RunsWith,
+    AgentChanges, AgentHarness, BeginHandover, HandoverPhase, HandoverTiming, HandoverTo,
+    MemoryScope, NewAgentMemory, RunsWith,
 };
 use ticketd_test_support::chat::Written;
 
-use super::super::settle;
+use super::super::{sent_with, settle};
 use super::{Three, permission, recorded, settings, submissions, words};
 
 mod replies;
@@ -229,32 +229,29 @@ async fn a_memory_left_out_at_the_handoff_is_not_given_later() {
     h.remembers(&reviewer, "LEFT-MEMORY about duplicate charges");
     h.says("codex", "Build the refund page.").await;
 
-    let id = h.begin_to("take", to(&reviewer, None)).await;
-    // What is remembered for an opening is chosen by its words, so they are saved first.
-    let mut core = h.f.core();
-    let saved = core
-        .save_chat_handover_draft(&id, "Check duplicate charges.")
-        .unwrap();
-    let review = core.chat_handover_review(&id).unwrap();
-    let left_out: Vec<String> = review
+    let words_sent = "Check duplicate charges.";
+    let preview =
+        h.f.core()
+            .preview_chat_handover(&h.f.chat, &to(&reviewer, None), &[], words_sent)
+            .unwrap();
+    let left_out: Vec<String> = preview
+        .review
         .sections
         .iter()
         .filter(|section| section.body.contains("LEFT-MEMORY"))
         .map(|section| section.id.clone())
         .collect();
-    assert!(!left_out.is_empty(), "{:?}", review.sections);
-    h.f.host
-        .continue_handover(ContinueHandover {
-            draft_revision: saved.draft_revision,
-            handover_id: id.clone(),
-            request_id: "continue".to_owned(),
-            text: "Check duplicate charges.".to_owned(),
-            seen: review.parts,
-            left_out,
-            ..ContinueHandover::default()
-        })
-        .await
-        .unwrap();
+    assert!(!left_out.is_empty(), "{:?}", preview.review.sections);
+    let begin = BeginHandover {
+        cancel_restart: None,
+        request_id: "take".to_owned(),
+        chat_id: h.f.chat.clone(),
+        to: to(&reviewer, None),
+        timing: HandoverTiming::Now,
+    };
+    let mut handoff = sent_with(begin, words_sent);
+    handoff.left_out = left_out;
+    let id = h.f.host.send_handover(handoff).await.unwrap().id;
     settle(&h.f.host).await;
     h.works("claude-code", "Done.").await;
     assert_eq!(h.phase(&id), HandoverPhase::Accepted);

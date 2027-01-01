@@ -12,12 +12,13 @@ use ticketd_chat_host::{
 };
 use ticketd_core::connector_calls::ChangeEnd;
 use ticketd_core::{
-    BeginHandover, ChatHandover, HandoverPhase, HandoverTiming, HandoverTo, OutgoingEnd,
+    BeginHandover, ChatHandover, HandoverPhase, HandoverTiming, HandoverTo, HandoverWait,
+    OutgoingEnd,
 };
 use ticketd_test_support::chat::FakeAdapter;
 
 use super::r#continue::antigravity;
-use super::{Fixture, request, settle, turn};
+use super::{Fixture, hold, request, settle, turn};
 
 impl Fixture {
     async fn stop_and_review(&self) -> ChatHandover {
@@ -25,21 +26,16 @@ impl Fixture {
     }
 
     async fn stop_and_review_to(&self, harness: &str) -> ChatHandover {
-        let handover = self
-            .host
-            .begin_handover(BeginHandover {
-                timing: HandoverTiming::Stop,
-                cancel_restart: None,
-                to: HandoverTo {
-                    harness: Some(harness.to_owned()),
-                    ..HandoverTo::default()
-                },
-                ..request("handover", &self.chat)
-            })
-            .await
-            .unwrap();
-        settle(&self.host).await;
-        handover
+        let stop = BeginHandover {
+            timing: HandoverTiming::Stop,
+            cancel_restart: None,
+            to: HandoverTo {
+                harness: Some(harness.to_owned()),
+                ..HandoverTo::default()
+            },
+            ..request("handover", &self.chat)
+        };
+        hold(&self.host, &self.path, stop).await
     }
 
     fn row_phase(&self, handover: &ChatHandover) -> HandoverPhase {
@@ -334,24 +330,23 @@ async fn a_change_being_sent_is_waited_for_and_never_stopped() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_separate_stop_cancels_the_handoff_and_a_new_message_goes_to_the_source() {
+async fn a_separate_stop_holds_the_handoff_until_the_person_cancels_it() {
     let f = Fixture::new(FakeAdapter::codex());
     f.send("first").await;
     let handover = f.stop_and_review().await;
-    assert_eq!(
-        f.row_phase(&handover),
-        HandoverPhase::Waiting,
-        "the handoff's own Stop is not the person's"
-    );
 
     f.host.stop(&f.chat).await.unwrap();
     settle(&f.host).await;
-
-    assert_eq!(f.row_phase(&handover), HandoverPhase::Cancelled);
-    assert!(f.core().chat(&f.chat).unwrap().queue_paused);
     f.interrupted().await;
+
+    let row = f.core().chat_handover(&handover.id).unwrap();
+    assert_eq!(row.phase, HandoverPhase::Review);
+    assert_eq!(row.waits, Some(HandoverWait::Stopped));
+    assert!(f.core().chat(&f.chat).unwrap().queue_paused);
     assert_eq!(f.sent(), ["first"], "nothing starts again by itself");
 
+    f.cancel(&handover).await;
+    f.resume_queue().await;
     f.send("second").await;
     assert_eq!(f.sent(), ["first", "second"]);
 }

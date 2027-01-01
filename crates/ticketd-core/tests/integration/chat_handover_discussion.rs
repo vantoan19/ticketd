@@ -49,7 +49,7 @@ fn asked() -> Asked {
             chat: NewChat {
                 title: None,
                 harness: "claude-code".into(),
-                execution_folder: "/work/app".into(),
+                execution_folder: std::env::temp_dir().to_string_lossy().into_owned(),
                 folder_managed: false,
                 links: Vec::new(),
             },
@@ -567,7 +567,7 @@ fn a_late_reply_asked_for_the_discussion_goes_only_to_an_agent_invited_to_it() {
             chat: NewChat {
                 title: None,
                 harness: "claude-code".into(),
-                execution_folder: "/work/app".into(),
+                execution_folder: std::env::temp_dir().to_string_lossy().into_owned(),
                 folder_managed: false,
                 links: Vec::new(),
             },
