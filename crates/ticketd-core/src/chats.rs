@@ -2760,6 +2760,7 @@ fn resolve_cli_target(
 
 fn add_link(connection: &Connection, chat_id: &str, link: &ChatLink) -> Result<bool, Error> {
     let kind = name(link.kind)?;
+    handover::pass_on(connection, chat_id, link.kind, &link.id)?;
     let linked: bool = connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM chat_links WHERE chat_id = ?1 AND kind = ?2 AND target_id = ?3)",
         params![chat_id, kind, link.id],

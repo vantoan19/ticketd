@@ -231,6 +231,8 @@ pub struct ContinueHandoverInput {
     pub left_out: Vec<String>,
     /// The review's `parts` as they were read.
     pub seen: Vec<PartVersion>,
+    /// The `parts` of what the next Agent can open, as they were read.
+    pub access: Vec<PartVersion>,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -780,6 +782,7 @@ impl Chats {
     pub(crate) async fn continue_handover(
         self: &Arc<Self>,
         input: ContinueHandoverInput,
+        access_now: Vec<PartVersion>,
     ) -> Outcome<HandoverContinued> {
         let host = self.host_async().await?;
         let chats = Arc::clone(self);
@@ -805,6 +808,8 @@ impl Chats {
                 account,
                 left_out: input.left_out,
                 seen: input.seen,
+                seen_elsewhere: input.access,
+                found_elsewhere: access_now,
             })
         })
         .await

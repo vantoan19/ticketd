@@ -7,6 +7,10 @@ use super::{HandoverTo, open};
 use crate::chats::{background_tasks, read_chat};
 use crate::{Chat, Error, Workspace};
 
+/// Said of a Chat a run still owns: the person takes it over by replying in it.
+pub(super) const AUTOMATIONS_CHAT: &str =
+    "An Automation runs this Chat, so it cannot be handed off.";
+
 /// Who the Chat shows as responsible. It is not always who is running right now: a
 /// guest answers in between without taking the Chat over.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -276,10 +280,7 @@ impl Workspace {
                 "SELECT 1 FROM chats WHERE id = ?1 AND automation_run_id IS NOT NULL",
                 chat_id,
             )? {
-                return blocked(
-                    Code::Automation,
-                    "An Automation runs this Chat, so it cannot be handed off.",
-                );
+                return blocked(Code::Automation, AUTOMATIONS_CHAT);
             }
             for (code, sql, message) in [
                 (

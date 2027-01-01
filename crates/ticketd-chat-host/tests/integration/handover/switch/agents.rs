@@ -6,7 +6,8 @@ use ticketd_chat_host::{
     NativeRequestId, SendMode, SessionStart,
 };
 use ticketd_core::{
-    AgentChanges, AgentHarness, HandoverPhase, HandoverTo, MemoryScope, NewAgentMemory, RunsWith,
+    AgentChanges, AgentHarness, ContinueHandover, HandoverPhase, HandoverTo, MemoryScope,
+    NewAgentMemory, RunsWith,
 };
 use ticketd_test_support::chat::Written;
 
@@ -217,4 +218,47 @@ async fn nothing_of_the_agent_before_reaches_the_next_ones_program() {
         h.dividers().last(),
         Some(&[named("Builder", "codex"), named("Reviewer", "claude-code")])
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_memory_left_out_at_the_handoff_is_not_given_later() {
+    let h = Three::new("codex");
+    let reviewer = h.agent("Reviewer", "claude-code", "REVIEWER");
+    h.remembers(&reviewer, "LEFT-MEMORY about duplicate charges");
+    h.says("codex", "Build the refund page.").await;
+
+    let id = h.begin_to("take", to(&reviewer, None)).await;
+    // What is remembered for an opening is chosen by its words, so they are saved first.
+    let mut core = h.f.core();
+    let saved = core
+        .save_chat_handover_draft(&id, "Check duplicate charges.")
+        .unwrap();
+    let review = core.chat_handover_review(&id).unwrap();
+    let left_out: Vec<String> = review
+        .sections
+        .iter()
+        .filter(|section| section.body.contains("LEFT-MEMORY"))
+        .map(|section| section.id.clone())
+        .collect();
+    assert!(!left_out.is_empty(), "{:?}", review.sections);
+    h.f.host
+        .continue_handover(ContinueHandover {
+            draft_revision: saved.draft_revision,
+            handover_id: id.clone(),
+            request_id: "continue".to_owned(),
+            text: "Check duplicate charges.".to_owned(),
+            seen: review.parts,
+            left_out,
+            ..ContinueHandover::default()
+        })
+        .await
+        .unwrap();
+    settle(&h.f.host).await;
+    h.works("claude-code", "Done.").await;
+    assert_eq!(h.phase(&id), HandoverPhase::Accepted);
+    h.says("claude-code", "And duplicate charges again.").await;
+
+    assert_eq!(submissions(&h.claude).len(), 2);
+    let written = format!("{:?}", h.claude.written());
+    assert!(!written.contains("LEFT-MEMORY"), "{written}");
 }

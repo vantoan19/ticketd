@@ -22,6 +22,7 @@ describe("a handoff through the mock client", () => {
       text: "Check the retry.",
       draft_revision: review.draft_revision,
       left_out: [],
+      access: [],
     };
 
     await expect(

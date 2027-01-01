@@ -903,5 +903,10 @@ async fn a_permission_narrowed_during_the_hold_survives_a_restart() {
 }
 
 mod draft;
+#[path = "guests.rs"]
+mod guests;
 #[path = "held.rs"]
 mod held;
+
+#[path = "shared.rs"]
+mod shared;

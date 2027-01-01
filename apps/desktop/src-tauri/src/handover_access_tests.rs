@@ -245,7 +245,35 @@ async fn the_terminals_listed_are_the_ones_the_agent_can_read() {
     registry.set_hidden_from_agents(&readable[1], true).unwrap();
     let after = f.read(&registry, &broker);
     assert_eq!(listed(&after), [readable[0].clone(), readable[2].clone()]);
-    assert_ne!(after.version, before.version);
+    assert_ne!(after.parts, before.parts);
+    registry.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn a_new_title_is_no_change_and_a_terminal_that_ends_is() {
+    let f = fixture();
+    let registry = registry(Arc::clone(&f.open));
+    let broker = broker(Arc::clone(&f.open), Vec::new());
+    let id = f
+        .terminal(&registry, MainObjectOwner::Chat { id: f.chat.clone() })
+        .await;
+    let owners = resolve_allowed_owners(&f.open, &f.chat).unwrap();
+    let listed = registry.list_for_owners(&owners);
+    let before = access_parts(&f.open, &registry, &broker, &f.handover);
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].id, format!("terminal:{id}"));
+    assert_eq!(parts(Some(&listed), Some(&[])), before);
+
+    // A program running in it renames it.
+    let mut renamed = listed.clone();
+    renamed[0].title = "busy".into();
+    assert_eq!(parts(Some(&renamed), Some(&[])), before);
+
+    let mut ended = listed;
+    ended[0].status = TerminalStatus::Exited { code: 0 };
+    let ended = parts(Some(&ended), Some(&[]));
+    assert_eq!(ended.len(), 1);
+    assert_ne!(ended, before);
     registry.shutdown_all().await;
 }
 
@@ -362,3 +390,6 @@ fn a_part_that_cannot_be_read_says_so_and_the_rest_is_still_returned() {
     assert!(services_fail.folder.is_some());
     assert_eq!(services_fail.terminals.unwrap().len(), 0);
 }
+
+#[path = "handover_agreement_tests.rs"]
+mod agreement;

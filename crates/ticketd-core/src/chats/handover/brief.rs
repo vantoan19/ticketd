@@ -12,8 +12,8 @@ use sha2::{Digest, Sha256};
 use super::{ChatHandover, HandoverPhase, invalid, read_one, recovery, workspace_generation};
 use crate::chats::addressing::{final_words, quoted};
 use crate::harnesses::{HARNESS_DESCRIPTORS, find_descriptor};
-use crate::participation::THREAD_CHARS;
-use crate::{ContextSection, ContextSectionKind, Error, Workspace};
+use crate::participation::{THREAD_CHARS, kind_word};
+use crate::{ChatLinkKind, ChatLinkedRecord, ContextSection, ContextSectionKind, Error, Workspace};
 
 /// How far back one brief reads, and how much of what does not fit it lists.
 const TURNS_READ: usize = 200;
@@ -726,27 +726,61 @@ pub(crate) fn since_handover(connection: &Connection, chat_id: &str) -> Result<i
         .unwrap_or(0))
 }
 
-/// What the person left out when this Agent took the Chat over, which no later
-/// message gives it either.
+/// What the person left out of the latest handoff they sent on, which no later message
+/// says again. It holds from Continue, so what the new session is taken to have been
+/// told as it opens is already without these. With an Agent, only if it was the one
+/// who took over; without one,
+/// whoever reads it.
 pub(crate) fn not_passed_on(
     connection: &Connection,
     chat_id: &str,
-    agent_id: &str,
+    agent_id: Option<&str>,
 ) -> Result<Vec<String>, Error> {
     let left_out: Option<String> = connection
         .prepare_cached(
             "SELECT left_out FROM (
                  SELECT to_agent_id, left_out FROM chat_handovers
-                 WHERE chat_id = ?1 AND phase = 'accepted' ORDER BY rowid DESC LIMIT 1
-             ) WHERE to_agent_id = ?2",
+                 WHERE chat_id = ?1 AND phase IN ('starting', 'sending', 'unknown', 'accepted')
+                 ORDER BY rowid DESC LIMIT 1
+             ) WHERE ?2 IS NULL OR to_agent_id = ?2",
         )?
-        .query_row([chat_id, agent_id], |row| row.get(0))
+        .query_row(params![chat_id, agent_id], |row| row.get(0))
         .optional()?
         .flatten();
     Ok(left_out
         .map(|left_out| serde_json::from_str(&left_out))
         .transpose()?
         .unwrap_or_default())
+}
+
+/// The id of a linked record's section: what the review shows and `left_out` names.
+pub(crate) fn record_section(chat_id: &str, kind: ChatLinkKind, record_id: &str) -> String {
+    format!(
+        "chat:{chat_id}:record:{}:{record_id}",
+        kind_word(kind).to_ascii_lowercase()
+    )
+}
+
+/// The person links or mentions a record anew: one left out at the last handoff is
+/// told again.
+pub(crate) fn pass_on(
+    connection: &Connection,
+    chat_id: &str,
+    kind: ChatLinkKind,
+    record_id: &str,
+) -> Result<(), Error> {
+    connection
+        .prepare_cached(
+            "UPDATE chat_handovers SET left_out =
+                 (SELECT json_group_array(value) FROM json_each(chat_handovers.left_out)
+                  WHERE value <> ?2)
+             WHERE rowid = (SELECT MAX(rowid) FROM chat_handovers
+                            WHERE chat_id = ?1
+                              AND phase IN ('starting', 'sending', 'unknown', 'accepted'))
+               AND EXISTS (SELECT 1 FROM json_each(chat_handovers.left_out) WHERE value = ?2)",
+        )?
+        .execute(params![chat_id, record_section(chat_id, kind, record_id)])?;
+    Ok(())
 }
 
 fn current_handover(connection: &Connection, id: &str) -> Result<ChatHandover, Error> {
@@ -825,6 +859,25 @@ const RECORD: u8 = 4;
 const EXCHANGE: u8 = 5;
 
 impl Workspace {
+    /// Where the history a fresh session may be given by itself begins: at the latest
+    /// accepted handoff's message, or at the start. Older messages were reviewed then.
+    pub fn chat_history_start(&self, chat_id: &str) -> Result<i64, Error> {
+        self.read(|workspace| since_handover(&workspace.connection, chat_id))
+    }
+
+    /// The linked records the Chat's program is told of: all but those the person
+    /// left out of the latest handoff. What it may open is not narrowed by this.
+    pub fn chat_records_to_tell(&self, chat: &crate::Chat) -> Result<Vec<ChatLinkedRecord>, Error> {
+        self.read(|workspace| {
+            let left_out = not_passed_on(&workspace.connection, &chat.id, None)?;
+            let mut records = workspace.chat_linked_records_for(chat)?;
+            records.retain(|record| {
+                !left_out.contains(&record_section(&chat.id, record.kind, &record.id))
+            });
+            Ok(records)
+        })
+    }
+
     /// What the next Agent would be told, with the person's edits. Reads only.
     pub fn chat_handover_brief(&self, handover_id: &str) -> Result<HandoverBrief, Error> {
         self.read(|workspace| workspace.brief(handover_id))

@@ -31,6 +31,11 @@ pub struct ContinueHandover {
     pub left_out: Vec<String>,
     /// [`super::HandoverReview::parts`] as the person read them.
     pub seen: Vec<PartVersion>,
+    /// Parts of what the destination can open that only the caller can read, such as
+    /// terminals: as the person read them, and as they are just before this claim. A
+    /// difference is refused like one of core's own.
+    pub seen_elsewhere: Vec<PartVersion>,
+    pub found_elsewhere: Vec<PartVersion>,
 }
 
 /// The parts that changed, appeared or went away since the person read them.
@@ -222,6 +227,11 @@ impl Workspace {
             let mut changed = differences(&request.seen, &review.parts);
             if request.draft_revision != handover.draft_revision {
                 changed.push("draft".to_owned());
+            }
+            for id in differences(&request.seen_elsewhere, &request.found_elsewhere) {
+                if !changed.contains(&id) {
+                    changed.push(id);
+                }
             }
             if !changed.is_empty() {
                 return Err(Error::HandoverChanged { changed });

@@ -7659,10 +7659,15 @@ impl Chats {
                     picked.sort_by_key(|message| message.position);
                     picked
                 }
-                _ => messages(&workspace, &chat_id_owned)?
-                    .into_iter()
-                    .filter(|message| !message.queued && !unreceived(message))
-                    .collect(),
+                _ => {
+                    let start = workspace.chat_history_start(&chat_id_owned)?;
+                    messages(&workspace, &chat_id_owned)?
+                        .into_iter()
+                        .filter(|message| {
+                            message.position >= start && !message.queued && !unreceived(message)
+                        })
+                        .collect()
+                }
             };
             let (history, chosen): (&'static str, Vec<&ChatMessage>) = match &selection {
                 HistorySelection::None => ("none", Vec::new()),

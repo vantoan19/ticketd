@@ -65,14 +65,18 @@ impl Fixture {
         let told = seen.lock().unwrap().len();
         let sent = self
             .chats
-            .continue_handover(ContinueHandoverInput {
-                request_id: "continue".into(),
-                handover_id: handover.clone(),
-                text: "Take over.".into(),
-                draft_revision,
-                left_out: Vec::new(),
-                seen: review.review.parts,
-            })
+            .continue_handover(
+                ContinueHandoverInput {
+                    request_id: "continue".into(),
+                    handover_id: handover.clone(),
+                    text: "Take over.".into(),
+                    draft_revision,
+                    left_out: Vec::new(),
+                    seen: review.review.parts,
+                    access: Vec::new(),
+                },
+                Vec::new(),
+            )
             .await
             .unwrap();
         assert_eq!(sent, HandoverContinued::Sent);

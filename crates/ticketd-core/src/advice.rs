@@ -1298,8 +1298,11 @@ impl Workspace {
                     .query_map([chat_id], stored_row)?
                     .collect::<Result<Vec<_>, _>>()?
             };
-            let left_out =
-                crate::chats::handover::not_passed_on(&workspace.connection, chat_id, &lead.id)?;
+            let left_out = crate::chats::handover::not_passed_on(
+                &workspace.connection,
+                chat_id,
+                Some(&lead.id),
+            )?;
             for request in resumed {
                 let id = format!("advice:{}", request.advice.id);
                 if left_out.contains(&id) {

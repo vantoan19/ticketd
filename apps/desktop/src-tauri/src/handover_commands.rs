@@ -1,6 +1,9 @@
 //! The commands of a handoff: a change of who does the work in a Chat.
 
+use std::sync::Arc;
+
 use tauri::State;
+use ticketd_connectors::reads::ReadBroker;
 
 use crate::chat_commands::ChatBridge;
 use crate::chats::{
@@ -8,6 +11,8 @@ use crate::chats::{
     HandoverCheck, HandoverChoices, HandoverContinued, HandoverDraftView, HandoverReviewView,
     HandoverSetAside, SendHeldInput,
 };
+use crate::handover_access::access_parts;
+use crate::terminal::TerminalRegistry;
 
 type Outcome<T> = Result<T, ChatFailure>;
 
@@ -119,9 +124,19 @@ async fn stop_chat_handover_work(
 #[tauri::command]
 async fn continue_chat_handover(
     bridge: State<'_, ChatBridge>,
+    terminals: State<'_, Arc<TerminalRegistry>>,
+    broker: State<'_, Arc<ReadBroker>>,
     input: ContinueHandoverInput,
 ) -> Outcome<HandoverContinued> {
-    bridge.chats().continue_handover(input).await
+    let (terminals, broker) = (Arc::clone(&terminals), Arc::clone(&broker));
+    let id = input.handover_id.clone();
+    // A read that fails altogether compares as everything gone.
+    let access_now = crate::command_dispatch::blocking(move || {
+        access_parts(&terminals.open_workspace_fn(), &terminals, &broker, &id)
+    })
+    .await
+    .unwrap_or_default();
+    bridge.chats().continue_handover(input, access_now).await
 }
 
 /// Sends one of the messages a handoff left waiting.

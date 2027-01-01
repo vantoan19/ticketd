@@ -9,7 +9,13 @@ use crate::chats::{BeginHandoverInput, ContinueHandoverInput, handover::Handover
 impl Fixture {
     /// Hands the Chat to Builder, on `harness` when one is picked, up to the Continue
     /// that sends the message.
-    async fn hand_to(&self, chat: &str, agent: &str, harness: Option<&str>, request: &str) {
+    pub(super) async fn hand_to(
+        &self,
+        chat: &str,
+        agent: &str,
+        harness: Option<&str>,
+        request: &str,
+    ) {
         let handover = self
             .chats
             .begin_handover(BeginHandoverInput {
@@ -35,14 +41,18 @@ impl Fixture {
             .unwrap();
         let review = self.chats.handover_review(handover.clone()).await.unwrap();
         self.chats
-            .continue_handover(ContinueHandoverInput {
-                request_id: format!("continue-{request}"),
-                handover_id: handover,
-                text: "Take over.".into(),
-                draft_revision: review.draft_revision,
-                left_out: Vec::new(),
-                seen: review.review.parts,
-            })
+            .continue_handover(
+                ContinueHandoverInput {
+                    request_id: format!("continue-{request}"),
+                    handover_id: handover,
+                    text: "Take over.".into(),
+                    draft_revision: review.draft_revision,
+                    left_out: Vec::new(),
+                    seen: review.review.parts,
+                    access: Vec::new(),
+                },
+                Vec::new(),
+            )
             .await
             .unwrap();
         settle().await;

@@ -17,7 +17,7 @@ pub(crate) fn part(registry: Arc<TerminalRegistry>) -> AppPart {
     })
 }
 
-async fn process_request(
+pub(crate) async fn process_request(
     registry: Arc<TerminalRegistry>,
     caller: ticketd_chat_host::CallerAdmission,
     command: AppCommand,

@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{ChatHandover, HandoverPhase, HandoverTarget, read_one};
+use super::{ChatHandover, HandoverPhase, HandoverTarget, read_one, record_section};
 use crate::chats::{addressing::quoted, journal::workspace_generation, read_chat, workflow_guide};
 use crate::participation::{kind_word, profile_section, record_line};
 use crate::{Agent, ContextSection, ContextSectionKind, Error, Workspace};
@@ -154,11 +154,7 @@ impl Workspace {
             let name = record.reference.as_deref().unwrap_or(kind);
             sections.push(HandoverSection::new(
                 ContextSection::new(
-                    format!(
-                        "chat:{chat_id}:record:{}:{}",
-                        kind.to_ascii_lowercase(),
-                        record.id
-                    ),
+                    record_section(chat_id, record.kind, &record.id),
                     ContextSectionKind::TaskContext,
                     quoted(&record_line(&record)),
                 ),

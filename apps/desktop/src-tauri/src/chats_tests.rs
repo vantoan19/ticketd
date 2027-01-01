@@ -12605,3 +12605,6 @@ mod held;
 
 #[path = "chats_harness_tests.rs"]
 mod harness;
+
+#[path = "chats_handover_history_tests.rs"]
+mod handover_history;

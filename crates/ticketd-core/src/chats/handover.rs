@@ -34,7 +34,7 @@ pub use brief::{
     BriefEdit, BriefKind, BriefOmission, BriefRoom, BriefSection, BriefSource, HandoverBrief,
     LeftOut,
 };
-pub(crate) use brief::{not_passed_on, since_handover};
+pub(crate) use brief::{not_passed_on, pass_on, record_section, since_handover};
 pub use claim::ContinueHandover;
 pub use draft::{HandoverDraft, OutgoingEnd};
 pub use held::{HeldChatMessage, HeldMessageKind};
@@ -724,12 +724,12 @@ impl Workspace {
                 [chat_id],
                 |row| row.get(0),
             )?;
-            if let Some(run) = run
-                && owns_running_chat(connection, chat_id, &run)?
-            {
-                return Err(invalid(
-                    "An Automation is running this Chat. Stop it before you hand off.",
-                ));
+            if let Some(run) = run {
+                return Err(invalid(if owns_running_chat(connection, chat_id, &run)? {
+                    "An Automation is running this Chat. Stop it before you hand off."
+                } else {
+                    owner::AUTOMATIONS_CHAT
+                }));
             }
             require_unheld(connection, chat_id)?;
             match request.timing {

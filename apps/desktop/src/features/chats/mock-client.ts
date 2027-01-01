@@ -1713,7 +1713,7 @@ export function createMockChatClient(
               "ticketd doesn’t check which other programs and files on this computer the next Agent can use.",
           },
         ],
-        version: "mock",
+        parts: [],
       }),
     async openChat(id, _signal, history) {
       const entry = get(id);

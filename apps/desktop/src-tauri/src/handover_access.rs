@@ -3,21 +3,20 @@
 //! core for the folder and records, the terminal channel for terminals and the
 //! connector broker for services. No output, content or account is read out.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use serde::Serialize;
 use tauri::State;
 use ticketd_connectors::reads::{ChatService, ReadBroker};
 use ticketd_core::{
-    ChatLinkKind, HandoverAccess, HandoverFolder, connector_calls::ToolKindChoices,
+    ChatLinkKind, HandoverAccess, HandoverFolder, PartVersion, connector_calls::ToolKindChoices,
     connector_setup::PluginConnectorStatus,
 };
 
 use crate::BridgeFailure;
 use crate::terminal::TerminalRegistry;
 use crate::terminal::ipc::resolve_allowed_owners;
-use crate::terminal::registry::{OpenWorkspaceFn, TerminalStatus};
+use crate::terminal::registry::{OpenWorkspaceFn, TerminalInfo, TerminalStatus};
 
 #[cfg(test)]
 #[path = "handover_access_tests.rs"]
@@ -33,8 +32,9 @@ pub(crate) struct HandoverAccessView {
     pub terminals: Option<Vec<HandoverTerminal>>,
     pub services: Option<Vec<HandoverServiceView>>,
     pub unknown: Vec<HandoverUnknown>,
-    // Changes when a part above does.
-    pub version: String,
+    /// The terminals and each service's sign-in, each with its own version: Continue
+    /// names the ones that were read. The rest is in the review's `parts`.
+    pub parts: Vec<PartVersion>,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -105,6 +105,21 @@ const UNKNOWN: [(HandoverUnknownKind, &str); 2] = [
     ),
 ];
 
+/// What [`HandoverAccessView::parts`] is now, read right before Continue. A terminal
+/// can still change between this read and the claim; that is fine, since no content of
+/// it is sent and every read of it is checked when it happens.
+pub(crate) fn access_parts(
+    open_workspace: &OpenWorkspaceFn,
+    terminals: &TerminalRegistry,
+    broker: &ReadBroker,
+    handover_id: &str,
+) -> Vec<PartVersion> {
+    // A handoff that can't be read is refused by the claim, in its own words.
+    read_access(open_workspace, terminals, broker, handover_id)
+        .map(|view| view.parts)
+        .unwrap_or_default()
+}
+
 pub(crate) fn read_access(
     open_workspace: &OpenWorkspaceFn,
     terminals: &TerminalRegistry,
@@ -126,38 +141,7 @@ pub(crate) fn read_access(
     )
     .map(|owners| terminals.list_for_owners(&owners));
 
-    let mut version = DefaultHasher::new();
-    listed
-        .as_ref()
-        .map(|listed| {
-            listed
-                .iter()
-                .map(|terminal| {
-                    (
-                        &terminal.id,
-                        &terminal.title,
-                        format!("{:?}", terminal.owner),
-                    )
-                })
-                .collect::<Vec<_>>()
-        })
-        .hash(&mut version);
-    services
-        .as_ref()
-        .map(|services| {
-            services
-                .iter()
-                .map(|service| (&service.connector, &service.name, service.state))
-                .collect::<Vec<_>>()
-        })
-        .hash(&mut version);
-    let version = format!(
-        "{}:{:016x}",
-        access
-            .as_ref()
-            .map_or("unchecked", |access| &access.version),
-        version.finish()
-    );
+    let parts = parts(listed.as_deref(), services.as_deref());
 
     let (folder, records) = match access {
         Some(access) => (
@@ -195,8 +179,41 @@ pub(crate) fn read_access(
         unknown: UNKNOWN
             .map(|(kind, sentence)| HandoverUnknown { kind, sentence })
             .into(),
-        version,
+        parts,
     })
+}
+
+/// A terminal's title is left out: a program that runs in it renames it, and that
+/// changes nothing the next Agent may open. A terminal hidden from Agents is not
+/// listed at all. A kind that couldn't be read is a part of its own, so reading it on
+/// one side only counts as a change.
+fn parts(
+    terminals: Option<&[TerminalInfo]>,
+    services: Option<&[HandoverServiceView]>,
+) -> Vec<PartVersion> {
+    let part = |id: String, version: String| PartVersion { id, version };
+    let unchecked = |id: &str| part(id.to_owned(), "unchecked".to_owned());
+    let mut parts = Vec::new();
+    match terminals {
+        Some(terminals) => parts.extend(terminals.iter().map(|terminal| {
+            let running = matches!(terminal.status, TerminalStatus::Running);
+            part(
+                format!("terminal:{}", terminal.id),
+                format!("{:?} running={running}", terminal.owner),
+            )
+        })),
+        None => parts.push(unchecked("terminals")),
+    }
+    match services {
+        Some(services) => parts.extend(services.iter().map(|service| {
+            part(
+                format!("service:{}", service.connector),
+                format!("{:?}", service.state),
+            )
+        })),
+        None => parts.push(unchecked("services")),
+    }
+    parts
 }
 
 /// A part that can't be read says so and the rest is still returned. Only the kind of

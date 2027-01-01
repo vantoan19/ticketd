@@ -17,4 +17,8 @@ left_out: Array<string>,
 /**
  * The review's `parts` as they were read.
  */
-seen: Array<PartVersion>, };
+seen: Array<PartVersion>,
+/**
+ * The `parts` of what the next Agent can open, as they were read.
+ */
+access: Array<PartVersion>, };

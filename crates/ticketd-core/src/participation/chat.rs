@@ -236,7 +236,7 @@ impl Workspace {
                 excluded.extend(crate::chats::handover::not_passed_on(
                     &workspace.connection,
                     chat_id,
-                    &agent.id,
+                    Some(&agent.id),
                 )?);
                 let sections = workspace.guest_sections(
                     &agent,
@@ -588,7 +588,7 @@ impl Workspace {
         excluded.extend(crate::chats::handover::not_passed_on(
             &self.connection,
             chat_id,
-            &agent.id,
+            Some(&agent.id),
         )?);
         // What a Harness can be given is about the one the Chat runs.
         let mut sections = self.guest_sections(
