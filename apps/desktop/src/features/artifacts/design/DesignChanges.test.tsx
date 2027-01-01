@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
@@ -14,6 +15,8 @@ import {
   type PlaceMarks,
 } from "../preview-discussion";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { ChatClientContext } from "@/features/chats/client";
+import { createHostChatClient } from "@/features/chats/host-client";
 import { DesignViewer } from "./DesignViewer";
 
 window.ResizeObserver = class {
@@ -105,8 +108,16 @@ const marks = (older: PlaceMarks["older"] = []): PlaceMarks => ({
   cancel: vi.fn<PlaceMarks["cancel"]>(),
 });
 
+/** A Chat client that knows one harness by name, as the desktop's does. */
+const harnesses = {
+  ...createHostChatClient(),
+  harnessCatalog: () =>
+    Promise.resolve([{ id: "codex", name: "Codex", mark_id: "openai" }]),
+} as never;
+
 function open(given = marks(), at?: string) {
   render(
+    <ChatClientContext value={harnesses}>
     <TestReads>
       <PreviewDiscussionContext.Provider
         value={{ onFacts: vi.fn(), marks: given }}
@@ -118,7 +129,8 @@ function open(given = marks(), at?: string) {
           screen={at}
         />
       </PreviewDiscussionContext.Provider>
-    </TestReads>,
+    </TestReads>
+    </ChatClientContext>,
   );
 }
 
@@ -178,6 +190,16 @@ const part = (words: string, y: number) => ({
 });
 
 describe("what a new version changed", () => {
+  it("draws the mark of the harness that saved it, known by its name", async () => {
+    backend({ by: "Codex" });
+    open();
+    const said = await line(changes.note);
+    const mark = await within(said as HTMLElement).findByRole("img", {
+      name: "Codex",
+    });
+    await waitFor(() => expect(mark.querySelector("path")).not.toBeNull());
+  });
+
   it("says the note, leads to the screen and shows how it was before", async () => {
     backend();
     open();
