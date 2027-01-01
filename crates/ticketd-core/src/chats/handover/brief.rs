@@ -313,6 +313,7 @@ struct Chat<'a> {
     /// Accepted handoffs, in conversation order.
     handovers: Vec<AcceptedHandover>,
     addressed: HashMap<String, (String, String)>,
+    answered: HashMap<String, Vec<(i64, String)>>,
 }
 
 struct AcceptedHandover {
@@ -355,8 +356,8 @@ impl Chat<'_> {
         Ok(excerpt)
     }
 
-    /// The final answer of a completed Turn that was asked by `inputs`.
-    fn answer(&self, turn_id: &str, inputs: &[Excerpt]) -> Result<Option<Excerpt>, Error> {
+    /// The final answer of a completed Turn and who actually received the request.
+    fn answer(&self, turn_id: &str) -> Result<Option<Excerpt>, Error> {
         if self.private {
             return Ok(None);
         }
@@ -379,10 +380,11 @@ impl Chat<'_> {
         let Some((_, text)) = final_words(self.connection, self.id, turn_id)? else {
             return Ok(None);
         };
-        let asked = inputs.iter().find_map(|input| match &input.section.source {
-            Some(BriefSource::Message(id)) => self.addressed.get(id),
-            _ => None,
-        });
+        let requests = self.answered.get(turn_id).into_iter().flatten();
+        let asked = requests
+            .clone()
+            .min()
+            .and_then(|(_, message)| self.addressed.get(message));
         let name = asked
             .map(|(_, name)| name.clone())
             .or_else(|| self.owner_at(position).1.clone())
@@ -403,7 +405,13 @@ impl Chat<'_> {
             text,
         )
         .at(at, position, BriefSource::Turn(turn_id.to_owned()));
-        excerpt.guest = inputs.iter().any(|input| input.guest);
+        excerpt.guest = requests
+            .filter_map(|(position, message)| {
+                self.addressed
+                    .get(message)
+                    .map(|(agent, _)| (position, agent))
+            })
+            .any(|(position, agent)| Some(agent) != self.owner_at(*position).0.as_ref());
         excerpt.section.author = Some(name);
         Ok(Some(excerpt))
     }
@@ -423,7 +431,7 @@ impl Chat<'_> {
         let mut statement = self.connection.prepare_cached(&format!(
             "SELECT m.id, m.position, m.created_at, {PERSON_WORDS}, {TAKEN_BY}
              FROM chat_messages m {PLANNING_INPUTS}
-             WHERE m.chat_id = ?1 AND m.position > ?2 AND m.position <= ?3 AND {RECEIVED}
+             WHERE m.chat_id = ?1 AND m.position > ?2 AND m.position <= ?3 AND {DELIVERED} AND {EXCERPTABLE}
              ORDER BY m.position LIMIT ?4"
         ))?;
         let rows = statement
@@ -453,7 +461,7 @@ impl Chat<'_> {
             .prepare_cached(&format!(
                 "SELECT m.position, m.created_at, {PERSON_WORDS}, {TAKEN_BY}
                  FROM chat_messages m {PLANNING_INPUTS}
-                 WHERE m.id = ?2 AND m.chat_id = ?1 AND m.position > ?3 AND {RECEIVED}"
+                 WHERE m.id = ?2 AND m.chat_id = ?1 AND m.position > ?3 AND {DELIVERED} AND {EXCERPTABLE}"
             ))?
             .query_row(params![self.id, id, after], |row| {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
@@ -520,7 +528,7 @@ impl Chat<'_> {
             }
             exchange.sort_by_key(|excerpt| excerpt.position);
             if let Some((id, _)) = turn {
-                if let Some(answer) = self.answer(id, &exchange)? {
+                if let Some(answer) = self.answer(id)? {
                     exchange.push(answer);
                 }
                 read.insert(id.clone());
@@ -793,14 +801,15 @@ const PLANNING_INPUTS: &str = "LEFT JOIN (
 
 const PERSON_WORDS: &str = "COALESCE(planning.message, m.text)";
 
-/// The one rule for which messages of the person may be offered.
-const RECEIVED: &str = "m.role = 'user' AND m.sub_agent_id IS NULL AND m.complete = 1
-    AND trim(m.text) <> ''
-    AND (planning.message_id IS NULL OR planning.message IS NOT NULL)
+/// A request was delivered even when it carries a file and no words.
+const DELIVERED: &str = "m.role = 'user' AND m.sub_agent_id IS NULL AND m.complete = 1
     AND EXISTS (SELECT 1 FROM chat_submission_attempts a WHERE a.message_id = m.id
         AND (a.delivery = 'acknowledged' OR a.turn_id IS NOT NULL))
     AND NOT EXISTS (SELECT 1 FROM chat_submission_attempts a WHERE a.message_id = m.id
         AND a.decision = 'discarded')";
+
+const EXCERPTABLE: &str = "trim(m.text) <> ''
+    AND (planning.message_id IS NULL OR planning.message IS NOT NULL)";
 
 fn saved_edits(connection: &Connection, handover_id: &str) -> Result<Edits, Error> {
     let saved: Option<String> = connection
@@ -1204,11 +1213,27 @@ impl Workspace {
                 (self.first_owner(id)?, owner.map(|agent| agent.name))
             }
         };
-        let addressed = self
-            .chat_agent_inputs(id)?
-            .into_iter()
-            .map(|input| (input.message_id, (input.agent_id, input.agent_name)))
-            .collect();
+        // Read attribution independently of the text eligible for excerpts.
+        let mut attribution = connection.prepare_cached(&format!(
+            "SELECT m.position, {TAKEN_BY} FROM chat_messages m
+             WHERE m.chat_id = ?1 AND m.id = ?2 AND {DELIVERED}"
+        ))?;
+        let mut addressed = HashMap::new();
+        let mut answered: HashMap<String, Vec<(i64, String)>> = HashMap::new();
+        for input in self.chat_agent_inputs(id)? {
+            let received = attribution
+                .query_row(params![id, input.message_id], |row| {
+                    Ok((row.get(0)?, row.get::<_, Option<String>>(1)?))
+                })
+                .optional()?;
+            if let Some((position, Some(turn))) = received {
+                answered
+                    .entry(turn)
+                    .or_default()
+                    .push((position, input.message_id.clone()));
+            }
+            addressed.insert(input.message_id, (input.agent_id, input.agent_name));
+        }
         Ok(Chat {
             connection,
             id,
@@ -1219,6 +1244,7 @@ impl Workspace {
             first_owner,
             handovers,
             addressed,
+            answered,
         })
     }
 
@@ -1391,7 +1417,7 @@ impl Workspace {
                 chat.message(message, chat.floor)?
                     .map(|(excerpt, _)| excerpt)
             } else if let Some(turn) = id.strip_prefix("answer:") {
-                chat.answer(turn, &[])?
+                chat.answer(turn)?
             } else {
                 None
             };

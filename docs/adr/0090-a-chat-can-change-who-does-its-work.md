@@ -38,8 +38,10 @@ still its current one.
 
 - Sessions recorded before this are filled from their Chat, which is exact
   because no Chat had changed. The session of an older Turn stays unknown and is
-  never worked out from the order of the history. Such a Turn can be branched
-  from only while the Chat is still on its Harness.
+  never worked out from the order of the history. These Turns can be branched
+  from while the Chat still has the same Harness and account binding. If a
+  recorded native session ID matches multiple accounts, editing requires an
+  unambiguous account binding.
 - The export names the Harness of each Turn and session. The account stays on
   the computer.
 - Changing who does the work is its own decision: what is carried over, what

@@ -48,7 +48,9 @@ pub use held::{HeldChatMessage, HeldMessageKind};
 pub(crate) use held::{held_ids, saved_recipient};
 pub use owner::{ChatResponsible, HandoverBlocker, HandoverBlockerCode, ResponsibleAgent};
 pub(crate) use owner::{accepted_owner, handed_inputs, handed_over, unaddressed};
-pub(crate) use recovery::{OPENING, require_not_closed_opening, require_not_opening};
+pub(crate) use recovery::{
+    CLOSED_OPENING, OPENING, require_not_closed_opening, require_not_opening,
+};
 pub use review::{HandoverReview, HandoverSection, PartVersion};
 pub use send::{HandoverPreview, HandoverWait, SendHandover, TakenBack};
 pub use sent::{HandoverGroup, HandoverSent};

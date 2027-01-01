@@ -7,7 +7,11 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use super::{NEW_DISCUSSION, THREAD_CHARS, chat::Recipient};
-use crate::chats::{UNSENT_CHAT_INPUT, addressing::quoted, handover::PENDING_OPENING};
+use crate::chats::{
+    UNSENT_CHAT_INPUT,
+    addressing::quoted,
+    handover::{CLOSED_OPENING, PENDING_OPENING},
+};
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 use crate::{ChatLink, ContextSection, ContextSectionKind, Error, Workspace};
 
@@ -207,7 +211,7 @@ impl Workspace {
              WHERE m.chat_id = ?1 AND m.position <= ?2 AND m.position >= ?3
                AND m.sub_agent_id IS NULL
                AND m.complete = 1 AND trim(m.text) <> '' AND NOT ({UNSENT_CHAT_INPUT})
-               AND NOT {PENDING_OPENING}
+               AND NOT {PENDING_OPENING} AND NOT {CLOSED_OPENING}
              ORDER BY m.position DESC"
         ))?;
         let mut rows = statement.query(params![chat_id, through, since])?;
@@ -245,6 +249,7 @@ impl Workspace {
                      WHERE m.chat_id = ?1 AND m.position < ?2 AND m.role = 'user'
                        AND m.sub_agent_id IS NULL AND m.complete = 1
                        AND trim(m.text) <> '' AND NOT ({UNSENT_CHAT_INPUT})
+                       AND NOT {PENDING_OPENING} AND NOT {CLOSED_OPENING}
                      ORDER BY m.position DESC LIMIT 1"
                 ))?
                 .query_row(params![chat_id, first_pos], |row| row.get(0))

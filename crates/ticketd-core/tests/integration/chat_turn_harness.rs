@@ -656,7 +656,7 @@ fn editing_legacy_codex_turns_never_uses_a_later_system_login() {
     let system = f.exchange("system-second", "codex", "system-thread");
     let targets = targets(&f);
     assert!(
-        targets.get(&first).is_none()
+        !targets.contains_key(&first)
             || targets.get(&first) == Some(&ChatBranchTarget::NewSession { on: work })
     );
     assert!(!targets.contains_key(&second));
@@ -680,7 +680,7 @@ fn editing_a_codex_turn_with_a_reused_native_id_never_forks_under_the_other_acco
     f.exchange("system-first", "codex", "reused-id");
     let targets = f.workspace.chat_branch_targets(&f.chat).unwrap();
     assert!(
-        targets.get(&second).is_none()
+        !targets.contains_key(&second)
             || targets.get(&second)
                 == Some(&ChatBranchTarget::Fork {
                     session: "reused-id".into(),

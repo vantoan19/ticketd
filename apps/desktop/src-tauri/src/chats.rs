@@ -5070,10 +5070,9 @@ impl Chats {
                 return Err(failed("A planning Chat stays with its day and helper."));
             }
             let targets = workspace.chat_branch_targets(&source.id)?;
-            let target = targets
-                .get(&input.message_id)
-                .cloned()
-                .ok_or_else(|| failed("This message can't be edited in a new Chat."))?;
+            let target = targets.get(&input.message_id).cloned().ok_or_else(|| {
+                failed("This message can't be edited in a new Chat. Send a new message instead.")
+            })?;
             let source_message = match workspace.chat_history_item(&source.id, &input.message_id)? {
                 Some(ChatItem::Message(message)) => message,
                 _ => return Err(failed("That message could not be found in the Chat.")),

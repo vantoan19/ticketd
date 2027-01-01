@@ -678,7 +678,7 @@ fn a_handover_that_cannot_be_written_does_not_lose_the_evidence() {
 }
 
 #[test]
-fn both_agents_start_without_their_old_sessions_and_other_guests_keep_theirs() {
+fn accepted_handoffs_retire_older_unbound_sessions_without_closing_the_destination() {
     let mut f = fixture();
     let (reviewer, security) = (f.reviewer.clone(), f.security.clone());
     f.said(None, "Fix the retry", "ordinary");
@@ -715,10 +715,7 @@ fn both_agents_start_without_their_old_sessions_and_other_guests_keep_theirs() {
         session(&mut f, Some(&reviewer)).as_deref(),
         Some("reviewer-new")
     );
-    assert_eq!(
-        session(&mut f, Some(&security)).as_deref(),
-        Some("security")
-    );
+    assert_eq!(session(&mut f, Some(&security)), None);
     assert_eq!(session(&mut f, None), None);
 
     // Handed on again, the Agent that leaves is asked back as a guest.
