@@ -12,7 +12,7 @@ use ticketd_core::{
 use crate::chat_handover_continue::{Fixture, ended, fixture, identified, started};
 
 const QUESTION: &str = "Can a retry charge twice?";
-const DEADLINE: i64 = 1_000_000;
+const DEADLINE: i64 = i64::MAX / 2;
 
 struct Asked {
     f: Fixture,
@@ -354,4 +354,56 @@ fn an_answered_chat_handed_to_a_stranger_says_nothing_of_the_question() {
 
     assert_eq!(asked.settled(2).answer.as_deref(), Some("It can."));
     assert_eq!(asked.later(), None);
+}
+
+#[test]
+fn a_waiting_advice_handoff_cannot_be_claimed_past_its_deadline() {
+    use ticketd_core::{Error, HandoverWait, SendHandover};
+
+    let mut asked = asked();
+    let to = asked.agent("Another adviser", AgentHarness::ClaudeCode, true);
+    let f = &mut asked.f;
+    let id = f
+        .workspace
+        .send_chat_handover(&SendHandover {
+            begin: BeginHandover {
+                cancel_restart: None,
+                request_id: "sent".into(),
+                chat_id: f.chat.clone(),
+                to: HandoverTo {
+                    agent_id: Some(to),
+                    ..HandoverTo::default()
+                },
+                timing: HandoverTiming::AfterTurn,
+            },
+            text: "Continue the retry investigation".into(),
+            files: Vec::new(),
+            left_out: Vec::new(),
+            edits: Vec::new(),
+            account: None,
+            desktop_access: Default::default(),
+        })
+        .unwrap()
+        .id;
+    f.observe(vec![ended("asked")]);
+    f.workspace.record_chat_release(&id).unwrap();
+    // The deadline passed before the coordinator recorded the timeout.
+    f.database()
+        .execute(
+            "UPDATE advice_attempts SET deadline_ms = 1 WHERE chat_id = ?1",
+            [&f.chat],
+        )
+        .unwrap();
+
+    let mut request = f.workspace.chat_handover_to_claim(&id).unwrap().unwrap();
+    request.request_id = "claim".into();
+    assert!(matches!(
+        f.workspace.claim_chat_handover(&request),
+        Err(Error::HandoverWaits { why: HandoverWait::Gone, message }) if message.contains("timed out")
+    ));
+    assert_eq!(
+        f.workspace.advice("advice").unwrap().state,
+        AdviceState::Asking
+    );
+    assert_eq!(f.workspace.chat_handover(&id).unwrap().draft, request.text);
 }

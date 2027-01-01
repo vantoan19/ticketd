@@ -177,6 +177,7 @@ struct Stored {
     resumed: i64,
     generation: String,
     command_id: Option<String>,
+    deadline_ms: Option<i64>,
     state: String,
 }
 
@@ -210,6 +211,7 @@ fn stored_row(row: &Row<'_>) -> rusqlite::Result<Stored> {
         generation: row.get(11)?,
         state: row.get(12)?,
         command_id: row.get(14)?,
+        deadline_ms: row.get(15)?,
     })
 }
 

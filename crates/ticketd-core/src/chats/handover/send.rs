@@ -526,19 +526,16 @@ impl Workspace {
         use HandoverWait as Wait;
         let refused = |why, message: String| Ok(Err((why, message)));
         let word = handover.word();
-        let live = kinds::live_at_begin(&self.connection, &handover.id)?;
-        let taker = kinds::Taker::of(handover);
-        // Asked again in this write: the work may have been taken back since.
-        let rule = self.kind_rule(&handover.chat_id, Some(&taker), Some(&live))?;
-        if let Some(blocker) = rule.blocker(&live) {
-            return refused(Wait::Gone, blocker.message);
-        }
         let review = match self.review_of(handover, text) {
             Ok(review) => review,
             // A deleted Agent, or one whose Harness moved.
             Err(Error::Chat(message)) => return refused(Wait::Gone, message),
             Err(error) => return Err(error),
         };
+        // Recheck the assignment in this same write, including its current deadline.
+        if let Some(blocker) = &review.blocker {
+            return refused(Wait::Gone, blocker.message.clone());
+        }
         if review.over > 0 {
             return refused(
                 Wait::Refused,

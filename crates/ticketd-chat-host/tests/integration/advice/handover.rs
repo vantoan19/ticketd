@@ -142,6 +142,13 @@ impl Fixture {
             },
         )
         .unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+            .try_into()
+            .unwrap();
+        self.now.store(now, Ordering::SeqCst);
         self.ask_lead().await;
         self.request("a1").unwrap();
         self.dispatch("turn-1").await;
