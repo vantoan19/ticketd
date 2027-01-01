@@ -9,6 +9,8 @@ const pictureSchema = lazySchema(() =>
     z.object({ status: z.literal("ready"), url: z.string() }),
     z.object({ status: z.literal("later") }),
     z.object({ status: z.literal("unavailable") }),
+    z.object({ status: z.literal("unsupported") }),
+    z.object({ status: z.literal("stuck") }),
   ]),
 );
 

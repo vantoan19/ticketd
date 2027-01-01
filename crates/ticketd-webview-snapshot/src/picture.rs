@@ -21,6 +21,8 @@ const DRAW_POLL: Duration = Duration::from_millis(20);
 /// How long one question to the page may go unanswered before it is asked again: a
 /// question put while the document is being replaced may never be answered.
 const ANSWER_TIMEOUT: Duration = Duration::from_millis(500);
+/// A page that has said nothing for this long hangs its own thread.
+const HUNG_AFTER: Duration = Duration::from_secs(3);
 const BLANK: &str = "about:blank";
 /// A window can drop an address it is sent to while it is still leaving a page, and
 /// the next document can keep the old theme. What has not arrived by now is sent again.
@@ -236,10 +238,12 @@ impl<R: Runtime> PictureWindow<R> {
         let wanted = format!("\"{wanted}\"");
         let mut stage = "no answer";
         let mut sent = Instant::now();
+        let mut heard = Instant::now();
         loop {
             // A page that hangs its own thread never answers.
             let left = DRAW_TIMEOUT.saturating_sub(started.elapsed());
             if let Some(answer) = self.ask(script, left.min(ANSWER_TIMEOUT)).await? {
+                heard = Instant::now();
                 if answer == wanted {
                     return Ok(());
                 }
@@ -254,6 +258,10 @@ impl<R: Runtime> PictureWindow<R> {
                 }
             }
             if started.elapsed() >= DRAW_TIMEOUT {
+                // Also one that answered while it loaded and then stopped answering.
+                if heard.elapsed() >= HUNG_AFTER {
+                    stage = "no answer";
+                }
                 return Err(Missed::NotDrawn(stage));
             }
             tokio::time::sleep(DRAW_POLL).await;

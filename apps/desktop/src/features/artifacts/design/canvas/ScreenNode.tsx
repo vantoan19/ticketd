@@ -92,7 +92,7 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
   const { item, here, state, session, comments, marks } = data;
   const canvas = useContext(CanvasContext)!;
   const ready = state === "ready";
-  const { url, unavailable } = useScreenPicture(
+  const { url, unavailable, why } = useScreenPicture(
     ready ? canvas.pictures : null,
     item.id,
     data.width,
@@ -102,8 +102,21 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
   const { report } = canvas;
   const pictured = url !== null;
   useEffect(() => {
-    report(item.id, unavailable ? "unavailable" : pictured ? "ready" : "none");
-  }, [report, item.id, unavailable, pictured]);
+    if (why === "unsupported") report(item.id, why);
+    else
+      report(
+        item.id,
+        unavailable ? "unavailable" : pictured ? "ready" : "none",
+      );
+  }, [report, item.id, unavailable, why, pictured]);
+  // A page that hangs would stop all of ticketd, so only the person runs it.
+  const stuck = why === "stuck";
+  const none =
+    stuck || (unavailable && why === null)
+      ? stuck
+        ? "This page stopped responding. Play still runs it."
+        : "No picture of this screen."
+      : null;
   return (
     <div
       className="design-screen"
@@ -176,7 +189,14 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
         {url && <img src={url} alt="" draggable={false} />}
         {!url && (
           <span className="design-screen-blank">
-            {state === "ready" || state === "loading" ? (
+            {ready && none ? (
+              <>
+                <DesktopIcon name="Frame" />
+                <span className="design-screen-words" data-keep-size="">
+                  {none}
+                </span>
+              </>
+            ) : state === "ready" || state === "loading" ? (
               <>
                 <i />
                 <i />
@@ -196,7 +216,7 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
             )}
           </span>
         )}
-        {data.live && ready && session && (
+        {data.live && ready && !stuck && session && (
           <LivePage
             key={data.liveKey}
             session={session}

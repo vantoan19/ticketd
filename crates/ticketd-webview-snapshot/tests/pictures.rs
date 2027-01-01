@@ -20,6 +20,7 @@ canvas{position:fixed;left:100px;top:100px}</style><canvas width=200 height=100>
 c.fillStyle='#f00';c.fillRect(0,0,200,100)})</script>";
 const UNFINISHED: &str = "<!doctype html><p>Waiting</p><img src=/never>";
 const TIMED: u32 = 20;
+const HUNG: &str = "<!doctype html><p>Busy</p><script>onload=()=>{for(;;){}}</script>";
 
 /// Pages of a Design with one thing wrong each, and what a look says about them.
 const BROKEN: [(&str, &str, &[DesignFaultKind]); 4] = [
@@ -183,6 +184,13 @@ async fn check(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
             ));
         }
     }
+    // A page that hangs its own thread is told apart: it is not drawn for ever.
+    let hung = PictureWindow::open(app, "design-pictures-hung")?;
+    match hung.picture(&shot("hung", false)?).await {
+        Err(Missed::NotDrawn("no answer")) => {}
+        other => return Err(format!("a hung page gave {:?}", other.map(|png| png.len()))),
+    }
+    drop(hung);
     let good = GOOD.map(|(name, _)| (name, &[] as &[DesignFaultKind]));
     for (name, expected) in BROKEN
         .map(|(name, _, kinds)| (name, kinds))
@@ -264,6 +272,7 @@ fn serve() -> String {
             let body = match path {
                 Some("/page") => PAGE,
                 Some("/unfinished") => UNFINISHED,
+                Some("/hung") => HUNG,
                 Some("/never") => {
                     held.push(stream);
                     continue;

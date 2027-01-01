@@ -260,7 +260,7 @@ export function DesignBoard({
     );
   }, []);
   const unpictured =
-    !pictures || Object.values(arrived).includes("unavailable");
+    !pictures || Object.values(arrived).includes("unsupported");
 
   const rest = camera.rest;
   const liveHere = useSettled(here);
@@ -388,7 +388,10 @@ export function DesignBoard({
   // Pictures that take long are counted, so an empty frame is not a mystery.
   // Only the screens in sight: far ones are not asked for.
   const counted = laid.screens.filter(
-    (each) => shown?.has(each.id) && ready(each.id),
+    (each) =>
+      shown?.has(each.id) &&
+      ready(each.id) &&
+      arrived[each.id] !== "unavailable",
   );
   const pictured = counted.filter(
     (each) => arrived[each.id] === "ready",

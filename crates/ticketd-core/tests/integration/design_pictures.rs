@@ -212,3 +212,42 @@ fn a_removal_heard_of_drops_the_old_picture_once_and_keeps_the_new_one() {
     assert_eq!(kept(&workspace, &saved, &pay), Some(b"bare".to_vec()));
     assert_eq!(kept(&workspace, &saved, &pay), Some(b"bare".to_vec()));
 }
+
+#[test]
+fn a_file_that_has_not_arrived_is_told_apart_from_one_that_is_not_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&database).unwrap();
+    let (saved, style) = styled(&mut workspace, dir.path());
+    let locator = workspace.attachment(&style).unwrap().locator;
+    fs::remove_file(
+        dir.path()
+            .join("workspace.sqlite3.attachments")
+            .join(locator),
+    )
+    .unwrap();
+
+    let (_, session) = workspace
+        .open_artifact_html_preview(&saved.id, &saved.version.id)
+        .unwrap();
+
+    assert!(session.awaits("look.css"));
+    assert!(!session.awaits("index.html"));
+    assert!(!session.awaits("logo.png"));
+    assert!(session.holds("index.html"));
+    assert!(!session.holds("logo.png"));
+    let never = |workspace: &Workspace| {
+        workspace
+            .design_never_pictured(&saved.id, &saved.version.id)
+            .unwrap()
+    };
+    assert!(!never(&workspace));
+    // A removed File is not waited for: the screen is drawn without it.
+    quarantined_elsewhere(&database, &style);
+    let (_, session) = workspace
+        .open_artifact_html_preview(&saved.id, &saved.version.id)
+        .unwrap();
+    assert!(!session.awaits("look.css"));
+    quarantined_elsewhere(&database, &saved.version.members[0].file_id);
+    assert!(never(&workspace));
+}

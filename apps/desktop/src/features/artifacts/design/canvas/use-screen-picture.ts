@@ -12,7 +12,7 @@ export function useScreenPicture(
   screen: string,
   width: number | null,
 ) {
-  const { url, unavailable } = useDesignPicture(width ? source : null, {
+  const { url, unavailable, why } = useDesignPicture(width ? source : null, {
     screen,
     width: width ?? 0,
     // Pictures of screens out of sight are not kept in memory.
@@ -31,5 +31,5 @@ export function useScreenPicture(
     };
   }, [url]);
   if (!width && decoded !== null) setDecoded(null);
-  return { url: width ? decoded : null, unavailable };
+  return { url: width ? decoded : null, unavailable, why };
 }

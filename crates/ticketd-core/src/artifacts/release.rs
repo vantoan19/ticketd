@@ -243,7 +243,7 @@ const IS_RELEASED_BEFORE_DISCUSSIONS_SQL: &str = "SELECT EXISTS(
           WHERE p.artifact_id = r.artifact_id AND p.version_id = r.version_id)
 )";
 
-pub(super) fn is_released(connection: &Connection, version_id: &str) -> Result<bool, Error> {
+pub(crate) fn is_released(connection: &Connection, version_id: &str) -> Result<bool, Error> {
     match connection.prepare_cached(IS_RELEASED_SQL) {
         Ok(mut stmt) => Ok(stmt.query_row([version_id], |row| row.get(0))?),
         Err(
