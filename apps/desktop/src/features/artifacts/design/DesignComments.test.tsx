@@ -893,6 +893,18 @@ describe("comments on a Design", () => {
     screen.getByText("Chats about Checkout");
   });
 
+  it("lets the wheel scroll the field and a box, and still zooms from them", async () => {
+    backend();
+    mocked = true;
+    open(marks());
+    const asked = await field();
+    // False when the canvas took the wheel for itself.
+    expect(fireEvent.wheel(asked, { deltaY: 40 })).toBe(true);
+    expect(fireEvent.wheel(asked, { deltaY: -40, ctrlKey: true })).toBe(false);
+    const { words } = await boxOnPay();
+    expect(fireEvent.wheel(words, { deltaY: 40 })).toBe(true);
+  });
+
   it("opens the chosen Chat from the end of the field's list", async () => {
     backend();
     mocked = true;

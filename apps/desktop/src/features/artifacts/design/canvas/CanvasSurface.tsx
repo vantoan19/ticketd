@@ -294,11 +294,20 @@ export function CanvasSurface({
     if (!element || still) return;
     const wheel = (event: WheelEvent) => {
       const target = event.target as Element;
+      const zooms = event.ctrlKey || event.metaKey;
       // A panel over the canvas scrolls its own list.
       if (target.closest(".canvas-panel")) return;
+      // So does what floats over it: a thread, the field, the time line. What a
+      // screen carries with it moves with the canvas.
+      if (
+        !zooms &&
+        target.closest("[data-float]") &&
+        !target.closest(".react-flow__node")
+      )
+        return;
       event.preventDefault();
       event.stopPropagation();
-      if (event.ctrlKey || event.metaKey) {
+      if (zooms) {
         const box = element.getBoundingClientRect();
         latest.current.zoomAt(
           { x: event.clientX - box.left, y: event.clientY - box.top },
