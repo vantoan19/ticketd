@@ -1928,3 +1928,68 @@ fn a_converted_type_tag_keeps_its_project_override_through_copy_and_undo() {
     assert_eq!(placed.ticket_type.unwrap().id, bug.id);
     assert_eq!(placed.place.unwrap().step.id, BUG_QUEUE);
 }
+
+#[test]
+fn restoring_a_project_copy_reviews_the_original_step_and_undo_brings_the_copy_back() {
+    let (dir, mut workspace) = work();
+    let studio = workspace
+        .create_project("Studio", dir.path().to_str().unwrap())
+        .unwrap();
+    configure_bug_workflow(&mut workspace);
+    let ticket = workspace
+        .create_ticket_with_patch("Studio bug", Some(&studio.id), None, patch(Some("Bug")))
+        .unwrap();
+    let copy = setup_request(serde_json::json!([
+        { "kind": "copy_project_workflow", "project": studio.id, "workflow": FIXING,
+          "edits": [{ "kind": "save_step", "id": BUG_QUEUE, "entries": { "name": "Studio inbox" } }] }
+    ]));
+    applied(workspace.change_setup("copy-for-restore", &copy).unwrap());
+    let edited = workspace
+        .show_ticket(&ticket.reference)
+        .unwrap()
+        .place
+        .unwrap();
+    assert_eq!(edited.step.name, "Studio inbox");
+    let mut restore = setup_request(serde_json::json!([
+        { "kind": "restore_workspace_workflow", "project": studio.id, "workflow": FIXING }
+    ]));
+    let SetupAnswer::Review(preview) = workspace
+        .change_setup("review-studio-restore", &restore)
+        .unwrap()
+    else {
+        panic!("restoring a used copy asks how its tickets should move");
+    };
+    assert_eq!(preview.mappings[0].source.id, edited.step.id);
+    assert_eq!(preview.mappings[0].suggested.id, BUG_QUEUE);
+    restore.basis = Some(preview.basis);
+    let restored = applied(
+        workspace
+            .change_setup("apply-studio-restore", &restore)
+            .unwrap(),
+    );
+    assert_eq!(
+        workspace
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .place
+            .unwrap()
+            .step
+            .id,
+        BUG_QUEUE
+    );
+    assert_eq!(
+        workspace
+            .undo_setup("undo-studio-restore", &restored.change)
+            .unwrap()
+            .restored_tickets,
+        1
+    );
+    assert_eq!(
+        workspace
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .place
+            .unwrap(),
+        edited
+    );
+}
