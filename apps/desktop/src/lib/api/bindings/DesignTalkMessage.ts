@@ -20,7 +20,11 @@ words: string | null,
 /**
  * The Chat is in the Trash, so the words stay there.
  */
-trashed: boolean, pins: Array<DesignTalkPin>, 
+trashed: boolean, 
+/**
+ * The names of the pictures and other files that went along.
+ */
+attachments: Array<string>, pins: Array<DesignTalkPin>, 
 /**
  * Where words typed on the canvas were pinned.
  */
