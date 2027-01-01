@@ -6323,7 +6323,10 @@ review_decision: dismissed changed_at deferred_until
                 "project_status: project name status_kind color position default trashed workspace\n",
                 "project_status: project name status_kind color position default trashed workspace\nticket_type: key name about icon color position description agent instructions trashed\n",
             )
-            .replace("source_provider_icon_svg\n", "source_provider_icon_svg type\n");
+            .replace(
+                "source_provider_icon_svg group_values\n",
+                "source_provider_icon_svg group_values type\n",
+            );
         assert_ne!(format_21, format_20);
         assert_ne!(format_24, format_23);
         assert_eq!(LATEST_FILE_FORMAT, 25);

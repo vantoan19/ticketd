@@ -4,14 +4,15 @@
 
 use ticketd_core::{
     FieldType, MarkdownExportSource, ProjectStatus, ProjectStatusEdit, ProjectStatuses, Status,
-    StatusPlace, SyncKind, SyncRecord, SyncValue, TicketPatch, TicketTagColor, Workspace,
+    StatusPlace, SyncKind, SyncRecord, SyncValue, TicketPatch, TicketTagColor, TypeEntries,
+    Workspace,
     sync::{
         SyncChoice, SyncResolution,
         remote::{RemoteKey, RemoteKind, RemoteStorage},
     },
 };
 
-use crate::support::sync_desks::Devices;
+use crate::{support::sync_desks::Devices, ticket_type_sync::create_type};
 
 /// Two desktops that share the Project "Press kit".
 struct Two {
@@ -296,6 +297,11 @@ fn a_stranded_status_keeps_a_pending_ticket_type_removal() {
     two.add(0, "Drafting", Status::InProgress);
     let reference = two.ticket(0, "Film the reel");
     two.change(0, &reference, named("Drafting"));
+    let type_id = create_type(
+        &mut two.devices.workspaces[0],
+        "Video",
+        TypeEntries::default(),
+    );
     two.settle(FIRST);
     let id = two.devices.workspaces[0]
         .show_ticket(&reference)
@@ -303,26 +309,24 @@ fn a_stranded_status_keeps_a_pending_ticket_type_removal() {
         .id;
     let key = RemoteKey::new(RemoteKind::Ticket, &id);
     let (_, untyped) = two.devices.desks.file(&key);
-    let mut typed = SyncRecord::parse(std::str::from_utf8(&untyped).unwrap()).unwrap();
-    typed.fields.insert(
-        "type".into(),
-        SyncValue::Text("00000000-0000-4000-8000-000000000001".into()),
+    two.change(
+        0,
+        &reference,
+        TicketPatch {
+            ticket_type: Some(Some("Video".into())),
+            ..Default::default()
+        },
     );
-    let write_record = |two: &Two, key: &RemoteKey, record: &SyncRecord| {
-        let (version, _) = two.devices.desks.file(key);
-        two.devices
-            .remote
-            .write(
-                &two.devices.folder,
-                key,
-                &record.display_name(),
-                Some(&version),
-                &mut Cursor::new(record.to_markdown()),
-            )
-            .unwrap();
-    };
-    write_record(&two, &key, &typed);
     two.settle(FIRST);
+    assert_eq!(
+        two.devices.workspaces[1]
+            .show_ticket(&reference)
+            .unwrap()
+            .ticket_type
+            .unwrap()
+            .id,
+        type_id
+    );
 
     two.change(
         0,
@@ -336,6 +340,18 @@ fn a_stranded_status_keeps_a_pending_ticket_type_removal() {
         .remote
         .write_unseen_before_next_update(&key, &untyped);
     two.devices.sync(0);
+    // The outgoing title write displaced the untyped revision. Its removal
+    // has merged locally, but won't be published until the following pass.
+    let (_, content) = two.devices.desks.file(&key);
+    let written = SyncRecord::parse(std::str::from_utf8(&content).unwrap()).unwrap();
+    assert_eq!(written.fields["type"], SyncValue::Text(type_id));
+    assert!(
+        two.devices.workspaces[0]
+            .show_ticket(&reference)
+            .unwrap()
+            .ticket_type
+            .is_none()
+    );
 
     let status_id = two
         .own(0)
@@ -345,12 +361,21 @@ fn a_stranded_status_keeps_a_pending_ticket_type_removal() {
         .id
         .unwrap();
     let status_key = RemoteKey::new(RemoteKind::ProjectStatus, &status_id);
-    let (_, content) = two.devices.desks.file(&status_key);
+    let (version, content) = two.devices.desks.file(&status_key);
     let mut trashed = SyncRecord::parse(std::str::from_utf8(&content).unwrap()).unwrap();
     trashed
         .fields
         .insert("trashed".into(), SyncValue::Flag(true));
-    write_record(&two, &status_key, &trashed);
+    two.devices
+        .remote
+        .write(
+            &two.devices.folder,
+            &status_key,
+            &trashed.display_name(),
+            Some(&version),
+            &mut Cursor::new(trashed.to_markdown()),
+        )
+        .unwrap();
 
     two.devices.sync(0);
     assert_eq!(
@@ -358,8 +383,19 @@ fn a_stranded_status_keeps_a_pending_ticket_type_removal() {
         is(Status::InProgress, "In progress")
     );
     let (_, content) = two.devices.desks.file(&key);
-    let published = SyncRecord::parse(std::str::from_utf8(&content).unwrap()).unwrap();
+    let content = std::str::from_utf8(&content).unwrap();
+    let published = SyncRecord::parse(content).unwrap();
     assert!(!published.fields.contains_key("type"));
+    let original_format = std::str::from_utf8(&untyped)
+        .unwrap()
+        .lines()
+        .find(|line| line.starts_with("format: "))
+        .unwrap();
+    assert!(content.lines().any(|line| line == original_format));
+    assert_eq!(
+        published.fields["project_status"],
+        SyncValue::Text(status_id)
+    );
     assert_eq!(
         published.fields["title"],
         SyncValue::Text("Film the opening".into())

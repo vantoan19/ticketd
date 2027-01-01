@@ -318,6 +318,17 @@ impl StoredWorktree {
             || folder.canonicalize().as_ref().ok() == Some(&self.worktree.path)
     }
 
+    pub(super) fn execution_folder_admissible(&self, allow_recovery: bool) -> bool {
+        self.worktree.still_at_original_folder(&self.creation)
+            || (allow_recovery
+                && (is_absent(&self.worktree.path).unwrap_or(false)
+                    || self
+                        .creation
+                        .restoring
+                        .as_ref()
+                        .is_some_and(|intent| intent.identity.matches(&self.worktree.path))))
+    }
+
     fn with_available_checkout(mut self) -> ManagedWorktree {
         self.worktree.availability = WorktreeAvailability::Available;
         self.worktree

@@ -1462,6 +1462,7 @@ impl Workspace {
                 },
             );
         }
+        let title = non_empty_title(title)?;
         write_scope::run(&self.connection, |scope| {
             let ticket = create(scope, title, project_id, plan_id)?;
             crate::chats::auto_link::record_write(
@@ -1485,6 +1486,8 @@ impl Workspace {
         plan_id: Option<&str>,
         mut patch: TicketPatch,
     ) -> Result<Ticket, Error> {
+        let title = non_empty_title(title)?;
+        patch.title.as_deref().map(non_empty_title).transpose()?;
         write_scope::run(&self.connection, |scope| {
             let created = create(scope, title, project_id, plan_id)?;
             if let Some(name) = patch.ticket_type.clone().flatten() {

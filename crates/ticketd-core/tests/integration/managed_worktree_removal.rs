@@ -253,8 +253,27 @@ fn chat_folder_recovery_rejects_a_replaced_original_worktree() {
     let (mut workspace, source, checkout) = removal_fixture(&temp);
     let chat = chat_in_worktree(&mut workspace, &checkout);
     let moved = temp.path().join("retained-checkout");
+    let can_start = || {
+        (
+            workspace.chat_can_request_execution_folder(&chat).unwrap(),
+            workspace
+                .chat_can_request_execution_folder_batch(std::slice::from_ref(&chat))
+                .unwrap()[&chat.id],
+        )
+    };
+    assert_eq!(can_start(), (true, true));
     std::fs::rename(&checkout.path, &moved).unwrap();
+    assert_eq!(can_start(), (true, true));
+
     std::fs::create_dir(&checkout.path).unwrap();
+    let replacement = checkout.path.join("keep.txt");
+    std::fs::write(&replacement, "unrelated data").unwrap();
+    assert_eq!(can_start(), (false, false));
+    assert!(workspace.prepare_chat_execution_folder(&chat).is_err());
+    assert_eq!(
+        std::fs::read_to_string(replacement).unwrap(),
+        "unrelated data"
+    );
     let recovered = workspace
         .set_chat_execution_folder(&chat.id, source.to_str().unwrap(), false)
         .unwrap();

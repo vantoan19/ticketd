@@ -376,10 +376,26 @@ fn an_empty_title_or_tag_is_refused_at_once_even_while_another_connection_holds_
         workspace.create_ticket("  "),
         Err(Error::EmptyTitle)
     ));
+    assert!(matches!(
+        workspace.create_ticket_with_patch(
+            "  ",
+            None,
+            None,
+            TicketPatch {
+                ticket_type: Some(Some("Bug".into())),
+                ..Default::default()
+            },
+        ),
+        Err(Error::EmptyTitle)
+    ));
     let blank_title = TicketPatch {
         title: Some(" ".into()),
         ..Default::default()
     };
+    assert!(matches!(
+        workspace.create_ticket_with_patch("Valid initial title", None, None, blank_title.clone()),
+        Err(Error::EmptyTitle)
+    ));
     assert!(matches!(
         workspace.change_ticket(&ticket, blank_title),
         Err(Error::EmptyTitle)
