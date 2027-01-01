@@ -193,7 +193,9 @@ test.each([true, false])(
       ],
     });
     fireEvent.click(screen.getByRole("button", { name: "Stop", exact: true }));
-    await screen.findByText("You stopped this turn. Edits already made are kept.");
+    await screen.findByText(
+      "You stopped this turn. Edits already made are kept.",
+    );
     const results = within(
       await screen.findByRole("group", { name: "Turn results" }),
     );
