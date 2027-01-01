@@ -264,7 +264,10 @@ fn a_comment_keeps_one_number_and_the_agent_reads_that_one() {
         .workspace
         .design_changes_message("second", &changes)
         .unwrap();
-    assert!(words.ends_with("\n2. Say the total\n3. Green"), "{words}");
+    assert!(
+        words.ends_with("\n2. Say the total (Say the total, Bag)\n3. Green (Green, Bag)"),
+        "{words}"
+    );
     let message = desk
         .workspace
         .save_chat_input(Some("second"), &desk.chat, &words)
