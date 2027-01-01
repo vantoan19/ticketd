@@ -539,3 +539,75 @@ test("switching from a live tab to a kept-version tab while the live response re
 
   await expectOpenAndExport(KEPT_TARGET, "report-v1.txt");
 });
+
+test("a Plan's file tab compares its kept and current versions without closing the tab", async () => {
+  const currentId = "rev-current";
+  const before = "# print --color";
+  const now = "# print --plain";
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const id = (args as { id?: string } | undefined)?.id;
+    if (command === "attachment_workspace_id") return WORKSPACE_ID;
+    if (command === "resolve_attachment_uri")
+      return { ...keptSnapshot, kept_version: keptRevision };
+    if (command === "attachment_history" && id === FILE_ID)
+      return [
+        {
+          ...keptRevision,
+          id: currentId,
+          label: null,
+          current: true,
+          filename: currentFile.original_filename,
+        },
+        keptRevision,
+      ];
+    if (command === "attachment_preview") {
+      const payload = id === KEPT_TARGET ? keptSnapshot : currentFile;
+      return {
+        ...textPreview(payload, ""),
+        text: { total_bytes: 16, shown_bytes: 16, partial: false },
+      };
+    }
+    if (command === "attachment_text")
+      return new TextEncoder().encode(id === KEPT_TARGET ? before : now);
+    return bridgeDefault(command, args as { id?: string });
+  });
+  const { store } = renderPanel({ kind: "plan", id: "plan-compare" });
+  act(() => {
+    store.open({
+      kind: "attachment",
+      title: "Kept report",
+      target: { uri: KEPT_URI },
+    });
+  });
+  const history = await within(activePane()).findByRole(
+    "button",
+    { name: "History" },
+    { timeout: 1500 },
+  );
+  fireEvent.click(history);
+  const compare = await within(activePane()).findByRole("button", {
+    name: "Compare",
+  });
+  fireEvent.click(compare);
+  const group = await within(activePane()).findByRole("group", {
+    name: "File comparison",
+  });
+  const beforeText = await within(group).findByRole("region", {
+    name: "Before text",
+  });
+  const nowText = within(group).getByRole("region", { name: "Now text" });
+  expect(beforeText.textContent).toBe(before);
+  expect(beforeText.querySelector("del")?.textContent).toBe("--color");
+  expect(nowText.textContent).toBe(now);
+  expect(nowText.querySelector("ins")?.textContent).toBe("--plain");
+  expect(invoke).toHaveBeenCalledWith("attachment_text", {
+    workspace: WORKSPACE_ID,
+    id: `${FILE_ID}~${currentId}`,
+  });
+  expect(document.activeElement).toBe(group);
+  fireEvent.keyDown(group, { key: "Escape" });
+  expect(
+    within(activePane()).queryByRole("group", { name: "File comparison" }),
+  ).toBeNull();
+  expect(document.activeElement).toBe(compare);
+});
