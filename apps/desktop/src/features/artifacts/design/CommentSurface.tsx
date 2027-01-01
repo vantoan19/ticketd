@@ -100,10 +100,14 @@ export function CommentSurface({
   // The page may still be loading, so it is asked again when it has.
   useEffect(() => {
     const element = frame.current;
-    const request = () => ask.current();
+    // Version history can replace the live page before its ref update reaches us.
+    if (!element?.isConnected) return;
+    const request = () => {
+      if (element.isConnected) ask.current();
+    };
     request();
-    element?.addEventListener("load", request);
-    return () => element?.removeEventListener("load", request);
+    element.addEventListener("load", request);
+    return () => element.removeEventListener("load", request);
   }, [frame]);
 
   const at = (event: PointerEvent<HTMLElement>) => {
