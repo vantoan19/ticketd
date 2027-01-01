@@ -2150,7 +2150,7 @@ pub struct Chats {
     ticket_starts: tokio::sync::Mutex<()>,
     planning_starts: tokio::sync::Mutex<()>,
     #[cfg(test)]
-    planning_now: Mutex<Option<chrono::DateTime<Local>>>,
+    planning_now: Mutex<Option<chrono::DateTime<chrono::Local>>>,
     #[cfg(test)]
     planning_finish_attempts: AtomicU64,
     /// Planning Turns of handoffs that are already followed.
