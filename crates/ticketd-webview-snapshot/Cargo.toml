@@ -1,6 +1,6 @@
 [package]
 name = "ticketd-webview-snapshot"
-description = "Asks a Browser tab's web engine for a picture of its page"
+description = "Asks a web engine for a picture of a Browser tab's page or of a Design's screen"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -45,7 +45,7 @@ export function useRestView(canvas: Element | null) {
   );
 }
 
-/** v9's distances on the glass, between the part, the box and the canvas edges. */
+/** Distances on the glass, between the part, the box and the canvas edges. */
 const BESIDE = 40;
 const LEFT = 16;
 const EDGE = 12;

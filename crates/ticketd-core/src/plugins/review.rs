@@ -2,7 +2,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
-use super::{Folder, ProgramPreview, ServerEntry, registry::connection_fingerprint};
+use std::path::Path;
+
+use ticketd_source_sdk::ItemName;
+
+use super::{Folder, ProgramPreview, ServerEntry, logo, registry::connection_fingerprint};
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Serialize)]
@@ -19,6 +23,10 @@ pub struct PluginReview {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     pub previous: Option<PluginIdentity>,
     pub changed_files: usize,
+    /// The plugin's own logo was added, replaced or removed.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub logo_changed: bool,
     pub servers: Vec<ServerChanges>,
 }
 
@@ -35,6 +43,21 @@ pub struct ServerChanges {
     #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub reconnect: bool,
+    /// The server's own logo was added, replaced or removed.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub logo_changed: bool,
+    /// What its ticket source calls its items, before and after.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    pub items: Option<ItemsChange>,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Serialize)]
+pub struct ItemsChange {
+    pub before: Option<ItemName>,
+    pub after: Option<ItemName>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -56,6 +79,7 @@ impl PluginReview {
     pub(super) fn between(
         before: &Folder,
         after: &Folder,
+        (before_root, after_root): (&Path, &Path),
         changed_files: usize,
         approved_connections: &BTreeMap<String, [u8; 32]>,
     ) -> Self {
@@ -70,12 +94,25 @@ impl PluginReview {
             .filter_map(|name| {
                 let before = before.servers.iter().find(|server| server.name == name);
                 let after = after.servers.iter().find(|server| server.name == name);
-                ServerChanges::between(name, before, after, approved_connections.get(name))
+                // An image is compared by what it shows, so a renamed file
+                // with the same picture is no change.
+                let logo_changed = before
+                    .and_then(|server| logo::server_images(before_root, server))
+                    != after.and_then(|server| logo::server_images(after_root, server));
+                ServerChanges::between(
+                    name,
+                    before,
+                    after,
+                    logo_changed,
+                    approved_connections.get(name),
+                )
             })
             .collect();
         Self {
             previous: None,
             changed_files,
+            logo_changed: logo::images(before_root, before.logo.as_ref())
+                != logo::images(after_root, after.logo.as_ref()),
             servers,
         }
     }
@@ -86,6 +123,7 @@ impl ServerChanges {
         name: &str,
         before: Option<&ServerEntry>,
         after: Option<&ServerEntry>,
+        logo_changed: bool,
         approved_connection: Option<&[u8; 32]>,
     ) -> Option<Self> {
         let reconnect = before.zip(after).is_some_and(|(_, candidate)| {
@@ -125,6 +163,15 @@ impl ServerChanges {
             before: before_program,
             after: after_program,
         });
+        let items = |server: Option<&ServerEntry>| {
+            server
+                .and_then(|server| server.tickets.as_ref())
+                .and_then(|tickets| tickets.items.clone())
+        };
+        let items = (items(before) != items(after)).then(|| ItemsChange {
+            before: items(before),
+            after: items(after),
+        });
         if changed_tools.is_empty()
             && new_tools.is_empty()
             && removed_tools.is_empty()
@@ -132,6 +179,8 @@ impl ServerChanges {
             && removed_hosts.is_empty()
             && command.is_none()
             && !reconnect
+            && !logo_changed
+            && items.is_none()
         {
             return None;
         }
@@ -144,6 +193,8 @@ impl ServerChanges {
             removed_hosts,
             command,
             reconnect,
+            logo_changed,
+            items,
         })
     }
 }

@@ -58,6 +58,7 @@ function readTool(
     choice,
     review: null,
     always_at: null,
+    service_changed: false,
   };
 }
 
@@ -210,6 +211,137 @@ test("an ended sign-in says when the service ended it and offers one next step",
   ).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
   expect(onReconnect).toHaveBeenCalledOnce();
+});
+
+const jira: PluginConnector = {
+  ...notion,
+  id: "atlassian",
+  name: "Jira and Confluence",
+};
+
+test("a tool the service changed says so, counts them and offers one next step", async () => {
+  mockTools([
+    {
+      ...readTool("getJiraIssue", "allow", "atlassian"),
+      service_changed: true,
+    },
+    readTool("searchJiraIssuesUsingJql", "allow", "atlassian"),
+  ]);
+  const onReconnect = vi.fn();
+  renderDetails(jira, vi.fn(), { onReconnect });
+
+  expect(
+    await screen.findByText(
+      "Atlassian changed 1 tool. Agents can’t use it until you connect again.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText(/ended this sign-in/)).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: /^Open Jira and Confluence/ }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Connect again" }));
+  expect(onReconnect).toHaveBeenCalledOnce();
+
+  fireEvent.click(screen.getByRole("button", { name: "Read" }));
+  expect(
+    screen.getByText("Atlassian changed this tool. Connect again to use it."),
+  ).toBeTruthy();
+  expect(screen.getAllByText(/changed this tool/)).toHaveLength(1);
+});
+
+test("a sign-in that lasts for this session gets the notice and the row too", async () => {
+  mockTools([
+    {
+      ...readTool("getJiraIssue", "allow", "atlassian"),
+      service_changed: true,
+    },
+  ]);
+  renderDetails({ ...jira, status: "session_only" });
+
+  expect(
+    await screen.findByText(
+      "Atlassian changed 1 tool. Agents can’t use it until you connect again.",
+    ),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Read" }));
+  expect(
+    screen.getByText("Atlassian changed this tool. Connect again to use it."),
+  ).toBeTruthy();
+});
+
+test("several changed tools are counted and named as them", async () => {
+  mockTools(
+    ["getJiraIssue", "searchJiraIssuesUsingJql"].map((tool) => ({
+      ...readTool(tool, "allow", "atlassian"),
+      service_changed: true,
+    })),
+  );
+  renderDetails(jira);
+
+  expect(
+    await screen.findByText(
+      "Atlassian changed 2 tools. Agents can’t use them until you connect again.",
+    ),
+  ).toBeTruthy();
+});
+
+test("an ended sign-in comes first and the changed tools add no second notice", async () => {
+  mockTools([
+    {
+      ...readTool("getJiraIssue", "allow", "atlassian"),
+      service_changed: true,
+    },
+  ]);
+  renderDetails({
+    ...jira,
+    status: "sign_in_again",
+    sign_in_ended_at: "2026-12-25T12:00:00Z",
+  });
+
+  await screen.findByText(/Atlassian ended this sign-in on Dec 25/);
+  expect(screen.queryByText(/changed 1 tool/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Connect again" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Sign in again" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Read" }));
+  expect(screen.queryByText(/Connect again to use it/)).toBeNull();
+});
+
+test("after connecting again the notice is gone and the tool waits for a choice as before", async () => {
+  mockTools([
+    {
+      ...readTool("getJiraIssue", "block", "atlassian"),
+      review: "changed",
+    },
+  ]);
+  renderDetails(jira);
+
+  await screen.findByRole("button", { name: "Read" });
+  expect(screen.queryByText(/changed 1 tool/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Connect again" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Read" }));
+  expect(
+    screen.getByText("This tool changed. Blocked until you choose."),
+  ).toBeTruthy();
+});
+
+test("a plugin a person added shows the same notice with its own name", async () => {
+  mockTools([
+    {
+      ...readTool("print_job", "allow", "plugin:printers:jobs"),
+      service_changed: true,
+    },
+  ]);
+  renderDetails({
+    ...notion,
+    id: "plugin:printers:jobs" as PluginConnector["id"],
+    name: "Print jobs",
+  });
+
+  expect(
+    await screen.findByText(
+      "Print jobs changed 1 tool. Agents can’t use it until you connect again.",
+    ),
+  ).toBeTruthy();
 });
 
 test("Disconnect asks first, says what stays, and reports the updated connector", async () => {

@@ -165,16 +165,16 @@ first.
 
 In a ticketd Chat, `ticketd design look ARTIFACT_ID` pictures the screens you
 added or changed, from your folder if you opened the Design, and names faults.
-Before you finish, open the pictures, fix what is wrong and look again. With a dark theme or for single screens, such as
+The person sees a screen from its first look, so look after each one, not at
+the end. Open the pictures, fix what is wrong and look again. With a dark theme or for single screens, such as
 those in `next`, use
 `ticketd design look ARTIFACT_ID --dark --screen SCREEN_ID`.
 
 ## Final check
 
-1. Every page is in the list and every state opens from its address.
-2. Saving printed no `design_problem` or `design_left_out`; if it did, fix that
+1. Saving printed no `design_problem` or `design_left_out`; if it did, fix that
    and save again.
-3. `ticketd artifact check ARTIFACT_ID` prints `"complete":true`.
+2. `ticketd artifact check ARTIFACT_ID` prints `"complete":true`.
 
 ```sh
 ticketd artifact check ARTIFACT_ID

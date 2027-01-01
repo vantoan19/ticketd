@@ -741,9 +741,9 @@ const NEW_CONTEXT: &str = "The person started New Design: they want a Design tha
 yet. Read `ticketd skills get design` first, and the Project's instructions and style files, then \
 make it look like the Project. If something would change what you make, ask at most three \
 questions, once, with your question cards (in words if you have none), and go on if they are \
-skipped. Then run `ticketd design open --new \"Short name\"`, write the list of screens and hand \
-over the first screen early (`ticketd design look`), and make the first version with `ticketd \
-design save ID`.";
+skipped. Then run `ticketd design open --new \"Short name\"` and write the list of screens. Run \
+`ticketd design look ID` as soon as each screen is written: the person sees it from then on. Make \
+the first version with `ticketd design save ID`.";
 
 /// The records of New Design that have no Artifact yet.
 const PENDING_NEW: &str =

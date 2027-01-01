@@ -144,7 +144,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Working copy** is the files of a **Design** attempt as ordinary files in one Chat's Agent scratchpad. ticketd saves what changes there into the attempt; the folder itself keeps nothing.
 
-**Edit by hand** is a person moving a screen, or writing a note or a section title, on a **Design**'s canvas. The edits wait as one draft on this computer, on the **Artifact version** they started from, until the person saves them as a version.
+**Edit by hand** is one small change a person makes to a **Design** on its canvas: moving a screen, writing a section title or a note, fixing a few words on a screen, or turning a **control**. The edits wait as one draft on this computer, on the **Artifact version** they started from, until the person saves them as a version. A newer version gets them put on top of it rather than losing them.
 
 **Control** is a value of a **Design** screen that an Agent offers for a person to turn, such as a height or a fill. It changes one style value of the screen's page, and the change is an **edit by hand**.
 
@@ -232,6 +232,10 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Connector sign-in**: One checked connection per Connector on this computer. It can identify a service account or verify access to a hosted server. Its saved key or browser grant lives in the operating system keychain, or in memory for the current session on Linux without Secret Service.
 
+**Item name**: What a Ticket source from a Plugin calls its items, such as "card" and "cards", set in `tickets.items`. Its page and list use it where they would say "issue".
+
+**Plugin logo**: A PNG or SVG image a Plugin, or one of its servers, names as its own, with an optional one for dark mode. ticketd draws it only as an image wherever it names the Plugin, and a Connector without its own uses the Plugin's.
+
 ### Today
 
 **Today** is the daily work list and the first Destination. Its day starts at 04:00 on the local computer. **Ready** and **In progress** are counted filters of All tickets.
@@ -283,8 +287,6 @@ A **tick** records completion of a to-do on a particular day.
 **Adviser** is the Agent asked for **Advice**. It sees only the question and the source material the person approved, and cannot ask anyone else.
 
 **Lead** is the Agent that asked for **Advice**, and stays responsible for the published reply. It is a role in that exchange, not the Harness's **Main agent**.
-
-**Draft of edits by hand** is the list of small edits a person made to a **Design** (a moved screen, a title, a note, a few words, a turned control) and has not saved as an **Artifact version**. It belongs to this computer, and is put on top of a newer version rather than lost.
 
 **Waiting comment** is a comment on a Design that was typed and not yet sent or added as a note. It belongs to this computer and this person; it has the ID its **Discussion** will have.
 

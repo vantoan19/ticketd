@@ -46,6 +46,7 @@ const attachment = z.discriminatedUnion("type", [
 const designTool = z.strictObject({
   cli: absolutePath,
   verbs: z.array(z.string().min(1)).min(1),
+  refused_options: z.array(z.string().min(1)).min(1),
   description: z.string().min(1),
 });
 export type DesignTool = z.infer<typeof designTool>;

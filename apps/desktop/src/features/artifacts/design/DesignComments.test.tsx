@@ -617,6 +617,45 @@ describe("asking in the field on a Design", () => {
     });
   });
 
+  it("forgets who was chosen once somebody else made the newest version", async () => {
+    const stands: { who?: unknown } = {};
+    const at = backend([], stands);
+    mocked = true;
+    open(marks());
+    const words = await field();
+    enter(await screen.findByRole("button", { name: /^Sending to Bag page/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Zed/ }));
+    await screen.findByRole("button", { name: /^Sending to Zed/ });
+
+    // Another Chat saved a version since; the list is read again when it opens.
+    stands.who = {
+      ...answerers,
+      list: [
+        ...answerers.list,
+        answerer({
+          value: "chat:other",
+          kind: "chat",
+          name: "Dark theme",
+          harness: "codex",
+        }),
+      ],
+      default: "chat:other",
+    };
+    enter(screen.getByRole("button", { name: /^Sending to Zed/ }));
+    await screen.findByRole("button", {
+      name: /^Sending to Dark theme/,
+      hidden: true,
+    });
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    fireEvent.change(words, { target: { value: "Use the same colors" } });
+    enter(words);
+
+    await waitFor(() => expect(at.sent("design_send")).toHaveLength(1));
+    expect(at.sent("design_send")[0]).toEqual({
+      send: expect.objectContaining({ chat_id: "other" }),
+    });
+  });
+
   it("says why nobody can answer, and keeps the words", async () => {
     const at = backend([], {
       who: {
@@ -1703,7 +1742,10 @@ describe("a design question", () => {
   });
 
   it("stays open when someone else is chosen: the words are a new request", async () => {
-    localStorage.setItem("ticketd.design-who.a", "harness:zed");
+    localStorage.setItem(
+      "ticketd.design-who.a",
+      JSON.stringify({ value: "harness:zed", usual: "chat:maker" }),
+    );
     const at = asking();
     open(marks());
     await screen.findByRole("button", { name: "Yes, add it" });

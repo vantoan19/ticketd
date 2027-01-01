@@ -446,8 +446,9 @@ describe("following an Agent on the canvas", () => {
     expect(
       await screen.findByText("This Chat’s queue is paused."),
     ).toBeDefined();
+    // Who else there is comes from its own read, after the queue's.
     fireEvent.pointerDown(
-      screen.getByRole("button", { name: "Choose another" }),
+      await screen.findByRole("button", { name: "Choose another" }),
       { button: 0, ctrlKey: false, pointerType: "mouse" },
     );
     fireEvent.click(

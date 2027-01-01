@@ -12,6 +12,7 @@ import {
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import { useSourceActivity } from "@/features/tickets/source-activity";
 import { describeFailure } from "@/lib/api/describe-failure";
+import { itemNames } from "@/features/settings/plugins/plugin-folder-words";
 import { sourcesClient } from "@/lib/api/sources";
 
 /**
@@ -22,6 +23,7 @@ export function SourceManage({
   id,
   name,
   sourceName,
+  items = itemNames(),
   onAdd,
   onRemoved,
 }: {
@@ -30,6 +32,8 @@ export function SourceManage({
   name: string;
   /** The source's own name ("Linear"), for the way to add another connection. */
   sourceName?: string;
+  /** What the source calls its items. */
+  items?: { one: string; many: string };
   /** Starts another connection to this source, for a second account. Left out when none can be added. */
   onAdd?: () => void;
   /** Called once the connection is gone, after the catalog has been told. */
@@ -210,7 +214,7 @@ export function SourceManage({
           }}
           size="sm"
           title={`Remove ${shown}?`}
-          description="Its tickets keep their last synced content, local work, and links to their issues. You can take ownership of a ticket to edit it here. Sync resumes if a connection discovers the issue again."
+          description={`Its tickets keep their last synced content, local work, and links to their ${items.many}. You can take ownership of a ticket to edit it here. Sync resumes if a connection discovers the ${items.one} again.`}
           primaryLabel={removalPending ? "Removing…" : "Remove connection"}
           primaryIcon={<Unlink />}
           primaryVariant="destructive"
