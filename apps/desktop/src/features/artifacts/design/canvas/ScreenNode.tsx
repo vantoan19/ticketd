@@ -1,11 +1,20 @@
 /** One screen on the canvas: its name over its page. */
-import { memo, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+} from "react";
 import type { Node, NodeProps } from "@xyflow/react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
@@ -13,6 +22,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
 import type { PlaceMarks } from "../../preview-discussion";
+import type { DesignTextEdit } from "@/lib/api/design-hand";
 import { CommentSurface, type Target } from "../CommentSurface";
 import { DesignPins } from "../DesignPins";
 import {
@@ -21,11 +31,16 @@ import {
   type FrameState,
 } from "../design-model";
 import { ScreenMissing } from "./Missing";
+import { ScreenWords } from "../hand/ScreenWords";
 import { CanvasContext } from "./canvas-context";
+import { PicturePaneContext } from "./picture-pane";
+import { ScreenMenuRows } from "./screen-menu";
 import { useScreenPicture } from "./use-screen-picture";
 
 export type ScreenData = {
   item: Destination;
+  /** The screen Tab reaches. */
+  tab: boolean;
   here: boolean;
   /** Its place in the list, shown from far away in a large Design. */
   number: string | null;
@@ -39,6 +54,8 @@ export type ScreenData = {
   comments: number;
   commenting: boolean;
   marks: PlaceMarks | undefined;
+  /** The draft's changes to the words of this screen's page. */
+  texts: readonly DesignTextEdit[];
 };
 export type ScreenNodeType = Node<ScreenData, "screen">;
 
@@ -92,24 +109,70 @@ function LivePage({
 function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
   const { item, here, state, session, comments, marks } = data;
   const canvas = useContext(CanvasContext)!;
+  const inPane = !!useContext(PicturePaneContext);
   const ready = state === "ready";
-  const { url, unavailable } = useScreenPicture(
+  const picture = useScreenPicture(
     ready ? canvas.pictures : null,
     item.id,
     data.width,
   );
+  const { unavailable } = picture;
+  // A picture holds the version's words, so it is not shown over changed ones.
+  const outdated = data.texts.length > 0;
+  const url = outdated ? null : picture.url;
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
   const frameRef = useMemo(() => ({ current: frame }), [frame]);
+  /** Where the page of the open screen was right-clicked, in its own pixels. */
+  const [pointed, setPointed] = useState<{ x: number; y: number } | null>(null);
+  const point = (event: MouseEvent) => {
+    const box = frame?.getBoundingClientRect();
+    const scale = box ? box.width / item.screen.width || 1 : 1;
+    setPointed(
+      box &&
+        here &&
+        frame!.parentElement!.contains(event.target as globalThis.Node)
+        ? {
+            x: (event.clientX - box.left) / scale,
+            y: (event.clientY - box.top) / scale,
+          }
+        : null,
+    );
+  };
+  // As F2 does: a box for words that cannot be written, then the caret.
+  const editText =
+    here && pointed && frame && canvas.words
+      ? () => {
+          canvas.comment?.pick(item, { element: null, ...pointed });
+          frame.parentElement?.dispatchEvent(
+            new CustomEvent("design-write", {
+              bubbles: true,
+              detail: pointed,
+            }),
+          );
+        }
+      : undefined;
   const { report } = canvas;
   const pictured = url !== null;
+  const aboutId = useId();
+  // What a screen reader hears after the name.
+  const about = [
+    item.kind === "state" && `State of ${item.screen.title}`,
+    !ready && words(state),
+    comments > 0 &&
+      `${comments} open ${comments === 1 ? "comment" : "comments"}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
   useEffect(() => {
     report(item.id, unavailable ? "unavailable" : pictured ? "ready" : "none");
   }, [report, item.id, unavailable, pictured]);
-  return (
+  const body = (
     <div
       className="design-screen"
       data-screen={item.id}
       data-here={here || undefined}
+      onContextMenuCapture={point}
+      onKeyDownCapture={() => setPointed(null)}
     >
       <div
         className="design-screen-name"
@@ -141,31 +204,16 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
         <span className="design-screen-actions" data-float="">
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
-              <IconButton label={`More for ${item.title}`} size="icon-compact">
+              <IconButton
+                label={`More for ${item.title}`}
+                size="icon-compact"
+                tabIndex={here ? 0 : -1}
+              >
                 <DesktopIcon name="MoreHorizontal" />
               </IconButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              {!here && (
-                <DropdownMenuItem onSelect={() => canvas.open(item.id)}>
-                  <DesktopIcon name="Maximize2" />
-                  Open
-                </DropdownMenuItem>
-              )}
-              {canvas.comment && (
-                <DropdownMenuItem
-                  onSelect={() => canvas.comment!.start(item.id)}
-                >
-                  <DesktopIcon name="MessageSquarePlus" />
-                  Comment
-                </DropdownMenuItem>
-              )}
-              {canvas.play && (
-                <DropdownMenuItem onSelect={() => canvas.play!(item.id)}>
-                  <DesktopIcon name="Play" />
-                  Play from here
-                </DropdownMenuItem>
-              )}
+              <ScreenMenuRows item={item} here={here} />
             </DropdownMenuContent>
           </DropdownMenu>
         </span>
@@ -175,9 +223,14 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
         data-frame={ready ? undefined : state}
       >
         {url && <img src={url} alt="" draggable={false} />}
-        {!url && (
+        {/* A live page stands on the paper by itself. */}
+        {!url && !(outdated && data.live) && (
           <span className="design-screen-blank">
-            {state === "ready" || state === "loading" ? (
+            {outdated && !data.live ? (
+              <span className="design-screen-words" data-keep-size="">
+                Text changed
+              </span>
+            ) : state === "ready" || state === "loading" ? (
               <>
                 <i />
                 <i />
@@ -209,30 +262,61 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
           type="button"
           className="design-screen-pick"
           aria-label={item.title}
+          aria-describedby={about ? aboutId : undefined}
           aria-current={here || undefined}
+          tabIndex={data.tab ? 0 : -1}
         />
-        {data.commenting && here && session && frame && (
+        {about && (
+          <span id={aboutId} className="sr-only">
+            {about}
+          </span>
+        )}
+        {data.live && ready && session && frame && canvas.words && (
+          <ScreenWords
+            session={session}
+            frame={frame}
+            item={item}
+            here={here}
+            texts={data.texts}
+            board={canvas.words}
+          />
+        )}
+        {/* The canvas hands a screen its data a moment after its context. */}
+        {data.commenting && canvas.comment && here && session && frame && (
           <CommentSurface
+            // New words on the page: its parts are asked for again.
+            key={data.texts.map((text) => text.to).join("\n")}
             session={session}
             destination={item}
             frame={frameRef}
             onPick={(target: Target) => canvas.comment!.pick(item, target)}
-            onLeave={canvas.comment!.leave}
+            onLeave={canvas.comment.leave}
           />
         )}
         {marks && ready && (
           <DesignPins
             pins={marks.pins}
-            destination={item.id}
+            destination={item}
             onOpen={marks.open}
           />
         )}
-        {canvas.slots.marks?.(item)}
+        {canvas.slots.marks?.(item, { here, frame })}
         {canvas.missing?.has(item.screen.id) && (
           <ScreenMissing missing={canvas.missing.get(item.screen.id)!} />
         )}
       </div>
     </div>
+  );
+  // Beside the list a Design is a picture: a screen has no menu there.
+  if (inPane) return body;
+  return (
+    <ContextMenuTarget
+      label={`${item.title} actions`}
+      ring="card"
+      menu={() => <ScreenMenuRows item={item} here={here} edit={editText} />}
+    >
+      {body}
+    </ContextMenuTarget>
   );
 }
 

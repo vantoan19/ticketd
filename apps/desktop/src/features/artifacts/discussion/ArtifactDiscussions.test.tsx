@@ -264,7 +264,7 @@ describe("Artifact discussions", () => {
     const place = await screen.findByRole("region", { name: "Region" });
     within(place).getByText("Too dark");
     within(place).getByText("Still dark");
-    within(place).getByText("v1");
+    within(place).getByText("On v1");
     within(place).getByRole("button", { name: /1 resolved here/ });
     screen.getByRole("region", { name: "Whole File" });
     expect(screen.queryByText("Fixed")).toBeNull();

@@ -8,11 +8,12 @@ use std::path::PathBuf;
 
 use ticketd_core::app_channel::AppCaller;
 use ticketd_core::{
-    Addressing, AgentChanges, AgentHarness, AgentRequestState, Artifact, ArtifactPin,
-    ArtifactSource, ArtifactType, ChatObservation, ChatOwner, ChatSubmissionIntent, ChatTurnOrigin,
-    ChatTurnStarter, ChatTurnState, DesignAnswer, DesignChanges, DesignCommand, DesignOpened,
-    DesignOutcome, DesignRequest, DesignWorkJob, DiscussionSource, Error, FileLocator, NewArtifact,
-    NewArtifactMember, NewChat, RunsWith, Workspace,
+    Addressing, AgentChanges, AgentHarness, AgentRequestState, Artifact, ArtifactAttemptReason,
+    ArtifactAttemptState, ArtifactPin, ArtifactSource, ArtifactType, ChatObservation, ChatOwner,
+    ChatSubmissionIntent, ChatTurnOrigin, ChatTurnStarter, ChatTurnState, DesignAnswer,
+    DesignChanges, DesignCommand, DesignOpened, DesignOutcome, DesignRequest, DesignWorkJob,
+    DiscussionSource, Error, FileLocator, NewArtifact, NewArtifactMember, NewChat, RunsWith,
+    Workspace,
 };
 
 pub(crate) struct Desk {
@@ -720,6 +721,26 @@ fn work_on_a_design_names_its_chat_words_and_screens_as_they_are_handed_over() {
     assert_eq!(stopped.state, AgentRequestState::Stopped);
     // What was made is still shown.
     assert_eq!(stopped.handed, ["bag"]);
+}
+
+#[test]
+fn a_stop_in_the_chat_ends_the_unfinished_version_and_continue_goes_on() {
+    let mut sent = sent();
+    sent.open("1");
+    let attempt = sent.work().remove(0).attempt_id.unwrap();
+
+    sent.say_and_end("1", "Stopping", ChatTurnState::Interrupted);
+    sent.desk
+        .workspace
+        .stop_chat_attempts(&sent.desk.chat, "1")
+        .unwrap();
+
+    let ended = sent.desk.workspace.stop_artifact_attempt(&attempt).unwrap();
+    assert_eq!(ended.state, ArtifactAttemptState::Unfinished);
+    assert_eq!(ended.reason, Some(ArtifactAttemptReason::Stopped));
+
+    sent.start("2", ChatTurnStarter::TicketdContinue);
+    sent.change_and_save("2");
 }
 
 #[test]

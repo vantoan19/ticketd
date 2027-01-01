@@ -70,6 +70,7 @@ mod chats;
 mod context_graph;
 mod current_work;
 mod design_conversation;
+mod design_hand;
 mod design_messages;
 mod design_pictures;
 mod design_questions;

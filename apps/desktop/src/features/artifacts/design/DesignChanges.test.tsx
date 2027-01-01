@@ -1,0 +1,310 @@
+// @vitest-environment jsdom
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  PreviewDiscussionContext,
+  type PlaceMarks,
+} from "../preview-discussion";
+import { TestReads } from "@/lib/workspace-reads/testing";
+import { DesignViewer } from "./DesignViewer";
+
+window.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+Element.prototype.scrollIntoView ??= () => {};
+
+beforeAll(() => {
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+    configurable: true,
+    get: () => 1000,
+  });
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+    configurable: true,
+    get: () => 800,
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  clearMocks();
+  localStorage.clear();
+});
+
+const secret = "a".repeat(64);
+const origin = "http://127.0.0.1:4000";
+const session = {
+  url: `${origin}/p/${secret}/index.html`,
+  origin,
+  token: secret,
+  nonce: secret,
+  linkNonce: secret,
+  pages: ["index.html"],
+};
+const listed = (id: string, title: string) => ({
+  id,
+  title,
+  width: 340,
+  height: 648,
+  destination: { file: "index.html", query: "", hash: id },
+});
+const design = {
+  screens: [listed("bag", "Bag"), listed("payment", "Payment")],
+  states: [],
+  flows: [],
+};
+const changes = {
+  base_version_id: "v1",
+  base_number: 1,
+  note: "Put the total above a bigger Pay button",
+  by: "codex",
+  comparable: true,
+  added: [],
+  removed: [],
+  changed: ["payment"],
+  resized: [],
+  maybe: [] as string[],
+};
+
+/** A pretend backend where `v2` follows `v1` as `found` says. */
+function backend(
+  found: Partial<typeof changes> = {},
+  picture: (args: { versionId: string; screen: string }) => unknown = () => ({
+    status: "ready",
+    url: "data:image/png;base64,AAAA",
+  }),
+) {
+  mockIPC((command, payload) => {
+    if (command === "artifact_design") return { status: "ready", design };
+    if (command === "open_artifact_preview") return session;
+    if (command === "design_changes") return { ...changes, ...found };
+    if (command === "design_picture")
+      return picture(payload as { versionId: string; screen: string });
+    if (command === "design_waiting") return [];
+    if (command === "design_requests") return { requests: [], maker: null };
+    if (command === "agent_list") return [];
+    return null;
+  });
+}
+
+const marks = (older: PlaceMarks["older"] = []): PlaceMarks => ({
+  pins: [],
+  older,
+  open: vi.fn<PlaceMarks["open"]>(),
+  pick: vi.fn<PlaceMarks["pick"]>(),
+  relocating: false,
+  cancel: vi.fn<PlaceMarks["cancel"]>(),
+});
+
+function open(given = marks(), at?: string) {
+  render(
+    <TestReads>
+      <PreviewDiscussionContext.Provider
+        value={{ onFacts: vi.fn(), marks: given }}
+      >
+        <DesignViewer
+          artifactId="a"
+          versionId="v2"
+          member="index.html"
+          screen={at}
+        />
+      </PreviewDiscussionContext.Provider>
+    </TestReads>,
+  );
+}
+
+const line = async (words: string | RegExp) => {
+  await screen.findByText(words);
+  return screen.getByText(words).closest("[role=status]")!;
+};
+
+/** Stands for a page's bridge: loads the page and answers what it is asked for. */
+async function answer(
+  frame: () => HTMLIFrameElement | null,
+  request: "parts" | "elements",
+  items: unknown[],
+) {
+  const page = await waitFor(() => {
+    const found = frame();
+    expect(found).not.toBeNull();
+    return found!;
+  });
+  const post = vi.spyOn(page.contentWindow!, "postMessage");
+  fireEvent.load(page);
+  const sent = await waitFor(() => {
+    const call = [...post.mock.calls]
+      .reverse()
+      .find(
+        ([message]) =>
+          (message as { type: string }).type === `${request}-request`,
+      );
+    expect(call).toBeDefined();
+    return call![0] as { requestId: number };
+  });
+  act(() => {
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: page.contentWindow,
+        origin,
+        data: {
+          type: request,
+          nonce: secret,
+          requestId: sent.requestId,
+          items,
+        },
+      }),
+    );
+  });
+}
+
+const part = (words: string, y: number) => ({
+  tag: "p",
+  words,
+  look: "",
+  x: 20,
+  y,
+  width: 300,
+  height: 40,
+  parent: -1,
+});
+
+describe("what a new version changed", () => {
+  it("says the note, leads to the screen and shows how it was before", async () => {
+    backend();
+    open();
+    await line(changes.note);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Show Payment" }),
+    );
+    // Both pages of the open screen stay loaded, one over the other.
+    const before = await screen.findByLabelText("Payment, before");
+    expect(before.hasAttribute("data-shown")).toBe(false);
+    fireEvent.click(screen.getByRole("radio", { name: "Before" }));
+    expect(before.hasAttribute("data-shown")).toBe(true);
+    fireEvent.click(screen.getByRole("radio", { name: "Now" }));
+    expect(screen.getByLabelText("Payment, before")).toBe(before);
+    expect(before.hasAttribute("data-shown")).toBe(false);
+  });
+
+  it("outlines the new parts of the open screen until something is done", async () => {
+    backend();
+    open(marks(), "payment");
+    await line(changes.note);
+    await answer(
+      () => document.querySelector('[aria-label="Payment, before"]'),
+      "parts",
+      [part("Pay", 500)],
+    );
+    await answer(() => document.querySelector("iframe.design-page"), "parts", [
+      part("Total $76", 400),
+      part("Pay", 500),
+    ]);
+    const outlines = () => document.querySelectorAll(".design-change-new");
+    await waitFor(() => expect(outlines()).toHaveLength(1));
+    fireEvent.keyDown(document.body, { key: "a" });
+    expect(outlines()).toHaveLength(0);
+  });
+
+  it("claims nothing is different only after comparing the pictures", async () => {
+    let drawn = false;
+    backend({ note: null, changed: [], maybe: ["payment"] } as never, () =>
+      drawn
+        ? { status: "ready", url: "data:image/png;base64,AAAA" }
+        : { status: "later" },
+    );
+    open();
+    await line("Comparing with v1…");
+    drawn = true;
+    await screen.findByText(
+      "Nothing looks different from v1",
+      {},
+      { timeout: 5000 },
+    );
+    expect(screen.queryByRole("radio", { name: "Before" })).toBeNull();
+  });
+
+  it("names the screens whose pictures differ where there is no note", async () => {
+    backend(
+      { note: null, changed: [], maybe: ["bag", "payment"] } as never,
+      ({ versionId, screen: id }) => ({
+        status: "ready",
+        url: id === "payment" && versionId === "v2" ? "new" : "old",
+      }),
+    );
+    open();
+    await line("Changed Payment");
+  });
+
+  it("says when the version before can no longer be compared", async () => {
+    backend({ comparable: false, changed: [] } as never);
+    open();
+    await line(`${changes.note} · v1 can no longer be compared`);
+    expect(screen.queryByRole("radio", { name: "Before" })).toBeNull();
+  });
+
+  it("stays away once it is hidden", async () => {
+    backend();
+    open();
+    await line(changes.note);
+    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+    expect(screen.queryByText(changes.note)).toBeNull();
+    cleanup();
+    open();
+    await screen.findByRole("button", { name: "Bag" });
+    expect(screen.queryByText(changes.note)).toBeNull();
+  });
+
+  it("moves a pin to the new version when exactly one part fits", async () => {
+    backend();
+    const pinned = (id: string, number: number, words: string) => ({
+      id,
+      number,
+      count: 1,
+      current: false,
+      versionNumber: 1,
+      locator: {
+        kind: "design" as const,
+        screen: "payment",
+        state: null,
+        flow: null,
+        step: null,
+        title: "Payment",
+        selector: "#app > button",
+        words,
+        control: true,
+        x: 0,
+        y: 0,
+        width: 10,
+        height: 10,
+      },
+    });
+    open(marks([pinned("one", 1, "Pay button"), pinned("two", 2, "Gone")]));
+    await answer(
+      () => document.querySelector("iframe.design-probe"),
+      "elements",
+      [
+        {
+          selector: "#app > button",
+          words: "Pay",
+          name: "Pay button",
+          control: true,
+          x: 20,
+          y: 560,
+          width: 300,
+          height: 48,
+        },
+      ],
+    );
+    await screen.findByRole("button", { name: "Comment 1 on Pay button" });
+    expect(screen.queryByRole("button", { name: /^Comment 2 on/ })).toBeNull();
+  });
+});

@@ -208,6 +208,7 @@ const RECORDS: &[Storage] = &[
     crate::design_questions::STORAGE,
     crate::design_messages::CONVERSATION_STORAGE,
     crate::design_waiting::STORAGE,
+    crate::artifacts::design::draft::STORAGE,
     crate::drive::STORAGE,
     crate::drive::uploads::STORAGE,
     crate::duplicates::STORAGE,

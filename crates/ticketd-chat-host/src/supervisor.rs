@@ -680,6 +680,7 @@ pub(crate) struct Supervisor {
     monitor: Arc<crate::HarnessMonitor>,
     context: Option<ContextSource>,
     addressing: Option<AddressSource>,
+    find_cli: crate::host::FindCli,
     chat_admission: Option<Arc<crate::advice::ChatPromptAdmission>>,
     /// The section versions the running turn was started with.
     turn_context: Vec<(String, String)>,
@@ -810,6 +811,7 @@ fn prompt_admission_refused(refusal: &Refusal) -> bool {
 pub(crate) struct Sources {
     pub(crate) context: Option<ContextSource>,
     pub(crate) addressing: Option<AddressSource>,
+    pub(crate) find_cli: crate::host::FindCli,
 }
 
 impl Supervisor {
@@ -836,6 +838,7 @@ impl Supervisor {
             lifecycle,
         );
         supervisor.addressing = sources.addressing;
+        supervisor.find_cli = sources.find_cli;
         let span = supervisor.span.clone();
         tokio::spawn(supervisor.run().instrument(span));
         sender
@@ -885,6 +888,7 @@ impl Supervisor {
             monitor,
             context,
             addressing: None,
+            find_cli: crate::cli::executable,
             chat_admission: None,
             turn_context: Vec::new(),
             unattended,
@@ -984,7 +988,7 @@ impl Supervisor {
                             self.stop_runtime(why).await
                         };
                         // The app may be closing: wait, but not forever.
-                        if let Some(saving) = self.keep_design_copies() {
+                        if let Some(saving) = self.keep_design_copies(None) {
                             let _ = timeout(CLOSE_TIMEOUT, saving).await;
                         }
                         if self.saving() {
@@ -1606,16 +1610,28 @@ impl Supervisor {
     }
 
     /// Saves what this Chat's working copies of Designs hold into their unfinished
-    /// versions, off the async threads. `None` when it has none.
-    fn keep_design_copies(&self) -> Option<tokio::task::JoinHandle<()>> {
-        let folder = crate::scratchpad::with_design_copy(&self.chat_id)?;
+    /// versions, off the async threads. With the turn the person stopped, what the Chat
+    /// was writing then ends as stopped. `None` when there is nothing to do.
+    fn keep_design_copies(&self, stopped: Option<String>) -> Option<tokio::task::JoinHandle<()>> {
+        let folder = crate::scratchpad::with_design_copy(&self.chat_id);
+        if folder.is_none() && stopped.is_none() {
+            return None;
+        }
         let open = self.open_workspace.clone();
-        Some(tokio::task::spawn_blocking(move || match open() {
-            Ok(mut core) => core.take_over_design_copies(&folder),
-            Err(error) => tracing::warn!(
-                error_kind = error.kind().code(),
-                "could not save the working copies"
-            ),
+        let chat_id = self.chat_id.clone();
+        Some(tokio::task::spawn_blocking(move || {
+            let kept = open().and_then(|mut core| {
+                if let Some(folder) = folder {
+                    core.take_over_design_copies(&folder);
+                }
+                stopped.map_or(Ok(()), |turn| core.stop_chat_attempts(&chat_id, &turn))
+            });
+            if let Err(error) = kept {
+                tracing::warn!(
+                    error_kind = error.kind().code(),
+                    "could not save the working copies"
+                );
+            }
         }))
     }
 
@@ -3073,6 +3089,7 @@ impl Supervisor {
             return;
         };
         let source = self.context.clone();
+        let find_cli = self.find_cli;
         let generation = RuntimeGeneration(NEXT_RUNTIME_GENERATION.fetch_add(1, Ordering::Relaxed));
         let native_session = match &session {
             SessionStart::Resume(id) => Some(id.clone()),
@@ -3183,7 +3200,7 @@ impl Supervisor {
                         design_tool,
                     ))
                 });
-                let cli_fut = tokio::task::spawn_blocking(crate::cli::executable);
+                let cli_fut = tokio::task::spawn_blocking(find_cli);
                 let (admission, ticketd_cli) = tokio::join!(admission_fut, cli_fut);
                 let admission = admission
                     .map_err(|error| error.to_string())
@@ -3641,7 +3658,7 @@ impl Supervisor {
                 && !self.setting_on_its_way());
         self.keep_unanswered_permission();
         self.record(Vec::new());
-        drop(self.keep_design_copies());
+        drop(self.keep_design_copies(None));
         let taken_runtime = self.runtime.take();
         if taken_runtime.is_some() {
             self.bump_all_live_revisions();
@@ -5814,7 +5831,8 @@ impl Supervisor {
                     self.settle_turn_steers("the turn ended", &turn, true);
                 }
                 // Completed, stopped, failed or at a limit: the folder is saved.
-                drop(self.keep_design_copies());
+                let by_person = (ending == TurnEnding::StoppedByPerson).then(|| turn_id.clone());
+                drop(self.keep_design_copies(by_person));
                 if is_active {
                     // A sub-agent in the foreground ended with its turn. When the person
                     // stopped the turn, every sub-agent still running was stopped with it.

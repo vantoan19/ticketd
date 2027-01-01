@@ -15,6 +15,8 @@ const PAUSE_MS = 500;
 
 export type DraftStart = Omit<DesignDraft, "revision"> & {
   revision?: number;
+  /** Words only offered. Nothing waits until the person writes on. */
+  offered?: string;
 };
 
 type Held = { words: string; note: boolean; wish: Size | null };
@@ -41,7 +43,8 @@ export function useDraft(start: DraftStart, onKept: () => void) {
     unsaved: false,
     chain: Promise.resolve(),
   });
-  const from = useRef(start);
+  const { offered, ...first } = start;
+  const from = useRef(first);
   const kept = useRef(onKept);
 
   const save = useCallback(() => {
@@ -49,7 +52,7 @@ export function useDraft(start: DraftStart, onKept: () => void) {
     now.chain = now.chain.then(async () => {
       const { words, note, wish } = latest.current;
       // Emptied words keep what was there; only the bin deletes.
-      if (now.closed || !words.trim()) return;
+      if (now.closed || !words.trim() || words === offered) return;
       const saved = now.saved;
       if (
         saved &&
@@ -90,7 +93,7 @@ export function useDraft(start: DraftStart, onKept: () => void) {
       }
     });
     return now.chain;
-  }, []);
+  }, [offered]);
 
   const change = useCallback((patch: Partial<Held>) => {
     latest.current = { ...latest.current, ...patch };
@@ -111,6 +114,8 @@ export function useDraft(start: DraftStart, onKept: () => void) {
 
   return {
     ...held,
+    /** Nothing of the person's is written yet. */
+    empty: !held.words.trim() || held.words === offered,
     /** Null until the words are kept once. */
     id,
     failed,

@@ -139,6 +139,29 @@ impl Workspace {
         Ok(pages.map(|bundle| bundle.pages).unwrap_or_default())
     }
 
+    /// The page a Design without a usable list of screens is pictured by: the one
+    /// its preview opens, the primary page or else the first. None for another
+    /// type, or a version with no page.
+    pub fn design_first_page(&self, id: &str, version_id: &str) -> Result<Option<String>, Error> {
+        let artifact = self.artifact(id, Some(version_id))?;
+        if artifact.artifact_type != artifacts::ArtifactType::Design {
+            return Ok(None);
+        }
+        let version = artifact.version;
+        if let Some(member) = primary_archive(&version) {
+            let (path, file) = self.archive_snapshot(member)?;
+            let (_, bundle) = LiveZipBundle::inspect(path, &file)
+                .map_err(|failure| named(member, &failure.message))?;
+            return Ok(bundle.map(|bundle| bundle.default_entry));
+        }
+        let pages = self.version_pages(&version)?;
+        Ok(if pages.contains(&version.primary) {
+            Some(version.primary)
+        } else {
+            pages.into_iter().next()
+        })
+    }
+
     /// Authorize a live preview of exactly this version.
     pub fn open_artifact_html_preview(
         &self,

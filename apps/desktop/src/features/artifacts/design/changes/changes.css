@@ -1,0 +1,63 @@
+/* What a new version changed: the version before, and outlines on what is new. */
+.design-change-page {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  border: 0;
+  border-radius: inherit;
+  background: var(--card);
+  visibility: hidden;
+  pointer-events: none;
+}
+.design-change-page[data-shown] {
+  visibility: visible;
+}
+.design-change-picture,
+.design-change-blank {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  border-radius: inherit;
+  background: var(--card);
+  pointer-events: none;
+}
+.design-change-blank {
+  display: grid;
+  place-items: center;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+}
+.design-change-blank > span {
+  scale: var(--k);
+}
+/* Blue is what you have not seen yet. */
+.design-change-new {
+  position: absolute;
+  z-index: 1;
+  border: calc(1px * var(--k)) solid var(--status-unread);
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--status-unread) 8%, transparent);
+  pointer-events: none;
+  animation: design-change-in var(--dur-4) var(--ease-out);
+}
+@keyframes design-change-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .design-change-new {
+    animation: none;
+  }
+}
+/* A page read for its parts only. */
+.design-probe {
+  position: fixed;
+  top: 0;
+  left: -100000px;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}

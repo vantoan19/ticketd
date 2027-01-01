@@ -185,14 +185,37 @@ function previewAnchors(doc) {
     if (element.matches("a[href]")) return `${text} link`;
     return /^h[1-6]$/.test(element.localName) ? `Title “${text}”` : `“${text}”`;
   }
+  // A card or a panel: something drawn as its own box around other things.
+  function isBox(element, rect) {
+    const view = doc.defaultView;
+    if (
+      element.children.length < 2 ||
+      rect.width < 48 ||
+      rect.height < 32 ||
+      rect.width * rect.height > view.innerWidth * view.innerHeight * 0.6
+    )
+      return false;
+    const style = view.getComputedStyle(element);
+    return (
+      (parseFloat(style.borderTopWidth) > 0 &&
+        style.borderTopStyle !== "none") ||
+      (style.boxShadow !== "" && style.boxShadow !== "none") ||
+      !/^(transparent|rgba\(.*, 0\))?$/.test(style.backgroundColor)
+    );
+  }
+  const boxName = (element) => {
+    const title = element.querySelector(`${HEADINGS},strong,b`);
+    const text = title ? brief(read(title)) : "";
+    return text ? `${text} card` : "Box";
+  };
   function targets() {
     const view = doc.defaultView;
     const found = [];
     for (const element of doc.body?.querySelectorAll("*") ?? []) {
       if (found.length === 400) break;
       // A piece of a control, a field or a picture stands for the whole of it.
+      const own = element.matches(NAMED) || holdsText(element);
       if (
-        !(element.matches(NAMED) || holdsText(element)) ||
         element.closest(UNREAD) ||
         element.parentElement?.closest(`${CONTROLS},label,svg`) ||
         !(element.checkVisibility?.() ?? true)
@@ -208,6 +231,7 @@ function previewAnchors(doc) {
         rect.top >= view.innerHeight
       )
         continue;
+      if (!own && !isBox(element, rect)) continue;
       const selector = selectorOf(element);
       const picture = element.matches(PICTURES);
       const control =
@@ -222,11 +246,13 @@ function previewAnchors(doc) {
               ? labelWords(element)
               : read(element)),
       );
-      if (selector.length > PATH || (!words && !control && !picture)) continue;
+      if (selector.length > PATH || (own && !words && !control && !picture))
+        continue;
       found.push({
         selector,
         words: shorten(words, QUOTE),
-        name: nameOf(element) ?? undefined,
+        name: (own ? nameOf(element) : boxName(element)) ?? undefined,
+        box: !own,
         picture,
         control,
         x: rect.left,

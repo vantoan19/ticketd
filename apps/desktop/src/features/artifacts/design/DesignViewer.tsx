@@ -1,17 +1,36 @@
-import { useContext, useEffect, useMemo, type ReactNode } from "react";
+import {
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { FailureState } from "@/components/ui/failure-alert";
+import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
+import { keepDesignPlace, type DesignLastPlace } from "../last-place";
 import { PreviewDiscussionContext } from "../preview-discussion";
 import { DesignBoard, type DesignBoardProps } from "./canvas/DesignBoard";
+import { PicturePaneContext } from "./canvas/picture-pane";
 import { CommentsContext } from "./comments/context";
+import { HandContext } from "./hand/context";
+import { useHand } from "./hand/use-hand";
+import { keepAsComment } from "./hand/as-comment";
+import { ReviewPanel } from "./hand/ReviewPanel";
+import type { CanvasSlots } from "./canvas/canvas-context";
+import { ChangesContext } from "./changes/context";
+import { PinProbe } from "./changes/PinProbe";
+import { useChanges } from "./changes/use-changes";
+import { useMovedPins } from "./changes/pin-moves";
 import { useCanvasComments } from "./comments/use-canvas-comments";
-import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
-import { COMMENT_AND_WORK_SLOTS, WORK_SLOTS } from "./work/slots";
-import { useUnfinished } from "./work/use-unfinished";
-import { DesignWorkProvider } from "./work/use-design-work";
+import { SOLO_SCREEN, useSoloDesign } from "./SoloDesign";
 import { useDesignPreview } from "./use-design";
+import { DESIGN_SLOTS } from "./versions/slots";
+import { DesignWorkProvider } from "./work/use-design-work";
+import { useUnfinished } from "./work/use-unfinished";
 import "./canvas/canvas.css";
 import "./comments/comments.css";
+import "./changes/changes.css";
 
 export type DesignViewerProps = {
   artifactId: string;
@@ -35,30 +54,65 @@ export type DesignViewerProps = {
   onPage?: ((id: string) => void) | undefined;
   /** An older version: its comments are read, none are written. */
   old?: boolean;
+  /** Where the person was in this Artifact, when nothing names a screen. */
+  resume?: DesignLastPlace | undefined;
+  /** Set when the version may be one page without a list; names its screen. */
+  solo?: string | undefined;
 };
+
+const SOLO_PLACE: DesignLastPlace = {
+  version: "",
+  latest: true,
+  screen: SOLO_SCREEN,
+};
+
+/** Longer without another version, and the one shown is the one wanted. */
+const REST_MS = 250;
+
+function useSettled<T>(value: T, after: number) {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), after);
+    return () => clearTimeout(timer);
+  }, [value, after]);
+  return settled;
+}
 
 /** A Design's screens, states and flows over the preview of one version. */
 export function DesignViewer(props: DesignViewerProps) {
-  const { artifactId, versionId } = props;
-  const preview = useDesignPreview(artifactId, versionId);
+  const { artifactId, versionId, solo } = props;
+  // Walking the versions passes many of them; only where you stop is loaded.
+  const settled = useSettled(versionId, REST_MS);
+  const read = useDesignPreview(
+    artifactId,
+    versionId,
+    settled,
+    solo !== undefined,
+  );
+  const { preview } = read;
   const found =
-    preview.preview.state === "loading" || preview.preview.state === "failed"
-      ? null
-      : preview.preview.status.status === "ready"
-        ? preview.preview.status.design
-        : null;
+    preview.state === "open" && preview.status.status === "ready"
+      ? preview.status.design
+      : null;
   const titles = useMemo(() => titlesOf(found), [found]);
   // Around the whole viewer: what is typed goes to whoever is at work.
   return (
     <DesignWorkProvider
       artifactId={found?.screens.length ? artifactId : null}
-      versionId={versionId}
+      versionId={preview.state === "open" ? preview.versionId : versionId}
       titles={titles}
     >
-      <Viewed {...props} {...preview} />
+      <Viewed {...props} {...read} settled={settled} />
     </DesignWorkProvider>
   );
 }
+
+const titlesOf = (design: ArtifactDesign | null) =>
+  new Map(
+    [...(design?.screens ?? []), ...(design?.states ?? [])].map(
+      ({ id, title }) => [id, title],
+    ),
+  );
 
 function Viewed({
   artifactId,
@@ -73,33 +127,120 @@ function Viewed({
   page,
   onPage,
   old = false,
+  resume,
+  solo,
   preview,
   retry,
-}: DesignViewerProps & ReturnType<typeof useDesignPreview>) {
+  settled,
+}: DesignViewerProps &
+  ReturnType<typeof useDesignPreview> & { settled: string }) {
   const discussion = useContext(PreviewDiscussionContext);
+  const picture = useContext(PicturePaneContext);
+  const alone =
+    solo !== undefined &&
+    preview.state === "open" &&
+    preview.status.status === "none" &&
+    preview.session?.pages.length === 1;
+  const {
+    design: soloDesign,
+    probe,
+    setRoom: setSoloRoom,
+  } = useSoloDesign(
+    alone && preview.state === "open" ? preview.session : null,
+    solo ?? "",
+  );
   const ready =
     preview.state !== "loading" &&
     preview.state !== "failed" &&
-    preview.status.status === "ready";
+    (preview.status.status === "ready" || alone);
   const onFacts = discussion?.onFacts;
+  // The version on the canvas; the one asked for may still be read.
+  const drawn = "versionId" in preview ? preview.versionId : versionId;
+  const stored = drawn !== settled;
   // One object for one version: every screen draws again when it changes.
   const pictures = useMemo(
-    () => ({ artifactId, versionId }),
-    [artifactId, versionId],
+    () => ({ artifactId, versionId: drawn, stored }),
+    [artifactId, drawn, stored],
   );
-  const comments = useCanvasComments({
+  const saved =
+    preview.state !== "loading" &&
+    preview.state !== "failed" &&
+    preview.status.status === "ready"
+      ? preview.status.design
+      : null;
+  const hand = useHand({
     artifactId,
-    versionId,
-    member,
-    design:
-      preview.state === "loading" || preview.state === "failed"
-        ? null
-        : preview.status.status === "ready"
-          ? preview.status.design
-          : null,
-    marks: discussion?.marks,
+    versionId: drawn,
+    design: saved,
     old,
   });
+  const board = useMemo(
+    () => ({
+      editable: hand.editable,
+      writable: hand.writable,
+      keep: hand.keep,
+      propose: hand.propose,
+      texts: hand.texts,
+      ask: hand.ask,
+      undo: hand.actions.undo,
+      redo: hand.actions.redo,
+    }),
+    [
+      hand.editable,
+      hand.writable,
+      hand.keep,
+      hand.propose,
+      hand.texts,
+      hand.ask,
+      hand.actions.undo,
+      hand.actions.redo,
+    ],
+  );
+  const session = preview.state === "open" ? preview.session : null;
+  const changes = useChanges({
+    artifactId,
+    versionId: drawn,
+    design: saved,
+    session,
+    old,
+  });
+  const moved = useMovedPins(drawn, discussion?.marks);
+  const comments = useCanvasComments({
+    artifactId,
+    versionId: drawn,
+    member,
+    design: hand.design ?? soloDesign ?? null,
+    marks: moved,
+    old,
+  });
+  const { choices, reviewing } = hand.actions;
+  const design = hand.design;
+  const commentable = !!comments.marks;
+  const slots = useMemo<CanvasSlots>(
+    () => ({
+      ...DESIGN_SLOTS,
+      overRight: (
+        <>
+          {DESIGN_SLOTS.overRight}
+          <ReviewPanel
+            onComment={
+              member && design && commentable
+                ? (choice) =>
+                    keepAsComment(
+                      { artifactId, versionId: drawn, member, design },
+                      choice,
+                    )
+                : undefined
+            }
+          />
+        </>
+      ),
+    }),
+    [commentable, member, artifactId, drawn, design],
+  );
+  // A box opened on one version does not follow to another.
+  const { close } = comments.context;
+  useEffect(() => close, [close, drawn]);
   useEffect(() => {
     if (ready && member)
       onFacts?.({ member, picture: false, places: null, exact: "design" });
@@ -116,42 +257,74 @@ function Viewed({
         <FailureState failure={preview.failure} onRetry={retry} />
       </div>
     );
-  const { status, session } = preview;
-  if (status.status !== "ready" || !status.design.screens.length)
-    return <>{fallback}</>;
-  const board = (
+  const { status } = preview;
+  const listed = status.status === "ready" && status.design.screens.length > 0;
+  if (!listed && !alone) return <>{fallback}</>;
+  const shown = listed
+    ? (hand.design ?? (status as { design: ArtifactDesign }).design)
+    : soloDesign;
+  if (!shown)
+    return (
+      <div ref={setSoloRoom} className="design-viewer">
+        <PreviewLoading />
+        {probe}
+      </div>
+    );
+  const canvas = (
     <WorkBoard
-      // The view stays when a version is saved; another Design starts over.
-      key={artifactId}
-      design={status.design}
-      session={session}
-      pictures={pictures}
+      // An earlier version shows what it had, not what is being written.
+      current={!old && listed}
       zip={!!member?.toLowerCase().endsWith(".zip")}
+      // The canvas keeps its place from one version to the next.
+      key={`${artifactId}/${picture ? "picture" : ""}`}
+      version={drawn}
+      old={old}
+      design={shown}
+      // A single page without a list takes no edits by hand.
+      hand={listed ? board : undefined}
+      session={session}
+      // Without a list there are no screen pictures to ask for.
+      pictures={listed ? pictures : null}
       incomplete={incomplete}
       playHint={playHint}
       screen={screen}
+      // One screen without a list is what it opens at.
+      resume={listed ? resume : (resume ?? SOLO_PLACE)}
+      onStay={(place) =>
+        keepDesignPlace(artifactId, {
+          version: drawn,
+          latest: !old,
+          ...place,
+        })
+      }
       flow={flow}
       onScreen={onScreen}
       page={page}
       onPage={onPage}
       marks={comments.marks}
-      slots={comments.marks ? COMMENT_AND_WORK_SLOTS : WORK_SLOTS}
-      current={!old}
+      // The field stands for your unsaved edits too.
+      slots={slots}
+      reserve={reviewing && choices.length > 0}
     />
   );
   return (
     <CommentsContext.Provider value={comments.marks ? comments.context : null}>
-      {board}
+      <HandContext.Provider value={hand.actions}>
+        <ChangesContext.Provider value={comments.marks ? changes : null}>
+          {canvas}
+          {session && listed && (
+            <PinProbe
+              versionId={drawn}
+              design={(status as { design: ArtifactDesign }).design}
+              session={session}
+              pins={discussion?.marks?.older}
+            />
+          )}
+        </ChangesContext.Provider>
+      </HandContext.Provider>
     </CommentsContext.Provider>
   );
 }
-
-const titlesOf = (design: ArtifactDesign | null) =>
-  new Map(
-    [...(design?.screens ?? []), ...(design?.states ?? [])].map(
-      ({ id, title }) => [id, title],
-    ),
-  );
 
 /** The board of a version, with what an Agent has made of it so far on top. */
 function WorkBoard({
