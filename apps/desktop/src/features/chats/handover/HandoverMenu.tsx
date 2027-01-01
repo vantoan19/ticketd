@@ -13,7 +13,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { AgentFace } from "@/features/agents/AgentFace";
-import { useAgentProfile } from "@/features/chats/agent-chat-context";
+import {
+  AgentChatContext,
+  useAgentProfile,
+} from "@/features/chats/agent-chat-context";
 import { useChatClient } from "@/features/chats/client";
 import { HandoverChatContext } from "@/features/chats/handover/chat-context";
 import type { HandoverParty } from "@/features/chats/handover/party";
@@ -25,6 +28,7 @@ import {
   modelName,
   useHarnessModels,
 } from "@/features/chats/handover/use-harness-models";
+import { useAgentRecords } from "@/features/chats/use-agent-records";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import "./handover.css";
 
@@ -251,18 +255,22 @@ export function HandOffRows({
   /** A handoff was sent already: it is changed on its own row. */
   held: boolean;
 }) {
+  // The Chat's header stands outside the Agents' profiles that its message box reads.
+  const agents = useAgentRecords(true);
   return (
-    <HandoverChatContext value={{ chatId, held }}>
-      <HandOffMenu
-        both
-        parts={{
-          Separator: DropdownMenuSeparator,
-          Sub: DropdownMenuSub,
-          SubTrigger: DropdownMenuSubTrigger,
-          SubContent: DropdownMenuSubContent,
-          Item: DropdownMenuItem,
-        }}
-      />
-    </HandoverChatContext>
+    <AgentChatContext value={{ agents }}>
+      <HandoverChatContext value={{ chatId, held }}>
+        <HandOffMenu
+          both
+          parts={{
+            Separator: DropdownMenuSeparator,
+            Sub: DropdownMenuSub,
+            SubTrigger: DropdownMenuSubTrigger,
+            SubContent: DropdownMenuSubContent,
+            Item: DropdownMenuItem,
+          }}
+        />
+      </HandoverChatContext>
+    </AgentChatContext>
   );
 }

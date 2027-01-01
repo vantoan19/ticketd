@@ -120,7 +120,7 @@ const SCENES: Record<string, Scene> = {
     pick: { to: plainClaude, words: "Now cover the retry after a refund." },
   },
   "picked-back": {
-    work: "finished",
+    work: "failed",
     switched: "once",
     pick: { to: () => party("builder", HARNESS.codex), words: CONTINUE },
   },
@@ -646,6 +646,17 @@ mockIPC(
     switch (command) {
       case "agent_list":
         return story.AGENTS;
+      case "agent_chats":
+        return scene.plain
+          ? []
+          : [
+              {
+                agent_id: from.agent!.id,
+                name: from.agent!.name,
+                harness: on.id,
+                chat_ids: [CHAT],
+              },
+            ];
       case "find_ticket_rows":
         return [];
       case "find_tickets_with_updates":
