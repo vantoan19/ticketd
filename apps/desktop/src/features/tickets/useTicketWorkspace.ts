@@ -173,11 +173,7 @@ type Filters = TicketsPlace["filters"];
 function statusCriteria(status: string, source = builtInBoardColumns) {
   const kind = ticketStatuses.find((known) => known === status);
   const ids = status.startsWith(STATUS_NAME_FILTER)
-    ? source.filterStatuses
-        ?.filter(
-          ({ name }) => STATUS_NAME_FILTER + name.toLowerCase() === status,
-        )
-        .map(({ id }) => id)
+    ? columnById(source, status).matchingIds
     : status && !kind
       ? [status]
       : undefined;

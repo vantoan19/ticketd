@@ -163,9 +163,20 @@ export function columnById(
   source: BoardColumnSource,
   id: string,
 ): BoardColumnSpec {
+  if (id.startsWith(STATUS_NAME_FILTER)) {
+    const key = id.slice(STATUS_NAME_FILTER.length);
+    const matching = (source.filterStatuses ?? source.columns).filter(
+      (column) =>
+        column.id !== column.kind &&
+        !column.waiting &&
+        column.name.toLowerCase() === key,
+    );
+    const [first] = matching;
+    if (first)
+      return { ...first, id, matchingIds: matching.map((column) => column.id) };
+  }
   return (
     source.columns.find((column) => column.id === id) ??
-    statusFilterOptions(source).find((column) => column.id === id) ??
     source.filterStatuses?.find((column) => column.id === id) ?? {
       id,
       kind: id as TicketStatus,
