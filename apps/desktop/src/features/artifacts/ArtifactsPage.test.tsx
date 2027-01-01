@@ -9,8 +9,9 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
+import { ChatRequestsContext } from "@/features/chats/chat-contexts";
 import type { ArtifactLibraryEntry } from "@/lib/api/artifacts";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -21,6 +22,7 @@ import { artifactView } from "./organize/test-fixtures";
 afterEach(() => {
   cleanup();
   clearMocks();
+  vi.unstubAllGlobals();
 });
 
 const entry = (id: string): ArtifactLibraryEntry => ({
@@ -563,12 +565,57 @@ test("a released Design with screens left says its File was removed", async () =
   await screen.findByText("This File was removed");
 });
 
-test("a Design beside the list is a picture, and Open and Escape go there and back", async () => {
-  const view = { ...artifactView, artifact_type: "design" as const, links: [] };
-  mockIPC((command) => {
+test("a Design keeps its library preview and selection when the window narrows", async () => {
+  let resize: ((width: number) => void) | undefined;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        if (target.classList.contains("artifacts-page")) {
+          resize = (width) =>
+            this.callback(
+              [
+                {
+                  target,
+                  contentRect: { width },
+                } as ResizeObserverEntry,
+              ],
+              {} as ResizeObserver,
+            );
+        }
+      }
+      disconnect() {}
+    },
+  );
+  const entries = [
+    {
+      ...entry("checkout"),
+      title: "Checkout",
+      artifact_type: "design" as const,
+    },
+    {
+      ...entry("delivery"),
+      title: "Delivery",
+      artifact_type: "design" as const,
+    },
+    entry("notes"),
+  ];
+  mockIPC((command, args) => {
     if (command === "artifact_library")
-      return { entries: [entry(view.id)], total: 1 };
-    if (command === "artifact_open") return view;
+      return { entries, total: entries.length };
+    if (command === "artifact_open") {
+      const { id } = args as { id: string };
+      const item = entries.find((each) => each.id === id);
+      if (item)
+        return {
+          ...artifactView,
+          id,
+          title: item.title,
+          artifact_type: item.artifact_type,
+          archived: false,
+        };
+    }
     if (command === "artifact_versions") return [];
     if (command === "artifact_design") return { status: "none" };
     return undefined;
@@ -582,18 +629,106 @@ test("a Design beside the list is a picture, and Open and Escape go there and ba
       />
     </TestReads>,
   );
-  const open = await screen.findByRole("button", { name: "Open" });
+
+  act(() => resize?.(480));
+  const library = screen.getByRole("region", { name: "Artifacts" });
+  const selected = await within(library).findByRole("button", {
+    name: /^Checkout/,
+  });
+  await within(
+    await screen.findByRole("region", { name: "Checkout" }),
+  ).findByRole("button", { name: "Open" });
+  expect(selected.getAttribute("aria-current")).toBe("true");
+
+  const next = within(library).getByRole("button", { name: /^Delivery/ });
+  fireEvent.click(next);
+  const preview = await screen.findByRole("region", { name: "Delivery" });
+  act(() => resize?.(900));
+  act(() => resize?.(480));
+  expect(screen.getByRole("region", { name: "Delivery" })).toBe(preview);
+  expect(next.getAttribute("aria-current")).toBe("true");
+
   for (const name of ["Artifact details", "Expand Artifact", "Add favorite"])
     expect(screen.queryByRole("button", { name })).toBeNull();
 
-  fireEvent.click(open);
+  fireEvent.click(within(preview).getByRole("button", { name: "Open" }));
   const back = await screen.findByRole("button", { name: "Return to library" });
-  expect(screen.queryByRole("button", { name: "Open" })).toBeNull();
   expect(screen.queryByRole("region", { name: "Artifacts" })).toBeNull();
 
-  // Nothing under the header takes Escape here, so it steps back to the list.
   fireEvent.click(back);
-  await screen.findByRole("button", { name: "Open" });
+  const reopened = await screen.findByRole("region", { name: "Artifacts" });
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      within(reopened).getByRole("button", { name: /^Delivery/ }),
+    ),
+  );
+  await within(screen.getByRole("region", { name: "Delivery" })).findByRole(
+    "button",
+    { name: "Open" },
+  );
+
+  fireEvent.click(
+    within(reopened).getByRole("button", { name: /^Title notes/ }),
+  );
+  await screen.findByRole("region", { name: "Title notes" });
+  expect(screen.queryByRole("region", { name: "Artifacts" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Back to library" }));
+  await screen.findByRole("region", { name: "Checkout" });
+});
+
+test("the Add Artifact menu restores keyboard focus and starts New Design", async () => {
+  const requestChat = vi.fn();
+  mockIPC((command) => {
+    if (command === "artifact_library") return { entries: [], total: 0 };
+    return undefined;
+  });
+  render(
+    <TestReads>
+      <ChatRequestsContext
+        value={{
+          openRequest: null,
+          chatRequest: null,
+          requestChat,
+          replaceWorkspace: () => {},
+          workspaceGeneration: 0,
+        }}
+      >
+        <ArtifactsPage
+          places={{ recall: () => undefined, remember: () => {} }}
+          onOpenChat={() => {}}
+          links={{ ticket: () => {}, plan: () => {}, document: () => {} }}
+        />
+      </ChatRequestsContext>
+    </TestReads>,
+  );
+  const user = userEvent.setup();
+  const add = screen.getByRole("button", { name: "Add Artifact" });
+  add.focus();
+  await user.keyboard("{ArrowDown}");
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("menuitem", { name: "New Design" }),
+    ),
+  );
+  await user.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(
+    screen.getByRole("menuitem", { name: "Add files…" }),
+  );
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(add));
+  expect(screen.queryByRole("menu")).toBeNull();
+
+  await user.keyboard("{ArrowDown}");
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("menuitem", { name: "New Design" }),
+    ),
+  );
+  await user.keyboard("{Enter}");
+  expect(requestChat).toHaveBeenCalledExactlyOnceWith({
+    kind: "new",
+    start: { design: { record: null } },
+  });
 });
 
 test("a version saved from the person's choice is not held on to", async () => {

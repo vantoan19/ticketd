@@ -72,7 +72,9 @@ function Choice({
       <DropdownMenuTrigger asChild>
         <button type="button" className={`artifact-pick is-${variant}`}>
           <span className="sr-only">{label}: </span>
-          {value === "" && variant === "filter" ? label : text}
+          <span className="truncate">
+            {value === "" && variant === "filter" ? label : text}
+          </span>
           <DesktopIcon name="ChevronDown" size={13} />
         </button>
       </DropdownMenuTrigger>
@@ -309,13 +311,17 @@ export function ArtifactLibrary({
                   <DesktopIcon name="Plus" />
                 </IconButton>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
+              <DropdownMenuContent
+                align="start"
+                collisionPadding={8}
+                className="w-51.5"
+              >
                 <DropdownMenuItem onSelect={onNewDesign}>
                   <DesktopIcon name={typeIcons.design} size="inherit" />
                   New Design
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={onAdd}>
-                  <DesktopIcon name="Upload" size="inherit" />
+                  <DesktopIcon name="FilePlus2" size="inherit" />
                   Add files…
                 </DropdownMenuItem>
               </DropdownMenuContent>
