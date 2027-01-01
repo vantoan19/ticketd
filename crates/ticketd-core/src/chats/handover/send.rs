@@ -888,18 +888,20 @@ impl Workspace {
                     &review.destination.permission,
                 ),
             )?);
-            let mut memories = review
-                .sections
-                .iter()
-                .filter(|section| {
-                    section.kind == ContextSectionKind::Memory
-                        && !section.body.is_empty()
-                        && !left_out.contains(&section.id)
-                })
-                .map(|section| (&section.id, &section.version))
-                .collect::<Vec<_>>();
-            memories.sort_unstable();
-            parts.push(PartVersion::of("memory", &memories)?);
+            parts.extend(
+                review
+                    .sections
+                    .iter()
+                    .filter(|section| {
+                        section.kind == ContextSectionKind::Memory
+                            && !section.body.is_empty()
+                            && !left_out.contains(&section.id)
+                    })
+                    .map(|section| PartVersion {
+                        id: section.id.clone(),
+                        version: section.version.clone(),
+                    }),
+            );
         }
         let chosen = brief::chosen(&self.connection, &handover.id)?;
         if !chosen.is_empty() {
@@ -973,10 +975,16 @@ pub(super) fn difference(
     };
     let changed: Vec<&str> = agreed
         .iter()
-        .filter(|part| version(now, &part.id).as_ref() != Some(&part.version))
+        .filter(|part| match version(now, &part.id) {
+            Some(current) => current != part.version,
+            // Forgetting or omitting a selected memory can only narrow the opening.
+            // A replacement that enters the selection still requires review below.
+            None => !part.id.starts_with("memory:"),
+        })
         // Some parts may first become available while a handover waits.
         .chain(now.iter().filter(|part| {
-            (matches!(part.id.as_str(), "links" | "defaults" | "memory")
+            (matches!(part.id.as_str(), "links" | "defaults")
+                || part.id.starts_with("memory:")
                 || part.id.starts_with("guide:")
                 || part.id.starts_with("service:"))
                 && version(agreed, &part.id).is_none()

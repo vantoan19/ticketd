@@ -455,9 +455,10 @@ fn only_what_was_agreed_to_can_make_the_message_wait() {
         Some(Changed)
     );
 
-    // What the next Agent reads afresh is no change.
-    assert_eq!(waits_after(instruct), None);
-    assert_eq!(waits_after(set("to_model")), None);
+    assert_eq!(waits_after(instruct), Some(Changed));
+    assert_eq!(waits_after(set("to_model")), Some(Changed));
+
+    // Record contents remain available to read afresh under existing access.
     assert_eq!(
         waits_after(|f| {
             f.workspace

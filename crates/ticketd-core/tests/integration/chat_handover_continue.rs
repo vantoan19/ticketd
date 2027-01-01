@@ -253,7 +253,14 @@ pub(crate) fn claim_of(
     workspace
         .hold_chat_handover(handover, HandoverWait::Refused, None)
         .unwrap();
-    workspace.start_chat_handover(handover).unwrap();
+    let shown = workspace.chat_handover(handover).unwrap();
+    workspace
+        .start_chat_handover_with_access(
+            handover,
+            shown.wait_revision.as_deref(),
+            Default::default(),
+        )
+        .unwrap();
     let claim = workspace.chat_handover_to_claim(handover).unwrap();
     ContinueHandover {
         handover_id: handover.to_owned(),
