@@ -9733,8 +9733,9 @@ test("finds folded Steps and messages, wraps with Enter and restores focus on Es
 
 test("Find opens a Step's hidden tool name and marks the name itself", async () => {
   const tool = "mcp__browser__snapshot";
-  await open(
-    one({ id: "step-tool-find", title: "Inspect a browser page" }, [
+  const chatId = "step-tool-find";
+  const client = await open(
+    one({ id: chatId, title: "Inspect a browser page" }, [
       youSaid,
       turnTiming("completed", "2026-11-10T10:00:30Z"),
       inTurn({
@@ -9782,6 +9783,25 @@ test("Find opens a Step's hidden tool name and marks the name itself", async () 
     conversation().getByText(tool).hasAttribute("data-chat-active-match"),
   ).toBe(true);
   fireEvent.click(step);
+  expect(conversation().queryByText(tool)).toBeNull();
+  act(() => {
+    client.push(chatId, {
+      ...youSaid,
+      id: "later-user",
+      text: "Check the next page.",
+    });
+    client.push(chatId, {
+      id: "later-reply",
+      at,
+      kind: "response",
+      state: "streaming",
+      text: "Checking the next page.",
+    });
+  });
+  expect(
+    await conversation().findByText("Checking the next page."),
+  ).toBeTruthy();
+  expect(screen.getByText("1 of 1")).toBeTruthy();
   expect(conversation().queryByText(tool)).toBeNull();
   fireEvent.click(step);
   await waitFor(() =>
