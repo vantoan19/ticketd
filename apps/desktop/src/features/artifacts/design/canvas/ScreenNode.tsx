@@ -222,7 +222,7 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
         {marks && ready && (
           <DesignPins
             pins={marks.pins}
-            destination={item.id}
+            destination={item}
             onOpen={marks.open}
           />
         )}

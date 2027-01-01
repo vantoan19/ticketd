@@ -1,31 +1,25 @@
 /**
- * The box beside a part: the words, who answers, Add, Send and the bin. It stands in
- * canvas units and keeps its size on the screen, so it costs nothing while you move.
+ * The box beside a part while you write: the words, who answers, Add, Send and the
+ * bin. It stands in canvas units and keeps its size on the screen, so it costs
+ * nothing while you move.
  */
-import { useEffect, useRef, type KeyboardEvent } from "react";
-import { Button } from "@/components/ui/button";
+import { useEffect, useRef, type KeyboardEvent, type Ref } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
+import { BoxFoot } from "./BoxFoot";
+import { sendingWords } from "./part";
 import type { Draft } from "./use-draft";
 import type { Send } from "./use-send";
-import { sendingWords } from "./part";
-import { WhoAnswers } from "./WhoAnswers";
-
-/** Which way the box grows from its anchor, so that it stays on the canvas. */
-export type BoxSide = {
-  /** "under" stands below or above the part, where neither side has room. */
-  x: "right" | "left" | "under";
-  y: "down" | "up";
-};
 
 export function CommentBox({
+  ref,
   inSheet,
   name,
   draft,
-  at,
-  side,
+  pulling,
   send,
   waiting,
+  existing,
   sending,
   gone,
   onAdd,
@@ -33,15 +27,18 @@ export function CommentBox({
   onDelete,
   onClose,
 }: {
+  ref: Ref<HTMLDivElement>;
   inSheet: boolean;
   /** What the part is called, such as "Pay button". */
   name: string;
   draft: Draft;
-  at: { x: number; y: number };
-  side: BoxSide;
+  /** An edge of the part is being pulled, so the box steps aside. */
+  pulling: boolean;
   send: Send;
   /** How many comments a Send would take besides this one. */
   waiting: number;
+  /** This comment waited before the box was opened. */
+  existing: boolean;
   sending: { unconfirmed: boolean } | null;
   /** The version or File it was about is gone. */
   gone: boolean;
@@ -58,7 +55,6 @@ export function CommentBox({
   }, []);
   const locked = !!sending || gone;
   const empty = !draft.words.trim();
-  const count = waiting + 1;
   const keys = (event: KeyboardEvent) => {
     // Enter that only ends a composition belongs to the input method.
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -72,6 +68,7 @@ export function CommentBox({
   };
   return (
     <div
+      ref={ref}
       role="dialog"
       aria-label={`Comment on ${name}`}
       className="design-box"
@@ -79,9 +76,7 @@ export function CommentBox({
       data-box-part=""
       // A sheet is not on the canvas, so it has no size to keep.
       data-keep-size={inSheet ? undefined : ""}
-      data-side-x={side.x}
-      data-side-y={side.y}
-      style={{ left: at.x, top: at.y }}
+      data-pulling={pulling || undefined}
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         event.stopPropagation();
@@ -103,6 +98,7 @@ export function CommentBox({
           <IconButton
             label="Delete comment"
             size="icon-compact"
+            data-empty={empty || undefined}
             onClick={onDelete}
           >
             <DesktopIcon name="Trash2" />
@@ -126,35 +122,16 @@ export function CommentBox({
             : "This version is gone. Copy the words or delete them."}
         </p>
       ) : (
-        <div className="design-box-foot">
-          <WhoAnswers
-            send={send}
-            note={{
-              checked: draft.note,
-              choose: (note) => draft.change({ note }),
-            }}
-          />
-          <span />
-          <Button
-            type="button"
-            variant="edge"
-            size="control"
-            disabled={empty}
-            onClick={onAdd}
-          >
-            Add
-          </Button>
-          {!draft.note && (
-            <Button
-              type="button"
-              size="control"
-              disabled={empty || !send.chosen || send.busy}
-              onClick={onSend}
-            >
-              {count > 1 ? `Send ${count}` : "Send"}
-            </Button>
-          )}
-        </div>
+        <BoxFoot
+          send={send}
+          note={draft.note}
+          empty={empty}
+          count={waiting + 1}
+          addLabel={existing ? "Done" : "Add"}
+          onNote={(note) => draft.change({ note })}
+          onAdd={onAdd}
+          onSend={onSend}
+        />
       )}
     </div>
   );
