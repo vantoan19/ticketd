@@ -453,7 +453,10 @@ fn the_message_carries_exactly_the_reviewed_sections_and_is_sent_once() {
     request.left_out = vec![review.sections[2].id.clone()];
     assert!(matches!(
         f.workspace.claim_chat_handover(&request),
-        Err(Error::Chat(_))
+        Err(Error::HandoverWaits {
+            why: HandoverWait::Refused,
+            ..
+        })
     ));
     let answer = review.sections[2]
         .id

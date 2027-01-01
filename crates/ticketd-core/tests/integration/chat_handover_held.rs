@@ -419,9 +419,10 @@ fn what_is_written_after_continue_is_the_new_agents_and_never_reaches_the_source
             f.workspace
                 .return_chat_handover(&id, HandoverWait::Refused, Some("Too long"))
                 .unwrap();
-            assert_eq!(queue(&f), ["written before"]);
-            assert_eq!(waiting_for(&f), [pair("written after", Some("Reviewer"))]);
-            // Held, it is in nothing that tells an Agent what was said here.
+            // The handoff is still open, so what came after goes on waiting behind it.
+            assert_eq!(queue(&f), ["written before", "written after"]);
+            assert!(waiting_for(&f).is_empty());
+            // Queued behind it, it is in nothing that tells an Agent what was said here.
             let follow_up = f
                 .workspace
                 .preview_chat_follow_up(&f.chat, &reviewer, "Go on", &[], &[])

@@ -127,8 +127,9 @@ pub(super) fn hold(
 ) -> Result<bool, Error> {
     let changed = connection.execute(
         "UPDATE chat_handovers SET waits = ?2, refusal = ?3
-         WHERE id = ?1 AND settled_at IS NULL AND attempt_id IS NULL
+         WHERE id = ?1 AND settled_at IS NULL
              AND phase IN ('waiting', 'review', 'starting')
+             AND (attempt_id IS NULL OR (phase = 'starting' AND ?2 = 'stopped'))
              AND (waits IS NULL OR (?2 = 'stopped' AND waits <> 'stopped'))",
         params![handover_id, name(why)?, sentence],
     )?;

@@ -265,7 +265,7 @@ async fn until_the_destination_has_the_message_the_chat_shows_who_works_in_it() 
     assert_eq!((harness.as_str(), account), ("claude-code", None));
 }
 
-/// Switches the Chat to Claude Code, up to the message being sent.
+/// Switches the Chat to Claude Code, up to the message being claimed.
 async fn switch(f: &Fixture, chat: &str, request: &str) -> String {
     let handover = f
         .chats
@@ -284,10 +284,11 @@ async fn switch(f: &Fixture, chat: &str, request: &str) -> String {
         )
         .await
         .unwrap();
-    wait_until("the message is sent", || {
+    // Claimed; how far it gets from there is up to the program.
+    wait_until("the message is claimed", || {
         !matches!(
             f.core().chat_handover(&handover).unwrap().phase,
-            HandoverPhase::Waiting | HandoverPhase::Review | HandoverPhase::Starting
+            HandoverPhase::Waiting | HandoverPhase::Review
         )
     })
     .await;

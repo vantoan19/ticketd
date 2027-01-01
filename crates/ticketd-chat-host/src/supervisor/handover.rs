@@ -151,6 +151,15 @@ impl Supervisor {
     /// The message will not be tried, for this reason. One already tried is left to its
     /// delivery evidence.
     pub(super) fn end_opening(&mut self, why: HandoverWait, sentence: Option<String>) {
+        // A Stop is still noted for it, in case the program gives it back unread.
+        if why == HandoverWait::Stopped
+            && let Some(opening) = &self.handover.opening
+            && opening.attempt.is_some()
+        {
+            self.lifecycle
+                .handovers
+                .never_sent(&self.chat_id, &opening.handover_id, why, None);
+        }
         if let Some(mut opening) = self.handover.opening.take_if(|o| o.attempt.is_none()) {
             opening.reason = Some((why, sentence));
         }

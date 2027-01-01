@@ -689,6 +689,10 @@ async fn a_switch_waits_through_a_restart_and_is_sent_once() {
     let id = h.f.host.send_handover(handoff).await.unwrap().id;
 
     h.restart();
+    // As the app does when it opens: no program of the Turn runs any more.
+    h.f.core()
+        .mark_chat_contact_lost(None, "ticketd was restarted", "contact_lost")
+        .unwrap();
     h.f.host.check_handover(&h.f.chat).await.unwrap();
     settle(&h.f.host).await;
 

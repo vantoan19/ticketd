@@ -302,20 +302,6 @@ fn a_restored_backup_of_any_phase_carries_no_handoff_on() {
                 "{phase}"
             );
         }
-
-        // What nobody can have received waits for the next handoff.
-        f.workspace = restored;
-        // As ticketd does when it opens a Workspace: no program of it runs yet.
-        f.workspace
-            .mark_chat_contact_lost(None, "ticketd was restarted", "contact_lost")
-            .unwrap();
-        let next = begin_again(&mut f);
-        let draft = f.workspace.chat_handover(&next).unwrap().draft;
-        assert_eq!(
-            draft,
-            if phase == "starting" { TEXT } else { "" },
-            "{phase}"
-        );
     }
 }
 

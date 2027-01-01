@@ -147,7 +147,10 @@ async fn nothing_but_the_person_sends_a_held_message() {
 async fn a_finished_sub_agent_wakes_the_new_agent_without_the_held_message() {
     let h = Handoff::new().await;
     h.f.send("Build the refund page.").await;
-    h.f.send(MARKER).await;
+    h.f.host
+        .send(&h.f.chat, None, MARKER, SendMode::Queue)
+        .await
+        .unwrap();
     let second = h.agent("Second", CODEX.key.clone());
     let id = h.begin_to("to-second", second).await;
     h.f.end_turn().await;
@@ -287,7 +290,11 @@ async fn words_written_for_the_destination_never_reach_the_source_after_a_stop()
     stopped.await.unwrap().unwrap();
     settle(&h.f.host).await;
     assert_eq!(h.row(&id).phase, HandoverPhase::Review);
-    h.assert_still_held("giving the Chat back").await;
+    // The handoff is still open: the message goes on waiting behind it.
+    assert!(
+        !h.marker_reached_a_program(),
+        "giving the Chat back sent it"
+    );
 
     h.f.host.cancel_handover(&id).await.unwrap();
     h.f.resume_queue().await;
