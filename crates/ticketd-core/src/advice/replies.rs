@@ -16,6 +16,13 @@ pub(super) const LATE: i64 = 2;
 pub(super) const AFTER_REPLY: i64 = 3;
 /// The person read it while it waited. It is theirs to pass on and is never sent.
 const READ: i64 = 4;
+/// Answered while the Turn that asked still ran, which has not read it: once that Turn
+/// is over, owed only if a handover touches the question.
+pub(super) const UNREAD: i64 = 5;
+
+/// Holds while the Turn that asked request `r` runs.
+const ASKING: &str = "EXISTS (SELECT 1 FROM chat_turns t
+    WHERE t.id = r.lead_turn_id AND t.state = 'active')";
 
 /// Holds for an accepted handover `h` that came after request `r` was asked. A Turn's
 /// words stay where they were sent, so this needs no clock.
@@ -75,17 +82,39 @@ fn exists(connection: &Connection, condition: &str, id: &str) -> Result<bool, Er
 }
 
 impl Workspace {
+    /// Whether how an answer was saved leaves it owed.
+    fn owes(&self, id: &str, resumed: i64) -> Result<bool, Error> {
+        Ok(match resumed {
+            RESUMED | LATE => true,
+            AFTER_REPLY => exists(&self.connection, &touched_sql(), id)?,
+            UNREAD => {
+                let condition = format!("{} AND NOT {ASKING}", touched_sql());
+                exists(&self.connection, &condition, id)?
+            }
+            _ => false,
+        })
+    }
+
+    /// The Turn that asked has read the answer, so no later Agent is given it again.
+    /// Only a read from the asking Chat while that Turn runs says so.
+    pub fn read_advice_as_asker(&mut self, chat_id: &str, advice_id: &str) -> Result<(), Error> {
+        self.connection.execute(
+            &format!(
+                "UPDATE advice_requests AS r SET resumed = 0
+                 WHERE r.id = ?1 AND r.lead_chat_id = ?2 AND r.resumed = ?3 AND {ASKING}"
+            ),
+            params![advice_id, chat_id, UNREAD],
+        )?;
+        Ok(())
+    }
+
     /// Whether this answer is still to reach somebody.
     pub(super) fn reply_owed(&self, request: &Stored) -> Result<bool, Error> {
         if request.state != "answered" || request.advice.answer.is_none() {
             return Ok(false);
         }
-        let owed = match request.resumed {
-            RESUMED | LATE => true,
-            AFTER_REPLY => exists(&self.connection, &touched_sql(), &request.advice.id)?,
-            _ => false,
-        };
-        Ok(owed && !self.advice_supplied(&request.advice)?)
+        Ok(self.owes(&request.advice.id, request.resumed)?
+            && !self.advice_supplied(&request.advice)?)
     }
 
     /// Who the reply belongs to now.
@@ -186,10 +215,7 @@ impl Workspace {
         if resumed == 0 || advice.state != AdviceState::Answered || advice.answer.is_none() {
             return Ok(());
         }
-        let owed = match resumed {
-            AFTER_REPLY => exists(&self.connection, &touched_sql(), &advice.id)?,
-            _ => true,
-        };
+        let owed = resumed == READ || self.owes(&advice.id, resumed)?;
         if !owed || self.advice_supplied(advice)? {
             return Ok(());
         }

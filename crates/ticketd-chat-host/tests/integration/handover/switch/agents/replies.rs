@@ -189,6 +189,8 @@ fn carrying(h: &Three, harness: &str) -> usize {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Arrives {
+    /// While the Turn that asked still runs, which never reads it.
+    Asking,
     Waiting,
     Review,
     Starting,
@@ -196,12 +198,25 @@ enum Arrives {
 
 #[tokio::test(start_paused = true)]
 async fn a_late_reply_reaches_the_next_agent_once_with_their_second_message() {
-    for arrives in [Arrives::Waiting, Arrives::Review, Arrives::Starting] {
+    for arrives in [
+        Arrives::Asking,
+        Arrives::Waiting,
+        Arrives::Review,
+        Arrives::Starting,
+    ] {
         let mut a = Advised::new("claude-code").await;
         let number = a.asks("advice").await;
-        // Builder did not wait: the question's Turn is over before the answer comes.
-        a.h.ends("codex", number).await;
-        let id = if arrives == Arrives::Waiting {
+        // Builder did not wait. But for one case, the question's Turn is over by then.
+        if arrives != Arrives::Asking {
+            a.h.ends("codex", number).await;
+        }
+        let id = if arrives == Arrives::Asking {
+            let id = a.begins(&a.reviewer, HandoverTiming::AfterTurn).await;
+            a.answers().await;
+            assert!(a.waiting().is_empty(), "still Builder's to read");
+            a.h.ends("codex", number).await;
+            id
+        } else if arrives == Arrives::Waiting {
             a.h.f.send("Carry on with it.").await;
             let number = a.h.takes("codex").await;
             let id = a.begins(&a.reviewer, HandoverTiming::AfterTurn).await;

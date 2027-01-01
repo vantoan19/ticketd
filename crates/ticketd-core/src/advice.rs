@@ -13,7 +13,7 @@ mod replies;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
-use replies::{AFTER_REPLY, LATE, RESUMED, touched_sql};
+use replies::{AFTER_REPLY, LATE, RESUMED, UNREAD, touched_sql};
 pub use replies::{ReplyStanding, WaitingReply};
 
 use crate::chats::addressing::{ParticipantKey, SettledStatus, quoted, settled_statuses};
@@ -761,12 +761,12 @@ impl Workspace {
     fn save_advice_answer(&self, id: &str, answer: &str) -> Result<(), Error> {
         self.connection.execute(
             "UPDATE advice_requests SET state = 'answered', answer = ?2,
-               resumed = CASE WHEN EXISTS(SELECT 1 FROM chat_turns
-                   WHERE id = lead_turn_id AND state = 'completed')
-                 THEN CASE WHEN attempt > 1 THEN ?3 ELSE ?4 END
+               resumed = CASE (SELECT state FROM chat_turns WHERE id = lead_turn_id)
+                 WHEN 'completed' THEN CASE WHEN attempt > 1 THEN ?3 ELSE ?4 END
+                 WHEN 'active' THEN ?5
                  ELSE resumed END
              WHERE id = ?1",
-            params![id, answer, LATE, AFTER_REPLY],
+            params![id, answer, LATE, AFTER_REPLY, UNREAD],
         )?;
         Ok(())
     }
@@ -1058,7 +1058,7 @@ impl Workspace {
                 &workspace.connection,
                 &format!(
                     "r.lead_chat_id = ?1 AND (r.state = 'interrupted'
-                         OR (r.state = 'answered' AND r.resumed IN (0, {AFTER_REPLY})))"
+                         OR (r.state = 'answered' AND r.resumed IN (0, {AFTER_REPLY}, {UNREAD})))"
                 ),
                 lead_chat_id,
             )?;
@@ -1406,6 +1406,8 @@ impl Workspace {
                         )
                     } else if request.resumed == RESUMED {
                         format!("Advice {name} gave before the interruption")
+                    } else if request.resumed == UNREAD {
+                        format!("Advice from {name} that you had not read")
                     } else {
                         format!("Advice from {name} that arrived after you had replied")
                     };

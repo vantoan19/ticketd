@@ -77,3 +77,8 @@ invited there. Otherwise, or when that can't be told, ticketd withholds it: the
 person is told one is waiting and only they can read it. A reply they read is
 never sent. A guest keeps the answers to their own questions and never gets
 anyone else's.
+
+An answer that arrives while the asking Turn still runs is the asker's to read
+then. If that Turn ends without having read it and a handover touches the
+question, it is treated like an answer that arrived after the reply. ticketd
+knows it was read when the Turn reads it with the command line.

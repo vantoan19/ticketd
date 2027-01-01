@@ -9,8 +9,8 @@ use ticketd_core::connector_calls::{
 };
 use ticketd_core::{
     ADVICE_TIMEOUT_MS, Addressing, AgentChanges, BeginHandover, ChatDispatch, ChatObservation,
-    ChatOwner, ChatSubmissionIntent, ContextSection, Error, HandoverTiming, HandoverTo, NewAdvice,
-    ReplyStanding, WaitingReply, Workspace,
+    ChatOwner, ChatSubmissionIntent, ChatTurnState, ContextSection, Error, HandoverTiming,
+    HandoverTo, NewAdvice, ReplyStanding, WaitingReply, Workspace,
 };
 
 use crate::chat_handover_continue::{Fixture, acknowledged, ended, fixture, identified, started};
@@ -94,6 +94,35 @@ impl Chat {
             })
             .unwrap()
             .id
+    }
+
+    /// Builder asks Security, and the answer arrives while Builder is still working. The
+    /// handoff to `agent` waits for that Turn.
+    fn answered_while_asking(&mut self, agent: &str) -> (Running, String, String) {
+        let (running, _) = self.start(None, "Fix the retry");
+        let advice = self.ask();
+        let request_id = self.next("handover");
+        let handover = self
+            .f
+            .workspace
+            .begin_chat_handover(&BeginHandover {
+                cancel_restart: None,
+                request_id,
+                chat_id: self.f.chat.clone(),
+                to: HandoverTo {
+                    agent_id: Some(agent.to_owned()),
+                    ..HandoverTo::default()
+                },
+                timing: HandoverTiming::AfterTurn,
+            })
+            .unwrap()
+            .id;
+        self.security_answers(&advice, MARKER);
+        (running, advice, handover)
+    }
+
+    fn read_as_asker(&mut self, chat: &str, advice: &str) {
+        self.f.workspace.read_advice_as_asker(chat, advice).unwrap();
     }
 
     /// Continues a pending handover and lets the new Agent finish its first Turn.
@@ -518,6 +547,90 @@ fn the_same_agent_on_another_harness_gets_it_once() {
     );
     assert!(next.contains(MARKER));
     assert!(!c.send(None, "And?").contains(MARKER));
+}
+
+#[test]
+fn an_answer_the_asking_turn_never_read_reaches_the_next_agent_once() {
+    let mut c = chat();
+    c.reviewer_may_ask_security();
+    let reviewer = c.f.reviewer.clone();
+    let (running, advice, handover) = c.answered_while_asking(&reviewer);
+    assert!(c.waiting().is_empty(), "still the asker's to read");
+    let shown = c.f.workspace.advice(&advice).unwrap();
+    assert_eq!(shown.answer.as_deref(), Some(MARKER));
+
+    c.end(running);
+    assert_eq!(c.standings(), [ReplyStanding::Held]);
+    c.f.released(&handover);
+    let opening = c.accept(&handover);
+    assert!(opening.iter().all(|section| !section.body.contains(MARKER)));
+    assert_eq!(c.standings(), [c.next_to(&reviewer, "Reviewer")]);
+    assert!(c.send(None, "Go on").contains(MARKER));
+    assert!(!c.send(None, "And?").contains(MARKER));
+}
+
+#[test]
+fn only_the_asking_turn_reading_an_answer_counts() {
+    for read_by_asking_turn in [true, false] {
+        let mut c = chat();
+        c.reviewer_may_ask_security();
+        let (reviewer, chat) = (c.f.reviewer.clone(), c.f.chat.clone());
+        let (running, advice, handover) = c.answered_while_asking(&reviewer);
+        let from = if read_by_asking_turn {
+            chat.as_str()
+        } else {
+            "another chat"
+        };
+        c.read_as_asker(from, &advice);
+        c.end(running);
+        // A later Turn, or a terminal afterwards, marks nothing either.
+        c.read_as_asker(&chat, &advice);
+        c.f.released(&handover);
+        c.accept(&handover);
+        assert_eq!(c.waiting().is_empty(), read_by_asking_turn);
+        let next = c.send(None, "Go on");
+        assert_eq!(next.contains(MARKER), !read_by_asking_turn, "{next}");
+    }
+}
+
+#[test]
+fn an_unread_answer_returns_to_the_asker_after_a_cancel() {
+    let mut c = chat();
+    let (reviewer, builder) = (c.f.reviewer.clone(), c.builder.clone());
+    let (running, _, handover) = c.answered_while_asking(&reviewer);
+    c.end(running);
+    c.f.workspace.cancel_chat_handover(&handover).unwrap();
+    assert_eq!(c.standings(), [c.next_to(&builder, "Builder")]);
+
+    let next = c.send(None, "Go on");
+    assert!(next.contains("that you had not read"), "{next}");
+    assert!(next.contains(MARKER));
+    assert!(!c.send(None, "And then?").contains(MARKER));
+}
+
+#[test]
+fn an_unread_answer_of_an_interrupted_turn_still_comes_after_a_resume() {
+    let mut f = chat_without_handover();
+    let (builder, chat) = (f.builder.clone(), f.f.chat.clone());
+    let (running, _) = f.start(Some(&builder), "Fix the retry");
+    let advice = f.ask();
+    f.security_answers(&advice, MARKER);
+    f.f.observe(vec![ChatObservation::TurnEnded {
+        turn_id: running.turn,
+        state: ChatTurnState::Interrupted,
+        detail: None,
+        problem: None,
+        problem_resets_at: None,
+        ending: None,
+    }]);
+    f.f.workspace.interrupt_advice().unwrap();
+    f.f.workspace.set_chat_queue_paused(&chat, false).unwrap();
+    f.f.workspace.resume_advice(&chat).unwrap();
+
+    let next = f.send(Some(&builder), "Go on");
+    assert!(next.contains("before the interruption"), "{next}");
+    assert!(next.contains(MARKER));
+    assert!(!f.send(Some(&builder), "And?").contains(MARKER));
 }
 
 #[test]
