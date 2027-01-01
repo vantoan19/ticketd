@@ -215,6 +215,33 @@
   align-items: center;
   pointer-events: none;
 }
+/* The type keeps the outside slot when an older primary tag is also present. */
+.board-card-type {
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline-end: 10px;
+  display: flex;
+}
+.board-card-container:has(> .board-card-type) > .board-card-primary-icon {
+  inset-inline-end: 36px;
+}
+.board-card-container:has(> .board-card-type, > .board-card-agent)
+  .board-card-top {
+  padding-inline-end: 28px;
+}
+.board-card-container:has(> .board-card-type):has(
+    > .board-card-agent,
+    > .board-card-primary-icon
+  )
+  .board-card-top {
+  padding-inline-end: 54px;
+}
+.board-card-container:has(> .board-card-type):has(
+    > .board-card-primary-icon
+  ):has(> .board-card-agent)
+  .board-card-top {
+  padding-inline-end: 80px;
+}
 .board-card-pending {
   display: inline-flex;
   align-items: center;
@@ -684,7 +711,8 @@
   .board-card-top {
     min-height: 44px;
   }
-  .board-card-primary-icon {
+  .board-card-primary-icon,
+  .board-card-type {
     inset-block-start: 20px;
   }
   .board-card-status {

@@ -397,3 +397,71 @@ test("a new type can create and follow a new workflow in one setup write", async
     ]),
   );
 });
+
+test("the selected color stays named and checked after choosing another color and undoing it", async () => {
+  const bug = {
+    id: "bug",
+    name: "Bug",
+    icon: "bug",
+    color: "red",
+    about: "",
+    description: "",
+    agent_id: null,
+    instructions: "",
+  };
+  let setup = { ticket_types: [bug] };
+  invoke.mockImplementation(async (command, args) => {
+    switch (command) {
+      case "workflow_setup":
+        return setup;
+      case "workflow_counts":
+        return { ticket_types: { bug: 8 } };
+      case "agent_list":
+      case "workspace_fields":
+        return [];
+      case "change_setup":
+        setup = {
+          ticket_types: [
+            { ...bug, color: args.request.changes[0].entries.color },
+          ],
+        };
+        return {
+          kind: "applied",
+          change: "bug-color",
+          setup,
+          affected_tickets: 0,
+        };
+      case "undo_setup":
+        setup = { ticket_types: [bug] };
+        return { setup, restored_tickets: 0, skipped_tickets: [] };
+      default:
+        throw new Error(`Unexpected command ${command}`);
+    }
+  });
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <TicketTypesPage />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "Open Bug" }));
+  const colors = await screen.findByRole("radiogroup", { name: "Color" });
+  expect(screen.getByText("Red")).toBeTruthy();
+  expect(
+    within(colors).getByRole("radio", { name: "Red", checked: true }),
+  ).toBeTruthy();
+  fireEvent.click(within(colors).getByRole("radio", { name: "Purple" }));
+  const undo = await screen.findByRole("button", { name: "Undo" });
+  undo.focus();
+  expect(screen.getByText("Purple")).toBeTruthy();
+  expect(
+    within(colors).getByRole("radio", { name: "Purple", checked: true }),
+  ).toBeTruthy();
+  fireEvent.click(undo);
+  expect(await screen.findByText("Red")).toBeTruthy();
+  expect(
+    within(colors).getByRole("radio", { name: "Red", checked: true }),
+  ).toBeTruthy();
+});

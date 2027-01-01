@@ -942,6 +942,47 @@ test("the tag count reveals hidden tags in appearance order and Escape keeps foc
   expect(screen.getByRole("dialog", { name: "More tags" })).toBeTruthy();
 });
 
+test("a ticket type discloses its description without opening the ticket", async () => {
+  const type = { id: "bug", name: "Bug", icon: "bug", color: "red" } as const;
+  bridge.invoke.mockImplementation(async (command) => {
+    if (command === "workflow_setup") {
+      return {
+        ticket_types: [
+          {
+            ...type,
+            about: "A broken behavior",
+            description: "Starting description",
+            agent_id: null,
+            instructions: "",
+          },
+        ],
+      };
+    }
+    return { groups: [], tags: [], read_only: false };
+  });
+  const onOpen = vi.fn();
+  const user = userEvent.setup();
+  renderList(
+    [ticket({ title: "CSV splits multiline titles", ticket_type: type })],
+    {
+      onOpen,
+    },
+  );
+
+  const mark = await screen.findByRole("button", { name: "Ticket type, Bug" });
+  expect(mark.textContent).toBe("");
+  await user.tab();
+  await user.tab();
+  expect(document.activeElement).toBe(mark);
+  await user.keyboard("{Enter}");
+  expect((await screen.findByRole("tooltip")).textContent).toContain(
+    "A broken behavior",
+  );
+  expect(onOpen).not.toHaveBeenCalled();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
 test("a compact tag icon discloses its name and description without opening its ticket", async () => {
   bridge.invoke.mockResolvedValue({
     groups: [{ id: "type", name: "Type" }],
