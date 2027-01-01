@@ -1225,18 +1225,20 @@ test("Ready and Blocked shortcuts count and toggle within the selected Plan", as
   expect(shortcut("Ready").getAttribute("aria-pressed")).toBe("false");
   expect(shortcut("Blocked").getAttribute("aria-pressed")).toBe("false");
 
-  for (const [name, reference] of [
-    ["Ready", "T-KQ1"],
-    ["Blocked", "T-KQ2"],
+  const row = (reference: string) =>
+    screen.queryByRole("button", { name: new RegExp(reference) });
+  for (const [name, visible, hidden] of [
+    ["Ready", ready, blocked],
+    ["Blocked", blocked, ready],
   ] as const) {
     fireEvent.click(shortcut(name));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(shortcut(name).getAttribute("aria-pressed")).toBe("true");
-    expect(
-      screen.getByRole("button", { name: new RegExp(reference) }),
-    ).toBeTruthy();
+    expect(row(visible.reference)).toBeTruthy();
+    expect(row(hidden.reference)).toBeNull();
+    expect(row(other.reference)).toBeNull();
   }
   fireEvent.click(shortcut("Blocked"));
   await act(async () => {
@@ -1246,7 +1248,9 @@ test("Ready and Blocked shortcuts count and toggle within the selected Plan", as
   expect(
     screen.getByRole("button", { name: "Remove Plan filter" }),
   ).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /T-KQ3/ })).toBeNull();
+  expect(row(ready.reference)).toBeTruthy();
+  expect(row(blocked.reference)).toBeTruthy();
+  expect(row(other.reference)).toBeNull();
 });
 
 test("the source filter narrows list and counts together without a header Refresh", async () => {
