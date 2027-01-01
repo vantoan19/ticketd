@@ -340,6 +340,7 @@ const LAZY_ASYNC_METHODS = [
   "changeSetting",
   "openFile",
   "readLocalImage",
+  "readStepPicture",
   "fileDiff",
   "stepOutput",
   "openFolder",

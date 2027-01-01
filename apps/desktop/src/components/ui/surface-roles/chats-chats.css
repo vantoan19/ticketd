@@ -2994,3 +2994,23 @@ button.chat-steps:hover .chat-step-command {
   font-size: var(--text-conversation);
   line-height: var(--text-conversation-line);
 }
+.chat-step-picture,
+.chat-step-picture-more {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--track);
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+
+.chat-step-picture:focus-visible,
+.chat-step-picture-more:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.chat-picture-header [data-slot="dialog-title"] {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: var(--weight-medium);
+}

@@ -560,6 +560,14 @@ export const ticketdCallSchema = z.object({
 });
 export type TicketdCall = z.infer<typeof ticketdCallSchema>;
 
+const stepPictureSchema = z.object({
+  id: z.string().uuid(),
+  kind: z.enum(["screenshot", "opened_image", "tool_image"]),
+  width: z.number().int().min(1).max(4096).nullable(),
+  height: z.number().int().min(1).max(4096).nullable(),
+});
+export type StepPicture = z.infer<typeof stepPictureSchema>;
+
 /** The host classifies every step; the view only words it (`stepWords`). */
 const stepSchema = z.object({
   kind: z.enum([
@@ -577,6 +585,7 @@ const stepSchema = z.object({
   /** Readable text for a step without targets: the command, tool or note. */
   target: z.string(),
   targets: z.array(stepTargetSchema).optional(),
+  pictures: z.array(stepPictureSchema).max(16).optional(),
   /** Omitted file paths, with a count when the stored evidence includes it. */
   omitted_files: z
     .object({ count: z.number().int().positive().nullable() })
@@ -2030,6 +2039,11 @@ export interface ChatClient {
   openFile(id: string, path: string): Promise<void>;
   /** A passive image inside this Chat's folder, validated by the host. */
   readLocalImage(id: string, path: string): Promise<string>;
+  readStepPicture(
+    chatId: string,
+    id: string,
+    original: boolean,
+  ): Promise<Uint8Array>;
   /** One bounded unified diff, preferring the captured patch of a Step or files report. */
   fileDiff(id: string, path: string, toolId?: string): Promise<ChatFileDiff>;
   /** A step's whole output, which views carry only the last lines of; null when there is none. */

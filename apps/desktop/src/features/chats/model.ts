@@ -569,6 +569,8 @@ export function mergeSteps(steps: ViewStep[]): ViewStep[] {
       (last.explored !== undefined || last.kind !== step.kind);
     const same =
       last &&
+      !last.pictures?.length &&
+      !step.pictures?.length &&
       (explore ||
         (step.kind !== "run" &&
           !last.explored &&

@@ -705,6 +705,11 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
         await call("chat_change_setting", { chatId: id, setting, value }),
       ),
     openFile: (id, path) => run("chat_open_file", { chatId: id, path }),
+    readStepPicture: async (chatId, id, original) =>
+      rawBytes(
+        await call("chat_read_step_picture", { chatId, id, original }),
+        "Step picture",
+      ),
     readLocalImage: async (id, path) =>
       chatImageSource.parse(
         await call("chat_read_local_image", { chatId: id, path }),

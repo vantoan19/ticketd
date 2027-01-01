@@ -5997,8 +5997,10 @@ version = "0.2.0"
 dependencies = [
  "agent-client-protocol-schema",
  "async-trait",
+ "base64 0.22.1",
  "directories",
  "flate2",
+ "image",
  "rusqlite",
  "rustix",
  "serde",

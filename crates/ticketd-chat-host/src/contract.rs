@@ -1624,6 +1624,11 @@ impl ProviderDetail {
 pub trait HarnessAdapter: Send + Sync {
     fn harness(&self) -> Harness;
 
+    /// Reads verified in-memory preview bytes scoped to the Chat they came from.
+    fn read_step_picture(&self, _chat_id: &str, _id: &str, _original: bool) -> Option<Vec<u8>> {
+        None
+    }
+
     /// Static attachment constraints. The live runtime rechecks the current model and
     /// permissions when it prepares the saved input for delivery.
     fn attachment_refusal(
