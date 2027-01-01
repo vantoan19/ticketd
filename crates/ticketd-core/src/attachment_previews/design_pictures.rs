@@ -297,6 +297,17 @@ impl ArtifactHtmlSession {
 }
 
 impl ArtifactAttemptHtmlSession {
+    /// Runs `keep` while the attempt and every File it shows are still here, under the
+    /// writer lock that File removal takes. `None`, with nothing run, once they are not.
+    pub fn while_unchanged<T>(
+        &self,
+        workspace: &Workspace,
+        keep: impl FnOnce() -> T,
+    ) -> Result<Option<T>, Error> {
+        let _guard = crate::write_scope::begin_immediate(&workspace.connection)?;
+        Ok(self.ensure_unchanged(workspace).is_ok().then(keep))
+    }
+
     /// The same for unfinished work, whose pictures are never kept in the store.
     pub fn hand_over_picture(
         &self,

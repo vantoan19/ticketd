@@ -5,6 +5,7 @@
 
 use std::{collections::BTreeMap, io::Cursor};
 
+use super::combine_whole::{Whole, whole_screens};
 use super::*;
 use crate::artifacts::design::combine::{
     CombineContent, CombineFile, CombinedFile, CombinedFrom, combine,
@@ -33,6 +34,8 @@ pub struct ArtifactCombined {
     pub removed: Vec<String>,
     /// The list of screens of the candidate.
     pub design: ArtifactDesign,
+    /// The screens and states that are exactly one side's.
+    pub whole: BTreeMap<String, CombineSide>,
 }
 
 /// What a person saw and chose, for the save.
@@ -108,7 +111,12 @@ impl Workspace {
             || invalid("this work started from no version, so there is nothing to combine");
         let artifact_id = record.attempt.artifact_id.clone().ok_or_else(nothing)?;
         let base = self.attempt_base(&record.attempt)?.ok_or_else(nothing)?;
-        let current = self.artifact(&artifact_id, onto)?.version;
+        let current = self.artifact(&artifact_id, onto)?;
+        let theirs_design = match self.artifact_design_check(&current) {
+            ArtifactDesignStatus::Ready { design } => Some(design),
+            _ => None,
+        };
+        let current = current.version;
         let mine = files(&self.connection, id)?;
 
         let digests = |members: &[ArtifactMember]| -> HashMap<String, String> {
@@ -194,6 +202,27 @@ impl Workspace {
             .or_else(|| record.design.clone())
             .ok_or_else(|| invalid("only a Design is combined screen by screen"))?;
         let current_origin = current.origin.agent();
+        // As a picture of the unfinished work is drawn: what it holds, over its start.
+        let kept = base.members.iter().filter(|member| {
+            !crate::artifacts::replaced_zip(&base, member, &mine)
+                && !mine.iter().any(|new| new.name == member.name)
+        });
+        let mut sides = Vec::new();
+        if let Some(design) = &theirs_design {
+            sides.push(Whole {
+                side: CombineSide::Theirs,
+                design,
+                members: current.members.iter().collect(),
+            });
+        }
+        if let Some(design) = &record.design {
+            sides.push(Whole {
+                side: CombineSide::Yours,
+                design,
+                members: mine.iter().chain(kept).collect(),
+            });
+        }
+        let whole = whole_screens(&design, &members, &sides);
         Ok(Candidate {
             answer: ArtifactCombined {
                 current_version_id: current.id,
@@ -204,6 +233,7 @@ impl Workspace {
                 choices: combined.choices,
                 removed: combined.removed,
                 design,
+                whole,
             },
             members,
             primary,

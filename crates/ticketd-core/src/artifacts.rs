@@ -10,6 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod arrivals;
 pub(crate) mod attempts;
 pub(crate) mod grouping;
 pub(crate) mod older;

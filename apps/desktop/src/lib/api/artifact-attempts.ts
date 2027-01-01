@@ -114,6 +114,7 @@ const combinedSchema = lazySchema(() =>
     ),
     removed: z.array(z.string()),
     design: designSchema,
+    whole: z.record(z.string(), sideSchema),
   }),
 );
 export type ArtifactCombined = ValidatedWire<

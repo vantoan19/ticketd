@@ -294,6 +294,7 @@ describe("a Design overtaken by a newer version", () => {
     ],
     removed: [],
     design,
+    whole: {},
   });
 
   it("shows the result and saves it only when every overlap is chosen", async () => {

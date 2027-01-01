@@ -25,4 +25,8 @@ removed: Array<string>,
 /**
  * The list of screens of the candidate.
  */
-design: ArtifactDesign, };
+design: ArtifactDesign, 
+/**
+ * The screens and states that are exactly one side's.
+ */
+whole: { [key in string]: CombineSide }, };
