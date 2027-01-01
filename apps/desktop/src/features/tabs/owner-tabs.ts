@@ -62,6 +62,7 @@ export type TabTarget = { title: string } & (
       toolId?: string;
       comparison?: string;
       evidenceId?: string;
+      proposalId?: string;
       scope: string;
       path?: string;
       jumpId?: number;
@@ -198,6 +199,7 @@ const turnChangesTabSchema = g.object({
   toolId: g.string().min(1).optional(),
   comparison: g.string().min(1).optional(),
   evidenceId: g.string().min(1).optional(),
+  proposalId: g.string().min(1).optional(),
   scope: g.string().min(1),
   path: g.string().optional().catch(undefined),
   jumpId: finiteNumber,

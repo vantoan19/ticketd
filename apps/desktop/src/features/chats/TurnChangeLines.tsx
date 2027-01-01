@@ -62,7 +62,13 @@ function changeGroups(hunk: Hunk, columns: boolean) {
   return groups;
 }
 
-function LineCell({ row }: { row: NumberedLine | undefined }) {
+function LineCell({
+  row,
+  showLineNumbers,
+}: {
+  row: NumberedLine | undefined;
+  showLineNumbers: boolean;
+}) {
   if (!row) return <div aria-hidden />;
   const { line, number, peer } = row;
   const parts = !peer
@@ -72,12 +78,14 @@ function LineCell({ row }: { row: NumberedLine | undefined }) {
       : diffWords(peer.text, line.text).after;
   return (
     <div className="diff-line-row" data-kind={line.kind}>
-      <span
-        className="diff-line-number self-start whitespace-nowrap"
-        style={{ flexBasis: "var(--turn-change-gutter)" }}
-      >
-        {number}
-      </span>
+      {showLineNumbers && (
+        <span
+          className="diff-line-number self-start whitespace-nowrap"
+          style={{ flexBasis: "var(--turn-change-gutter)" }}
+        >
+          {number}
+        </span>
+      )}
       <code
         className="min-w-0 flex-1 font-mono wrap-anywhere whitespace-pre-wrap data-[kind=add]:text-icon-positive data-[kind=remove]:text-(--error-foreground)"
         data-kind={line.kind}
@@ -111,7 +119,15 @@ const ROWS_PER_CHUNK = 32;
 // Match the minimum row height in diff-review.css until wrapped lines are measured.
 const ESTIMATED_ROW_HEIGHT = 20;
 
-function ChangeChunk({ rows, columns }: { rows: Row[]; columns: boolean }) {
+function ChangeChunk({
+  rows,
+  columns,
+  showLineNumbers,
+}: {
+  rows: Row[];
+  columns: boolean;
+  showLineNumbers: boolean;
+}) {
   const [ref, near] = useNearViewport<HTMLDivElement>("pane");
   useLayoutEffect(() => {
     const node = ref.current;
@@ -141,11 +157,15 @@ function ChangeChunk({ rows, columns }: { rows: Row[]; columns: boolean }) {
         rows.map(({ left, right }, index) =>
           columns ? (
             <div key={index} className="grid grid-cols-2 divide-x">
-              <LineCell row={left} />
-              <LineCell row={right} />
+              <LineCell row={left} showLineNumbers={showLineNumbers} />
+              <LineCell row={right} showLineNumbers={showLineNumbers} />
             </div>
           ) : (
-            <LineCell key={index} row={left} />
+            <LineCell
+              key={index}
+              row={left}
+              showLineNumbers={showLineNumbers}
+            />
           ),
         )}
     </div>
@@ -155,9 +175,11 @@ function ChangeChunk({ rows, columns }: { rows: Row[]; columns: boolean }) {
 export function TurnChangeLines({
   hunk,
   columns,
+  showLineNumbers = true,
 }: {
   hunk: Hunk;
   columns: boolean;
+  showLineNumbers?: boolean;
 }) {
   const lastNumber = Math.max(
     hunk.old_start + hunk.old_count,
@@ -176,6 +198,7 @@ export function TurnChangeLines({
                 key={`${columns}-${chunk}`}
                 rows={group.rows.slice(start, start + ROWS_PER_CHUNK)}
                 columns={columns}
+                showLineNumbers={showLineNumbers}
               />
             );
           },

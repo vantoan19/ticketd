@@ -1178,6 +1178,7 @@ export const transcriptItemSchema = z.discriminatedUnion("kind", [
     /** A command that only calls ticketd, said after the title ("wants to"). */
     ticketd: z.array(ticketdCallSchema).nullish(),
     connector_approval: connectorApprovalSchema.optional(),
+    proposed_edits: z.array(chatFileDiffSchema).optional(),
   }),
   z.object({
     ...item,

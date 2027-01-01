@@ -982,7 +982,8 @@ impl Session {
                 NativeTurnId::new(turn.unwrap_or_default()),
                 title.clone(),
                 (kind == "commandExecution").then(|| detail.clone()),
-            );
+            )
+            .with_file_proposal(kind, item);
             child.tools.insert(id.to_owned(), progress);
         }
         Some(EventKind::SubAgentToolUpdated {
@@ -993,6 +994,14 @@ impl Session {
             output,
             detail: Some(detail),
         })
+    }
+
+    pub(super) fn child_tool_progress(
+        &mut self,
+        thread: &str,
+        item: &str,
+    ) -> Option<&mut ToolProgress> {
+        self.child_mut(thread)?.tools.get_mut(item)
     }
 
     fn child_tool_output(&mut self, thread: &str, params: &Value) -> Vec<EventKind> {

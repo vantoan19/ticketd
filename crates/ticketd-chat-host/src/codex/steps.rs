@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 use serde_json::{Value, json};
-use ticketd_core::{ChatFilePatch, ChatPatch, ChatToolState};
+use ticketd_core::{ChatFileDiff, ChatFilePatch, ChatPatch, ChatToolState, recorded_diffs};
 
 use crate::tool_steps::{
     CommandFacts, FileTargets, LineCounts, OmittedFiles, ReadAction, ReadTarget, StepAction,
@@ -19,28 +19,65 @@ pub(crate) fn read_patches(input: &str) -> Vec<ChatFilePatch> {
     if input["type"] != "fileChange" {
         return Vec::new();
     }
-    input["changes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|change| {
-            let path = change["path"].as_str()?.to_owned();
-            let move_to = change["kind"]["move_path"].as_str();
-            let diff = change["diff"].as_str().map(str::to_owned);
-            let change = match file_kind(change) {
-                FileChangeKind::Added => ChatPatch::Added(diff?),
-                FileChangeKind::Deleted => ChatPatch::Deleted(diff?),
-                _ => match move_to {
-                    Some(to) => ChatPatch::Renamed {
-                        to: to.to_owned(),
-                        diff,
-                    },
-                    None => ChatPatch::Unified(diff?),
+    patches(input["changes"].as_array().map_or(&[], Vec::as_slice)).collect()
+}
+
+fn patches(changes: &[Value]) -> impl Iterator<Item = ChatFilePatch> + '_ {
+    changes.iter().filter_map(|change| {
+        let path = change["path"].as_str()?.to_owned();
+        let move_to = change["kind"]["move_path"].as_str();
+        let diff = change["diff"].as_str().map(str::to_owned);
+        let change = match file_kind(change) {
+            FileChangeKind::Added => ChatPatch::Added(diff?),
+            FileChangeKind::Deleted => ChatPatch::Deleted(diff?),
+            _ => match move_to {
+                Some(to) => ChatPatch::Renamed {
+                    to: to.to_owned(),
+                    diff,
                 },
-            };
-            Some(ChatFilePatch { path, change })
+                None => ChatPatch::Unified(diff?),
+            },
+        };
+        Some(ChatFilePatch { path, change })
+    })
+}
+
+pub(super) fn proposed_edits(changes: &Value) -> Vec<ChatFileDiff> {
+    let Some(files) = changes.as_array() else {
+        return Vec::new();
+    };
+    if changes.to_string().len() > crate::contract::MAX_PROPOSED_EDIT_BYTES
+        || files.iter().any(|file| {
+            !matches!(
+                file["kind"]["type"].as_str().or(file["kind"].as_str()),
+                Some("add" | "delete" | "update")
+            )
         })
-        .collect()
+    {
+        return Vec::new();
+    }
+    let edits: Vec<_> = patches(files)
+        .filter_map(|patch| {
+            if patch.path.trim().is_empty() {
+                return None;
+            }
+            let path = match &patch.change {
+                ChatPatch::Renamed { to, .. } if !to.trim().is_empty() => {
+                    format!("{} → {to}", patch.path)
+                }
+                ChatPatch::Renamed { .. } => return None,
+                _ => patch.path,
+            };
+            let (mut diffs, incomplete) = recorded_diffs(&path, &[patch.change]);
+            let diff = diffs.pop()?;
+            (!incomplete && !diff.binary && !diff.baseline_missing).then_some(diff)
+        })
+        .collect();
+    if edits.len() == files.len() {
+        edits
+    } else {
+        Vec::new()
+    }
 }
 
 #[derive(serde::Deserialize)]

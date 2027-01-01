@@ -1393,21 +1393,26 @@ impl Session {
         if !registered {
             return;
         }
+        let mut kind = InteractionKind::approval(
+            subject,
+            reason,
+            &format!("Claude wants to use {tool}"),
+            // The bridge's `remember` can save the suggested rule to settings.
+            vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
+        );
+        if let Some(edits) = super::steps::proposed_edits(
+            text(event, "tool_name").unwrap_or_default(),
+            &event["input"],
+        ) {
+            kind = kind.with_proposed_edits(edits);
+        }
         events.push(EventKind::InteractionRequested(InteractionRequest {
             request,
             turn,
             owner,
             // The bridge names the tool use a permission is asked for.
             item: text(event, "tool_use_id").map(NativeItemId::new),
-            kind: InteractionKind::approval(
-                subject,
-                reason,
-                &format!("Claude wants to use {tool}"),
-                // ponytail: no AllowForSession. The bridge's `remember` applies
-                // whatever rule Claude Code suggested, which may be saved to the
-                // user's settings; offer it once the bridge reports the rule's scope.
-                vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
-            ),
+            kind,
             detail: Some(ProviderDetail::new(
                 "permission_request",
                 &detail.to_string(),

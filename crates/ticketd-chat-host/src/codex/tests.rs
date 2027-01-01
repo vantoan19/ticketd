@@ -5136,3 +5136,56 @@ async fn probe_options_and_skills_enforce_overall_check_timeout() {
     });
     assert!(skills.unwrap_err().contains("too long"));
 }
+
+#[test]
+fn approval_preview_uses_only_the_matching_codex_file_item() {
+    use super::mapping::Call;
+    use crate::InteractionKind;
+    let mut session = Session::default();
+    session.reply(
+        &Call::OpenThread,
+        &Ok(json!({"thread": {"id": "main"}})),
+        false,
+    );
+    for (thread, proposed) in [("main", "main proposal"), ("child", "child proposal")] {
+        session.notification(
+            "item/started",
+            &json!({"threadId": thread, "turnId": "one", "item": {
+                "type": "fileChange", "id": "edit", "status": "inProgress",
+                "changes": [{"path": "notes.txt", "kind": {"type": "add"}, "diff": proposed}]
+            }}),
+        );
+    }
+    for (id, thread, turn, expected) in [
+        (1, "child", "one", Some("child proposal")),
+        (2, "main", "other", None),
+        (3, "main", "one", Some("main proposal")),
+    ] {
+        let (events, answer) = session.server_request(
+            &json!(id),
+            "item/fileChange/requestApproval",
+            &json!({"threadId": thread, "turnId": turn, "itemId": "edit"}),
+        );
+        assert!(answer.is_none());
+        let Some(EventKind::InteractionRequested(request)) = events.last() else {
+            panic!("expected an approval");
+        };
+        let InteractionKind::Approval {
+            proposed_edits: Some(edits),
+            ..
+        } = &request.kind
+        else {
+            panic!("expected a file edit approval");
+        };
+        assert_eq!(
+            edits
+                .first()
+                .map(|edit| edit.hunks[0].lines[0].text.as_str()),
+            expected,
+        );
+        assert_eq!(
+            request.owner.as_ref().map(|agent| agent.0.as_str()),
+            (thread == "child").then_some(thread)
+        );
+    }
+}

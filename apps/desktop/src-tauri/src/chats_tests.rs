@@ -1110,6 +1110,7 @@ async fn a_view_follows_numbered_changes_in_ticketd_terms_and_answers_only_live_
         owner: None,
         item: None,
         kind: InteractionKind::Approval {
+            proposed_edits: None,
             description: "Run cargo test".to_owned(),
             reason: None,
             decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
@@ -1302,6 +1303,7 @@ async fn a_decided_approval_folds_into_the_step_it_answered_and_no_other() {
         owner: None,
         item: Some(NativeItemId::new("cmd-1")),
         kind: InteractionKind::Approval {
+            proposed_edits: None,
             description: "rm -rf node_modules".to_owned(),
             reason: None,
             decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
@@ -7033,6 +7035,7 @@ async fn a_long_turn_keeps_previews_and_full_reads_through_a_late_approval_and_r
             owner: None,
             item: Some(NativeItemId::new("long-command-0")),
             kind: InteractionKind::Approval {
+                proposed_edits: None,
                 description: "Search the file".to_owned(),
                 reason: None,
                 decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
@@ -7609,6 +7612,7 @@ async fn a_request_waiting_on_the_person_is_the_agents_approval() {
         owner: None,
         item: None,
         kind: InteractionKind::Approval {
+            proposed_edits: None,
             description: "npm test -- rate-limit".to_owned(),
             reason: None,
             decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
@@ -7679,6 +7683,7 @@ async fn a_sub_agents_approval_is_its_own_entry_on_the_ticket_before_it_writes_a
         owner: Some(NativeSubAgentId::new("sa-tests")),
         item: None,
         kind: InteractionKind::Approval {
+            proposed_edits: None,
             description: "npm test -- rate-limit".to_owned(),
             reason: None,
             decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
@@ -7724,6 +7729,7 @@ async fn the_chats_list_row_names_the_sub_agent_that_asks_for_approval() {
         owner: Some(NativeSubAgentId::new("sa-tests")),
         item: None,
         kind: InteractionKind::Approval {
+            proposed_edits: None,
             description: "npm test -- rate-limit".to_owned(),
             reason: None,
             decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
@@ -7750,6 +7756,7 @@ impl Fixture {
             owner: Some(NativeSubAgentId::new(sub_agent)),
             item: None,
             kind: InteractionKind::Approval {
+                proposed_edits: None,
                 description: "npm test -- rate-limit".to_owned(),
                 reason: None,
                 decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
@@ -7922,6 +7929,7 @@ async fn a_handoff_approval_after_finish_stays_on_the_latest_explicit_ticket() {
         owner: None,
         item: None,
         kind: InteractionKind::Approval {
+            proposed_edits: None,
             description: command.to_owned(),
             reason: None,
             decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
@@ -10213,6 +10221,7 @@ async fn seed_archived_approval(f: &Fixture, request_id: &str, description: &str
         owner: None,
         item: None,
         kind: InteractionKind::Approval {
+            proposed_edits: None,
             description: description.to_owned(),
             reason: None,
             decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
@@ -10481,6 +10490,7 @@ async fn list_attention_refreshes_linked_ticket_status_and_preserves_project_and
         owner: None,
         item: None,
         kind: InteractionKind::Approval {
+            proposed_edits: None,
             description: "Run checks".to_owned(),
             reason: None,
             decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],

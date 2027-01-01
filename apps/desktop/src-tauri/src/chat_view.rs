@@ -551,6 +551,9 @@ pub enum Item {
         #[cfg_attr(test, ts(optional))]
         #[serde(skip_serializing_if = "Option::is_none")]
         connector_approval: Option<Box<ConnectorApprovalView>>,
+        #[cfg_attr(test, ts(optional))]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        proposed_edits: Option<Vec<ticketd_core::ChatFileDiff>>,
     },
     Marker {
         id: String,
@@ -3013,6 +3016,12 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
             None => interaction.reason.clone().filter(|reason| !reason.is_empty()),
         },
         connector_approval: connector.map(|approval| Box::new(approval.into())),
+        proposed_edits: match asked.map(|request| &request.kind) {
+            Some(InteractionKind::Approval { proposed_edits, .. }) if pending => {
+                proposed_edits.clone()
+            }
+            _ => None,
+        },
         options,
         free_text,
         parts,
@@ -8737,6 +8746,7 @@ mod tests {
             interactions: vec![ticketd_chat_host::LiveInteraction {
                 interaction_id: "approve".into(),
                 kind: ticketd_chat_host::InteractionKind::Approval {
+                    proposed_edits: None,
                     description: "ls".into(),
                     reason: None,
                     decisions: vec![ApprovalDecision::Allow],
@@ -10035,6 +10045,7 @@ mod tests {
             interactions: vec![ticketd_chat_host::LiveInteraction {
                 interaction_id: request.id.clone(),
                 kind: ticketd_chat_host::InteractionKind::Approval {
+                    proposed_edits: None,
                     description: request.prompt.clone(),
                     reason: None,
                     decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],

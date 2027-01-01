@@ -240,6 +240,7 @@ fn approval(id: &str, command: &str) -> LiveInteraction {
     LiveInteraction {
         interaction_id: id.to_owned(),
         kind: InteractionKind::Approval {
+            proposed_edits: None,
             description: command.to_owned(),
             reason: None,
             decisions: Vec::new(),
@@ -299,6 +300,7 @@ fn a_request_outranks_work_and_reading_a_failure_keeps_it_waiting() {
     live.interactions.push(LiveInteraction {
         interaction_id: "i".to_owned(),
         kind: InteractionKind::Approval {
+            proposed_edits: None,
             description: "npm install".to_owned(),
             reason: None,
             decisions: Vec::new(),
@@ -316,6 +318,7 @@ fn a_request_outranks_work_and_reading_a_failure_keeps_it_waiting() {
     wrapped.interactions.push(LiveInteraction {
         interaction_id: "i".to_owned(),
         kind: InteractionKind::Approval {
+            proposed_edits: None,
             description: r#"/bin/zsh -lc "printf '%s\n' verified >> hello.txt""#.to_owned(),
             reason: None,
             decisions: Vec::new(),
