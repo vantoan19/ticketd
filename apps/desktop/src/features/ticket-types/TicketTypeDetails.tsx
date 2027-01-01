@@ -436,15 +436,18 @@ export function TicketTypeDetails({
                 {ticketTagColors.map((color) => {
                   const label = colorName(color);
                   return (
-                    <Tooltip key={color} content={label}>
-                      <RadioGroup.Item
-                        value={color}
-                        aria-label={label}
-                        className="ticket-type-swatch grid size-7 shrink-0 place-items-center rounded-full focus-visible:outline-2 focus-visible:outline-ring"
-                      >
-                        <TagChoiceIcon color={color} size="swatch" />
-                      </RadioGroup.Item>
-                    </Tooltip>
+                    <RadioGroup.Item
+                      key={color}
+                      value={color}
+                      aria-label={label}
+                      className="ticket-type-swatch size-7 shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-ring"
+                    >
+                      <Tooltip content={label}>
+                        <span className="grid size-full place-items-center">
+                          <TagChoiceIcon color={color} size="swatch" />
+                        </span>
+                      </Tooltip>
+                    </RadioGroup.Item>
                   );
                 })}
               </RadioGroup.Root>
