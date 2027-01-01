@@ -1147,7 +1147,8 @@ fn nothing_from_before_a_fresh_session_is_offered() {
         turns: Vec::new(),
     }]);
     f.said("New goal", "New answer.");
-    let handover = f.handover();
+    let checker = f.agent("Checker");
+    let handover = f.handover_to(&checker);
 
     let brief = f.brief(&handover);
     assert_eq!(bodies(&brief), ["New goal", "New answer."]);
