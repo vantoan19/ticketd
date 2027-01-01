@@ -214,10 +214,20 @@ export function SettingsWorkflow({
         })}
         endSlot={
           named ? (
-            <WorkflowMenu
-              name={named.name}
-              onAction={(action, button) => activate(named.id, action, button)}
-            />
+            <>
+              <WorkflowUsage
+                workflow={named}
+                types={setup?.ticket_types ?? []}
+                projects={projects}
+                total={totalFor(named.id)}
+              />
+              <WorkflowMenu
+                name={named.name}
+                onAction={(action, button) =>
+                  activate(named.id, action, button)
+                }
+              />
+            </>
           ) : directory ? (
             <Button
               variant="outline"
@@ -307,7 +317,6 @@ export function SettingsWorkflow({
             key={named.id}
             workflow={named}
             projects={projects}
-            types={setup?.ticket_types ?? []}
             counts={counts?.steps}
             view={view}
             adding={adding}

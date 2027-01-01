@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -155,6 +156,7 @@ export function WorkflowUsage({ workflow, projects, types, total }: Usage) {
               ? new Intl.ListFormat().format(users.map(({ name }) => name))
               : "No ticket types"}
           {total !== undefined && <> · {plural(total, "ticket")}</>}
+          <DesktopIcon name="ChevronDown" size={14} />
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" aria-label={`Who uses ${workflow.name}?`}>

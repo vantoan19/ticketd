@@ -15,11 +15,9 @@ import { Switch } from "@/components/ui/switch";
 import { StepPanel } from "@/features/automations/StepPanel";
 import type { Project } from "@/lib/api/client";
 import type { StatusEdit } from "@/lib/api/project-statuses";
-import type { TicketType } from "@/lib/api/ticket-types";
 import type { Workflow } from "@/lib/api/workflow-contract";
 import { plural } from "@/lib/format";
 import type { TicketStatus } from "@/lib/statuses";
-import { WorkflowUsage } from "./WorkflowUsage";
 import { ColorIcon, StepSettings } from "./StepPanels";
 import { PanelStarts, StatusStarts } from "./Starts";
 import { WorkflowColumn } from "./WorkflowColumn";
@@ -41,7 +39,6 @@ const KINDS: TicketStatus[] = [
 export function NamedWorkflowEditor({
   workflow,
   projects,
-  types,
   counts,
   view,
   initiallyOpen,
@@ -51,7 +48,6 @@ export function NamedWorkflowEditor({
 }: {
   workflow: Workflow;
   projects: readonly Project[];
-  types: readonly TicketType[];
   counts?: Readonly<Record<string, number>> | undefined;
   view: WorkflowView;
   initiallyOpen?: string | undefined;
@@ -203,12 +199,6 @@ export function NamedWorkflowEditor({
     <div className="auto-editor wf-settings-status-flow">
       <div className="wf-named-overview">
         {workflow.about && <p>{workflow.about}</p>}
-        <WorkflowUsage
-          workflow={workflow}
-          projects={projects}
-          types={types}
-          total={counts && steps.reduce((sum, step) => sum + step.tickets, 0)}
-        />
         <Button
           ref={addButton}
           size="sm"
