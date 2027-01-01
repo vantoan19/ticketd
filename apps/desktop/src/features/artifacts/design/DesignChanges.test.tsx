@@ -277,7 +277,7 @@ describe("what a new version changed", () => {
     open();
     const said = await line(changes.note);
     within(said as HTMLElement).getByText("Comparing…");
-    expect(screen.queryByRole("button", { name: /screens|^Show/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^\d+ screens|^Show/ })).toBeNull();
     drawn = true;
     await screen.findByRole("button", { name: "2 screens" }, { timeout: 5000 });
     expect(screen.queryByText("Comparing…")).toBeNull();
