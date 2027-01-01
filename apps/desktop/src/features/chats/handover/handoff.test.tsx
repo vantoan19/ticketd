@@ -1,0 +1,171 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, test, vi } from "vitest";
+import { ChatsView } from "@/features/chats/ChatsView";
+import { ChatProvider } from "@/features/chats/ChatProvider";
+import {
+  ChatClientContext,
+  ChatError,
+  type ChatClient,
+} from "@/features/chats/client";
+import { chatState, createMockChatClient } from "@/features/chats/mock-client";
+import { StatusLineRegion } from "@/components/ui/status-line";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { TestReads } from "@/lib/workspace-reads/testing";
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: async (command: string) =>
+    command === "workspace_change_token" ? 1 : [],
+}));
+Element.prototype.scrollIntoView = () => {};
+window.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+Object.defineProperty(window, "matchMedia", {
+  value: () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }),
+});
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
+
+const BUILDER = { id: "mock-builder", name: "Builder", handle: "builder" };
+const WORDS = "Check the retry for duplicate charges.";
+
+/** A Chat on screen, with a Turn at work when `working`. */
+async function open({
+  working = false,
+  send,
+}: { working?: boolean; send?: ChatClient["sendHandover"] } = {}) {
+  const mock = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+  });
+  if (working) await mock.send("c1", "Make the retry safe.", []);
+  const sendHandover = vi.fn(send ?? mock.sendHandover!);
+  const ordinary = vi.fn(mock.send);
+  render(
+    <TestReads signal={fakeChangeSignal()}>
+      <ChatClientContext
+        value={{
+          ...mock,
+          send: ordinary,
+          sendHandover,
+          // The composer names who answers only with something to preview.
+          previewContext: async () => [],
+          agents: async () => ({
+            choices: [BUILDER],
+            inputs: [],
+            // The Agent who answers here, whom a handoff leaves.
+            answering: BUILDER,
+          }),
+        }}
+      >
+        <ChatProvider>
+          <StatusLineRegion>
+            <ChatsView />
+          </StatusLineRegion>
+        </ChatProvider>
+      </ChatClientContext>
+    </TestReads>,
+  );
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: /^Retry/ }));
+  await screen.findByRole("heading", { name: "Retry" });
+  const box = () => screen.getByRole<HTMLTextAreaElement>("textbox");
+  /** Through the recipient menu, as a person would. */
+  const pickReviewer = async () => {
+    await screen.findByRole("button", { name: /Choose an Agent/ });
+    // A Chat that is still arriving takes the cursor, which closes a menu.
+    await waitFor(async () => {
+      if (!screen.queryByRole("menu"))
+        await user.click(
+          screen.getByRole("button", { name: /Choose an Agent/ }),
+        );
+      expect(screen.getByRole("menu").textContent).toContain(
+        "Hand off to Agent",
+      );
+    });
+    await user.click(
+      screen.getByRole("menuitem", { name: /Hand off to Agent/ }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: /^Reviewer/ }),
+    );
+  };
+  return { user, box, pickReviewer, sendHandover, ordinary };
+}
+
+const line = (words: RegExp) => screen.queryByText(words);
+
+test("picking shows who takes over and puts the cursor in the box; removing it keeps the words", async () => {
+  const { user, box, pickReviewer, sendHandover } = await open();
+  await user.type(box(), WORDS);
+  await pickReviewer();
+  expect(
+    await screen.findByText("Reviewer takes over with this message"),
+  ).toBeTruthy();
+  await waitFor(() => expect(document.activeElement).toBe(box()));
+  await user.click(screen.getByRole("button", { name: "Stay with Builder" }));
+  expect(line(/takes over/)).toBeNull();
+  expect(box().value).toBe(WORDS);
+  expect(sendHandover).not.toHaveBeenCalled();
+});
+
+test("Send hands off once, and never as an ordinary message", async () => {
+  const { user, box, pickReviewer, sendHandover, ordinary } = await open();
+  await pickReviewer();
+  await user.type(box(), `${WORDS}{Enter}`);
+  await waitFor(() => expect(box().value).toBe(""));
+  expect(sendHandover).toHaveBeenCalledTimes(1);
+  expect(sendHandover.mock.calls[0]![0]).toMatchObject({
+    text: WORDS,
+    timing: "after_turn",
+    to: { agent_id: "mock-reviewer" },
+  });
+  expect(ordinary).not.toHaveBeenCalled();
+});
+
+test("a failed send keeps the words and the pick, and the line says why", async () => {
+  const { user, box, pickReviewer } = await open({
+    send: async () => {
+      throw new ChatError("failed", "The Chat Host is not running.");
+    },
+  });
+  await pickReviewer();
+  await user.type(box(), `${WORDS}{Enter}`);
+  // The sentence about what will happen gives way to why it did not.
+  await waitFor(() => expect(line(/takes over with this message/)).toBeNull());
+  expect(box().value).toBe(WORDS);
+  expect(
+    screen.getByRole("button", { name: "Stay with Builder" }),
+  ).toBeTruthy();
+});
+
+test("while a Turn runs the message waits above the box, and Edit brings it back", async () => {
+  const { user, box, pickReviewer } = await open({ working: true });
+  await pickReviewer();
+  expect(
+    await screen.findByText("Reviewer takes over after this turn"),
+  ).toBeTruthy();
+  await user.type(box(), `${WORDS}{Enter}`);
+  const waiting = await screen.findByRole("region", {
+    name: "Handoff to Reviewer",
+  });
+  expect(waiting.textContent).toContain(WORDS);
+  expect(box().value).toBe("");
+  await user.click(
+    screen.getByRole("button", { name: "Edit in the message box" }),
+  );
+  await waitFor(() => expect(box().value).toBe(WORDS));
+  expect(
+    screen.queryByRole("region", { name: "Handoff to Reviewer" }),
+  ).toBeNull();
+  expect(line(/Reviewer takes over/)).toBeTruthy();
+});

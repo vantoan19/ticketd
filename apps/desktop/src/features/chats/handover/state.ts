@@ -1,8 +1,7 @@
 import { z } from "zod";
+import { chatAttachmentSchema } from "@/features/chats/chat-attachment";
 import { handoverPartySchema } from "@/features/chats/handover/party";
 import { waitingReplySchema } from "@/features/chats/handover/replies";
-import type { HandoverState as WireState } from "@/lib/api/bindings/HandoverState";
-import type { ValidatedWire } from "@/lib/api/validated-wire";
 
 export const handoverOutstandingSchema = z.object({
   id: z.string(),
@@ -20,7 +19,31 @@ export const handoverOutstandingSchema = z.object({
   stopping: z.boolean(),
 });
 
-/** The open handoff of a Chat: who has it, and what it still waits for. */
+/** What stopping now would end. Edits and outside changes already made remain. */
+export const handoverStopFactsSchema = z.object({
+  turn: z.boolean(),
+  sub_agents: z.number().int().nonnegative(),
+  background_tasks: z.number().int().nonnegative(),
+  /** Questions to other Agents that are not answered yet. */
+  advice: z.number().int().nonnegative(),
+  /** Sub-agents and tasks that only stopping everything ends. */
+  stay_running: z.number().int().nonnegative(),
+});
+
+/** Why a sent message waits for the person instead of going by itself. */
+export const handoverWaitSchema = z.enum([
+  "stopped",
+  "failed",
+  "limit",
+  "reopened",
+  "sign_in",
+  "folder",
+  "changed",
+  "gone",
+  "refused",
+]);
+
+/** The open handoff of a Chat: the sent message, and what it still waits for. */
 export const handoverStateSchema = z.object({
   id: z.string(),
   phase: z.enum(["waiting", "review", "starting", "sending", "unknown"]),
@@ -31,13 +54,17 @@ export const handoverStateSchema = z.object({
   running: z.boolean(),
   /** How its newest Turn ended; `lost` means no result was recorded. */
   ended: z.enum(["finished", "stopped", "failed", "limit", "lost"]).optional(),
-  /** Raised by every save of the draft, also another window's. */
-  draft_revision: z.number().int().nonnegative(),
   outstanding: z.array(handoverOutstandingSchema),
-  /** Why the last try didn't start. */
-  refusal: z.string().optional(),
-  /** What the person wrote, while it is on its way or not confirmed. */
-  instruction: z.string().optional(),
+  /** `sentence` is the host's own, given for `changed`, `gone`, `refused` and sign-in. */
+  waits: z
+    .object({ why: handoverWaitSchema, sentence: z.string().optional() })
+    .optional(),
+  /** The person's words and files, from the moment they were sent. */
+  message: z.string(),
+  files: z.array(chatAttachmentSchema),
+  /** Queued messages written after it, which go to the next one behind it. */
+  behind: z.array(z.string()),
+  would_stop: handoverStopFactsSchema.optional(),
   /** The usage-limit restart the hold keeps. */
   restart_at: z.string().optional(),
   since: z.string(),
@@ -49,12 +76,6 @@ export const handoverStateSchema = z.object({
 });
 
 export type HandoverOutstanding = z.infer<typeof handoverOutstandingSchema>;
-
-export type HandoverState = ValidatedWire<
-  typeof handoverStateSchema,
-  Omit<WireState, "phase" | "timing" | "ended" | "outstanding"> &
-    Pick<
-      z.infer<typeof handoverStateSchema>,
-      "phase" | "timing" | "ended" | "outstanding"
-    >
->;
+export type HandoverWait = z.infer<typeof handoverWaitSchema>;
+// Not paired with the generated wire type yet: the host side is still being built.
+export type HandoverState = z.infer<typeof handoverStateSchema>;

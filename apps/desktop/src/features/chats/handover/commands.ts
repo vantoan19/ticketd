@@ -1,21 +1,22 @@
 import { z } from "zod";
-import { chatAttachmentSchema } from "@/features/chats/chat-attachment";
 import { harnessInfoSchema, problemSchema } from "@/features/chats/client";
+import type { ChatAttachmentInput } from "@/features/chats/composer-attachments";
+import { handoverAccessSchema } from "@/features/chats/handover/access";
 import { handoverPartySchema } from "@/features/chats/handover/party";
 import {
   handoverOutstandingSchema,
+  handoverStopFactsSchema,
   type HandoverState,
 } from "@/features/chats/handover/state";
-import type { BeginHandoverInput } from "@/lib/api/bindings/BeginHandoverInput";
-import type { ChangeHandoverInput } from "@/lib/api/bindings/ChangeHandoverInput";
-import type { ContinueHandoverInput } from "@/lib/api/bindings/ContinueHandoverInput";
+import type { BriefEdit } from "@/lib/api/bindings/BriefEdit";
 import type { HandoverCheck as WireCheck } from "@/lib/api/bindings/HandoverCheck";
-import type { HandoverChoices as WireChoices } from "@/lib/api/bindings/HandoverChoices";
-import type { HandoverContinued as WireContinued } from "@/lib/api/bindings/HandoverContinued";
-import type { HandoverDraftView as WireDraft } from "@/lib/api/bindings/HandoverDraftView";
-import type { HandoverReviewView as WireReview } from "@/lib/api/bindings/HandoverReviewView";
 import type { HandoverSetAside as WireSetAside } from "@/lib/api/bindings/HandoverSetAside";
+import type { HandoverToInput } from "@/lib/api/bindings/HandoverToInput";
 import type { ValidatedWire } from "@/lib/api/validated-wire";
+
+export type { BriefEdit };
+/** Who the person picked: an Agent, or only another Harness, with its settings. */
+export type HandoverTo = HandoverToInput;
 
 const refusalSchema = z.object({ code: z.string(), sentence: z.string() });
 
@@ -66,30 +67,12 @@ export const handoverChoicesSchema = z.object({
   timings: z.array(z.enum(["now", "after_turn", "stop"])),
   restart_at: z.string().optional(),
   /** What stopping now would end. Edits and outside changes already made remain. */
-  would_stop: z
-    .object({
-      turn: z.boolean(),
-      sub_agents: z.number().int().nonnegative(),
-      background_tasks: z.number().int().nonnegative(),
-      /** Questions to other Agents that are not answered yet. */
-      advice: z.number().int().nonnegative(),
-      /** Sub-agents and tasks that only stopping everything ends. */
-      stay_running: z.number().int().nonnegative(),
-    })
-    .optional(),
+  would_stop: handoverStopFactsSchema.optional(),
 });
 
-export type HandoverChoices = ValidatedWire<
-  typeof handoverChoicesSchema,
-  Omit<WireChoices, "timings"> &
-    Pick<z.infer<typeof handoverChoicesSchema>, "timings">
->;
-
-export type ChangeHandover = ChangeHandoverInput;
-
-export type BeginHandover = Omit<BeginHandoverInput, "timing"> & {
-  timing: HandoverState["timing"];
-};
+export type HandoverChoices = z.infer<typeof handoverChoicesSchema>;
+export type HandoverChoice = HandoverChoices["agents"][number];
+export type HandoverHarnessChoice = HandoverChoices["harnesses"][number];
 
 export const handoverCheckSchema = z.object({
   /** Empty once the outgoing side has ended. */
@@ -104,68 +87,123 @@ export type HandoverCheck = ValidatedWire<
     Pick<z.infer<typeof handoverCheckSchema>, "outstanding">
 >;
 
-const partSchema = z.object({ id: z.string(), version: z.string() });
+/** One part of what would be sent, in the order it is sent. */
+export const previewSectionSchema = z.object({
+  id: z.string(),
+  /** An excerpt of the Chat goes into `edits`; the others into `left_out`. */
+  group: z.enum(["chat", "record", "always"]),
+  kind: z.string(),
+  title: z.string(),
+  body: z.string(),
+  original: z.string().nullish(),
+  author: z.string().nullish(),
+  /** RFC 3339. */
+  at: z.string().nullish(),
+  source: z
+    .union([z.object({ message: z.string() }), z.object({ turn: z.string() })])
+    .nullish(),
+  /** To check before relying on it. */
+  caution: z.boolean(),
+  /** The person rewrote it. */
+  changed: z.boolean(),
+  removable: z.boolean(),
+  editable: z.boolean(),
+});
 
-export const handoverReviewSchema = z.object({
-  handover_id: z.string(),
-  chat_id: z.string(),
+/** What the destination would get. Reading it saves nothing. */
+export const handoverPreviewSchema = z.object({
   to: handoverPartySchema,
-  destination: z.object({
-    agent_id: z.string().nullable(),
-    agent_name: z.string().nullable(),
-    participant: z.string().nullable(),
-    harness: z.string(),
-    account_id: z.string().nullable(),
-    model: z.string().nullable(),
-    effort: z.string().nullable(),
-    permission: z.string().nullable(),
-  }),
-  /** Why Continue would be refused as things stand. */
-  blocker: refusalSchema.optional(),
-  /** What to know first, as it stands now. */
-  notes: z.array(z.string()),
-  /** The destination had a session here before; it starts fresh all the same. */
-  returning: z.boolean(),
-  folder: z.string(),
-  /** In the order they are sent. */
-  sections: z.array(
-    z.object({
-      id: z.string(),
-      version: z.string(),
-      kind: z.enum(["agent_defaults", "memory", "task_context"]),
-      title: z.string(),
-      body: z.string(),
-      removable: z.boolean(),
-    }),
+  sections: z.array(previewSectionSchema),
+  /** Excerpts that are not sent: those with no room, and those taken out. */
+  left_out: z.array(
+    z.object({ section: previewSectionSchema, why: z.string() }),
   ),
-  /** Characters the excerpts are over what one handoff can carry. */
+  more_left_out: z.boolean(),
+  room: z.object({ limit: z.number(), used: z.number(), over: z.number() }),
+  /** Characters the excerpts are over what one message can carry. */
   over: z.number().int().nonnegative(),
-  /** Everything that can change. Continue names the ones that were read. */
-  parts: z.array(partSchema),
-  version: z.string(),
-  /** What the person has written so far. */
-  draft: z.string(),
-  draft_revision: z.number().int().nonnegative(),
+  /** The destination worked here before and starts fresh all the same. */
+  returning: z.boolean(),
+  /** What the person should know first, in sentences. */
+  notes: z.array(z.string()),
+  /** Why sending would be refused as things stand. */
+  blocker: refusalSchema.optional(),
+  /** What keeps the destination's Harness from being used on this computer. */
+  needs: problemSchema.optional(),
+  /** What the destination can still open, sent or not. */
+  access: handoverAccessSchema.omit({ parts: true }),
 });
 
-export type HandoverReview = ValidatedWire<
-  typeof handoverReviewSchema,
-  WireReview
->;
+export type HandoverPreviewSection = z.infer<typeof previewSectionSchema>;
+export type HandoverPreview = z.infer<typeof handoverPreviewSchema>;
 
-export type ContinueHandover = ContinueHandoverInput;
+export interface PreviewHandover {
+  chat_id: string;
+  to: HandoverTo;
+  edits: BriefEdit[];
+  text: string;
+}
 
-/** What the person has written for the destination, as saved. */
-export const handoverDraftSchema = z.object({
+/** The person's message with the handoff it starts: sending is the approval. */
+export interface SendHandover {
+  /** Made once per try, and repeated only when the very same try is. */
+  request_id: string;
+  chat_id: string;
+  to: HandoverTo;
+  timing: HandoverState["timing"];
+  /** The scheduled restart that sending cancels: the time the person was shown. */
+  cancel_restart?: string | undefined;
+  text: string;
+  attachments: ChatAttachmentInput[];
+  /** Records and memory left out, by section ID. */
+  left_out: string[];
+  edits: BriefEdit[];
+}
+
+/** A sent message brought back for Edit: the handoff is cancelled with it. */
+export const takenBackSchema = z.object({
+  to: z
+    .object({
+      agent_id: z.string().optional(),
+      harness: z.string().optional(),
+      account_id: z.string().optional(),
+      model: z.string().optional(),
+      effort: z.string().optional(),
+      permission: z.string().optional(),
+    })
+    // Parsed, an absent part is absent.
+    .transform((to) => to as HandoverTo),
   text: z.string(),
-  files: z.array(chatAttachmentSchema),
-  revision: z.number().int().nonnegative(),
+  attachments: z.array(z.object({ name: z.string(), dataUrl: z.string() })),
+  left_out: z.array(z.string()),
+  edits: z.array(
+    z.discriminatedUnion("action", [
+      z.object({
+        action: z.literal("text"),
+        id: z.string(),
+        text: z.string(),
+      }),
+      z.object({ action: z.literal("remove"), id: z.string() }),
+      z.object({ action: z.literal("include"), id: z.string() }),
+      z.object({ action: z.literal("undo"), id: z.string() }),
+    ]),
+  ),
 });
 
-export type HandoverDraft = ValidatedWire<
-  typeof handoverDraftSchema,
-  WireDraft
->;
+export type TakenBack = z.infer<typeof takenBackSchema>;
+
+/** One thing that went with the first message of a handoff, as it was sent. */
+export const handoverSentSchema = z.array(
+  z.object({
+    id: z.string(),
+    label: z.string(),
+    text: z.string(),
+    /** Who said it and when, or what recorded it. */
+    source: z.string().optional(),
+  }),
+);
+
+export type HandoverSent = z.infer<typeof handoverSentSchema>;
 
 /** `accepted`: a receipt was saved first, and the handoff stands. */
 export const handoverSetAsideSchema = z.object({
@@ -175,15 +213,4 @@ export const handoverSetAsideSchema = z.object({
 export type HandoverSetAside = ValidatedWire<
   typeof handoverSetAsideSchema,
   WireSetAside
->;
-
-export const handoverContinuedSchema = z.discriminatedUnion("outcome", [
-  z.object({ outcome: z.literal("sent") }),
-  /** Nothing was sent: these parts differ from what the person read. */
-  z.object({ outcome: z.literal("changed"), changed: z.array(z.string()) }),
-]);
-
-export type HandoverContinued = ValidatedWire<
-  typeof handoverContinuedSchema,
-  WireContinued
 >;

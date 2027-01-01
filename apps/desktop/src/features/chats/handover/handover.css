@@ -1,0 +1,413 @@
+/* What goes with a handoff, the line in the message box and the row above it. */
+.handover-part > h4 {
+  margin: 0 0 2px;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+}
+.handover-part > h4 > span {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.handover-excerpts,
+.handover-left-out > ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.handover-excerpt {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 10px;
+}
+.handover-excerpt > input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--primary);
+}
+.handover-excerpt-line {
+  display: grid;
+  grid-template-columns: 144px minmax(0, 1fr) auto 14px;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  margin-inline: -6px;
+  padding-inline: 6px;
+  border-radius: var(--radius);
+  color: var(--foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  text-align: start;
+}
+.handover-excerpt-line:hover,
+.handover-left-out > button:hover {
+  background: var(--recessed);
+}
+.handover-excerpt-line:focus-visible,
+.handover-left-out > button:focus-visible,
+.handover-held-head:focus-visible {
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-inset);
+}
+.handover-excerpt-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.handover-excerpt-text {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.handover-excerpt-source {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--text-ui-line);
+  white-space: nowrap;
+}
+.handover-excerpt-line > svg:last-child,
+.handover-left-out svg,
+.handover-held-head > svg {
+  color: var(--muted-foreground);
+}
+.handover-excerpt-line[aria-expanded="true"] > svg:last-child,
+.handover-left-out > button[aria-expanded="true"] > svg,
+.handover-held-head[aria-expanded="true"] > svg:last-child {
+  transform: rotate(180deg);
+}
+.handover-excerpt[data-off] .handover-excerpt-line {
+  color: var(--muted-foreground);
+}
+.handover-excerpt[data-off] .handover-excerpt-text {
+  text-decoration: line-through;
+}
+.handover-excerpt-body {
+  grid-column: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 2px 0 10px;
+}
+.handover-excerpt-body > textarea {
+  min-height: 0;
+  max-height: 168px;
+  padding: 8px 10px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  resize: none;
+}
+.handover-excerpt-links {
+  display: flex;
+  gap: 4px;
+  margin-inline-start: -8px;
+}
+.handover-records {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.handover-records label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.handover-records input {
+  width: 14px;
+  height: 14px;
+  margin: 0 2px 0 0;
+  accent-color: var(--primary);
+}
+.handover-records svg {
+  flex: none;
+  color: var(--muted-foreground);
+}
+.handover-records small {
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.handover-records label > span {
+  flex: none;
+}
+.handover-records-note {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.handover-always {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.handover-always dt {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.handover-always dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.handover-left-out {
+  margin-inline-start: 26px;
+}
+.handover-left-out > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  margin-inline: -6px;
+  padding-inline: 6px;
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.handover-left-out > ul > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.handover-reach {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  margin: 0;
+  padding: 2px 0 0;
+  list-style: none;
+}
+.handover-reach > li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 24px;
+  max-width: 100%;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.handover-reach > li > svg {
+  color: var(--muted-foreground);
+}
+.handover-reach-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.handover-reach small {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  white-space: nowrap;
+}
+.handover-over {
+  margin: 0;
+  margin-inline-start: 26px;
+  padding-block: 6px;
+  color: var(--foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+
+/* What went with the first message, under it. */
+.handover-sent {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 78%;
+  margin: 4px 0 0;
+  padding: 12px 16px;
+  border-radius: var(--radius-card);
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--input);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  list-style: none;
+}
+.handover-sent > li {
+  display: flex;
+  flex-direction: column;
+}
+.handover-sent small {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.handover-sent span {
+  overflow-wrap: anywhere;
+}
+
+/* Earlier messages, held until each is decided. */
+.handover-held {
+  padding: 4px 8px 4px 16px;
+}
+.handover-held-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  text-align: start;
+}
+.handover-held ol {
+  margin: 0;
+  padding-bottom: 4px;
+}
+.handover-held-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 32px;
+  padding-inline-start: 22px;
+}
+.handover-held-row > .chat-queue-text {
+  flex: 1;
+}
+
+/* Who works from here on, in the conversation. */
+.handover-divider {
+  margin-block-end: 20px;
+  color: var(--muted-foreground);
+}
+.handover-divider > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.handover-divider strong {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+@container (max-width: 560px) {
+  .handover-excerpt-line {
+    grid-template-columns: minmax(0, 1fr) auto 14px;
+  }
+  .handover-excerpt-line > .handover-excerpt-text {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  .handover-excerpt-line,
+  .handover-left-out > button,
+  .handover-held-head {
+    min-height: var(--target-coarse);
+  }
+}
+
+/* A part, a line or a row that wants a look. */
+.handover-excerpt-label > svg,
+.takes-over[data-stuck] > svg,
+.takes-over-queue[data-warns] .chat-queue-head > svg {
+  color: var(--icon-caution);
+}
+
+/* The arrow of a waiting row is as quiet as the queue's own. */
+.takes-over-queue .chat-queue-head > svg[data-glyph="ArrowRightLeft"] {
+  color: var(--disabled-foreground);
+}
+
+/* One line in the box, one row in the queue. */
+.takes-over {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 28px;
+  padding: 8px 8px 0 16px;
+  color: var(--muted-foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.takes-over > svg,
+.takes-over-queue .chat-queue-head > svg {
+  flex: none;
+}
+.takes-over > [role="status"] {
+  flex: 1;
+  min-width: 0;
+}
+.takes-over[data-stuck] {
+  color: var(--foreground);
+}
+.takes-over small {
+  display: block;
+  color: var(--muted-foreground);
+  font-size: inherit;
+}
+/* One line or three, the sentence and its icon start at the same height. */
+.takes-over > svg {
+  margin-top: 7px;
+}
+.takes-over > [role="status"] {
+  padding-block: 4px;
+}
+.takes-over + .chat-composer-field,
+.takes-over + * {
+  margin-top: -2px;
+}
+/* A narrow box keeps the sentence whole: what goes along stands under it. */
+@container message-composer (max-width: 480px) {
+  .takes-over {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    row-gap: 0;
+  }
+  .takes-over > button:first-of-type {
+    grid-area: 2 / 2;
+    justify-self: start;
+    margin-inline-start: -8px;
+  }
+}
+/* The same two lines as in the box: what happens in grey, the words in ink. */
+.takes-over-queue[data-stuck] .chat-queue-head {
+  color: var(--foreground);
+}
+.takes-over-queue .chat-queue-head > [role="status"] {
+  flex: 1;
+  min-width: 0;
+}
+.takes-over-act {
+  flex: none;
+  margin: -2px -8px -2px 0;
+}
+/* Taking it back is always in sight, so the text ends before the buttons. */
+.chat-queue.takes-over-queue:not([data-single])
+  > ol
+  .chat-queue-card
+  .chat-queue-actions {
+  position: static;
+  visibility: visible;
+}
+.takes-over-gets {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: min(560px, var(--radix-popover-content-available-height, 60vh));
+  padding: 16px;
+  overflow-y: auto;
+}
