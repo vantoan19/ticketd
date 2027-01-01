@@ -323,6 +323,7 @@ pub(super) fn tool_detail(kind: &str, item: &Value, applied: bool) -> ProviderDe
         "fileChange" => &["status"],
         "webSearch" => &["query", "action"],
         "imageView" => &["path"],
+        "mcpToolCall" => &["arguments", "status"],
         _ => &["status"],
     };
     let mut bytes = Value::Object(compact.clone()).to_string().len();

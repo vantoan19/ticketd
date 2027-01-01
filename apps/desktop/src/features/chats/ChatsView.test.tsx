@@ -9391,7 +9391,9 @@ test("finds folded Steps and messages, wraps with Enter and restores focus on Es
   expect(screen.getByText("1 of 3")).toBeTruthy();
   fireEvent.keyDown(find, { key: "Enter" });
   expect(screen.getByText("2 of 3")).toBeTruthy();
-  expect(conversation().getByText("sample.txt", { exact: true })).toBeTruthy();
+  expect(
+    conversation().getByRole("button", { name: "Open sample.txt" }),
+  ).toBeTruthy();
   fireEvent.keyDown(find, { key: "Enter", shiftKey: true });
   fireEvent.keyDown(find, { key: "Enter", shiftKey: true });
   expect(screen.getByText("3 of 3")).toBeTruthy();

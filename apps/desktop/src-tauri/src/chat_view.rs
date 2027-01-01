@@ -5488,6 +5488,63 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_chat_summary_selects_current_work_before_the_latest_step() {
+        let chat = chat(Some("turn"));
+        let live = ChatLive::idle();
+        let around = Surroundings::default();
+        let recorded = |state| {
+            ChatItem::Tool(tool(
+                "playwright.browser_click",
+                r#"{"arguments":{"element":"Pay €98.00"}}"#,
+                state,
+                None,
+            ))
+        };
+        let plan = |status: &str| {
+            ChatItem::Tool(ChatTool {
+                id: "plan".to_owned(),
+                ..tool(
+                    ticketd_chat_host::records::PLAN_RECORD_NAME,
+                    &json!({"steps":[{"text":"Verify checkout","status":status}]}).to_string(),
+                    ChatToolState::Completed,
+                    None,
+                )
+            })
+        };
+        let workers = [sub_agent_record(
+            "worker",
+            None,
+            json!({}),
+            vec![sub_agent_run("worker", 1, 1, ChatSubAgentState::Running)],
+        )];
+        let running = recorded(ChatToolState::Running);
+        let done = recorded(ChatToolState::Completed);
+        let checks = [
+            (
+                vec![running.clone(), plan("in_progress")],
+                &workers[..],
+                "Verify checkout",
+            ),
+            (
+                vec![running, plan("completed")],
+                &workers[..],
+                "Clicking Pay €98.00",
+            ),
+            (vec![done.clone()], &workers[..], "1 sub-agent working"),
+            (vec![done], &[][..], "Clicked Pay €98.00"),
+        ];
+        for (records, workers, expected) in checks {
+            let tracker = Tracker::from_snapshot(&records, workers);
+            assert_eq!(
+                summary(&chat, &live, &tracker, &around)
+                    .current_step
+                    .as_deref(),
+                Some(expected)
+            );
+        }
+    }
+
     fn one(tool: &ChatTool) -> Step {
         let mut rows = steps(tool, "Codex", &chat(None), Some("/Users/me"));
         assert_eq!(rows.len(), 1, "one row");

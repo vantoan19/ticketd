@@ -587,8 +587,9 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
       steps: [
         {
           kind: "run",
-          target: "Run unit tests",
+          target: "npm test",
           command: "npm test",
+          description: "Run unit tests",
           exit_code: 0,
           state: "done",
           output: Array.from(
