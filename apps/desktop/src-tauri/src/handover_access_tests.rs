@@ -153,6 +153,10 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
+    fixture_for("claude-code", "codex")
+}
+
+fn fixture_for(harness: &str, target: &str) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.sqlite3");
     let mut workspace = Workspace::open(&path).unwrap();
@@ -164,7 +168,7 @@ fn fixture() -> Fixture {
             None,
             NewChat {
                 title: None,
-                harness: "claude-code".into(),
+                harness: harness.into(),
                 execution_folder: dir.path().to_string_lossy().into_owned(),
                 folder_managed: false,
                 links: vec![
@@ -187,7 +191,7 @@ fn fixture() -> Fixture {
             request_id: "begin".into(),
             chat_id: chat.clone(),
             to: HandoverTo {
-                harness: Some("codex".into()),
+                harness: Some(target.into()),
                 ..HandoverTo::default()
             },
             timing: HandoverTiming::Now,
