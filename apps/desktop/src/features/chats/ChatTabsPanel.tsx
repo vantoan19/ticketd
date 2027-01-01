@@ -44,6 +44,7 @@ import {
   useDiffReviewComments,
 } from "@/features/chats/diff-review-drafts";
 import { draftOf } from "@/features/chats/drafts";
+import { openArtifactTab } from "@/features/artifacts/chat/open-artifact-tab";
 import { BesideChatContext } from "@/features/artifacts/design/comments/beside";
 import { DocumentTabStage } from "@/features/tabs/DocumentTabStage";
 import {
@@ -682,6 +683,9 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
                             version={tab.version}
                             onVersion={(version) =>
                               store.update(tab.key, pinned(version))
+                            }
+                            onOpenArtifact={(request) =>
+                              openArtifactTab(store, request)
                             }
                           />
                         </Suspense>

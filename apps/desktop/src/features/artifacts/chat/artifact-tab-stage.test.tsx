@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { NO_ATTACHMENTS } from "@/features/chats/composer-attachments";
 import { ComposerDraft } from "@/features/chats/drafts";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { artifactView } from "../organize/test-fixtures";
 import { ArtifactPageNavigation } from "./artifact-open";
@@ -340,4 +341,145 @@ test("A question read on an earlier version offers no ready answers", async () =
   );
   await screen.findByText("Which colour?");
   expect(screen.queryByRole("button", { name: "Green" })).toBeNull();
+});
+
+test("the open Design tab offers the competing save and commits only the chosen combination", async () => {
+  const signal = fakeChangeSignal();
+  const user = userEvent.setup();
+  const design = { screens: [], states: [], flows: [] };
+  const attempt = {
+    id: "attempt",
+    artifact_id: artifactView.id,
+    title: "Checkout",
+    artifact_type: "design",
+    number: 4,
+    starting_version_id: "version-3",
+    reason: "save_failed",
+    state: "unfinished",
+    error: "a newer version was saved first",
+    error_code: "newer_version",
+    note: null,
+    agent: "Designer",
+    chat_id: "chat",
+    started_at: "2026-12-22T10:00:00Z",
+    last_activity_at: "2026-12-22T10:05:00Z",
+    planned: 1,
+    done: 1,
+    unit: null,
+    missing: [],
+    version_id: null,
+  };
+  let current = 3;
+  let pending = false;
+  const finish = vi.fn((_args: unknown) => {
+    current = 5;
+    pending = false;
+    return {
+      status: "saved",
+      artifact_id: artifactView.id,
+      version_id: "version-5",
+    };
+  });
+  mockIPC((command, args) => {
+    if (command === "artifact_open")
+      return {
+        ...artifactView,
+        title: "Checkout",
+        artifact_type: "design",
+        version_id: `version-${current}`,
+        current_version_id: `version-${current}`,
+        number: current,
+        current_number: current,
+        next_number: current + 1,
+      };
+    if (command === "artifact_versions") return [];
+    if (command === "artifact_design") return { status: "none" };
+    if (command === "artifact_attempts") return pending ? [attempt] : [];
+    if (command === "artifact_attempt")
+      return { ...attempt, design, chat: null, parts: [], files: [] };
+    if (command === "combine_artifact_attempt") {
+      const chosen = (args as { decisions: { button?: string } }).decisions
+        .button;
+      return {
+        current_version_id: "version-4",
+        current_number: 4,
+        current_agent: "Mira",
+        starting_number: 3,
+        candidate: chosen ?? "unresolved",
+        choices: [
+          {
+            id: "button",
+            screens: [],
+            title: "Payment",
+            subject: "button text",
+            yours: "Pay $76",
+            theirs: "Place order",
+            can_yours: true,
+            can_theirs: true,
+            chosen: chosen ?? null,
+          },
+        ],
+        removed: [],
+        design,
+        whole: {},
+      };
+    }
+    if (command === "finish_artifact_attempt") return finish(args);
+    return null;
+  });
+  render(
+    <TestReads signal={signal}>
+      <ArtifactTabStage id={artifactView.id} active onVersion={() => {}} />
+    </TestReads>,
+  );
+  await screen.findByRole("button", { name: "Version 3" });
+  expect(screen.queryByRole("button", { name: "Apply to current" })).toBeNull();
+
+  pending = true;
+  current = 4;
+  act(() => signal.change());
+  const apply = await screen.findByRole("button", { name: "Apply to current" });
+  screen.getByRole("button", { name: "Make a separate alternative" });
+  screen.getByRole("button", { name: "Version 4" });
+  apply.focus();
+  await user.keyboard("{Enter}");
+  const panel = screen.getByRole("region", {
+    name: "Preview combined changes",
+  });
+  expect(document.activeElement).toBe(panel);
+  expect(
+    (screen.getByRole("button", { name: "Save version" }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+
+  await user.keyboard("{Escape}");
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Apply to current" }),
+  );
+  expect(finish).not.toHaveBeenCalled();
+  screen.getByRole("button", { name: "Version 4" });
+
+  await user.keyboard("{Enter}");
+  const work = screen.getByRole("radio", { name: /Pay/ });
+  work.focus();
+  await user.keyboard(" ");
+  const save = screen.getByRole("button", {
+    name: "Save version",
+  }) as HTMLButtonElement;
+  await waitFor(() => expect(save.disabled).toBe(false));
+  save.focus();
+  await user.keyboard("{Enter}");
+  expect(finish).toHaveBeenCalledWith(
+    expect.objectContaining({
+      id: "attempt",
+      choice: {
+        kind: "combined",
+        version_id: "version-4",
+        candidate: "yours",
+        decisions: { button: "yours" },
+      },
+    }),
+  );
+  await screen.findByRole("button", { name: "Version 5" });
+  expect(screen.queryByRole("button", { name: "Apply to current" })).toBeNull();
 });

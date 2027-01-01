@@ -429,7 +429,6 @@ function Viewed({
       screen={proposed.screen}
       frameStateOf={() => (proposed.session ? "ready" : "loading")}
       incomplete={!proposed.session}
-      reserve
       slots={slots}
     />
   ) : (

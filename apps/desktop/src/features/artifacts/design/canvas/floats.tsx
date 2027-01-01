@@ -1,5 +1,6 @@
 /** The two parts that float over the canvas, shared by everything that needs one. */
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type ReactNode, type Ref } from "react";
+import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
@@ -16,12 +17,14 @@ export type NoticeAction =
 
 /** A notice at the top center: what is happening and what to do about it. */
 export function CanvasNotice({
+  className,
   title,
   sentence,
   actions = [],
   onClose,
   count = false,
 }: {
+  className?: string;
   title?: string | undefined;
   sentence: string;
   /** Only a count of what is on its way: any other notice stands in its place. */
@@ -31,7 +34,7 @@ export function CanvasNotice({
 }) {
   return (
     <div
-      className="canvas-notice"
+      className={cn("canvas-notice", className)}
       role="status"
       data-float=""
       data-count={count || undefined}
@@ -65,11 +68,13 @@ export function CanvasNotice({
 
 /** A panel over the canvas at the right. */
 export function CanvasPanel({
+  ref,
   title,
   onClose,
   onEscape = onClose,
   children,
 }: {
+  ref?: Ref<HTMLElement>;
   title: string;
   onClose: () => void;
   /** Where Escape does more than close. */
@@ -78,6 +83,8 @@ export function CanvasPanel({
 }) {
   return (
     <section
+      ref={ref}
+      tabIndex={ref ? -1 : undefined}
       className="canvas-panel"
       aria-label={title}
       data-float=""
