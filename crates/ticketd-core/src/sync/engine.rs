@@ -2079,6 +2079,24 @@ fn unapplied_record(
     Ok((Some(record.clone()), applied))
 }
 
+/// Preserve fields the Workspace cannot yet store when the merged record
+/// differs from the remote head, including removal of an existing field.
+fn pending_record(
+    connection: &Connection,
+    merged: &SyncRecord,
+    published: &SyncRecord,
+    fully_applied: bool,
+    vocab: Option<&ticket_tags::TagVocabulary>,
+) -> Result<(Option<SyncRecord>, Option<SyncRecord>), Error> {
+    let unpublished = merged.has_different_unstored_workflow_entries(published);
+    let (wanted, mut applied) =
+        unapplied_record(connection, merged, fully_applied && !unpublished, vocab)?;
+    if let Some(applied) = &mut applied {
+        applied.retain_workflow_entries(published);
+    }
+    Ok((wanted, applied))
+}
+
 fn settle_stranded_tickets(
     connection: &Connection,
     stranded: impl IntoIterator<Item = String>,
@@ -2479,41 +2497,6 @@ fn replaced_revision(
     }
 }
 
-fn restore_newer_revision(
-    remote: &dyn RemoteStorage,
-    folder: &str,
-    uploaded: &RemoteFile,
-    root: &str,
-) -> Result<RemoteFile, Error> {
-    match remote.write(
-        folder,
-        &uploaded.key,
-        &uploaded.name,
-        Some(&uploaded.version),
-        &mut Cursor::new(root.as_bytes()),
-    ) {
-        Ok(restored) => Ok(restored),
-        Err(RemoteError::PreconditionFailed { current }) => {
-            // An interrupted run may already have restored it. Never replace a
-            // different revision while retrying from the displaced-file receipt.
-            if let Some(current) = current
-                && current.size == root.len() as u64
-            {
-                let mut bytes = Vec::new();
-                remote.download(folder, &uploaded.key, &current.version, &mut bytes)?;
-                if bytes == root.as_bytes() {
-                    return Ok(*current);
-                }
-            }
-            Err(RemoteError::Other(
-                "the file changed again while recovering a newer revision".into(),
-            )
-            .into())
-        }
-        Err(error) => Err(error.into()),
-    }
-}
-
 /// Read the exact layout version that won a conditional write. Its membership
 /// can be compared without applying the file or advancing the merge base.
 fn winning_layout(
@@ -2616,6 +2599,12 @@ enum RecordUpload {
     Skipped,
 }
 
+enum DisplacedMerge {
+    Absent,
+    Merged,
+    HoldForNextListing,
+}
+
 #[derive(Clone, Copy)]
 enum IncomingRevision<'a> {
     Listed {
@@ -2654,10 +2643,19 @@ struct DisplacedRecord {
     /// The displaced file. `None` while the storage has not said whether there
     /// is one.
     root: Option<String>,
+    #[serde(default)]
+    recovery: Option<DisplacedRecovery>,
     published: RemoteFile,
     written: SyncRecord,
     written_origin: Option<String>,
     written_paged: bool,
+}
+
+/// A recovery write can also displace a revision on non-conditional storage.
+#[derive(Serialize, Deserialize)]
+struct DisplacedRecovery {
+    expected: String,
+    root: String,
 }
 
 fn displaced_record_id(kind: SyncKind, id: &str) -> String {
@@ -2669,7 +2667,8 @@ fn store_displaced_record(connection: &Connection, record: &DisplacedRecord) -> 
         return Ok(());
     }
     connection.execute(
-        "INSERT INTO sync_files (kind, id, content) VALUES (?1, ?2, ?3)",
+        "INSERT INTO sync_files (kind, id, content) VALUES (?1, ?2, ?3)
+         ON CONFLICT(kind, id) DO UPDATE SET content = excluded.content",
         params![
             DISPLACED_RECORD,
             displaced_record_id(record.written.kind, &record.published.key.id),
@@ -2941,8 +2940,13 @@ impl Workspace {
             } else {
                 Ok(())
             };
-            match found.and_then(|()| self.merge_displaced(remote, folder, &record)) {
-                Ok(true) => {
+            match found.and_then(|()| self.merge_displaced(remote, folder, &mut record)) {
+                Ok(DisplacedMerge::HoldForNextListing) => {
+                    // The listing was read before recovery and can still point to
+                    // the displaced upload. The next pass sees the current head.
+                    held.insert(key);
+                }
+                Ok(DisplacedMerge::Merged) => {
                     if kind == SyncKind::Ticket {
                         *tickets_changed = true;
                     }
@@ -2967,7 +2971,7 @@ impl Workspace {
                 Err(error) if !is_file_fault(&error) => return Err(error),
                 // Nothing was displaced, or its root is invalid. Advance to the
                 // published copy as an ordinary failed displaced merge would.
-                Ok(false) | Err(_) => self.in_write_scope(|workspace| {
+                Ok(DisplacedMerge::Absent) | Err(_) => self.in_write_scope(|workspace| {
                     let connection = &workspace.connection;
                     store_written(connection, record)?;
                     mark_dirty(connection, dirty_kind(kind), &key.id)?;
@@ -2984,10 +2988,10 @@ impl Workspace {
         &mut self,
         remote: &dyn RemoteStorage,
         folder: &str,
-        record: &DisplacedRecord,
-    ) -> Result<bool, Error> {
+        record: &mut DisplacedRecord,
+    ) -> Result<DisplacedMerge, Error> {
         let Some(root) = &record.root else {
-            return Ok(false);
+            return Ok(DisplacedMerge::Absent);
         };
         let kind = record.written.kind;
         let text = record_pages::read(remote, folder, kind, root)?;
@@ -3007,16 +3011,69 @@ impl Workspace {
         if let Err(error) = &merged
             && is_newer_file(error, &text)
         {
-            // Drive can accept a write after the preflight version check. Restore the
-            // exact protected bytes over our upload and keep the previous merge base.
-            let restored = restore_newer_revision(remote, folder, &record.published, root)?;
-            self.in_write_scope(|workspace| {
-                workspace.skip(kind, &restored, error, UnreadableRecord::Newer, None)?;
-                clear_displaced_record(&workspace.connection, kind, &restored.key.id)
-            })?;
-            return Ok(true);
+            if record.recovery.is_none() {
+                record.recovery = Some(DisplacedRecovery {
+                    expected: record.published.version.clone(),
+                    root: root.clone(),
+                });
+            }
+            return self.recover_displaced(remote, folder, record, error);
         }
-        merged.map(|_| true)
+        merged.map(|_| DisplacedMerge::Merged)
+    }
+
+    fn recover_displaced(
+        &mut self,
+        remote: &dyn RemoteStorage,
+        folder: &str,
+        record: &mut DisplacedRecord,
+        error: &Error,
+    ) -> Result<DisplacedMerge, Error> {
+        let key = &record.published.key;
+        let kind = record.written.kind;
+        // Each attempt carries the exact bytes it must restore. Persist that
+        // receipt before the write so a lost response can be retried by content.
+        for _ in 0..2 {
+            let Some(recovery) = &record.recovery else {
+                break;
+            };
+            store_displaced_record(&self.connection, record)?;
+            let restored = match remote.write(
+                folder,
+                key,
+                &record.published.name,
+                Some(&recovery.expected),
+                &mut Cursor::new(recovery.root.as_bytes()),
+            ) {
+                Ok(restored) => restored,
+                Err(RemoteError::PreconditionFailed { .. }) => {
+                    // A different head took over. Leave the prior merge base and
+                    // pending local edit intact for an ordinary pull next pass.
+                    clear_displaced_record(&self.connection, kind, &key.id)?;
+                    return Ok(DisplacedMerge::HoldForNextListing);
+                }
+                Err(error) => return Err(error.into()),
+            };
+            if let Some(root) =
+                replaced_revision(remote, folder, key, &recovery.expected, &restored.version)?
+            {
+                record.recovery = Some(DisplacedRecovery {
+                    expected: restored.version,
+                    root,
+                });
+                store_displaced_record(&self.connection, record)?;
+            } else {
+                self.in_write_scope(|workspace| {
+                    if record.root.as_ref() == Some(&recovery.root) {
+                        workspace.skip(kind, &restored, error, UnreadableRecord::Newer, None)?;
+                    }
+                    clear_displaced_record(&workspace.connection, kind, &restored.key.id)
+                })?;
+                return Ok(DisplacedMerge::HoldForNextListing);
+            }
+        }
+        // Defer further recovery when the head keeps moving.
+        Ok(DisplacedMerge::HoldForNextListing)
     }
 
     fn download(
@@ -3978,8 +4035,6 @@ impl Workspace {
             // A removal that came with a record new to this desktop is old news
             // here: it is recorded as read.
             let noted = note_removals(connection, &merged, arrived.contains(id))?;
-            (stored.wanted, stored.applied) =
-                unapplied_record(connection, &merged, missing.is_empty() && noted, vocab)?;
             // A field already in review is settled when the other side changed it
             // again without a new conflict, or when it now holds the other value.
             let waiting = {
@@ -4072,6 +4127,9 @@ impl Workspace {
             {
                 mark_dirty(connection, dirty_kind(kind), id)?;
             }
+            (stored.wanted, stored.applied) = pending_record(
+                connection, &merged, &published, missing.is_empty() && noted, vocab,
+            )?;
             stored.base = Some(published);
             store(connection, kind, id, &stored)?;
             withdraw_unreadable(connection, kind, id)?;
@@ -4193,10 +4251,20 @@ impl Workspace {
                         }
                         let noted =
                             note_removals(&workspace.connection, &wanted, arrived.contains(&id))?;
-                        (stored.wanted, stored.applied) = if missing.is_empty() && noted {
-                            (None, None)
-                        } else {
-                            unapplied_record(&workspace.connection, &wanted, false, Some(&vocab))?
+                        (stored.wanted, stored.applied) = match &stored.base {
+                            Some(base) => pending_record(
+                                &workspace.connection,
+                                &wanted,
+                                base,
+                                missing.is_empty() && noted,
+                                Some(&vocab),
+                            )?,
+                            None => unapplied_record(
+                                &workspace.connection,
+                                &wanted,
+                                missing.is_empty() && noted,
+                                Some(&vocab),
+                            )?,
                         };
                         store(&workspace.connection, kind, &id, &stored)
                     })?;
@@ -4856,6 +4924,7 @@ impl Workspace {
                                 dirty,
                                 DisplacedRecord {
                                     root: None,
+                                    recovery: None,
                                     published: *file,
                                     written: local,
                                     written_origin: status_origin_of(&text).map(str::to_owned),
@@ -5114,6 +5183,7 @@ impl Workspace {
                 if root.is_none() && found.is_ok() {
                     let record = DisplacedRecord {
                         root: None,
+                        recovery: None,
                         published: *file,
                         written: local,
                         written_origin: status_origin_of(&text).map(str::to_owned),
@@ -5143,17 +5213,18 @@ impl Workspace {
                     withdraw_oversized(connection, kind, &dirty.id)?;
                     Ok(())
                 })?;
-                let record = DisplacedRecord {
+                let mut record = DisplacedRecord {
                     root,
+                    recovery: None,
                     published: *file,
                     written: local,
                     written_origin: status_origin_of(&text).map(str::to_owned),
                     written_paged,
                 };
                 let merged =
-                    match found.and_then(|()| self.merge_displaced(remote, folder, &record)) {
+                    match found.and_then(|()| self.merge_displaced(remote, folder, &mut record)) {
                         Ok(merged) => merged,
-                        Err(error) if is_file_fault(&error) => false,
+                        Err(error) if is_file_fault(&error) => DisplacedMerge::Absent,
                         // The file is stored, so the next run goes on from here.
                         Err(error) => {
                             self.in_write_scope(|workspace| {
@@ -5173,7 +5244,7 @@ impl Workspace {
                             Some(&record.written),
                         )?);
                 }
-                if !merged {
+                if matches!(merged, DisplacedMerge::Absent) {
                     self.in_write_scope(|workspace| {
                         let connection = &workspace.connection;
                         let displaced = record.root.is_some();

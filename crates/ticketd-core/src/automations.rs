@@ -777,19 +777,21 @@ pub(crate) fn switch_on_again(connection: &Connection, id: &str) -> Result<(), E
     Ok(())
 }
 
-/// Whether the text of a sync file holds a definition that an older ticketd cannot read.
-pub(crate) fn has_newer_shape(body: &str) -> bool {
+fn fenced_definition(body: &str) -> Option<&str> {
     body.trim()
         .strip_prefix("```json")
         .and_then(|rest| rest.strip_suffix(FENCE))
+}
+
+/// Whether the text of a sync file holds a definition that an older ticketd cannot read.
+pub(crate) fn has_newer_shape(body: &str) -> bool {
+    fenced_definition(body)
         .and_then(|json| serde_json::from_str::<Stored>(json).ok())
         .is_some_and(|stored| stored.schema_version > FIRST_SCHEMA_VERSION)
 }
 
 pub(crate) fn requires_workflow_format(body: &str) -> bool {
-    body.trim()
-        .strip_prefix("```json")
-        .and_then(|json| json.strip_suffix(FENCE))
+    fenced_definition(body)
         .and_then(|json| serde_json::from_str::<StoredVersion>(json).ok())
         .is_some_and(|stored| stored.schema_version >= 3)
 }
@@ -886,11 +888,8 @@ pub(crate) fn file_body(stored: &str) -> Result<String, Error> {
 /// without one would differ on every device.
 pub(crate) fn from_file_body(body: &str) -> Result<String, Error> {
     let bad = |reason: String| Error::SyncFile(format!("the steps of an automation: {reason}"));
-    let json = body
-        .trim()
-        .strip_prefix("```json")
-        .and_then(|rest| rest.strip_suffix(FENCE))
-        .ok_or_else(|| bad("they must be one ```json block".into()))?;
+    let json =
+        fenced_definition(body).ok_or_else(|| bad("they must be one ```json block".into()))?;
     // Read the version before decoding a trigger, condition or step that did not
     // exist in this build. The sync engine protects a newer definition from uploads.
     let version: StoredVersion =

@@ -9,8 +9,8 @@ use ticketd_core::{
     AutomationDefinition, AutomationRunStatus, Error, RunAction, RunEnd, RunsWith, Step,
     StepAction, StepOutcome, SyncKind, SyncRecord, SyncValue, Trigger, Workspace,
     sync::{
-        AttachmentDownload, RecordKind, SyncChoice, SyncResolution,
-        remote::{RemoteKey, RemoteKind, RemoteStorage},
+        AttachmentDownload, RecordKind, SyncChoice, SyncRecovery, SyncResolution,
+        remote::{RemoteError, RemoteKey, RemoteKind, RemoteOp, RemoteStorage},
     },
 };
 
@@ -1281,4 +1281,102 @@ fn an_unseen_newer_definition_displaced_during_a_write_is_restored() {
     devices.sync(1);
     let repaired = String::from_utf8(devices.desks.file(&key).1).unwrap();
     assert!(repaired.contains("Rename while syncing"), "{repaired}");
+}
+
+#[test]
+fn restoring_an_unseen_newer_definition_on_retry_keeps_local_edits_pending() {
+    let mut devices = Devices::with_rollback_journal(&NAMES);
+    let (id, agent) = devices.shared_automation();
+    let key = RemoteKey::new(RemoteKind::Automation, &id);
+    let saved = String::from_utf8(devices.desks.file(&key).1).unwrap();
+    let future = saved.replace("\"schema_version\": 1", "\"schema_version\": 3");
+    devices
+        .remote
+        .write_unseen_before_next_update(&key, future.as_bytes());
+    devices
+        .remote
+        .fail(RemoteOp::Write, 2, RemoteError::Offline);
+    let mut changed = triage(&agent);
+    changed.name = "Rename while syncing".into();
+    devices.workspaces[1]
+        .update_automation(&id, changed)
+        .unwrap();
+    assert_eq!(
+        devices.try_sync(1).status.recovery,
+        Some(SyncRecovery::Offline)
+    );
+
+    devices.workspaces[1] = devices.desks.launched_again(NAMES[1]);
+    devices.sync(1);
+    assert_eq!(devices.desks.file(&key).1, future.as_bytes());
+    write_automation_file(&devices, &key, &saved);
+    devices.sync(1);
+
+    let repaired = String::from_utf8(devices.desks.file(&key).1).unwrap();
+    assert!(repaired.contains("Rename while syncing"), "{repaired}");
+}
+
+#[test]
+fn a_readable_revision_supersedes_interrupted_recovery_on_reopen() {
+    let mut devices = Devices::with_rollback_journal(&NAMES);
+    let (id, agent) = devices.shared_automation();
+    let key = RemoteKey::new(RemoteKind::Automation, &id);
+    let saved = String::from_utf8(devices.desks.file(&key).1).unwrap();
+    let future = saved.replace("\"schema_version\": 1", "\"schema_version\": 3");
+    devices
+        .remote
+        .write_unseen_before_next_update(&key, future.as_bytes());
+    devices
+        .remote
+        .fail(RemoteOp::Write, 2, RemoteError::Offline);
+    let mut changed = triage(&agent);
+    changed.name = "Rename while syncing".into();
+    devices.workspaces[1]
+        .update_automation(&id, changed)
+        .unwrap();
+    assert_eq!(
+        devices.try_sync(1).status.recovery,
+        Some(SyncRecovery::Offline)
+    );
+
+    write_automation_file(&devices, &key, &saved);
+    devices.workspaces[1] = devices.desks.launched_again(NAMES[1]);
+    devices.sync(1);
+    devices.sync(1);
+
+    let repaired = String::from_utf8(devices.desks.file(&key).1).unwrap();
+    assert!(repaired.contains("Rename while syncing"), "{repaired}");
+    assert!(devices.workspaces[1].sync_notices().unwrap().is_empty());
+}
+
+#[test]
+fn restoring_an_unseen_newer_definition_preserves_a_second_racing_revision() {
+    let mut devices = devices();
+    let (id, agent) = devices.shared_automation();
+    let key = RemoteKey::new(RemoteKind::Automation, &id);
+    let saved = String::from_utf8(devices.desks.file(&key).1).unwrap();
+    let future = saved.replace("\"schema_version\": 1", "\"schema_version\": 3");
+    let repaired = saved.replace("\"tag\": \"bug\"", "\"tag\": \"regression\"");
+    devices
+        .remote
+        .write_unseen_before_next_update(&key, future.as_bytes());
+    devices
+        .remote
+        .write_unseen_before_next_update(&key, repaired.as_bytes());
+    let mut changed = triage(&agent);
+    changed.name = "Rename while syncing".into();
+    devices.workspaces[1]
+        .update_automation(&id, changed)
+        .unwrap();
+
+    devices.sync(1);
+    assert_eq!(
+        String::from_utf8(devices.desks.file(&key).1).unwrap(),
+        repaired
+    );
+    devices.sync(1);
+
+    let merged = String::from_utf8(devices.desks.file(&key).1).unwrap();
+    assert!(merged.contains("Rename while syncing"), "{merged}");
+    assert!(merged.contains("\"tag\": \"regression\""), "{merged}");
 }
