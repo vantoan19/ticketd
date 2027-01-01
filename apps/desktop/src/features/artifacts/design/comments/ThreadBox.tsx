@@ -13,7 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
-import { Tooltip } from "@/components/ui/tooltip";
+import { Time } from "@/components/ui/time";
 import { AgentFace } from "@/features/agents/AgentFace";
 import { useAgents } from "@/features/discussions/use-agents";
 import { readReferences } from "@/features/discussions/references";
@@ -25,7 +25,6 @@ import {
   type Discussion,
   type DiscussionEntry,
 } from "@/lib/api/discussions";
-import { formatDateTime, formatTime } from "@/lib/format";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { PreviewDiscussionContext } from "../../preview-discussion";
 import type { DesignQuestion } from "@/lib/api/design-questions";
@@ -71,15 +70,6 @@ function useThread(id: string) {
   return { read, reload: () => setAsked((n) => n + 1) };
 }
 
-/** Today by the clock, else by the day. */
-function when(value: string) {
-  const at = new Date(value);
-  if (Number.isNaN(at.getTime())) return value;
-  return at.toDateString() === new Date().toDateString()
-    ? formatTime(at)
-    : at.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
-
 function Voice({
   entry,
   words,
@@ -120,9 +110,7 @@ function Voice({
           />
         )}
         <strong>{name}</strong>
-        <Tooltip content={formatDateTime(entry.created_at)}>
-          <time dateTime={entry.created_at}>{when(entry.created_at)}</time>
-        </Tooltip>
+        <Time value={entry.created_at} format="compact" />
       </div>
       <p>{body}</p>
       {children}

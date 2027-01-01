@@ -151,6 +151,7 @@ function backend(
     requests?: unknown[];
     held?: unknown[];
     questions?: unknown[];
+    threadAt?: string;
     /** How many Sends fail before one leaves. */
     refuses?: number;
     /** Every Send waits for this before it leaves. */
@@ -201,7 +202,8 @@ function backend(
       }
       return { chat_id: "maker" };
     }
-    if (command === "discussion_thread") return thread(args.id as string);
+    if (command === "discussion_thread")
+      return thread(args.id as string, stands.threadAt);
     if (command === "design_waiting_keep") {
       const draft = args.draft as Record<string, unknown>;
       // A reply names no place of its own.
@@ -269,15 +271,15 @@ function waits(patch: Record<string, unknown>): Record<string, unknown> {
 }
 
 /** A sent comment with the Agent's words for it. */
-function thread(id: string) {
+function thread(id: string, at = "2027-01-01T08:00:00Z") {
   const entry = (patch: Record<string, unknown>) => ({
     id: "e1",
     discussion_id: id,
     parent_id: null,
     body: "This button is too small.",
     editing_agent: null,
-    created_at: "2027-01-01T08:00:00Z",
-    updated_at: "2027-01-01T08:00:00Z",
+    created_at: at,
+    updated_at: at,
     ...patch,
   });
   return {
@@ -1836,6 +1838,23 @@ describe("a design question", () => {
     expect(at.sent("design_send")[0]).toMatchObject({
       send: { answers: "q1", words: "Only on a phone" },
     });
+  });
+
+  it("shows the time at a pin in the same compact form as Discussion", async () => {
+    const at = new Date(Date.now() - 4 * 60_000).toISOString();
+    mocked = true;
+    backend([], { questions: [question], threadAt: at });
+    open(marks({ pins: [sentPin("q1", question.question)] }));
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Codex asks about Pay $54.00 button",
+      }),
+    );
+    const box = await screen.findByRole("dialog", {
+      name: "Comment on Pay $54.00 button",
+    });
+    const time = await within(box).findByText("4m");
+    expect(time).toHaveAttribute("datetime", at);
   });
 
   it("marks its spot with the asker's mark, not a number", async () => {
