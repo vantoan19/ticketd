@@ -47,7 +47,11 @@ export function FieldSlot() {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.defaultPrevented || !/^\p{L}$/u.test(event.key)) return;
       const from = event.target instanceof Element ? event.target : null;
-      if (!viewer || from?.closest(".design-viewer") !== viewer) return;
+      if (!viewer || !from) return;
+      // Right after opening, the focus is still on what holds the canvas.
+      const around = from.contains(viewer);
+      if (!around && from.closest(".design-viewer") !== viewer) return;
+      if (viewer.closest("[inert], [hidden]")) return;
       if (from.closest("textarea, input, [contenteditable]")) return;
       const field = host.querySelector("textarea");
       if (!field) return;

@@ -378,6 +378,17 @@ async function field() {
 const enter = (at: Element) => fireEvent.keyDown(at, { key: "Enter" });
 
 describe("asking in the field on a Design", () => {
+  it("takes the first letter typed right after the Design opened", async () => {
+    mocked = true;
+    backend();
+    open(marks());
+    const words = await field();
+    // Opening from the library leaves the focus on what holds the canvas.
+    (document.activeElement as HTMLElement | null)?.blur();
+    fireEvent.keyDown(document.body, { key: "M" });
+    expect(document.activeElement).toBe(words);
+  });
+
   it("sends the words once, with what was in front of you", async () => {
     const at = backend();
     mocked = true;
