@@ -1,0 +1,177 @@
+import { useLayoutEffect, useState } from "react";
+import { useNearViewport } from "@/features/attachments/use-near-viewport";
+import { diffWords } from "@/features/sync-review/text-diff";
+import { plural } from "@/lib/format";
+import type { ChatFileDiff } from "./client";
+
+type Hunk = ChatFileDiff["hunks"][number];
+type DiffLine = Hunk["lines"][number];
+type NumberedLine = { line: DiffLine; number: number; peer?: DiffLine };
+type Row = { left: NumberedLine | undefined; right?: NumberedLine | undefined };
+
+function changeGroups(hunk: Hunk, columns: boolean) {
+  const groups: { context: boolean; rows: Row[] }[] = [];
+  let oldLine = hunk.old_start;
+  let newLine = hunk.new_start;
+  let removed: NumberedLine[] = [];
+  let added: NumberedLine[] = [];
+
+  function addRow(context: boolean, row: Row) {
+    let group = groups.at(-1);
+    if (group?.context !== context) {
+      group = { context, rows: [] };
+      groups.push(group);
+    }
+    group.rows.push(row);
+  }
+
+  function finishChange() {
+    for (
+      let index = 0;
+      index < Math.max(removed.length, added.length);
+      index++
+    ) {
+      const left = removed[index];
+      const right = added[index];
+      if (left && right) {
+        left.peer = right.line;
+        right.peer = left.line;
+      }
+      if (columns) addRow(false, { left, right });
+    }
+    if (!columns) {
+      for (const left of removed) addRow(false, { left });
+      for (const left of added) addRow(false, { left });
+    }
+    removed = [];
+    added = [];
+  }
+
+  for (const line of hunk.lines) {
+    if (line.kind === "context" || (line.kind === "remove" && added.length))
+      finishChange();
+    if (line.kind === "remove") removed.push({ line, number: oldLine++ });
+    else if (line.kind === "add") added.push({ line, number: newLine++ });
+    else {
+      const left = { line, number: oldLine++ };
+      const right = { line, number: newLine++ };
+      addRow(true, columns ? { left, right } : { left: right });
+    }
+  }
+  finishChange();
+  return groups;
+}
+
+function LineCell({ row }: { row: NumberedLine | undefined }) {
+  if (!row) return <div aria-hidden />;
+  const { line, number, peer } = row;
+  const parts = !peer
+    ? undefined
+    : line.kind === "remove"
+      ? diffWords(line.text, peer.text).before
+      : diffWords(peer.text, line.text).after;
+  return (
+    <div className="diff-line-row" data-kind={line.kind}>
+      <span className="diff-line-number">{number}</span>
+      <code
+        className="min-w-0 flex-1 font-mono wrap-anywhere whitespace-pre-wrap data-[kind=add]:text-icon-positive data-[kind=remove]:text-(--error-foreground)"
+        data-kind={line.kind}
+      >
+        {line.kind === "add" ? "+" : line.kind === "remove" ? "−" : " "}
+        {parts
+          ? parts.map((part, index) =>
+              part.changed ? (
+                <mark
+                  key={index}
+                  className="bg-accent font-semibold text-current"
+                >
+                  {part.text}
+                </mark>
+              ) : (
+                part.text
+              ),
+            )
+          : line.text}
+        {line.no_newline && (
+          <span className="block text-muted-foreground">
+            No newline at end of file
+          </span>
+        )}
+      </code>
+    </div>
+  );
+}
+
+const ROWS_PER_CHUNK = 32;
+// Match the minimum row height in diff-review.css until wrapped lines are measured.
+const ESTIMATED_ROW_HEIGHT = 20;
+
+function ChangeChunk({ rows, columns }: { rows: Row[]; columns: boolean }) {
+  const [ref, near] = useNearViewport<HTMLDivElement>("pane");
+  const [height, setHeight] = useState(0);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node || !near || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (node.offsetHeight > 0) setHeight(node.offsetHeight);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [near, ref]);
+  return (
+    <div
+      ref={ref}
+      style={
+        near
+          ? undefined
+          : { height: height || rows.length * ESTIMATED_ROW_HEIGHT }
+      }
+    >
+      {near &&
+        rows.map(({ left, right }, index) =>
+          columns ? (
+            <div key={index} className="grid grid-cols-2 divide-x">
+              <LineCell row={left} />
+              <LineCell row={right} />
+            </div>
+          ) : (
+            <LineCell key={index} row={left} />
+          ),
+        )}
+    </div>
+  );
+}
+
+export function TurnChangeLines({
+  hunk,
+  columns,
+}: {
+  hunk: Hunk;
+  columns: boolean;
+}) {
+  return changeGroups(hunk, columns).map((group, index) => {
+    const chunks = Array.from(
+      { length: Math.ceil(group.rows.length / ROWS_PER_CHUNK) },
+      (_, chunk) => {
+        const start = chunk * ROWS_PER_CHUNK;
+        return (
+          <ChangeChunk
+            key={`${columns}-${chunk}`}
+            rows={group.rows.slice(start, start + ROWS_PER_CHUNK)}
+            columns={columns}
+          />
+        );
+      },
+    );
+    return group.context ? (
+      <details key={index}>
+        <summary className="cursor-pointer px-3 py-1 text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring">
+          {plural(group.rows.length, "unchanged line")}
+        </summary>
+        {chunks}
+      </details>
+    ) : (
+      <div key={index}>{chunks}</div>
+    );
+  });
+}

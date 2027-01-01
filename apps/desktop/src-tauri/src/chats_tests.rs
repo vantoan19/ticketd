@@ -12596,6 +12596,108 @@ async fn ticket_commit_changes_are_bound_to_the_evidence_owner() {
 }
 
 #[tokio::test]
+async fn turn_changes_comparison_keeps_large_text_and_reports_moves_and_pictures() {
+    let fixture = Fixture::new().await;
+    let folder = fixture.dir.path().join("changes-repo");
+    std::fs::create_dir(&folder).unwrap();
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .current_dir(&folder)
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgSign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    let bitmap = |color| {
+        let mut bytes = [0_u8; 58];
+        bytes[..2].copy_from_slice(b"BM");
+        for (offset, value) in [
+            (2, 58),
+            (10, 54),
+            (14, 40),
+            (18, 1),
+            (22, 1),
+            (26, 1),
+            (28, 24),
+            (54, color),
+        ] {
+            bytes[offset] = value;
+        }
+        bytes
+    };
+    let write = |path: &str, bytes: &[u8]| std::fs::write(folder.join(path), bytes).unwrap();
+    git(&["init"]);
+    write("before.txt", b"Move this file intact.\n");
+    write("deleted.txt", b"Remove this file.\n");
+    write("logo.bmp", &bitmap(20));
+    write("package-lock.json", b"{}\n");
+    git(&["add", "."]);
+    git(&["commit", "-m", "Baseline"]);
+    std::fs::rename(folder.join("before.txt"), folder.join("after.txt")).unwrap();
+    std::fs::remove_file(folder.join("deleted.txt")).unwrap();
+    write("logo.bmp", &bitmap(70));
+    write("package-lock.json", b"{\"lockfileVersion\": 3}\n");
+    write("font.woff2", b"wOF2\0");
+    std::fs::create_dir(folder.join("dist")).unwrap();
+    write("dist/bundle.js", b"export {};\n");
+    let large = (1..=10_000)
+        .map(|line| format!("Row {line}\n"))
+        .collect::<String>();
+    write("large.txt", large.as_bytes());
+    for number in 1..=41 {
+        write(&format!("small-{number:02}.txt"), b"A small change.\n");
+    }
+
+    let mut input = fixture.input("Compare the files");
+    input.folder = Some(folder.to_string_lossy().into_owned());
+    let chat = fixture.chats.create(input).await.unwrap().chat_id;
+    let result = fixture
+        .chats
+        .turn_changes(&chat, None, Some("uncommitted"))
+        .unwrap();
+    let json = serde_json::to_value(result).unwrap();
+    let files = json["files"].as_array().unwrap();
+    assert_eq!(files.len(), 48);
+    assert_eq!(json["incomplete"], false);
+    let file = |path: &str| files.iter().find(|record| record["path"] == path).unwrap();
+    let moved = file("after.txt");
+    assert_eq!(moved["from"], "before.txt");
+    assert!(
+        moved["paths"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("before.txt"))
+    );
+    assert_eq!(file("deleted.txt")["change"], "deleted");
+    let pictures = &file("logo.bmp")["pictures"];
+    let before = pictures["before"].as_str().unwrap();
+    let after = pictures["after"].as_str().unwrap();
+    assert!(before.starts_with("data:image/bmp;base64,"));
+    assert!(after.starts_with("data:image/bmp;base64,"));
+    assert_ne!(before, after);
+    let lines = file("large.txt")["diffs"][0]["hunks"][0]["lines"]
+        .as_array()
+        .unwrap();
+    assert_eq!(lines.len(), 10_000);
+    assert_eq!(lines[9999]["text"], "Row 10000");
+    assert_eq!(files[45]["fold_reason"], "generated");
+    assert_eq!(files[46]["fold_reason"], "font");
+    assert_eq!(files[47]["fold_reason"], "lock_file");
+}
+
+#[tokio::test]
 async fn turn_changes_uses_recorded_edits_without_opening_paths() {
     use ticketd_core::{ChatObservation, ChatToolState};
     let fixture = Fixture::new().await;

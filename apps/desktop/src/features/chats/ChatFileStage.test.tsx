@@ -25,6 +25,7 @@ afterEach(() => {
   clearQuoteDrafts();
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 function show(tab: OwnerTab, overrides: Partial<ChatClient>, working = false) {
@@ -101,6 +102,209 @@ test("Turn Changes focuses the requested file and unfolds captured context", asy
   fireEvent.click(toggle);
   expect(disclosure?.open).toBe(true);
   expect(screen.getByText("context before the edit")).toBeTruthy();
+});
+
+test("a 48-file comparison renders only nearby lines of a 10,000-line change", async () => {
+  const observations = new Map<Element, IntersectionObserverCallback>();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      observe(target: Element) {
+        observations.set(target, this.callback);
+      }
+      disconnect() {}
+    },
+  );
+  const files = Array.from({ length: 48 }, (_, index) => ({
+    path: `file-${index}.txt`,
+    paths: [`file-${index}.txt`],
+    from: null,
+    incomplete: false,
+    diffs: [
+      {
+        path: `file-${index}.txt`,
+        binary: false,
+        hunks: [
+          {
+            old_start: 0,
+            old_count: 0,
+            new_start: 1,
+            new_count: index === 0 ? 10_000 : 1,
+            lines: Array.from(
+              { length: index === 0 ? 10_000 : 1 },
+              (_, line) => ({
+                kind: "add" as const,
+                text: `file ${index}, line ${line + 1}`,
+              }),
+            ),
+          },
+        ],
+      },
+    ],
+  }));
+  show(
+    {
+      kind: "turn-changes",
+      title: "Turn Changes",
+      key: "changes",
+      scope: "turn",
+      toolId: "edit",
+      preview: false,
+    },
+    { turnChanges: async () => ({ files, commands: [], incomplete: false }) },
+  );
+  const first = await screen.findByRole("heading", { name: "file-0.txt" });
+  const last = screen.getByRole("heading", { name: "file-47.txt" });
+  expect(screen.queryByText("+file 0, line 1")).toBeNull();
+  const section = first.closest("section");
+  const firstFile = [...observations.entries()].filter(([element]) =>
+    section?.contains(element),
+  );
+  const [start, end] = [firstFile.at(0)!, firstFile.at(-1)!];
+  const enter = (
+    [target, callback]: [Element, IntersectionObserverCallback],
+    isIntersecting: boolean,
+  ) =>
+    callback(
+      [
+        {
+          target,
+          isIntersecting,
+          boundingClientRect: { width: 900 },
+        } as IntersectionObserverEntry,
+      ],
+      {} as IntersectionObserver,
+    );
+  act(() => enter(start, true));
+  expect(screen.getByText("+file 0, line 1")).toBeTruthy();
+  expect(screen.queryByText("+file 0, line 10000")).toBeNull();
+  expect(screen.queryByText("+file 47, line 1")).toBeNull();
+  act(() => {
+    enter(start, false);
+    enter(end, true);
+  });
+  expect(screen.queryByText("+file 0, line 1")).toBeNull();
+  expect(screen.getByText("+file 0, line 10000")).toBeTruthy();
+  expect(last).toBeTruthy();
+});
+
+test("wide Changes can switch columns, with images, moved files and folded noise", async () => {
+  let resize: ResizeObserverCallback | undefined;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        resize = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const file = (path: string) => ({
+    path,
+    paths: [path],
+    from: null,
+    incomplete: false,
+    diffs: [],
+  });
+  const diff = {
+    path: "edited.txt",
+    binary: false,
+    hunks: [
+      {
+        old_start: 1,
+        old_count: 1,
+        new_start: 1,
+        new_count: 1,
+        lines: [
+          { kind: "remove" as const, text: "old" },
+          { kind: "add" as const, text: "new" },
+        ],
+      },
+    ],
+  };
+  const image = "data:image/png;base64,QUJD";
+  show(
+    {
+      kind: "turn-changes",
+      title: "Turn Changes",
+      key: "changes",
+      scope: "turn",
+      toolId: "edit",
+      preview: false,
+    },
+    {
+      turnChanges: async () => ({
+        files: [
+          { ...file("edited.txt"), diffs: [diff] },
+          { ...file("new.txt"), from: "old.txt" },
+          {
+            ...file("gone.txt"),
+            diffs: [{ ...diff, change: "deleted" as const }],
+          },
+          {
+            ...file("logo.png"),
+            pictures: { before: image, after: image },
+            diffs: [{ ...diff, binary: true }],
+          },
+          { ...file("package-lock.json"), fold_reason: "lock_file" as const },
+          { ...file("dist/compiled.js"), fold_reason: "generated" as const },
+          { ...file("public/logo.woff2"), fold_reason: "font" as const },
+        ],
+        commands: [],
+        incomplete: false,
+      }),
+    },
+  );
+  await screen.findByRole("heading", { name: "edited.txt" });
+  expect(screen.queryByRole("button", { name: "Two columns" })).toBeNull();
+  act(() =>
+    resize?.(
+      [{ contentRect: { width: 900 } } as ResizeObserverEntry],
+      {} as ResizeObserver,
+    ),
+  );
+  const columns = screen.getByRole("button", { name: "Two columns" });
+  expect(columns.getAttribute("aria-pressed")).toBe("true");
+  expect(
+    screen.getAllByRole("group", { name: "Before and after" }),
+  ).toHaveLength(1);
+  fireEvent.click(columns);
+  expect(screen.queryByRole("group", { name: "Before and after" })).toBeNull();
+  expect(screen.getByText("Moved from old.txt")).toBeTruthy();
+  expect(screen.getByText("Deleted")).toBeTruthy();
+  expect(screen.getByRole("img", { name: "Before" }).getAttribute("src")).toBe(
+    image,
+  );
+  expect(screen.getByRole("img", { name: "After" }).getAttribute("src")).toBe(
+    image,
+  );
+  expect(screen.getByText("Lock file")).toBeTruthy();
+  expect(screen.getByText("Generated file")).toBeTruthy();
+  expect(screen.getByText("Font")).toBeTruthy();
+  for (const path of [
+    "package-lock.json",
+    "dist/compiled.js",
+    "public/logo.woff2",
+  ]) {
+    expect(
+      screen
+        .getByRole("button", { name: `Unfold ${path}` })
+        .getAttribute("aria-expanded"),
+    ).toBe("false");
+  }
+  expect(
+    screen.getAllByRole("heading").map(({ textContent }) => textContent),
+  ).toEqual([
+    "edited.txt",
+    "new.txt",
+    "gone.txt",
+    "logo.png",
+    "package-lock.json",
+    "dist/compiled.js",
+    "public/logo.woff2",
+  ]);
 });
 
 test("a clicked file belongs to this Chat and disappears from saved tab state", async () => {
