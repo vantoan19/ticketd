@@ -973,13 +973,13 @@
   gap: 4px 8px;
 }
 
-.wf-mapping-row .wf-mapping-destination {
+.wf-mapping-row > [data-slot="select-trigger"] {
   inline-size: 100%;
   block-size: auto;
   min-block-size: var(--control-height);
   text-align: start;
 }
-.wf-mapping-destination > [data-slot="select-value"] {
+.wf-mapping-row > [data-slot="select-trigger"] > [data-slot="select-value"] {
   min-inline-size: 0;
   overflow: visible;
   white-space: normal;

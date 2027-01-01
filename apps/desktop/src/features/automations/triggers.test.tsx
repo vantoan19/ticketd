@@ -730,6 +730,7 @@ test("type trigger and condition save the live type ID and show its name on the 
         description: "",
         instructions: "",
         agent_id: null,
+        workflow_id: null,
       },
     ],
   });
