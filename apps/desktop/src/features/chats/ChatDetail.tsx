@@ -219,7 +219,12 @@ import {
   type SaveResult,
 } from "@/features/chats/drafts";
 import { HandoverChatContext } from "@/features/chats/handover/chat-context";
+import {
+  HandOffRows,
+  SwitchHarnessButton,
+} from "@/features/chats/handover/HandoverMenu";
 import { useChatHandover } from "@/features/chats/handover/use-chat-handover";
+import { useContinuePrefill } from "@/features/chats/handover/use-continue-prefill";
 import {
   clearQuotes,
   quoteDraft,
@@ -1476,6 +1481,7 @@ function Conversation({
   const question =
     shown?.request === "question" && shown.free_text ? shown : undefined;
   const draft = draftOf(client, id);
+  useContinuePrefill(chat, draft);
   const [editingBranch, setEditingBranch] = useState<{
     messageId: string;
     draft: ComposerDraft;
@@ -3217,6 +3223,7 @@ function Conversation({
                                 {rest}
                               </span>
                               <span className="chat-spacer" />
+                              <SwitchHarnessButton chatId={id} size="compact" />
                               <Button
                                 type="button"
                                 variant="ghost"
@@ -3258,6 +3265,12 @@ function Conversation({
                             resumeButton={resumeButton}
                             canStop={canStopFromComposer}
                             folderPicker={folderPicker}
+                            {...((problem.kind === "usage_limit" ||
+                              problem.kind === "failed") && {
+                              alternativeAction: (
+                                <SwitchHarnessButton chatId={id} />
+                              ),
+                            })}
                           />
                         )}
                       <MemoActivityDock
@@ -4684,6 +4697,11 @@ export const ChatDetail = memo(function ChatDetail({
                 chat={chat}
                 label="Chat actions"
                 onResult={setFailure}
+                {...(chat.retention !== "trashed" && {
+                  handOff: (
+                    <HandOffRows chatId={id} held={Boolean(chat.handover)} />
+                  ),
+                })}
                 {...((onDiscussion || homeAgent) && {
                   extra: (
                     <AgentSettingsMenu

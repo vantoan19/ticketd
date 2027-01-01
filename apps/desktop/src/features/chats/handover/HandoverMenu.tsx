@@ -1,5 +1,5 @@
 /** Who can take over, in the recipient menu, the Chat's own menu and its cards. */
-import { useContext, useState, type ComponentType } from "react";
+import { useContext, type ComponentType } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -100,17 +100,24 @@ function useDestinations(chatId: string, open: boolean) {
         refused: one.blocker?.sentence,
       }))
     : [];
+  // An Automation's Chat keeps the Harness it was set up with.
   const harnesses: Destination[] =
-    choices?.harnesses.map((one) => ({
-      to: one.to,
-      kind: "harness",
-      refused: one.blocker?.sentence,
-    })) ?? [];
+    choices?.harnesses
+      .filter((one) => one.blocker?.code !== "automation")
+      .map((one) => ({
+        to: one.to,
+        kind: "harness",
+        refused: one.blocker?.sentence,
+      })) ?? [];
   const options = useHarnessModels(
     [...agents, ...harnesses].map((one) => one.to.harness.id),
   );
-  const about = ({ to }: Destination) =>
-    [to.harness.name, modelName(options.get(to.harness.id), to.model)]
+  // A Harness row is already named after its Harness.
+  const about = ({ to, kind }: Destination) =>
+    [
+      kind === "agent" && to.harness.name,
+      modelName(options.get(to.harness.id), to.model),
+    ]
       .filter(Boolean)
       .join(" · ");
   const pick = (destination: Destination) => {
@@ -213,10 +220,10 @@ export function SwitchHarnessButton({
   chatId: string;
   size?: "sm" | "compact";
 }) {
-  const [open, setOpen] = useState(false);
-  const { harnesses, about, pick } = useDestinations(chatId, open);
+  const { harnesses, about, pick } = useDestinations(chatId, true);
+  if (!harnesses.length) return null;
   return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
+    <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button type="button" variant="ghost" size={size}>
           Switch Harness
