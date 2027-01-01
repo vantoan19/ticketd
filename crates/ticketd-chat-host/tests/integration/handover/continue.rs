@@ -664,7 +664,18 @@ async fn a_busy_workspace_does_not_leave_the_handoff_starting() {
     let (h, id) = Handoff::reviewing().await;
     h.to.script_submit(SubmitReply::Reject("Not today.".into()));
     let close = h.to.hold_next_close();
-    h.continue_with(&id, "Check duplicate charges.").await;
+    let request = h.request(&id, "continue", "Check duplicate charges.");
+    h.f.host.continue_handover(request).await.unwrap();
+    // Not `settle`: it can wait for a save that only shows after the close, and by then
+    // the host has given the close up.
+    let closing = async {
+        while !matches!(h.to.written().last(), Some(Written::Close(_))) {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(4), closing)
+        .await
+        .unwrap();
 
     let writer = rusqlite::Connection::open(&h.f.path).unwrap();
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();
