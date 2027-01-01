@@ -12,7 +12,7 @@ export type ArtifactMemberRef = {
   member: string;
 };
 
-const spreadsheetSchema = lazySchema(() =>
+export const spreadsheetSchema = lazySchema(() =>
   z.discriminatedUnion("kind", [
     z.object({
       kind: z.literal("workbook"),
@@ -111,7 +111,7 @@ const deckShapeSchema = lazySchema(() =>
 );
 export type DeckShape = z.infer<typeof deckShapeSchema>;
 
-const presentationSchema = lazySchema(() =>
+export const presentationSchema = lazySchema(() =>
   z.discriminatedUnion("kind", [
     z.object({
       kind: z.literal("deck"),

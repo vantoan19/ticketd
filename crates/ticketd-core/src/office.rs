@@ -21,7 +21,7 @@ pub use pptx::{
 pub use xlsx::Sheet;
 
 /// The largest file a viewer reads.
-const FILE_BYTES: u64 = 50 * 1024 * 1024;
+pub(crate) const FILE_BYTES: u64 = 50 * 1024 * 1024;
 
 /// A file a viewer cannot read, and why in words a person can act on.
 #[derive(Debug)]

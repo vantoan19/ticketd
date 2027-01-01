@@ -14,7 +14,12 @@ import { recordChatGitCommit } from "./chat-git";
 import { InlineDiffView } from "./InlineDiffView";
 import { ChatFileStage } from "./ChatFileStage";
 import { clickedPreview, type WorkingFile } from "./chat-file-tabs";
-import { ChatClientContext, ChatError, type ChatClient } from "./client";
+import {
+  ChatClientContext,
+  ChatError,
+  localFilePreviewSchema,
+  type ChatClient,
+} from "./client";
 import { clearReviewComments } from "./diff-review-drafts";
 import { createMockChatClient } from "./mock-client";
 import { clearQuoteDrafts, quoteDraft } from "./quotes";
@@ -233,6 +238,86 @@ test("a working Markdown file has a passive page and a source view", async () =>
   expect(page.closest(".view-bar")).toBeTruthy();
   fireEvent.click(page);
   expect(await screen.findByRole("heading", { name: "Results" })).toBeTruthy();
+});
+
+test("working HTML switches between a sandboxed page and its source", async () => {
+  const livePreview = vi.spyOn(attachments, "openHtmlPreview");
+  const text =
+    '<h1>Report</h1><script>window.open("https://example.test")</script>';
+  show(
+    {
+      key: "file",
+      kind: "file",
+      title: "report.html",
+      path: "report.html",
+      preview: true,
+    },
+    { previewLocalFile: async () => ({ kind: "html", text }) },
+  );
+  const report = await screen.findByLabelText("Report: report.html");
+  expect(report.getAttribute("sandbox")).toBe("");
+  expect(report.getAttribute("srcdoc")).toContain("default-src 'none'");
+  expect(report.getAttribute("srcdoc")).not.toContain("window.open");
+  expect(livePreview).not.toHaveBeenCalled();
+  const source = screen.getByRole("button", { name: "Source" });
+  source.focus();
+  fireEvent.click(source);
+  expect(screen.queryByLabelText("Report: report.html")).toBeNull();
+  expect(
+    (await screen.findByRole("document", { name: "Text of report.html" }))
+      .textContent,
+  ).toContain(text);
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Source" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Page" }));
+  expect(await screen.findByLabelText("Report: report.html")).toBeTruthy();
+});
+
+test("working CSV offers the table and the original text", async () => {
+  show(
+    {
+      key: "file",
+      kind: "file",
+      title: "orders.csv",
+      path: "orders.csv",
+      preview: true,
+    },
+    {
+      previewLocalFile: async () => ({
+        kind: "csv",
+        text: 'SKU,Units\n"A, B",42',
+      }),
+    },
+  );
+  expect(
+    await screen.findByRole("columnheader", { name: "Units" }),
+  ).toBeTruthy();
+  expect(screen.getByRole("cell", { name: "A, B" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Text" }));
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(
+    (await screen.findByRole("document", { name: "Text of orders.csv" }))
+      .textContent,
+  ).toContain('"A, B",42');
+  fireEvent.click(screen.getByRole("button", { name: "Table" }));
+  expect(await screen.findByRole("table")).toBeTruthy();
+});
+
+test("the local preview bridge decodes PDF bytes and validates workbook data", () => {
+  const pdf = localFilePreviewSchema.parse({
+    kind: "pdf",
+    data_base64: "JVBERi0xLjcK",
+  });
+  expect(pdf.kind === "pdf" && new TextDecoder().decode(pdf.bytes)).toBe(
+    "%PDF-1.7\n",
+  );
+  expect(
+    localFilePreviewSchema.safeParse({
+      kind: "spreadsheet",
+      content: { kind: "workbook", sheets: [{ name: "Bad" }] },
+    }).success,
+  ).toBe(false);
 });
 
 test("sent HTML opens as a static sandboxed snapshot and can be exported", async () => {

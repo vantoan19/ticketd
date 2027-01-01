@@ -252,6 +252,16 @@ fn working_office_files_use_the_same_readers_without_an_artifact() {
             .unwrap()
             .contains("password protected")
     );
+
+    fs::File::create(&book)
+        .unwrap()
+        .set_len(50 * 1024 * 1024 + 1)
+        .unwrap();
+    let preview = workspace.chat_preview_local_file(&chat.id, &book).unwrap();
+    assert_eq!(
+        serde_json::to_value(preview).unwrap(),
+        serde_json::json!({ "kind": "unreadable", "reason": "This file is too large to preview." })
+    );
 }
 
 #[test]

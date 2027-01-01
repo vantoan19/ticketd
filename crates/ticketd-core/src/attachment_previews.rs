@@ -30,7 +30,7 @@ pub const TEXT_EXCERPT_BYTES: usize = 64 * 1024;
 /// The most of one HTML report the live viewer reads whole.
 pub const HTML_PREVIEW_BYTES: u64 = 50 * 1024 * 1024;
 /// Static card markup still crosses the desktop bridge as one string.
-const HTML_STILL_BYTES: u64 = 8 * 1024 * 1024;
+pub(crate) const HTML_STILL_BYTES: u64 = 8 * 1024 * 1024;
 /// The entry URL for a single-file report, independent of its display or original name.
 pub const HTML_PREVIEW_ENTRY: &str = "index.html";
 const HTML_MEDIA_TYPE: &str = "text/html; charset=utf-8";

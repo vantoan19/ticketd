@@ -7,7 +7,7 @@ use std::process::{Command, Output, Stdio};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 
-use crate::{Error, Workspace, attachment_previews, managed_worktrees::FileIdentity};
+use crate::{Error, Workspace, attachment_previews, managed_worktrees::FileIdentity, office};
 
 use super::invalid;
 
@@ -54,19 +54,21 @@ impl ScopedPath {
 
 impl OpenedLocalFile {
     fn read(&self, limit: u64) -> Result<Vec<u8>, Error> {
+        self.read_bounded(limit)?
+            .ok_or_else(|| invalid("This file is too large to preview."))
+    }
+
+    fn read_bounded(&self, limit: u64) -> Result<Option<Vec<u8>>, Error> {
         let metadata = self.file.metadata()?;
         if !metadata.is_file() {
             return Err(not_regular_file().into());
         }
         if metadata.len() > limit {
-            return Err(invalid("This file is too large to preview."));
+            return Ok(None);
         }
         let mut bytes = Vec::new();
         (&self.file).take(limit + 1).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > limit {
-            return Err(invalid("This file is too large to preview."));
-        }
-        Ok(bytes)
+        Ok((bytes.len() as u64 <= limit).then_some(bytes))
     }
 }
 
@@ -640,12 +642,36 @@ pub(super) fn read_in_folder(folder: &Path, path: &Path, limit: u64) -> Result<V
     ScopedPath::new(folder, path)?.read(limit)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ChatLocalFilePreview {
-    Text { text: String },
-    Image { src: String },
-    Svg { text: String },
+    Text {
+        text: String,
+    },
+    Image {
+        src: String,
+    },
+    Svg {
+        text: String,
+    },
+    Html {
+        text: String,
+    },
+    Csv {
+        text: String,
+    },
+    Pdf {
+        data_base64: String,
+    },
+    Spreadsheet {
+        content: office::SpreadsheetContent,
+    },
+    Presentation {
+        content: office::PresentationContent,
+    },
+    Unreadable {
+        reason: String,
+    },
     Unsupported,
 }
 
@@ -762,33 +788,94 @@ impl Workspace {
     ) -> Result<ChatLocalFilePreview, Error> {
         let chat = self.chat(chat_id)?;
         let scoped = ScopedPath::new(Path::new(&chat.execution_folder), path)?;
-        preview_local_bytes(path, scoped.read(LOCAL_IMAGE_BYTES)?)
+        let file = open_local(&scoped.root, &scoped.root.join(&scoped.path), false, true)?;
+        preview_local_file(path, &file)
     }
 }
 
-fn preview_local_bytes(path: &Path, bytes: Vec<u8>) -> Result<ChatLocalFilePreview, Error> {
-    if let Some(src) = local_image(&bytes) {
-        return Ok(ChatLocalFilePreview::Image { src });
-    }
-    if path
+fn preview_local_file(path: &Path, file: &OpenedLocalFile) -> Result<ChatLocalFilePreview, Error> {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let extension = path
         .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let limit = match extension.as_str() {
+        "pdf" => attachment_previews::PDF_PREVIEW_BYTES,
+        "html" | "htm" => attachment_previews::HTML_STILL_BYTES,
+        "csv" | "tsv" => DIFF_FILE_BYTES,
+        "xlsx" | "xlsm" | "pptx" | "pptm" => office::FILE_BYTES,
+        _ => LOCAL_IMAGE_BYTES,
+    };
+    Ok(match file.read_bounded(limit)? {
+        Some(bytes) => preview_local_bytes(name, &extension, bytes),
+        None => local_unreadable("This file is too large to preview."),
+    })
+}
+
+fn local_unreadable(reason: &str) -> ChatLocalFilePreview {
+    ChatLocalFilePreview::Unreadable {
+        reason: reason.into(),
+    }
+}
+
+fn preview_local_bytes(name: &str, extension: &str, bytes: Vec<u8>) -> ChatLocalFilePreview {
+    use ChatLocalFilePreview as Preview;
+
+    match extension {
+        "xlsx" | "xlsm" => {
+            return Preview::Spreadsheet {
+                content: office::read_spreadsheet(name, bytes),
+            };
+        }
+        "pptx" | "pptm" => {
+            return Preview::Presentation {
+                content: office::read_presentation(name, bytes),
+            };
+        }
+        _ => {}
+    }
+    if extension == "pdf" {
+        return if attachment_previews::has_pdf_marker(&bytes) {
+            Preview::Pdf {
+                data_base64: STANDARD.encode(bytes),
+            }
+        } else {
+            local_unreadable("This PDF may be damaged or password-protected.")
+        };
+    }
+    if matches!(extension, "html" | "htm" | "csv" | "tsv") {
+        return match String::from_utf8(bytes) {
+            Ok(text) if !text.contains('\0') => match extension {
+                "html" | "htm" => Preview::Html { text },
+                _ => Preview::Csv { text },
+            },
+            _ => local_unreadable("This file needs to be saved as UTF-8 to preview it."),
+        };
+    }
+    if let Some(src) = local_image(&bytes) {
+        return Preview::Image { src };
+    }
+    if extension == "svg"
         && let Ok(text) = std::str::from_utf8(&bytes)
         && super::attachments::is_svg(text)
     {
-        return Ok(ChatLocalFilePreview::Svg {
+        return Preview::Svg {
             text: text.to_owned(),
-        });
+        };
     }
     if bytes.len() as u64 > DIFF_FILE_BYTES {
-        return Err(invalid("This text file is too large to preview."));
+        return local_unreadable("This text file is too large to preview.");
     }
     if !bytes.contains(&0)
         && let Ok(text) = String::from_utf8(bytes)
     {
-        return Ok(ChatLocalFilePreview::Text { text });
+        return Preview::Text { text };
     }
-    Ok(ChatLocalFilePreview::Unsupported)
+    Preview::Unsupported
 }
 
 /// Consent applies only to this invocation and cannot be serialized or reused.
@@ -823,7 +910,7 @@ pub fn preview_clicked_chat_file(
         .ok_or_else(not_regular_file)?;
     let opened = open_clicked(parent, &path, &mut consent)?;
     opened
-        .map(|file| preview_local_bytes(&path, file.read(LOCAL_IMAGE_BYTES)?))
+        .map(|file| preview_local_file(&path, &file))
         .transpose()
 }
 

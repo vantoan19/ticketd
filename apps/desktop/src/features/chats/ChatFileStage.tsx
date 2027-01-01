@@ -3,6 +3,8 @@ import {
   useSaveChatFile,
 } from "@/features/artifacts/save-as-artifact";
 import type { ChatArtifactFile } from "@/lib/api/artifacts";
+import { Sheets } from "@/features/artifacts/sheet/Sheets";
+import { Slides } from "@/features/artifacts/slides/Slides";
 import type { Attachment } from "@/lib/api/attachments";
 import {
   useCallback,
@@ -403,6 +405,7 @@ function SnapshotStage({
   lineJump,
   language,
   views,
+  workingFile,
 }: {
   title: string;
   preview: ChatAttachmentPreview;
@@ -413,6 +416,7 @@ function SnapshotStage({
   lineJump?: { line: number; id: number | undefined } | undefined;
   language?: string | undefined;
   views?: ReactNode;
+  workingFile?: boolean | undefined;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const capturePaneSize = useRef<() => void>(null);
@@ -471,6 +475,7 @@ function SnapshotStage({
             renderUnusable={unusable}
             quickLook={quickLook}
             capturePaneSize={capturePaneSize}
+            workingFile={workingFile}
           />
         );
       case "text": {
@@ -508,6 +513,9 @@ function SnapshotStage({
       data-text={preview.kind === "text" ? "" : undefined}
     >
       <div className="attachment-preview-canvas">{body()}</div>
+      {preview.kind === "html" && views && (
+        <ViewBar label="View">{views}</ViewBar>
+      )}
     </div>
   );
 }
@@ -776,20 +784,26 @@ function WorkingFileStage({
   }>();
   const [openFailure, setOpenFailure] = useState<FailureDescription>();
   const page = useRef<HTMLDivElement>(null);
+  const selectedView = useRef<HTMLButtonElement>(null);
+  const retainViewFocus = useRef(false);
   const markdown = file?.kind === "text" && /\.(?:md|markdown)$/i.test(title);
   const source =
     layout && layout.jump === jumpId ? layout.source : line !== undefined;
-  const views = markdown && (
+  const views = (markdown || file?.kind === "html") && (
     <ViewBarGroup label="View">
-      {(["Page", "Source"] as const).map((label) => (
+      {(["Page", "Source"] as const).map((label, index) => (
         <Button
           key={label}
           variant="ghost"
           size="compact"
-          aria-pressed={source === (label === "Source")}
-          onClick={() =>
-            setLayout({ jump: jumpId, source: label === "Source" })
-          }
+          aria-pressed={source === (index === 1)}
+          ref={source === (index === 1) ? selectedView : undefined}
+          onClick={(event) => {
+            if (source === (index === 1)) return;
+            retainViewFocus.current =
+              document.activeElement === event.currentTarget;
+            setLayout({ jump: jumpId, source: index === 1 });
+          }}
         >
           {label}
         </Button>
@@ -801,6 +815,10 @@ function WorkingFileStage({
     [line, jumpId],
   );
   useLayoutEffect(() => {
+    if (retainViewFocus.current) {
+      retainViewFocus.current = false;
+      selectedView.current?.focus({ preventScroll: true });
+    }
     if (
       page.current?.closest(
         "[data-chat-file-preview], [data-tab-stage-active]",
@@ -860,6 +878,30 @@ function WorkingFileStage({
         )
       ) : result.value.kind === "unsupported" ? (
         <FileUnavailable>This file opens in another app.</FileUnavailable>
+      ) : result.value.kind === "unreadable" ? (
+        <FileUnavailable>
+          {result.value.reason} Open it in its app.
+        </FileUnavailable>
+      ) : result.value.kind === "spreadsheet" ? (
+        result.value.content.kind === "workbook" &&
+        result.value.content.sheets.length > 0 ? (
+          <Sheets name={title} sheets={result.value.content.sheets} />
+        ) : (
+          <FileUnavailable>
+            {result.value.content.kind === "unreadable"
+              ? result.value.content.reason
+              : "This workbook has no visible sheets."}{" "}
+            Open it in its app.
+          </FileUnavailable>
+        )
+      ) : result.value.kind === "presentation" ? (
+        result.value.content.kind === "deck" ? (
+          <Slides name={title} deck={result.value.content.deck} />
+        ) : (
+          <FileUnavailable>
+            {result.value.content.reason} Open it in its app.
+          </FileUnavailable>
+        )
       ) : result.value.kind === "text" && markdown && !source ? (
         <div
           ref={page}
@@ -894,12 +936,18 @@ function WorkingFileStage({
       ) : (
         <SnapshotStage
           title={title}
-          preview={result.value}
+          preview={
+            result.value.kind === "csv" ||
+            (result.value.kind === "html" && source)
+              ? { kind: "text", text: result.value.text }
+              : result.value
+          }
           attempt={attempt}
           retry={retry}
           lineJump={lineJump}
           language={languageOf(path)}
           views={views}
+          workingFile
         />
       )}
     </InsetStage>
