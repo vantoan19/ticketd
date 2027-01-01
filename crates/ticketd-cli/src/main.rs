@@ -4974,16 +4974,20 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 let project = project
                     .as_deref()
                     .or_else(|| inferred.as_ref().map(|project| project.id.as_str()));
-                workspace.create_ticket_with_patch(
-                    &title,
-                    project,
-                    plan.as_deref(),
-                    TicketPatch {
-                        fields,
-                        ticket_type: ticket_type.map(Some),
-                        ..TicketPatch::default()
-                    },
-                )?
+                if let Some(ticket_type) = ticket_type {
+                    workspace.create_ticket_with_patch(
+                        &title,
+                        project,
+                        plan.as_deref(),
+                        TicketPatch {
+                            fields,
+                            ticket_type: Some(Some(ticket_type)),
+                            ..TicketPatch::default()
+                        },
+                    )?
+                } else {
+                    workspace.create_ticket_with_fields(&title, project, plan.as_deref(), fields)?
+                }
             };
             return output::write_json(output, &ticket);
         }
