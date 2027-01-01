@@ -94,6 +94,10 @@ fn moved_chat() -> (tempfile::TempDir, ChatSnapshot) {
                     exit_code: Some(0),
                     output_file: None,
                 },
+                ChatObservation::TurnModel {
+                    turn_id: "first".into(),
+                    model: "Model A".into(),
+                },
                 TurnEnding::ContactLost(Some("pipe closed".into())).observation("first".into()),
                 started("second"),
                 TurnEnding::Failed {
@@ -134,6 +138,20 @@ fn each_part_of_the_history_is_read_and_named_by_the_harness_that_did_it() {
         .filter_map(|row| row["steps"].as_array())
         .flatten()
         .collect();
+    // Every Turn says who wrote it, the sub-agent's own run too.
+    let writers: Vec<&Value> = rows
+        .iter()
+        .filter(|row| row["kind"] == "turn")
+        .map(|row| &row["harness"])
+        .collect();
+    assert_eq!(writers, vec![&json!({"id": "codex", "name": "Codex"}); 3]);
+    // The main Turn names its model too; one that was never told has none.
+    let models: Vec<&str> = rows
+        .iter()
+        .filter(|row| row["kind"] == "turn")
+        .filter_map(|row| row["model"].as_str())
+        .collect();
+    assert_eq!(models, ["Model A"]);
     assert_eq!(steps[0]["target"], "ticketd gave Codex this Chat's context");
     // Only Codex's reader knows this record as a file edit.
     assert_eq!(steps[1]["kind"], "edit");
@@ -166,4 +184,5 @@ fn each_part_of_the_history_is_read_and_named_by_the_harness_that_did_it() {
     );
     let tasks = serde_json::to_value(tracker.background_task_views(chat)).unwrap();
     assert_eq!(tasks[0]["output_source"], "none");
+    assert_eq!(tasks[0]["harness_name"], "Codex");
 }

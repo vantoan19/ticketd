@@ -168,7 +168,7 @@ impl HandoverBrief {
 
 /// One change the person makes to the brief.
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum BriefEdit {
     Text { id: String, text: String },

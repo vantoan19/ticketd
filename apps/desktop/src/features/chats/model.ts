@@ -724,6 +724,8 @@ export type Turn = {
   summaryLabel?: string;
   /** Elapsed phrase alone (used in Summary detail mode). */
   summarySpan?: string;
+  /** The Harness that wrote it; absent from older hosts. */
+  harness?: ItemOf<"turn">["harness"];
   rows: TurnRow[];
   /**
    * What the turn changed in ticketd as its records row says it: the host's netted
@@ -764,6 +766,7 @@ export type TranscriptPart =
       key: string;
       by: "harness" | "ticketd" | "ticketd_continue";
       subAgent: string | undefined;
+      harness: ItemOf<"turn">["harness"];
     };
 
 // Fresh history skips attachment-only messages in the desktop command.
@@ -1234,6 +1237,7 @@ export function turns(
               key: `started:${timing.id}`,
               by: origin.by,
               subAgent: origin.sub_agent ?? undefined,
+              harness: timing.harness,
             },
           ]
         : [];
@@ -1265,6 +1269,7 @@ export function turns(
             key: `started:${timing?.id ?? first.id}`,
             by: origin.by,
             subAgent: origin.sub_agent ?? undefined,
+            harness: timing?.harness,
           },
         ]
       : [];
@@ -1359,6 +1364,7 @@ export function turns(
     const endedAt = part.until ?? timing?.ended_at;
     const turn: Turn = {
       key: first.id,
+      ...(timing?.harness && { harness: timing.harness }),
       ...(startedAt && time(startedAt) !== undefined && { started: startedAt }),
       ...(!unconfirmed &&
         endedAt &&

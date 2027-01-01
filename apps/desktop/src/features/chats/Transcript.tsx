@@ -106,6 +106,7 @@ import type { ChatHistoryRead } from "@/features/chats/use-chats";
 import { BackgroundTaskBadge } from "./BackgroundTaskBadge";
 import { CROWD, TranscriptCrowd } from "./TranscriptCrowd";
 import { BackgroundTasksContext, useStepTask } from "./background-task-context";
+import { turnHarnesses } from "./turn-harness";
 import { KIND_ICONS } from "./background-task-words";
 import { RecordLink } from "@/components/ui/record-link";
 import { RecordChipMenu } from "@/components/ui/record-link-menu";
@@ -3401,6 +3402,7 @@ export const Transcript = memo(function Transcript({
 }) {
   const harness = chat.harness.name;
   const structuralParts = partsDeltaRoot(parts);
+  const harnesses = useMemo(() => turnHarnesses(items), [items]);
   const recoveryActions = useMemo(
     () => recoveryActionsByTurn(structuralParts),
     [structuralParts],
@@ -3647,7 +3649,7 @@ export const Transcript = memo(function Transcript({
                 <div>
                   <Item
                     item={item}
-                    harness={harness}
+                    harness={harnesses.get(item.turn_id ?? "")?.name ?? harness}
                     readOnly
                     actions={actions}
                   />
@@ -3733,7 +3735,7 @@ export const Transcript = memo(function Transcript({
                                 part.by === "ticketd" ||
                                 part.by === "ticketd_continue"
                                   ? "ticketd"
-                                  : harness
+                                  : (part.harness?.name ?? harness)
                               }
                               continued={part.by === "ticketd_continue"}
                               finished={
@@ -3763,7 +3765,7 @@ export const Transcript = memo(function Transcript({
                               turn={part.turn}
                               chat={gitChat}
                               chatId={chat.id}
-                              harness={harness}
+                              harness={part.turn.harness?.name ?? harness}
                               readOnly={readOnly}
                               actions={actions}
                               live={live}
@@ -3795,7 +3797,10 @@ export const Transcript = memo(function Transcript({
                             >
                               <Item
                                 item={part.item}
-                                harness={harness}
+                                harness={
+                                  harnesses.get(part.item.turn_id ?? "")
+                                    ?.name ?? harness
+                                }
                                 readOnly={readOnly}
                                 actions={actions}
                               />

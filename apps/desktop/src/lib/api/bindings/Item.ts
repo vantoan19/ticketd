@@ -6,6 +6,7 @@ import type { ChatMessageNote } from "./ChatMessageNote";
 import type { ChatStep } from "./ChatStep";
 import type { ConnectorApprovalView } from "./ConnectorApprovalView";
 import type { FileView } from "./FileView";
+import type { HandoverName } from "./HandoverName";
 import type { HandoverParty } from "./HandoverParty";
 import type { HandoverUnconfirmed } from "./HandoverUnconfirmed";
 import type { PlanStepView } from "./PlanStepView";
@@ -62,6 +63,15 @@ owner?: string, } | { "kind": "turn",
  * `turn:` and the turn's id, apart from the id of its end marker.
  */
 id: string, at: string, turn_id: string, started_at: string, ended_at: string | null,
+/**
+ * The Harness that ran it, whatever the Chat is on now.
+ */
+harness?: HandoverName,
+/**
+ * The name of the model that answered it; absent while it runs and when it was
+ * never told.
+ */
+model?: string,
 /**
  * `active`, `completed`, `stopped` (by the person), `quit` (ticketd stopped it),
  * `failed` or `lost` (contact was lost, so how it ended is unknown).

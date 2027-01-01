@@ -240,7 +240,9 @@ export function projectInboxAttention(attention: InboxProjection, now: number) {
   const waiting = attention.waitingChats.filter(
     (chat) =>
       chat.retention !== "trashed" &&
-      (!chat.planning || chat.status.rank === "approval") &&
+      (!chat.planning ||
+        chat.status.rank === "approval" ||
+        chat.handoff_waits) &&
       !["probe_failed", "not_subscription", "sign_in_unknown"].includes(
         chat.problem ?? "",
       ) &&

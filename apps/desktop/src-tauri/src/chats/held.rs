@@ -36,7 +36,7 @@ pub struct HeldMessage {
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SendHeldInput {
     pub chat_id: String,

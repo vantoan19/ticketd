@@ -21,7 +21,7 @@ use ticketd_core::{
     ChatInteractionState, ChatItem, ChatMessage, ChatMessageNote, ChatOwner, ChatRole,
     ChatSessionOrigin, ChatSubAgent, ChatSubAgentRun, ChatSubAgentState, ChatSubAgentStopper,
     ChatSubmissionIntent, ChatSuggestion, ChatTool, ChatToolState, ChatTurn, ChatTurnStarter,
-    ChatTurnState, HandoverOutcome, SuggestedTicket, TurnHarnesses,
+    ChatTurnState, HandoverOutcome, HandoverPhase, SuggestedTicket, TurnHarnesses,
 };
 
 use crate::background_task_output;
@@ -30,7 +30,7 @@ use crate::chat_ticketd::{self, Call};
 use crate::chats::HeldMessage;
 use crate::chats::WaitingReplyView;
 use crate::folder_probe::Branch;
-use crate::handover_view::{self, HandoverParty, HandoverState, HandoverUnconfirmed};
+use crate::handover_view::{self, HandoverName, HandoverParty, HandoverState, HandoverUnconfirmed};
 use ticketd_chat_host::{ApprovalOptionKind, step_kind};
 
 pub fn harness_name(id: &str) -> &str {
@@ -492,6 +492,15 @@ pub enum Item {
         turn_id: String,
         started_at: String,
         ended_at: Option<String>,
+        #[cfg_attr(test, ts(optional))]
+        /// The Harness that ran it, whatever the Chat is on now.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        harness: Option<HandoverName>,
+        #[cfg_attr(test, ts(optional))]
+        /// The name of the model that answered it; absent while it runs and when it was
+        /// never told.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
         /// `active`, `completed`, `stopped` (by the person), `quit` (ticketd stopped it),
         /// `failed` or `lost` (contact was lost, so how it ended is unknown).
         outcome: &'static str,
@@ -976,6 +985,10 @@ pub struct BackgroundTaskView {
     /// The exit code the harness reported, when it did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
+    #[cfg_attr(test, ts(optional))]
+    /// The Harness that ran it, when that is not the one the Chat is on now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub harness_name: Option<String>,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -1133,6 +1146,10 @@ pub struct Summary {
     #[cfg_attr(test, ts(as = "Option<_>", optional))]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub planning: bool,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
+    /// Its question is a handoff that waits for the person: to review, or not confirmed.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub handoff_waits: bool,
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_ticket_title: Option<String>,
@@ -3788,8 +3805,10 @@ fn report_item(tool: &ChatTool, report: Report, owner: Option<String>) -> Item {
 
 /// When a turn started and ended, and how; the view folds the turn under one row
 /// that says this.
-fn turn_item(turn: &ChatTurn) -> Item {
+fn turn_item(turn: &ChatTurn, harness: &str) -> Item {
     Item::Turn {
+        harness: Some(HandoverParty::named(None, harness).harness),
+        model: turn.model.clone(),
         id: format!("turn:{}", turn.id),
         at: turn.started_at.clone(),
         turn_id: turn.id.clone(),
@@ -3852,6 +3871,7 @@ fn background_task_changed(prev: &BackgroundTaskView, next: &BackgroundTaskView)
         output_source: p_output_source,
         output_file: p_output_file,
         exit_code: p_exit_code,
+        harness_name: p_harness_name,
     } = prev;
     let BackgroundTaskView {
         id: n_id,
@@ -3873,6 +3893,7 @@ fn background_task_changed(prev: &BackgroundTaskView, next: &BackgroundTaskView)
         output_source: n_output_source,
         output_file: n_output_file,
         exit_code: n_exit_code,
+        harness_name: n_harness_name,
     } = next;
     let elapsed_changed = if *p_state == "running" && *n_state == "running" {
         false
@@ -3898,6 +3919,7 @@ fn background_task_changed(prev: &BackgroundTaskView, next: &BackgroundTaskView)
         || p_output_source != n_output_source
         || p_output_file != n_output_file
         || p_exit_code != n_exit_code
+        || p_harness_name != n_harness_name
 }
 
 /// Whether two `ChatState` snapshots differ materially. Running background tasks ignore
@@ -4071,7 +4093,7 @@ pub fn items(
         return sub_agent_run_items(run, chat, tracker);
     }
     let timing = match record {
-        ChatItem::Turn(turn) => Some(turn_item(turn)),
+        ChatItem::Turn(turn) => Some(turn_item(turn, tracker.turn_harness(turn, chat))),
         _ => None,
     };
     let shown = item(record, chat, live, fresh, tracker);
@@ -4173,6 +4195,14 @@ fn sub_agent_run_items(run: &ChatSubAgentRun, chat: &Chat, tracker: &Tracker) ->
             ChatSubAgentState::Stopped => "stopped",
             ChatSubAgentState::Lost => "lost",
         },
+        harness: Some(
+            HandoverParty::named(
+                None,
+                tracker.harness_at(run.turn_id.as_deref(), run.position, chat),
+            )
+            .harness,
+        ),
+        model: None,
         owner: Some(native.to_owned()),
         origin: None,
     });
@@ -4757,13 +4787,20 @@ pub(crate) fn display_title(chat: &Chat, around: &Surroundings) -> String {
     rest.to_owned()
 }
 
+/// The source while its message is on the way to another Harness.
+fn working(around: &Surroundings) -> Option<&handover_view::Working> {
+    around.handover.as_deref()?.working.as_deref()
+}
+
 pub fn chat_state(
     chat: &Chat,
     live: &ChatLive,
     tracker: &Tracker,
     around: &Surroundings,
 ) -> ChatState {
-    let name = harness_name(&chat.harness);
+    let working = working(around);
+    let shown = working.map_or(chat.harness.as_str(), |source| source.harness.as_str());
+    let name = harness_name(shown);
     let activity = activity(live, tracker);
     let opening = opening(activity, live.opening);
     let problem = problem(chat, live, tracker, around);
@@ -4785,20 +4822,31 @@ pub fn chat_state(
             .is_some_and(|problem| !problem.past && problem.kind.removes_composer());
     ChatState {
         id: chat.id.clone(),
-        codex_account: chat.codex_account.as_ref().map(|account| CodexAccountView {
-            id: account.id,
-            name: around
-                .local_codex_name
-                .clone()
-                .unwrap_or_else(|| account.name.clone()),
-            can_restore: account.recovery.is_some(),
-        }),
+        codex_account: working
+            .map_or(chat.codex_account.as_ref(), |source| {
+                source.account.as_ref()
+            })
+            .map(|account| CodexAccountView {
+                id: account.id,
+                // The name read for this computer is that of the Chat's own sign-in.
+                name: around
+                    .local_codex_name
+                    .clone()
+                    .filter(|_| working.is_none())
+                    .unwrap_or_else(|| account.name.clone()),
+                can_restore: account.recovery.is_some(),
+            }),
         title: display_title(chat, around),
         harness: HarnessRef {
-            id: chat.harness.clone(),
+            id: shown.to_owned(),
             name: name.to_owned(),
-            mark_id: descriptor(&chat.harness).map(|descriptor| descriptor.mark_id),
-            permissions: Some(permissions(name, chat.effective_settings.as_deref())),
+            mark_id: descriptor(shown).map(|descriptor| descriptor.mark_id),
+            permissions: Some(permissions(
+                name,
+                working.map_or(chat.effective_settings.as_deref(), |source| {
+                    source.settings.as_deref()
+                }),
+            )),
         },
         folder: Folder {
             path: chat.execution_folder.clone(),
@@ -4825,8 +4873,7 @@ pub fn chat_state(
         .then(|| RestartNotice {
             sub_agents: chat.restart_notice.clone(),
             background_tasks: around.background_restart_notice.clone(),
-            resume: descriptor(&chat.harness)
-                .is_some_and(|descriptor| descriptor.sub_agents.resume),
+            resume: descriptor(shown).is_some_and(|descriptor| descriptor.sub_agents.resume),
         }),
         problem,
         continue_at: chat.continue_at.clone(),
@@ -4858,11 +4905,11 @@ pub fn chat_state(
         opening,
         catching_up: false,
         steering: Steering {
-            available: live.steering.is_some(),
+            available: working.is_none() && live.steering.is_some(),
             images_refused: live.steering_images_refused,
             interrupts_tools: live.steering_interrupts_tools,
             // Said beside Steer, so the person knows what it does before choosing it.
-            effect: live.steering.map(|steering| {
+            effect: live.steering.filter(|_| working.is_none()).map(|steering| {
                 if steering.interrupts_tools {
                     format!("May interrupt tools {name} is running")
                 } else {
@@ -4888,8 +4935,8 @@ pub fn chat_state(
                 .is_some_and(|message| live.prepared_queue_edits.contains(&message.id)),
         workflow_guide: around.frozen_workflow_guide.guide.clone(),
         workflow_guide_source: around.frozen_workflow_guide.source.clone(),
-        context: chat_reports::context(live),
-        settings: chat_reports::settings(live),
+        context: chat_reports::context(live).filter(|_| working.is_none()),
+        settings: chat_reports::settings(live).filter(|_| working.is_none()),
         unseen: chat.marked_unread
             || tracker
                 .last_turn
@@ -4904,13 +4951,25 @@ pub fn chat_state(
         commands: live
             .commands
             .iter()
+            .filter(|_| working.is_none())
             .map(|command| CommandView {
                 name: command.name.clone(),
                 description: command.description.clone(),
             })
             .collect(),
         sub_agents: tracker.sub_agent_views_with_links(chat, live, &around.sub_agent_links),
-        background_tasks: tracker.background_task_views(chat),
+        background_tasks: tracker
+            .background_task_views(chat)
+            .into_iter()
+            .map(|mut task| {
+                // One without a name ran on the Chat's Harness, which is not the one shown.
+                if working.is_some() {
+                    task.harness_name
+                        .get_or_insert_with(|| harness_name(&chat.harness).to_owned());
+                }
+                task
+            })
+            .collect(),
     }
 }
 
@@ -4980,6 +5039,7 @@ fn background_task_views(
                 output_source: source.word(),
                 output_file: task.output_file.clone(),
                 exit_code: task.exit_code,
+                harness_name: (harness != chat.harness).then(|| harness_name(harness).to_owned()),
             }
         })
         .collect()
@@ -5073,7 +5133,9 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
     let first_change = tracker.first_change();
     let activity = activity(live, tracker);
     let mut problem = problem(chat, live, tracker, around);
-    let harness = harness_name(&chat.harness);
+    let working = working(around);
+    let shown = working.map_or(chat.harness.as_str(), |source| source.harness.as_str());
+    let harness = harness_name(shown);
     let asking = asking(chat, live, tracker, harness);
     let mut status = attention::status(&Facts {
         asking: &asking,
@@ -5186,16 +5248,23 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         today_answer,
         id: chat.id.clone(),
         title: display_title(chat, around),
-        harness_id: chat.harness.clone(),
+        harness_id: shown.to_owned(),
         harness_name: harness.to_owned(),
         // A managed folder is named by an id and never shared: the row leaves it out.
         folder_name: (!around.folder_missing && !chat.folder_managed)
             .then(|| last_component(&chat.execution_folder)),
-        model: main_agent_model(live),
+        model: working.map_or_else(|| main_agent_model(live), |source| source.model.clone()),
         turn_running: chat.active_turn.is_some() && live.activity != Activity::Idle,
         tracked_main_turn: false,
         today_todo_id: None,
         planning: false,
+        handoff_waits: status.rank == Rank::Question
+            && around.handover.as_deref().is_some_and(|handover| {
+                matches!(
+                    handover.phase,
+                    HandoverPhase::Review | HandoverPhase::Unknown
+                )
+            }),
         first_ticket_title: around.links.iter().find_map(|link| match link {
             LinkedRecord::Ticket { title, .. } => Some(title.clone()),
             _ => None,
@@ -5532,6 +5601,7 @@ mod tests {
         let mut chat = chat(None);
         chat.harness = "claude-code".to_owned();
         let limited = ChatItem::Turn(ChatTurn {
+            model: None,
             harness: "codex".to_owned(),
             id: "old".to_owned(),
             position: 1,
@@ -5623,6 +5693,7 @@ mod tests {
             native_session_id: None,
             links: Vec::new(),
             active_turn: active_turn.map(|id| ChatTurn {
+                model: None,
                 harness: String::new(),
                 id: id.to_owned(),
                 position: 0,
@@ -6801,6 +6872,7 @@ mod tests {
     fn a_turn_gives_its_timing_and_how_it_ended_beside_its_marker() {
         let turn = |state, detail: Option<&str>| {
             ChatItem::Turn(ChatTurn {
+                model: None,
                 harness: String::new(),
                 id: "turn".to_owned(),
                 position: 0,
@@ -6895,6 +6967,7 @@ mod tests {
         // reason ticketd stops a Chat for has its own marker.
         let ended = |ending: &TurnEnding| {
             ChatItem::Turn(ChatTurn {
+                model: None,
                 harness: String::new(),
                 id: "turn".to_owned(),
                 position: 0,
@@ -7542,6 +7615,7 @@ mod tests {
     fn a_chat_summary_keeps_creation_time_alongside_its_newest_activity() {
         use ticketd_core::{ChatMessage, ChatRole};
         let turn = ChatTurn {
+            model: None,
             harness: String::new(),
             id: "turn".to_owned(),
             position: 1,
@@ -7612,6 +7686,7 @@ mod tests {
             None,
         );
         let ended = ticketd_core::ChatTurn {
+            model: None,
             harness: String::new(),
             id: "turn".to_owned(),
             position: 1,
@@ -7706,6 +7781,7 @@ mod tests {
 
     fn started_by_the_harness(turn_id: &str, sub_agent: Option<&str>) -> ChatItem {
         ChatItem::Turn(ChatTurn {
+            model: None,
             harness: String::new(),
             id: turn_id.to_owned(),
             position: 30,
@@ -10419,6 +10495,7 @@ mod tests {
             output_source: "none",
             output_file: None,
             exit_code: None,
+            harness_name: None,
         };
         let chat = chat(None);
         let tracker = Tracker::default();

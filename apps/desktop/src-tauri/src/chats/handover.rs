@@ -176,7 +176,7 @@ impl From<HandoverBlocker> for HandoverRefusal {
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BeginHandoverInput {
     pub request_id: String,
@@ -864,7 +864,7 @@ impl Chats {
     ) -> Outcome<HandoverContinued> {
         let host = self.host_async().await?;
         let chats = Arc::clone(self);
-        let (request, chat_id, earlier) = blocking(move || {
+        let (request, chat_id, earlier, sends) = blocking(move || {
             let workspace = chats.workspace()?;
             let handover = workspace.chat_handover(&input.handover_id)?;
             let earlier = workspace.chat_latest_turn(&handover.chat_id)?;
@@ -890,16 +890,17 @@ impl Chats {
                 seen_elsewhere: input.access,
                 found_elsewhere: access_now,
             };
-            Ok::<_, ChatFailure>((request, handover.chat_id, earlier.map(|turn| turn.id)))
+            // Only a Continue in review sends; any other is answered again.
+            let sends = handover.phase == HandoverPhase::Review;
+            let earlier = earlier.map(|turn| turn.id);
+            Ok::<_, ChatFailure>((request, handover.chat_id, earlier, sends))
         })
         .await
         .map_err(|error| failed(error.to_string()))??;
         let sent = host.continue_handover(request).await;
         // The opening of a planning Chat is a planning Turn, followed like any other.
-        if sent.is_ok()
-            && let Some(claim) = self.workspace()?.handover_planning_turn(&chat_id)?
-        {
-            self.follow_planning_opening(chat_id, claim, earlier);
+        if sent.is_ok() && sends {
+            self.follow_planning_opening(chat_id, earlier);
         }
         continued(sent)
     }

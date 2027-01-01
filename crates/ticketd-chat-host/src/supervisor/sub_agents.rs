@@ -559,6 +559,15 @@ impl Supervisor {
         }
     }
 
+    /// The name of the model that answers in the live session: the one that answered
+    /// when not the chosen one, by the session's own list of names, else by its ID.
+    pub(super) fn answering_model(&self) -> Option<String> {
+        let model = self.runtime.as_ref()?.settings.reported()?.model.as_ref()?;
+        let id = model.answered_by.as_deref().or(model.current.as_deref());
+        let id = id.filter(|id| !id.is_empty())?;
+        Some(crate::model_display_name(id, &model.options).unwrap_or_else(|| id.to_owned()))
+    }
+
     pub(super) fn late_sub_agent_run(&self, native: &str, run: &Option<String>) -> bool {
         matches!(
             (self.sub_agents.sub_agent_runs.get(native), run),

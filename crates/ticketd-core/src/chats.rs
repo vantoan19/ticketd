@@ -120,7 +120,7 @@ const CHAT_TURNS_WITH_BRANCH_TABLE: Table = Table::exported(
 
 const CHAT_TURNS_WITH_HARNESS_TABLE: Table = Table::exported(
     "chat_turns",
-    "id, chat_id, position, native_turn_id, state, detail, problem, problem_resets_at, ending, started_at, ended_at, origin_by, origin_sub_agent, branch_point_id, harness, native_session_id",
+    "id, chat_id, position, native_turn_id, state, detail, problem, problem_resets_at, ending, started_at, ended_at, origin_by, origin_sub_agent, branch_point_id, harness, native_session_id, model",
     Unchanged,
 )
 .legacy_export_order(60);
@@ -252,6 +252,7 @@ pub(crate) const STORAGE: Storage = Storage {
                 add_column_if_missing(transaction, "chat_sessions", "harness", "TEXT NOT NULL DEFAULT ''")?;
                 add_column_if_missing(transaction, "chat_turns", "harness", "TEXT NOT NULL DEFAULT ''")?;
                 add_column_if_missing(transaction, "chat_turns", "native_session_id", "TEXT")?;
+                add_column_if_missing(transaction, "chat_turns", "model", "TEXT")?;
                 add_column_if_missing(transaction, "chat_sessions", "codex_account", "TEXT")?;
                 transaction.execute_batch(
                     "UPDATE chat_sessions SET (harness, codex_account) = (SELECT harness, codex_account FROM chats WHERE id = chat_id) WHERE harness = '';
@@ -1224,6 +1225,10 @@ pub struct ChatTurn {
     /// The Harness that ran it.
     #[serde(default)]
     pub harness: String,
+    /// The name of the model that answered it, as the host reported it when the Turn
+    /// ended. A Turn that has none is never given one from saved settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     pub native_turn_id: Option<String>,
     pub state: ChatTurnState,
     pub detail: Option<String>,
@@ -1560,6 +1565,11 @@ pub enum ChatObservation {
         /// How the turn ended, as the host names it; kept as given.
         #[serde(default)]
         ending: Option<String>,
+    },
+    /// The name of the model that answered the Turn, told right before it ends.
+    TurnModel {
+        turn_id: String,
+        model: String,
     },
     /// Updates the turn's latest inclusive branch point (e.g. Claude Code chain UUID).
     TurnBranchPoint {
@@ -1951,6 +1961,7 @@ fn head(connection: &Connection) -> Result<i64, Error> {
 
 fn turn_from_row(row: &Row<'_>) -> rusqlite::Result<ChatTurn> {
     Ok(ChatTurn {
+        model: row.get(14)?,
         id: row.get(0)?,
         position: row.get(1)?,
         native_turn_id: row.get(2)?,
@@ -1981,7 +1992,7 @@ fn turn_from_row(row: &Row<'_>) -> rusqlite::Result<ChatTurn> {
     })
 }
 
-const TURN: &str = "SELECT id, position, native_turn_id, state, detail, started_at, ended_at, problem, problem_resets_at, ending, origin_by, origin_sub_agent, branch_point_id, harness FROM chat_turns";
+const TURN: &str = "SELECT id, position, native_turn_id, state, detail, started_at, ended_at, problem, problem_resets_at, ending, origin_by, origin_sub_agent, branch_point_id, harness, model FROM chat_turns";
 
 /// A Chat's own columns, for `FROM chats`, in the order [`chat_from_row`] reads them.
 const CHAT_COLUMNS: &str = "id, title, harness, execution_folder, folder_managed, archived, trashed, queue_paused, created_at, effective_settings,
@@ -3659,6 +3670,14 @@ pub(crate) fn observe(
                 ])?;
             sub_agents::end_turn(connection, chat_id, turn_id, *state, ending.as_deref())?;
             expire_interactions(connection, chat_id, Some(turn_id), false)
+        }
+        ChatObservation::TurnModel { turn_id, model } => {
+            require_turn(connection, chat_id, turn_id)?;
+            connection
+                .prepare_cached("UPDATE chat_turns SET model = ?2 WHERE id = ?1")?
+                .execute([turn_id, model])?;
+            log(connection, chat_id, "turn", turn_id)?;
+            Ok(())
         }
         ChatObservation::TurnBranchPoint {
             turn_id,

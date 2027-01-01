@@ -4,10 +4,11 @@
 
 use serde_json::json;
 use ticketd_chat_host::{
-    BackgroundTaskEnd, BackgroundTaskKind, BackgroundTaskOutcome, BackgroundTaskOutputDelta,
-    BackgroundTaskStart, ChatHost, DeliveryEvidence, EventKind, NativeBackgroundTaskId,
-    NativeItemId, NativeSessionId, NativeSubAgentId, OpenRequest, SessionStart, SubAgentOutcome,
-    SubAgentStart, Submission, ToolStatus, TurnOutcome,
+    AppliesFrom, BackgroundTaskEnd, BackgroundTaskKind, BackgroundTaskOutcome,
+    BackgroundTaskOutputDelta, BackgroundTaskStart, ChatHost, DeliveryEvidence, EventKind,
+    HarnessSettings, NativeBackgroundTaskId, NativeItemId, NativeSessionId, NativeSubAgentId,
+    OpenRequest, SessionStart, Setting, SettingOption, SubAgentOutcome, SubAgentStart, Submission,
+    ToolStatus, TurnOutcome,
 };
 use ticketd_core::{
     BeginHandover, BriefEdit, ChatItem, ContinueHandover, HandoverPhase, HandoverTiming,
@@ -22,6 +23,73 @@ mod agents;
 mod journey;
 mod kinds;
 mod limit;
+
+/// What a program reports about its model: `options` names `id`, `answered_by` says
+/// which model replied when not the chosen one.
+fn reports_model(chosen: &str, id: &str, name: &str, answered_by: Option<&str>) -> EventKind {
+    EventKind::SettingsState(HarnessSettings {
+        model: Some(Setting {
+            current: Some(chosen.to_owned()),
+            options: vec![SettingOption {
+                id: id.to_owned(),
+                label: name.to_owned(),
+                description: None,
+                is_default: false,
+                resolved: None,
+                permission: None,
+                allowed: true,
+            }],
+            unchangeable: None,
+            applies_from: AppliesFrom::NextTurn,
+            answered_by: answered_by.map(str::to_owned),
+        }),
+        effort: None,
+        permission: None,
+    })
+}
+
+#[tokio::test]
+async fn each_turn_keeps_the_name_of_the_model_its_own_harness_reported() {
+    let three = Three::new("codex");
+    three.f.send("First.").await;
+    let number = three.takes("codex").await;
+    three
+        .emit(
+            "codex",
+            reports_model("model-a", "model-a", "Model A", None),
+        )
+        .await;
+    three.ends("codex", number).await;
+
+    let id = three.begin("switch", "claude-code").await;
+    three.go_on(&id, "go").await;
+    let number = three.takes("claude-code").await;
+    // The program answered with another model than the one chosen.
+    three
+        .emit(
+            "claude-code",
+            reports_model("model-b", "model-c", "Model C", Some("model-c")),
+        )
+        .await;
+    three.ends("claude-code", number).await;
+
+    let snapshot = three.f.core().chat_snapshot(&three.f.chat, 500).unwrap();
+    let models: Vec<(String, Option<String>)> = snapshot
+        .items
+        .into_iter()
+        .filter_map(|item| match item {
+            ChatItem::Turn(turn) => Some((turn.harness, turn.model)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        models,
+        [
+            ("codex".to_owned(), Some("Model A".to_owned())),
+            ("claude-code".to_owned(), Some("Model C".to_owned())),
+        ]
+    );
+}
 
 /// A Chat on the first Harness, with the two others installed beside it.
 struct Three {

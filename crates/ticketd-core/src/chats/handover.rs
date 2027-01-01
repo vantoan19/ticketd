@@ -483,11 +483,10 @@ fn read_one(
     values: impl rusqlite::Params,
 ) -> Result<Option<ChatHandover>, Error> {
     Ok(connection
-        .query_row(
-            &format!("SELECT {COLUMNS} FROM chat_handovers WHERE {condition}"),
-            values,
-            from_row,
-        )
+        .prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM chat_handovers WHERE {condition}"
+        ))?
+        .query_row(values, from_row)
         .optional()?)
 }
 

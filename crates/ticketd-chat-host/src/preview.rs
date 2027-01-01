@@ -236,6 +236,7 @@ impl Preview {
                 harness,
                 ..
             } => ChatItem::Turn(ChatTurn {
+                model: None,
                 id: turn_id.clone(),
                 harness: harness.clone().unwrap_or_default(),
                 position,

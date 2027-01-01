@@ -11865,6 +11865,30 @@ async fn inbox_badges_replace_an_overlapping_review_with_each_waiting_agent() {
     );
 }
 
+/// A planning Chat asks the person only for an approval, and for a handoff that waits
+/// for them.
+#[tokio::test(start_paused = true)]
+async fn a_planning_chat_is_counted_when_its_handoff_waits_for_the_person() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let workspace = f.core();
+    let (_, rows, _) = f.chats.overview_digest().unwrap();
+    let mut row = rows.into_iter().find(|row| row.id == id).unwrap();
+    row.planning = true;
+    row.status.rank = Rank::Question;
+    row.muted = false;
+    let counted = |row: &chat_view::Summary| {
+        let rows = std::slice::from_ref(row);
+        (
+            today::inbox_badges(&workspace, rows).unwrap(),
+            overview_of(rows).needs_you,
+        )
+    };
+    assert_eq!(counted(&row), ((0, 0), 0));
+    row.handoff_waits = true;
+    assert_eq!(counted(&row), ((1, 1), 1));
+}
+
 #[tokio::test(start_paused = true)]
 async fn today_refuses_to_send_when_a_ticket_gets_blocked_while_the_app_opens() {
     use ticketd_core::today::TodayTarget;

@@ -812,6 +812,7 @@ mod tests {
             native_session_id: None,
             links: Vec::new(),
             active_turn: Some(ChatTurn {
+                model: None,
                 harness: String::new(),
                 id: "turn".to_owned(),
                 position: 0,

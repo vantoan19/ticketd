@@ -25,6 +25,15 @@ export interface HandoverHost {
   restartAt(chatId: string, at: string | undefined): void;
   hold(chatId: string, held: HeldMessage[] | undefined): void;
   send(chatId: string, text: string): void;
+  pauseQueue(chatId: string): void;
+  /** Ends the running Turn, as the person's Stop does. */
+  halt(chatId: string): void;
+  /** The Chat is the destination's from now on. */
+  accepted(chatId: string, to: HandoverParty): void;
+  brief(handoverId: string): {
+    sections: readonly { body: string }[];
+    version: string;
+  };
   replies(chatId: string, replies: WaitingReply[] | undefined): void;
   push(chatId: string, item: TranscriptItem): void;
   now: string;
@@ -34,6 +43,27 @@ export interface HandoverHost {
 const REVIEWER = { id: "mock-reviewer", name: "Reviewer" };
 const ELSEWHERE = { id: "mock-elsewhere", name: "Elsewhere" };
 const PERMISSION = { id: "default", label: "Ask first" };
+const READY = { id: "second", name: "Second" };
+const SIGNED_OUT = { id: "third", name: "Third" };
+const PERMISSIONS = [
+  {
+    ...PERMISSION,
+    description: null,
+    semantics: "ask",
+    availability: "native",
+    is_default: true,
+  },
+];
+
+/** The host's word for one with no Agent to hand to. */
+const word = (state: HandoverState) => (state.to.agent ? "handoff" : "switch");
+
+/** The host's answer to whatever would start a Turn in a held Chat. */
+export const heldError = () =>
+  new ChatError(
+    "failed",
+    "A handoff is waiting in this Chat. Finish or cancel it first.",
+  );
 
 /**
  * One handoff per Chat, taken through its phases: a running Turn makes it wait until
@@ -53,6 +83,8 @@ export function mockHandovers(host: HandoverHost) {
     over?: string;
   }
   const open = new Map<string, Saved>();
+  /** The request that continued each handoff, answered again when repeated. */
+  const claimed = new Map<string, string>();
   const sides = (chat: ChatState) => {
     const harness = { id: chat.harness.id, name: chat.harness.name };
     const from: HandoverParty = { harness };
@@ -83,8 +115,20 @@ export function mockHandovers(host: HandoverHost) {
     saved.revision += 1;
     host.set(saved.chatId, { ...state, draft_revision: saved.revision });
   };
+  /** Nothing is left to wait for, so a waiting handoff is reviewed. */
+  const turnEnded = (chatId: string) => {
+    const state = host.chat(chatId).handover;
+    if (state?.phase === "waiting")
+      host.set(chatId, {
+        ...state,
+        phase: "review",
+        running: false,
+        outstanding: [],
+      });
+  };
   const review = (handoverId: string) => {
     const { saved, state } = found(handoverId);
+    const brief = host.brief(handoverId);
     const sections = [
       {
         id: "guide",
@@ -96,10 +140,10 @@ export function mockHandovers(host: HandoverHost) {
       },
       {
         id: "excerpts",
-        version: "1",
+        version: brief.version,
         kind: "task_context" as const,
         title: "From the conversation",
-        body: "Make the sync retry safe.",
+        body: brief.sections.map((section) => section.body).join("\n"),
         removable: true,
       },
     ];
@@ -108,8 +152,8 @@ export function mockHandovers(host: HandoverHost) {
       chat_id: saved.chatId,
       to: state.to,
       destination: {
-        agent_id: REVIEWER.id,
-        agent_name: REVIEWER.name,
+        agent_id: state.to.agent?.id ?? null,
+        agent_name: state.to.agent?.name ?? null,
         participant: null,
         harness: state.to.harness.id,
         account_id: null,
@@ -139,6 +183,7 @@ export function mockHandovers(host: HandoverHost) {
     return state.outstanding;
   };
   return {
+    turnEnded,
     /** The work the Chat owes ends while its handoff is open. */
     endHandoverWork(chatId: string, sentence: string) {
       const state = host.chat(chatId).handover;
@@ -163,7 +208,23 @@ export function mockHandovers(host: HandoverHost) {
           },
           { to: reviewer, notes: [] },
         ],
-        harnesses: [],
+        harnesses: [
+          {
+            to: { harness: READY },
+            notes: [],
+            permissions: PERMISSIONS,
+          },
+          {
+            to: { harness: SIGNED_OUT },
+            needs: {
+              kind: "not_signed_in",
+              title: `${SIGNED_OUT.name} is not signed in`,
+              blocks_send: true,
+            },
+            notes: [],
+            permissions: PERMISSIONS,
+          },
+        ],
         queued: chat.queue.length,
         running: host.turnRuns(chat),
         timings: host.turnRuns(chat) ? ["after_turn", "stop"] : ["now"],
@@ -188,12 +249,10 @@ export function mockHandovers(host: HandoverHost) {
           saved.cancelRestart === input.cancel_restart
         )
           return chat.handover.id;
-        throw new ChatError(
-          "failed",
-          "This Chat already has a handoff. Finish or cancel it first.",
-        );
+        throw heldError();
       }
-      if (input.to.agent_id !== REVIEWER.id)
+      const switching = !input.to.agent_id && input.to.harness === READY.id;
+      if (input.to.agent_id !== REVIEWER.id && !switching)
         throw new ChatError("failed", "This one cannot take over the Chat.");
       const restartAt = chat.continue_at ?? undefined;
       if (restartAt && input.cancel_restart !== restartAt)
@@ -204,6 +263,11 @@ export function mockHandovers(host: HandoverHost) {
           restartAt,
         );
       const running = host.turnRuns(chat);
+      if (running && input.timing === "now")
+        throw new ChatError(
+          "failed",
+          "Something is still running in this Chat. Hand off after this Turn.",
+        );
       const { from, reviewer } = sides(chat);
       const id = `handover-${input.request_id}`;
       open.set(id, {
@@ -216,13 +280,14 @@ export function mockHandovers(host: HandoverHost) {
         revision: 0,
       });
       host.restartAt(chat.id, undefined);
+      host.pauseQueue(chat.id);
       host.set(chat.id, {
         restart_at: restartAt,
         id,
         phase: running ? "waiting" : "review",
         timing: input.timing,
         from,
-        to: reviewer,
+        to: switching ? { harness: READY, permission: PERMISSION } : reviewer,
         running,
         draft_revision: 0,
         outstanding: running
@@ -238,18 +303,16 @@ export function mockHandovers(host: HandoverHost) {
           : [],
         since: host.now,
       });
+      if (running && input.timing === "stop") {
+        host.halt(chat.id);
+        turnEnded(chat.id);
+      }
       return id;
     },
     /** Each check moves a waiting or a starting handoff one step on. */
     async checkHandover(chatId: string) {
       const state = host.chat(chatId).handover;
-      if (state?.phase === "waiting")
-        host.set(chatId, {
-          ...state,
-          phase: "review",
-          running: false,
-          outstanding: [],
-        });
+      if (state?.phase === "waiting") turnEnded(chatId);
       if (state?.phase === "starting") {
         host.push(chatId, {
           id: `handover:${state.id}`,
@@ -269,6 +332,7 @@ export function mockHandovers(host: HandoverHost) {
         });
         open.delete(state.id);
         host.set(chatId, undefined);
+        host.accepted(chatId, state.to);
         // Asked in private by the one before, whom the new Agent doesn't replace there.
         host.replies(chatId, [
           {
@@ -297,7 +361,12 @@ export function mockHandovers(host: HandoverHost) {
       });
     },
     async cancelHandover(handoverId: string) {
-      const { saved } = found(handoverId);
+      const { saved, state } = found(handoverId);
+      if (state.phase !== "waiting" && state.phase !== "review")
+        throw new ChatError(
+          "failed",
+          `The ${word(state)} may already have been sent and cannot be cancelled.`,
+        );
       open.delete(handoverId);
       host.set(saved.chatId, undefined);
       // Cancelling never starts work: a time that has passed stays gone.
@@ -353,6 +422,10 @@ export function mockHandovers(host: HandoverHost) {
           ? []
           : state.outstanding.filter((work) => work.id !== workId);
       host.set(chatId, { ...state, outstanding: left });
+      if (!left.length && state.phase === "waiting") {
+        if (state.running) host.halt(chatId);
+        turnEnded(chatId);
+      }
       return handoverCheckSchema.parse({ outstanding: left });
     },
     async saveHandoverDraft(handoverId: string, text: string) {
@@ -385,12 +458,30 @@ export function mockHandovers(host: HandoverHost) {
       return draftOf(handoverId);
     },
     async continueHandover(input: ContinueHandover) {
+      if (claimed.get(input.handover_id) === input.request_id)
+        return handoverContinuedSchema.parse({ outcome: "sent" });
       const { saved, state } = found(input.handover_id);
+      const refuse = (message: string) => {
+        throw new ChatError("failed", message);
+      };
       if (state.phase !== "review")
-        throw new ChatError("stale", "This handoff isn’t ready to continue.");
-      if (saved.over) throw new ChatError("failed", saved.over);
-      const changed = review(input.handover_id)
-        .parts.filter(
+        throw new ChatError(
+          "stale",
+          state.phase === "waiting"
+            ? `This ${word(state)} is not ready to be reviewed yet.`
+            : `This ${word(state)} was already continued in another window.`,
+        );
+      const text = input.text.trimStart();
+      if (text.startsWith("/") || text.startsWith("!"))
+        refuse(
+          `A ${word(state)} cannot start with a command. Write what should happen next.`,
+        );
+      if (!text && !saved.files.length)
+        refuse("Write what should happen next.");
+      if (saved.over) refuse(saved.over);
+      const current = review(input.handover_id);
+      const changed = current.parts
+        .filter(
           (part) =>
             !input.seen.some(
               (seen) => seen.id === part.id && seen.version === part.version,
@@ -398,9 +489,15 @@ export function mockHandovers(host: HandoverHost) {
         )
         .map((part) => part.id);
       if (input.draft_revision !== saved.revision) changed.push("draft");
+      // The mock's access list has no parts, so any that was read is gone.
+      changed.push(...input.access.map((part) => part.id));
       if (changed.length)
         return handoverContinuedSchema.parse({ outcome: "changed", changed });
+      for (const section of current.sections)
+        if (input.left_out.includes(section.id) && !section.removable)
+          refuse(`"${section.title}" cannot be left out.`);
       saved.draft = input.text;
+      claimed.set(input.handover_id, input.request_id);
       host.set(saved.chatId, {
         ...state,
         phase: "starting",

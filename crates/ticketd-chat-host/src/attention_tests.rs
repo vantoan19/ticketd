@@ -681,6 +681,7 @@ fn a_turn_ticketd_stopped_reads_stopped_then_its_cause_for_every_reason() {
         assert_eq!(shown(&status(&facts(&chat(3), &live, Some(&stopped)))), row);
         // Settled by lost contact instead of the harness's report, it reads the same.
         let unreported = ChatTurn {
+            model: None,
             harness: String::new(),
             state: ChatTurnState::Unknown,
             ..stopped
@@ -700,6 +701,7 @@ fn a_turn_ticketd_stopped_before_endings_existed_reads_stopped_then_its_cause() 
     let live = idle();
     for (reason, cause) in STOP_CAUSES {
         let old = ChatTurn {
+            model: None,
             harness: String::new(),
             ending: None,
             state: ChatTurnState::Unknown,

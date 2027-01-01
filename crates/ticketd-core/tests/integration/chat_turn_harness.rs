@@ -376,6 +376,7 @@ fn an_upgrade_fills_every_session_and_turn_and_backup_restore_and_export_keep_th
              ALTER TABLE chat_sessions DROP COLUMN codex_account;
              ALTER TABLE chat_turns DROP COLUMN harness;
              ALTER TABLE chat_turns DROP COLUMN native_session_id;
+             ALTER TABLE chat_turns DROP COLUMN model;
              DELETE FROM workspace_migrations WHERE id = 'chats.turn-harness';",
         )
         .unwrap();

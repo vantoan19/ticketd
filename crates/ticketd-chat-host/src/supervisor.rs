@@ -6146,9 +6146,16 @@ impl Supervisor {
                 let pause_queue = ending != TurnEnding::Completed
                     && self.shut_down_for != Some(StopReason::TakenOver)
                     && !by_itself;
+                let model = self
+                    .answering_model()
+                    .map(|model| ChatObservation::TurnModel {
+                        turn_id: turn_id.clone(),
+                        model,
+                    });
                 if let Some(receipt) = receipt {
                     self.observe_ending(&turn_id, &ending, observed_at);
                     let mut preceding = self.observation_batch(observations);
+                    preceding.extend(model);
                     preceding.push(ending.observation(turn_id.clone()));
                     preceding.push(ChatObservation::CaptureAgentChanges {
                         turn_id: turn_id.clone(),
@@ -6159,6 +6166,7 @@ impl Supervisor {
                     batch.pause_queue = pause_queue;
                     self.record_observed_ending(batch, turn_id.clone());
                 } else {
+                    observations.extend(model);
                     observations.push(ending.observation(turn_id.clone()));
                     self.record(observations);
                 }

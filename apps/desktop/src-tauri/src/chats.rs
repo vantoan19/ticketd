@@ -8047,7 +8047,7 @@ fn inbox_overview(workspace: &Workspace, rows: &[Summary]) -> Outcome<Overview> 
 pub fn overview_of(rows: &[Summary]) -> Overview {
     let mut overview = Overview::default();
     for row in rows {
-        if row.planning && row.status.rank != Rank::Approval {
+        if row.planning && row.status.rank != Rank::Approval && !row.handoff_waits {
             continue;
         }
         let needs_you = row.status.rank.needs_you();

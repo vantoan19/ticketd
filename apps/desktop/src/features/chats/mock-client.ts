@@ -43,7 +43,10 @@ import {
 import { changeHeld, changePending } from "@/features/chats/composer-settings";
 import { handoverAccessSchema } from "@/features/chats/handover/access";
 import { mockHandoverBriefs } from "@/features/chats/handover/mock-brief";
-import { mockHandovers } from "@/features/chats/handover/mock-handover";
+import {
+  heldError,
+  mockHandovers,
+} from "@/features/chats/handover/mock-handover";
 import {
   canSteer,
   changeLine,
@@ -1247,7 +1250,9 @@ export function createMockChatClient(
     if (chat.retention === "trashed")
       throw new ChatError("failed", "This Chat is in Trash.");
     if (chat.continue_at != null) patch(id, { continue_at: null });
-    if (!turnRuns(chat)) startTurn(id, text, files);
+    // A held Chat starts and steers nothing: the message waits.
+    if (chat.handover) queue(id, text, files);
+    else if (!turnRuns(chat)) startTurn(id, text, files);
     else if (
       canSteer(
         reportedChat(chat),
@@ -1342,6 +1347,31 @@ export function createMockChatClient(
     savedQueueEdits.set(commandId, receipt);
     return result;
   };
+
+  const handovers = mockHandovers({
+    chat: (id) => get(id).chat,
+    turnRuns,
+    set: (id, handover) => commit(get(id), () => patch(id, { handover })),
+    restartAt: (id, at) =>
+      commit(get(id), () => patch(id, { continue_at: at ?? null })),
+    push: (id, item) => commit(get(id), () => push(id, item)),
+    hold: (id, held) => commit(get(id), () => patch(id, { held })),
+    send: (id, text) => commit(get(id), () => send(id, text)),
+    halt: (id) => commit(get(id), () => halt(id, "stopped")),
+    accepted: (id, to) =>
+      commit(get(id), () =>
+        patch(id, {
+          harness: { ...get(id).chat.harness, ...to.harness },
+          agent_name: to.agent?.name,
+        }),
+      ),
+    brief: (handoverId) => briefs.read(handoverId),
+    pauseQueue: (id) =>
+      commit(get(id), () => patch(id, { queue_paused: true })),
+    replies: (id, waiting_replies) =>
+      commit(get(id), () => patch(id, { waiting_replies })),
+    now,
+  });
 
   const client: MockChatClient = {
     quit: false,
@@ -1689,19 +1719,7 @@ export function createMockChatClient(
       });
       return { chat_id: id };
     },
-    ...mockHandovers({
-      chat: (id) => get(id).chat,
-      turnRuns,
-      set: (id, handover) => commit(get(id), () => patch(id, { handover })),
-      restartAt: (id, at) =>
-        commit(get(id), () => patch(id, { continue_at: at ?? null })),
-      push: (id, item) => commit(get(id), () => push(id, item)),
-      hold: (id, held) => commit(get(id), () => patch(id, { held })),
-      send: (id, text) => commit(get(id), () => send(id, text)),
-      replies: (id, waiting_replies) =>
-        commit(get(id), () => patch(id, { waiting_replies })),
-      now,
-    }),
+    ...handovers,
     handoverBrief: async (handoverId) => briefs.read(handoverId),
     editHandoverBrief: async (handoverId, changes) =>
       briefs.edit(handoverId, changes),
@@ -2024,6 +2042,7 @@ export function createMockChatClient(
       const { chat } = entry;
       if (chat.retention === "trashed")
         throw new ChatError("failed", "This Chat is in Trash.");
+      if (chat.handover) throw heldError();
       const next = turnRuns(chat)
         ? undefined
         : chat.queue.find((item) => !item.editing);
@@ -2039,6 +2058,7 @@ export function createMockChatClient(
     async sendQueuedNow(id, queuedId) {
       const entry = get(id);
       const { chat } = entry;
+      if (chat.handover) throw heldError();
       const queued = chat.queue.find(
         (item) => item.id === queuedId && !item.editing,
       );
@@ -2106,6 +2126,8 @@ export function createMockChatClient(
           halt(id, "stopped");
         }
       });
+      // A handoff that waited for this goes on to its review.
+      handovers.turnEnded(id);
     },
     async stopSubAgent(id, subAgent) {
       const entry = get(id);

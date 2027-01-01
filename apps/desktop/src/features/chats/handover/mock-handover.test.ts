@@ -112,4 +112,169 @@ describe("a handoff through the mock client", () => {
       }),
     ).rejects.toThrow("The to-do was taken back.");
   });
+
+  // One case per way the mock once answered yes where the host says no.
+  const HELD = "A handoff is waiting in this Chat. Finish or cancel it first.";
+  const held = async (timing: "now" | "after_turn" | "stop" = "now") => {
+    const client = createMockChatClient({
+      chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+    });
+    const id = await client.beginHandover!({
+      request_id: "r1",
+      chat_id: "c1",
+      to: { agent_id: "mock-reviewer" },
+      timing,
+    });
+    return { client, id };
+  };
+  const working = async () => {
+    const client = createMockChatClient({
+      chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+    });
+    await client.send("c1", "Make the retry safe.", []);
+    return client;
+  };
+  const chatOf = async (client: ReturnType<typeof createMockChatClient>) =>
+    (await client.openChat("c1")).chat;
+  const continuing = async (
+    client: ReturnType<typeof createMockChatClient>,
+    id: string,
+  ) => {
+    const review = await client.handoverReview!(id);
+    return {
+      request_id: "r2",
+      handover_id: id,
+      text: "Check the retry.",
+      draft_revision: review.draft_revision,
+      left_out: [] as string[],
+      access: [] as { id: string; version: string }[],
+      seen: review.parts,
+    };
+  };
+
+  it("queues what is sent while held, and sends nothing from the Queue", async () => {
+    const { client } = await held();
+    await client.send("c1", "And the tests.", []);
+
+    const chat = await chatOf(client);
+    expect(chat.queue.map((message) => message.text)).toEqual([
+      "And the tests.",
+    ]);
+    expect(chat.activity).toBe("idle");
+    await expect(client.resumeQueue("c1")).rejects.toThrow(HELD);
+    await expect(client.sendQueuedNow("c1", chat.queue[0]!.id)).rejects.toThrow(
+      HELD,
+    );
+  });
+
+  it("cannot be cancelled once it may have been sent", async () => {
+    const { client, id } = await held();
+    await client.continueHandover!(await continuing(client, id));
+
+    await expect(client.cancelHandover!(id)).rejects.toThrow(
+      "The handoff may already have been sent and cannot be cancelled.",
+    );
+  });
+
+  it("does not take a running Turn's place, and pauses the Queue", async () => {
+    const busy = await working();
+    await expect(
+      busy.beginHandover!({
+        request_id: "r1",
+        chat_id: "c1",
+        to: { agent_id: "mock-reviewer" },
+        timing: "now",
+      }),
+    ).rejects.toThrow(
+      "Something is still running in this Chat. Hand off after this Turn.",
+    );
+
+    const { client } = await held();
+    expect((await chatOf(client)).queue_paused).toBe(true);
+  });
+
+  it("refuses at Continue what the host refuses", async () => {
+    const { client, id } = await held();
+    const send = await continuing(client, id);
+    const refused = (change: Partial<typeof send>, message: string) =>
+      expect(client.continueHandover!({ ...send, ...change })).rejects.toThrow(
+        message,
+      );
+
+    await refused({ text: "  " }, "Write what should happen next.");
+    for (const text of ["/clear", " !ls"])
+      await refused(
+        { text },
+        "A handoff cannot start with a command. Write what should happen next.",
+      );
+    await refused(
+      { left_out: ["guide"] },
+      '"How this works" cannot be left out.',
+    );
+    await expect(
+      client.continueHandover!({
+        ...send,
+        access: [{ id: "records", version: "2" }],
+      }),
+    ).resolves.toEqual({ outcome: "changed", changed: ["records"] });
+  });
+
+  it("answers a repeated Continue again and sends once", async () => {
+    const { client, id } = await held();
+    const send = await continuing(client, id);
+    await client.continueHandover!(send);
+    await client.checkHandover!("c1");
+
+    await expect(client.continueHandover!(send)).resolves.toEqual({
+      outcome: "sent",
+    });
+    await client.checkHandover!("c1");
+    const { items } = await client.openChat("c1");
+    expect(items.filter((item) => item.kind === "user")).toHaveLength(1);
+  });
+
+  it("reaches the review by itself once the work is stopped", async () => {
+    for (const stop of ["timing", "work", "chat"] as const) {
+      const client = await working();
+      await client.beginHandover!({
+        request_id: "r1",
+        chat_id: "c1",
+        to: { agent_id: "mock-reviewer" },
+        timing: stop === "timing" ? "stop" : "after_turn",
+      });
+      if (stop === "work") await client.stopHandoverWork!("c1", "all");
+      if (stop === "chat") await client.stop("c1");
+
+      const chat = await chatOf(client);
+      expect(chat.handover).toMatchObject({
+        phase: "review",
+        running: false,
+        outstanding: [],
+      });
+      expect(chat.activity).toBe("interrupted");
+    }
+  });
+
+  it("offers Harnesses, names the new Agent and versions an edited brief", async () => {
+    const { client, id } = await held();
+    const { harnesses } = await client.handoverChoices!("c1");
+    expect(harnesses.map((choice) => Boolean(choice.needs))).toEqual([
+      false,
+      true,
+    ]);
+
+    const send = await continuing(client, id);
+    const brief = await client.handoverBrief!(id);
+    await client.editHandoverBrief!(id, [
+      { id: brief.sections[0]!.id, action: "text", text: "Only the retry." },
+    ]);
+    await expect(client.continueHandover!(send)).resolves.toEqual({
+      outcome: "changed",
+      changed: ["excerpts"],
+    });
+
+    await client.continueHandover!(await continuing(client, id));
+    await client.checkHandover!("c1");
+    expect((await chatOf(client)).agent_name).toBe("Reviewer");
+  });
 });

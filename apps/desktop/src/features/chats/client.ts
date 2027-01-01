@@ -24,7 +24,10 @@ import {
   heldMessageSchema,
   type SendHeld,
 } from "@/features/chats/handover/held";
-import { handoverPartySchema } from "@/features/chats/handover/party";
+import {
+  handoverPartySchema,
+  nameSchema,
+} from "@/features/chats/handover/party";
 import { waitingReplySchema } from "@/features/chats/handover/replies";
 import { handoverStateSchema } from "@/features/chats/handover/state";
 import type { ContinueChatInput } from "@/lib/api/bindings/ContinueChatInput";
@@ -318,6 +321,8 @@ export const chatSummarySchema = z.object({
     })
     .optional(),
   planning: z.boolean().optional(),
+  /** Its question is a handoff that waits for the person. */
+  handoff_waits: z.boolean().optional(),
   started_agent_name: z.string().nullish(),
   for_this_chat_only: z.boolean().optional(),
   first_ticket_title: z.string().nullish(),
@@ -885,6 +890,8 @@ export const backgroundTaskSchema = z.object({
   output_file: z.string().nullish(),
   /** The exit code, when the harness reported one. */
   exit_code: z.number().int().nullish(),
+  /** The Harness that ran it, by name, when not the one the Chat is on now. */
+  harness_name: z.string().optional(),
 });
 export type BackgroundTask = z.infer<typeof backgroundTaskSchema>;
 
@@ -1065,6 +1072,10 @@ export const transcriptItemSchema = z.discriminatedUnion("kind", [
     turn_id: z.string(),
     started_at: z.string(),
     ended_at: z.string().nullish(),
+    /** The Harness that ran it. Absent from older hosts: the Chat's then counts. */
+    harness: nameSchema.optional(),
+    /** The model that answered it, by name; absent while it runs or when untold. */
+    model: z.string().optional(),
     /** `stopped` by the person, `quit` with ticketd, `lost`: contact was lost. */
     outcome: z.enum([
       "active",

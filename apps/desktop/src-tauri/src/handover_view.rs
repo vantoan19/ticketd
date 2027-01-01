@@ -135,6 +135,21 @@ pub struct HandoverState {
     /// Private replies that wait for the handoff to settle.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub replies: Vec<WaitingReplyView>,
+    /// Who works in the Chat while the message is on its way.
+    #[cfg_attr(test, ts(skip))]
+    #[serde(skip)]
+    pub working: Option<Box<Working>>,
+}
+
+/// The source, as the Chat shows it while its message is on the way: the binding names
+/// the destination by then, which has nothing yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Working {
+    pub harness: String,
+    /// Under this computer's name for it.
+    pub account: Option<CodexAccount>,
+    pub settings: Option<String>,
+    pub model: Option<String>,
 }
 
 /// On a message a handoff sent, when nobody knows whether it arrived.
@@ -293,6 +308,23 @@ pub fn pending(
             return Ok(None);
         }
     };
+    let working = claimed.then(|| {
+        let account = handover
+            .from
+            .account
+            .as_deref()
+            .and_then(|saved| serde_json::from_str::<CodexAccount>(saved).ok())
+            .map(|account| CodexAccount {
+                name: account_name(account.id).unwrap_or_else(|| account.name.clone()),
+                ..account
+            });
+        Box::new(Working {
+            harness: handover.from.harness.clone(),
+            account,
+            settings: handover.from.settings.clone(),
+            model: from.model.clone(),
+        })
+    });
     let sent_at = if claimed {
         workspace
             .chat_handover_message(&handover.id)?
@@ -317,6 +349,7 @@ pub fn pending(
         sent_at,
         set_aside: handover.set_aside_at.is_some(),
         replies: Vec::new(),
+        working,
     })))
 }
 

@@ -426,16 +426,30 @@ impl Chats {
     }
 
     /// Follows the planning Turn that the opening of a handover is, as one the person
-    /// wrote on Antigravity is followed. `earlier` is the Chat's last Turn before it.
+    /// wrote on Antigravity is followed; a Chat whose opening is none gets nothing.
+    /// `earlier` is the Chat's last Turn before it.
     pub(super) fn follow_planning_opening(
         self: &Arc<Self>,
         chat_id: String,
-        claim: String,
         earlier: Option<String>,
     ) {
         let service = self.clone();
         tauri::async_runtime::spawn(async move {
             let Ok(host) = service.host() else { return };
+            // The message is sent: a read that fails here is tried again, not answered.
+            let claim = loop {
+                let read = service
+                    .workspace()
+                    .and_then(|workspace| Ok(workspace.handover_planning_turn(&chat_id)?));
+                match read {
+                    Ok(claim) => break claim,
+                    Err(failure) => {
+                        tracing::debug!(code = %failure.code, "the planning Turn could not be read");
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                    }
+                }
+            };
+            let Some(claim) = claim else { return };
             let result = service
                 .planning_turn_end(&host, &chat_id, &claim, earlier)
                 .await;

@@ -137,6 +137,7 @@ const bootChatSummarySchema = g.object({
     })
     .optional(),
   planning: g.boolean().optional(),
+  handoff_waits: g.boolean().optional(),
   started_agent_name: g.string().nullish(),
   for_this_chat_only: g.boolean().optional(),
   first_ticket_title: g.string().nullish(),

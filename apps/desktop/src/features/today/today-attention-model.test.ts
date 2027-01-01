@@ -362,3 +362,19 @@ test("a reopened answer survives a stale same-day automatic tick in either refre
   model.openTodayTicketTodos.clear();
   expect(visible(automatic)).toEqual([]);
 });
+
+test("a planning Chat counts when its handoff waits for the person, not for a question", () => {
+  const planning = { ...chat("plan", "question", "T-AB1"), planning: true };
+  const shown = (row: ChatSummary) => {
+    const model = attention([], [row]);
+    return {
+      today: attentionRows(model, day, now, () => false).map(({ key }) => key),
+      inbox: projectInboxAttention(model, now).waitingChats.map(({ id }) => id),
+    };
+  };
+  expect(shown(planning)).toEqual({ today: [], inbox: [] });
+  expect(shown({ ...planning, handoff_waits: true })).toEqual({
+    today: ["chat:plan"],
+    inbox: ["plan"],
+  });
+});

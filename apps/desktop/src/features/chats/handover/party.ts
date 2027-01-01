@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { HandoverParty as WireParty } from "@/lib/api/bindings/HandoverParty";
 import type { ValidatedWire } from "@/lib/api/validated-wire";
 
-const nameSchema = z.object({ id: z.string(), name: z.string() });
+export const nameSchema = z.object({ id: z.string(), name: z.string() });
 
 /** One side of a handoff. An absent part is one the side does not say. */
 export const handoverPartySchema = z.object({
