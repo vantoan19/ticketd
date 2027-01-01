@@ -1025,6 +1025,16 @@ fn public_examples_import_into_workspace() {
             .unwrap()
             .using_keys(workspace.keys.clone());
         let provider = &approved.folder.servers[0].tickets.as_ref().unwrap().id;
+        if folder.ends_with("sample-board") {
+            let logos = approved.logos();
+            assert!(logos.plugin.is_some_and(|logo| logo.dark.is_some()));
+            let tickets = approved.folder.servers[0].tickets.as_ref().unwrap();
+            let items = tickets.items.as_ref().unwrap();
+            assert_eq!((items.one.as_str(), items.many.as_str()), ("card", "cards"));
+            assert!(approved.folder.warnings.is_empty());
+            let named = engine.description(provider).unwrap().presentation.item_name;
+            assert_eq!(named.map(|name| name.many), Some("cards".to_owned()));
+        }
 
         let added = workspace
             .add_source_connection(
