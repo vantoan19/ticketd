@@ -114,7 +114,12 @@ export function TurnChangesStage({
   }, [hasTarget, path, jumpId]);
 
   return (
-    <div ref={stage} className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div
+      ref={stage}
+      className="flex min-h-0 min-w-0 flex-1 flex-col bg-(--surface)"
+      role="region"
+      aria-label={proposed ? "Proposed file changes" : "Recorded file changes"}
+    >
       {(comparisonControls || wide || changes.files.length > 0) && (
         <div className="file-stage-toolbar">
           {comparisonControls}
@@ -144,10 +149,8 @@ export function TurnChangesStage({
       <div
         className="attachment-preview-stage diff-review-scroller q-scroll min-h-0 min-w-0 flex-1 overflow-auto"
         data-variant="chat"
-        role="region"
-        aria-label={
-          proposed ? "Proposed file changes" : "Recorded file changes"
-        }
+        role="group"
+        aria-label="Changed files"
         tabIndex={0}
       >
         {changes.incomplete && (
