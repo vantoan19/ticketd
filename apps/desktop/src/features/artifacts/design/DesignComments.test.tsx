@@ -1370,7 +1370,8 @@ describe("a comment with no pin on the version looked at", () => {
               onFacts: vi.fn(),
               marks: marks(),
               ask: {
-                id: "done",
+                // Where a comment was found is kept between tests: one each.
+                id: screen === "gone" ? "lost" : "done",
                 n: 1,
                 at: {
                   on: "v",
