@@ -63,6 +63,10 @@ export function AttachmentTabStage({
   );
   const actionPreview = comparing ? comparedNow : preview;
   const { file, busy } = actionPreview;
+  const waitingForNow =
+    comparing !== undefined &&
+    (!actionPreview.info ||
+      file?.id !== `${comparing.id}~${comparing.pair.now.id}`);
   const managed =
     current.file?.kind === "local_snapshot" && !current.file.uploaded_copy;
   const root = useRef<HTMLDivElement>(null);
@@ -180,7 +184,9 @@ export function AttachmentTabStage({
               type="button"
               variant="ghost"
               size="compact"
-              disabled={busy || openBlocked(actionPreview) !== null}
+              disabled={
+                waitingForNow || busy || openBlocked(actionPreview) !== null
+              }
               onClick={() =>
                 void actionPreview.action("open the file", () =>
                   attachments.open(file.id),
@@ -193,7 +199,9 @@ export function AttachmentTabStage({
               type="button"
               variant="ghost"
               size="compact"
-              disabled={busy || storedBlocked(actionPreview) !== null}
+              disabled={
+                waitingForNow || busy || storedBlocked(actionPreview) !== null
+              }
               onClick={() => exportFile(actionPreview, file)}
             >
               Export…

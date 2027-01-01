@@ -551,6 +551,11 @@ test("a Plan's file tab compares its kept and current versions without closing t
   let latestId = "rev-previous";
   const before = "# print --color\nred blue";
   const now = "# print --plain\nblue red";
+  const nowPreview = deferred<PreviewInfo>();
+  const comparablePreview = (file: Attachment): PreviewInfo => ({
+    ...textPreview(file, ""),
+    text: { total_bytes: 16, shown_bytes: 16, partial: false },
+  });
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     const id = (args as { id?: string } | undefined)?.id;
     if (command === "attachment_workspace_id") return WORKSPACE_ID;
@@ -567,11 +572,9 @@ test("a Plan's file tab compares its kept and current versions without closing t
         keptRevision,
       ];
     if (command === "attachment_preview") {
+      if (id === `${FILE_ID}~${currentId}`) return nowPreview.promise;
       const payload = id === KEPT_TARGET ? keptSnapshot : latestFile;
-      return {
-        ...textPreview(payload, ""),
-        text: { total_bytes: 16, shown_bytes: 16, partial: false },
-      };
+      return comparablePreview(payload);
     }
     if (command === "attachment_text")
       return new TextEncoder().encode(id === KEPT_TARGET ? before : now);
@@ -609,6 +612,17 @@ test("a Plan's file tab compares its kept and current versions without closing t
   const group = await within(activePane()).findByRole("group", {
     name: "File comparison",
   });
+  expect(
+    within(activePane()).getByRole<HTMLButtonElement>("button", {
+      name: "Open externally",
+    }).disabled,
+  ).toBe(true);
+  expect(
+    within(activePane()).getByRole<HTMLButtonElement>("button", {
+      name: "Export…",
+    }).disabled,
+  ).toBe(true);
+  await act(async () => nowPreview.resolve(comparablePreview(currentFile)));
   const beforeText = await within(group).findByRole("region", {
     name: "Before text",
   });
