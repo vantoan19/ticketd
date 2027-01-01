@@ -22,6 +22,7 @@ import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import { notifyOwnerTerminalsChanged } from "@/features/tabs/terminal/use-owner-terminals";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { handoverSituation } from "./situations";
 import type { HandoverState } from "./state";
@@ -107,7 +108,7 @@ async function open({
     fireEvent.change(box(), { target: { value: text } });
   const enter = () => fireEvent.keyDown(box(), { key: "Enter" });
   /** Through the recipient menu, as a person using the keyboard would. */
-  const pickReviewer = async () => {
+  const pickAgent = async (name: RegExp) => {
     // A Chat that is still arriving takes the cursor, which closes a menu.
     await waitFor(() => {
       if (!screen.queryByRole("menu"))
@@ -123,7 +124,7 @@ async function open({
       screen.getByRole("menuitem", { name: /Hand off to Agent/ }),
       { key: "ArrowRight" },
     );
-    fireEvent.click(await screen.findByRole("menuitem", { name: /^Reviewer/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name }));
     // The menu gives the cursor back before the box takes it: type after that.
     await waitFor(() => expect(document.activeElement).toBe(box()));
   };
@@ -133,7 +134,8 @@ async function open({
     box,
     write,
     enter,
-    pickReviewer,
+    pickAgent,
+    pickReviewer: () => pickAgent(/^Reviewer/),
     sendHandover,
     ordinary,
     draft,
@@ -170,6 +172,95 @@ test("Send hands off once, and never as an ordinary message", async () => {
     to: { agent_id: "mock-reviewer" },
   });
   expect(ordinary).not.toHaveBeenCalled();
+});
+
+test.each([
+  {
+    name: "Security Expert",
+    needs: {
+      kind: "not_signed_in" as const,
+      title: "Claude Code is signed out",
+      blocks_send: true,
+    },
+    over: 0,
+    reason: "Claude Code is signed out",
+  },
+  {
+    name: "Reviewer",
+    needs: undefined,
+    over: 1240,
+    reason: "1,240 characters too long for Reviewer",
+  },
+])(
+  "the first destination preview prevents sending before $reason",
+  async ({ name, needs, over, reason }) => {
+    const release = deferred<void>();
+    const plain = createMockChatClient({
+      chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+    });
+    const preview = vi.fn<NonNullable<ChatClient["previewHandover"]>>(
+      async (input) => {
+        await release.promise;
+        const read = await plain.previewHandover!(input);
+        return {
+          ...read,
+          ...(needs && { needs }),
+          over,
+          room: { ...read.room, over },
+        };
+      },
+    );
+    const { box, enter, ordinary, pickAgent, sendHandover, write } = await open(
+      { preview },
+    );
+
+    write(WORDS);
+    await pickAgent(new RegExp(`^${name}`));
+    await waitFor(() => expect(preview).toHaveBeenCalled());
+    const send = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Send",
+    });
+    expect(send.disabled).toBe(true);
+    enter();
+    expect(sendHandover).not.toHaveBeenCalled();
+    expect(ordinary).not.toHaveBeenCalled();
+    expect(box().value).toBe(WORDS);
+
+    await act(async () => release.resolve());
+    await screen.findByText(reason);
+    expect(send.disabled).toBe(true);
+    expect(sendHandover).not.toHaveBeenCalled();
+  },
+);
+
+test("a checked handoff can send while the preview refreshes for new words", async () => {
+  const release = deferred<void>();
+  const plain = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+  });
+  const preview = vi.fn<NonNullable<ChatClient["previewHandover"]>>(
+    async (input) => {
+      if (input.text) await release.promise;
+      return plain.previewHandover!(input);
+    },
+  );
+  const { enter, pickReviewer, sendHandover, user, write } = await open({
+    preview,
+  });
+  await pickReviewer();
+  await user.click(screen.getByRole("button", { name: "What Reviewer gets" }));
+  await screen.findByText("Sent with your message");
+  await user.keyboard("{Escape}");
+
+  write(WORDS);
+  await waitFor(() =>
+    expect(preview).toHaveBeenCalledWith(
+      expect.objectContaining({ text: WORDS }),
+    ),
+  );
+  enter();
+  await waitFor(() => expect(sendHandover).toHaveBeenCalledTimes(1));
+  await act(async () => release.resolve());
 });
 
 test("notes cannot go with a handoff: Send waits until they are gone", async () => {

@@ -372,10 +372,14 @@ export function useChatHandover({
         preview?.over ||
         failure,
       );
-      const enabled = typed && !stuck;
+      // Later previews update the brief as the person writes. Only the
+      // initial check is needed to know whether this destination can take over.
+      const checking = refreshing && !preview && !stuck;
+      const enabled = typed && !stuck && !checking;
+      const explanation = checking ? { effect: "Checking the handoff…" } : {};
       return running
-        ? { send: "queue", enabled, queues: enabled }
-        : { send: "send", enabled };
+        ? { send: "queue", enabled, queues: enabled, ...explanation }
+        : { send: "send", enabled, ...explanation };
     }
     // Anything more waits behind the message that takes over.
     if (held)
