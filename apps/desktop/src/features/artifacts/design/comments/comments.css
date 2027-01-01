@@ -674,9 +674,22 @@
 }
 [data-who-list] {
   width: 296px;
+  max-height: min(480px, var(--radix-dropdown-menu-content-available-height));
+}
+[data-who-list] [role="menuitem"]:has(.design-who-row) {
+  min-height: 50px;
+  border-radius: var(--radius-segment);
+}
+.design-who-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
 }
 .design-who-row {
   display: grid;
+  gap: 2px;
   flex: 1;
   min-width: 0;
 }

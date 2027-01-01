@@ -127,11 +127,13 @@ export function WhoAnswers({
                       choose(each.value);
                     }}
                   >
-                    <AnswererMark
-                      harness={each.harness}
-                      agentId={each.agent_id}
-                      name={each.name}
-                    />
+                    <span className="design-who-mark">
+                      <AnswererMark
+                        harness={each.harness}
+                        agentId={each.agent_id}
+                        name={each.name}
+                      />
+                    </span>
                     <span className="design-who-row">
                       <AnswererName name={each.name} agentId={each.agent_id} />
                       {(each.off ?? each.about) && (
@@ -167,7 +169,9 @@ export function WhoAnswers({
           <>
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => note.choose(true)}>
-              <DesktopIcon name="Note" size={14} />
+              <span className="design-who-mark">
+                <DesktopIcon name="Note" size={14} />
+              </span>
               <span className="design-who-row">
                 <span>Only a note</span>
                 <small>Nobody answers. It stays on the design.</small>
