@@ -202,10 +202,7 @@ impl Row {
 /// Comments count in the order they were made, then those that still wait, so a Send moves
 /// none; neither does resolving one. An Agent's question takes no number, and neither does a
 /// comment on the Design as a whole, which has no pin.
-pub(crate) fn numbers(
-    conn: &Connection,
-    artifact_id: &str,
-) -> Result<HashMap<String, u32>, Error> {
+pub(crate) fn numbers(conn: &Connection, artifact_id: &str) -> Result<HashMap<String, u32>, Error> {
     let mut statement = conn.prepare_cached(
         "SELECT id FROM (
              SELECT d.id AS id, 0 AS waiting, d.created_at AS made, d.rowid AS written
@@ -346,10 +343,7 @@ impl Workspace {
     }
 
     /// The number of each comment on a Design.
-    pub fn design_comment_numbers(
-        &self,
-        artifact_id: &str,
-    ) -> Result<HashMap<String, u32>, Error> {
+    pub fn design_comment_numbers(&self, artifact_id: &str) -> Result<HashMap<String, u32>, Error> {
         self.read(|workspace| numbers(&workspace.connection, artifact_id))
     }
 
