@@ -273,6 +273,7 @@ export function useSend(
     boxMenu,
     setBoxMenu,
     requests: sent?.requests ?? [],
+    atWork: !!sent?.at_work,
     /** Comments of a request that ended without a result. */
     held: sent?.held ?? NONE,
     send,

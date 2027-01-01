@@ -11,6 +11,7 @@ import type { ValidatedWire } from "./validated-wire";
 
 const requestsSchema = lazySchema(() =>
   z.object({
+    at_work: z.boolean(),
     requests: z.array(
       z.object({
         request_id: z.string(),
@@ -40,6 +41,7 @@ const requestsSchema = lazySchema(() =>
             general: z.boolean(),
           }),
         ),
+        again: z.boolean(),
         ask: z.boolean(),
         answered_by: z.string(),
         harness: z.string(),
@@ -135,6 +137,11 @@ export type DesignSend = {
   answers?: string;
   /** Pictures and sketches added in the field. */
   attachments?: ChatAttachmentInput[];
+  /**
+   * Send this request again as the app stored it, to `chat_id`, `agent_id` or
+   * `harness_id`: the words, comments and files above say nothing then.
+   */
+  again?: string;
 };
 
 export const designRequests = {

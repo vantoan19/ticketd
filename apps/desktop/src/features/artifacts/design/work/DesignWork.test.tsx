@@ -72,6 +72,7 @@ const job = (patch: Record<string, unknown> = {}) => ({
   since: new Date(Date.now() - 6_000).toISOString(),
   comments: ["c1", "c2"],
   words: ["Make the total bigger", "Say what it costs"],
+  again: true,
   screens: ["payment"],
   handed: [],
   attempt_id: null,
@@ -163,7 +164,12 @@ function backend(
         away: null,
       };
     if (command === "design_requests")
-      return { requests: [], maker: { chat_id: "maker", title: null }, held };
+      return {
+        at_work: false,
+        requests: [],
+        maker: { chat_id: "maker", title: null },
+        held,
+      };
     if (command === "agent_list") return [];
     if (command === "design_send") {
       sent.push((payload as { send: Record<string, unknown> }).send);
@@ -357,11 +363,9 @@ describe("following an Agent on the canvas", () => {
     );
 
     await waitFor(() => expect(sent).toHaveLength(1));
-    expect(calls.removeQueued).toHaveBeenCalledWith("chat", "queued");
-    expect(sent[0]).toMatchObject({
-      chat_id: "maker",
-      discussion_ids: ["c3"],
-    });
+    // The app sends what it stored, and takes it out of the held queue itself.
+    expect(sent[0]).toMatchObject({ chat_id: "maker", again: "later" });
+    expect(calls.removeQueued).not.toHaveBeenCalled();
   });
 
   it("offers Continue after a Stop", async () => {
@@ -395,7 +399,7 @@ describe("following an Agent on the canvas", () => {
     ).toBeDefined();
   });
 
-  it("sends the same comments again after a failure", async () => {
+  it("sends the same request again after a failure", async () => {
     const { sent } = backend([
       job({ state: "unanswered", turn_state: "failed" }),
     ]);
@@ -407,7 +411,7 @@ describe("following an Agent on the canvas", () => {
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({
       chat_id: "chat",
-      discussion_ids: ["c1", "c2"],
+      again: "request",
       version_id: "v",
     });
   });
@@ -431,16 +435,37 @@ describe("following an Agent on the canvas", () => {
     expect(sent[0]).toMatchObject({ discussion_ids: ["c1", "c2"] });
   });
 
-  it("opens who answers after a failure, beside trying again", async () => {
-    backend([job({ state: "unanswered", turn_state: "failed" })]);
+  it("asks somebody else the same after a failure, beside trying again", async () => {
+    const { sent } = backend([
+      job({ state: "unanswered", turn_state: "failed" }),
+    ]);
     const { client } = chats({ activity: "failed" });
     open(client);
 
     await screen.findByRole("button", { name: "Try again" });
-    fireEvent.click(
+    fireEvent.pointerDown(
       await screen.findByRole("button", { name: "Choose another" }),
+      { button: 0, ctrlKey: false, pointerType: "mouse" },
     );
-    expect(await screen.findByRole("menu")).toBeDefined();
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "First draft" }),
+    );
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ chat_id: "maker", again: "request" });
+  });
+
+  it("offers nothing to send where every comment of it is closed", async () => {
+    backend([
+      job({ state: "unanswered", turn_state: "failed", again: false }),
+    ]);
+    const { client } = chats({ activity: "failed" });
+    open(client);
+
+    expect(await screen.findByText("Couldn’t finish Payment")).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Choose another" }),
+    ).toBeNull();
   });
 
   it("says that nothing changed, with the Agent's words", async () => {

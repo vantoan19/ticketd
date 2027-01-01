@@ -480,6 +480,19 @@ function queueSection(
   return props;
 }
 
+test("a queued message that a Design sent cannot be edited, only removed", () => {
+  queueSection([{ from_design: true }]);
+  const row = screen.getByRole("group", { name: "message 1" });
+  expect(
+    screen.queryByRole("button", { name: "Edit in the message box" }),
+  ).toBeNull();
+  fireEvent.contextMenu(row);
+  expect(rows("Queued message actions")).toEqual([
+    "Send now",
+    "Remove from queue",
+  ]);
+});
+
 test("a queued message offers Send now, Edit, Move and Remove", () => {
   const props = queueSection([{}, {}]);
   const first = screen.getByRole("group", { name: "message 1" });

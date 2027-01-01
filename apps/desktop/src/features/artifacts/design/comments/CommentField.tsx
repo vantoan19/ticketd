@@ -225,7 +225,7 @@ export function CommentField({
             size="control"
             variant={ready && !working ? "default" : "secondary"}
             data-field-send=""
-            title={working ? undefined : savesFirst(unsaved, send.requests)}
+            title={working ? undefined : savesFirst(unsaved, send.atWork)}
             disabled={!ready}
           >
             {working ? "Queue" : "Send"}

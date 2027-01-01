@@ -116,6 +116,7 @@ function backend({
       return {
         requests: [],
         maker: { chat_id: "maker", title: null },
+        at_work: false,
         held: [],
       };
     if (command === "agent_list") return [];

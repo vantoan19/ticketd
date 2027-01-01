@@ -32,9 +32,10 @@ use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 use crate::harnesses::{HARNESS_DESCRIPTORS, find_descriptor};
 use crate::participation::answered_by;
 use crate::{
-    AgentRequestState, ArtifactDesignStatus, ArtifactOriginChat, ArtifactType, ChatSettledResult,
-    ChatTurnState, DesignScreen, DiscussionEntry, DiscussionThread, Error, FileLocator,
-    FileRevisionRef, Workspace, artifact_links, write_scope,
+    AgentRequestState, ArtifactAttemptState, ArtifactDesignStatus, ArtifactOriginChat,
+    ArtifactType, ChatAttachmentContent, ChatSettledResult, ChatTurnState, DesignScreen,
+    DiscussionEntry, DiscussionThread, Error, FileLocator, FileRevisionRef, Workspace,
+    artifact_links, write_scope,
 };
 
 /// The entry of a turn that answered a comment with its last words is cut here.
@@ -105,6 +106,15 @@ pub(crate) const STORAGE: Storage = Storage {
             // What the person looked at when they asked, as JSON; none for a Send of comments.
             apply: |tx| {
                 Ok(tx.execute_batch("ALTER TABLE design_messages ADD COLUMN looking TEXT;")?)
+            },
+            tables: &[],
+        },
+        Migration {
+            id: "artifacts.design_again",
+            requires: &["artifacts.design_messages"],
+            // The request that this one sends again.
+            apply: |tx| {
+                Ok(tx.execute_batch("ALTER TABLE design_messages ADD COLUMN replaces TEXT;")?)
             },
             tables: &[],
         },
@@ -219,6 +229,10 @@ pub struct DesignChanges {
     /// The Discussion of the design question that `words` answer.
     #[serde(default)]
     pub answers: Option<String>,
+    /// Send this request again as it was stored: its words, files, answer, what was in
+    /// sight and its comments. Only `agent_id` and `version_id` say anything new.
+    #[serde(default)]
+    pub again: Option<String>,
 }
 
 impl DesignChanges {
@@ -268,6 +282,8 @@ pub struct DesignRequest {
     /// The number of the unfinished version that waits for the person to decide.
     pub waiting_version: Option<u32>,
     pub comments: Vec<DesignRequestComment>,
+    /// Something of it can be sent again.
+    pub again: bool,
     /// Typed on the canvas, without comments.
     pub ask: bool,
     /// The saved Agent's or the harness's name.
@@ -304,6 +320,9 @@ pub struct DesignHeldComment {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DesignRequests {
     pub requests: Vec<DesignRequest>,
+    /// An Agent has a request under way or is writing a version: a Send leaves the
+    /// person's edits by hand in their draft.
+    pub at_work: bool,
     /// The Chat that made the current version, while it is on this computer.
     pub maker: Option<ArtifactOriginChat>,
     /// Oldest first.
@@ -695,13 +714,14 @@ fn refuse_if_on_its_way(
     conn: &Connection,
     request_id: &str,
     comments: &[String],
+    replaced: Option<&str>,
 ) -> Result<(), Error> {
     let others = read_sent(
         conn,
-        "request_id <> ?1 AND has_result = 0 AND request_id IN (
+        "request_id <> ?1 AND request_id IS NOT ?3 AND has_result = 0 AND request_id IN (
              SELECT request_id FROM design_message_comments
              WHERE discussion_id IN (SELECT value FROM json_each(?2)))",
-        &[&request_id, &serde_json::to_string(comments)?],
+        &[&request_id, &serde_json::to_string(comments)?, &replaced],
     )?;
     for (sent, state) in others.iter().zip(states(conn, &others)?) {
         let open = matches!(
@@ -869,41 +889,12 @@ pub(crate) struct SavedInput<'a> {
 }
 
 pub(crate) fn input_saved(conn: &Connection, input: &SavedInput<'_>) -> Result<(), Error> {
-    // An edit of a queued Send is still that Send.
     for original in input.replaces {
+        refuse_edit(conn, original)?;
         conn.execute(
             "DELETE FROM design_messages WHERE message_id = ?1 AND purpose = 'mention'",
             [original],
         )?;
-        let carried: Vec<(String, String)> = conn
-            .prepare_cached(
-                "SELECT request_id, artifact_id FROM design_messages WHERE message_id = ?1",
-            )?
-            .query_map([original], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect::<Result<_, _>>()?;
-        for (old, artifact_id) in carried {
-            crate::design_waiting::moved_request(conn, &old, input.request_id)?;
-            conn.execute(
-                "UPDATE OR IGNORE design_message_comments SET request_id = ?2,
-                     position = position + (SELECT count(*) FROM design_message_comments
-                                            WHERE request_id = ?2)
-                 WHERE request_id = ?1",
-                params![old, input.request_id],
-            )?;
-            conn.execute(
-                "DELETE FROM design_message_comments WHERE request_id = ?1 AND ?1 <> ?2",
-                params![old, input.request_id],
-            )?;
-            conn.execute(
-                "UPDATE OR IGNORE design_messages SET request_id = ?3, message_id = ?4
-                 WHERE request_id = ?1 AND artifact_id = ?2",
-                params![old, artifact_id, input.request_id, input.message_id],
-            )?;
-            conn.execute(
-                "DELETE FROM design_messages WHERE request_id = ?1 AND ?1 <> ?2",
-                params![old, input.request_id],
-            )?;
-        }
     }
     // New Design was started here: the next words of the person carry it.
     if input.by_person {
@@ -919,13 +910,14 @@ pub(crate) fn input_saved(conn: &Connection, input: &SavedInput<'_>) -> Result<(
         params![input.request_id, input.chat_id, input.message_id],
     )?;
     if prepared > 0 {
+        take_over(conn, input.request_id)?;
         let comments: Vec<String> = conn
             .prepare_cached(
                 "SELECT discussion_id FROM design_message_comments WHERE request_id = ?1",
             )?
             .query_map([input.request_id], |row| row.get(0))?
             .collect::<Result<_, _>>()?;
-        refuse_if_on_its_way(conn, input.request_id, &comments)?;
+        refuse_if_on_its_way(conn, input.request_id, &comments, None)?;
         share_ask(conn, input.request_id)?;
         share_answer(conn, input.request_id)?;
     }
@@ -951,6 +943,61 @@ pub(crate) fn input_saved(conn: &Connection, input: &SavedInput<'_>) -> Result<(
                 workspace_generation(conn)?,
             ],
         )?;
+    }
+    Ok(())
+}
+
+/// A queued message that a Design sent is not edited in its Chat: the record beside it
+/// would still say what it said.
+pub(crate) fn refuse_edit(conn: &Connection, message_id: &str) -> Result<(), Error> {
+    let from_design: bool = conn
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM design_messages
+             WHERE message_id = ?1 AND purpose <> 'mention')",
+        )?
+        .query_row([message_id], |row| row.get(0))?;
+    if from_design {
+        return Err(Error::Artifact(
+            "This was sent from a Design. Take it back and change it on the Design.".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// The Chat and message of a request that still waits in its queue.
+fn held_message(conn: &Connection, request_id: &str) -> Result<Option<(String, String)>, Error> {
+    let found: Option<(String, String)> = conn
+        .prepare_cached(
+            "SELECT chat_id, message_id FROM design_messages
+             WHERE request_id = ?1 AND message_id IS NOT NULL",
+        )?
+        .query_row([request_id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    Ok(match found {
+        Some((chat, message)) if crate::chats::is_queued(conn, &chat, &message)? => {
+            Some((chat, message))
+        }
+        _ => None,
+    })
+}
+
+/// Where the saved request sends an earlier one again, its comments are this one's now,
+/// and what of the earlier one still waits in a held queue goes: in the same write, so
+/// that it is neither lost nor delivered twice.
+fn take_over(conn: &Connection, request_id: &str) -> Result<(), Error> {
+    let from: Option<String> = conn
+        .prepare_cached("SELECT replaces FROM design_messages WHERE request_id = ?1")?
+        .query_row([request_id], |row| row.get(0))?;
+    let Some(from) = from else { return Ok(()) };
+    let comments: Vec<String> = conn
+        .prepare_cached("SELECT discussion_id FROM design_message_comments WHERE request_id = ?1")?
+        .query_map([request_id], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    for discussion_id in comments {
+        crate::design_waiting::sent_again(conn, &from, request_id, &discussion_id)?;
+    }
+    if let Some((chat_id, message_id)) = held_message(conn, &from)? {
+        crate::chats::withdraw_queued(conn, &chat_id, &message_id)?;
     }
     Ok(())
 }
@@ -1006,11 +1053,17 @@ fn share_answer(conn: &Connection, request_id: &str) -> Result<(), Error> {
 /// The person took their words back before they were sent: an answer's question stands
 /// again, and the comment made of typed words goes with its message.
 pub(crate) fn taken_back(conn: &Connection, message_id: &str) -> Result<(), Error> {
+    // Not where another message, still there, carries the same comment.
     let comments: Vec<(String, String)> = conn
         .prepare_cached(
             "SELECT c.discussion_id, m.purpose FROM design_messages m
              JOIN design_message_comments c ON c.request_id = m.request_id
-             WHERE m.message_id = ?1 AND m.purpose IN ('answer', 'ask')",
+             WHERE m.message_id = ?1 AND m.purpose IN ('answer', 'ask')
+               AND NOT EXISTS(
+                   SELECT 1 FROM design_message_comments c2
+                   JOIN design_messages m2 ON m2.request_id = c2.request_id
+                   JOIN chat_messages x ON x.id = m2.message_id
+                   WHERE c2.discussion_id = c.discussion_id AND x.id <> ?1)",
         )?
         .query_map([message_id], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<Result<_, _>>()?;
@@ -1040,6 +1093,36 @@ pub(crate) fn kept_requests(conn: &Connection, artifact_id: &str) -> Result<Vec<
 
 fn by(entry: &DiscussionEntry) -> &str {
     entry.editing_agent.as_deref().unwrap_or("The person")
+}
+
+fn counted(comments: usize) -> String {
+    match comments {
+        1 => "this change".to_owned(),
+        count => format!("these {count} changes"),
+    }
+}
+
+fn numbered<'a>(words: impl Iterator<Item = &'a String>) -> String {
+    words
+        .enumerate()
+        .map(|(position, words)| format!("\n{}. {words}", position + 1))
+        .collect()
+}
+
+/// A sent message without the comments closed since: what was typed stays, and the
+/// list is written again. A message that has no list, such as typed words, is kept.
+fn without_closed(text: String, all: &[String], left: &[String]) -> String {
+    if all.len() == left.len() {
+        return text;
+    }
+    let shorter = text
+        .strip_suffix(&numbered(all.iter()))
+        .and_then(|head| head.rsplit_once(&format!("Make {}", counted(all.len()))))
+        .map(|(typed, rest)| {
+            let list = numbered(left.iter());
+            format!("{typed}Make {}{rest}{list}", counted(left.len()))
+        });
+    shorter.unwrap_or(text)
 }
 
 /// A place of a Design in words an Agent can use: pixels of the screen where the list
@@ -1117,6 +1200,9 @@ impl Workspace {
         if request_id.trim().is_empty() {
             return Err(Error::EmptyRequestId);
         }
+        if let Some(from) = &changes.again {
+            return self.prepare_design_again(request_id, chat_id, from, changes);
+        }
         let ask = changes.is_ask();
         let answered = match &changes.answers {
             Some(question) => Some(self.answered_question(request_id, question, changes)?),
@@ -1170,13 +1256,7 @@ impl Workspace {
                 Some(agent.clone())
             }
             None if asker.is_some() => None,
-            None => {
-                let (agent, address) = self.design_recipient(request_id, chat_id)?;
-                if let Some(agent) = agent.as_deref().filter(|_| address) {
-                    self.prepare_chat_input(request_id, chat_id, Some(agent), &[])?;
-                }
-                agent
-            }
+            None => self.address_recipient(request_id, chat_id)?,
         };
         write_scope::run(&self.connection, |tx| {
             let known: Vec<(String, String, Option<String>, String)> = tx
@@ -1215,7 +1295,7 @@ impl Workspace {
                     Err(Error::RequestConflict(request_id.to_owned()))
                 };
             }
-            refuse_if_on_its_way(tx, request_id, &changes.discussion_ids)?;
+            refuse_if_on_its_way(tx, request_id, &changes.discussion_ids, None)?;
             tx.execute(
                 "INSERT INTO design_messages
                      (request_id, artifact_id, chat_id, version_id, purpose, sent_to, generation,
@@ -1244,6 +1324,166 @@ impl Workspace {
                 }
             }
             Ok(())
+        })
+    }
+
+    /// [`Self::design_recipient`], with the message addressed where it has to be.
+    fn address_recipient(
+        &mut self,
+        request_id: &str,
+        chat_id: &str,
+    ) -> Result<Option<String>, Error> {
+        let (agent, address) = self.design_recipient(request_id, chat_id)?;
+        if let Some(agent) = agent.as_deref().filter(|_| address) {
+            self.prepare_chat_input(request_id, chat_id, Some(agent), &[])?;
+        }
+        Ok(agent)
+    }
+
+    /// The record of `from`, kept again under `request_id` for the message that sends it
+    /// once more: to the same Chat or another, without the comments closed since.
+    fn prepare_design_again(
+        &mut self,
+        request_id: &str,
+        chat_id: &str,
+        from: &str,
+        changes: &DesignChanges,
+    ) -> Result<(), Error> {
+        let known: Option<(String, String, Option<String>)> = self
+            .connection
+            .prepare_cached(
+                "SELECT artifact_id, chat_id, replaces FROM design_messages WHERE request_id = ?1",
+            )?
+            .query_row([request_id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .optional()?;
+        if let Some((artifact_id, chat, replaces)) = known {
+            let same = artifact_id == changes.artifact_id
+                && chat == chat_id
+                && replaces.as_deref() == Some(from);
+            return if same {
+                Ok(())
+            } else {
+                Err(Error::RequestConflict(request_id.to_owned()))
+            };
+        }
+        let source = self.sent_request(from, &changes.artifact_id)?;
+        let comments = self.comments_left(&source)?;
+        if comments.is_empty() {
+            return Err(Error::Artifact(
+                "every comment of that request is closed, so there is nothing to send again".into(),
+            ));
+        }
+        let recipient = match &changes.agent_id {
+            Some(agent) => Some(agent.clone()),
+            None => self.address_recipient(request_id, chat_id)?,
+        };
+        write_scope::run(&self.connection, |tx| {
+            let ids: Vec<String> = comments.iter().map(|(id, _)| id.clone()).collect();
+            let held = held_message(tx, from)?.map(|_| from);
+            refuse_if_on_its_way(tx, request_id, &ids, held)?;
+            tx.execute(
+                "INSERT INTO design_messages
+                     (request_id, artifact_id, chat_id, version_id, purpose, sent_to, generation,
+                      looking, replaces)
+                 SELECT ?1, artifact_id, ?2, ?3, purpose, ?4, ?5, looking, request_id
+                 FROM design_messages WHERE request_id = ?6 AND artifact_id = ?7",
+                params![
+                    request_id,
+                    chat_id,
+                    changes.version_id,
+                    recipient,
+                    workspace_generation(tx)?,
+                    from,
+                    changes.artifact_id,
+                ],
+            )?;
+            for (position, (discussion_id, words)) in comments.iter().enumerate() {
+                tx.execute(
+                    "INSERT INTO design_message_comments
+                         (request_id, chat_id, position, discussion_id, words)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![request_id, chat_id, position, discussion_id, words],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    fn sent_request(&self, request_id: &str, artifact_id: &str) -> Result<Sent, Error> {
+        read_sent(
+            &self.connection,
+            "request_id = ?1 AND artifact_id = ?2",
+            &[&request_id, &artifact_id],
+        )?
+        .pop()
+        .ok_or_else(|| Error::Artifact("that request is not here any more".into()))
+    }
+
+    /// The comments of a request that can be sent again, with their words: those still
+    /// there and open. An answer closed its question itself. New Design has none.
+    pub(crate) fn comments_left(&self, sent: &Sent) -> Result<Vec<(String, String)>, Error> {
+        let mut left = Vec::new();
+        if sent.new {
+            return Ok(left);
+        }
+        for (comment, words) in sent.comments(&self.connection)? {
+            let id = comment.discussion_id;
+            let there = if crate::discussions::exists(&self.connection, &id)? {
+                sent.answer || self.discussion(&id, 1, 0)?.discussion.resolved_at.is_none()
+            } else {
+                crate::design_waiting::waits(&self.connection, &id)?
+            };
+            if there {
+                left.push((id, words));
+            }
+        }
+        Ok(left)
+    }
+
+    /// The text and files that `changes` sends again: those this request has saved
+    /// already, or else those of the request it repeats.
+    fn stored_message(
+        &self,
+        request_id: &str,
+        from: &str,
+        artifact_id: &str,
+    ) -> Result<(String, Vec<ChatAttachmentContent>), Error> {
+        if let Ok(saved) = self.sent_request(request_id, artifact_id)
+            && let Some(message) = crate::chats::saved_message(&self.connection, &saved.message_id)?
+        {
+            return Ok(message);
+        }
+        let source = self.sent_request(from, artifact_id)?;
+        let (text, files) = crate::chats::saved_message(&self.connection, &source.message_id)?
+            .ok_or_else(|| Error::Artifact("that message is not here any more".into()))?;
+        let all: Vec<String> = source
+            .comments(&self.connection)?
+            .into_iter()
+            .map(|(_, words)| words)
+            .collect();
+        let left: Vec<String> = self
+            .comments_left(&source)?
+            .into_iter()
+            .map(|(_, words)| words)
+            .collect();
+        Ok((without_closed(text, &all, &left), files))
+    }
+
+    /// The files of the message that `changes` sends again; none for a fresh Send, whose
+    /// files come from the field.
+    pub fn design_again_files(
+        &self,
+        request_id: &str,
+        changes: &DesignChanges,
+    ) -> Result<Vec<ChatAttachmentContent>, Error> {
+        Ok(match &changes.again {
+            Some(from) => {
+                self.stored_message(request_id, from, &changes.artifact_id)?
+                    .1
+            }
+            None => Vec::new(),
         })
     }
 
@@ -1384,8 +1624,8 @@ impl Workspace {
         let latest = sent
             .iter()
             .zip(states)
-            .filter_map(|(sent, state)| Some((sent, state?)))
-            .last();
+            .rev()
+            .find_map(|(sent, state)| Some((sent, state?)));
         if let Some((sent, AgentRequestState::Unanswered | AgentRequestState::Stopped)) = latest
             && sent.result().is_none()
             && !sent.awaits_person(conn)?
@@ -1397,9 +1637,8 @@ impl Workspace {
         {
             return Ok(words);
         }
-        crate::discussions::newest_by_person(conn, discussion_id)?.ok_or_else(|| {
-            Error::Artifact("reply with what you want changed, then send it".into())
-        })
+        crate::discussions::newest_by_person(conn, discussion_id)?
+            .ok_or_else(|| Error::Artifact("reply with what you want changed, then send it".into()))
     }
 
     /// Where an Ask's comment goes and what was in sight, checked against the version.
@@ -1422,6 +1661,27 @@ impl Workspace {
             &locator,
         )?;
         Ok(Looked { pinned, looking })
+    }
+
+    /// The Chat that the request under `request_id` was sent into.
+    pub fn design_request_chat(&self, request_id: &str) -> Result<Option<String>, Error> {
+        Ok(self
+            .connection
+            .prepare_cached("SELECT chat_id FROM design_messages WHERE request_id = ?1")?
+            .query_row([request_id], |row| row.get(0))
+            .optional()?)
+    }
+
+    /// The messages of a Chat that a Design sent, which its queue does not edit.
+    pub fn design_sent_messages(&self, chat_id: &str) -> Result<HashSet<String>, Error> {
+        Ok(self
+            .connection
+            .prepare_cached(
+                "SELECT message_id FROM design_messages
+                 WHERE chat_id = ?1 AND message_id IS NOT NULL AND purpose <> 'mention'",
+            )?
+            .query_map([chat_id], |row| row.get(0))?
+            .collect::<Result<_, _>>()?)
     }
 
     /// The context lines of the messages of a Chat that were sent from a Design.
@@ -1513,6 +1773,11 @@ impl Workspace {
         request_id: &str,
         changes: &DesignChanges,
     ) -> Result<String, Error> {
+        if let Some(from) = &changes.again {
+            return Ok(self
+                .stored_message(request_id, from, &changes.artifact_id)?
+                .0);
+        }
         if let Some((question, words)) = changes.answers.as_ref().zip(changes.typed()) {
             let question = crate::design_questions::question(&self.connection, question)?
                 .ok_or_else(|| Error::Artifact("that question is not there any more".into()))?;
@@ -1534,10 +1799,7 @@ impl Workspace {
             comments = self.design_changes_comments(changes)?;
         }
         let artifact = self.artifact(&changes.artifact_id, Some(&changes.version_id))?;
-        let count = match comments.len() {
-            1 => "this change".to_owned(),
-            count => format!("these {count} changes"),
-        };
+        let count = counted(comments.len());
         let mut text = changes
             .typed()
             .map_or_else(String::new, |words| format!("{words}\n\n"));
@@ -1545,14 +1807,16 @@ impl Workspace {
             "Make {count} to {} v{}:",
             artifact.title, artifact.version.number
         ));
-        for (position, (_, words)) in comments.iter().enumerate() {
-            text.push_str(&format!("\n{}. {words}", position + 1));
-        }
+        text.push_str(&numbered(comments.iter().map(|(_, words)| words)));
         Ok(text)
     }
 
     /// The Sends of a Design and where each stands, in a fixed number of reads.
     pub fn design_requests(&self, artifact_id: &str) -> Result<DesignRequests, Error> {
+        let writing = self
+            .artifact_attempts(Some(artifact_id))?
+            .iter()
+            .any(|attempt| attempt.state == ArtifactAttemptState::Writing);
         self.read(|workspace| {
             let conn = &workspace.connection;
             let artifact = workspace.artifact(artifact_id, None)?;
@@ -1616,6 +1880,10 @@ impl Workspace {
                         .filter(|_| !sent.has_result)
                         .and_then(|id| attempts.get(id).copied()),
                     comments: comments.remove(&sent.request_id).unwrap_or_default(),
+                    again: !matches!(
+                        state,
+                        AgentRequestState::Working | AgentRequestState::Answered
+                    ) && !workspace.comments_left(sent)?.is_empty(),
                     ask: sent.ask,
                     answered_by: workspace.answerer_name(sent)?,
                     harness: workspace.chat(&sent.chat_id)?.harness,
@@ -1649,7 +1917,16 @@ impl Workspace {
                 }
             }
             let held = workspace.held_comments(&sent, &requests)?;
+            let asked = requests.iter().any(|request| match request.state {
+                AgentRequestState::Working | AgentRequestState::Unconfirmed => true,
+                // A paused queue delivers nothing until the person says so.
+                AgentRequestState::Waiting => !request.paused,
+                AgentRequestState::Answered
+                | AgentRequestState::Unanswered
+                | AgentRequestState::Stopped => false,
+            });
             Ok(DesignRequests {
+                at_work: asked || writing,
                 held,
                 requests,
                 maker: workspace.artifact_origin_chat(&artifact.current_version_id)?,

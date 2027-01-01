@@ -3,6 +3,7 @@ import { useContext, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
+import { useActions } from "../work/actions";
 import { WorkContext } from "../work/context";
 import { phaseOf } from "../work/phase";
 import { BesideChatContext } from "./beside";
@@ -106,6 +107,7 @@ const seenKey = (artifactId: string) => `ticketd.design-seen.${artifactId}`;
  */
 export function useAskedLine() {
   const comments = useOwnField();
+  const actions = useActions(useContext(WorkContext));
   const [hidden, setHidden] = useState<string | null>(null);
   const last = comments?.send.requests.at(-1);
   if (!comments || !last?.ask) return null;
@@ -124,7 +126,11 @@ export function useAskedLine() {
     setHidden(last.request_id);
   };
   const again = () =>
-    void comments.send.send(last.comments.map((each) => each.discussion_id));
+    void actions.sendAgain(
+      [last],
+      comments.send.chosen,
+      comments.send.found?.continues?.chat_id ?? null,
+    );
   return (
     <FieldLine
       mark={
@@ -136,7 +142,7 @@ export function useAskedLine() {
       }
       actions={
         <>
-          {failed && action("Try again", again)}
+          {failed && last.again && action("Try again", again)}
           <IconButton label="Hide" size="icon-compact" onClick={hide}>
             <DesktopIcon name="X" />
           </IconButton>
@@ -145,7 +151,9 @@ export function useAskedLine() {
       wrap
     >
       {failed ? (
-        `${last.answered_by} did not finish.`
+        `${last.answered_by} did not finish.${
+          actions.failure ? ` ${actions.failure}` : ""
+        }`
       ) : (
         <Unchanged said={last.answer ?? `${last.answered_by} answered.`} />
       )}

@@ -18,7 +18,7 @@ use super::{
 };
 use crate::artifacts::{ArtifactRevision, ArtifactSaveStatus, ArtifactSource, NewArtifactMember};
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
-use crate::{AgentRequestState, ArtifactAttemptState, Error, Workspace, write_scope};
+use crate::{Error, Workspace, write_scope};
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
@@ -563,21 +563,7 @@ impl Workspace {
 
     /// An Agent has a request under way or is writing a version.
     fn design_is_being_worked_on(&self, artifact_id: &str) -> Result<bool, Error> {
-        let asked = self
-            .design_requests(artifact_id)?
-            .requests
-            .iter()
-            .any(|request| match request.state {
-                AgentRequestState::Working | AgentRequestState::Unconfirmed => true,
-                // A paused queue delivers nothing until the person says so.
-                AgentRequestState::Waiting => !request.paused,
-                _ => false,
-            });
-        Ok(asked
-            || self
-                .artifact_attempts(Some(artifact_id))?
-                .iter()
-                .any(|attempt| attempt.state == ArtifactAttemptState::Writing))
+        Ok(self.design_requests(artifact_id)?.at_work)
     }
 
     /// The text of a version's list of screens, and the names and roles of its members.

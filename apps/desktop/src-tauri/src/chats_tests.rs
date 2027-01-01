@@ -12497,6 +12497,7 @@ async fn a_chat_started_from_a_design_is_named_after_it() {
         words: Some("Make this change to Checkout:".into()),
         looking: None,
         answers: None,
+        again: None,
         attachments: Vec::new(),
         model: None,
         effort: None,

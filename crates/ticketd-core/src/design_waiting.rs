@@ -206,6 +206,11 @@ fn merged(theirs: &str, mine: &str) -> String {
     }
 }
 
+/// Whether a comment waits under this ID.
+pub(crate) fn waits(conn: &Connection, discussion_id: &str) -> Result<bool, Error> {
+    Ok(find(conn, discussion_id)?.is_some())
+}
+
 /// The words as a Send carries them, and whether they answer a shared Discussion; none
 /// where nothing waits for an Agent under this ID.
 pub(crate) fn to_send(
@@ -241,11 +246,18 @@ pub(crate) fn sent_with(
     Ok(())
 }
 
-/// An edit of a queued Send is still that Send.
-pub(crate) fn moved_request(conn: &Connection, from: &str, to: &str) -> Result<(), Error> {
+/// A request that is sent again takes this waiting comment with it, unless the person
+/// has written in it since.
+pub(crate) fn sent_again(
+    conn: &Connection,
+    from: &str,
+    to: &str,
+    discussion_id: &str,
+) -> Result<(), Error> {
     conn.execute(
-        "UPDATE design_waiting_comments SET sent_with = ?2 WHERE sent_with = ?1",
-        [from, to],
+        "UPDATE design_waiting_comments SET sent_with = ?2
+         WHERE sent_with = ?1 AND discussion_id = ?3",
+        [from, to, discussion_id],
     )?;
     Ok(())
 }

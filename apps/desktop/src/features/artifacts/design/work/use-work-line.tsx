@@ -66,7 +66,9 @@ export function useWorkLine() {
   if (!job) {
     const held = queued.find((each) => heldBecause(each));
     if (!held) return queued.length ? next : null;
-    const same = queued.filter((each) => each.chat_id === held.chat_id);
+    const same = queued.filter(
+      (each) => each.chat_id === held.chat_id && each.again,
+    );
     return (
       <>
         <FieldLine
@@ -78,17 +80,8 @@ export function useWorkLine() {
               <ChooseAnother
                 work={work}
                 job={held}
-                moves
                 onChoose={(to, continues) =>
-                  void actions.askInstead(
-                    same,
-                    (each) =>
-                      !!comments?.send.requests.find(
-                        (sent) => sent.request_id === each.request_id,
-                      )?.ask,
-                    to,
-                    continues,
-                  )
+                  void actions.sendAgain(same, to, continues)
                 }
               />
             </>
@@ -198,11 +191,11 @@ export function useWorkLine() {
                   Continue then
                 </Button>
               )}
-              {passed && !!job.comments.length && (
+              {passed && job.again && (
                 <Button
                   variant="ghost"
                   size="compact"
-                  onClick={() => void actions.sendAgain(job)}
+                  onClick={() => void actions.sendAgain([job])}
                 >
                   Try again
                 </Button>
@@ -211,7 +204,7 @@ export function useWorkLine() {
                 work={work}
                 job={job}
                 onChoose={(to, continues) =>
-                  void actions.sendAgain(job, to, continues)
+                  void actions.sendAgain([job], to, continues)
                 }
               />
             </>

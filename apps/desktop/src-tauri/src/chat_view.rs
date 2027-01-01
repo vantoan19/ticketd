@@ -765,6 +765,8 @@ pub struct Queued {
     /// It was sent to steer the running turn and the harness did not take it: why, as
     /// the host recorded it. The card says "Couldn't steer; queued".
     pub refused_steer: Option<String>,
+    /// A Design sent it: it is taken back and changed there, not edited here.
+    pub from_design: bool,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -5381,6 +5383,7 @@ mod tests {
             editing,
             attachments: Vec::new(),
             refused_steer: None,
+            from_design: false,
         };
         let around = Surroundings {
             queue: vec![queued("held", true), queued("prepared", false)],

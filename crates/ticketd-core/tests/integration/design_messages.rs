@@ -11,10 +11,11 @@ use ticketd_core::app_channel::AppCaller;
 use ticketd_core::{
     Addressing, AgentChanges, AgentHarness, AgentRequestState, Artifact, ArtifactAttemptReason,
     ArtifactAttemptState, ArtifactPin, ArtifactRevision, ArtifactSource, ArtifactType,
-    ChatObservation, ChatOwner, ChatSubmissionIntent, ChatTurnOrigin, ChatTurnStarter,
-    ChatTurnState, DesignAnswer, DesignChanges, DesignCommand, DesignDraft, DesignLookPages, DesignOpened,
-    DesignOutcome, DesignRequest, DesignWorkJob, DiscussionSource, Error, FileLocator, NewArtifact,
-    NewArtifactMember, NewChat, RunsWith, Workspace,
+    ChatAttachmentContent, ChatObservation, ChatOwner, ChatSubmissionIntent, ChatTurnOrigin,
+    ChatTurnStarter, ChatTurnState, DesignAnswer, DesignChanges, DesignCommand, DesignDraft,
+    DesignLookPages, DesignOpened, DesignOutcome, DesignRequest, DesignSpot, DesignWorkJob,
+    DiscussionSource, Error, FileLocator, NewArtifact, NewArtifactMember, NewChat, RunsWith,
+    Workspace,
 };
 use zip::{ZipWriter, write::SimpleFileOptions};
 
@@ -130,7 +131,7 @@ fn a_message_records_each_design_it_links_to_with_the_version() {
 }
 
 #[test]
-fn a_send_keeps_its_comments_through_an_edit_and_gives_no_right_after_a_restore() {
+fn a_queued_send_is_not_edited_and_gives_no_right_after_a_restore() {
     let mut desk = desk();
     let design = desk.artifact("checkout", ArtifactType::Design);
     let comment = desk
@@ -170,28 +171,32 @@ fn a_send_keeps_its_comments_through_an_edit_and_gives_no_right_after_a_restore(
             .is_err()
     );
 
-    desk.workspace
-        .confirm_chat_queue_edit(&desk.chat, &queued.id, "hold")
-        .unwrap();
-    let edited = desk
+    // Neither held for editing nor replaced: taking it back is the way to change it.
+    let held = desk
         .workspace
-        .save_chat_input_replacing(
-            Some("edited"),
-            &desk.chat,
-            "Make this change, please",
-            &[],
-            std::slice::from_ref(&queued.id),
-        )
-        .unwrap();
+        .confirm_chat_queue_edit(&desk.chat, &queued.id, "hold")
+        .unwrap_err();
+    assert!(held.to_string().contains("Take it back"), "{held}");
+    assert!(
+        desk.workspace
+            .save_chat_input_replacing(
+                Some("edited"),
+                &desk.chat,
+                "Make this change, please",
+                &[],
+                std::slice::from_ref(&queued.id),
+            )
+            .is_err()
+    );
 
     let requests = desk.workspace.design_requests(&design.id).unwrap().requests;
     assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].message_id, edited.id);
+    assert_eq!(requests[0].message_id, queued.id);
     assert_eq!(requests[0].state, AgentRequestState::Waiting);
     assert_eq!(requests[0].comments[0].discussion_id, comment);
     let told = desk
         .workspace
-        .design_message_context(&desk.chat, &edited.id)
+        .design_message_context(&desk.chat, &queued.id)
         .unwrap()
         .unwrap();
     assert!(told.contains("Make the total bigger"));
@@ -926,6 +931,7 @@ fn a_request_made_during_the_work_waits_behind_it() {
                 words: None,
                 looking: None,
                 answers: None,
+                again: None,
             },
         )
         .unwrap();
@@ -1283,7 +1289,8 @@ impl Sent {
             discussion_ids: vec![self.comment.clone()],
             ..DesignChanges::default()
         };
-        self.desk.post(request_id, &self.desk.chat.clone(), &changes)
+        self.desk
+            .post(request_id, &self.desk.chat.clone(), &changes)
     }
 
     fn text_of(&self, request_id: &str) -> String {
@@ -1315,6 +1322,187 @@ impl Desk {
             .unwrap()
             .id
     }
+}
+
+impl Desk {
+    /// The same Send once more, as "Try again" and "Choose another" do.
+    fn again(&mut self, from: &str, request_id: &str, chat: &str, design: &Artifact) -> String {
+        let changes = DesignChanges {
+            artifact_id: design.id.clone(),
+            version_id: design.version.id.clone(),
+            again: Some(from.into()),
+            ..DesignChanges::default()
+        };
+        self.workspace
+            .prepare_design_changes(request_id, chat, &changes)
+            .unwrap();
+        let text = self
+            .workspace
+            .design_changes_message(request_id, &changes)
+            .unwrap();
+        let files = self
+            .workspace
+            .design_again_files(request_id, &changes)
+            .unwrap();
+        self.workspace
+            .save_chat_input_replacing(Some(request_id), chat, &text, &files, &[])
+            .unwrap()
+            .id
+    }
+
+    fn other_chat(&mut self) -> String {
+        let folder = self.dir.path().to_str().unwrap().into();
+        self.workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: folder,
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap()
+            .id
+    }
+
+    fn queued(&self, chat: &str) -> Vec<(String, String, usize)> {
+        self.workspace
+            .chat_queue(chat)
+            .unwrap()
+            .into_iter()
+            .map(|message| (message.id, message.text, message.attachments.len()))
+            .collect()
+    }
+}
+
+#[test]
+fn a_held_send_goes_elsewhere_whole_and_leaves_the_queue_it_waited_in() {
+    let mut desk = desk();
+    let design = desk.artifact("checkout", ArtifactType::Design);
+    let chat = desk.chat.clone();
+    let comment = desk
+        .workspace
+        .keep_design_comment(&DesignDraft {
+            artifact_id: design.id.clone(),
+            version_id: design.version.id.clone(),
+            discussion_id: None,
+            spot: Some(DesignSpot {
+                member: "bag.html".into(),
+                locator: FileLocator::Whole,
+            }),
+            words: "Make the total bigger".into(),
+            note: false,
+            revision: 0,
+        })
+        .unwrap()
+        .discussion_id;
+    let changes = DesignChanges {
+        artifact_id: design.id.clone(),
+        version_id: design.version.id.clone(),
+        discussion_ids: vec![comment.clone()],
+        words: Some("Like the picture".into()),
+        ..DesignChanges::default()
+    };
+    desk.workspace
+        .prepare_design_changes("send", &chat, &changes)
+        .unwrap();
+    let text = desk
+        .workspace
+        .design_changes_message("send", &changes)
+        .unwrap();
+    let picture =
+        ChatAttachmentContent::from_data_url("sketch.txt", "data:text/plain;base64,c2tldGNo", 100)
+            .unwrap();
+    desk.workspace
+        .save_chat_input_replacing(Some("send"), &chat, &text, &[picture], &[])
+        .unwrap();
+
+    let other = desk.other_chat();
+    let moved = desk.again("send", "moved", &other, &design);
+
+    assert_eq!(desk.queued(&chat), []);
+    assert_eq!(desk.queued(&other), [(moved.clone(), text, 1)]);
+    let [request] = desk
+        .workspace
+        .design_requests(&design.id)
+        .unwrap()
+        .requests
+        .try_into()
+        .unwrap();
+    assert_eq!(
+        (request.message_id, request.chat_id),
+        (moved.clone(), other)
+    );
+    // The comment still waits, on its way with the new message.
+    let [waiting] = desk
+        .workspace
+        .design_waiting(&design.id)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert_eq!(waiting.discussion_id, comment);
+    assert!(waiting.sending.is_some());
+}
+
+#[test]
+fn an_answer_goes_again_as_that_answer_and_taking_the_old_one_keeps_it_answered() {
+    let mut desk = desk();
+    let design = desk.artifact("checkout", ArtifactType::Design);
+    let chat = desk.chat.clone();
+    let changes = DesignChanges {
+        artifact_id: design.id.clone(),
+        version_id: design.version.id.clone(),
+        words: Some("Let people pay later".into()),
+        ..DesignChanges::default()
+    };
+    desk.post("ask", &chat, &changes);
+
+    let other = desk.other_chat();
+    let moved = desk.again("ask", "moved", &other, &design);
+
+    // Typed words stay typed words, and their comment did not go with the old message.
+    assert_eq!(
+        desk.queued(&other),
+        [(moved, "Let people pay later".to_owned(), 0)]
+    );
+    assert_eq!(desk.open_comments(&design), 1);
+    let [request] = desk
+        .workspace
+        .design_requests(&design.id)
+        .unwrap()
+        .requests
+        .try_into()
+        .unwrap();
+    assert!(request.ask && request.again);
+}
+
+#[test]
+fn a_comment_closed_in_the_meantime_is_not_sent_again() {
+    let mut sent = sent();
+    sent.say_and_end("1", "I hit a limit", ChatTurnState::Failed);
+    assert!(sent.request().again);
+
+    sent.desk
+        .workspace
+        .set_discussion_resolved(&sent.comment, true)
+        .unwrap();
+
+    assert!(!sent.request().again);
+    let changes = DesignChanges {
+        artifact_id: sent.design.id.clone(),
+        version_id: sent.design.version.id.clone(),
+        again: Some("send".into()),
+        ..DesignChanges::default()
+    };
+    let chat = sent.desk.chat.clone();
+    assert!(
+        sent.desk
+            .workspace
+            .prepare_design_changes("again", &chat, &changes)
+            .is_err()
+    );
 }
 
 #[test]

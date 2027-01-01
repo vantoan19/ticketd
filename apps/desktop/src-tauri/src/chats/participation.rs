@@ -132,6 +132,10 @@ pub struct DesignSendInput {
     /// The design question that `words` answer.
     #[serde(default)]
     pub answers: Option<String>,
+    /// Send this earlier request again as it was stored, to `chat_id`, `agent_id` or
+    /// `harness_id`; the words, comments, files and answer above say nothing then.
+    #[serde(default)]
+    pub again: Option<String>,
     /// Pictures and sketches added in the field; ordinary attachments of the message.
     #[serde(default)]
     pub attachments: Vec<AttachmentInput>,
@@ -213,8 +217,22 @@ pub fn asked_on(document_id: Option<&str>, source: Option<&DiscussionSource>) ->
 
 impl Chats {
     /// The person's Send from a Design: one ordinary Chat message that carries the
-    /// Design and its comments. Repeating `request_id` cannot send it twice.
+    /// Design and its comments. Repeating `request_id` cannot send it twice. It also
+    /// sends an earlier request again, whose held message then leaves its queue.
     pub async fn send_design_changes(self: &Arc<Self>, input: DesignSendInput) -> Outcome<Created> {
+        let from = match &input.again {
+            Some(from) => self.workspace()?.design_request_chat(from)?,
+            None => None,
+        };
+        let created = self.send_design_message(input).await?;
+        if let Some(chat_id) = from {
+            self.host_async().await?.notify_changed(&chat_id).await?;
+            self.resync(&chat_id);
+        }
+        Ok(created)
+    }
+
+    async fn send_design_message(self: &Arc<Self>, mut input: DesignSendInput) -> Outcome<Created> {
         let mut changes = DesignChanges {
             artifact_id: input.artifact_id,
             version_id: input.version_id,
@@ -223,9 +241,18 @@ impl Chats {
             words: input.words,
             looking: input.looking,
             answers: input.answers,
+            again: input.again,
         };
         let chats = Arc::clone(self);
         let host = self.host_async().await?;
+        if changes.again.is_some() {
+            input.attachments = self
+                .workspace()?
+                .design_again_files(&input.request_id, &changes)?
+                .into_iter()
+                .map(AttachmentInput::from_content)
+                .collect();
+        }
         match input.chat_id {
             Some(chat_id) => {
                 let request_id = input.request_id.clone();

@@ -17,6 +17,10 @@ paused: boolean, result: DesignRequestResult | null,
  */
 waiting_version: number | null, comments: Array<DesignRequestComment>, 
 /**
+ * Something of it can be sent again.
+ */
+again: boolean, 
+/**
  * Typed on the canvas, without comments.
  */
 ask: boolean, 

@@ -121,7 +121,7 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
   return (
     <>
       {card}
-      <Tooltip content={savesFirst(unsaved, send.requests)}>
+      <Tooltip content={savesFirst(unsaved, send.atWork)}>
         <div
           className="chat-notes-tray"
           role="group"

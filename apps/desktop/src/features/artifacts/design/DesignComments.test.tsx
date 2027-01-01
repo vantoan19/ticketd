@@ -167,6 +167,7 @@ function backend(
       return {
         requests: stands.requests ?? [],
         maker: { chat_id: "maker", title: null },
+        at_work: false,
         held: stands.held ?? [],
       };
     if (command === "design_questions") return stands.questions ?? [];
@@ -640,6 +641,7 @@ describe("asking in the field on a Design", () => {
             { discussion_id: "d9", reply_entry_id: null, general: false },
           ],
           ask: true,
+          again: true,
           answered_by: "Zed",
           harness: "zed",
           agent_id: null,
@@ -657,7 +659,7 @@ describe("asking in the field on a Design", () => {
 
     await waitFor(() => expect(at.sent("design_send")).toHaveLength(1));
     expect(at.sent("design_send")[0]).toEqual({
-      send: expect.objectContaining({ discussion_ids: ["d9"] }),
+      send: expect.objectContaining({ again: "r1", chat_id: "maker" }),
     });
   });
 });
@@ -679,6 +681,7 @@ describe("an answer without a new version", () => {
             { discussion_id: "d9", reply_entry_id: "e1", general: true },
           ],
           ask: true,
+          again: true,
           answered_by: "Zed",
           harness: "zed",
           agent_id: null,
@@ -716,6 +719,7 @@ describe("an answer without a new version", () => {
             { discussion_id: "d9", reply_entry_id: "e1", general: true },
           ],
           ask: true,
+          again: true,
           answered_by: "Zed",
           harness: "zed",
           agent_id: null,
@@ -1326,6 +1330,7 @@ const request = (patch: Record<string, unknown> = {}) => ({
   waiting_version: null,
   comments: [{ discussion_id: "d1", reply_entry_id: "e2", general: false }],
   ask: false,
+  again: true,
   answered_by: "Codex",
   harness: "codex",
   agent_id: null,
