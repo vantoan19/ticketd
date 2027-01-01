@@ -1,5 +1,10 @@
 import { connectorCallSummarySchema } from "@/lib/api/connector-call";
 import {
+  presentationSchema,
+  spreadsheetSchema,
+} from "@/lib/api/artifact-viewers";
+import { lazySchema } from "@/lib/api/lazy-schema";
+import {
   projectStatusRefZodSchema as projectStatusRefSchema,
   retentionZodSchema,
 } from "@/lib/api/zod-shared";
@@ -929,12 +934,25 @@ export const chatImageSource = z
   .string()
   .regex(/^data:image\/(?:png|jpeg|gif|webp|bmp);base64,[A-Za-z0-9+/]+={0,2}$/);
 
-export const localFilePreviewSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("image"), src: chatImageSource }),
-  z.object({ kind: z.literal("svg"), text: z.string() }),
-  z.object({ kind: z.literal("text"), text: z.string() }),
-  z.object({ kind: z.literal("unsupported") }),
-]);
+export const localFilePreviewSchema = lazySchema(() =>
+  z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("image"), src: chatImageSource }),
+    z.object({ kind: z.literal("svg"), text: z.string() }),
+    z.object({ kind: z.literal("text"), text: z.string() }),
+    z.object({ kind: z.literal("html"), text: z.string() }),
+    z.object({ kind: z.literal("csv"), text: z.string() }),
+    z
+      .object({ kind: z.literal("pdf"), data_base64: z.base64() })
+      .transform(({ kind, data_base64 }) => ({
+        kind,
+        bytes: Uint8Array.from(atob(data_base64), (byte) => byte.charCodeAt(0)),
+      })),
+    z.object({ kind: z.literal("spreadsheet"), content: spreadsheetSchema }),
+    z.object({ kind: z.literal("presentation"), content: presentationSchema }),
+    z.object({ kind: z.literal("unreadable"), reason: z.string() }),
+    z.object({ kind: z.literal("unsupported") }),
+  ]),
+);
 export type LocalFilePreview = z.infer<typeof localFilePreviewSchema>;
 
 export const chatFileDiffSchema = z.object({
