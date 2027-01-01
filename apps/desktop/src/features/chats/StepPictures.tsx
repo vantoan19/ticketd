@@ -1,6 +1,7 @@
 import {
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -14,10 +15,11 @@ import { useNearViewport } from "@/features/attachments/use-near-viewport";
 import { Image } from "@/lib/icons";
 import { useChatClient, type StepPicture } from "./client";
 import { ChatFilesContext } from "./files";
+import { watchStepPictures } from "./step-picture-availability";
 
 const names = {
   screenshot: "Screenshot",
-  opened_image: "Opened image",
+  opened_image: "Image from Read",
   tool_image: "Tool image",
 };
 const gap = 8;
@@ -53,11 +55,22 @@ function usePictureSource(
   useEffect(() => {
     if (!picture.width || !picture.height) return;
     let current = true;
+    const unavailable = (problem: string) => {
+      if (!current) return;
+      current = false;
+      stop();
+      setSource(undefined);
+      setProblem(problem);
+    };
+    const stop = watchStepPictures(client, chatId, (ids) => {
+      if (!ids) unavailable("Preview unavailable");
+      else if (!ids.has(picture.id)) unavailable("Preview expired");
+    });
     void client.readStepPicture(chatId, picture.id, original).then(
       (bytes) => {
         if (!current) return;
         if (!bytes.length) {
-          setProblem("Preview expired");
+          unavailable("Preview expired");
           return;
         }
         // Data URLs keep previews in the document without a browser Blob backing file.
@@ -69,11 +82,12 @@ function usePictureSource(
         setSource(`data:image/png;base64,${btoa(binary)}`);
       },
       () => {
-        if (current) setProblem("Preview unavailable");
+        unavailable("Preview unavailable");
       },
     );
     return () => {
       current = false;
+      stop();
     };
   }, [client, chatId, picture.id, picture.width, picture.height, original]);
   return {
@@ -89,12 +103,19 @@ function usePictureSource(
 function Thumbnail({
   chatId,
   picture,
+  statusId,
 }: {
   chatId: string;
   picture: StepPicture;
+  statusId: string;
 }) {
   const { source, problem, failed } = usePictureSource(chatId, picture, false);
-  if (problem) return <span className="chat-fine">{problem}</span>;
+  if (problem)
+    return (
+      <span className="chat-fine" id={statusId}>
+        {problem}
+      </span>
+    );
   return source ? (
     <img src={source} alt="" draggable={false} onError={failed} />
   ) : null;
@@ -152,7 +173,8 @@ export function StepPictures({
   const { chatId } = useContext(ChatFilesContext);
   const [ref, near] = useNearViewport<HTMLDivElement>("pane");
   const [width, setWidth] = useState(600);
-  const [active, setActive] = useState<number | null>(null);
+  const [activeId, setActiveId] = useState<string>();
+  const statusId = useId();
   const opener = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const line = ref.current;
@@ -166,13 +188,15 @@ export function StepPictures({
     observer.observe(line);
     return () => observer.disconnect();
   }, [ref]);
+  const active = pictures.findIndex((picture) => picture.id === activeId);
+  const selected = pictures[active];
+  if (activeId && !selected) setActiveId(undefined);
   if (!chatId || !pictures.length) return null;
   const height = width < 500 ? 140 : 200;
   const first = firstVisible(pictures, width, height);
-  const selected = active === null ? undefined : pictures[active];
   const open = (index: number, from: HTMLButtonElement) => {
     opener.current = from;
-    setActive(index);
+    setActiveId(pictures[index]?.id);
   };
   return (
     <div
@@ -198,7 +222,8 @@ export function StepPictures({
           type="button"
           className="chat-step-picture"
           style={{ height, width: aspect(picture) * height }}
-          aria-label={`Open ${names[picture.kind].toLowerCase()} ${first + offset + 1}`}
+          aria-label={`Open ${names[picture.kind].replace(/^[A-Z]/, (letter) => letter.toLowerCase())} ${first + offset + 1}`}
+          aria-describedby={statusId + picture.id}
           onClick={(event) => open(first + offset, event.currentTarget)}
         >
           {near && (
@@ -206,6 +231,7 @@ export function StepPictures({
               key={`${chatId}:${picture.id}`}
               chatId={chatId}
               picture={picture}
+              statusId={statusId + picture.id}
             />
           )}
         </button>
@@ -213,10 +239,10 @@ export function StepPictures({
       <Dialog
         open={Boolean(selected)}
         onOpenChange={(isOpen) => {
-          if (!isOpen) setActive(null);
+          if (!isOpen) setActiveId(undefined);
         }}
       >
-        {selected && active !== null && (
+        {selected && (
           <DialogContent
             size="viewer"
             variant="flush"
@@ -232,7 +258,7 @@ export function StepPictures({
                       size="control"
                       variant="edge"
                       disabled={active === 0}
-                      onClick={() => setActive(active - 1)}
+                      onClick={() => setActiveId(pictures[active - 1]?.id)}
                     >
                       Previous picture
                     </Button>
@@ -240,7 +266,7 @@ export function StepPictures({
                       size="control"
                       variant="edge"
                       disabled={active === pictures.length - 1}
-                      onClick={() => setActive(active + 1)}
+                      onClick={() => setActiveId(pictures[active + 1]?.id)}
                     >
                       Next picture
                     </Button>

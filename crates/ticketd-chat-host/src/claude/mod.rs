@@ -17,7 +17,7 @@ mod runtime;
 mod session;
 mod steps;
 
-pub use pictures::{StepPicture, StepPictureKind, claude_step_pictures};
+pub use pictures::{StepPicture, StepPictureKind, StepPictureSource, claude_step_pictures};
 pub use steps::read_claude_steps;
 pub(crate) use steps::read_patches;
 #[cfg(test)]
@@ -187,6 +187,10 @@ impl ClaudeAdapter {
 impl HarnessAdapter for ClaudeAdapter {
     fn read_step_picture(&self, chat_id: &str, id: &str, original: bool) -> Option<Vec<u8>> {
         self.options.pictures.read(chat_id, id, original)
+    }
+
+    fn list_step_pictures(&self, chat_id: &str) -> Vec<String> {
+        self.options.pictures.available(chat_id)
     }
 
     fn harness(&self) -> Harness {

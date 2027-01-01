@@ -1756,6 +1756,16 @@ export function createMockChatClient(
       ),
     attachmentPreview: async () => ({ kind: "unsupported" }),
     readStepPicture: async () => new Uint8Array(),
+    listStepPictures: async (chatId) =>
+      (chats.get(chatId)?.items ?? []).flatMap((item) =>
+        item.kind === "steps"
+          ? item.steps.flatMap((step) =>
+              (step.pictures ?? [])
+                .filter(({ width, height }) => width && height)
+                .map(({ id }) => id),
+            )
+          : [],
+      ),
     readLocalImage: async () => {
       throw new ChatError("gone", "The image could not be found.");
     },

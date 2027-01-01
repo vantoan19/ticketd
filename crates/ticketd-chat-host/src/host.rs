@@ -1012,6 +1012,13 @@ impl ChatHost {
             .read_step_picture(chat_id, id, original)
     }
 
+    pub fn list_step_pictures(&self, chat_id: &str) -> Vec<String> {
+        self.inner
+            .adapters
+            .get(ticketd_core::harnesses::CLAUDE_CODE.key.as_str())
+            .map_or_else(Vec::new, |adapter| adapter.list_step_pictures(chat_id))
+    }
+
     /// Live state of one Chat, without cloning the rest of the board.
     pub fn live_for(&self, chat_id: &str) -> ChatLive {
         self.inner

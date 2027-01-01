@@ -712,6 +712,11 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
         path,
         ...(reveal && { reveal }),
       }),
+    listStepPictures: async (chatId) =>
+      z
+        .array(z.string().uuid())
+        .max(200)
+        .parse(await call("chat_list_step_pictures", { chatId })),
     readStepPicture: async (chatId, id, original) =>
       rawBytes(
         await call("chat_read_step_picture", { chatId, id, original }),

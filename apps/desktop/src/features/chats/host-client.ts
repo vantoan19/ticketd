@@ -341,6 +341,7 @@ const LAZY_ASYNC_METHODS = [
   "openFile",
   "readLocalImage",
   "readStepPicture",
+  "listStepPictures",
   "hasLocalFile",
   "previewLocalFile",
   "fileDiff",

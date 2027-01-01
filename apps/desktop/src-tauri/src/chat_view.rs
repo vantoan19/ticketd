@@ -184,7 +184,7 @@ pub struct Step {
     #[cfg_attr(
         test,
         ts(
-            type = "Array<{ id: string; kind: 'screenshot' | 'opened_image' | 'tool_image'; width: number | null; height: number | null }>",
+            type = "Array<{ id: string; kind: 'screenshot' | 'opened_image' | 'tool_image'; width: number | null; height: number | null; source: 'inline' }>",
             optional
         )
     )]

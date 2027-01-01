@@ -1019,6 +1019,10 @@ const opensFiles = (step: ViewStep) =>
   step.kind === "edit" ||
   step.kind === "create";
 
+const readHasPicture = (step: ViewStep) =>
+  step.kind === "read" &&
+  step.pictures?.some((picture) => picture.kind === "opened_image");
+
 function webCitationHost(text: string): string | null {
   try {
     const parsed = new URL(text);
@@ -1253,7 +1257,8 @@ function StepDetail({
             </ul>
           ) : (
             (listedTargets.length > 2 ||
-              ((step.omitted_files || (preview && diff)) &&
+              ((step.omitted_files ||
+                (preview && (diff || readHasPicture(step)))) &&
                 listedTargets.length > 0)) && (
               <ul>
                 {listedTargets.map((target, index) => (
@@ -1416,7 +1421,8 @@ export const StepRow = memo(function StepRow({
     (Boolean(step.explored) ||
       (step.kind === "run" && Boolean(step.command)) ||
       (step.kind === "web" && (step.targets?.length ?? 0) > 0) ||
-      Boolean(step.output) ||
+      (Boolean(step.output) &&
+        !(readHasPicture(step) && step.output === "[image]")) ||
       Boolean(call?.receipt && !blockedInSettings(call.receipt.summary)) ||
       (step.targets?.length ?? 0) > 2 ||
       Boolean(step.omitted_files && step.targets?.length) ||

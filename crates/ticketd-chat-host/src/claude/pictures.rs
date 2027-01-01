@@ -30,12 +30,21 @@ pub enum StepPictureKind {
     ToolImage,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepPictureSource {
+    #[default]
+    Inline,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StepPicture {
     pub id: String,
     pub kind: StepPictureKind,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    #[serde(default)]
+    pub source: StepPictureSource,
 }
 
 /// Saved records carry only the dimensions, kind and an opaque instance-local ID.
@@ -45,7 +54,7 @@ pub fn claude_step_pictures(input: &str) -> Vec<StepPicture> {
     }
     #[derive(Deserialize)]
     struct Detail {
-        ticketd_step_pictures: Vec<StepPicture>,
+        ticketd_step_pictures: Vec<Value>,
     }
     serde_json::from_str::<Detail>(input).map_or_else(
         |_| Vec::new(),
@@ -54,8 +63,9 @@ pub fn claude_step_pictures(input: &str) -> Vec<StepPicture> {
                 .ticketd_step_pictures
                 .into_iter()
                 .take(MAX_RESULT_PICTURES)
+                .filter_map(|value| serde_json::from_value::<StepPicture>(value).ok())
                 .filter(|picture| {
-                    Uuid::parse_str(&picture.id).is_ok()
+                    Uuid::parse_str(&picture.id).is_ok_and(|id| id.to_string() == picture.id)
                         && match (picture.width, picture.height) {
                             (Some(width), Some(height)) => {
                                 (1..=MAX_DIMENSION).contains(&width)
@@ -133,6 +143,17 @@ impl Pictures {
             entry.thumbnail.as_ref().unwrap_or(&entry.png).clone()
         })
     }
+
+    pub(super) fn available(&self, chat_id: &str) -> Vec<String> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .items
+            .iter()
+            .filter(|entry| entry.chat_id == chat_id)
+            .map(|entry| entry.id.clone())
+            .collect()
+    }
 }
 
 impl Drop for SessionPictures {
@@ -199,6 +220,7 @@ impl SessionPictures {
                     kind,
                     width: dimensions.map(|(width, _)| width),
                     height: dimensions.map(|(_, height)| height),
+                    source: StepPictureSource::Inline,
                 }
             })
             .collect()
@@ -233,6 +255,22 @@ fn decode(data: &str) -> Option<(Vec<u8>, Option<Vec<u8>>, u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_older_inline_picture_survives_invalid_neighbor_metadata() {
+        let id = "00000000-0000-4000-8000-000000000001";
+        let record = serde_json::json!({
+            DETAIL_FIELD: [
+                {"id": id, "kind":"screenshot", "width":320, "height":200, "source":"file", "path":"../private.png"},
+                {"id": "broken", "kind":"opened_image", "width":320, "height":200},
+                {"id": id, "kind":"opened_image", "width":320, "height":200}
+            ]
+        });
+        let pictures = claude_step_pictures(&record.to_string());
+        assert_eq!(pictures.len(), 1);
+        assert_eq!(pictures[0].id, id);
+        assert_eq!(pictures[0].source, StepPictureSource::Inline);
+    }
 
     #[test]
     fn compressed_preview_memory_is_bounded_and_released_across_ten_synthetic_chats() {
@@ -272,9 +310,19 @@ mod tests {
             .filter(|(chat, id)| pictures.read(chat, id, true).is_none())
             .count();
         assert!(evicted > 0);
+        for (chat, id) in &ids {
+            assert_eq!(
+                pictures.available(chat).contains(id),
+                pictures.read(chat, id, false).is_some(),
+            );
+        }
         drop(sessions);
         let remaining = pictures.0.lock().unwrap().bytes;
         assert_eq!(remaining, 0);
+        assert!(
+            ids.iter()
+                .all(|(chat, _)| pictures.available(chat).is_empty())
+        );
         println!(
             "10 synthetic Chats, 20 PNGs, {original_bytes} bytes each, {peak} peak cached bytes, {evicted} first pictures evicted, {remaining} cached bytes after close"
         );
