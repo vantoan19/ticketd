@@ -57,6 +57,8 @@ async function open({
           ...mock,
           send: ordinary,
           sendHandover,
+          // The composer names who answers only with something to preview.
+          previewContext: async () => [],
           agents: async () => ({
             choices: [BUILDER],
             inputs: [],
