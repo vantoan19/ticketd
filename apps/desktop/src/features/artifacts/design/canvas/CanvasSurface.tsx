@@ -248,6 +248,24 @@ const NODE_TYPES = { screen: ScreenNode, title: TitleNode, note: NoteNode };
 /** What a press on does not count as a press on the empty desk. */
 const ON_THE_DESK = ".design-note, .design-section-title";
 
+/** Whether something from `from` up to the canvas has more than it shows. */
+function scrolls(from: Element, canvas: Element) {
+  for (let at: Element | null = from; at && at !== canvas;) {
+    const down = at.scrollHeight > at.clientHeight;
+    const across = at.scrollWidth > at.clientWidth;
+    if (down || across) {
+      const { overflowX, overflowY } = getComputedStyle(at);
+      if (
+        (down && /auto|scroll/.test(overflowY)) ||
+        (across && /auto|scroll/.test(overflowX))
+      )
+        return true;
+    }
+    at = at.parentElement;
+  }
+  return false;
+}
+
 export function CanvasSurface({
   camera,
   screens,
@@ -294,11 +312,15 @@ export function CanvasSurface({
     if (!element || still) return;
     const wheel = (event: WheelEvent) => {
       const target = event.target as Element;
+      const zooms = event.ctrlKey || event.metaKey;
       // A panel over the canvas scrolls its own list.
       if (target.closest(".canvas-panel")) return;
+      // So does whatever else has something to scroll, such as a thread or the
+      // time line, up to its end. Over anything else the canvas moves.
+      if (!zooms && scrolls(target, element)) return;
       event.preventDefault();
       event.stopPropagation();
-      if (event.ctrlKey || event.metaKey) {
+      if (zooms) {
         const box = element.getBoundingClientRect();
         latest.current.zoomAt(
           { x: event.clientX - box.left, y: event.clientY - box.top },
@@ -336,6 +358,8 @@ export function CanvasSurface({
     const start = last;
     let moving = false;
     const move = (to: globalThis.PointerEvent) => {
+      // The release was lost, such as to a menu: nothing is held any more.
+      if (!to.buttons) return end();
       if (
         !moving &&
         Math.hypot(to.clientX - start.x, to.clientY - start.y) < DRAG

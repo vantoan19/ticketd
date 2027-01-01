@@ -16,6 +16,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { OutOfSight } from "@/lib/back-layers";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
 import { TooltipLayer } from "@/components/ui/tooltip";
 import {
@@ -602,85 +603,88 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
                       "aria-label": tab.title,
                     })}
                 >
-                  {tab.kind === "terminal" || tab.kind === "browser" ? (
-                    runtime.renderStage(tab, isTabActive)
-                  ) : tab.kind === "document" ||
-                    (tab.kind === "record" && tab.recordKind === "document") ? (
-                    <DocumentTabStage
-                      documentId={tab.id}
-                      title={tab.title}
-                      active={isTabActive}
-                      preview={tab.preview}
-                      onKeepPreview={() => store.keep(tab.key)}
-                      onUnsavedChange={(next) => setTabUnsaved(tab.key, next)}
-                      onTitleChange={(nextTitle) =>
-                        store.update(tab.key, retitled(nextTitle))
-                      }
-                      onOpenDocument={(id, nextTitle) => {
-                        setTicketSelected(false);
-                        store.open({
-                          kind: "document",
-                          id,
-                          title: nextTitle?.trim() || "Document",
-                        });
-                      }}
-                      onClose={() => store.close(tab.key)}
-                    />
-                  ) : tab.kind === "new-design" ? (
-                    <NewDesignStage
-                      chatId={tab.chatId}
-                      onTitle={(title) =>
-                        store.update(tab.key, retitled(title))
-                      }
-                      onSaved={(id, title) =>
-                        store.replace(tab.key, {
-                          kind: "record",
-                          recordKind: "artifact",
-                          id,
-                          title,
-                        })
-                      }
-                      onDiscarded={() => store.close(tab.key)}
-                    />
-                  ) : tab.kind === "record" ? (
-                    <BesideChatContext value={besideChat}>
-                      <Suspense fallback={null}>
-                        <RecordTabStage
-                          recordKind={tab.recordKind}
-                          id={tab.id}
-                          reference={tab.reference}
-                          title={tab.title}
-                          active={isTabActive}
-                          preview={tab.preview}
-                          projects={recordContext?.projects ?? []}
-                          plans={recordContext?.plans ?? []}
-                          onKeepPreview={() => store.keep(tab.key)}
-                          onOpenRecordTab={(target, options) =>
-                            store.open(
-                              toChatRecordTarget(target),
-                              options?.keep ? { keep: true } : undefined,
-                            )
-                          }
-                          onPromoteRecord={recordContext?.onPromoteRecord}
-                          onUpdateTitle={(title) =>
-                            store.update(tab.key, retitled(title))
-                          }
-                          onCloseTab={() => store.close(tab.key)}
-                          version={tab.version}
-                          onVersion={(version) =>
-                            store.update(tab.key, pinned(version))
-                          }
-                        />
-                      </Suspense>
-                    </BesideChatContext>
-                  ) : (
-                    <ChatFileStage
-                      chatId={chat.id}
-                      tab={tab}
-                      active={isTabActive}
-                      canReview={canReview}
-                    />
-                  )}
+                  <OutOfSight when={!isTabActive}>
+                    {tab.kind === "terminal" || tab.kind === "browser" ? (
+                      runtime.renderStage(tab, isTabActive)
+                    ) : tab.kind === "document" ||
+                      (tab.kind === "record" &&
+                        tab.recordKind === "document") ? (
+                      <DocumentTabStage
+                        documentId={tab.id}
+                        title={tab.title}
+                        active={isTabActive}
+                        preview={tab.preview}
+                        onKeepPreview={() => store.keep(tab.key)}
+                        onUnsavedChange={(next) => setTabUnsaved(tab.key, next)}
+                        onTitleChange={(nextTitle) =>
+                          store.update(tab.key, retitled(nextTitle))
+                        }
+                        onOpenDocument={(id, nextTitle) => {
+                          setTicketSelected(false);
+                          store.open({
+                            kind: "document",
+                            id,
+                            title: nextTitle?.trim() || "Document",
+                          });
+                        }}
+                        onClose={() => store.close(tab.key)}
+                      />
+                    ) : tab.kind === "new-design" ? (
+                      <NewDesignStage
+                        chatId={tab.chatId}
+                        onTitle={(title) =>
+                          store.update(tab.key, retitled(title))
+                        }
+                        onSaved={(id, title) =>
+                          store.replace(tab.key, {
+                            kind: "record",
+                            recordKind: "artifact",
+                            id,
+                            title,
+                          })
+                        }
+                        onDiscarded={() => store.close(tab.key)}
+                      />
+                    ) : tab.kind === "record" ? (
+                      <BesideChatContext value={besideChat}>
+                        <Suspense fallback={null}>
+                          <RecordTabStage
+                            recordKind={tab.recordKind}
+                            id={tab.id}
+                            reference={tab.reference}
+                            title={tab.title}
+                            active={isTabActive}
+                            preview={tab.preview}
+                            projects={recordContext?.projects ?? []}
+                            plans={recordContext?.plans ?? []}
+                            onKeepPreview={() => store.keep(tab.key)}
+                            onOpenRecordTab={(target, options) =>
+                              store.open(
+                                toChatRecordTarget(target),
+                                options?.keep ? { keep: true } : undefined,
+                              )
+                            }
+                            onPromoteRecord={recordContext?.onPromoteRecord}
+                            onUpdateTitle={(title) =>
+                              store.update(tab.key, retitled(title))
+                            }
+                            onCloseTab={() => store.close(tab.key)}
+                            version={tab.version}
+                            onVersion={(version) =>
+                              store.update(tab.key, pinned(version))
+                            }
+                          />
+                        </Suspense>
+                      </BesideChatContext>
+                    ) : (
+                      <ChatFileStage
+                        chatId={chat.id}
+                        tab={tab}
+                        active={isTabActive}
+                        canReview={canReview}
+                      />
+                    )}
+                  </OutOfSight>
                 </div>
               );
             })}

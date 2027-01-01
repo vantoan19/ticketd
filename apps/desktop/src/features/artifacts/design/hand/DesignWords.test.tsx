@@ -9,6 +9,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import {
   PreviewDiscussionContext,
@@ -75,6 +76,8 @@ function backend({
   } as object,
   choices = [] as object[],
   steps = [] as object[][],
+  /** An Agent's work on the Design, once it has handed a screen over. */
+  handed = { jobs: [] as object[] },
   /** What a Send is refused with. */
   refusal = undefined as string | undefined,
 } = {}) {
@@ -111,6 +114,38 @@ function backend({
       open = [];
       return hand();
     }
+    if (command === "design_work") return handed;
+    if (command === "artifact_attempt")
+      return {
+        id: "attempt",
+        artifact_id: "a",
+        artifact_type: "design",
+        title: "Checkout",
+        number: 5,
+        starting_version_id: "v",
+        state: "writing",
+        reason: null,
+        error: null,
+        error_code: null,
+        note: null,
+        agent: null,
+        chat_id: "c",
+        started_at: "2027-01-01T10:00:00.000Z",
+        last_activity_at: "2027-01-01T10:00:00.000Z",
+        planned: 1,
+        done: 1,
+        unit: null,
+        missing: [],
+        version_id: null,
+        chat: null,
+        files: [],
+        parts: [
+          { screen: design.screens[0], delivered: true, files: ["index.html"] },
+        ],
+        design,
+      };
+    if (command === "open_artifact_attempt_preview")
+      return { ...session, token: "b".repeat(64) };
     if (command === "design_waiting") return [];
     if (command === "design_requests")
       return {
@@ -157,9 +192,9 @@ const marks: PlaceMarks = {
 };
 
 /** The Design at its one screen, with its page live. */
-async function atScreen() {
+async function atScreen(signal = fakeChangeSignal()) {
   render(
-    <TestReads>
+    <TestReads signal={signal}>
       <PreviewDiscussionContext.Provider value={{ onFacts: vi.fn(), marks }}>
         <DesignViewer
           artifactId="a"
@@ -221,6 +256,97 @@ async function doubleClick(
 }
 
 describe("fixing a word by hand", () => {
+  it("leaves the page you write in when an Agent hands it over", async () => {
+    const handed = { jobs: [] as object[] };
+    const desk = backend({ handed });
+    const signal = fakeChangeSignal();
+    const shown = await atScreen(signal);
+    await doubleClick(shown, "Pay now");
+    const edit = await shown.got("words-edit");
+
+    handed.jobs = [
+      {
+        chat_id: "c",
+        request_id: "r",
+        message_id: "m",
+        agent_id: null,
+        state: "working",
+        turn_id: "turn",
+        turn_state: "active",
+        since: "2027-01-01T10:00:00.000Z",
+        comments: [],
+        words: [],
+        screens: ["payment"],
+        handed: ["payment"],
+        attempt_id: "attempt",
+        unchanged: false,
+        answer: null,
+      },
+    ];
+    act(() => signal.change());
+    await waitFor(() =>
+      expect(desk.sent("open_artifact_attempt_preview")).toHaveLength(1),
+    );
+    await act(async () => {});
+    expect(document.querySelector("iframe.design-page")).toBe(shown.frame);
+
+    shown.says({
+      type: "words-done",
+      requestId: edit.requestId,
+      words: "Place order",
+    });
+    await waitFor(() =>
+      expect(desk.sent("design_hand_keep").at(-1)).toMatchObject({
+        edits: [{ kind: "text", to: "Place order" }],
+      }),
+    );
+    // Written, so the Agent's page takes its place.
+    await waitFor(() =>
+      expect(document.querySelector("iframe.design-page")).not.toBe(
+        shown.frame,
+      ),
+    );
+  });
+
+  it("keeps what you write while the Workspace changes under you", async () => {
+    // A draft with a move: every read of it makes the list of screens anew.
+    const desk = backend({
+      steps: [
+        [
+          {
+            kind: "move",
+            thing: "screen",
+            id: "payment",
+            from: null,
+            to: { x: 40, y: 0 },
+          },
+        ],
+      ],
+    });
+    const signal = fakeChangeSignal();
+    const shown = await atScreen(signal);
+    await doubleClick(shown, "Pay now");
+    const edit = await shown.got("words-edit");
+
+    const reads = desk.sent("design_hand").length;
+    act(() => signal.change());
+    await waitFor(() =>
+      expect(desk.sent("design_hand").length).toBeGreaterThan(reads),
+    );
+    await act(async () => {});
+    shown.says({
+      type: "words-done",
+      requestId: edit.requestId,
+      words: "Place order",
+    });
+
+    await waitFor(() =>
+      expect(desk.sent("design_hand_keep").at(-1)).toMatchObject({
+        edits: [{ kind: "text", screen: "payment", to: "Place order" }],
+      }),
+    );
+  });
+
   it("writes in the page once core says it can, and keeps it in the draft", async () => {
     const desk = backend();
     const shown = await atScreen();

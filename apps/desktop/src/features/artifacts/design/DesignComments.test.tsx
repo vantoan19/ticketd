@@ -943,6 +943,23 @@ describe("comments on a Design", () => {
     screen.getByText("Chats about Checkout");
   });
 
+  it("gives the wheel to what can scroll, and still zooms from it", async () => {
+    backend();
+    mocked = true;
+    open(marks());
+    const asked = await field();
+    // False when the canvas took the wheel for itself. With nothing to scroll
+    // under the pointer it does.
+    expect(fireEvent.wheel(asked, { deltaY: 40 })).toBe(false);
+    const { words } = await boxOnPay();
+    for (const long of [asked, words]) {
+      long.style.overflowY = "auto";
+      Object.defineProperty(long, "scrollHeight", { value: 2000 });
+      expect(fireEvent.wheel(long, { deltaY: 40 })).toBe(true);
+      expect(fireEvent.wheel(long, { deltaY: -40, ctrlKey: true })).toBe(false);
+    }
+  });
+
   it("opens the chosen Chat from the end of the field's list", async () => {
     backend();
     mocked = true;

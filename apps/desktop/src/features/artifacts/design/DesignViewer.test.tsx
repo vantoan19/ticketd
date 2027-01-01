@@ -14,6 +14,8 @@ import { PicturePaneContext } from "./canvas/picture-pane";
 import { lastDesignPlace } from "../last-place";
 import { DesignViewer } from "./DesignViewer";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
+import type { ChangeSignal } from "@/lib/workspace-reads/change-signal";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 
 window.ResizeObserver = class {
@@ -508,6 +510,191 @@ describe("a Design on its canvas", () => {
     // The panel took the focused field with it; the keys still work.
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(openScreens()).toEqual([]);
+  });
+});
+
+/** Where a screen stands on the glass: the view and its node together. */
+function glass(id: string) {
+  const read = (element: Element) =>
+    (element as HTMLElement).style.transform.match(/-?[\d.]+/g)!.map(Number);
+  const [x, y, z] = read(document.querySelector(".react-flow__viewport")!);
+  const [left, top] = read(
+    document.querySelector(`.react-flow__node[data-id="${id}"]`)!,
+  );
+  return {
+    x: Math.round(x! + left! * z!),
+    y: Math.round(y! + top! * z!),
+    z: z!,
+  };
+}
+
+/** Whether any screen is on the glass of 1000 by 800. */
+const anyInSight = (screens: { id: string }[] = design.screens) =>
+  screens.some(({ id }) => {
+    const { x, y, z } = glass(id);
+    return x < 1000 && x + 340 * z > 0 && y < 800 && y + 648 * z > 0;
+  });
+
+describe("the canvas whatever the app does", () => {
+  beforeEach(room);
+  const plain = window.ResizeObserver;
+  afterEach(() => {
+    cleanup();
+    clearMocks();
+    vi.restoreAllMocks();
+    window.ResizeObserver = plain;
+  });
+
+  /** A desktop whose draft can arrange every screen anew. */
+  function arranged() {
+    let far: { x: number; y: number } | null = null;
+    mockIPC((command) => {
+      // No state: the draft below moves the screens, and a state left behind
+      // would count as a screen in sight.
+      if (command === "artifact_design")
+        return { status: "ready", design: { ...design, states: [] } };
+      if (command === "open_artifact_preview") return session;
+      if (command === "design_hand")
+        return (
+          far && {
+            artifact_id: "a",
+            version_id: "v",
+            version_number: 1,
+            carried_from: null,
+            choices: [],
+            by: null,
+            was: {},
+            buttons: [],
+            redo: false,
+            steps: [
+              design.screens.map(({ id }, index) => ({
+                kind: "move",
+                thing: "screen",
+                id,
+                from: null,
+                to: { x: far!.x + index * 420, y: far!.y },
+              })),
+            ],
+          }
+        );
+      return null;
+    });
+    const signal = fakeChangeSignal();
+    return {
+      signal,
+      async arrange(x: number, y: number) {
+        const before = document.querySelector<HTMLElement>(
+          '.react-flow__node[data-id="Payment"]',
+        )!.style.transform;
+        far = { x, y };
+        act(() => signal.change());
+        await waitFor(() =>
+          expect(
+            document.querySelector<HTMLElement>(
+              '.react-flow__node[data-id="Payment"]',
+            )!.style.transform,
+          ).not.toBe(before),
+        );
+      },
+    };
+  }
+
+  const shown = async (signal: ChangeSignal, screenId?: string) => {
+    render(
+      <TestReads signal={signal}>
+        <DesignViewer artifactId="a" versionId="v" screen={screenId} />
+      </TestReads>,
+    );
+    await screen.findByRole("button", { name: "Payment" });
+  };
+
+  it("keeps the open screen where it stands when the screens are arranged anew", async () => {
+    const desk = arranged();
+    await shown(desk.signal, "Payment");
+    const before = glass("Payment");
+
+    await desk.arrange(2000, 3000);
+
+    expect(glass("Payment")).toEqual(before);
+  });
+
+  it("keeps a screen in sight, also on the way back to where you were", async () => {
+    const desk = arranged();
+    await shown(desk.signal);
+    fireEvent.wheel(canvas(), { deltaX: 40, deltaY: 30 });
+    await desk.arrange(20_000, 30_000);
+    expect(anyInSight()).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Bag" }));
+    await desk.arrange(0, 0);
+    fireEvent.keyDown(canvas(), { key: "Escape" });
+    expect(openScreens()).toEqual([]);
+    expect(anyInSight()).toBe(true);
+  });
+
+  it("keeps a screen in sight when a smaller room leaves it behind", async () => {
+    const resized = new Set<() => void>();
+    window.ResizeObserver = class {
+      constructor(private told: ResizeObserverCallback) {}
+      observe() {
+        resized.add(() => this.told([], this));
+      }
+      unobserve() {}
+      disconnect() {}
+    };
+    await shown(arranged().signal);
+    // Only the right edge of the last screen is left, at the left of the glass.
+    fireEvent.wheel(canvas(), { deltaX: 5_000, deltaY: 0 });
+    const before = glass("Payment");
+
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300);
+    act(() => resized.forEach((tell) => tell()));
+
+    const after = glass("Payment");
+    expect(after).not.toEqual(before);
+    expect(after.x).toBeLessThan(300);
+    expect(after.x + 340 * after.z).toBeGreaterThan(0);
+  });
+
+  it("keeps a screen in sight when a version drops the one in front", async () => {
+    const without = { ...design, screens: [design.screens[1]!], states: [] };
+    mockIPC((command, input) => {
+      if (command === "artifact_design")
+        return {
+          status: "ready",
+          design:
+            (input as { versionId: string }).versionId === "v"
+              ? { ...design, states: [] }
+              : without,
+        };
+      if (command === "open_artifact_preview") return session;
+      return null;
+    });
+    const version = (versionId: string) => (
+      <TestReads>
+        <DesignViewer artifactId="a" versionId={versionId} />
+      </TestReads>
+    );
+    const { rerender } = render(version("v"));
+    await screen.findByRole("button", { name: "Payment" });
+    // Only the left edge of the first screen is left, at the right of the glass.
+    fireEvent.wheel(canvas(), { deltaX: -5_000, deltaY: 0 });
+    expect(glass("Payment").x).toBeGreaterThan(1000);
+
+    rerender(version("v2"));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Bag" })).toBeNull(),
+    );
+
+    expect(anyInSight(without.screens)).toBe(true);
+  });
+
+  it("stops moving when the release of a drag was lost", async () => {
+    await shown(arranged().signal);
+    const before = glass("Payment");
+    fireEvent.pointerDown(canvas(), { button: 0, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(canvas(), { clientX: 400, clientY: 500, buttons: 0 });
+    expect(glass("Payment")).toEqual(before);
   });
 });
 
@@ -1117,6 +1304,71 @@ describe("a Design with one page and no list", () => {
     // Its words are changed by hand, so its draft is read.
     expect(asked).toContain("design_hand");
     vi.useRealTimers();
+  });
+
+  it("measures each version anew and keeps the canvas up meanwhile", async () => {
+    const versions: Record<string, [string, string]> = {
+      v: ["b".repeat(64), "index.html"],
+      v2: ["c".repeat(64), "home.html"],
+    };
+    mockIPC((command, input) => {
+      if (command === "artifact_design") return { status: "none" };
+      if (command === "open_artifact_preview") {
+        const [token, page] =
+          versions[(input as { versionId: string }).versionId]!;
+        const url = `${session.origin}/p/${token}/index.html`;
+        return { ...session, url, token, pages: [page] };
+      }
+      return null;
+    });
+    const version = (versionId: string) => (
+      <TestReads>
+        <DesignViewer artifactId="a" versionId={versionId} solo="Gift card" />
+      </TestReads>
+    );
+    /** The page measured unseen says how long it is. */
+    const says = async (file: string, height: number) => {
+      const probe = await waitFor(() => {
+        const found = document.querySelector<HTMLIFrameElement>(
+          `.design-solo-probe[src*="${file}"]`,
+        );
+        expect(found).not.toBeNull();
+        return found!;
+      });
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            source: probe.contentWindow,
+            origin: session.origin,
+            data: {
+              type: "metrics",
+              nonce: session.nonce,
+              width: 900,
+              height,
+              viewportWidth: 900,
+              clientWidth: 900,
+            },
+          }),
+        );
+      });
+    };
+    const tall = () =>
+      document.querySelector<HTMLElement>(".react-flow__node")!.style.height;
+    const { rerender } = render(version("v"));
+    await says("index.html", 900);
+    await waitFor(() => expect(tall()).toBe("900px"));
+    const board = canvas();
+
+    rerender(version("v2"));
+    expect(canvas()).toBe(board);
+    await says("home.html", 1500);
+    await waitFor(() => expect(tall()).toBe("1500px"));
+    expect(canvas()).toBe(board);
+    await waitFor(() =>
+      expect(
+        document.querySelector('iframe:not(.design-solo-probe)[src*="home"]'),
+      ).not.toBeNull(),
+    );
   });
 
   it("stays the ordinary preview with several pages", async () => {

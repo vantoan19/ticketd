@@ -239,6 +239,8 @@ export function useHandCanvas({
       frame = requestAnimationFrame(follow);
     };
     const move = (to: globalThis.PointerEvent) => {
+      // The release was lost: nothing is held any more.
+      if (!to.buttons) return cancel();
       pointer = { x: to.clientX, y: to.clientY };
       free = to.altKey;
       if (!moving) {
@@ -440,9 +442,13 @@ export function useHandCanvas({
   };
   /** Comes before every other key of the viewer. */
   const onKey = (event: KeyboardEvent) => {
-    if (!editable) return;
     const target = event.target as Element;
-    if (target.closest("input, textarea, [role=menu], [contenteditable]"))
+    // A slider has nothing of its own to undo.
+    if (
+      target.closest(
+        "input:not([type=range]), textarea, [role=menu], [contenteditable]",
+      )
+    )
       return;
     const taken = () => {
       event.preventDefault();
@@ -453,11 +459,14 @@ export function useHandCanvas({
       (event.metaKey || event.ctrlKey) &&
       (letter === "z" || letter === "y")
     ) {
+      // A page of one screen takes words and values, though nothing is arranged.
+      const { hand } = latest.current;
+      if (!hand?.writable) return;
       taken();
       endMove(false);
-      const hand = latest.current.hand!;
       return letter === "y" || event.shiftKey ? hand.redo() : hand.undo();
     }
+    if (!editable || target.closest("input")) return;
     const arrow = arrows[event.key];
     const node = target
       .closest(".design-section-title, .design-note")
