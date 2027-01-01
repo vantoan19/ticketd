@@ -50,6 +50,10 @@ function show(tab: OwnerTab, overrides: Partial<ChatClient>, working = false) {
 }
 
 test("a large Chat log keeps the tail visible while earlier lines are loaded", async () => {
+  // jsdom has no layout. Model a scroll pane with 800px of hidden lines.
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(480);
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(400);
+  vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(1200);
   const tab: OwnerTab = {
     kind: "file",
     key: "import.log",
@@ -73,7 +77,9 @@ test("a large Chat log keeps the tail visible while earlier lines are loaded", a
     }),
     refreshFile,
   });
-  expect(await screen.findByText("Last import record")).toBeTruthy();
+  const tail = await screen.findByText("Last import record");
+  const pane = tail.closest(".attachment-preview-stage");
+  await waitFor(() => expect(pane?.scrollTop).toBe(800));
   fireEvent.click(screen.getByRole("button", { name: "Show earlier lines" }));
   expect(await screen.findByText("Earlier import record")).toBeTruthy();
   expect(screen.getByText("Last import record")).toBeTruthy();
