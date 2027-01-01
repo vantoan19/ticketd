@@ -1,7 +1,7 @@
 //! What the list says the next Agent can open is what its calls are answered with, and
 //! the Agent before it is answered nothing once it was released.
 
-use std::sync::Mutex;
+use std::sync::{Mutex, Weak};
 use std::time::Duration;
 
 use ticketd_chat_host::{
@@ -434,29 +434,60 @@ async fn what_is_listed_is_what_the_calls_answer_and_the_agent_before_gets_nothi
 
 #[tokio::test]
 async fn waiting_handover_stops_when_an_omitted_plan_terminal_becomes_visible() {
-    waiting_terminal_access_case(Some(true)).await;
+    waiting_terminal_access_case(TerminalChange::Visible).await;
 }
 
 #[tokio::test]
 async fn waiting_handover_stops_when_an_omitted_plan_terminal_becomes_hidden() {
-    waiting_terminal_access_case(Some(false)).await;
+    waiting_terminal_access_case(TerminalChange::Hidden).await;
 }
 
 #[tokio::test]
 async fn waiting_handover_stops_when_the_approved_terminal_list_is_missing() {
-    waiting_terminal_access_case(None).await;
+    waiting_terminal_access_case(TerminalChange::MissingApproval).await;
 }
 
-async fn waiting_terminal_access_case(hidden_at_send: Option<bool>) {
+#[tokio::test]
+async fn a_waiting_handover_proceeds_when_only_an_unlinked_terminal_changes() {
+    waiting_terminal_access_case(TerminalChange::Unlinked).await;
+}
+
+#[tokio::test]
+async fn waiting_handover_stops_when_live_terminal_access_cannot_be_checked() {
+    waiting_terminal_access_case(TerminalChange::Unavailable).await;
+}
+
+#[derive(Clone, Copy)]
+enum TerminalChange {
+    Visible,
+    Hidden,
+    Unlinked,
+    MissingApproval,
+    Unavailable,
+}
+
+async fn waiting_terminal_access_case(change: TerminalChange) {
+    let hidden_at_send = match change {
+        TerminalChange::MissingApproval => None,
+        TerminalChange::Hidden => Some(false),
+        TerminalChange::Visible | TerminalChange::Unlinked | TerminalChange::Unavailable => {
+            Some(true)
+        }
+    };
+
     let f = fixture_for("codex", "antigravity");
     (f.open)()
         .unwrap()
         .cancel_chat_handover(&f.handover)
         .unwrap();
     let registry = registry(Arc::clone(&f.open));
-    let terminal = f
-        .terminal(&registry, MainObjectOwner::Plan { id: f.plan.clone() })
-        .await;
+    let owner = match change {
+        TerminalChange::Unlinked => MainObjectOwner::Ticket {
+            id: f.unlinked.clone(),
+        },
+        _ => MainObjectOwner::Plan { id: f.plan.clone() },
+    };
+    let terminal = f.terminal(&registry, owner).await;
     if let Some(hidden) = hidden_at_send {
         registry.set_hidden_from_agents(&terminal, hidden).unwrap();
     }
@@ -477,6 +508,12 @@ async fn waiting_terminal_access_case(hidden_at_send: Option<bool>) {
         vec![Arc::new(from.clone()), Arc::new(to.clone())],
     )
     .unwrap();
+    let reader = if matches!(change, TerminalChange::Unavailable) {
+        Weak::new()
+    } else {
+        Arc::downgrade(&registry)
+    };
+    host.set_handover_terminal_source(terminal_source(reader));
     host.send(&f.chat, None, "Build it.", SendMode::Auto)
         .await
         .unwrap();
@@ -517,10 +554,17 @@ async fn waiting_terminal_access_case(hidden_at_send: Option<bool>) {
         .await
         .unwrap();
     assert_eq!(saved.phase, HandoverPhase::Waiting);
-    if let Some(hidden) = hidden_at_send {
+    if matches!(
+        change,
+        TerminalChange::Visible | TerminalChange::Hidden | TerminalChange::Unlinked
+    ) {
+        let hidden = hidden_at_send.unwrap();
         assert_eq!(registry.list_for_owners(&owners).is_empty(), hidden);
         registry.set_hidden_from_agents(&terminal, !hidden).unwrap();
-        assert_eq!(registry.list_for_owners(&owners).is_empty(), !hidden);
+        assert_eq!(
+            registry.list_for_owners(&owners).is_empty(),
+            !hidden || matches!(change, TerminalChange::Unlinked)
+        );
     }
     assert!(
         from.emit(EventKind::TurnEnded {
@@ -536,11 +580,41 @@ async fn waiting_terminal_access_case(hidden_at_send: Option<bool>) {
         row.waits.is_some() || row.phase == HandoverPhase::Accepted
     })
     .await;
-    registry.shutdown_all().await;
-
     let row = read();
-    assert_eq!(row.waits, Some(HandoverWait::Changed), "{row:?}");
-    assert!(row.refusal.as_deref().unwrap().contains("Terminal access"));
-    assert_eq!(row.draft, text);
-    assert!(to.opens().is_empty());
+    if matches!(change, TerminalChange::Unlinked) {
+        assert_eq!(row.phase, HandoverPhase::Accepted, "{row:?}");
+        assert_eq!(to.opens().len(), 1);
+    } else {
+        assert_eq!(row.waits, Some(HandoverWait::Changed), "{row:?}");
+        let expected = match change {
+            TerminalChange::Unavailable => "Terminal access could not be checked",
+            _ => "Terminal access",
+        };
+        assert!(
+            row.refusal.as_deref().unwrap().contains(expected),
+            "{row:?}"
+        );
+        assert_eq!(row.draft, text);
+        assert!(to.opens().is_empty());
+    }
+
+    if matches!(change, TerminalChange::Visible) {
+        // The notice covers this precise set of readable terminals.
+        let started = host
+            .start_handover_with_access(
+                &saved.id,
+                row.wait_revision,
+                terminal_source(Arc::downgrade(&registry))(),
+            )
+            .await
+            .unwrap();
+        assert!(started.waits.is_none(), "{started:?}");
+        until("the destination accepted the confirmed handoff", || {
+            read().phase == HandoverPhase::Accepted
+        })
+        .await;
+        assert_eq!(to.opens().len(), 1);
+    }
+
+    registry.shutdown_all().await;
 }

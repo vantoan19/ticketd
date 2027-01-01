@@ -2,7 +2,7 @@
 //! in memory, under the Stop marks, is what a write checks at its own moment.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use ticketd_core::today::is_planning_claim;
@@ -104,6 +104,8 @@ impl HandoverTurns {
     }
 }
 
+type TerminalAccessSource = dyn Fn() -> HandoverDesktopAccess + Send + Sync;
+
 /// Chats whose handover may be able to take its next step. A supervisor can't release
 /// or replace itself, so it says so here and the host looks. The saved record decides
 /// what happens, so a signal too many or too few in order never matters.
@@ -113,6 +115,7 @@ pub(crate) struct HandoverSignals {
     /// Why a destination's message was never tried, by handover, until it is saved.
     reasons: Mutex<HashMap<String, Reason>>,
     accounts: AccountApprovals,
+    terminal_access: OnceLock<Box<TerminalAccessSource>>,
     /// Chats given back whose supervisor still belongs to the destination.
     stale: Mutex<HashSet<String>>,
     /// The handover, by Chat, that a Stop of the person found waiting.
@@ -127,6 +130,7 @@ impl Default for HandoverSignals {
             receive: Mutex::new(Some(receive)),
             reasons: Mutex::default(),
             accounts: AccountApprovals::default(),
+            terminal_access: OnceLock::new(),
             stale: Mutex::default(),
             stopped: Mutex::default(),
         }
@@ -747,6 +751,18 @@ impl ChatHost {
         Some(problem.title(adapter.harness().name, false))
     }
 
+    /// Installs the desktop's live metadata reader before any handoffs are sent.
+    pub fn set_handover_terminal_source(
+        &self,
+        source: impl Fn() -> HandoverDesktopAccess + Send + Sync + 'static,
+    ) {
+        let _ = self
+            .inner_lifecycle()
+            .handovers
+            .terminal_access
+            .set(Box::new(source));
+    }
+
     async fn claim_and_open(
         &self,
         chat_id: &str,
@@ -757,6 +773,12 @@ impl ChatHost {
         let chat = chat_id.to_owned();
         let claimed = self
             .route_io(move |host| {
+                let access = host
+                    .inner_lifecycle()
+                    .handovers
+                    .terminal_access
+                    .get()
+                    .map(|source| source());
                 // A Stop since the step began wins over the claim.
                 if host.advice_stops().epoch(&chat) != stop_epoch
                     || host.inner_lifecycle().handovers.noted_stop(&chat).is_some()
@@ -767,9 +789,29 @@ impl ChatHost {
                     }
                     .into());
                 }
-                Ok(host.workspace()?.claim_chat_handover(&request)?)
+                let mut workspace = host.workspace()?;
+                match workspace.claim_chat_handover_with_access(&request, access.as_ref()) {
+                    Err(Error::HandoverWaits {
+                        why: HandoverWait::Changed,
+                        message,
+                    }) if access.is_some() => {
+                        // Bind the notice to what this claim actually observed.
+                        workspace.hold_chat_handover_with_access(
+                            &request.handover_id,
+                            HandoverWait::Changed,
+                            Some(&message),
+                            access.as_ref(),
+                        )?;
+                        Ok(None)
+                    }
+                    result => Ok(Some(result?)),
+                }
             })
             .await?;
+        let Some(claimed) = claimed else {
+            self.tell_supervisor(chat_id).await;
+            return Ok(());
+        };
         let Some(message_id) = claimed.message_id.clone() else {
             return Ok(());
         };

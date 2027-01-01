@@ -3,6 +3,8 @@
 //! core for the folder and records, the terminal channel for terminals and the
 //! connector broker for services. No output, content or account is read out.
 
+use std::sync::Weak;
+
 use serde::Serialize;
 use ticketd_connectors::reads::{ChatService, ReadBroker};
 use ticketd_core::{
@@ -92,6 +94,18 @@ pub(crate) fn terminal_observations(
             )
         })
         .collect()
+}
+
+/// Observe live access for the Chat host without keeping the registry alive.
+pub(crate) fn terminal_source(
+    registry: Weak<TerminalRegistry>,
+) -> impl Fn() -> HandoverDesktopAccess + Send + Sync {
+    move || HandoverDesktopAccess {
+        terminal_observations: registry
+            .upgrade()
+            .map(|registry| terminal_observations(&registry)),
+        ..HandoverDesktopAccess::default()
+    }
 }
 
 /// The connected services with their choices. Read this before core's read: a first

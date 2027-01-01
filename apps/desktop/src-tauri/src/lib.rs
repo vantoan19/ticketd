@@ -966,6 +966,7 @@ pub fn run() -> Result<(), tauri::Error> {
                         .map(std::path::PathBuf::from)
                 }),
             ));
+            chat.chats().set_handover_terminals(&terminal_registry);
             let connector_recovery = terminal_registry.open_workspace_fn()()
                 .and_then(|mut workspace| workspace.recover_connector_changes());
             let connectors = connector_ipc::broker(
