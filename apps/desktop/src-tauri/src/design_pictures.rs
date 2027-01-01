@@ -642,8 +642,7 @@ async fn draw(app: AppHandle, number: usize) {
         let mut tried = false;
         let second = match work {
             Work::Screen(job) => {
-                let picture =
-                    screen(&app, &mut window, &mut versions, &mut unsaved, &job).await;
+                let picture = screen(&app, &mut window, &mut versions, &mut unsaved, &job).await;
                 let mut queue = pictures.queue();
                 queue.answer(&job, &picture);
                 queue.second_window(number, started.elapsed())
