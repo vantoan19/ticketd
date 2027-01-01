@@ -236,7 +236,9 @@ async fn until_the_destination_has_the_message_the_chat_shows_who_works_in_it() 
         f.core().open_chat_handover(&id).unwrap().is_none()
     })
     .await;
-    assert_eq!(shown().await, source);
+    // No program runs now, and then no Chat names a model.
+    let (harness, account, _) = source;
+    assert_eq!(shown().await, (harness, account, None));
 
     let second = switch(&f, &id, "second").await;
     wait_until("the message reaches Claude Code", || {
@@ -327,7 +329,8 @@ async fn reviewed(
     (handover, go_on)
 }
 
-#[tokio::test(start_paused = true)]
+/// By the wall clock: a planning Turn runs on the app's own runtime, which has no other.
+#[tokio::test]
 async fn the_planning_turn_of_a_handoff_is_followed_through_a_busy_workspace() {
     let claude = FakeAdapter::claude();
     let f = Fixture::with_adapters(FakeAdapter::codex(), Some(claude.clone())).await;
@@ -343,20 +346,16 @@ async fn the_planning_turn_of_a_handoff_is_followed_through_a_busy_workspace() {
         )
         .await
         .unwrap();
-    settle().await;
+    let id = planning().chat_id;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     f.end_turn().await;
     wait_until("the first plan is made", || planning().state == "finished").await;
-    let id = planning().chat_id;
 
     let (_, go_on) = reviewed(&f, &id, "plan").await;
     f.chats
         .continue_handover(go_on(), Vec::new())
         .await
         .unwrap();
-    // Whoever follows the Turn cannot read the Workspace at first.
-    f.storage_locked.store(true, Ordering::SeqCst);
-    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-    f.storage_locked.store(false, Ordering::SeqCst);
     wait_until("the message is written", || {
         claude
             .written()
@@ -364,6 +363,10 @@ async fn the_planning_turn_of_a_handoff_is_followed_through_a_busy_workspace() {
             .any(|written| matches!(written, Written::Submit(_)))
     })
     .await;
+    // Longer than it takes whoever follows the Turn to look again.
+    f.storage_locked.store(true, Ordering::SeqCst);
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    f.storage_locked.store(false, Ordering::SeqCst);
     let submission = claude
         .written()
         .into_iter()
@@ -391,6 +394,7 @@ async fn the_planning_turn_of_a_handoff_is_followed_through_a_busy_workspace() {
         .continue_handover(go_on(), Vec::new())
         .await
         .unwrap();
+    assert_eq!(planning().state, "working");
     assert!(
         claude
             .emit(EventKind::TurnEnded {

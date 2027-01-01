@@ -457,6 +457,8 @@ impl Chats {
         });
     }
 
+    /// Waits for the end of the planning Turn that follows `earlier`. It goes on while
+    /// the Workspace can't be read, so a read that fails is tried again here too.
     async fn planning_turn_end(
         &self,
         host: &ticketd_chat_host::ChatHost,
@@ -466,21 +468,11 @@ impl Chats {
     ) -> Result<TurnEnd, HostError> {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(180);
         loop {
-            let workspace = self.workspace().map_err(planning_host_error)?;
-            if !workspace.planning_has_claim(chat_id, claim)? {
-                return Ok(TurnEnd::TakenOver);
-            }
-            if let Some(turn) = workspace.chat_latest_turn(chat_id)?
-                && earlier.as_ref() != Some(&turn.id)
-            {
-                match turn.state {
-                    ChatTurnState::Active => {}
-                    ChatTurnState::Completed => return Ok(TurnEnd::Finished),
-                    _ => {
-                        return Ok(TurnEnd::Failed {
-                            detail: turn.detail.unwrap_or_default(),
-                        });
-                    }
+            match self.ended_planning_turn(chat_id, claim, earlier.as_deref()) {
+                Ok(Some(end)) => return Ok(end),
+                Ok(None) => {}
+                Err(failure) => {
+                    tracing::debug!(code = %failure.code, "the planning Turn could not be read");
                 }
             }
             if tokio::time::Instant::now() >= deadline {
@@ -489,6 +481,28 @@ impl Chats {
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
+    }
+
+    fn ended_planning_turn(
+        &self,
+        chat_id: &str,
+        claim: &str,
+        earlier: Option<&str>,
+    ) -> Outcome<Option<TurnEnd>> {
+        let workspace = self.workspace()?;
+        if !workspace.planning_has_claim(chat_id, claim)? {
+            return Ok(Some(TurnEnd::TakenOver));
+        }
+        let turn = workspace
+            .chat_latest_turn(chat_id)?
+            .filter(|turn| earlier != Some(turn.id.as_str()));
+        Ok(turn.and_then(|turn| match turn.state {
+            ChatTurnState::Active => None,
+            ChatTurnState::Completed => Some(TurnEnd::Finished),
+            _ => Some(TurnEnd::Failed {
+                detail: turn.detail.unwrap_or_default(),
+            }),
+        }))
     }
 
     pub(crate) async fn stop_today_planning(&self, day: NaiveDate) -> Outcome<()> {
