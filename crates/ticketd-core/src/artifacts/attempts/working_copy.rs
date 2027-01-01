@@ -417,15 +417,26 @@ impl Workspace {
         Ok((folder, note))
     }
 
+    /// The digests of the Files of current, by name; none where there is no such Artifact.
+    fn current_digests(&self, artifact_id: &str) -> BTreeMap<String, String> {
+        self.artifact(artifact_id, None)
+            .map_or_else(|_| Vec::new(), |artifact| artifact.version.members)
+            .into_iter()
+            .map(|member| (member.name, member.sha256))
+            .collect()
+    }
+
     /// Whether a file that ticketd put into the folder, or took from it, is different
-    /// there now.
+    /// there now, from then and from current.
     pub(super) fn design_folder_changed(&self, scratchpad: &Path, artifact_id: &str) -> bool {
         let folder = copy_folder(scratchpad, artifact_id);
+        let current = self.current_digests(artifact_id);
         fs::symlink_metadata(&folder).is_ok_and(|found| found.is_dir())
             && read_copy_record(scratchpad, artifact_id).is_some_and(|kept| {
-                kept.files
-                    .iter()
-                    .any(|(name, digest)| path_digest(&folder.join(name)).as_ref() != Some(digest))
+                kept.files.iter().any(|(name, digest)| {
+                    let found = path_digest(&folder.join(name));
+                    found.as_ref() != Some(digest) && found.as_ref() != current.get(name)
+                })
             })
     }
 
@@ -1035,6 +1046,7 @@ impl Workspace {
         copy_keys(scratchpad).iter().any(|key| {
             // A record that cannot be read vouches for no file.
             let record = read_copy_record(scratchpad, key).unwrap_or_default();
+            let current = self.current_digests(key);
             let Ok(entries) = fs::read_dir(copy_folder(scratchpad, key)) else {
                 // Cleared already, or unreadable: then removing it could lose work.
                 return copy_folder(scratchpad, key).exists();
@@ -1055,6 +1067,7 @@ impl Workspace {
                     || record.disputed.contains_key(name)
                     || found.as_ref() != record.files.get(name)
                         && found.as_ref() != record.ignored.get(name)
+                        && found.as_ref() != current.get(name)
             })
         })
     }

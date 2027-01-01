@@ -5,8 +5,9 @@
 use std::fs;
 
 use ticketd_core::{
-    ChatObservation, ChatSubmissionIntent, ChatTurnState, DesignAnswer, DesignAsked, DesignChanges,
-    DesignCommand, DesignPartFound, DesignQuestion, DiscussionSource, Error, FileLocator,
+    ArtifactRevision, ArtifactSource, ChatObservation, ChatSubmissionIntent, ChatTurnState,
+    DesignAnswer, DesignAsked, DesignChanges, DesignCommand, DesignPartFound, DesignQuestion,
+    DiscussionSource, Error, FileLocator, NewArtifactMember,
 };
 
 use ticketd_core::sync::AttachmentDownload;
@@ -40,6 +41,35 @@ impl Sent {
             .workspace
             .design_questions(&self.design.id)
             .unwrap()
+    }
+
+    /// A message the person typed in the Chat, delivered in turn `turn`.
+    fn types(&mut self, turn: &str, words: &str) {
+        let attempt = format!("attempt-{turn}");
+        let chat = self.desk.chat.clone();
+        let message = self
+            .desk
+            .workspace
+            .save_chat_input(Some(&attempt), &chat, words)
+            .unwrap();
+        self.desk
+            .workspace
+            .record_chat_submission(&chat, &message.id, &attempt, ChatSubmissionIntent::NewTurn)
+            .unwrap();
+        self.observe(vec![
+            ChatObservation::SubmissionAcknowledged {
+                attempt_id: attempt.clone(),
+            },
+            ChatObservation::TurnStarted {
+                turn_id: turn.into(),
+                native_turn_id: None,
+                origin: None,
+            },
+            ChatObservation::SubmissionProcessing {
+                attempt_id: attempt,
+                turn_id: turn.into(),
+            },
+        ]);
     }
 
     fn first_screen(&mut self) -> String {
@@ -334,4 +364,46 @@ fn a_question_crosses_sync_and_back_as_a_question() {
 
     assert!(!sent.questions()[0].open);
     assert_eq!(sent.questions()[0].question, QUESTION);
+}
+
+#[test]
+fn what_was_saved_with_artifact_revise_does_not_hold_a_question_back() {
+    let mut sent = sent();
+    sent.change_and_save("1");
+    sent.say_and_end("1", "Done", ChatTurnState::Completed);
+    // Words typed in the Chat: the folder is only for reading.
+    sent.types("3", "Make it bigger still");
+    let opened = sent.open("3");
+    assert!(!opened.may_save);
+    fs::write(opened.folder.join("bag.html"), "<p>biggest</p>").unwrap();
+    let question = sent.question(None, None, "ask");
+    let refused = sent.ask("3", question.clone()).unwrap_err().to_string();
+    assert!(refused.contains("save first"), "{refused}");
+
+    let current = sent.desk.workspace.artifact(&sent.design.id, None).unwrap();
+    let list = sent.desk.dir.path().join("v1/ticketd-design.json");
+    let member = |name: &str, role: &str, path| NewArtifactMember {
+        name: Some(name.into()),
+        role: role.into(),
+        source: ArtifactSource::Path(path),
+    };
+    sent.desk
+        .workspace
+        .revise_artifact(
+            "revise",
+            &sent.design.id,
+            ArtifactRevision {
+                expected_version_id: current.current_version_id,
+                members: vec![
+                    member("ticketd-design.json", "design", list),
+                    member("bag.html", "page", opened.folder.join("bag.html")),
+                ],
+                primary: Some("bag.html".into()),
+                agent: None,
+                note: None,
+            },
+        )
+        .unwrap();
+
+    sent.ask("3", question).unwrap();
 }
