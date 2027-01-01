@@ -1130,3 +1130,35 @@ fn a_request_without_a_result_gives_its_comments_back() {
     sent.say_and_end("2", "The total is already big.", ChatTurnState::Completed);
     assert_eq!(sent.held(), []);
 }
+
+#[test]
+fn typed_words_taken_back_while_they_wait_leave_no_comment() {
+    let mut desk = desk();
+    let design = desk.artifact("checkout", ArtifactType::Design);
+    let changes = DesignChanges {
+        artifact_id: design.id.clone(),
+        version_id: design.version.id.clone(),
+        words: Some("Let people pay later".into()),
+        ..DesignChanges::default()
+    };
+    desk.workspace
+        .prepare_design_changes("ask", &desk.chat, &changes)
+        .unwrap();
+    let queued = desk
+        .workspace
+        .save_chat_input(Some("ask"), &desk.chat, "Let people pay later")
+        .unwrap();
+    assert_eq!(desk.open_comments(&design), 1);
+
+    desk.workspace
+        .withdraw_chat_input(&desk.chat, &queued.id)
+        .unwrap();
+
+    // Nothing reached anybody: not open, and not among the resolved either.
+    let left = desk
+        .workspace
+        .discussions(&DiscussionSource::artifact(&design.id), true, 50, 0)
+        .unwrap()
+        .discussions;
+    assert!(left.is_empty(), "{left:?}");
+}

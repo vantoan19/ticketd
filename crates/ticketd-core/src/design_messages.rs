@@ -983,19 +983,25 @@ fn share_answer(conn: &Connection, request_id: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// The person took an answer back before it was sent: its question stands again.
+/// The person took their words back before they were sent: an answer's question stands
+/// again, and the comment made of typed words goes with its message.
 pub(crate) fn taken_back(conn: &Connection, message_id: &str) -> Result<(), Error> {
-    let questions: Vec<String> = conn
+    let comments: Vec<(String, String)> = conn
         .prepare_cached(
-            "SELECT c.discussion_id FROM design_messages m
+            "SELECT c.discussion_id, m.purpose FROM design_messages m
              JOIN design_message_comments c ON c.request_id = m.request_id
-             WHERE m.message_id = ?1 AND m.purpose = 'answer'",
+             WHERE m.message_id = ?1 AND m.purpose IN ('answer', 'ask')",
         )?
-        .query_map([message_id], |row| row.get(0))?
+        .query_map([message_id], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<Result<_, _>>()?;
-    for discussion_id in questions {
-        if crate::discussions::exists(conn, &discussion_id)? {
+    for (discussion_id, purpose) in comments {
+        if !crate::discussions::exists(conn, &discussion_id)? {
+            continue;
+        }
+        if purpose == "answer" {
             crate::discussions::set_resolved(conn, &discussion_id, false)?;
+        } else {
+            crate::discussions::take_away(conn, &discussion_id)?;
         }
     }
     Ok(())
