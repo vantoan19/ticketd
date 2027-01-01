@@ -41,7 +41,7 @@ export function attribution(
 
 /** A compact row's step can identify its workflow without reading a full Ticket. */
 export function ticketWorkflowColumns(
-  ticket: BrowseTicket,
+  ticket: Pick<BrowseTicket, "project_id" | "project_status" | "place">,
   projects: readonly Project[],
   workspaceStatuses: readonly ProjectStatusColumn[],
   workflows?: readonly Workflow[],

@@ -20,7 +20,15 @@ import type { BulkEdit } from "./useBulkEdit";
  * each ticket's default for that kind.
  */
 export function bulkStatusOptions(
-  selected: readonly BrowseTicket[],
+  selected: readonly Pick<
+    BrowseTicket,
+    | "reference"
+    | "status"
+    | "project_status"
+    | "project_id"
+    | "source"
+    | "place"
+  >[],
   count: number,
   projects: readonly Project[],
   workspaceStatuses: readonly ProjectStatusColumn[],
