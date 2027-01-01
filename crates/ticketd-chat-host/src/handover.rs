@@ -519,6 +519,13 @@ impl ChatHost {
                         && reason == account::CLAUDE_ACCOUNT_CHANGED)
             });
             let accounts = &host.inner_lifecycle().handovers.accounts;
+            if ticketd_core::handover_has_broader_permission(&handover.to)
+                || !accounts.contains(&handover.chat_id, &id)
+            {
+                // The preflight checked the original approval. A second probe
+                // may disagree; keep the saved proof for the dispatch check.
+                return Ok(None);
+            }
             if !changed && handover.waits != Some(HandoverWait::SignIn) {
                 // A Start for a stopped Turn or moved folder agrees to that remedy.
                 // A different login must be disclosed before it can be approved.

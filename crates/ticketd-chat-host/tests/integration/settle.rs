@@ -36,6 +36,8 @@ pub async fn settle(host: &ChatHost) {
 pub async fn hold(host: &ChatHost, path: &Path, request: BeginHandover) -> ChatHandover {
     let mut core = Workspace::open(path).unwrap();
     let handover = core.begin_chat_handover(&request).unwrap();
+    core.hold_chat_handover(&handover.id, HandoverWait::Reopened, None)
+        .unwrap();
     if let Some(binding) =
         ticketd_chat_host::test_hooks::approve_handover_fixture_account(host, &handover)
             .await
@@ -51,8 +53,6 @@ pub async fn hold(host: &ChatHost, path: &Path, request: BeginHandover) -> ChatH
             )
             .unwrap();
     }
-    core.hold_chat_handover(&handover.id, HandoverWait::Reopened, None)
-        .unwrap();
     host.notify_changed(&request.chat_id).await.unwrap();
     settle(host).await;
     if request.timing == HandoverTiming::Stop {
