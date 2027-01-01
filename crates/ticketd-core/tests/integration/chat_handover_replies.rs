@@ -409,6 +409,22 @@ fn a_reply_the_new_agent_may_not_have_is_withheld_from_everything() {
 }
 
 #[test]
+fn a_reply_from_an_adviser_who_is_gone_is_withheld() {
+    let mut c = chat();
+    c.reviewer_may_ask_security();
+    let advice = c.builder_asks();
+    let (reviewer, security) = (c.f.reviewer.clone(), c.f.security.clone());
+    c.security_answers(&advice, MARKER);
+    c.hand_over(&reviewer);
+    assert!(!withheld(&c.standings()), "{:?}", c.standings());
+
+    c.f.workspace.delete_automation_agent(&security).unwrap();
+
+    assert!(withheld(&c.standings()), "{:?}", c.standings());
+    assert!(!c.send(None, "And refunds?").contains(MARKER));
+}
+
+#[test]
 fn after_a_cancel_the_one_who_asked_gets_it_once() {
     let mut c = chat();
     let advice = c.builder_asks();
