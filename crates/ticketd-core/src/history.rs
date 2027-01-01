@@ -147,6 +147,13 @@ pub struct HistoryEntry {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_agent: Option<String>,
+    /// Names of the ticket types on each side of a `type` change. The values are their IDs.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_type: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_type: Option<String>,
     /// The field of a `field:<id>` change.
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -510,6 +517,15 @@ pub(crate) fn current_status_origin(
         .flatten())
 }
 
+pub(crate) fn type_names_sql(row: &str) -> String {
+    format!(
+        "CASE WHEN {row}.kind = 'type' THEN
+             (SELECT name FROM ticket_types WHERE id = {row}.from_value) END,
+         CASE WHEN {row}.kind = 'type' THEN
+             (SELECT name FROM ticket_types WHERE id = {row}.to_value) END"
+    )
+}
+
 pub(crate) fn read(connection: &Connection, ticket_id: &str) -> Result<Vec<HistoryEntry>, Error> {
     let origin = crate::provenance::projection(
         crate::provenance::Kind::Status,
@@ -517,6 +533,7 @@ pub(crate) fn read(connection: &Connection, ticket_id: &str) -> Result<Vec<Histo
         "h.ticket_id",
     );
     let field = crate::fields::history_sql("h");
+    let type_names = type_names_sql("h");
     let mut statement = connection.prepare_cached(&format!(
         "SELECT h.kind, h.from_value, h.to_value, h.timestamp, h.editing_agent,
                 CASE WHEN h.origin_id IS NOT NULL THEN {origin} END,
@@ -532,7 +549,7 @@ pub(crate) fn read(connection: &Connection, ticket_id: &str) -> Result<Vec<Histo
                 CASE WHEN h.kind = 'assigned_agent' THEN
                     (SELECT name FROM automation_agents a WHERE a.id = h.to_value)
                 END,
-                {field}
+                {field}, {type_names}
            FROM (
                 SELECT h.number, h.ticket_id, h.kind, h.from_value, h.to_value, h.timestamp,
                        h.editing_agent, CASE WHEN h.sync_snapshot = 0 THEN h.origin_id END AS origin_id,
@@ -567,6 +584,8 @@ pub(crate) fn read(connection: &Connection, ticket_id: &str) -> Result<Vec<Histo
                 from_agent: row.get(8)?,
                 to_agent: row.get(9)?,
                 field: row.get(10)?,
+                from_type: row.get(11)?,
+                to_type: row.get(12)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
