@@ -498,3 +498,7 @@ button.talk-chapter:is(:hover, [data-marked]) {
     animation: none;
   }
 }
+
+.design-talk-recovery {
+  padding: 8px 12px;
+}

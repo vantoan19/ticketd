@@ -3,6 +3,7 @@
  * then show what both make together and ask only where both changed the same thing.
  */
 import {
+  useCallback,
   useEffect,
   useId,
   useMemo,
@@ -51,6 +52,7 @@ export function NewerDesign({
   view,
   onLater,
   onSaved,
+  onFocusTarget,
   children,
 }: {
   /** The viewer of the version that is current. */
@@ -60,6 +62,7 @@ export function NewerDesign({
   view: ArtifactView;
   onLater: () => void;
   onSaved: (artifactId: string, versionId: string) => void;
+  onFocusTarget?: ((element: HTMLElement | null) => void) | undefined;
 }) {
   const attemptId = detail?.id ?? "";
   const [shownAttempt, setShownAttempt] = useState(attemptId);
@@ -86,6 +89,20 @@ export function NewerDesign({
   }
   const apply = useRef<HTMLButtonElement>(null);
   const panelElement = useRef<HTMLElement>(null);
+  const setApply = useCallback(
+    (button: HTMLButtonElement | null) => {
+      apply.current = button;
+      onFocusTarget?.(button);
+    },
+    [onFocusTarget],
+  );
+  const setPanel = useCallback(
+    (panel: HTMLElement | null) => {
+      panelElement.current = panel;
+      onFocusTarget?.(panel);
+    },
+    [onFocusTarget],
+  );
   const review = (open: boolean) => {
     flushSync(() => setCombining(open));
     (open ? panelElement.current : apply.current)?.focus();
@@ -122,6 +139,11 @@ export function NewerDesign({
     artifactAttempts.openCombinedPreview,
   );
 
+  // The preview hook keeps its previous session while another one opens.
+  const preview =
+    combined && result.screens.get("all") === combined.candidate
+      ? result.session
+      : null;
   const wrote = useWrote();
   // One ID for one intent, so that trying again after a lost reply returns it.
   const request = useRef({ intent: "", id: "" });
@@ -170,7 +192,7 @@ export function NewerDesign({
           label: "Apply to current",
           node: (
             <Button
-              ref={apply}
+              ref={setApply}
               size="compact"
               disabled={busy}
               onClick={() => review(true)}
@@ -204,7 +226,7 @@ export function NewerDesign({
   const open = combined?.choices.filter((choice) => !choice.chosen).length;
   const panel = detail && combining && combined && (
     <CanvasPanel
-      ref={panelElement}
+      ref={setPanel}
       title="Preview combined changes"
       onClose={() => review(false)}
     >
@@ -246,6 +268,16 @@ export function NewerDesign({
         ))}
       </div>
       {problem && <FailureAlert size="compact" failure={problem} />}
+      {!preview && result.failed && (
+        <FailureAlert
+          size="compact"
+          failure={describeFailure(
+            new Error("The preview could not be opened."),
+            "preview the combined changes",
+          )}
+          onRetry={result.retry}
+        />
+      )}
       <footer className="combine-end">
         <Button variant="ghost" size="compact" onClick={() => review(false)}>
           Back
@@ -253,7 +285,7 @@ export function NewerDesign({
         <Button
           size="compact"
           busy={busy}
-          disabled={!ready || open !== 0}
+          disabled={!ready || !preview || open !== 0}
           onClick={() =>
             void save(`${current}/${combined.candidate}`, {
               kind: "combined",
@@ -275,7 +307,7 @@ export function NewerDesign({
       combined && {
         shown: {
           design: combined.design,
-          session: result.session,
+          session: preview,
           pictureOf: (id: string) => {
             const side = combined.whole[id];
             const screen =

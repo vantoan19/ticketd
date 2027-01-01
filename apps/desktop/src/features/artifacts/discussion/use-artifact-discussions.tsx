@@ -138,7 +138,11 @@ export function useArtifactDiscussions({
   timeLine?: boolean;
   /** Set in a tab, which can be kept mounted out of view. The panel covers its preview,
       the button is an icon, and the way back from a Chat is left to the page. */
-  tab?: { active: boolean; beside?: boolean };
+  tab?: {
+    active: boolean;
+    beside?: boolean;
+    onReviewSave?: (() => void) | undefined;
+  };
 }) {
   const narrow = oneAtATime || (tab !== undefined && !tab.beside);
   const returns = tab === undefined;
@@ -836,6 +840,7 @@ export function useArtifactDiscussions({
           (requestId) => discussions.setResolved(id, resolved, requestId),
         )
       }
+      onReviewSave={tab?.onReviewSave}
       doing={(chatId) => atWork.get(chatId)}
       answer={
         closed

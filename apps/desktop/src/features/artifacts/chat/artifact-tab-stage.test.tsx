@@ -369,11 +369,17 @@ test("the open Design tab offers the competing save and commits only the chosen 
     missing: [],
     version_id: null,
   };
+  const older = {
+    ...attempt,
+    id: "older-attempt",
+    starting_version_id: "version-2",
+    agent: "Earlier designer",
+  };
   let current = 3;
-  let pending = false;
-  const finish = vi.fn((_args: unknown) => {
+  let pending: (typeof attempt)[] = [];
+  const finish = vi.fn<(args: unknown) => unknown>(() => {
     current = 5;
-    pending = false;
+    pending = [older];
     return {
       status: "saved",
       artifact_id: artifactView.id,
@@ -394,17 +400,39 @@ test("the open Design tab offers the competing save and commits only the chosen 
       };
     if (command === "artifact_versions") return [];
     if (command === "artifact_design") return { status: "none" };
-    if (command === "artifact_attempts") return pending ? [attempt] : [];
-    if (command === "artifact_attempt")
-      return { ...attempt, design, chat: null, parts: [], files: [] };
-    if (command === "combine_artifact_attempt") {
-      const chosen = (args as { decisions: { button?: string } }).decisions
-        .button;
+    if (command === "artifact_attempts") return pending;
+    if (command === "artifact_attempt") {
+      const read = (args as { id: string }).id;
       return {
-        current_version_id: "version-4",
-        current_number: 4,
+        ...(read === older.id ? older : attempt),
+        design,
+        chat: null,
+        parts: [],
+        files: [],
+      };
+    }
+    if (command === "open_artifact_combined_preview") {
+      const token = "a".repeat(64);
+      return {
+        url: `http://127.0.0.1:4000/p/${token}/pay.html`,
+        origin: "http://127.0.0.1:4000",
+        token,
+        nonce: token,
+        linkNonce: token,
+        pages: ["pay.html"],
+      };
+    }
+    if (command === "combine_artifact_attempt") {
+      const { decisions, id } = args as {
+        id: string;
+        decisions: { button?: string };
+      };
+      const chosen = decisions.button;
+      return {
+        current_version_id: `version-${current}`,
+        current_number: current,
         current_agent: "Mira",
-        starting_number: 3,
+        starting_number: id === older.id ? 2 : 3,
         candidate: chosen ?? "unresolved",
         choices: [
           {
@@ -435,10 +463,38 @@ test("the open Design tab offers the competing save and commits only the chosen 
   await screen.findByRole("button", { name: "Version 3" });
   expect(screen.queryByRole("button", { name: "Apply to current" })).toBeNull();
 
-  pending = true;
+  pending = [attempt, older];
   current = 4;
   act(() => signal.change());
+  await screen.findByRole("button", { name: "Apply to current" });
+  await user.click(screen.getByRole("button", { name: "Dismiss" }));
+  await screen.findByText(/Earlier designer worked from v2/);
+  await user.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(screen.queryByRole("button", { name: "Apply to current" })).toBeNull();
+
+  const more = screen.getByRole("button", { name: "More" });
+  more.focus();
+  await user.keyboard("{Enter}");
+  const review = await screen.findByRole("menuitem", {
+    name: "Review competing saves",
+  });
+  review.focus();
+  await user.keyboard("{Enter}");
   const apply = await screen.findByRole("button", { name: "Apply to current" });
+  await waitFor(() => expect(document.activeElement).toBe(apply));
+
+  await user.click(screen.getByRole("button", { name: "Discussion" }));
+  await screen.findByRole("complementary", { name: "Discussion" });
+  const reviewSave = screen.getByRole("button", {
+    name: "Review competing saves",
+  });
+  reviewSave.focus();
+  await user.keyboard("{Enter}");
+  expect(
+    screen.queryByRole("complementary", { name: "Discussion" }),
+  ).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(apply));
+
   screen.getByRole("button", { name: "Make a separate alternative" });
   screen.getByRole("button", { name: "Version 4" });
   apply.focus();
@@ -481,5 +537,7 @@ test("the open Design tab offers the competing save and commits only the chosen 
     }),
   );
   await screen.findByRole("button", { name: "Version 5" });
-  expect(screen.queryByRole("button", { name: "Apply to current" })).toBeNull();
+  await screen.findByText(
+    /Mira saved v5 while Earlier designer worked from v2/,
+  );
 });

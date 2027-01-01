@@ -16,12 +16,16 @@ export const DesignMenu = forwardRef<
     size?: "icon-compact" | undefined;
     onDetails: () => void;
     onFavorite: () => void;
+    onReviewSave?: (() => void) | undefined;
     /** Absent where there is no other version to compare with. */
     compare?: { on: boolean; run: () => void } | undefined;
   }
->(function DesignMenu({ favorite, size, onDetails, onFavorite, compare }, ref) {
-  // Details takes the focus itself, so it opens once the menu has let go.
-  const details = useRef(false);
+>(function DesignMenu(
+  { favorite, size, onDetails, onFavorite, onReviewSave, compare },
+  ref,
+) {
+  // These actions take focus themselves, once the menu has let go.
+  const afterClose = useRef<(() => void) | null>(null);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -32,13 +36,14 @@ export const DesignMenu = forwardRef<
       <DropdownMenuContent
         align="end"
         onCloseAutoFocus={(event) => {
-          if (!details.current) return;
-          details.current = false;
+          const action = afterClose.current;
+          if (!action) return;
+          afterClose.current = null;
           event.preventDefault();
-          onDetails();
+          action();
         }}
       >
-        <DropdownMenuItem onSelect={() => (details.current = true)}>
+        <DropdownMenuItem onSelect={() => (afterClose.current = onDetails)}>
           <DesktopIcon name="PanelRight" />
           Details
         </DropdownMenuItem>
@@ -46,6 +51,14 @@ export const DesignMenu = forwardRef<
           <DesktopIcon name="Star" />
           {favorite ? "Remove favorite" : "Add favorite"}
         </DropdownMenuItem>
+        {onReviewSave && (
+          <DropdownMenuItem
+            onSelect={() => (afterClose.current = onReviewSave)}
+          >
+            <DesktopIcon name="GitMerge" />
+            Review competing saves
+          </DropdownMenuItem>
+        )}
         {compare && (
           <DropdownMenuItem onSelect={compare.run}>
             <DesktopIcon name="Columns2" />
