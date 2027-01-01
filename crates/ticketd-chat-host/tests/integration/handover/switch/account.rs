@@ -1,0 +1,147 @@
+use ticketd_chat_host::{HarnessAdapter, Inspection, LoginState};
+use ticketd_core::{
+    BeginHandover, HandoverPhase, HandoverTiming, HandoverTo, HandoverWait, SendHandover,
+};
+
+use super::super::{sent_with, settle};
+use super::{Three, agents, submissions};
+use crate::settle::sign_out;
+
+fn opening(h: &Three, to: HandoverTo, timing: HandoverTiming) -> SendHandover {
+    sent_with(
+        BeginHandover {
+            cancel_restart: None,
+            request_id: "review-handoff-account".into(),
+            chat_id: h.f.chat.clone(),
+            to,
+            timing,
+        },
+        "Review the change.",
+    )
+}
+
+#[tokio::test(start_paused = true)]
+async fn agent_only_handoff_to_codex_uses_its_approved_login() {
+    for next in [Some("subscription-a"), Some("subscription-b"), None] {
+        let h = Three::new("claude-code");
+        h.codex.set_usage_identity(Some("subscription-a"));
+        let reviewer = h.agent("Reviewer", "codex", "REVIEWER");
+        h.f.send("Finish the current task.").await;
+        let running = h.takes("claude-code").await;
+        let request = opening(&h, agents::to(&reviewer, None), HandoverTiming::AfterTurn);
+        let row = h.f.host.send_handover(request.clone()).await.unwrap();
+        assert_eq!(row.phase, HandoverPhase::Waiting);
+        assert_eq!(row.to.harness, "codex");
+
+        h.codex.set_usage_identity(next);
+        if next.is_none() {
+            sign_out(&h.codex).await;
+        }
+        assert_eq!(h.f.host.send_handover(request).await.unwrap().id, row.id);
+        h.ends("claude-code", running).await;
+        h.f.host.check_handover(&h.f.chat).await.unwrap();
+        settle(&h.f.host).await;
+
+        match next {
+            Some("subscription-a") => {
+                assert_eq!(h.phase(&row.id), HandoverPhase::Accepted);
+                assert_eq!(submissions(&h.codex).len(), 1);
+                assert_eq!(submissions(&h.codex)[0].text, "Review the change.");
+            }
+            changed => {
+                assert!(submissions(&h.codex).is_empty());
+                assert_eq!(h.harness(), "claude-code");
+                let held = h.f.core().chat_handover(&row.id).unwrap();
+                assert_eq!(
+                    held.waits,
+                    Some(if changed.is_none() {
+                        HandoverWait::SignIn
+                    } else {
+                        HandoverWait::Changed
+                    })
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn agent_only_handoff_away_from_codex_needs_no_source_login_probe() {
+    let h = Three::new("codex");
+    let reviewer = h.agent("Reviewer", "claude-code", "REVIEWER");
+    sign_out(&h.codex).await;
+    let row =
+        h.f.host
+            .send_handover(opening(
+                &h,
+                agents::to(&reviewer, None),
+                HandoverTiming::Now,
+            ))
+            .await
+            .unwrap();
+    h.f.host.check_handover(&h.f.chat).await.unwrap();
+    settle(&h.f.host).await;
+
+    assert_eq!(h.codex.handover_account_probes(), 0);
+    assert_eq!(row.to.harness, "claude-code");
+    assert_eq!(submissions(&h.claude).len(), 1);
+    assert_eq!(submissions(&h.claude)[0].text, "Review the change.");
+}
+
+fn codex_switch(h: &Three) -> SendHandover {
+    opening(
+        h,
+        HandoverTo {
+            harness: Some("codex".into()),
+            ..HandoverTo::default()
+        },
+        HandoverTiming::Now,
+    )
+}
+
+#[tokio::test(start_paused = true)]
+async fn system_codex_subscription_without_a_personal_identity_waits_for_confirmation() {
+    let h = Three::new("claude-code");
+    // Codex reports SignedIn with no handoff identity when only the workspace is known.
+    h.codex.set_usage_identity(None);
+    let row = h.f.host.send_handover(codex_switch(&h)).await.unwrap();
+    h.f.host.check_handover(&h.f.chat).await.unwrap();
+    settle(&h.f.host).await;
+
+    for _ in 0..2 {
+        assert!(h.codex.opens().is_empty());
+        assert_eq!(
+            h.f.core().chat_handover(&row.id).unwrap().waits,
+            Some(HandoverWait::Changed)
+        );
+        h.f.host.start_handover(&row.id).await.unwrap();
+        h.f.host.check_handover(&h.f.chat).await.unwrap();
+        settle(&h.f.host).await;
+    }
+
+    h.codex.set_usage_identity(Some("subscription-a"));
+    h.f.host.check_handover(&h.f.chat).await.unwrap();
+    assert!(submissions(&h.codex).is_empty());
+    h.f.host.start_handover(&row.id).await.unwrap();
+    h.f.host.check_handover(&h.f.chat).await.unwrap();
+    settle(&h.f.host).await;
+    assert_eq!(h.phase(&row.id), HandoverPhase::Accepted);
+    assert_eq!(submissions(&h.codex).len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn system_codex_non_subscription_login_needs_no_subscription_identity() {
+    let h = Three::new("claude-code");
+    h.codex.set_usage_identity(None);
+    let mut inspection = h.codex.inspect().await;
+    if let Inspection::Installed { ref mut login, .. } = inspection {
+        *login = LoginState::NonSubscription;
+    }
+    h.codex.set_inspection(inspection);
+    let row = h.f.host.send_handover(codex_switch(&h)).await.unwrap();
+    h.f.host.check_handover(&h.f.chat).await.unwrap();
+    settle(&h.f.host).await;
+
+    assert_eq!(h.phase(&row.id), HandoverPhase::Accepted);
+    assert_eq!(submissions(&h.codex).len(), 1);
+}

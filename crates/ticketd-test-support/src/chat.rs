@@ -65,6 +65,7 @@ pub struct FakeAdapter {
 struct State {
     inspection: Inspection,
     usage_identity: Option<String>,
+    handover_account_probes: usize,
     capabilities: Capabilities,
     attachment_refusal: Option<Refusal>,
     image_input: Option<bool>,
@@ -169,7 +170,9 @@ impl FakeAdapter {
             runtime_dropped: watch::channel(()).0,
             state: Arc::new(Mutex::new(State {
                 inspection,
-                usage_identity: None,
+                usage_identity: (harness.key.as_str() == "codex")
+                    .then(|| "fake-codex-subscription".to_owned()),
+                handover_account_probes: 0,
                 capabilities,
                 attachment_refusal: None,
                 image_input: None,
@@ -249,6 +252,10 @@ impl FakeAdapter {
 
     pub fn set_usage_identity(&self, identity: Option<&str>) {
         self.state().usage_identity = identity.map(str::to_owned);
+    }
+
+    pub fn handover_account_probes(&self) -> usize {
+        self.state().handover_account_probes
     }
 
     pub fn set_inspection(&self, inspection: Inspection) {
@@ -581,6 +588,16 @@ impl HarnessAdapter for FakeAdapter {
             identity: self.state().usage_identity.clone(),
             ..HarnessUsage::empty(UsageState::NotReported)
         }
+    }
+
+    async fn probe_handover_account(&self) -> (LoginState, Option<String>) {
+        let mut state = self.state();
+        state.handover_account_probes += 1;
+        let login = match state.inspection {
+            Inspection::Installed { login, .. } => login,
+            _ => LoginState::Unknown,
+        };
+        (login, state.usage_identity.clone())
     }
 
     async fn options(&self) -> Result<HarnessOptions, String> {
