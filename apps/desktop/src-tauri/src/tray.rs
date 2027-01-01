@@ -309,8 +309,18 @@ pub fn apply_preferences(app: &AppHandle) {
     sync(app);
 }
 
-/// Idempotently creates, updates, or removes the system tray icon to match current state.
+/// Brings the system tray icon up to date, on the main thread: async commands and tasks
+/// call this too, and macOS quits an app that changes its menu bar item anywhere else.
+/// Called on the main thread, it runs at once.
 pub fn sync(app: &AppHandle) {
+    let handle = app.clone();
+    if let Err(error) = app.run_on_main_thread(move || render(&handle)) {
+        tracing::warn!(%error, "could not update the system tray icon");
+    }
+}
+
+/// Idempotently creates, updates, or removes the system tray icon to match current state.
+fn render(app: &AppHandle) {
     let prefs = crate::quick_capture_prefs::current(app);
     let (overview, main_hidden, chat_keeps_running, last_rendered) = app
         .try_state::<TrayState>()

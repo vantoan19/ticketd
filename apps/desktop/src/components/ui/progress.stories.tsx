@@ -56,6 +56,7 @@ const labels: Record<StatusDotTone, string> = {
   positive: "Connected",
   attention: "Needs attention",
   monitoring: "Monitoring",
+  recording: "Recording",
 };
 
 const meta = {

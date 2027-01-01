@@ -16,13 +16,15 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Kbd } from "@/components/ui/kbd";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { StatusDot } from "@/components/ui/status-dot";
+import { useContextMenuGuard } from "@/app/use-context-menu-guard";
 import { DraftPropertyPicker } from "@/features/tickets/DraftPropertyPicker";
 import { useTextareaHash } from "@/features/whiteboards/use-hash-tags";
 import type { NoteTagChoice } from "@/features/whiteboards/note-tags";
 import type { Project } from "@/lib/api/client";
-import { failureText } from "@/lib/api/describe-failure";
+import { describeFailure, failureText } from "@/lib/api/describe-failure";
 import type { Plan } from "@/lib/api/plans";
 import { loadPreferences } from "@/lib/preferences";
+import { useWaitingDelay } from "@/lib/waiting";
 import {
   defaultQuickCaptureClient,
   formatByteSize,
@@ -32,8 +34,11 @@ import {
   type QuickCaptureClient,
   type QuickCaptureOpenEvent,
 } from "./client";
+import type { DisplayRecording } from "./display-capture";
+import { RecordingBar } from "./RecordingBar";
 import "./quick-capture.css";
 
+/** An image, or a recording, which previews from an object URL. */
 type StagedImage = {
   id: string;
   filename: string;
@@ -42,6 +47,69 @@ type StagedImage = {
   previewUrl: string;
   byteSize: number;
 };
+
+const isVideo = (file: { mimeType: string }) =>
+  file.mimeType.startsWith("video/");
+
+const VIDEO_TYPES: Record<string, string> = {
+  mp4: "video/mp4",
+  m4v: "video/mp4",
+  mov: "video/quicktime",
+  webm: "video/webm",
+};
+
+/**
+ * The image or video type of a file, or null when it is neither. A video goes by
+ * its extension, as the saved file does: other kinds could not be played.
+ */
+function mediaType(file: File): string | null {
+  if (file.type.startsWith("image/")) return file.type;
+  const extension = /\.(\w+)$/.exec(file.name)?.[1]?.toLowerCase() ?? "";
+  if (/^(png|jpe?g|webp|gif|bmp|avif)$/.test(extension)) return "image/png";
+  return VIDEO_TYPES[extension] ?? null;
+}
+
+/** "2 images", or "2 files" once a recording is among them. */
+function countWords(files: StagedImage[]): string {
+  const noun = files.some(isVideo) ? "file" : "image";
+  return `${files.length} ${noun}${files.length === 1 ? "" : "s"}`;
+}
+
+/**
+ * The page's own capture says in plain words what stopped it. The web engine's
+ * errors do not, so they are said for it.
+ */
+function captureFailure(reason: unknown, action: string): string {
+  const { title, sentence } = describeFailure(
+    reason instanceof DOMException
+      ? new Error("The system could not start the capture. Your draft is kept.")
+      : reason,
+    action,
+    { readable: true },
+  );
+  return `${title}. ${sentence}`;
+}
+
+/**
+ * A staged recording's first frame. The words lie under it, so they show
+ * whenever the engine draws none, whatever the reason.
+ */
+function VideoThumbnail({ src }: { src: string }) {
+  // Held back, so a video that is still loading does not flash the words.
+  const waited = useWaitingDelay(true);
+  return (
+    <>
+      {waited && <span className="qc-file-preview-none">No preview</span>}
+      <video
+        src={src}
+        className="qc-file-preview-img"
+        // WebKit draws no frame from the metadata alone.
+        preload="auto"
+        muted
+      />
+    </>
+  );
+}
 
 function syncDocumentTheme() {
   const { theme } = loadPreferences();
@@ -81,12 +149,18 @@ export function QuickCaptureApp({
   const [tagVocabulary, setTagVocabulary] = useState<string[]>([]);
   const [uploadLimit, setUploadLimit] = useState<number>(100 * 1024 * 1024);
   const [interactiveCapture, setInteractiveCapture] = useState(false);
+  const [displayCapture, setDisplayCapture] = useState(false);
   const [platform, setPlatform] = useState<string>("macos");
 
   const [kept, setKept] = useState(false);
   const [captureNotice, setCaptureNotice] = useState<
-    "permission-denied" | "cancelled" | null
+    | "permission-denied"
+    | "cancelled"
+    | "nothing-picked"
+    | "recording-limit"
+    | null
   >(null);
+  const [recording, setRecording] = useState<DisplayRecording | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [capturing, setCapturing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -143,6 +217,7 @@ export function QuickCaptureApp({
       if (ctx) {
         setUploadLimit(ctx.uploadLimit);
         setInteractiveCapture(ctx.interactiveCaptureSupported);
+        setDisplayCapture(ctx.displayCaptureSupported);
         setPlatform(ctx.platform);
       }
       const activeProject =
@@ -174,6 +249,7 @@ export function QuickCaptureApp({
       if (ctx) {
         setUploadLimit(ctx.uploadLimit);
         setInteractiveCapture(ctx.interactiveCaptureSupported);
+        setDisplayCapture(ctx.displayCaptureSupported);
         setPlatform(ctx.platform);
       }
       void client
@@ -200,6 +276,16 @@ export function QuickCaptureApp({
     return () => window.removeEventListener("storage", onStorage);
   }, []);
 
+  // Let go of a recording once nothing previews it.
+  const previewUrlsRef = useRef<string[]>([]);
+  useEffect(() => {
+    const live = images.map((image) => image.previewUrl);
+    for (const url of previewUrlsRef.current)
+      if (url.startsWith("blob:") && !live.includes(url))
+        URL.revokeObjectURL(url);
+    previewUrlsRef.current = live;
+  }, [images]);
+
   // Auto-grow body textarea height.
   useEffect(() => {
     const el = bodyRef.current;
@@ -220,6 +306,19 @@ export function QuickCaptureApp({
     }, 0);
     return () => window.clearTimeout(timer);
   }, [focusRequest]);
+
+  // Reloading the page would lose the draft and its recordings.
+  useEffect(() => {
+    const keep = (event: globalThis.KeyboardEvent) => {
+      const mod = event.ctrlKey || event.metaKey;
+      if (event.key === "F5" || (mod && event.key.toLowerCase() === "r"))
+        event.preventDefault();
+    };
+    window.addEventListener("keydown", keep, true);
+    return () => window.removeEventListener("keydown", keep, true);
+  }, []);
+  // The engine's own menu offers Refresh too. Text fields keep theirs.
+  useContextMenuGuard();
 
   // Dynamically resize the frameless native window to fit content cleanly.
   useEffect(() => {
@@ -250,11 +349,7 @@ export function QuickCaptureApp({
   const stageFiles = useCallback(
     async (files: Iterable<File>) => {
       if (submitLockRef.current || submitting) return;
-      const list = Array.from(files).filter(
-        (file) =>
-          file.type.startsWith("image/") ||
-          /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(file.name),
-      );
+      const list = Array.from(files).filter((file) => mediaType(file));
       if (list.length === 0) return;
 
       for (const file of list) {
@@ -274,7 +369,7 @@ export function QuickCaptureApp({
         for (const file of list) {
           const dataBase64 = await readFileAsBase64(file);
           if (draftGenerationRef.current !== generation) return;
-          const mimeType = file.type || "image/png";
+          const mimeType = mediaType(file) ?? "image/png";
           const filename =
             file.name && file.name.trim().length > 0
               ? file.name
@@ -284,7 +379,9 @@ export function QuickCaptureApp({
             filename,
             mimeType,
             dataBase64,
-            previewUrl: `data:${mimeType};base64,${dataBase64}`,
+            previewUrl: mimeType.startsWith("video/")
+              ? URL.createObjectURL(file)
+              : `data:${mimeType};base64,${dataBase64}`,
             byteSize: file.size,
           });
         }
@@ -292,7 +389,7 @@ export function QuickCaptureApp({
         setImages((prev) => [...prev, ...additions]);
       } catch (reason) {
         if (draftGenerationRef.current === generation) {
-          setError(failureText(reason, "read image"));
+          setError(failureText(reason, "read file"));
         }
       } finally {
         setPendingReads((count) => Math.max(0, count - 1));
@@ -308,6 +405,13 @@ export function QuickCaptureApp({
     setCaptureNotice(null);
     setCapturing(true);
     try {
+      if (displayCapture) {
+        const picture = await client.captureDisplay();
+        if (draftGenerationRef.current !== generation) return;
+        if (picture) await stageFiles([picture]);
+        else setCaptureNotice("nothing-picked");
+        return;
+      }
       const result = await client.captureScreenshot();
       if (draftGenerationRef.current !== generation) return;
       if (result.status === "captured") {
@@ -332,13 +436,39 @@ export function QuickCaptureApp({
       }
     } catch (reason) {
       if (draftGenerationRef.current === generation) {
-        setError(failureText(reason, "capture screenshot"));
+        const say = displayCapture ? captureFailure : failureText;
+        setError(say(reason, "capture screenshot"));
       }
     } finally {
       setCapturing(false);
       focusEntry();
     }
-  }, [capturing, client, focusEntry, submitting]);
+  }, [capturing, client, displayCapture, focusEntry, stageFiles, submitting]);
+
+  const runRecording = async () => {
+    if (capturing || submitting) return;
+    setError(null);
+    setCaptureNotice(null);
+    setCapturing(true);
+    try {
+      const started = await client.recordDisplay(uploadLimit);
+      if (!started) {
+        setCaptureNotice("nothing-picked");
+        return;
+      }
+      setRecording(started);
+      const { file, reachedLimit } = await started.finished;
+      setRecording(null);
+      await stageFiles([file]);
+      if (reachedLimit) setCaptureNotice("recording-limit");
+    } catch (reason) {
+      setError(captureFailure(reason, "record the screen"));
+    } finally {
+      setRecording(null);
+      setCapturing(false);
+      focusEntry();
+    }
+  };
 
   // Between a note and the other types, the first line is the title.
   const switchMode = (next: CaptureKind) => {
@@ -495,8 +625,8 @@ export function QuickCaptureApp({
           ? result.warning
           : result.attachmentCount > 0
             ? result.queuedForDrive
-              ? `${result.attachmentCount} image${result.attachmentCount === 1 ? "" : "s"} saved locally and queued for Google Drive.`
-              : `${result.attachmentCount} image${result.attachmentCount === 1 ? "" : "s"} attached.`
+              ? `${countWords(images)} saved locally and queued for Google Drive.`
+              : `${countWords(images)} attached.`
             : title.trim() || "Saved to your Workspace.";
 
         // The desktop says a note was saved, so its click can open it.
@@ -541,7 +671,8 @@ export function QuickCaptureApp({
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.nativeEvent.isComposing) return;
-    if (previewImage) {
+    // Escape would hide the recording bar, and Stop with it.
+    if (previewImage || recording) {
       return;
     }
     if (event.key === "Escape") {
@@ -660,6 +791,9 @@ export function QuickCaptureApp({
     <div
       ref={rootRef}
       className="qc-root"
+      // The draft stays mounted behind the recording bar.
+      data-recording={recording ? "" : undefined}
+      data-picking={displayCapture && capturing ? "" : undefined}
       onKeyDown={handleKeyDown}
       onPaste={handlePaste}
       onDragOver={(event) => {
@@ -669,6 +803,7 @@ export function QuickCaptureApp({
       onDragLeave={() => setDragOver(false)}
       onDrop={handleDrop}
     >
+      {recording && <RecordingBar onStop={recording.stop} />}
       <header className="qc-header" data-tauri-drag-region="">
         <SegmentedControl<CaptureKind>
           aria-label="Capture type"
@@ -754,7 +889,7 @@ export function QuickCaptureApp({
           {mode === "note" && hash.list}
 
           {images.length > 0 && (
-            <div className="qc-attachments" aria-label="Staged images">
+            <div className="qc-attachments" aria-label="Staged files">
               {images.map((image) => (
                 <div key={image.id} className="qc-file-card">
                   <button
@@ -763,11 +898,15 @@ export function QuickCaptureApp({
                     aria-label={`Preview ${image.filename}`}
                     onClick={() => setPreviewImage(image)}
                   >
-                    <img
-                      src={image.previewUrl}
-                      alt={image.filename}
-                      className="qc-file-preview-img"
-                    />
+                    {isVideo(image) ? (
+                      <VideoThumbnail src={image.previewUrl} />
+                    ) : (
+                      <img
+                        src={image.previewUrl}
+                        alt={image.filename}
+                        className="qc-file-preview-img"
+                      />
+                    )}
                   </button>
                   <div className="qc-file-meta">
                     <span className="qc-file-name">{image.filename}</span>
@@ -817,6 +956,23 @@ export function QuickCaptureApp({
               <AlertDescription>
                 Screenshot canceled. Choose Screenshot to try again, or continue
                 writing.
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {captureNotice === "nothing-picked" && (
+            <Alert size="compact" role="status">
+              <AlertDescription>
+                No screen or window was chosen. Try again, or continue writing.
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {captureNotice === "recording-limit" && (
+            <Alert size="compact" role="status">
+              <AlertDescription>
+                Recording stopped at the size limit. What was recorded is
+                attached.
               </AlertDescription>
             </Alert>
           )}
@@ -896,7 +1052,7 @@ export function QuickCaptureApp({
 
       <footer className="qc-footer">
         <div className="qc-footer-left">
-          {interactiveCapture && (
+          {(interactiveCapture || displayCapture) && (
             <Button
               type="button"
               variant="ghost"
@@ -905,16 +1061,30 @@ export function QuickCaptureApp({
               onClick={() => void runScreenshot()}
             >
               <DesktopIcon name="Crop" size={15} />
-              <span>{capturing ? "Capturing…" : "Screenshot"}</span>
+              <span>
+                {capturing && !displayCapture ? "Capturing…" : "Screenshot"}
+              </span>
+            </Button>
+          )}
+          {displayCapture && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="compact"
+              disabled={submitting || capturing}
+              onClick={() => void runRecording()}
+            >
+              <DesktopIcon name="Video" size={15} />
+              <span>Record</span>
             </Button>
           )}
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/*"
+            accept={`image/*,.${Object.keys(VIDEO_TYPES).join(",.")}`}
             multiple
             hidden
-            aria-label="Attach images"
+            aria-label="Attach images or videos"
             onChange={(event) => {
               void client.setBlurGuard(false);
               if (event.currentTarget.files) {
@@ -923,16 +1093,29 @@ export function QuickCaptureApp({
               }
             }}
           />
-          <Button
-            type="button"
-            variant="ghost"
-            size="compact"
-            disabled={submitting || capturing}
-            onClick={handleAttachClick}
-          >
-            <DesktopIcon name="Paperclip" size={15} />
-            <span>Attach</span>
-          </Button>
+          {displayCapture ? (
+            // Beside Screenshot and Record there is room for the icon alone.
+            <IconButton
+              type="button"
+              label="Attach"
+              size="icon-compact"
+              disabled={submitting || capturing}
+              onClick={handleAttachClick}
+            >
+              <DesktopIcon name="Paperclip" size={15} />
+            </IconButton>
+          ) : (
+            <Button
+              type="button"
+              variant="ghost"
+              size="compact"
+              disabled={submitting || capturing}
+              onClick={handleAttachClick}
+            >
+              <DesktopIcon name="Paperclip" size={15} />
+              <span>Attach</span>
+            </Button>
+          )}
         </div>
 
         <div className="qc-footer-right">
@@ -1043,11 +1226,20 @@ export function QuickCaptureApp({
               </Button>
             </div>
             <div className="qc-lightbox-body">
-              <img
-                src={previewImage.previewUrl}
-                alt={previewImage.filename}
-                className="qc-lightbox-img"
-              />
+              {isVideo(previewImage) ? (
+                <video
+                  src={previewImage.previewUrl}
+                  aria-label={previewImage.filename}
+                  className="qc-lightbox-img"
+                  controls
+                />
+              ) : (
+                <img
+                  src={previewImage.previewUrl}
+                  alt={previewImage.filename}
+                  className="qc-lightbox-img"
+                />
+              )}
             </div>
           </DialogContent>
         )}

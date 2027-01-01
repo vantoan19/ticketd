@@ -43,14 +43,17 @@ export const setNoteLink = async (
     requestId: crypto.randomUUID(),
   }));
 
+/** A line that is only a file, such as a recording from Quick Capture. */
+const FILE_LINE = /^\s*\[.*\]\(ticketd:\/\/attachment\/\S*\)\s*$/;
+
 /**
  * A note as the start of a ticket or Document: its first line of text is the
- * title, and everything else, pictures included, is the body.
+ * title, and everything else, pictures and files included, is the body.
  */
 export function fromNote(markdown: string) {
   const lines = markdown.split("\n");
   const titleOf = (line: string) =>
-    /^\s*(!\[|```|~~~)/.test(line)
+    /^\s*(!\[|```|~~~)/.test(line) || FILE_LINE.test(line)
       ? ""
       : plainText(line.trim().replace(/^#{1,6}\s+/, ""));
   const at = lines.findIndex((line) => titleOf(line));

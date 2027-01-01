@@ -435,6 +435,8 @@ export function NoteCanvas({
   /* The connect and group tools take a press before the canvas can. */
   const press = (down: React.PointerEvent) => {
     if (down.button || (mode !== "link" && mode !== "group")) return;
+    // A file opened from a note is shown over the board, not on it.
+    if (!down.currentTarget.contains(down.target as Element)) return;
     const from = (down.target as Element).closest<HTMLElement>("[data-note]")
       ?.dataset["note"];
     if (mode === "link" && !from) return;
