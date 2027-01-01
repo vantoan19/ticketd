@@ -991,3 +991,50 @@ fn an_older_unfinished_version_is_not_read_after_a_later_save() {
         1
     );
 }
+
+#[test]
+fn a_version_that_waits_for_the_person_takes_nothing_more_from_the_folder() {
+    let mut sent = sent();
+    let opened = sent.open("1");
+    fs::write(opened.folder.join("bag.html"), "<p>seen</p>").unwrap();
+    sent.person_saves("<p>by hand</p>");
+    let DesignAnswer::Save(saved) = sent.save("1").unwrap() else {
+        panic!("expected a save");
+    };
+    assert_eq!(saved.outcome, DesignOutcome::PersonDecides);
+    let attempt = sent
+        .desk
+        .workspace
+        .artifact_attempts(Some(&sent.design.id))
+        .unwrap()
+        .remove(0)
+        .id;
+    fs::write(opened.folder.join("bag.html"), "<p>never seen</p>").unwrap();
+
+    // As at the end of a turn.
+    sent.desk
+        .workspace
+        .take_over_design_copies(&sent.scratchpad);
+
+    let (_, preview) = sent
+        .desk
+        .workspace
+        .open_artifact_attempt_html_preview(&attempt)
+        .unwrap();
+    assert_eq!(
+        preview
+            .read(&sent.desk.workspace, "bag.html")
+            .unwrap()
+            .bytes,
+        b"<p>seen</p>"
+    );
+    let note = sent.open("1").folder_note.unwrap();
+    assert!(
+        note.contains("bag.html") && note.contains("person's decision"),
+        "{note}"
+    );
+    assert_eq!(
+        fs::read_to_string(opened.folder.join("bag.html")).unwrap(),
+        "<p>never seen</p>"
+    );
+}

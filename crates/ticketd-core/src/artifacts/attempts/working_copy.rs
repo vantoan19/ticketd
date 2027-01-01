@@ -20,6 +20,9 @@ const RECORD: &str = ".copy.json";
 /// The saved contents of a file that the folder holds differently.
 const SAVED: &str = ".saved";
 const FILE_LIMIT: usize = 2_000;
+/// Why a file stays in the folder of a version that waits for the person.
+const WAITS: &str = "stays in your folder only, because the unfinished version waits for the \
+                     person's decision and takes nothing more";
 /// Files whose text may name another file of the Design.
 const NAMING: [&str; 5] = ["html", "htm", "css", "js", "json"];
 /// New files of these kinds are part of the Design once a page names them.
@@ -467,6 +470,23 @@ impl Workspace {
         Ok(())
     }
 
+    /// What the Agent is told about files it changed for a version that now waits for the
+    /// person, before its folder is used for something else.
+    pub(super) fn left_with_the_person(
+        &mut self,
+        key: &str,
+        scratchpad: &Path,
+    ) -> Result<Option<String>, Error> {
+        let Some(kept) = read_copy_record(scratchpad, key) else {
+            return Ok(None);
+        };
+        if !revisions::waits_on(&self.connection, &kept.attempt)? {
+            return Ok(None);
+        }
+        let copy = self.take_over_design_copy(&kept.attempt, scratchpad, &[])?;
+        Ok((!copy.skipped.is_empty()).then_some(copy.note))
+    }
+
     /// Fill, or fill again, the working copy of one unfinished Design attempt in an
     /// Agent's scratchpad. What the folder holds that is not saved is saved first, and
     /// no file the Agent changed is overwritten. No version is made.
@@ -481,6 +501,7 @@ impl Workspace {
             return Err(invalid("only a Design has a working copy"));
         }
         let key = key(&record.attempt).to_owned();
+        let left = self.left_with_the_person(&key, scratchpad)?;
         // What another attempt on this Design left in the folder stays with that one.
         if let Some(other) = read_copy_record(scratchpad, &key)
             && other.attempt != attempt_id
@@ -558,6 +579,9 @@ impl Workspace {
         write_record(scratchpad, &key, &kept)?;
         copy.folder = folder;
         copy.note = told(&copy);
+        if let Some(left) = left {
+            copy.note = format!("{left} {}", copy.note).trim_end().to_owned();
+        }
         Ok(copy)
     }
 
@@ -659,6 +683,20 @@ impl Workspace {
         let staging = TempDir::new()?;
         let mut scan = scan(&folder, staging.path(), self.attachment_upload_limit()?)?;
         copy.skipped = std::mem::take(&mut scan.skipped);
+
+        // A version that waits is the person's: they choose what they have seen.
+        if revisions::waits_on(&self.connection, attempt_id)? {
+            let changed = scan.files.iter().filter(|(name, found)| {
+                let found = Some(&found.sha256);
+                saved.get(name.as_str()).map(|member| &member.sha256) != found
+                    && kept.files.get(*name) != found
+                    && kept.ignored.get(*name) != found
+            });
+            copy.skipped
+                .extend(changed.map(|(name, _)| skip(name, WAITS)));
+            copy.note = told(&copy);
+            return Ok(copy);
+        }
 
         // Only the Agent's change: not what is saved already, not what is only behind,
         // and not a difference, which the files below report.

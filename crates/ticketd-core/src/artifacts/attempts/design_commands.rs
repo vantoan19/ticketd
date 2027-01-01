@@ -836,8 +836,13 @@ impl Workspace {
                 )
             }
             None => {
+                let left = self.left_with_the_person(artifact_id, scratchpad)?;
                 let (folder, note) =
                     self.view_design_copy(artifact_id, &artifact.version, scratchpad)?;
+                let note = left
+                    .into_iter()
+                    .chain(note)
+                    .reduce(|all, next| all + " " + &next);
                 let design = self.base_design(Some(&artifact.version))?;
                 (
                     None,
