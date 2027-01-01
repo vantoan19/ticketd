@@ -1,4 +1,9 @@
 /* What goes with a handoff, the line in the message box and the row above it. */
+/* A Harness's mark stands as wide as the menus' and the author line's faces. */
+.handover-mark {
+  width: 18px;
+  height: 18px;
+}
 .handover-part > h4 {
   margin: 0 0 2px;
   color: var(--foreground);
