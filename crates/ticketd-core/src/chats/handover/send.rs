@@ -107,10 +107,13 @@ pub(super) fn end_wait(
             Ok((row.get(0)?, row.get(1)?))
         })
         .optional()?;
+    // Only a Turn that completed by itself lets the message go.
     Ok(newest.and_then(|(state, problem)| match state.as_str() {
+        "completed" => None,
+        // Whoever stopped it, also when the mark of a Stop was lost.
+        "interrupted" => Some(HandoverWait::Stopped),
         "failed" if problem.as_deref() == Some("quota_exhausted") => Some(HandoverWait::Limit),
-        "failed" | "unknown" => Some(HandoverWait::Failed),
-        _ => None,
+        _ => Some(HandoverWait::Failed),
     }))
 }
 

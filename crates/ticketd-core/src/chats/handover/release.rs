@@ -95,6 +95,10 @@ impl Workspace {
             if pending.phase == HandoverPhase::Waiting
                 && let Some(why) = super::send::end_wait(connection, &pending)?
             {
+                // A Stop drops the planned restart the hold kept.
+                if why == super::HandoverWait::Stopped {
+                    super::drop_restart(connection, chat_id)?;
+                }
                 super::send::hold(connection, handover_id, why, None)?;
             }
             log(connection, chat_id, "chat", chat_id)?;

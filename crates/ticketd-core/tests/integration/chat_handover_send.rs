@@ -189,18 +189,22 @@ fn a_message_goes_by_itself_once_and_what_was_sent_can_be_read_again() {
 
 #[test]
 fn an_end_that_went_wrong_waits_for_the_person_and_one_click_clears_it() {
-    for (problem, why) in [
-        ("other", HandoverWait::Failed),
-        ("quota_exhausted", HandoverWait::Limit),
+    use ChatTurnState::{Failed, Interrupted};
+
+    for (state, problem, why) in [
+        (Failed, Some("other"), HandoverWait::Failed),
+        (Failed, Some("quota_exhausted"), HandoverWait::Limit),
+        // No Stop was marked: the way the Turn ended is enough.
+        (Interrupted, None, HandoverWait::Stopped),
     ] {
         let mut f = fixture();
         running(&mut f);
         let id = send(&mut f, "one");
         f.observe(vec![ChatObservation::TurnEnded {
             turn_id: "t".into(),
-            state: ChatTurnState::Failed,
+            state,
             detail: None,
-            problem: Some(problem.to_owned()),
+            problem: problem.map(str::to_owned),
             problem_resets_at: None,
             ending: None,
         }]);
