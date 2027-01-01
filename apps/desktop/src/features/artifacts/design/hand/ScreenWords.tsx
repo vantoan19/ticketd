@@ -48,6 +48,7 @@ export function ScreenWords({
   here,
   texts,
   board,
+  onWriting,
 }: {
   session: HtmlPreviewSession;
   frame: HTMLIFrameElement;
@@ -55,11 +56,13 @@ export function ScreenWords({
   here: boolean;
   texts: readonly DesignTextEdit[];
   board: WordsBoard | undefined;
+  /** The caret stands in the page, which then must not be replaced. */
+  onWriting: (writing: boolean) => void;
 }) {
   const comments = useContext(CommentsContext);
-  const latest = useRef({ here, texts, board, comments, item });
+  const latest = useRef({ here, texts, board, comments, item, onWriting });
   useEffect(() => {
-    latest.current = { here, texts, board, comments, item };
+    latest.current = { here, texts, board, comments, item, onWriting };
   });
   const post = useRef<(message: object) => void>(() => {});
   useEffect(() => {
@@ -112,6 +115,7 @@ export function ScreenWords({
 
     const rest = () => {
       written = null;
+      if (page.hasAttribute("data-writing")) latest.current.onWriting(false);
       page.removeAttribute("data-writing");
       frame.setAttribute("inert", "");
       frame.setAttribute("aria-hidden", "true");
@@ -125,6 +129,7 @@ export function ScreenWords({
       latest.current.comments?.close();
       // The screen as it was when the writing began.
       const screen = latest.current.item.id;
+      latest.current.onWriting(true);
       page.setAttribute("data-writing", "");
       frame.removeAttribute("inert");
       frame.removeAttribute("aria-hidden");

@@ -138,6 +138,13 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
   const url = outdated ? null : picture.url;
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
   const frameRef = useMemo(() => ({ current: frame }), [frame]);
+  /** The page being written in, which stays whatever arrives meanwhile. */
+  const [held, setHeld] = useState<{
+    key: string;
+    session: HtmlPreviewSession;
+  } | null>(null);
+  const liveKey = held?.key ?? data.liveKey;
+  const liveSession = held?.session ?? session;
   /** Where the page of the open screen was right-clicked, in its own pixels. */
   const [pointed, setPointed] = useState<{ x: number; y: number } | null>(null);
   const point = (event: MouseEvent) => {
@@ -307,10 +314,10 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
             )}
           </span>
         )}
-        {data.live && ready && !heldBack && session && (
+        {(held || (data.live && ready && !heldBack)) && liveSession && (
           <LivePage
-            key={data.liveKey}
-            session={session}
+            key={liveKey}
+            session={liveSession}
             item={item}
             onFrame={setFrame}
           />
@@ -329,16 +336,26 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
             {about}
           </span>
         )}
-        {data.live && ready && session && frame && canvas.words && (
-          <ScreenWords
-            session={session}
-            frame={frame}
-            item={item}
-            here={here}
-            texts={data.texts}
-            board={canvas.words}
-          />
-        )}
+        {(held || (data.live && ready)) &&
+          liveSession &&
+          frame &&
+          canvas.words && (
+            <ScreenWords
+              session={liveSession}
+              onWriting={(writing) =>
+                setHeld(
+                  writing && liveSession
+                    ? { key: liveKey, session: liveSession }
+                    : null,
+                )
+              }
+              frame={frame}
+              item={item}
+              here={here}
+              texts={data.texts}
+              board={canvas.words}
+            />
+          )}
         {data.live && ready && session && frame && (
           <ScreenValues
             session={session}
