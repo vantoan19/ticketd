@@ -135,6 +135,10 @@ A Ticket Type definition uses `kind: ticket_type` and lives under `ticket_types/
 
 Sync applies Type definitions before Tickets. A Ticket with a chosen Type waits for its definition if it arrives first. A person editing the Ticket file by hand can use the type's name. Sync checks the name and writes its GUID. Competing assignments to one Ticket go to Needs review. When the chosen type is cleared, the Ticket returns to its earlier format if no other field requires format 25.
 
+Each `in_<Project GUID>` on a Ticket Type is that Project’s Workflow GUID or `own`, and merges independently. A Project file carries `typed_tickets: types` when its private or built-in status choice applies to untyped tickets and types that explicitly choose `own`. The marker uses format 25. Earlier format-25 readers retain these choices alongside the local projection, and the Workspace adopts them without scheduling an upload.
+
+A Project copy stores the Project in `project` and the original Workflow in `copy_of`. Both the copy and its steps have stable IDs across devices. A desktop that created the same copy offline compares each incoming definition with the copy’s original contents so independent edits merge.
+
 A step writes its `only_outcomes` rule and one `outcome_<GUID>` entry per result. Each entry carries its name, target (a step GUID, `needs_info` or `duplicate`) and position as one merge value. Outcome definitions independently edited on two desktops merge by GUID. Format-25 readers that do not store these entries retain them beside their last-synced copy. The same rule applies to reserved step fields such as `about`, `says`, `always_asks` and `who`.
 
 A configured step's status-origin header travels with the status kind and exact step choice. The origin keeps the result ID and name, any associated update ID and the visit. A same-kind step change or a later arrival at the same step can change that origin. Needs info uses a shared fixed status GUID and has no separate definition file. Its origin records the step that asked.

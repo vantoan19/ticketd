@@ -3,7 +3,7 @@
 use super::*;
 use crate::{Status, statuses};
 
-pub(super) const EVERYDAY: &str = "00000000-0000-4000-8000-000000000001";
+pub(crate) const EVERYDAY: &str = "00000000-0000-4000-8000-000000000001";
 
 pub(super) const MIGRATION: Migration = Migration {
     id: "workflows.status-ownership",
@@ -125,7 +125,7 @@ impl From<&WorkflowStep> for StatusChoice {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct StoredWorkflow {
     pub(super) workflow: Workflow,
-    position: i64,
+    pub(super) position: i64,
     pub(super) trashed: bool,
 }
 
@@ -294,7 +294,7 @@ pub(super) fn name(value: &str, what: &str) -> Result<String, Error> {
     }
 }
 
-fn id_for(
+pub(super) fn id_for(
     requested: Option<&str>,
     seed: &str,
     index: usize,
@@ -322,6 +322,54 @@ pub(super) fn live<'a>(
         .ok_or_else(|| validation("that Workflow is no longer available"))
 }
 
+pub(crate) fn copy_step_id(workflow: &str, source: &str) -> String {
+    Uuid::new_v5(
+        &Uuid::NAMESPACE_OID,
+        format!("workflow-step:{workflow}:{source}").as_bytes(),
+    )
+    .to_string()
+}
+
+fn copy_steps(steps: &mut [WorkflowStep], workflow: &str) {
+    let step_ids = steps
+        .iter()
+        .map(|step| (step.id.clone(), copy_step_id(workflow, &step.id)))
+        .collect::<BTreeMap<_, _>>();
+    for step in steps {
+        step.id = copy_step_id(workflow, &step.id);
+        outcomes::copy_outcomes(step, &step_ids);
+    }
+}
+
+pub(super) fn project_copy(
+    workflows: &mut BTreeMap<String, StoredWorkflow>,
+    project: &str,
+    source: &str,
+) -> Result<String, Error> {
+    let original = live(workflows, source)?;
+    if original.workflow.project_id.is_some()
+        || source == EVERYDAY
+        || original.workflow.steps.is_empty()
+    {
+        return Err(validation(
+            "choose an available named Workspace Workflow to copy",
+        ));
+    }
+    let id = project::copy_id(project, source);
+    if workflows.get(&id).is_some_and(|stored| !stored.trashed) {
+        return Err(validation(
+            "this Project already has its own copy of this Workflow",
+        ));
+    }
+    let mut copy = original.clone();
+    copy.workflow.id.clone_from(&id);
+    copy.workflow.project_id = Some(project.into());
+    copy.workflow.copy_of = Some(source.into());
+    copy_steps(&mut copy.workflow.steps, &id);
+    workflows.insert(id.clone(), copy);
+    Ok(id)
+}
+
 pub(super) fn save(
     workflows: &mut BTreeMap<String, StoredWorkflow>,
     id: Option<&str>,
@@ -346,7 +394,8 @@ pub(super) fn save(
     if workflows.values().any(|stored| {
         !stored.trashed
             && stored.workflow.id != id
-            && stored.workflow.project_id.is_none()
+            && stored.workflow.project_id
+                == existing.and_then(|item| item.workflow.project_id.clone())
             && name_key(&stored.workflow.name) == name_key(&name)
     }) {
         return Err(validation(format!(
@@ -367,22 +416,7 @@ pub(super) fn save(
                 }
                 None => Vec::new(),
             };
-            let step_ids = steps
-                .iter()
-                .map(|step| {
-                    let copied = Uuid::new_v5(
-                        &Uuid::NAMESPACE_OID,
-                        format!("workflow-step:{id}:{}", step.id).as_bytes(),
-                    );
-                    (step.id.clone(), copied.to_string())
-                })
-                .collect::<BTreeMap<_, _>>();
-            for step in &mut steps {
-                if let Some(id) = step_ids.get(&step.id) {
-                    step.id.clone_from(id);
-                }
-                outcomes::copy_outcomes(step, &step_ids);
-            }
+            copy_steps(&mut steps, &id);
             StoredWorkflow {
                 workflow: Workflow {
                     id: id.clone(),

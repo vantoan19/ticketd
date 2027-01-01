@@ -912,6 +912,41 @@ fn workflows_list_and_cli_moves_report_the_effective_status() {
     let review = json(root, &["change", reference, "--status", "In review"]);
     assert_eq!(review["status"], "In review");
     assert_eq!(review["place"]["step"]["name"], "In review");
+    let studio_checkout = root.join("Studio");
+    std::fs::create_dir(&studio_checkout).unwrap();
+    let studio = workspace
+        .create_project("Studio", studio_checkout.to_str().unwrap())
+        .unwrap();
+    let copy: ticketd_core::SetupRequest = serde_json::from_value(serde_json::json!({
+        "changes": [{ "kind": "copy_project_workflow", "project": studio.id, "workflow": workflow }]
+    }))
+    .unwrap();
+    assert!(matches!(
+        workspace.change_setup("cli-project-copy", &copy).unwrap(),
+        ticketd_core::SetupAnswer::Applied(_)
+    ));
+    let scoped = json(
+        root,
+        &["workflows", "--project", &studio.id, "show", "Bug Fixing"],
+    );
+    assert_eq!(scoped["copy_of"], workflow);
+    assert_ne!(scoped["id"], workflow);
+    let scoped_type = json(root, &["types", "show", "Bug", "--project", &studio.id]);
+    assert_eq!(scoped_type["workflow_id"], workflow);
+    assert_eq!(scoped_type["follows"]["workflow_id"], scoped["id"]);
+    let studio_ticket = json(
+        root,
+        &[
+            "create",
+            "Studio bug",
+            "--type",
+            "Bug",
+            "--project",
+            &studio.id,
+        ],
+    );
+    assert_eq!(studio_ticket["place"]["workflow"]["id"], scoped["id"]);
+    assert_eq!(studio_ticket["place"]["step"]["name"], "Triage");
 }
 
 #[test]

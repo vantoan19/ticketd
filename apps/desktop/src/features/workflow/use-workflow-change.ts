@@ -15,7 +15,7 @@ import { plural } from "@/lib/format";
 import { useWrote } from "@/lib/workspace-reads";
 import { fillWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
 
-type SetupOperation = {
+export type SetupOperation = {
   request: SetupRequest;
   title: string;
   label: string;

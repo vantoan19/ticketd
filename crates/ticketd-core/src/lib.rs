@@ -2297,13 +2297,14 @@ pub use ticket_change::{PlanTicketMove, SendBackOutcome, TicketChange};
 mod workflows;
 pub use workflows::{
     AppliedSetup, ChangeTicketsRequest, ChangedTickets, DecisionKind, MappingGroup, OutcomeWay,
-    ReviewedTicketsAnswer, ReviewedTicketsRequest, SetupAnswer, SetupChange, SetupPreview,
-    SetupRequest, SetupUndone, StatusChoice, StepEntries, TagConversionChoice,
-    TagConversionDecision, TagConversionOffer, TagConversionPreview, TagConversionRow,
-    TakeWorkflowOutcome, TicketDestination, TicketPlace, TicketType, TicketTypeName, TicketTypeRef,
-    TypeEntries, UndoneTickets, VisitChange, Workflow, WorkflowCounts, WorkflowDecision,
-    WorkflowDuplicateDecision, WorkflowOutcome, WorkflowOutcomeTarget, WorkflowRef,
-    WorkflowResultOrigin, WorkflowSetup, WorkflowStep, WorkflowVisit, WorkflowWay,
+    ProjectTypeChoice, ProjectWorkflowEdit, ReviewedTicketsAnswer, ReviewedTicketsRequest,
+    SetupAnswer, SetupChange, SetupPreview, SetupRequest, SetupUndone, StatusChoice, StepEntries,
+    TagConversionChoice, TagConversionDecision, TagConversionOffer, TagConversionPreview,
+    TagConversionRow, TakeWorkflowOutcome, TicketDestination, TicketPlace, TicketType,
+    TicketTypeName, TicketTypeRef, TypeEntries, UndoneTickets, VisitChange, Workflow,
+    WorkflowCounts, WorkflowDecision, WorkflowDuplicateDecision, WorkflowFollow, WorkflowOutcome,
+    WorkflowOutcomeTarget, WorkflowRef, WorkflowResultOrigin, WorkflowSetup, WorkflowStep,
+    WorkflowVisit, WorkflowWay,
 };
 
 /// Isolated home directory for `perf-lab` builds (`TICKETD_PERF_HOME`), returning

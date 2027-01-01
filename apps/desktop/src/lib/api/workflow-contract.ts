@@ -107,6 +107,35 @@ export type WorkflowStep = Infer<typeof workflowStepSchema>;
 export type MappingGroup = Infer<typeof mappingGroupSchema>;
 export type StatusMoves = Record<string, string>;
 
+const projectTypeChoiceSchema = g.discriminatedUnion("kind", [
+  g.object({ kind: g.literal("own") }),
+  g.object({ kind: g.literal("workflow"), id: g.string() }),
+]);
+
+export const workflowFollowSchema = g.object({
+  project_id: g.string().nullable(),
+  ticket_type_id: g.string().nullable(),
+  workflow_id: g.string(),
+  choice: projectTypeChoiceSchema.nullable(),
+});
+
+export type ProjectTypeChoice = Infer<typeof projectTypeChoiceSchema>;
+export type WorkflowFollow = Infer<typeof workflowFollowSchema>;
+
+export type WorkflowStepEntries = {
+  name?: string;
+  kind?: TicketStatus;
+  color?: TicketTagColor;
+  default?: boolean;
+  start?: boolean;
+} & OutcomeStepEntries;
+
+export type ProjectWorkflowEdit =
+  | { kind: "rename"; name: string }
+  | { kind: "save_step"; id?: string | null; entries: WorkflowStepEntries }
+  | { kind: "delete_step"; id: string }
+  | { kind: "order_steps"; steps: string[] };
+
 export type WorkflowChange =
   | {
       kind: "save_workflow";
@@ -121,16 +150,24 @@ export type WorkflowChange =
       kind: "save_step";
       workflow: string;
       id?: string | null;
-      entries: {
-        name?: string;
-        kind?: TicketStatus;
-        color?: TicketTagColor;
-        default?: boolean;
-        start?: boolean;
-      } & OutcomeStepEntries;
+      entries: WorkflowStepEntries;
     }
   | { kind: "delete_step"; id: string }
-  | { kind: "order_steps"; workflow: string; steps: string[] };
+  | { kind: "order_steps"; workflow: string; steps: string[] }
+  | {
+      kind: "follow_in_project";
+      project: string;
+      ticket_type: string;
+      choice: ProjectTypeChoice | null;
+    }
+  | {
+      kind: "copy_project_workflow";
+      project: string;
+      workflow: string;
+      edits?: ProjectWorkflowEdit[];
+    }
+  | { kind: "restore_workspace_workflow"; project: string; workflow: string }
+  | { kind: "use_workspace_workflows"; project: string };
 
 export type MoveDestination = { kind: "type" | "project"; id: string | null };
 export type TicketMoveRequest = {

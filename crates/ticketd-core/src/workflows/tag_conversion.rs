@@ -52,13 +52,10 @@ pub(super) fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
                  CASE (SELECT applying FROM sync_capture) WHEN 1 THEN 'workspace_sync' ELSE 'person' END;
          END;",
     )?;
-    if !crate::format::defer_fresh_triggers_active_on(connection)? {
-        adopt_waiting_aliases(connection)?;
-    }
     Ok(())
 }
 
-fn adopt_waiting_aliases(connection: &Connection) -> Result<(), Error> {
+pub(super) fn adopt_waiting_aliases(connection: &Connection) -> Result<(), Error> {
     let pending = connection
         .prepare_cached(
             "SELECT COALESCE(f.wanted, f.content) FROM sync_files f

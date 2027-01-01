@@ -973,12 +973,6 @@ impl Block {
 fn workflow_field(block: Block, name: &str) -> Option<Type> {
     match (block, name) {
         (Block::Record(SyncKind::RecordOrigin), "agent") => Some(Type::Id),
-        (Block::Record(SyncKind::TicketType), name)
-            if name.strip_prefix("in_").is_some_and(is_guid) =>
-        {
-            Some(Type::Name)
-        }
-        (Block::Record(SyncKind::Project), "typed_tickets") => Some(Type::Choice(&["types"])),
         (Block::Record(SyncKind::ProjectStatus), "about" | "says")
         | (Block::Record(SyncKind::RecordOrigin), "revision") => Some(Type::Text),
         (Block::Record(SyncKind::ProjectStatus), "only_outcomes" | "always_asks") => {
@@ -1000,6 +994,22 @@ fn workflow_field(block: Block, name: &str) -> Option<Type> {
 
 fn step_outcome_field(name: &str) -> bool {
     name == "only_outcomes" || name.strip_prefix("outcome_").is_some_and(is_guid)
+}
+
+fn project_workflow_field(block: Block, name: &str) -> Option<Type> {
+    match (block, name) {
+        (Block::Record(SyncKind::TicketType), name)
+            if name.strip_prefix("in_").is_some_and(is_guid) =>
+        {
+            Some(Type::Name)
+        }
+        (Block::Record(SyncKind::Project), "typed_tickets") => Some(Type::Choice(&["types"])),
+        _ => None,
+    }
+}
+
+fn workflow_wire_field(block: Block, name: &str) -> Option<Type> {
+    workflow_field(block, name).or_else(|| project_workflow_field(block, name))
 }
 
 fn unprojected_workflow_field(block: Block, name: &str, value: &SyncValue) -> bool {
@@ -1592,7 +1602,7 @@ fn validate(block: Block, format: i64, id: &str, fields: &Fields) -> Result<(), 
                 .map(|field| field.1)
                 .or_else(|| {
                     (format >= FILE_FORMAT_WITH_WORKFLOWS)
-                        .then(|| workflow_field(block, name))
+                        .then(|| workflow_wire_field(block, name))
                         .flatten()
                 })
                 .ok_or_else(|| bad(format!("unknown field '{name}' in a {block_name}")))?
@@ -1751,6 +1761,9 @@ fn write_block(
         {
             FILE_FORMAT_WITH_WORKSPACE_STATUS
         }
+        Block::Record(SyncKind::Project) if fields.contains_key("typed_tickets") => {
+            FILE_FORMAT_WITH_WORKFLOWS
+        }
         Block::Record(SyncKind::Project) if fields.contains_key(PROJECT_STATUS_SOURCE) => {
             FILE_FORMAT_WITH_WORKSPACE_STATUS
         }
@@ -1868,7 +1881,7 @@ fn write_block(
     out.push('\n');
     let workflow_fields = fields.keys().filter_map(|name| {
         (format >= FILE_FORMAT_WITH_WORKFLOWS)
-            .then(|| workflow_field(block, name).map(|kind| (name.as_str(), kind)))
+            .then(|| workflow_wire_field(block, name).map(|kind| (name.as_str(), kind)))
             .flatten()
     });
     for (name, kind) in schema
@@ -2182,7 +2195,7 @@ fn typed(
             .map(|field| field.1)
             .or_else(|| {
                 (format >= FILE_FORMAT_WITH_WORKFLOWS)
-                    .then(|| workflow_field(block, &name))
+                    .then(|| workflow_wire_field(block, &name))
                     .flatten()
             })
             .ok_or_else(|| bad(format!("unknown field '{name}' in a {block_name}")))?;
@@ -3798,9 +3811,9 @@ fn read_record_inner(
                         CASE workflow_guide_mode
                              WHEN 'guide' THEN workflow_guide_id
                              WHEN 'none' THEN COALESCE('trashed ' || trashed_workflow_guide_id, 'none')
-                        END, status_source
+                        END, status_source, typed_tickets
                  FROM projects WHERE id = ?1",
-                &["name", "archived", PROJECT_GUIDE_FIELD, PROJECT_STATUS_SOURCE],
+                &["name", "archived", PROJECT_GUIDE_FIELD, PROJECT_STATUS_SOURCE, "typed_tickets"],
             ),
             SyncKind::RecordOrigin => (
                 "SELECT kind, record_id, ticket_id, created_at, actor, device_label, checkout_label,
@@ -3989,13 +4002,19 @@ fn read_record_inner(
             }
         }
         SyncKind::TicketType => {
-            let stored: String = c
-                .prepare_cached("SELECT took_tags FROM ticket_types WHERE id = ?1")?
-                .query_row([id], |row| row.get(0))?;
-            let tags: BTreeSet<String> = serde_json::from_str(&stored)?;
+            let (tags, projects): (String, String) = c
+                .prepare_cached("SELECT took_tags, projects FROM ticket_types WHERE id = ?1")?
+                .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            let tags: BTreeSet<String> = serde_json::from_str(&tags)?;
             if !tags.is_empty() {
                 fields.insert("took_tags".into(), SyncValue::Set(tags));
             }
+            let overrides: BTreeMap<String, String> = serde_json::from_str(&projects)?;
+            fields.extend(
+                overrides
+                    .into_iter()
+                    .map(|(project, target)| (format!("in_{project}"), SyncValue::Text(target))),
+            );
         }
         SyncKind::ProjectField => {
             let stored: String = c
@@ -4792,6 +4811,17 @@ impl Apply<'_> {
             }
             (SyncKind::TicketType, "color") => put(c, table, field, id, &value)?,
             (SyncKind::TicketType, "agent") => put(c, table, "agent_id", id, &value)?,
+            (SyncKind::TicketType, field) if field.starts_with("in_") => {
+                let project = &field[3..];
+                let path = format!("$.\"{project}\"");
+                c.prepare_cached(
+                    "UPDATE ticket_types SET projects = CASE WHEN ?3 IS NULL
+                        THEN json_remove(projects, ?2) ELSE json_set(projects, ?2, ?3) END
+                     WHERE id = ?1",
+                )?
+                .execute(params![id, path, value])?;
+            }
+            (SyncKind::Project, "typed_tickets") => put(c, table, field, id, &value)?,
             (SyncKind::TicketType, "workflow") => put(c, table, "workflow_id", id, &value)?,
             (SyncKind::ProjectStatus, "start") => {
                 if let Some(SyncValue::Flag(start)) = fields.get("start") {
@@ -5466,13 +5496,16 @@ impl Apply<'_> {
         let scope_applied =
             record.kind != SyncKind::Document || self.write_document_scope(&current.fields)?;
         let (schema, _) = shape(Block::Record(record.kind), LATEST_FILE_FORMAT);
-        // Field values are not in the schema: each has its own name.
+        // Per-field values and Project Workflow choices extend the fixed schema.
         let values: BTreeSet<&str> = current
             .fields
             .keys()
             .chain(record.fields.keys())
             .map(String::as_str)
-            .filter(|name| field_id(name).is_some())
+            .filter(|name| {
+                field_id(name).is_some()
+                    || project_workflow_field(Block::Record(record.kind), name).is_some()
+            })
             .collect();
         const STATUS: [&str; 4] = ["status", PROJECT_STATUS, "project", TICKET_TYPE];
         let ticket = record.kind == SyncKind::Ticket;

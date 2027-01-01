@@ -123,6 +123,8 @@ pub enum ProjectStatusSourceOutcome {
 struct Receipt {
     change_id: String,
     previous_mode: Option<String>,
+    #[serde(default)]
+    previous_typed: bool,
     before_copy: Option<Vec<(Row, bool)>>,
     configuration: String,
     tickets: BTreeMap<String, UndoTicket>,
@@ -136,7 +138,7 @@ struct UndoTicket {
     written_shown: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct TransitionTicket {
     id: String,
     reference: String,
@@ -151,6 +153,8 @@ struct TransitionTicket {
 struct Transition {
     preview: ProjectStatusSourcePreview,
     previous_mode: Option<String>,
+    previous_typed: bool,
+    typed: bool,
     copy: Option<Vec<Row>>,
     target_rows: Vec<Row>,
     tickets: Vec<(TransitionTicket, Option<String>, Option<String>)>,
@@ -354,30 +358,57 @@ fn fingerprint(value: impl Serialize) -> Result<String, Error> {
     Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(&value)?)))
 }
 
-fn mode(connection: &Connection, project: &str) -> Result<(Option<String>, Option<String>), Error> {
+fn mode(
+    connection: &Connection,
+    project: &str,
+) -> Result<(Option<String>, Option<String>, bool), Error> {
     Ok(connection.query_row(
-        "SELECT status_source, status_source_change FROM projects WHERE id = ?1",
+        "SELECT status_source, status_source_change, typed_tickets IS NOT NULL FROM projects WHERE id = ?1",
         [project],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?)
 }
 
-/// Handoff to the Workspace may use a type's Workflow once the Project stops
-/// using private or built-in statuses. Read each distinct type's rows once.
-fn workspace_targets(
+fn type_targets(
     connection: &Connection,
-    to: ProjectStatusSource,
+    project: &str,
+    planned: Option<(ProjectStatusSource, bool)>,
+    private_rows: &[Row],
     tickets: &[TransitionTicket],
 ) -> Result<HashMap<String, Vec<Row>>, Error> {
-    let mut rows = HashMap::new();
-    if to == ProjectStatusSource::Workspace {
-        for id in tickets.iter().filter_map(|ticket| ticket.type_id.as_ref()) {
-            if !rows.contains_key(id) {
-                rows.insert(id.clone(), rows_for_type(connection, None, Some(id))?);
-            }
+    let mut targets = HashMap::new();
+    let expression = owner_sql_with_project_policy("?1", "?2", "?3", "?4");
+    for type_id in tickets
+        .iter()
+        .filter_map(|ticket| ticket.type_id.as_deref())
+    {
+        if targets.contains_key(type_id) {
+            continue;
         }
+        let owner = match planned {
+            Some((source, typed)) => {
+                let legacy = match source {
+                    ProjectStatusSource::Workspace => None,
+                    ProjectStatusSource::Private => Some(project),
+                    ProjectStatusSource::BuiltIn => Some("\0"),
+                };
+                connection
+                    .prepare_cached(&format!("SELECT {expression}"))?
+                    .query_row(
+                        params![project, type_id, legacy, typed.then_some("types")],
+                        |row| row.get::<_, Option<String>>(0),
+                    )?
+            }
+            None => owner_for_type(connection, Some(project), Some(type_id))?,
+        };
+        let steps = if owner.as_deref() == Some(project) {
+            private_rows.to_vec()
+        } else {
+            rows(connection, owner.as_deref())?
+        };
+        targets.insert(type_id.to_owned(), steps);
     }
-    Ok(rows)
+    Ok(targets)
 }
 
 fn transition(
@@ -387,6 +418,17 @@ fn transition(
 ) -> Result<Transition, Error> {
     projects::ensure_active(connection, project)?;
     let from = project_source(connection, project)?;
+    let (previous_mode, change_id, previous_typed) = mode(connection, project)?;
+    let has_types: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM ticket_types WHERE trashed = 0)",
+        [],
+        |row| row.get(0),
+    )?;
+    let typed = if from == to {
+        previous_typed
+    } else {
+        to != ProjectStatusSource::Workspace && has_types
+    };
     let source_rows = scope_rows(connection, project, from)?;
     let copy = (from != to && to == ProjectStatusSource::Private)
         .then(|| copy_rows(project, &source_rows));
@@ -420,7 +462,13 @@ fn transition(
     let mut remapped_tickets = 0;
     let mut samples = Vec::new();
     let current = tickets(connection, project, &source_rows)?;
-    let typed_rows = workspace_targets(connection, to, &current)?;
+    let typed_rows = type_targets(
+        connection,
+        project,
+        Some((to, typed)),
+        &target_rows,
+        &current,
+    )?;
     let typed_indexes: HashMap<_, _> = typed_rows
         .iter()
         .map(|(id, rows)| (id, RowIndex::new(rows)))
@@ -440,7 +488,11 @@ fn transition(
                 .as_ref()
                 .and_then(|id| typed_indexes.get(id))
                 .unwrap_or(&target_index);
-            let (stored, shown) = destination(&ticket, index, copied.as_deref());
+            let carried = copied
+                .as_deref()
+                .filter(|id| index.by_id.contains_key(id))
+                .or(ticket.shown.as_deref());
+            let (stored, shown) = destination(&ticket, index, carried);
             let name = shown
                 .as_deref()
                 .and_then(|id| index.by_id.get(id))
@@ -461,13 +513,14 @@ fn transition(
         })
         .collect::<Vec<_>>();
     drop(target_index);
-    let (previous_mode, change_id) = mode(connection, project)?;
     let fingerprint = fingerprint((
         project,
         from,
         to,
         &previous_mode,
         change_id,
+        previous_typed,
+        typed,
         &source_rows,
         &target_rows,
         &tickets,
@@ -487,6 +540,8 @@ fn transition(
             fingerprint,
         },
         previous_mode,
+        previous_typed,
+        typed,
         copy,
         target_rows,
         tickets,
@@ -639,10 +694,11 @@ fn set_mode(
     project: &str,
     source: Option<&str>,
     change_id: Option<&str>,
+    typed: bool,
 ) -> Result<(), Error> {
     connection.execute(
-        "UPDATE projects SET status_source = ?1, status_source_change = ?2 WHERE id = ?3",
-        params![source, change_id, project],
+        "UPDATE projects SET status_source = ?1, status_source_change = ?2, typed_tickets = ?4 WHERE id = ?3",
+        params![source, change_id, project, typed.then_some("types")],
     )?;
     Ok(())
 }
@@ -675,6 +731,7 @@ fn apply(
         project,
         Some(transition.preview.to.as_str()),
         None,
+        transition.typed,
     )?;
     let previous_actor = events::actor(connection)?;
     events::set_actor(connection, Some(Acting::StatusSetup))?;
@@ -686,13 +743,28 @@ fn apply(
         let has_follows = has_ticket_follows(connection)?;
         let _origin_cache = crate::provenance::OriginContextGuard::enter(connection);
         let target_index = RowIndex::new(&transition.target_rows);
+        let current = transition
+            .tickets
+            .iter()
+            .map(|(ticket, _, _)| ticket.clone())
+            .collect::<Vec<_>>();
+        let type_targets =
+            type_targets(connection, project, None, &transition.target_rows, &current)?;
+        let type_indexes = type_targets
+            .iter()
+            .map(|(id, rows)| (id, RowIndex::new(rows)))
+            .collect::<HashMap<_, _>>();
         for (ticket, stored, shown) in &transition.tickets {
             if let Some(history) = record_move(
                 connection,
                 ticket,
                 stored.as_deref(),
                 shown.as_deref(),
-                &target_index,
+                ticket
+                    .type_id
+                    .as_ref()
+                    .and_then(|id| type_indexes.get(id))
+                    .unwrap_or(&target_index),
                 before_loop_max,
                 has_follows,
             )? && keep_receipt
@@ -714,6 +786,7 @@ fn apply(
         serde_json::to_string(&Receipt {
             change_id,
             previous_mode: transition.previous_mode,
+            previous_typed: transition.previous_typed,
             before_copy,
             configuration: configuration(connection, project)?,
             tickets: moved,
@@ -805,7 +878,7 @@ impl Workspace {
         let project = &change.preview.project_id;
         write_scope::run(&self.connection, |scope| {
             projects::ensure_active(scope, project)?;
-            let (current, change_id) = mode(scope, project)?;
+            let (current, change_id, _) = mode(scope, project)?;
             if current.as_deref() != Some(change.preview.to.as_str())
                 || change_id.as_deref() != Some(&fingerprint(&change.receipt)?)
                 || configuration(scope, project)? != receipt.configuration
@@ -824,11 +897,17 @@ impl Workspace {
                     before_copy.iter().map(|(row, trashed)| (row, *trashed)),
                 )?;
             }
-            set_mode(scope, project, receipt.previous_mode.as_deref(), None)?;
+            set_mode(
+                scope,
+                project,
+                receipt.previous_mode.as_deref(),
+                None,
+                receipt.previous_typed,
+            )?;
             let restored_mode = project_source(scope, project)?;
             let restored = scope_rows(scope, project, restored_mode)?;
             let restored_index = RowIndex::new(&restored);
-            let typed_rows = workspace_targets(scope, restored_mode, &tickets)?;
+            let typed_rows = type_targets(scope, project, None, &restored, &tickets)?;
             let typed_indexes: HashMap<_, _> = typed_rows
                 .iter()
                 .map(|(id, rows)| (id, RowIndex::new(rows)))

@@ -8,6 +8,7 @@ import {
   mappingGroupSchema,
   workflowSchema,
   workflowStepSchema,
+  workflowFollowSchema,
   type StatusMoves,
   type TicketMoveRequest,
   type WorkflowChange,
@@ -69,6 +70,7 @@ const setupSchema = lazySchema(() =>
       .optional(),
     workflows: g.array(workflowSchema).default(() => []),
     project_steps: g.record(g.string(), g.array(workflowStepSchema)).optional(),
+    follows: g.array(workflowFollowSchema).default(() => []),
   }),
 );
 export type WorkflowSetup = ValidatedWire<

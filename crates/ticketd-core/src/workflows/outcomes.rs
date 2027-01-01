@@ -16,7 +16,7 @@ use crate::{Error, history};
 
 pub(super) const MIGRATION: Migration = Migration {
     id: "workflows.outcomes",
-    requires: &["workflows.status-ownership", "today.status_predecessors"],
+    requires: &["workflows.project-overrides", "today.status_predecessors"],
     apply: migrate,
     tables: &[
         Table::exported("workflow_outcomes", "status_id, outcomes, only_outcomes", Moves),
@@ -97,21 +97,28 @@ pub(super) fn clean(
         .collect()
 }
 
+pub(super) fn map_copy_outcome(
+    outcome: &mut WorkflowOutcome,
+    step: &str,
+    step_ids: &BTreeMap<String, String>,
+) -> bool {
+    if let WorkflowOutcomeTarget::Step { id } = &mut outcome.to {
+        let Some(mapped) = step_ids.get(id) else {
+            return false;
+        };
+        id.clone_from(mapped);
+    }
+    outcome.id = Uuid::new_v5(
+        &Uuid::NAMESPACE_OID,
+        format!("workflow-outcome:{step}:{}", outcome.id).as_bytes(),
+    )
+    .to_string();
+    true
+}
+
 pub(crate) fn copy_outcomes(step: &mut WorkflowStep, step_ids: &BTreeMap<String, String>) {
-    step.outcomes.retain_mut(|outcome| {
-        if let WorkflowOutcomeTarget::Step { id } = &mut outcome.to {
-            let Some(mapped) = step_ids.get(id) else {
-                return false;
-            };
-            id.clone_from(mapped);
-        }
-        outcome.id = Uuid::new_v5(
-            &Uuid::NAMESPACE_OID,
-            format!("workflow-outcome:{}:{}", step.id, outcome.id).as_bytes(),
-        )
-        .to_string();
-        true
-    });
+    step.outcomes
+        .retain_mut(|outcome| map_copy_outcome(outcome, &step.id, step_ids));
 }
 
 pub(crate) fn store(
@@ -557,6 +564,7 @@ pub(super) fn returns_to(
     connection: &Connection,
     ticket: &crate::Ticket,
     visit: &WorkflowVisit,
+    workflow: &str,
     steps: &[WorkflowStep],
 ) -> Result<Option<super::StatusChoice>, Error> {
     let asked_by = connection
@@ -569,15 +577,25 @@ pub(super) fn returns_to(
             |row| row.get::<_, Option<String>>(0),
         )
         .optional()?;
-    Ok(asked_by.map(|from| {
-        from.as_ref()
-            .and_then(|id| steps.iter().find(|step| &step.id == id))
+    let Some(asked_by) = asked_by else {
+        return Ok(None);
+    };
+    let previous = if let Some(from) = asked_by.as_deref() {
+        match steps.iter().find(|step| step.id == from) {
+            Some(step) => Some(step),
+            None => copied_question_step(connection, workflow, from, steps)?,
+        }
+    } else {
+        None
+    };
+    Ok(Some(
+        previous
             .or_else(|| super::placement::start(steps))
             .map_or_else(
                 || super::placement::virtual_choice(crate::Status::Todo),
                 super::StatusChoice::from,
-            )
-    }))
+            ),
+    ))
 }
 
 pub(super) fn has_outcomes(connection: &Connection, step: &str) -> Result<bool, Error> {
@@ -586,6 +604,41 @@ pub(super) fn has_outcomes(connection: &Connection, step: &str) -> Result<bool, 
             "SELECT EXISTS(SELECT 1 FROM workflow_outcomes WHERE status_id = ?1 AND outcomes <> '[]')",
         )?
         .query_row([step], |row| row.get(0))?)
+}
+
+fn copied_question_step<'a>(
+    connection: &Connection,
+    workflow: &str,
+    step: &str,
+    steps: &'a [WorkflowStep],
+) -> Result<Option<&'a WorkflowStep>, Error> {
+    let old_owner = connection
+        .prepare_cached("SELECT COALESCE(project_id, ?2) FROM project_statuses WHERE id = ?1")?
+        .query_row(params![step, super::EVERYDAY], |row| {
+            row.get::<_, String>(0)
+        })
+        .optional()?;
+    let Some(old_owner) = old_owner else {
+        return Ok(None);
+    };
+    let (is_copy, is_original): (bool, bool) = connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM workflows WHERE id = ?2 AND copy_of = ?1),
+                EXISTS(SELECT 1 FROM workflows WHERE id = ?1 AND copy_of = ?2)",
+        )?
+        .query_row(params![old_owner, workflow], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+    Ok(if is_copy {
+        let id = super::definitions::copy_step_id(workflow, step);
+        steps.iter().find(|candidate| candidate.id == id)
+    } else if is_original {
+        steps
+            .iter()
+            .find(|candidate| super::definitions::copy_step_id(&old_owner, &candidate.id) == step)
+    } else {
+        None
+    })
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
