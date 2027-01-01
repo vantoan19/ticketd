@@ -10486,7 +10486,6 @@ mod tests {
         workspace
             .save_chat_input(Some("queued-1"), &chat.id, "Finish the patch")
             .unwrap();
-        workspace.set_chat_queue_paused(&chat.id, true).unwrap();
         // Idle Stop cancels continue_at even though nothing is running.
         workspace
             .set_chat_continue_at(&chat.id, Some("2099-01-01T00:00:00Z"))
@@ -10500,6 +10499,20 @@ mod tests {
         )
         .unwrap();
         host.stop(&chat.id).await.unwrap();
+        // The Stop answers before its pause is saved, and the pause cancels it once more.
+        timeout(Duration::from_secs(5), async {
+            while !host
+                .workspace()
+                .unwrap()
+                .chat(&chat.id)
+                .unwrap()
+                .queue_paused
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
         assert_eq!(
             host.workspace()
                 .unwrap()
