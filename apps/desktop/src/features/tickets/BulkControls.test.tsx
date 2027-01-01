@@ -14,6 +14,7 @@ import { TestReads } from "@/lib/workspace-reads/testing";
 import { BulkControls } from "./BulkControls";
 import { useBulkEdit, type BulkEdit } from "./useBulkEdit";
 import { StatusLineRegion } from "@/components/ui/status-line";
+import { TicketMoveProvider } from "@/features/workflow/TicketMoveReview";
 import { ticketTypesClient } from "@/lib/api/ticket-types";
 
 const invoke = vi.hoisted(() => vi.fn());
@@ -139,12 +140,11 @@ test("setting the type of 30 selected tickets sends one write and offers one Und
         }
       : [],
   );
-  const change = vi
-    .spyOn(ticketTypesClient, "changeTickets")
-    .mockResolvedValue({
-      change: "type-change",
-      tickets: changed,
-    });
+  const change = vi.spyOn(ticketTypesClient, "moveTickets").mockResolvedValue({
+    kind: "applied",
+    change: "type-change",
+    tickets: changed,
+  });
   const undo = vi
     .spyOn(ticketTypesClient, "undoChangeTickets")
     .mockResolvedValue({
@@ -174,7 +174,9 @@ test("setting the type of 30 selected tickets sends one write and offers one Und
     <TestReads>
       <StatusLineRegion>
         <MotionProvider>
-          <Harness />
+          <TicketMoveProvider>
+            <Harness />
+          </TicketMoveProvider>
         </MotionProvider>
       </StatusLineRegion>
     </TestReads>,
@@ -190,7 +192,7 @@ test("setting the type of 30 selected tickets sends one write and offers one Und
   const undoButton = await screen.findByRole("button", { name: "Undo" });
   expect(change).toHaveBeenCalledExactlyOnceWith(expect.any(String), {
     tickets: selection,
-    ticket_type: bug.id,
+    to: { kind: "type", id: bug.id },
   });
   expect(report).toHaveBeenCalledWith(changed);
   fireEvent.click(undoButton);

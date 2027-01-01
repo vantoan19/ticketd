@@ -1679,9 +1679,18 @@ impl Workspace {
                 let keys: Vec<_> = rows
                     .iter()
                     .zip(&stored_status_ids)
-                    .map(|(row, stored)| (row.project_id.as_deref(), row.status, stored.as_deref()))
+                    .map(|(row, stored)| {
+                        (
+                            row.project_id.as_deref(),
+                            row.ticket_type
+                                .as_ref()
+                                .map(|ticket_type| ticket_type.id.as_str()),
+                            row.status,
+                            stored.as_deref(),
+                        )
+                    })
                     .collect();
-                let refs = crate::statuses::hydrate_refs(connection, &keys)?;
+                let refs = crate::statuses::hydrate_typed_refs(connection, &keys)?;
                 for (row, status_ref) in rows.iter_mut().zip(refs) {
                     row.project_status = status_ref;
                 }
@@ -2095,38 +2104,85 @@ mod tests {
             atomic::{AtomicUsize, Ordering},
         };
 
+        fn instructions<T>(workspace: &Workspace, query: impl FnOnce() -> T) -> (T, usize) {
+            let instructions = Arc::new(AtomicUsize::new(0));
+            let counter = Arc::clone(&instructions);
+            workspace.connection.progress_handler(
+                100,
+                Some(move || {
+                    counter.fetch_add(100, Ordering::Relaxed);
+                    false
+                }),
+            );
+            let result = query();
+            workspace
+                .connection
+                .progress_handler(0, None::<fn() -> bool>);
+            (result, instructions.load(Ordering::Relaxed))
+        }
+
         let dir = tempfile::tempdir().unwrap();
         let mut workspace = Workspace::open(dir.path().join("rows.sqlite3")).unwrap();
         for index in 0..50 {
             workspace.create_ticket(&format!("Ticket {index}")).unwrap();
         }
-
-        let instructions = Arc::new(AtomicUsize::new(0));
-        let counter = Arc::clone(&instructions);
-        workspace.connection.progress_handler(
-            100,
-            Some(move || {
-                counter.fetch_add(100, Ordering::Relaxed);
-                false
-            }),
-        );
-        let page = workspace
-            .find_ticket_row_page(&TicketFilter::default())
-            .unwrap();
-        workspace
-            .connection
-            .progress_handler(0, None::<fn() -> bool>);
-
-        assert_eq!(page.rows.len(), 50);
+        let everyday = workspace.workflow_setup().unwrap().workflows.remove(0).id;
+        let rename = crate::SetupRequest {
+            changes: vec![crate::SetupChange::SaveWorkflow {
+                id: Some(everyday),
+                from: None,
+                name: Some("Office".into()),
+                about: None,
+            }],
+            basis: None,
+            moves: Default::default(),
+        };
+        let measurements = |workspace: &Workspace| {
+            let (page, page_cost) = instructions(workspace, || {
+                workspace
+                    .find_ticket_row_page(&TicketFilter::default())
+                    .unwrap()
+            });
+            let (setup, setup_cost) =
+                instructions(workspace, || workspace.workflow_setup().unwrap());
+            let (preview, preview_cost) =
+                instructions(workspace, || workspace.preview_setup(&rename).unwrap());
+            assert_eq!(setup.workflows.len(), 1);
+            assert_eq!(preview.affected_tickets, 0);
+            assert_eq!(page.rows.len(), 50);
+            assert!(
+                page.rows
+                    .iter()
+                    .all(|row| row.project_status.is_none() && row.fields.is_empty())
+            );
+            (page_cost, setup_cost, preview_cost)
+        };
+        let (small_page, small_setup, small_preview) = measurements(&workspace);
+        workspace.connection.execute_batch(
+            "WITH RECURSIVE series(n) AS (VALUES (51) UNION ALL SELECT n + 1 FROM series WHERE n < 10000)
+             INSERT INTO tickets (id, reference, title, status)
+             SELECT printf('perf-fixture-%05d', n), printf('T-VP%d', n), 'Scale fixture', 'Todo'
+             FROM series",
+        ).unwrap();
+        let (page, setup, preview) = measurements(&workspace);
+        let (_, trace) = inspect_query_plans(&workspace, |workspace| {
+            workspace.find_ticket_row_page(&TicketFilter::default())
+        })
+        .unwrap();
+        trace.assert_sql_absent("FROM workflows");
+        trace.assert_sql_absent("JOIN workflows");
+        trace.assert_sql_absent("workflow_steps");
         assert!(
-            page.rows
-                .iter()
-                .all(|row| row.project_status.is_none() && row.fields.is_empty())
+            page < 9_000 && page <= small_page + small_page / 10,
+            "a 50-row page used {small_page} SQLite instructions at 50 tickets and {page} at 10,000"
         );
-        let instructions = instructions.load(Ordering::Relaxed);
-        assert!(
-            instructions < 9_000,
-            "empty status and field projections brought the page to {instructions} SQLite instructions"
+        assert_eq!(
+            setup, small_setup,
+            "setup definitions must not scale with tickets"
+        );
+        assert_eq!(
+            preview, small_preview,
+            "a rename preview must not scale with tickets"
         );
     }
 

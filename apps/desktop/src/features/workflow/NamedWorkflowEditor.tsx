@@ -1,0 +1,451 @@
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { DialogShell } from "@/components/ui/dialog-shell";
+import { FailureAlert } from "@/components/ui/failure-alert";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import { StepPanel } from "@/features/automations/StepPanel";
+import type { Project } from "@/lib/api/client";
+import type { StatusEdit } from "@/lib/api/project-statuses";
+import type { TicketType } from "@/lib/api/ticket-types";
+import type { Workflow } from "@/lib/api/workflow-contract";
+import { plural } from "@/lib/format";
+import type { TicketStatus } from "@/lib/statuses";
+import { ColorIcon, StepSettings } from "./StepPanels";
+import { PanelStarts, StatusStarts } from "./Starts";
+import { WorkflowColumn } from "./WorkflowColumn";
+import { moved } from "./drag";
+import { startsAt } from "./starts-at";
+import type { Step } from "./steps";
+import type { WorkflowView } from "./StatusFlow";
+import { useStartActions, useStarts } from "./use-starts";
+import type { useWorkflowChange } from "./use-workflow-change";
+
+const KINDS: TicketStatus[] = [
+  "Todo",
+  "In progress",
+  "In review",
+  "Done",
+  "Canceled",
+];
+const EMPTY_COUNTS: Readonly<Record<string, number>> = {};
+
+export function NamedWorkflowEditor({
+  workflow,
+  projects,
+  types,
+  counts = EMPTY_COUNTS,
+  view,
+  initiallyOpen,
+  operation,
+}: {
+  workflow: Workflow;
+  projects: readonly Project[];
+  types: readonly TicketType[];
+  counts?: Readonly<Record<string, number>> | undefined;
+  view: WorkflowView;
+  initiallyOpen?: string | undefined;
+  operation: ReturnType<typeof useWorkflowChange>;
+}) {
+  const [selected, setSelected] = useState<string | null>(
+    initiallyOpen ?? null,
+  );
+  const [draft, setDraft] = useState<{ id: string; name: string }>();
+  const [adding, setAdding] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newKind, setNewKind] = useState<TicketStatus>("Todo");
+  const [said, setSaid] = useState("");
+  const focusName = useRef(false);
+  const panel = useRef<HTMLDivElement>(null);
+  const cards = useRef(new Map<string, HTMLButtonElement>());
+  const addButton = useRef<HTMLButtonElement>(null);
+  const { automations, agents } = useStarts();
+  const actions = useStartActions({ projectId: workflow.project_id });
+  const sharing = projects
+    .filter(({ status_source }) => status_source === "workspace")
+    .map(({ id }) => id);
+  const projectNames = new Map(projects.map(({ id, name }) => [id, name]));
+  const steps: Step[] = workflow.steps.map((step) => ({
+    ...step,
+    key: step.id,
+    tickets: counts[step.id] ?? 0,
+  }));
+  const item = steps.find(({ key }) => key === selected);
+  const start = workflow.steps.find((step) => step.start)?.id;
+  const users = types
+    .filter(({ workflow_id }) => workflow_id === workflow.id)
+    .map(({ name }) => name);
+
+  useEffect(() => {
+    if (selected)
+      cards.current
+        .get(selected)
+        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (!focusName.current) return;
+    focusName.current = false;
+    panel.current?.querySelector("input")?.focus();
+  }, [selected]);
+
+  function place(step: Step) {
+    return {
+      id: step.id,
+      kind: step.kind,
+      projectId: workflow.project_id,
+      ...(workflow.project_id === null && { sharingProjectIds: sharing }),
+    };
+  }
+
+  function closePanel() {
+    const opener = selected ? cards.current.get(selected) : null;
+    setSelected(null);
+    (opener ?? addButton.current)?.focus({ preventScroll: true });
+  }
+
+  function patch(step: Step, entries: StatusEdit & { start?: boolean }) {
+    void operation.apply({
+      request: {
+        changes: [
+          { kind: "save_step", workflow: workflow.id, id: step.key, entries },
+        ],
+      },
+      title: `Change ${step.name}?`,
+      label: "Apply change",
+      message: `Updated ${step.name}`,
+      onApplied: () => {
+        if (entries.name)
+          setDraft((previous) =>
+            previous?.id === step.key && previous.name.trim() === entries.name
+              ? undefined
+              : previous,
+          );
+      },
+    });
+  }
+
+  function remove(step: Step) {
+    if (
+      step.kind === "Done" &&
+      steps.filter(({ kind }) => kind === "Done").length === 1
+    )
+      return;
+    void operation.apply({
+      request: { changes: [{ kind: "delete_step", id: step.key }] },
+      title: `Delete ${step.name}?`,
+      label: "Delete step",
+      message: `Deleted ${step.name}`,
+      destructive: true,
+      onApplied: () => {
+        const index = steps.findIndex(({ key }) => key === step.key);
+        const neighbor = steps[index + 1] ?? steps[index - 1];
+        setSelected(null);
+        (
+          (neighbor && cards.current.get(neighbor.key)) ||
+          addButton.current
+        )?.focus({ preventScroll: true });
+      },
+    });
+  }
+
+  function saveNewStep() {
+    const name = newName.trim();
+    if (!name) return;
+    const id = crypto.randomUUID();
+    void operation.apply({
+      request: {
+        changes: [
+          {
+            kind: "save_step",
+            workflow: workflow.id,
+            id,
+            entries: {
+              name,
+              kind: newKind,
+              color: "neutral",
+              ...(!start &&
+                newKind !== "Done" &&
+                newKind !== "Canceled" && { start: true }),
+            },
+          },
+        ],
+      },
+      title: `Add ${name}?`,
+      label: "Add step",
+      message: `Added ${name}`,
+      onApplied: (setup) => {
+        setAdding(false);
+        setSelected(
+          setup.workflows
+            .find(({ id }) => id === workflow.id)
+            ?.steps.find((step) => step.id === id)?.id ?? null,
+        );
+      },
+    });
+  }
+
+  const sameKind = item ? steps.filter(({ kind }) => kind === item.kind) : [];
+  const panelAutomations = item && startsAt(automations, place(item));
+  return (
+    <div className="auto-editor wf-settings-status-flow">
+      <div className="wf-named-overview">
+        {workflow.about && <p>{workflow.about}</p>}
+        <p>
+          {users.length
+            ? new Intl.ListFormat().format(users)
+            : "No ticket types use this workflow."}
+          {" · "}
+          {plural(
+            steps.reduce((sum, step) => sum + step.tickets, 0),
+            "ticket",
+          )}
+        </p>
+        <Button
+          ref={addButton}
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            setNewName("");
+            setNewKind(steps.length ? "In progress" : "Todo");
+            setAdding(true);
+          }}
+        >
+          <DesktopIcon name="Plus" size={14} />
+          Add step
+        </Button>
+      </div>
+      <div className="flow-body" data-panel={item ? undefined : "none"}>
+        <div className="wf-canvas">
+          <ol
+            className="wf-flow"
+            data-view={view}
+            aria-label={`Steps of ${workflow.name}`}
+            style={{ "--wf-steps": steps.length } as CSSProperties}
+          >
+            {steps.map((step, index) => (
+              <li
+                key={step.key}
+                className="wf-step"
+                data-selected={selected === step.key || undefined}
+              >
+                <div className="wf-shift">
+                  {index > 0 && <span className="wf-line" aria-hidden="true" />}
+                  <button
+                    type="button"
+                    className="wf-card"
+                    ref={(button) => {
+                      if (button) cards.current.set(step.key, button);
+                      else cards.current.delete(step.key);
+                    }}
+                    aria-pressed={selected === step.key}
+                    aria-label={`${step.name}, ${step.kind}, ${plural(step.tickets, "ticket")}`}
+                    onClick={(event) => {
+                      if (
+                        (event.target as HTMLElement).closest(
+                          "[data-step-name]",
+                        )
+                      ) {
+                        focusName.current = true;
+                        if (selected === step.key)
+                          panel.current?.querySelector("input")?.focus();
+                      }
+                      setSelected(step.key);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "F2") {
+                        event.preventDefault();
+                        focusName.current = true;
+                        if (selected === step.key)
+                          panel.current?.querySelector("input")?.focus();
+                        setSelected(step.key);
+                      }
+                      if (
+                        !event.altKey ||
+                        ![
+                          "ArrowLeft",
+                          "ArrowRight",
+                          "ArrowUp",
+                          "ArrowDown",
+                        ].includes(event.key)
+                      )
+                        return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      const offset =
+                        event.key === "ArrowLeft" || event.key === "ArrowUp"
+                          ? -1
+                          : 1;
+                      const to = index + offset;
+                      if (to < 0 || to >= steps.length) return;
+                      void operation.apply({
+                        request: {
+                          changes: [
+                            {
+                              kind: "order_steps",
+                              workflow: workflow.id,
+                              steps: moved(steps, index, to).map(
+                                ({ key }) => key,
+                              ),
+                            },
+                          ],
+                        },
+                        title: `Move ${step.name}?`,
+                        label: "Move step",
+                        message: `Moved ${step.name}`,
+                        onApplied: () => {
+                          setSaid(
+                            `${step.name}, step ${to + 1} of ${steps.length}`,
+                          );
+                          cards.current.get(step.key)?.focus();
+                        },
+                      });
+                    }}
+                  >
+                    <span className="wf-card-kind">
+                      <ColorIcon item={step} />
+                      <span>
+                        {step.kind}
+                        {step.key === start && " · Start"}
+                      </span>
+                      <span className="wf-count">{step.tickets}</span>
+                    </span>
+                    <span className="wf-card-name" data-step-name="">
+                      {step.name}
+                    </span>
+                  </button>
+                  <StatusStarts
+                    name={step.name}
+                    agents={agents}
+                    automations={startsAt(automations, place(step))}
+                    onAdd={(does) => void actions.add(place(step), does)}
+                  />
+                  {view === "board" && (
+                    <WorkflowColumn
+                      project={workflow.project_id}
+                      projectNameById={projectNames}
+                      step={step}
+                      arriving={null}
+                      gone={false}
+                      glide={0}
+                    />
+                  )}
+                </div>
+              </li>
+            ))}
+          </ol>
+          <p className="sr-only" role="status">
+            {said}
+          </p>
+        </div>
+        {item && (
+          <StepPanel
+            key={item.key}
+            title={item.name}
+            icon={<ColorIcon item={item} />}
+            onClose={closePanel}
+            onDelete={() => remove(item)}
+          >
+            <div ref={panel}>
+              <StepSettings
+                project={workflow.name}
+                item={item}
+                name={draft?.id === item.key ? draft.name : item.name}
+                refused={null}
+                twins={sameKind.length > 1}
+                isDefault={item.default}
+                needed={item.kind === "Done" && sameKind.length === 1}
+                onName={(name) => setDraft({ id: item.key, name })}
+                onNamed={() => {
+                  if (draft?.id !== item.key) return;
+                  const name = draft.name.trim();
+                  if (name && name !== item.name) patch(item, { name });
+                }}
+                onRevert={
+                  draft?.id === item.key ? () => setDraft(undefined) : undefined
+                }
+                onChange={(entries) => patch(item, entries)}
+                onDelete={() => remove(item)}
+                starts={
+                  <>
+                    {item.kind !== "Done" && item.kind !== "Canceled" && (
+                      <label className="flow-panel-section wf-switch">
+                        <span>New tickets start here</span>
+                        <Switch
+                          size="compact"
+                          checked={item.key === start}
+                          disabled={item.key === start || operation.busy}
+                          onCheckedChange={() => patch(item, { start: true })}
+                        />
+                      </label>
+                    )}
+                    <PanelStarts
+                      name={item.name}
+                      automations={panelAutomations || []}
+                      agents={agents}
+                      onAdd={(does) => void actions.add(place(item), does)}
+                      onSwitch={(automation, on) =>
+                        void actions.setOn(automation, on)
+                      }
+                    />
+                  </>
+                }
+              />
+            </div>
+          </StepPanel>
+        )}
+      </div>
+      {adding && (
+        <DialogShell
+          open={!operation.review}
+          onOpenChange={(open) => {
+            if (!open) setAdding(false);
+          }}
+          title="Add step"
+          primaryLabel="Add step"
+          blockedReason={newName.trim() ? null : "Enter a step name."}
+          busy={operation.busy}
+          preventDismiss={operation.busy}
+          onSubmit={saveNewStep}
+          error={
+            operation.failure && <FailureAlert failure={operation.failure} />
+          }
+        >
+          <div className="grid gap-4">
+            <label className="grid gap-1.5">
+              <span>Name</span>
+              <Input
+                value={newName}
+                maxLength={80}
+                onChange={(event) => setNewName(event.target.value)}
+              />
+            </label>
+            <label className="grid gap-1.5">
+              <span>Kind</span>
+              <Select
+                value={newKind}
+                onValueChange={(kind) => setNewKind(kind as TicketStatus)}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {KINDS.map((kind) => (
+                    <SelectItem key={kind} value={kind}>
+                      {kind}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </label>
+          </div>
+        </DialogShell>
+      )}
+    </div>
+  );
+}

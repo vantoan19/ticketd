@@ -46,6 +46,7 @@ pub(super) fn save_type(
     let mut request = SetupRequest {
         changes: vec![SetupChange::SaveType { id, entries }],
         basis: None,
+        moves: Default::default(),
     };
     request.basis = Some(workspace.preview_setup(&request).unwrap().basis);
     assert!(matches!(
@@ -870,4 +871,45 @@ fn list_and_search_filter_by_any_named_type_and_no_type() {
     let unknown = invoke(root, &["list", "--type", "Missing type"]);
     assert_eq!(unknown.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&unknown.stderr).contains("Missing type"));
+}
+
+#[test]
+fn workflows_list_and_cli_moves_report_the_effective_status() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut workspace = ticketd_core::Workspace::open(root.join("workspace.sqlite3")).unwrap();
+    let workflow = "ead9c70e-567e-42aa-a9bd-cc50e93bd017";
+    let request: ticketd_core::SetupRequest = serde_json::from_value(serde_json::json!({
+        "changes": [
+            { "kind": "save_type", "entries": { "name": "Bug" } },
+            { "kind": "save_workflow", "id": workflow, "name": "Bug Fixing" },
+            { "kind": "save_step", "workflow": workflow, "entries": { "name": "Triage", "kind": "Todo", "start": true } },
+            { "kind": "save_step", "workflow": workflow, "entries": { "name": "Fixing", "kind": "In progress" } },
+            { "kind": "save_step", "workflow": workflow, "entries": { "name": "Fixed", "kind": "Done" } },
+            { "kind": "follow", "ticket_type": "Bug", "workflow": workflow }
+        ]
+    })).unwrap();
+    assert!(matches!(
+        workspace
+            .change_setup("cli-fixture-workflows", &request)
+            .unwrap(),
+        ticketd_core::SetupAnswer::Applied(_)
+    ));
+
+    let all = json(root, &["workflows"]);
+    assert_eq!(all[0]["name"], "Everyday");
+    assert_eq!(all[1]["id"], workflow);
+    let named = json(root, &["workflows", "show", "bug fixing"]);
+    assert_eq!(named["steps"][0]["name"], "Triage");
+    assert_eq!(named["steps"][0]["start"], true);
+
+    let ticket = json(root, &["create", "Missing file"]);
+    let reference = ticket["reference"].as_str().unwrap();
+    let changed = json(root, &["change", reference, "--type", "Bug"]);
+    assert_eq!(changed["place"]["step"]["name"], "Triage");
+    let fixing = json(root, &["change", reference, "--status", "Fixing"]);
+    assert_eq!(fixing["status"], "In progress");
+    let review = json(root, &["change", reference, "--status", "In review"]);
+    assert_eq!(review["status"], "In review");
+    assert_eq!(review["place"]["step"]["name"], "In review");
 }

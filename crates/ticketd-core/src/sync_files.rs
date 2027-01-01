@@ -46,6 +46,7 @@ pub enum SyncKind {
     /// Before the records that can link to an Artifact.
     Artifact,
     Project,
+    Workflow,
     /// Before the tickets that show it.
     ProjectStatus,
     TicketType,
@@ -72,12 +73,13 @@ pub enum SyncKind {
 }
 
 impl SyncKind {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::TicketTagLayout,
         Self::TicketTagAppearance,
         Self::AttachmentTags,
         Self::Artifact,
         Self::Project,
+        Self::Workflow,
         Self::ProjectStatus,
         Self::TicketType,
         Self::TicketField,
@@ -105,6 +107,7 @@ impl SyncKind {
             Self::Project => "project",
             Self::ProjectStatus => "project_status",
             Self::TicketType => "ticket_type",
+            Self::Workflow => "workflow",
             Self::TicketField => "ticket_field",
             Self::TicketFieldOption => "ticket_field_option",
             Self::ProjectField => "project_field",
@@ -139,6 +142,7 @@ impl SyncKind {
             Self::Project => "projects",
             Self::ProjectStatus => "project_statuses",
             Self::TicketType => "ticket_types",
+            Self::Workflow => "workflows",
             Self::TicketField => "ticket_fields",
             Self::TicketFieldOption => "ticket_field_options",
             Self::ProjectField => "project_fields",
@@ -725,6 +729,14 @@ const ORIGIN_STATUS_IDS: &[Field] = &[
     ("from_status_id", Type::Id, false),
     ("to_status_id", Type::Id, false),
 ];
+const WORKFLOW_RECORD: &[Field] = &[
+    ("name", Type::Name, true),
+    ("about", Type::Text, false),
+    ("project", Type::Id, false),
+    ("copy_of", Type::Id, false),
+    ("position", Type::Text, false),
+    ("trashed", Type::Flag, false),
+];
 const TICKET_TYPE_RECORD: &[Field] = &[
     ("key", Type::Name, true),
     ("name", Type::Name, true),
@@ -959,9 +971,7 @@ impl Block {
 /// Format-25 entries without Workspace columns in the reader release.
 fn workflow_field(block: Block, name: &str) -> Option<Type> {
     match (block, name) {
-        (Block::Record(SyncKind::ProjectStatus), "workflow")
-        | (Block::Record(SyncKind::RecordOrigin), "agent") => Some(Type::Id),
-        (Block::Record(SyncKind::TicketType), "workflow") => Some(Type::Id),
+        (Block::Record(SyncKind::RecordOrigin), "agent") => Some(Type::Id),
         (Block::Record(SyncKind::TicketType), "took_tags") => Some(Type::Tags),
         (Block::Record(SyncKind::TicketType), name)
             if name.strip_prefix("in_").is_some_and(is_guid) =>
@@ -971,7 +981,7 @@ fn workflow_field(block: Block, name: &str) -> Option<Type> {
         (Block::Record(SyncKind::Project), "typed_tickets") => Some(Type::Choice(&["types"])),
         (Block::Record(SyncKind::ProjectStatus), "about" | "says")
         | (Block::Record(SyncKind::RecordOrigin), "revision") => Some(Type::Text),
-        (Block::Record(SyncKind::ProjectStatus), "start" | "only_outcomes" | "always_asks") => {
+        (Block::Record(SyncKind::ProjectStatus), "only_outcomes" | "always_asks") => {
             Some(Type::Flag)
         }
         (Block::Record(SyncKind::ProjectStatus), "who")
@@ -1014,6 +1024,7 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         Block::Record(SyncKind::Note) => (NOTE, true),
         Block::Record(SyncKind::ProjectStatus) => (PROJECT_STATUS_RECORD, false),
         Block::Record(SyncKind::TicketType) => (TICKET_TYPE_RECORD, false),
+        Block::Record(SyncKind::Workflow) => (WORKFLOW_RECORD, false),
         Block::Record(SyncKind::TicketField) => (TICKET_FIELD, false),
         Block::Record(SyncKind::TicketFieldOption) => (TICKET_FIELD_OPTION, false),
         Block::Record(SyncKind::ProjectField) => (PROJECT_FIELD, false),
@@ -1128,9 +1139,15 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         }
         _ => &[],
     };
-    let ticket_type: &[Field] = match block {
+    let workflow_setup: &[Field] = match block {
         Block::Record(SyncKind::Ticket) if format >= FILE_FORMAT_WITH_WORKFLOWS => {
             &[(TICKET_TYPE, Type::Name, false)]
+        }
+        Block::Record(SyncKind::TicketType) if format >= FILE_FORMAT_WITH_WORKFLOWS => {
+            &[("workflow", Type::Id, false)]
+        }
+        Block::Record(SyncKind::ProjectStatus) if format >= FILE_FORMAT_WITH_WORKFLOWS => {
+            &[("workflow", Type::Id, false), ("start", Type::Flag, false)]
         }
         _ => &[],
     };
@@ -1175,7 +1192,7 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
             .chain(group_values)
             .chain(plan_records)
             .chain(evidence_versions)
-            .chain(ticket_type),
+            .chain(workflow_setup),
         has_body,
     )
 }
@@ -1360,7 +1377,7 @@ fn set(fields: &Fields, name: &str) -> BTreeSet<String> {
 /// A field's value with the spellings of "nothing" folded together.
 fn present<'a>(fields: &'a Fields, name: &str) -> Option<&'a SyncValue> {
     match fields.get(name) {
-        Some(SyncValue::Flag(false)) => None,
+        Some(SyncValue::Flag(false)) if name != "start" => None,
         Some(SyncValue::Set(members)) if members.is_empty() => None,
         value => value,
     }
@@ -1671,8 +1688,15 @@ fn workspace_status_fence(kind: SyncKind, fields: &Fields) -> bool {
 }
 
 fn status_owner(fields: &Fields) -> Option<&str> {
-    (!workspace_status_fence(SyncKind::ProjectStatus, fields))
-        .then(|| text(fields, "project").unwrap_or_default())
+    if workspace_status_fence(SyncKind::ProjectStatus, fields) {
+        None
+    } else {
+        Some(
+            text(fields, "workflow")
+                .or_else(|| text(fields, "project"))
+                .unwrap_or_default(),
+        )
+    }
 }
 
 fn write_block(
@@ -1688,7 +1712,12 @@ fn write_block(
             .keys()
             .any(|field| ticket_tags::group_id(field).is_some());
     let format = match block {
-        Block::Record(SyncKind::TicketType) => FILE_FORMAT_WITH_WORKFLOWS,
+        Block::Record(SyncKind::TicketType | SyncKind::Workflow) => FILE_FORMAT_WITH_WORKFLOWS,
+        Block::Record(SyncKind::ProjectStatus)
+            if fields.contains_key("workflow") || fields.contains_key("start") =>
+        {
+            FILE_FORMAT_WITH_WORKFLOWS
+        }
         Block::Record(SyncKind::Ticket) if fields.contains_key(TICKET_TYPE) => {
             FILE_FORMAT_WITH_WORKFLOWS
         }
@@ -1884,7 +1913,7 @@ fn write_block(
             Some(SyncValue::Number(number)) => {
                 let _ = writeln!(out, "{name}: {number}");
             }
-            None if matches!(kind, Type::Flag) => {
+            None if matches!(kind, Type::Flag) && name != "start" => {
                 let _ = writeln!(out, "{name}: false");
             }
             None => {}
@@ -2214,7 +2243,7 @@ fn typed(
         fields.insert(name, value);
     }
     for (name, kind, _) in schema {
-        if matches!(kind, Type::Flag) {
+        if matches!(kind, Type::Flag) && *name != "start" {
             fields
                 .entry((*name).to_owned())
                 .or_insert(SyncValue::Flag(false));
@@ -2423,6 +2452,118 @@ pub(crate) fn missing_ticket_type<'a>(
     Ok(None)
 }
 
+/// The effective type a file chooses. A tombstone keeps its choice but has no type.
+pub(crate) fn effective_file_type(
+    connection: &Connection,
+    fields: &Fields,
+) -> Result<Option<String>, Error> {
+    let Some(id) = text(fields, TICKET_TYPE) else {
+        return Ok(None);
+    };
+    Ok(connection
+        .prepare_cached("SELECT id FROM ticket_types WHERE id = ?1 AND trashed = 0")?
+        .query_row([id], |row| row.get(0))
+        .optional()?)
+}
+
+/// A definition that must be present before a record with a new Workflow can be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum SetupDependencyKind {
+    Workflow,
+    TicketType,
+    Step,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SetupDependency {
+    kind: SetupDependencyKind,
+    id: String,
+}
+
+impl SetupDependency {
+    pub(crate) fn ready(&self, connection: &Connection) -> Result<bool, Error> {
+        let table = match self.kind {
+            SetupDependencyKind::Workflow => "workflows",
+            SetupDependencyKind::TicketType => "ticket_types",
+            SetupDependencyKind::Step => "project_statuses",
+        };
+        exists(connection, table, &self.id)
+    }
+
+    fn field(&self) -> &'static str {
+        match self.kind {
+            SetupDependencyKind::Workflow => "workflow",
+            SetupDependencyKind::TicketType => TICKET_TYPE,
+            SetupDependencyKind::Step => PROJECT_STATUS,
+        }
+    }
+
+    pub(crate) fn description(&self) -> &'static str {
+        match self.kind {
+            SetupDependencyKind::Workflow => "Waiting for the Workflow definition.",
+            SetupDependencyKind::TicketType => "Waiting for the ticket's type definition.",
+            SetupDependencyKind::Step => "Waiting for the ticket's step definition.",
+        }
+    }
+}
+
+pub(crate) fn missing_setup_definition(
+    connection: &Connection,
+    record: &SyncRecord,
+) -> Result<Option<SetupDependency>, Error> {
+    let missing = |kind, id: &str| -> Result<Option<SetupDependency>, Error> {
+        let dependency = SetupDependency {
+            kind,
+            id: id.to_owned(),
+        };
+        Ok((!dependency.ready(connection)?).then_some(dependency))
+    };
+    let owner = (record.kind == SyncKind::ProjectStatus)
+        .then(|| text(&record.fields, "workflow"))
+        .flatten();
+    if (record.kind == SyncKind::Workflow || owner.is_some())
+        && !connection
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'workflows')")?
+            .query_row([], |row| row.get::<_, bool>(0))?
+    {
+        return Err(Error::SyncFileFromNewer(
+            "this record needs support for named Workflows".into(),
+        ));
+    }
+    if record.kind == SyncKind::ProjectStatus {
+        return match owner {
+            Some(id) => missing(SetupDependencyKind::Workflow, id),
+            None => Ok(None),
+        };
+    }
+    if let Some(id) = missing_ticket_type(connection, record)? {
+        return Ok(Some(SetupDependency {
+            kind: SetupDependencyKind::TicketType,
+            id: id.into_owned(),
+        }));
+    }
+    if record.kind != SyncKind::Ticket {
+        return Ok(None);
+    }
+    let Some(chosen) = text(&record.fields, TICKET_TYPE) else {
+        return Ok(None);
+    };
+    let workflow: Option<String> = connection
+        .prepare_cached("SELECT workflow_id FROM ticket_types WHERE id = ?1 AND trashed = 0")?
+        .query_row([chosen], |row| row.get(0))
+        .optional()?
+        .flatten();
+    if let Some(id) = workflow
+        && let Some(dependency) = missing(SetupDependencyKind::Workflow, &id)?
+    {
+        return Ok(Some(dependency));
+    }
+    match text(&record.fields, PROJECT_STATUS).filter(|id| is_guid(id)) {
+        Some(id) => missing(SetupDependencyKind::Step, id),
+        None => Ok(None),
+    }
+}
+
 impl SyncRecord {
     /// A path for the record's file that never changes, by kind and GUID. The
     /// storage does not use it: there a file carries a readable name
@@ -2552,6 +2693,7 @@ impl SyncRecord {
             | SyncKind::Project
             | SyncKind::Board
             | SyncKind::ProjectStatus
+            | SyncKind::Workflow
             | SyncKind::TicketType
             | SyncKind::AutomationAgent
             | SyncKind::Automation => field("name").to_owned(),
@@ -2616,8 +2758,10 @@ impl SyncRecord {
                     {
                         return Err(bad("workspace_instructions requires format 6 or later"));
                     }
-                    if kind == SyncKind::TicketType && format < FILE_FORMAT_WITH_WORKFLOWS {
-                        return Err(bad("ticket_type requires format 25 or later"));
+                    if matches!(kind, SyncKind::TicketType | SyncKind::Workflow)
+                        && format < FILE_FORMAT_WITH_WORKFLOWS
+                    {
+                        return Err(bad(format!("{} requires format 25 or later", kind.name())));
                     }
                     let block = Block::Record(kind);
                     let marked_scoped = kind == SyncKind::Ticket
@@ -2639,6 +2783,14 @@ impl SyncRecord {
                             if text(&fields, field) == Some("") {
                                 fields.remove(field);
                             }
+                        }
+                    }
+                    if kind == SyncKind::Workflow {
+                        if text(&fields, "about") == Some("") {
+                            fields.remove("about");
+                        }
+                        if text(&fields, "position") == Some("0") {
+                            fields.remove("position");
                         }
                     }
                     if kind == SyncKind::ProjectStatus
@@ -2887,6 +3039,15 @@ impl SyncRecord {
             && self.fields.contains_key("project")
         {
             return Err(bad("a Workspace status cannot also name a Project"));
+        }
+        if self.kind == SyncKind::ProjectStatus
+            && self.fields.contains_key("workflow")
+            && (workspace_status_fence(self.kind, &self.fields)
+                || self.fields.contains_key("project"))
+        {
+            return Err(bad(
+                "a Workflow-owned status cannot also name a Project or the Workspace",
+            ));
         }
         if self.kind == SyncKind::WorkspaceInstructions && self.id != instructions::SETTINGS_ID {
             return Err(bad(
@@ -3658,7 +3819,11 @@ fn read_record_inner(
                 &["name", "body", "archived", "spec"],
             ),
             SyncKind::ProjectStatus => (
-                "SELECT NULLIF(project_id, ''), name, kind, color, CAST(position AS TEXT), is_default, trashed, CASE WHEN project_id IS NULL THEN 1 END FROM project_statuses WHERE id = ?1",
+                "SELECT CASE WHEN w.id IS NULL THEN NULLIF(s.project_id, '') END, s.name,
+                        s.kind, s.color, CAST(s.position AS TEXT), s.is_default, s.trashed,
+                        CASE WHEN s.project_id IS NULL THEN 1 END, w.id, step.start
+                   FROM project_statuses s LEFT JOIN workflows w ON w.id = s.project_id
+                   LEFT JOIN workflow_steps step ON step.status_id = s.id WHERE s.id = ?1",
                 &[
                     "project",
                     "name",
@@ -3668,15 +3833,22 @@ fn read_record_inner(
                     "default",
                     "trashed",
                     WORKSPACE_STATUS_OWNER,
+                    "workflow",
+                    "start",
                 ],
+            ),
+            SyncKind::Workflow => (
+                "SELECT name, NULLIF(about, ''), project_id, copy_of,
+                        CAST(NULLIF(position, 0) AS TEXT), trashed FROM workflows WHERE id = ?1",
+                &["name", "about", "project", "copy_of", "position", "trashed"],
             ),
             SyncKind::TicketType => (
                 "SELECT key, name, NULLIF(about, ''), NULLIF(icon, ''), color,
                         CAST(position AS TEXT), NULLIF(description, ''), agent_id,
-                        NULLIF(instructions, ''), trashed
+                        NULLIF(instructions, ''), trashed, workflow_id
                  FROM ticket_types WHERE id = ?1",
                 &["key", "name", "about", "icon", "color", "position", "description", "agent",
-                  "instructions", "trashed"],
+                  "instructions", "trashed", "workflow"],
             ),
             SyncKind::TicketField => (
                 "SELECT name, type, CASE WHEN promotion_fence = 1 THEN 1 END FROM ticket_fields WHERE id = ?1",
@@ -3816,6 +3988,7 @@ fn read_record_inner(
         SyncKind::Note => stored_set(&mut fields, "connects")?,
         SyncKind::Project
         | SyncKind::ProjectStatus
+        | SyncKind::Workflow
         | SyncKind::TicketType
         | SyncKind::Document
         | SyncKind::WorkspaceInstructions
@@ -4327,6 +4500,10 @@ impl Apply<'_> {
                     text(fields, "color")
                 ])?;
             }
+            SyncKind::Workflow => {
+                c.prepare_cached("INSERT INTO workflows (id, name) VALUES (?1, ?2)")?
+                    .execute(params![id, text(fields, "name")])?;
+            }
             SyncKind::TicketType => {
                 c.prepare_cached("INSERT INTO ticket_types (id, key, name) VALUES (?1, ?2, ?3)")?
                     .execute(params![id, text(fields, "key"), text(fields, "name")])?;
@@ -4401,27 +4578,47 @@ impl Apply<'_> {
     fn write_status(&mut self, created: bool) -> Result<(), Error> {
         let (c, record) = (self.c, self.record);
         let (id, fields) = (record.id.as_str(), &record.fields);
-        let (old_project, old_kind, old_status): (Option<String>, String, Option<String>) = c
+        let (old_project, old_kind, old_status, old_type): (Option<String>, String, Option<String>, Option<String>) = c
             .prepare_cached(
-                "SELECT project_id, status, project_status_id FROM tickets WHERE id = ?1",
+                "SELECT project_id, status, project_status_id, chosen_type FROM tickets WHERE id = ?1",
             )?
-            .query_row([id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+            .query_row([id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?;
+        let chosen_type = text(fields, TICKET_TYPE);
+        let type_id = effective_file_type(c, fields)?;
         let project = self
             .target("project", "projects")?
             .unwrap_or_else(|| old_project.clone());
         let new_kind = text(fields, "status").unwrap_or(&old_kind);
         let kind: Status = new_kind.parse()?;
         let status = match text(fields, PROJECT_STATUS) {
-            Some(wanted) if statuses::belongs(c, wanted, project.as_deref(), kind)? => {
+            Some(wanted)
+                if statuses::belongs_for_type(
+                    c,
+                    wanted,
+                    project.as_deref(),
+                    type_id.as_deref(),
+                    kind,
+                )? =>
+            {
                 Some(wanted.to_owned())
             }
             Some(wanted) => {
                 self.wait(PROJECT_STATUS);
-                statuses::carried(c, Some(wanted), project.as_deref(), kind)?
+                statuses::carried_for_type(
+                    c,
+                    Some(wanted),
+                    project.as_deref(),
+                    type_id.as_deref(),
+                    kind,
+                )?
             }
             None => None,
         };
-        if old_project == project && old_kind == new_kind && old_status == status {
+        if old_project == project
+            && old_kind == new_kind
+            && old_status == status
+            && old_type.as_deref() == chosen_type
+        {
             return if kind == Status::Done && self.status_origin.is_some() {
                 crate::today::reconcile_today_ticket(c, id)
             } else {
@@ -4433,9 +4630,13 @@ impl Apply<'_> {
             crate::dispatch::before_ticket_change(c, id)?;
         }
         c.prepare_cached(
-            "UPDATE tickets SET project_id = ?2, status = ?3, project_status_id = ?4 WHERE id = ?1",
+            "UPDATE tickets SET project_id = ?2, status = ?3, project_status_id = ?4,
+                                chosen_type = ?5, type_id = ?6 WHERE id = ?1",
         )?
-        .execute(params![id, project, new_kind, status])?;
+        .execute(params![id, project, new_kind, status, chosen_type, type_id])?;
+        if old_type.as_deref() != chosen_type {
+            crate::workflows::record_type_change(c, id, old_type.as_deref(), chosen_type, None)?;
+        }
         if old_kind != new_kind && (!created || self.status_origin.is_some()) {
             // A review decision on this device is tied to one status history row.
             history::insert_sync_snapshot(c, id, &old_kind, new_kind, self.status_origin)?;
@@ -4493,6 +4694,7 @@ impl Apply<'_> {
                 | SyncKind::Artifact
                 | SyncKind::Project
                 | SyncKind::ProjectStatus
+                | SyncKind::Workflow
                 | SyncKind::TicketType
                 | SyncKind::TicketField
                 | SyncKind::TicketFieldOption
@@ -4516,18 +4718,9 @@ impl Apply<'_> {
             (SyncKind::Ticket, ASSIGNED_AGENT) => {
                 put(c, table, "assigned_agent_id", id, &value)?;
             }
-            (SyncKind::Ticket, TICKET_TYPE) => {
-                let before: Option<String> = c
-                    .prepare_cached("SELECT chosen_type FROM tickets WHERE id = ?1")?
-                    .query_row([id], |row| row.get(0))?;
-                c.prepare_cached(
-                    "UPDATE tickets SET chosen_type = ?2,
-                     type_id = (SELECT id FROM ticket_types WHERE id = ?2 AND trashed = 0)
-                     WHERE id = ?1",
-                )?
-                .execute(params![id, value])?;
-                crate::workflows::record_type_change(c, id, before.as_deref(), value, None)?;
-            }
+            (SyncKind::Workflow, "about") => put(c, table, field, id, &value.unwrap_or_default())?,
+            (SyncKind::Workflow, "project") => put(c, table, "project_id", id, &value)?,
+            (SyncKind::Workflow, "copy_of") => put(c, table, field, id, &value)?,
             (SyncKind::TicketType, "key") => {
                 return Err(bad("a ticket type's key is fixed at creation"));
             }
@@ -4536,6 +4729,20 @@ impl Apply<'_> {
             }
             (SyncKind::TicketType, "color") => put(c, table, field, id, &value)?,
             (SyncKind::TicketType, "agent") => put(c, table, "agent_id", id, &value)?,
+            (SyncKind::TicketType, "workflow") => put(c, table, "workflow_id", id, &value)?,
+            (SyncKind::ProjectStatus, "start") => {
+                if let Some(SyncValue::Flag(start)) = fields.get("start") {
+                    c.prepare_cached(
+                        "INSERT INTO workflow_steps (status_id, start) VALUES (?1, ?2)
+                         ON CONFLICT (status_id) DO UPDATE SET start = excluded.start",
+                    )?
+                    .execute(params![id, start])?;
+                } else {
+                    c.prepare_cached("DELETE FROM workflow_steps WHERE status_id = ?1")?
+                        .execute([id])?;
+                }
+            }
+            (SyncKind::Workflow, "position") if value.is_none() => put(c, table, field, id, &0)?,
             // Nothing stores these yet, so each one waits, as a relationship to a
             // missing record does: sync keeps it and writes it back. The ticket
             // that stores an entry reads it in `read_record` and writes it here.
@@ -4562,6 +4769,7 @@ impl Apply<'_> {
             (SyncKind::ProjectField, "field") => put(c, table, "field_id", id, &value)?,
             (
                 SyncKind::ProjectStatus
+                | SyncKind::Workflow
                 | SyncKind::TicketType
                 | SyncKind::TicketFieldOption
                 | SyncKind::ProjectField,
@@ -4741,7 +4949,7 @@ impl Apply<'_> {
                 put(c, table, field, id, &value)?;
             }
             (SyncKind::Plan, "body") => put(c, table, "purpose", id, &value.unwrap_or(""))?,
-            (SyncKind::ProjectStatus, "project" | WORKSPACE_STATUS_OWNER) => {
+            (SyncKind::ProjectStatus, "project" | "workflow" | WORKSPACE_STATUS_OWNER) => {
                 put(c, table, "project_id", id, &status_owner(fields))?;
             }
             (SyncKind::ProjectStatus, "name") => {
@@ -5203,7 +5411,7 @@ impl Apply<'_> {
             .map(String::as_str)
             .filter(|name| field_id(name).is_some())
             .collect();
-        const STATUS: [&str; 3] = ["status", PROJECT_STATUS, "project"];
+        const STATUS: [&str; 4] = ["status", PROJECT_STATUS, "project", TICKET_TYPE];
         let ticket = record.kind == SyncKind::Ticket;
         if ticket
             && STATUS
@@ -5362,6 +5570,7 @@ impl Apply<'_> {
                 | SyncKind::Board
                 | SyncKind::Note
                 | SyncKind::ProjectStatus
+                | SyncKind::Workflow
                 | SyncKind::TicketType
                 | SyncKind::TicketField
                 | SyncKind::TicketFieldOption
@@ -5563,6 +5772,7 @@ impl Workspace {
             SyncKind::Ticket
             | SyncKind::Board
             | SyncKind::ProjectStatus
+            | SyncKind::Workflow
             | SyncKind::TicketType
             | SyncKind::TicketTagLayout
             | SyncKind::TicketTagAppearance
@@ -5832,11 +6042,6 @@ impl Workspace {
     ) -> Result<Vec<MissingTarget>, Error> {
         record.validate()?;
         record.validate_agent_command_policy()?;
-        if record.kind == SyncKind::ProjectStatus && record.fields.contains_key("workflow") {
-            return Err(Error::SyncFileFromNewer(
-                "this step belongs to a Workflow".into(),
-            ));
-        }
         let projected = record.without_unstored_workflow_entries();
         let record = projected.as_ref();
         if record.holds_names() {
@@ -5845,10 +6050,10 @@ impl Workspace {
             ));
         }
         crate::write_scope::run(&self.connection, |transaction| {
-            if let Some(id) = missing_ticket_type(transaction, record)? {
+            if let Some(dependency) = missing_setup_definition(transaction, record)? {
                 return Ok(vec![MissingTarget {
-                    field: TICKET_TYPE.into(),
-                    id: id.into_owned(),
+                    field: dependency.field().into(),
+                    id: dependency.id,
                 }]);
             }
             if crate::today::sync::owns(record.kind) {
@@ -6088,6 +6293,41 @@ mod tests {
 
     const ID: &str = "0f3a7c2e-1b0d-4c5e-8f21-6a9b4d2c7e10";
 
+    #[test]
+    fn named_workflow_has_its_own_format_25_file() {
+        let input = format!(
+            "---\nkind: workflow\nformat: 25\nid: \"{ID}\"\nname: \"Bug Fixing\"\nabout: \"Triage and fix bugs\"\nposition: \"4\"\n---\n"
+        );
+        let record = SyncRecord::parse(&input).unwrap();
+        assert_eq!(record.path(), format!("workflows/{ID}.md"));
+        assert_eq!(SyncRecord::parse(&record.to_markdown()).unwrap(), record);
+        assert!(SyncRecord::parse(&input.replace("format: 25", "format: 24")).is_err());
+    }
+
+    #[test]
+    fn a_workflow_step_requires_storage_support_even_when_the_reader_knows_format_25() {
+        let connection = Connection::open_in_memory().unwrap();
+        let owner = "6fe8dbcc-c59f-494e-b040-8036c478699d";
+        let input = format!(
+            "---\nkind: project_status\nformat: 25\nid: {ID}\nworkflow: {owner}\nname: Triage\nstatus_kind: Todo\ncolor: neutral\n---\n"
+        );
+        let record = SyncRecord::parse(&input).unwrap();
+        assert!(matches!(
+            missing_setup_definition(&connection, &record),
+            Err(Error::SyncFileFromNewer(_))
+        ));
+        connection
+            .execute("CREATE TABLE workflows (id TEXT PRIMARY KEY)", [])
+            .unwrap();
+        assert_eq!(
+            missing_setup_definition(&connection, &record).unwrap(),
+            Some(SetupDependency {
+                kind: SetupDependencyKind::Workflow,
+                id: owner.into()
+            })
+        );
+    }
+
     fn ticket_file(format: i64, header: &str) -> String {
         format!(
             "---\nkind: ticket\nformat: {format}\nid: \"{ID}\"\nref: \"T-KQ43\"\ntitle: \"Film\"\nstatus: \"In progress\"\n{header}---\n\n"
@@ -6321,7 +6561,7 @@ review_decision: dismissed changed_at deferred_until
         let format_25 = format_24
             .replace(
                 "project_status: project name status_kind color position default trashed workspace\n",
-                "project_status: project name status_kind color position default trashed workspace\nticket_type: key name about icon color position description agent instructions trashed\n",
+                "workflow: name about project copy_of position trashed\nproject_status: project name status_kind color position default trashed workspace workflow start\nticket_type: key name about icon color position description agent instructions trashed workflow\n",
             )
             .replace(
                 "source_provider_icon_svg group_values\n",
@@ -6375,7 +6615,8 @@ review_decision: dismissed changed_at deferred_until
                 .filter(|kind| *kind != SyncKind::AgentMemory || format >= 14)
                 .filter(|kind| *kind != SyncKind::Discussion || format >= 16)
                 .filter(|kind| {
-                    *kind != SyncKind::TicketType || format >= FILE_FORMAT_WITH_WORKFLOWS
+                    !matches!(kind, SyncKind::TicketType | SyncKind::Workflow)
+                        || format >= FILE_FORMAT_WITH_WORKFLOWS
                 })
                 .filter(|kind| *kind != SyncKind::Artifact || format >= FILE_FORMAT_WITH_ARTIFACTS)
                 .filter(|kind| {

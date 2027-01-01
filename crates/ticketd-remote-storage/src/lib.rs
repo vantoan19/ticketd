@@ -27,6 +27,7 @@ pub enum RemoteKind {
     AutomationAgent,
     AgentMemory,
     ProjectStatus,
+    Workflow,
     TicketType,
     TicketField,
     TicketFieldOption,
@@ -43,7 +44,7 @@ pub enum RemoteKind {
 }
 
 impl RemoteKind {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::TicketTagLayout,
         Self::TicketTagAppearance,
         Self::AttachmentTags,
@@ -58,6 +59,7 @@ impl RemoteKind {
         Self::Automation,
         Self::AutomationAgent,
         Self::AgentMemory,
+        Self::Workflow,
         Self::ProjectStatus,
         Self::TicketType,
         Self::TicketField,
@@ -90,6 +92,7 @@ impl RemoteKind {
             Self::AgentMemory => "agent_memory",
             Self::ProjectStatus => "project_status",
             Self::TicketType => "ticket_type",
+            Self::Workflow => "workflow",
             Self::TicketField => "ticket_field",
             Self::TicketFieldOption => "ticket_field_option",
             Self::ProjectField => "project_field",

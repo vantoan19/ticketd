@@ -1,7 +1,13 @@
 import type { ProjectSourceSetup } from "@/features/projects/ConnectProjectSource";
 import { modifierKeyLabel } from "@/lib/platform";
 import { useDraftRecoveryGeneration } from "@/lib/draft-recovery-context";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   SEARCH_INPUT_ID,
   agentPageId,
@@ -51,9 +57,11 @@ import { useFadeThrough } from "@/features/settings/fade-through";
 import { showSetting } from "@/features/settings/settings-highlight";
 import { useSettingsState } from "@/features/settings/use-settings-state";
 import { SettingsWorkflow } from "@/features/workflow/SettingsWorkflow";
-import type {
-  StatusFlowIntent,
-  WorkflowTab,
+import {
+  WorkflowNavigation,
+  type StatusFlowIntent,
+  type WorkflowDestination,
+  type WorkflowTab,
 } from "@/features/workflow/navigation";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { browserClient, useBrowserSupported } from "@/lib/api/browser";
@@ -97,6 +105,7 @@ export function SettingsView({
   workflowField,
   workflowStatusEdit,
   workflowStatusVisit,
+  workflowDestination,
   onWorkflowStatusEditConsumed,
   selected: chosenName = "appearance",
 }: {
@@ -113,6 +122,7 @@ export function SettingsView({
   workflowField?: string | undefined;
   workflowStatusEdit?: StatusFlowIntent | undefined;
   workflowStatusVisit?: number | undefined;
+  workflowDestination?: WorkflowDestination | undefined;
   onWorkflowStatusEditConsumed?: (() => void) | undefined;
   /** Opens another page, for links between pages and for ⌘F. */
   onSelect?: NavigateSettings;
@@ -132,6 +142,7 @@ export function SettingsView({
   // fresh data on each visit. A restore or a download replaces the workspace
   // under an open page, so source pages (the only ones kept mounted) start over
   // afterwards.
+  const openWorkflow = useContext(WorkflowNavigation);
   const [restores, setRestores] = useState(0);
   const recoveryGeneration = useDraftRecoveryGeneration();
   const replaced = async () => {
@@ -276,7 +287,11 @@ export function SettingsView({
       {selected === "ticket-types" && (
         <TicketTypesPage
           key={restores}
-          onOpenWorkflow={() => onSelect?.("workflow")}
+          onOpenWorkflow={(id) =>
+            openWorkflow
+              ? openWorkflow({ destination: { id } })
+              : onSelect?.("workflow")
+          }
         />
       )}
       {selected === "workflow" && (
@@ -286,6 +301,7 @@ export function SettingsView({
           initialTab={workflowTab}
           initialField={workflowField}
           initialStatusEdit={workflowStatusEdit}
+          initialDestination={workflowDestination}
           onInitialStatusEditConsumed={onWorkflowStatusEditConsumed}
         />
       )}

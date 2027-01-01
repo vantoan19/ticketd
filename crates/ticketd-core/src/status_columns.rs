@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 use rusqlite::{Connection, OptionalExtension, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
 
-use crate::statuses::{default_sql, owner_of, owner_sql, project_source, source_mode};
+use crate::statuses::{
+    default_sql, owner_of, owner_sql, owner_sql_for_type, project_source, source_mode,
+};
 use crate::{Error, Status, StatusCounts, TicketFilter, TicketTagColor, Workspace};
 
 /// One of a Project's own statuses, as a column shows it.
@@ -185,7 +187,7 @@ pub(crate) fn owner_filter_sql(
         values.push(owner_project_id.map_or(Value::Null, |id| Value::from(id.to_owned())));
         return Ok(format!(
             "{} IS ?",
-            owner_sql(&format!("{alias}.project_id"))
+            owner_sql_for_type(&format!("{alias}.project_id"), &format!("{alias}.type_id"))
         ));
     }
     match owner_project_id {
@@ -194,28 +196,56 @@ pub(crate) fn owner_filter_sql(
                 values.push(pid.to_owned().into());
                 Ok(format!("{alias}.project_id = ?"))
             } else {
-                Ok("0".to_owned())
+                let is_workflow: bool = connection
+                    .prepare_cached(
+                        "SELECT EXISTS(SELECT 1 FROM workflows WHERE id = ?1 AND trashed = 0)",
+                    )?
+                    .query_row([pid], |row| row.get(0))?;
+                if !is_workflow {
+                    return Ok("0".into());
+                }
+                let project = workspace_project_filter(connection, alias, values)?;
+                values.push(pid.to_owned().into());
+                Ok(format!(
+                    "({project} AND {alias}.type_id IN (
+                        SELECT id FROM ticket_types WHERE workflow_id = ? AND trashed = 0
+                    ))"
+                ))
             }
         }
         None => {
-            let outside = outside_workspace_project_ids(connection)?;
-            match outside.as_slice() {
-                [] => Ok("1".to_owned()),
-                [only] => {
-                    values.push(only.clone().into());
-                    Ok(format!(
-                        "({alias}.project_id IS NULL OR {alias}.project_id <> ?)"
-                    ))
-                }
-                _ => {
-                    values.push(serde_json::to_string(&outside)?.into());
-                    Ok(format!(
-                        "({alias}.project_id IS NULL OR {alias}.project_id NOT IN (SELECT value FROM json_each(?)))"
-                    ))
-                }
-            }
+            let project = workspace_project_filter(connection, alias, values)?;
+            Ok(format!(
+                "({project} AND ({alias}.type_id IS NULL OR {alias}.type_id NOT IN (
+                     SELECT tt.id FROM ticket_types tt JOIN workflows w ON w.id = tt.workflow_id
+                     WHERE tt.trashed = 0 AND w.trashed = 0 AND EXISTS (
+                         SELECT 1 FROM project_statuses s WHERE s.project_id = w.id AND s.trashed = 0
+                     )
+                )))"
+            ))
         }
     }
+}
+
+fn workspace_project_filter(
+    connection: &Connection,
+    alias: &str,
+    values: &mut Vec<Value>,
+) -> Result<String, Error> {
+    let outside = outside_workspace_project_ids(connection)?;
+    Ok(match outside.as_slice() {
+        [] => "1".to_owned(),
+        [only] => {
+            values.push(only.clone().into());
+            format!("({alias}.project_id IS NULL OR {alias}.project_id <> ?)")
+        }
+        _ => {
+            values.push(serde_json::to_string(&outside)?.into());
+            format!(
+                "({alias}.project_id IS NULL OR {alias}.project_id NOT IN (SELECT value FROM json_each(?)))"
+            )
+        }
+    })
 }
 
 fn plan_outside_workspace_projects_sql() -> String {

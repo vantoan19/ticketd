@@ -1,3 +1,7 @@
+import {
+  EVERYDAY_WORKFLOW_ID,
+  type Workflow as WorkflowDefinition,
+} from "@/lib/api/workflow-contract";
 import { useId, useRef, useState } from "react";
 import { RadioGroup } from "radix-ui";
 import { Button } from "@/components/ui/button";
@@ -164,14 +168,26 @@ export function TicketTypeDetails({
   onSave,
   onSaveFields,
   onOpenWorkflow,
+  workflows,
+  onFollow,
 }: {
   type: TicketType;
   onBack: () => void;
   onDelete: () => void;
   onSave: Save;
   onSaveFields: (ids: string[]) => Promise<void>;
-  onOpenWorkflow?: () => void;
+  onOpenWorkflow?: (id: string) => void;
+  workflows: readonly WorkflowDefinition[];
+  onFollow: (workflow: string | null, name: string) => void;
 }) {
+  const workflowId = type.workflow_id ?? EVERYDAY_WORKFLOW_ID;
+  const workflow = workflows.find(({ id }) => id === workflowId);
+  const choices = workflows.filter(
+    ({ steps, id }) =>
+      id === EVERYDAY_WORKFLOW_ID ||
+      (steps.some(({ start }) => start) &&
+        steps.some(({ kind }) => kind === "Done")),
+  );
   const agents = useRead(agentsRead, null);
   const look = useSaveAction(onSave);
   const fields = useRead(projectFieldsRead, null);
@@ -226,10 +242,37 @@ export function TicketTypeDetails({
         <SettingsList>
           <SettingsRow
             leading={<Workflow />}
-            title="Workspace workflow"
-            description="Tickets still follow the statuses set for their Project or Workspace."
+            title={workflow?.name ?? "Everyday"}
+            description={workflow?.about}
+            trailing={
+              choices.length > 1 && (
+                <Select
+                  value={workflowId}
+                  onValueChange={(id) => {
+                    if (id === workflowId) return;
+                    const selected = choices.find((choice) => choice.id === id);
+                    if (selected)
+                      onFollow(
+                        id === EVERYDAY_WORKFLOW_ID ? null : id,
+                        selected.name,
+                      );
+                  }}
+                >
+                  <SelectTrigger size="compact" aria-label="Follow workflow">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {choices.map(({ id, name }) => (
+                      <SelectItem key={id} value={id}>
+                        {name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )
+            }
             {...(onOpenWorkflow && {
-              onOpen: onOpenWorkflow,
+              onOpen: () => onOpenWorkflow(workflowId),
               openLabel: "Open Workflow",
               openText: "Open",
             })}

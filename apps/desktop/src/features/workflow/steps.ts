@@ -17,7 +17,7 @@ export const statusesRead = read({
 /** A status on the line. `key` stays the same when a built-in one gets its ID. */
 export type Step = ProjectStatus & { key: string };
 /** The Project's own statuses, or the built-in ones a ticket can be given here. */
-const onTheLine = ({ own, statuses }: ProjectStatuses) =>
+export const visibleSteps = ({ own, statuses }: ProjectStatuses) =>
   statuses.filter(
     (status) => status.id !== null || (!own && status.kind !== "Canceled"),
   );
@@ -62,7 +62,7 @@ export function useSteps(
     steps: Step[];
   }>({ data: undefined, steps: [] });
   if (memory.data === data) return memory.steps;
-  const steps = data ? keyed(onTheLine(data), memory.steps, claims) : [];
+  const steps = data ? keyed(visibleSteps(data), memory.steps, claims) : [];
   setMemory({ data, steps });
   return steps;
 }
