@@ -310,8 +310,10 @@ impl Workspace {
             && attempt.state != ArtifactAttemptState::Finished
         {
             let base = self.attempt_base(&attempt)?;
-            unsaved |= !delivered_parts(&self.connection, &attempt.id)?.is_empty()
-                || !files(&self.connection, &attempt.id)?.is_empty()
+            // What `design open` put there itself is not a change.
+            unsaved |= delivered_parts(&self.connection, &attempt.id)?
+                .iter()
+                .any(|part| part != CONVERTED_PART)
                 || read_record(&self.connection, &attempt.id)?.design
                     != Some(self.base_design(base.as_ref())?);
         }

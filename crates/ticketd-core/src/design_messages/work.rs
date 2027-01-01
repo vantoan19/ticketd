@@ -149,7 +149,8 @@ impl Workspace {
             let sent: Vec<Sent> = sent_rows(
                 conn,
                 "SELECT request_id, chat_id, message_id, artifact_id, version_id, sent_to,
-                     generation, has_result, result_version_id, waiting_attempt_id
+                     generation, has_result, result_version_id, waiting_attempt_id,
+                     purpose IN ('ask', 'answer'), purpose = 'answer'
                  FROM design_messages
                  WHERE artifact_id = ?1 AND purpose <> ?2 AND message_id IS NOT NULL
                  ORDER BY rowid",
