@@ -295,7 +295,8 @@ export function useCamera(
     const resized =
       was.width !== size.width ||
       was.height !== size.height ||
-      was.talking !== size.talking;
+      was.talking !== size.talking ||
+      was.noticed !== size.noticed;
     const same = room.current === `${panel}\n${laid}`;
     room.current = `${panel}\n${laid}`;
     const now = current.current;
