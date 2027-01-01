@@ -17,6 +17,9 @@ const baseHistoryEntrySchema = g.object({
   /** The Agents' names on an `assigned_agent` change; the values are IDs. */
   from_agent: g.string().optional(),
   to_agent: g.string().optional(),
+  /** The names on a `type` change; the values retain the type IDs. */
+  from_type: g.string().optional(),
+  to_type: g.string().optional(),
   /** The field of a `field:<id>` change. */
   field: g.object({ id: g.string(), name: g.string() }).optional(),
 });

@@ -205,6 +205,8 @@ fn create_ticket(
     request_id: Option<String>,
     blockers: Option<Vec<String>>,
     project_status: Option<String>,
+    ticket_type: Option<String>,
+    fields: Option<std::collections::BTreeMap<String, serde_json::Value>>,
 ) -> Result<Ticket, BridgeFailure> {
     match open_workspace()
         .and_then(|mut workspace| {
@@ -220,6 +222,8 @@ fn create_ticket(
                     follow,
                     blockers: blockers.unwrap_or_default(),
                     project_status,
+                    ticket_type,
+                    fields: fields.unwrap_or_default(),
                 },
             )
         })

@@ -11,6 +11,7 @@ import {
   HardDrive,
   Info,
   Keyboard,
+  Layers,
   ListChecks,
   Puzzle,
   Plug,
@@ -133,6 +134,13 @@ export const SETTINGS_SECTIONS = [
     group: "Workspace",
     icon: Tag,
     job: "Manage tags and group scope for Tickets, Documents, and Files.",
+  },
+  {
+    id: "ticket-types",
+    label: "Ticket types",
+    group: "Workspace",
+    icon: Layers,
+    job: "What each kind of ticket asks for.",
   },
   {
     id: "workflow",

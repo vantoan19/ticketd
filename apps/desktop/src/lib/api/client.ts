@@ -1,3 +1,4 @@
+import { ticketTypeRefSchema } from "./ticket-type-ref";
 import { projectStatusRefSchema } from "./project-status-ref";
 import { latestUpdateSchema } from "./progress";
 import { lazySchema } from "@/lib/api/lazy-schema";
@@ -181,6 +182,8 @@ export type FieldInput = string | number | boolean | string[] | null;
 export const ticketSchema = lazySchema(() =>
   g.object({
     assigned_agent: assignedAgentSchema.optional(),
+    ticket_type: ticketTypeRefSchema.optional(),
+    type_instructions: g.string().optional(),
     fields: g.array(fieldValueSchema).optional(),
     id: g.string(),
     /** Core's device-local insertion order; absent in older saved outcomes. */
@@ -336,6 +339,7 @@ const ticketMetadataSchema = lazySchema(() =>
 const ticketRowSchema = lazySchema(() =>
   ticketMetadataSchema.extend({
     assigned_agent: ticketSchema.shape.assigned_agent,
+    ticket_type: ticketSchema.shape.ticket_type,
     fields: ticketSchema.shape.fields,
     /** What a list sorted by a field ends this row with. */
     sort_value: g.string().optional(),
@@ -678,6 +682,8 @@ const bootClient = {
     requestId?: string,
     blockers: string[] = [],
     projectStatus?: string,
+    ticketType?: string | null,
+    fields?: Record<string, FieldInput>,
   ) {
     return ticketSchema.parse(
       await invoke("create_ticket", {
@@ -691,6 +697,8 @@ const bootClient = {
         ...(blockers.length > 0 && { blockers }),
         ...(requestId && { requestId }),
         ...(projectStatus && { projectStatus }),
+        ...(ticketType !== undefined && { ticketType }),
+        ...(fields && { fields }),
       }),
     );
   },
@@ -714,6 +722,8 @@ const bootClient = {
       /** A saved Agent's ID; null clears it. */
       assigned_agent?: string | null;
       expected_assigned_agent?: string | null;
+      /** The Workspace ticket type ID or name; null clears it. */
+      ticket_type?: string | null;
       /** Field values by field ID, and what each was when the person began. */
       fields?: Record<string, FieldInput>;
       expected_fields?: Record<string, FieldInput>;
