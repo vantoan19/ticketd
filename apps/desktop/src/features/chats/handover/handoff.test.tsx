@@ -93,6 +93,10 @@ async function open({
   // Settled once the composer names who answers; earlier words would be lost.
   await screen.findByRole("button", { name: /Choose an Agent/ });
   const box = () => screen.getByRole<HTMLTextAreaElement>("textbox");
+  // As the other Chat tests write: typing key by key does not reach this box.
+  const write = (text: string) =>
+    fireEvent.change(box(), { target: { value: text } });
+  const enter = () => fireEvent.keyDown(box(), { key: "Enter" });
   /** Through the recipient menu, as a person using the keyboard would. */
   const pickReviewer = async () => {
     // A Chat that is still arriving takes the cursor, which closes a menu.
@@ -114,14 +118,14 @@ async function open({
     // The menu gives the cursor back before the box takes it: type after that.
     await waitFor(() => expect(document.activeElement).toBe(box()));
   };
-  return { user, box, pickReviewer, sendHandover, ordinary };
+  return { user, box, write, enter, pickReviewer, sendHandover, ordinary };
 }
 
 const line = (words: RegExp) => screen.queryByText(words);
 
 test("picking shows who takes over and puts the cursor in the box; removing it keeps the words", async () => {
-  const { user, box, pickReviewer, sendHandover } = await open();
-  await user.type(box(), WORDS);
+  const { user, box, pickReviewer, sendHandover, write } = await open();
+  write(WORDS);
   await pickReviewer();
   expect(
     await screen.findByText("Reviewer takes over with this message"),
@@ -134,9 +138,11 @@ test("picking shows who takes over and puts the cursor in the box; removing it k
 });
 
 test("Send hands off once, and never as an ordinary message", async () => {
-  const { user, box, pickReviewer, sendHandover, ordinary } = await open();
+  const { box, pickReviewer, sendHandover, ordinary, write, enter } =
+    await open();
   await pickReviewer();
-  await user.type(box(), `${WORDS}{Enter}`);
+  write(WORDS);
+  enter();
   await waitFor(() => expect(box().value).toBe(""));
   expect(sendHandover).toHaveBeenCalledTimes(1);
   expect(sendHandover.mock.calls[0]![0]).toMatchObject({
@@ -148,13 +154,14 @@ test("Send hands off once, and never as an ordinary message", async () => {
 });
 
 test("a failed send keeps the words and the pick, and the line says why", async () => {
-  const { user, box, pickReviewer } = await open({
+  const { box, pickReviewer, write, enter } = await open({
     send: async () => {
       throw new ChatError("failed", "The Chat Host is not running.");
     },
   });
   await pickReviewer();
-  await user.type(box(), `${WORDS}{Enter}`);
+  write(WORDS);
+  enter();
   // The sentence about what will happen gives way to why it did not.
   await waitFor(() => expect(line(/takes over with this message/)).toBeNull());
   expect(box().value).toBe(WORDS);
@@ -164,12 +171,15 @@ test("a failed send keeps the words and the pick, and the line says why", async 
 });
 
 test("while a Turn runs the message waits above the box, and Edit brings it back", async () => {
-  const { user, box, pickReviewer } = await open({ working: true });
+  const { user, box, pickReviewer, write, enter } = await open({
+    working: true,
+  });
   await pickReviewer();
   expect(
     await screen.findByText("Reviewer takes over after this turn"),
   ).toBeTruthy();
-  await user.type(box(), `${WORDS}{Enter}`);
+  write(WORDS);
+  enter();
   const waiting = await screen.findByRole("region", {
     name: "Handoff to Reviewer",
   });
@@ -190,7 +200,7 @@ test("a message made too long holds Send until it is shortened", async () => {
   const plain = createMockChatClient({
     chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
   });
-  const { user, box, pickReviewer, sendHandover } = await open({
+  const { pickReviewer, sendHandover, write, enter } = await open({
     // The words count against what one message can carry.
     preview: async (input) => {
       const read = await plain.previewHandover!(input);
@@ -203,14 +213,13 @@ test("a message made too long holds Send until it is shortened", async () => {
     },
   });
   await pickReviewer();
-  await user.type(box(), WORDS);
+  write(WORDS);
   expect(await screen.findByText(/characters too long/)).toBeTruthy();
-  await user.keyboard("{Enter}");
+  enter();
   expect(sendHandover).not.toHaveBeenCalled();
 
-  await user.clear(box());
-  await user.type(box(), "Check it.");
+  write("Check it.");
   await waitFor(() => expect(line(/characters too long/)).toBeNull());
-  await user.keyboard("{Enter}");
+  enter();
   await waitFor(() => expect(sendHandover).toHaveBeenCalledTimes(1));
 });
