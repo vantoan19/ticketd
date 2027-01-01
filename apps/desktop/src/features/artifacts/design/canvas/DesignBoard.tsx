@@ -946,13 +946,6 @@ export function DesignBoard({
             />
           )}
       </div>
-      {picking && (
-        <p className="design-hint" role="status">
-          {marks?.relocating
-            ? "Select a spot on this version. Esc cancels."
-            : "Select a spot to comment · Esc to cancel"}
-        </p>
-      )}
       {arranging.menu}
       <span className="sr-only" aria-live="polite">
         {arranging.announced}

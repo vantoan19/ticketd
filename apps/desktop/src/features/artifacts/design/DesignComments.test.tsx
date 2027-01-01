@@ -1823,6 +1823,17 @@ describe("a design question", () => {
 });
 
 describe("a comment on an earlier version", () => {
+  it("shows where to move a comment in the field and lets you cancel", async () => {
+    backend();
+    const cancel = vi.fn();
+    open(marks({ relocating: true, cancel }));
+    const instruction = await screen.findByText("Select a spot on this version. Esc cancels.");
+    const line = instruction.closest(".design-line")!;
+    expect(line.closest(".design-field-host")).toBeTruthy();
+    fireEvent.click(within(line).getByRole("button", { name: "Cancel" }));
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it("is moved by hand to the newest version from its box", async () => {
     mocked = true;
     backend();
