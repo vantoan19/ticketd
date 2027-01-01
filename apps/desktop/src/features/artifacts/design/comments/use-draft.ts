@@ -121,6 +121,13 @@ export function useDraft(start: DraftStart, onKept: () => void) {
     failed,
     change,
     resize,
+    /** Writes what is held; false where that did not work. */
+    keep: async () => {
+      await save();
+      return !state.current.unsaved;
+    },
+    /** The ID as last kept, also before this box has drawn it. */
+    keptId: () => state.current.id,
     /** Writes what is held, and answers with its ID once it is kept. */
     flush: async () => {
       await save();

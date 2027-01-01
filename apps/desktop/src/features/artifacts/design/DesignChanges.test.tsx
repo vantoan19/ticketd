@@ -464,6 +464,7 @@ describe("what a new version changed", () => {
           number: 1,
           count: 2,
           current: false,
+          versionId: "v1",
           versionNumber: 1,
           ids: ["one", "two"],
           items: [
@@ -620,6 +621,7 @@ describe("what a new version changed", () => {
       number,
       count: 1,
       current: false,
+      versionId: "v1",
       versionNumber: 1,
       ids: [id],
       items: [{ id, words }],
@@ -672,6 +674,7 @@ describe("what a new version changed", () => {
       number: 1,
       count: 1,
       current: false,
+      versionId: "v1",
       versionNumber: 1,
       ids: ["stayed"],
       items: [{ id: "stayed", words: "What about four digits?" }],

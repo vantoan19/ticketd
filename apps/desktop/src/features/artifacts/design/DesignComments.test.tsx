@@ -151,6 +151,8 @@ function backend(
     refuses?: number;
     /** A Send takes what it carries from what waits, as the Workspace does. */
     takes?: boolean;
+    /** What the Workspace numbers each comment. */
+    numbers?: Record<string, number>;
   } = {},
 ) {
   const kept = [...waiting];
@@ -161,6 +163,7 @@ function backend(
     if (command === "artifact_design") return { status: "ready", design };
     if (command === "open_artifact_preview") return session;
     if (command === "design_waiting") return [...kept];
+    if (command === "design_comment_numbers") return stands.numbers ?? {};
     if (command === "design_requests")
       return {
         requests: stands.requests ?? [],
@@ -1215,20 +1218,23 @@ describe("comments on a Design", () => {
   it("counts two comments on one part in one pin, beside a new one's number", async () => {
     mocked = true;
     // The second thread is an earlier version's, moved onto the same part.
-    backend([
-      waits({
-        discussion_id: "w1",
-        // Far enough from the button that the two pins do not stand as one.
-        locator: { ...place, selector: "h1", y: 1000 },
-      }),
-    ]);
+    backend(
+      [
+        waits({
+          discussion_id: "w1",
+          // Far enough from the button that the two pins do not stand as one.
+          locator: { ...place, selector: "h1", y: 1000 },
+        }),
+      ],
+      // The third is resolved or elsewhere: its number stays taken.
+      { numbers: { d1: 1, d2: 2, w1: 4 } },
+    );
     open(
       marks({
         pins: [
           sentPin("d1", "Make it wider"),
           { ...sentPin("d2", "Say the total"), number: 2 },
         ],
-        places: 3,
       }),
     );
     await screen.findByRole("button", {
@@ -1259,11 +1265,74 @@ describe("comments on a Design", () => {
     await act(async () => {});
     screen.getByRole("button", waiting);
     // Listed: the same pin, filled.
-    marked(marks({ pins: [sentPin("w1", "Make it wider")], places: 1 }));
+    marked(marks({ pins: [sentPin("w1", "Make it wider")] }));
     await screen.findByRole("button", {
       name: "Comment 1 on Pay $54.00 button",
     });
     expect(screen.queryByRole("button", waiting)).toBeNull();
+  });
+
+  it("sends the newest words of an open box with the field's Send, and closes the box", async () => {
+    mocked = true;
+    const at = backend([waits({})], { takes: true });
+    open(marks());
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Comment 1 on Pay $54.00 button. Waits for Send",
+      }),
+    );
+    const box = await screen.findByRole("dialog");
+    // Typed a moment ago, not kept yet.
+    fireEvent.change(within(box).getByRole("textbox"), {
+      target: { value: "Make it full width" },
+    });
+    const field = screen.getByRole("textbox", { name: "Ask" }).closest("form")!;
+    const send = within(field).getByRole("button", { name: "Send" });
+    await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(send);
+
+    // It is gone with the words it had, so a second press cannot send it again.
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const order = at.calls
+      .map(([command]) => command)
+      .filter((command) =>
+        ["design_waiting_keep", "design_send"].includes(command),
+      );
+    expect(order).toEqual(["design_waiting_keep", "design_send"]);
+    expect(at.sent("design_waiting_keep")[0]).toMatchObject({
+      draft: { words: "Make it full width" },
+    });
+  });
+
+  it("draws the pin of a comment that came back as one that waits", async () => {
+    mocked = true;
+    backend([], { held: [{ discussion_id: "d1", words: "Make it wider" }] });
+    open(marks({ pins: [sentPin("d1", "Make it wider")] }));
+
+    const pin = await screen.findByRole("button", {
+      name: "Comment 1 on Pay $54.00 button. Waits for Send",
+    });
+    expect(pin.hasAttribute("data-waits")).toBe(true);
+  });
+
+  it("takes a comment that came back along also while a note waits on it", async () => {
+    mocked = true;
+    const at = backend(
+      [waits({ discussion_id: "d1", reply: true, note: true })],
+      { held: [{ discussion_id: "d1", words: "Make it wider" }] },
+    );
+    open(marks({ pins: [sentPin("d1", "Make it wider")] }));
+    const field = (await screen.findByRole("textbox", { name: "Ask" })).closest(
+      "form",
+    )!;
+    const send = within(field).getByRole("button", { name: "Send" });
+    await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(send);
+
+    await waitFor(() => expect(at.sent("design_send")).toHaveLength(1));
+    expect(at.sent("design_send")[0]).toMatchObject({
+      send: { discussion_ids: ["d1"] },
+    });
   });
 
   it("shows no waiting pin on an earlier version", async () => {

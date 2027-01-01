@@ -14,7 +14,7 @@ import { useLeaves } from "./use-leaves";
 import { BesideChatContext, takeWithWords, type BesideDesign } from "./beside";
 import { sendingWords } from "./part";
 import { savesFirst } from "./saves-first";
-import { heldBeside, toCarry, useSend } from "./use-send";
+import { heldBeside, toCarry, useSend, whatWaits } from "./use-send";
 import { useWaiting } from "./use-waiting";
 
 /** The edits by hand a Send would save first. */
@@ -70,7 +70,8 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
     reload();
   };
   const sendAll = async (words?: string) => {
-    const now = await designWaiting.list(design.artifactId);
+    const now = await whatWaits(design.artifactId);
+    if (!now) return false;
     const sent = await send.send(toCarry(now, send.held), words);
     reload();
     return sent;
@@ -140,7 +141,7 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
           </div>
         ))}
         {held.map((each) => (
-          <div key={each.discussion_id} className="chat-notes-row">
+          <div key={`held-${each.discussion_id}`} className="chat-notes-row">
             <span className="chat-note-pin">
               <DesktopIcon name="MessageSquare" size={14} />
             </span>

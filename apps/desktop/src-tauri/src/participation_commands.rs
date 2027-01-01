@@ -1,6 +1,7 @@
 //! Commands for inviting a saved Agent from a discussion. Only `agent_request_send`
 //! starts work; reading, previewing and opening never do.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -289,6 +290,14 @@ fn design_waiting(artifact_id: String) -> Result<Vec<DesignWaiting>, BridgeFailu
         .map_err(BridgeFailure::from)
 }
 
+/// The number of each comment on a Design.
+#[tauri::command]
+fn design_comment_numbers(artifact_id: String) -> Result<HashMap<String, u32>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.design_comment_numbers(&artifact_id))
+        .map_err(BridgeFailure::from)
+}
+
 /// Keeps what is typed beside a part, so that it waits.
 #[tauri::command]
 fn design_waiting_keep(app: AppHandle, draft: DesignDraft) -> Result<DesignWaiting, BridgeFailure> {
@@ -432,6 +441,7 @@ command_family![
     design_answerers,
     design_sent_lines: blocking,
     design_waiting: blocking,
+    design_comment_numbers: blocking,
     design_waiting_keep: blocking,
     design_work: blocking,
     design_waiting_delete: blocking,

@@ -1471,8 +1471,12 @@ impl Workspace {
             "Make {count} to {} v{}:",
             artifact.title, artifact.version.number
         ));
-        for (position, (_, words)) in comments.iter().enumerate() {
-            text.push_str(&format!("\n{}. {words}", position + 1));
+        let numbers = crate::design_waiting::numbers(&self.connection, &changes.artifact_id)?;
+        for (id, words) in &comments {
+            match numbers.get(id) {
+                Some(number) => text.push_str(&format!("\n{number}. {words}")),
+                None => text.push_str(&format!("\n- {words}")),
+            }
         }
         Ok(text)
     }
@@ -1713,11 +1717,15 @@ impl Workspace {
                 continue;
             }
             text.push_str("\nThey ask for these changes:");
+            let numbers = crate::design_waiting::numbers(&self.connection, id)?;
             for (comment, words) in sent.comments(&self.connection)? {
                 let discussion = &comment.discussion_id;
                 let (pinned, thread) = self.carried_comment(&sent.request_id, discussion)?;
                 let Some(pinned) = pinned else { continue };
                 text.push_str(&format!("\n\nComment {discussion}"));
+                if let Some(number) = numbers.get(discussion) {
+                    text.push_str(&format!(" (number {number})"));
+                }
                 if let Some(place) = place(&pinned) {
                     text.push_str(&format!(" on {place}"));
                 }
