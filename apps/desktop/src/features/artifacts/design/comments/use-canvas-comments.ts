@@ -2,6 +2,7 @@
  * Comments on the canvas of one Design: the box beside a part, the pins of those that
  * wait, and what the field sends.
  */
+import type { FileLocator } from "@/lib/api/discussions";
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import { designWaiting, type DesignWaiting } from "@/lib/api/design-waiting";
@@ -243,13 +244,13 @@ export function useCanvasComments({
   );
   const close = useCallback(() => setOpen(null), []);
   const unlist = useCallback(() => setListing(null), []);
-  const openPin = (id: string, travel?: boolean) => {
+  const openPin = (id: string, travel?: boolean, at?: FileLocator) => {
     const mine = waiting.find((each) => each.discussion_id === id);
     if (mine && !mine.reply) return show(mine);
     const pin = marks?.pins.find(
       (each) => each.id === id || each.items?.some((item) => item.id === id),
     );
-    const locator = mine?.locator ?? pin?.locator;
+    const locator = at ?? mine?.locator ?? pin?.locator;
     if (!locator || !isDesignPlace(locator)) return false;
     const opened = openAt(
       locator,

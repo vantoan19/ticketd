@@ -54,9 +54,9 @@ import {
 } from "./place-label";
 import { SendToChatDialog } from "./SendToChatDialog";
 import { useAsking } from "./use-asking";
-import { useWaiting } from "../design/comments/use-waiting";
 import { placeOn, useMoves } from "../design/changes/pin-moves";
 import { DesignTalk } from "../design/talk/DesignTalk";
+import { useOpenCount } from "../design/talk/use-open-count";
 import {
   spokenQuestion,
   useDesignQuestions,
@@ -114,6 +114,7 @@ export function useArtifactDiscussions({
   onReviewDraft = () => {},
   cover = null,
   narrow: oneAtATime = false,
+  timeLine = false,
   tab,
 }: {
   /** Null while no Artifact is open. */
@@ -130,6 +131,8 @@ export function useArtifactDiscussions({
   cover?: ThumbSource;
   /** The panel covers the preview, so a place is picked with it away. */
   narrow?: boolean;
+  /** The person opened the time line of a Design. */
+  timeLine?: boolean;
   /** Set in a tab, which can be kept mounted out of view. The panel covers its preview,
       the button is an icon, and the way back from a Chat is left to the page. */
   tab?: { active: boolean; beside?: boolean };
@@ -577,16 +580,12 @@ export function useArtifactDiscussions({
     view?.artifact_type === "design" ? view.id : null,
   );
   const asks = open ? null : spokenQuestion(questions, null);
-  // A Design's button counts what is open, comments that still wait included.
-  const { waiting } = useWaiting(asTalk ? view.id : null);
-  const openCount = asTalk
-    ? new Set([
-        ...items.filter((item) => !item.resolved_at).map((item) => item.id),
-        ...waiting
-          .filter((each) => !each.reply && !each.gone)
-          .map((each) => each.discussion_id),
-      ]).size
-    : 0;
+  // A Design's button and its Discussion say the same number.
+  const openCount = useOpenCount(
+    asTalk ? view.id : null,
+    list.reloadKey,
+    items.filter((item) => !item.resolved_at).length,
+  );
   const buttonLabel = [
     "Discussion",
     openCount ? `${openCount} open` : null,
@@ -684,7 +683,9 @@ export function useArtifactDiscussions({
 
   const { requestChat } = useContext(ChatFeatureContext);
   const [fieldPlace, setFieldPlace] = useState<HTMLElement | null>(null);
-  const [ask, setAsk] = useState<{ id: string; n: number } | null>(null);
+  const [ask, setAsk] = useState<NonNullable<PreviewDiscussion["ask"]> | null>(
+    null,
+  );
   const askCount = useRef(0);
   // Once opened it is forgotten: a canvas drawn again does not open it twice.
   const asked = useCallback(() => setAsk(null), []);
@@ -703,14 +704,39 @@ export function useArtifactDiscussions({
       place,
     });
   };
+  /**
+   * Opens a comment where its part is: on the version looked at, else on the newest,
+   * and only a comment that stayed behind on the version it was made on.
+   */
+  const lead = (
+    id: string,
+    made: { versionId: string; locator: FileLocator },
+    on: string,
+  ) => {
+    const there =
+      on === made.versionId ? made.locator : (placeOn(on, id) ?? undefined);
+    showAt(on, viewerPlaceOf(there ?? made.locator));
+    setAsk({ id, n: ++askCount.current, at: { on, ...made } });
+  };
   const goTo = (pin: TalkPin) => {
     const spot = pin.pinned?.artifact;
     const locator = pin.pinned?.locator;
-    if (!spot || !locator) return;
-    // A comment that found its part on the version on screen is there.
-    const here = placeOn(versionId, pin.discussion_id);
-    showAt(here ? versionId : spot.version_id, viewerPlaceOf(here ?? locator));
-    setAsk({ id: pin.discussion_id, n: ++askCount.current });
+    if (spot && locator)
+      lead(
+        pin.discussion_id,
+        { versionId: spot.version_id, locator },
+        versionId,
+      );
+  };
+  const onMissing = (n: number) => {
+    if (!view || ask?.n !== n || !ask.at) return;
+    const { on, versionId: made, locator } = ask.at;
+    const newest = view.current_version_id;
+    lead(
+      ask.id,
+      { versionId: made, locator },
+      on !== newest && placeOn(newest, ask.id) !== null ? newest : made,
+    );
   };
   const showOriginal = (id: string) => {
     const file = items.find((each) => each.id === id)?.file;
@@ -747,6 +773,8 @@ export function useArtifactDiscussions({
       artifactId={view.id}
       versionId={view.version_id}
       current={onCanvas}
+      open={openCount}
+      looking={closed || timeLine}
       changed={list.reloadKey}
       onClose={found.close}
       showVersion={(toVersion) => {
@@ -754,6 +782,9 @@ export function useArtifactDiscussions({
         onOpenVersion(view.id, toVersion);
       }}
       goTo={goTo}
+      showScreen={(screen) =>
+        showAt(view.version_id, { kind: "screen", id: screen, focus: true })
+      }
       moveOf={moveOf}
       showChange={(change: TalkChange, screen: string) =>
         showAt(change.version_id, { kind: "screen", id: screen, focus: true })
@@ -879,6 +910,7 @@ export function useArtifactDiscussions({
       fieldPlace,
       ask,
       onAsked: asked,
+      onMissing,
       onCurrent: setOnCanvas,
       onDoing: setAtWork,
       setAnswerer,

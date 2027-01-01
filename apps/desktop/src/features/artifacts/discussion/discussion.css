@@ -2,9 +2,14 @@
 .artifacts-page [data-artifact-discussion] {
   color: var(--foreground);
 }
+/* A share of what holds the panel, the full page or the tab beside a Chat. */
+.artifacts-page,
+.artifact-tab {
+  --discussion-width: clamp(356px, 34%, 444px);
+}
 .artifacts-page > .artifact-discussions {
   flex: none;
-  width: clamp(356px, 34%, 444px);
+  width: var(--discussion-width);
   border-left: 1px solid var(--border);
 }
 .artifacts-page[data-discussion-covers] > .artifact-discussions {

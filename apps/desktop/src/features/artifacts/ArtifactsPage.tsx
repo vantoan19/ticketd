@@ -275,6 +275,7 @@ export function ArtifactsPage({
     cover: openedCover,
     open: Boolean(place.discussion),
     narrow: discussionCovers,
+    timeLine: place.history,
     onOpenChange: (open) => {
       // The time line stays: the conversation stands beside it.
       if (open)
