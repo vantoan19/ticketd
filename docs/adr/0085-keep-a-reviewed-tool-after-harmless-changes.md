@@ -1,4 +1,4 @@
-# Keep a reviewed tool when a service change cannot reach it
+# Keep a reviewed tool after harmless changes
 
 ## Context
 
