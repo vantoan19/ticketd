@@ -43,7 +43,7 @@ const BROKEN: [(&str, &str, &[DesignFaultKind]); 4] = [
     ),
 ];
 /// Pages that do on purpose what looks like a fault.
-const GOOD: [(&str, &str); 4] = [
+const GOOD: [(&str, &str); 5] = [
     (
         "dots",
         "<!doctype html><body style=margin:0><h1>Cart</h1>\
@@ -72,6 +72,13 @@ const GOOD: [(&str, &str); 4] = [
         "refused",
         "<!doctype html><p>Ready</p><script>Promise.reject('notification.is_permission_granted not allowed. \
          Permissions associated with this command: notification:default')</script>",
+    ),
+    // The window refuses every permission, and has no way past the content policy.
+    (
+        "closed",
+        "<!doctype html><p>Ready</p><script>if (window.RTCPeerConnection || window.webkitRTCPeerConnection) \
+         throw new Error('WebRTC');navigator.mediaDevices?.getUserMedia({audio:true})\
+         .then(()=>{throw new Error('microphone')},()=>{})</script>",
     ),
 ];
 

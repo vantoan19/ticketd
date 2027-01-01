@@ -65,6 +65,20 @@ impl std::fmt::Display for Missed {
     }
 }
 
+/// Where the window may go. WebView2 asks this for the top document only; WKWebView
+/// asks for frames too and does not say which, so there a page's own `data:` and
+/// `blob:` frames pass, under the policy of the page that made them.
+fn may_go(url: &Url, origin: &Mutex<String>) -> bool {
+    match url.scheme() {
+        "about" => matches!(url.as_str(), BLANK | "about:srcdoc"),
+        "data" | "blob" => cfg!(target_os = "macos"),
+        _ => {
+            let origin = origin.lock().unwrap_or_else(PoisonError::into_inner);
+            !origin.is_empty() && url.as_str().starts_with(origin.as_str())
+        }
+    }
+}
+
 /// The unseen window. Dropping it closes it.
 pub struct PictureWindow<R: Runtime> {
     window: WebviewWindow<R>,
@@ -93,16 +107,9 @@ impl<R: Runtime> PictureWindow<R> {
             .skip_taskbar(true)
             .incognito(true)
             .initialization_script_for_all_frames(SCRIPT)
-            .on_navigation(move |url| {
-                matches!(url.scheme(), "about" | "data" | "blob")
-                    || url
-                        .as_str()
-                        .starts_with(gate.lock().unwrap_or_else(PoisonError::into_inner).as_str())
-                        && !gate
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .is_empty()
-            })
+            // A Design's page is given no camera, microphone or anything else.
+            .on_permission_request(|_, _| tauri::webview::PermissionResponse::Deny)
+            .on_navigation(move |url| may_go(url, &gate))
             .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
             .on_download(|_, _| false);
         // macOS orders it in itself, transparent first, so it is never seen.
@@ -168,11 +175,12 @@ impl<R: Runtime> PictureWindow<R> {
         )
         .await?;
         platform::frame(&self.window, shot).map_err(Missed::Failed)?;
-        *self.allowed.lock().unwrap_or_else(PoisonError::into_inner) =
-            format!("{}/", shot.url.origin().ascii_serialization());
+        let origin = shot.url.origin().ascii_serialization();
+        *self.allowed.lock().unwrap_or_else(PoisonError::into_inner) = format!("{origin}/");
         self.go(shot.url.as_str())?;
+        // A page that sent itself to a `data:` or `blob:` document is not pictured.
         let drawn = format!(
-            "location.protocol === 'about:' ? '' : (window.__ticketdDrawn?.({}) ?? '')",
+            "location.origin !== '{origin}' ? '' : (window.__ticketdDrawn?.({}) ?? '')",
             shot.dark
         );
         self.wait_for(&drawn, "drawn", (shot.url.as_str(), shot), started)
