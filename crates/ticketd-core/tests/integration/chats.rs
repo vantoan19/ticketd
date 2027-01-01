@@ -133,9 +133,11 @@ fn an_external_chat_open_keeps_the_checked_file_and_rejects_a_replacement() {
     use ticketd_core::checked_chat_file;
 
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("file.txt");
+    let folder = directory.path().join("folder");
+    std::fs::create_dir(&folder).unwrap();
+    let path = folder.join("file.txt");
     std::fs::write(&path, "original").unwrap();
-    let file = checked_chat_file(directory.path(), Path::new("file.txt")).unwrap();
+    let file = checked_chat_file(&folder, Path::new("file.txt")).unwrap();
     file.revalidate().unwrap();
     let rename = std::fs::rename(&path, directory.path().join("previous.txt"));
     #[cfg(unix)]
@@ -151,6 +153,9 @@ fn an_external_chat_open_keeps_the_checked_file_and_rejects_a_replacement() {
             "Windows must keep the verified path in place during dispatch."
         );
         assert_eq!(std::fs::read_to_string(file.path()).unwrap(), "original");
+        assert!(std::fs::rename(&folder, directory.path().join("moved")).is_err());
+        drop(file);
+        std::fs::rename(&folder, directory.path().join("moved")).unwrap();
     }
 }
 
