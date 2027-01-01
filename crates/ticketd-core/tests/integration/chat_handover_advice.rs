@@ -12,7 +12,7 @@ use ticketd_core::{
 use crate::chat_handover_continue::{Fixture, ended, fixture, identified, started};
 
 const QUESTION: &str = "Can a retry charge twice?";
-const DEADLINE: i64 = 1_000_000;
+const DEADLINE: i64 = i64::MAX / 2;
 
 struct Asked {
     f: Fixture,
@@ -354,4 +354,139 @@ fn an_answered_chat_handed_to_a_stranger_says_nothing_of_the_question() {
 
     assert_eq!(asked.settled(2).answer.as_deref(), Some("It can."));
     assert_eq!(asked.later(), None);
+}
+
+#[test]
+fn a_waiting_advice_handoff_cannot_be_claimed_past_its_deadline() {
+    use ticketd_core::{Error, HandoverWait, SendHandover};
+
+    let mut asked = asked();
+    let to = asked.agent("Another adviser", AgentHarness::ClaudeCode, true);
+    let f = &mut asked.f;
+    let id = f
+        .workspace
+        .send_chat_handover(&SendHandover {
+            begin: BeginHandover {
+                cancel_restart: None,
+                request_id: "sent".into(),
+                chat_id: f.chat.clone(),
+                to: HandoverTo {
+                    agent_id: Some(to),
+                    ..HandoverTo::default()
+                },
+                timing: HandoverTiming::AfterTurn,
+            },
+            text: "Continue the retry investigation".into(),
+            files: Vec::new(),
+            links: Vec::new(),
+            left_out: Vec::new(),
+            edits: Vec::new(),
+            account: None,
+            desktop_access: Default::default(),
+        })
+        .unwrap()
+        .id;
+    f.observe(vec![ended("asked")]);
+    f.workspace.record_chat_release(&id).unwrap();
+    // The deadline passed before the coordinator recorded the timeout.
+    f.database()
+        .execute(
+            "UPDATE advice_attempts SET deadline_ms = 1 WHERE chat_id = ?1",
+            [&f.chat],
+        )
+        .unwrap();
+
+    let mut request = f.workspace.chat_handover_to_claim(&id).unwrap().unwrap();
+    request.request_id = "claim".into();
+    assert!(matches!(
+        f.workspace.claim_chat_handover(&request),
+        Err(Error::HandoverWaits { why: HandoverWait::Gone, message }) if message.contains("timed out")
+    ));
+    assert_eq!(
+        f.workspace.advice("advice").unwrap().state,
+        AdviceState::Asking
+    );
+    assert_eq!(f.workspace.chat_handover(&id).unwrap().draft, request.text);
+}
+
+#[test]
+fn an_advice_follow_up_keeps_memory_left_out_of_the_handoff_private() {
+    use ticketd_core::{MemoryScope, NewAgentMemory, SendHandover};
+
+    let mut asked = asked();
+    let next = asked.agent("Another adviser", AgentHarness::ClaudeCode, true);
+    let f = &mut asked.f;
+    let saved = f
+        .workspace
+        .save_agent_memory(
+            &next,
+            NewAgentMemory {
+                text: "ADVICE-MARKER about whether a retry can charge twice".into(),
+                scope: MemoryScope::AllProjects,
+                source: None,
+            },
+        )
+        .unwrap();
+    let id = f
+        .workspace
+        .send_chat_handover(&SendHandover {
+            begin: BeginHandover {
+                cancel_restart: None,
+                request_id: "sent".into(),
+                chat_id: f.chat.clone(),
+                to: HandoverTo {
+                    agent_id: Some(next.clone()),
+                    ..HandoverTo::default()
+                },
+                timing: HandoverTiming::AfterTurn,
+            },
+            text: QUESTION.into(),
+            files: Vec::new(),
+            links: Vec::new(),
+            left_out: vec![format!("memory:{}", saved.id)],
+            edits: Vec::new(),
+            account: None,
+            desktop_access: Default::default(),
+        })
+        .unwrap()
+        .id;
+    f.observe(vec![ended("asked")]);
+    f.workspace.record_chat_release(&id).unwrap();
+    let mut request = f.workspace.chat_handover_to_claim(&id).unwrap().unwrap();
+    request.request_id = "claim".into();
+    let message = f
+        .workspace
+        .claim_chat_handover(&request)
+        .unwrap()
+        .message_id
+        .unwrap();
+    f.workspace
+        .record_chat_dispatch(
+            &f.chat,
+            &message,
+            "opening",
+            ChatDispatch::Direct(ChatSubmissionIntent::NewTurn),
+            None,
+        )
+        .unwrap();
+    f.observe(vec![crate::chat_handover_continue::acknowledged("opening")]);
+
+    let later = f
+        .workspace
+        .save_chat_input(Some("later"), &f.chat, QUESTION)
+        .unwrap();
+    let Some(Addressing::Addressed(input)) = f
+        .workspace
+        .address_advice_input(&f.chat, &later.id)
+        .unwrap()
+    else {
+        panic!("follow-up goes to the new adviser");
+    };
+    assert_eq!(input.participant, Some(next));
+    assert!(
+        input
+            .sections
+            .iter()
+            .all(|section| !section.body.contains("ADVICE-MARKER"))
+    );
 }

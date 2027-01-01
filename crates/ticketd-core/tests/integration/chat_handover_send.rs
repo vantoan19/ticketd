@@ -874,3 +874,215 @@ fn handoff_links_and_prior_omissions_change_only_on_the_first_successful_send() 
         Err(Error::RequestConflict(_))
     ));
 }
+
+#[test]
+fn a_link_change_waits_for_start_and_the_outgoing_answer_still_goes_with_it() {
+    use ticketd_core::{Addressing, ChatLink, ChatLinkKind, ChatOwner};
+
+    for added in [true, false] {
+        let mut f = fixture();
+        let plan = f.workspace.create_plan("ROLLOUT-PLAN").unwrap();
+        let link = ChatLink {
+            kind: ChatLinkKind::Plan,
+            id: plan.id,
+        };
+        if !added {
+            f.workspace
+                .set_chat_link(&f.chat, link.clone(), true)
+                .unwrap();
+        }
+        let source = queued(&mut f, "source", "Investigate the charge.");
+        f.workspace
+            .record_chat_submission(
+                &f.chat,
+                &source,
+                "source-attempt",
+                ChatSubmissionIntent::NewTurn,
+            )
+            .unwrap();
+        running(&mut f);
+        f.observe(vec![ChatObservation::SubmissionProcessing {
+            attempt_id: "source-attempt".into(),
+            turn_id: "t".into(),
+        }]);
+        let id = send(&mut f, "sent");
+        f.workspace.set_chat_link(&f.chat, link, added).unwrap();
+        f.observe(vec![ChatObservation::AssistantText {
+            message_id: "final-answer".into(),
+            turn_id: Some("t".into()),
+            owner: ChatOwner::Main,
+            text: "FINAL-ANSWER".into(),
+            complete: true,
+        }]);
+        released(&mut f, &id);
+        let mut automatic = f.workspace.chat_handover_to_claim(&id).unwrap().unwrap();
+        automatic.request_id = "automatic".into();
+        let Error::HandoverWaits { why, message } =
+            f.workspace.claim_chat_handover(&automatic).unwrap_err()
+        else {
+            panic!("a link change must hold the handoff");
+        };
+        assert_eq!(why, HandoverWait::Changed);
+        assert!(message.contains("linked record"), "{message}");
+        f.workspace
+            .hold_chat_handover(&id, why, Some(&message))
+            .unwrap();
+        assert!(f.workspace.chat_handover_to_claim(&id).unwrap().is_none());
+        f.workspace.start_chat_handover(&id).unwrap();
+        let opening = claim(&mut f, &id, "manual");
+        let Addressing::Addressed(input) =
+            f.workspace.address_chat_input(&f.chat, &opening).unwrap()
+        else {
+            panic!("opening is addressed");
+        };
+        assert_eq!(
+            input
+                .sections
+                .iter()
+                .any(|s| s.body.contains("ROLLOUT-PLAN")),
+            added
+        );
+        assert!(
+            input
+                .sections
+                .iter()
+                .any(|s| s.body.contains("FINAL-ANSWER"))
+        );
+    }
+}
+
+#[test]
+fn a_plan_left_out_stays_out_of_later_openings_after_reopening() {
+    use ticketd_core::{Addressing, ChatLink, ChatLinkKind};
+
+    let mut f = fixture();
+    let plan = f.workspace.create_plan("PRIVATE-PLAN").unwrap();
+    let link = ChatLink {
+        kind: ChatLinkKind::Plan,
+        id: plan.id,
+    };
+    f.workspace
+        .set_chat_link(&f.chat, link.clone(), true)
+        .unwrap();
+
+    for (index, to) in [f.reviewer.clone(), f.security.clone(), f.reviewer.clone()]
+        .iter()
+        .enumerate()
+    {
+        let mut sent = message(&f, &format!("send-{index}"));
+        sent.begin.to = to_agent(to);
+        if index == 0 {
+            sent.left_out = vec![format!("chat:{}:record:plan:{}", f.chat, link.id)];
+        }
+        if index == 2 {
+            f.workspace
+                .set_chat_link(&f.chat, link.clone(), true)
+                .unwrap();
+        }
+
+        let id = f.workspace.send_chat_handover(&sent).unwrap().id;
+        f.workspace.record_chat_release(&id).unwrap();
+        let opening = claim(&mut f, &id, &format!("claim-{index}"));
+        let Addressing::Addressed(input) =
+            f.workspace.address_chat_input(&f.chat, &opening).unwrap()
+        else {
+            panic!("opening is addressed");
+        };
+        assert_eq!(
+            input
+                .sections
+                .iter()
+                .any(|s| s.body.contains("PRIVATE-PLAN")),
+            index == 2
+        );
+        let (_, access) = f.workspace.chat_handover_sent_details(&id).unwrap();
+        assert_eq!(access.unwrap().records[0].id, link.id);
+        let attempt = format!("opening-{index}");
+        f.workspace
+            .record_chat_dispatch(
+                &f.chat,
+                &opening,
+                &attempt,
+                ChatDispatch::Direct(ChatSubmissionIntent::NewTurn),
+                None,
+            )
+            .unwrap();
+        f.observe(vec![acknowledged(&attempt)]);
+        f.workspace = Workspace::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+    }
+}
+
+#[test]
+fn the_opening_waits_if_memory_or_agent_is_revoked_during_harness_start() {
+    use ticketd_core::{Addressing, MemoryScope, NewAgentMemory};
+
+    for removed_agent in [false, true] {
+        let mut f = fixture();
+        let memory = f
+            .workspace
+            .save_agent_memory(
+                &f.reviewer,
+                NewAgentMemory {
+                    text: "REVOKED-MARKER about duplicate charges".into(),
+                    scope: MemoryScope::AllProjects,
+                    source: None,
+                },
+            )
+            .unwrap();
+        let id = send(&mut f, "sent");
+        f.workspace.record_chat_release(&id).unwrap();
+        let opening = claim(&mut f, &id, "claim");
+        let Addressing::Addressed(input) =
+            f.workspace.address_chat_input(&f.chat, &opening).unwrap()
+        else {
+            panic!("opening is addressed while context is valid");
+        };
+        assert!(
+            input
+                .sections
+                .iter()
+                .any(|s| s.body.contains("REVOKED-MARKER"))
+        );
+        let mut other = Workspace::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+        if removed_agent {
+            other.delete_automation_agent(&f.reviewer).unwrap();
+        } else {
+            other.forget_agent_memory(&memory.id).unwrap();
+        }
+        assert!(matches!(
+            f.workspace.address_chat_input(&f.chat, &opening).unwrap(),
+            Addressing::Held { .. }
+        ));
+        assert!(matches!(
+            f.workspace.record_chat_dispatch(
+                &f.chat,
+                &opening,
+                "opening",
+                ChatDispatch::Direct(ChatSubmissionIntent::NewTurn),
+                None,
+            ),
+            Err(Error::HandoverWaits { .. })
+        ));
+        assert_eq!(f.phase(&id), HandoverPhase::Starting);
+        f.workspace.record_chat_release(&id).unwrap();
+        f.workspace
+            .return_chat_handover(&id, HandoverWait::Changed, Some("Context changed."))
+            .unwrap();
+        assert_eq!(f.workspace.chat_handover(&id).unwrap().draft, WORDS);
+        if !removed_agent {
+            f.workspace.start_chat_handover(&id).unwrap();
+            let opening = claim(&mut f, &id, "rechecked");
+            let Addressing::Addressed(input) =
+                f.workspace.address_chat_input(&f.chat, &opening).unwrap()
+            else {
+                panic!("opening is ready after Start");
+            };
+            assert!(
+                input
+                    .sections
+                    .iter()
+                    .all(|s| !s.body.contains("REVOKED-MARKER"))
+            );
+        }
+    }
+}

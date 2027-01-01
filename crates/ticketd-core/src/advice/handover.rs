@@ -27,7 +27,8 @@ impl Workspace {
         let asker = lead
             .as_ref()
             .map_or("The Agent who asked", |lead| lead.name.as_str());
-        let state = self.advice_owed(chat_id, &request, lead.is_some(), asker)?;
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let state = self.advice_owed(chat_id, &request, lead.is_some(), asker, now_ms)?;
         let key = format!("{KEY}{}", request.advice.id);
         let waited = live.is_some_and(|live| live.contains(&key));
         let mut part = KindPart::default();
@@ -36,7 +37,7 @@ impl Workspace {
             Owed::Open => {
                 part.notes
                     .push(format!("The answer still goes back to {asker}."));
-                if let Some(minutes) = self.minutes_left(&request.advice.id)? {
+                if let Some(minutes) = minutes_left(request.deadline_ms, now_ms) {
                     let are = if minutes == 1 {
                         "minute is"
                     } else {
@@ -91,6 +92,7 @@ impl Workspace {
         request: &Stored,
         lead_known: bool,
         asker: &str,
+        now_ms: i64,
     ) -> Result<Owed, Error> {
         let over = |what: &str| Ok(Owed::Over(format!("{asker}'s question {what}.")));
         if request.advice.chat_id.as_deref() != Some(chat_id) {
@@ -129,24 +131,13 @@ impl Workspace {
         if lead_stopped {
             return over("was withdrawn");
         }
+        if request
+            .deadline_ms
+            .is_some_and(|deadline| now_ms >= deadline)
+        {
+            return again("timed out");
+        }
         Ok(Owed::Open)
-    }
-
-    /// Said only when little of the time is left. The desktop's clock sets deadlines.
-    fn minutes_left(&self, request_id: &str) -> Result<Option<i64>, Error> {
-        let deadline: Option<i64> = self
-            .connection
-            .prepare_cached(
-                "SELECT a.deadline_ms FROM advice_requests r
-                 JOIN advice_attempts a ON a.request_id = r.id AND a.number = r.attempt
-                 WHERE r.id = ?1",
-            )?
-            .query_row([request_id], |row| row.get(0))
-            .optional()?;
-        let left = deadline.map(|deadline| deadline - chrono::Utc::now().timestamp_millis());
-        Ok(left
-            .filter(|left| *left > 0 && *left < ADVICE_TIMEOUT_MS / 2)
-            .map(|left| (left + 59_999) / 60_000))
     }
 
     /// What the message of a handover carries for an open question: the question and
@@ -198,6 +189,14 @@ impl Workspace {
         );
         Ok(carried)
     }
+}
+
+/// Said only when little of the time is left.
+fn minutes_left(deadline: Option<i64>, now_ms: i64) -> Option<i64> {
+    deadline
+        .map(|deadline| deadline.saturating_sub(now_ms))
+        .filter(|left| *left > 0 && *left < ADVICE_TIMEOUT_MS / 2)
+        .map(|left| (left + 59_999) / 60_000)
 }
 
 /// The request noted for a handover, if the Chat is still where it is answered and no

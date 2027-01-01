@@ -16,7 +16,7 @@ use super::{
     read_chat, set_queue_paused, trim,
 };
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
-use crate::{Addressing, Error, Workspace};
+use crate::{Addressing, ContextSection, ContextSectionKind, Error, Workspace};
 
 mod access;
 mod brief;
@@ -447,23 +447,106 @@ impl Workspace {
         else {
             return Ok(None);
         };
-        let model = match &handover.to.model {
-            Some(model) => Some(model.clone()),
-            None => match &handover.to.agent_id {
-                Some(id) => match self.agent(id) {
-                    Ok(agent) => agent.model_on(&handover.to.harness),
-                    Err(Error::AutomationAgentNotFound(_)) => None,
-                    Err(error) => return Err(error),
-                },
-                None => None,
-            },
-        };
+        let sections = settle::frozen(&self.connection, &handover.id)?;
+        if handover.phase == HandoverPhase::Starting
+            && let Err(error) = self.validate_handover_context(&handover, &sections)
+        {
+            return match error {
+                Error::HandoverWaits { message, .. } => {
+                    Ok(Some(Addressing::Held { reason: message }))
+                }
+                error => Err(error),
+            };
+        }
         Ok(Some(Addressing::Addressed(crate::AddressedInput {
             participant: handover.to.participant,
-            sections: settle::frozen(&self.connection, &handover.id)?,
+            sections,
             retire_session: false,
-            model: crate::SessionModel::Own(model),
+            model: crate::SessionModel::Own(handover.to.model),
         })))
+    }
+    /// The actual opening submission may only use the still-current context of
+    /// this attempt. A saved review is a receipt for what was selected, not a grant.
+    pub fn require_chat_handover_context(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<(), Error> {
+        self.read(|workspace| {
+            let handover = read_one(
+                &workspace.connection,
+                "chat_id = ?1 AND message_id = ?2 AND generation = ?3
+                 AND phase IN ('starting', 'sending') AND settled_at IS NULL AND set_aside_at IS NULL",
+                params![chat_id, message_id, workspace_generation(&workspace.connection)?],
+            )?.ok_or_else(|| Error::HandoverWaits {
+                why: HandoverWait::Gone,
+                message: "This handoff is no longer waiting to be sent.".into(),
+            })?;
+            let sections = settle::frozen(&workspace.connection, &handover.id)?;
+            workspace.validate_handover_context(&handover, &sections)
+        })
+    }
+
+    fn validate_handover_context(
+        &self,
+        handover: &ChatHandover,
+        sections: &[ContextSection],
+    ) -> Result<(), Error> {
+        let agent = match self.destination_agent(handover) {
+            Ok(agent) => agent,
+            Err(Error::Chat(message)) => {
+                return Err(Error::HandoverWaits {
+                    why: HandoverWait::Gone,
+                    message,
+                });
+            }
+            Err(error) => return Err(error),
+        };
+        let live = kinds::live_at_begin(&self.connection, &handover.id)?;
+        let taker = kinds::Taker::of(handover);
+        let rule = self.kind_rule(&handover.chat_id, Some(&taker), Some(&live))?;
+        if let Some(blocker) = rule.blocker(&live) {
+            return Err(Error::HandoverWaits {
+                why: HandoverWait::Gone,
+                message: blocker.message,
+            });
+        }
+        let Some(agent) = agent else {
+            return Ok(());
+        };
+        let defaults = review::destination_defaults(&agent);
+        if sections
+            .iter()
+            .any(|section| section.id == defaults.id && section.version != defaults.version)
+        {
+            return Err(Error::HandoverWaits {
+                why: HandoverWait::Changed,
+                message: "The Agent's instructions changed before this handoff could be sent."
+                    .into(),
+            });
+        }
+        let memories = sections
+            .iter()
+            .filter(|section| {
+                section.kind == ContextSectionKind::Memory && !section.body.is_empty()
+            })
+            .filter_map(|section| {
+                Some((
+                    section.id.strip_prefix("memory:")?,
+                    section.version.as_str(),
+                ))
+            })
+            .collect::<Vec<_>>();
+        if !memories.is_empty() {
+            let (_, project) = self.guest_scope(&handover.chat_id, &agent, &[])?;
+            if self.any_memory_withdrawn(&memories, project.as_deref())? {
+                return Err(Error::HandoverWaits {
+                    why: HandoverWait::Changed,
+                    message: "A saved memory changed before this handoff could be sent.".into(),
+                });
+            }
+        }
+        Ok(())
     }
 }
 

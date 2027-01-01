@@ -307,19 +307,32 @@ struct Chat<'a> {
     /// Everything in an adviser's Chat is private.
     private: bool,
     harness: String,
-    owner_name: Option<String>,
-    owners: HashSet<String>,
-    /// Accepted handoffs, oldest first, and where the part of each began.
-    handovers: Vec<(String, i64)>,
+    first_owner: (Option<String>, Option<String>),
+    /// Accepted handoffs, in conversation order.
+    handovers: Vec<AcceptedHandover>,
     addressed: HashMap<String, (String, String)>,
 }
 
+struct AcceptedHandover {
+    id: String,
+    position: i64,
+    agent: (Option<String>, Option<String>),
+}
+
 impl Chat<'_> {
+    fn owner_at(&self, position: i64) -> &(Option<String>, Option<String>) {
+        self.handovers
+            .iter()
+            .rev()
+            .find(|handover| handover.position <= position)
+            .map_or(&self.first_owner, |handover| &handover.agent)
+    }
+
     fn person(&self, id: &str, position: i64, at: String, text: String) -> Result<Excerpt, Error> {
         let guest = self
             .addressed
             .get(id)
-            .filter(|(agent, _)| !self.owners.contains(agent));
+            .filter(|(agent, _)| Some(agent) != self.owner_at(position).0.as_ref());
         let title = match guest {
             Some((_, name)) => format!("Your message to {name}"),
             None => "Your message".to_owned(),
@@ -370,7 +383,7 @@ impl Chat<'_> {
         });
         let name = asked
             .map(|(_, name)| name.clone())
-            .or_else(|| self.owner_name.clone())
+            .or_else(|| self.owner_at(position).1.clone())
             .unwrap_or_else(|| {
                 let harness = if harness.is_empty() {
                     &self.harness
@@ -669,8 +682,8 @@ impl Chat<'_> {
         for question in questions {
             records.push(question?);
         }
-        for (handover, _) in &self.handovers {
-            let edits = saved_edits(self.connection, handover)?;
+        for handover in &self.handovers {
+            let edits = saved_edits(self.connection, &handover.id)?;
             records.retain(|record| {
                 edits
                     .get(&record.section.id)
@@ -1136,26 +1149,30 @@ impl Workspace {
             "SELECT h.id,
                 COALESCE(h.position,
                     (SELECT position FROM chat_messages WHERE id = h.message_id), 0),
-                h.to_agent_id
-             FROM chat_handovers h WHERE h.chat_id = ?1 AND h.phase = 'accepted' ORDER BY h.rowid",
+                h.to_agent_id, h.to_agent_name, h.from_agent_id, h.from_agent_name
+             FROM chat_handovers h WHERE h.chat_id = ?1 AND h.phase = 'accepted'
+             ORDER BY 2, h.rowid",
         )?;
-        let accepted = statement
-            .query_map([id], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        // Words to the Agent responsible now, or once, are no guest's.
-        let owner = self.chat_owner(id)?.agent;
-        let owners = accepted
-            .iter()
-            .filter_map(|(_, _, agent)| agent.clone())
-            .chain(self.first_owner(id)?)
-            .chain(owner.iter().map(|agent| agent.id.clone()))
-            .collect();
+        let mut rows = statement.query([id])?;
+        let mut handovers = Vec::new();
+        let mut first_owner = None;
+        while let Some(row) = rows.next()? {
+            if first_owner.is_none() {
+                first_owner = Some((row.get(4)?, row.get(5)?));
+            }
+            handovers.push(AcceptedHandover {
+                id: row.get(0)?,
+                position: row.get(1)?,
+                agent: (row.get(2)?, row.get(3)?),
+            });
+        }
+        let first_owner = match first_owner {
+            Some(owner) => owner,
+            None => {
+                let owner = self.chat_owner(id)?.agent;
+                (self.first_owner(id)?, owner.map(|agent| agent.name))
+            }
+        };
         let addressed = self
             .chat_agent_inputs(id)?
             .into_iter()
@@ -1168,19 +1185,15 @@ impl Workspace {
             floor,
             private: self.advice_lead_chat(id)?.is_some(),
             harness: handover.from.harness.clone(),
-            owner_name: owner.map(|agent| agent.name),
-            owners,
-            handovers: accepted
-                .into_iter()
-                .map(|(id, from, _)| (id, from))
-                .collect(),
+            first_owner,
+            handovers,
             addressed,
         })
     }
 
     /// The requests reviewed at the last handoff, as the person left them.
     fn earlier_requests(&self, chat: &Chat<'_>) -> Result<Vec<Excerpt>, Error> {
-        let Some((id, through)) = chat.handovers.last() else {
+        let Some(last) = chat.handovers.last() else {
             return Ok(Vec::new());
         };
         let after = chat
@@ -1188,8 +1201,8 @@ impl Workspace {
             .iter()
             .rev()
             .nth(1)
-            .map_or(chat.fresh, |(_, from)| (from - 1).max(chat.fresh));
-        let edits = saved_edits(chat.connection, id)?;
+            .map_or(chat.fresh, |earlier| (earlier.position - 1).max(chat.fresh));
+        let edits = saved_edits(chat.connection, &last.id)?;
         let mut requests = Vec::new();
         for (key, edit) in &edits {
             if edit.included == Some(true)
@@ -1199,7 +1212,7 @@ impl Workspace {
                 requests.push((excerpt, edit.clone()));
             }
         }
-        if let Some(excerpt) = chat.request(after, through - 1)? {
+        if let Some(excerpt) = chat.request(after, last.position - 1)? {
             let edit = edits.get(&excerpt.section.id).cloned().unwrap_or_default();
             if edit.included != Some(false) {
                 requests.push((excerpt, edit));

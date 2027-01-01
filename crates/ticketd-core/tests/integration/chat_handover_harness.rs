@@ -435,3 +435,80 @@ fn later_profile_changes_leave_the_chat_on_the_harness_it_was_given() {
         }
     );
 }
+
+#[test]
+fn a_guest_resumes_only_in_its_original_codex_account() {
+    use ticketd_core::{ChatSessionOrigin, ChatStartPicks, CodexAccount};
+
+    let mut t = team();
+    let account = CodexAccount {
+        id: uuid::Uuid::new_v4(),
+        name: "Synthetic profile".into(),
+        recovery: None,
+    };
+    t.f.chat =
+        t.f.workspace
+            .create_chat_for_first_message(
+                "named-codex",
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: t.f.dir.path().to_string_lossy().into_owned(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+                ChatStartPicks {
+                    codex_account: Some(&account),
+                    ..ChatStartPicks::default()
+                },
+                "Start here.",
+                &[],
+            )
+            .unwrap()
+            .id;
+    let guest = t.f.security.clone();
+    t.f.workspace
+        .update_agent(&guest, runs(AgentHarness::Codex, "codex-guest"))
+        .unwrap();
+    t.f.said(Some(&guest), "Guest under named Codex", "colliding-id");
+    let participant = t.f.workspace.chat_participant(&t.f.chat).unwrap().unwrap();
+
+    // A regular participant lookup resumes within the profile it was opened under.
+    let resume = |t: &Team| t.f.workspace.chat(&t.f.chat).unwrap().native_session_id;
+    assert_eq!(resume(&t).as_deref(), Some("colliding-id"));
+    t.f.said(None, "Return to plain Chat", "named-owner");
+    for harness in ["claude-code", "codex"] {
+        t.moved(HandoverTo {
+            harness: Some(harness.into()),
+            ..HandoverTo::default()
+        });
+    }
+    assert!(
+        t.f.workspace
+            .chat(&t.f.chat)
+            .unwrap()
+            .codex_account
+            .is_none()
+    );
+    t.f.workspace
+        .set_chat_participant(&t.f.chat, Some(&participant))
+        .unwrap();
+    assert_eq!(resume(&t), None);
+
+    t.f.workspace
+        .record_chat_session(&t.f.chat, "colliding-id", ChatSessionOrigin::New)
+        .unwrap();
+    assert_eq!(resume(&t).as_deref(), Some("colliding-id"));
+    t.f.workspace
+        .record_chat_session(&t.f.chat, "colliding-id", ChatSessionOrigin::New)
+        .unwrap();
+    t.reopen();
+    assert_eq!(resume(&t).as_deref(), Some("colliding-id"));
+    let sessions = t.f.workspace.chat_snapshot(&t.f.chat, 100).unwrap().items.into_iter()
+        .filter(|item| matches!(item, ChatItem::Session(session) if session.native_session_id == "colliding-id"))
+        .count();
+    assert_eq!(
+        sessions, 2,
+        "one session per account despite the same native ID"
+    );
+}

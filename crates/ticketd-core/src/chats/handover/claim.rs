@@ -4,7 +4,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{
-    ChatHandover, HandoverPhase, HandoverWait, draft, read_one,
+    ChatHandover, HandoverPhase, HandoverWait, draft, not_passed_on, read_one,
     review::{PartVersion, pending},
     send,
 };
@@ -206,6 +206,13 @@ impl Workspace {
             if let Some(why) = send::difference(&request.agreed, &now) {
                 return waits(why);
             }
+            let mut left_out = request.left_out.clone();
+            let record = format!("chat:{chat_id}:record:");
+            for omitted in not_passed_on(&workspace.connection, chat_id, None)? {
+                if omitted.starts_with(&record) && !left_out.contains(&omitted) {
+                    left_out.push(omitted);
+                }
+            }
             let send::Checked {
                 review,
                 sections,
@@ -262,7 +269,7 @@ impl Workspace {
                     receipt.id,
                     serde_json::to_string(&sections)?,
                     request.request_id,
-                    serde_json::to_string(&request.left_out)?,
+                    serde_json::to_string(&left_out)?,
                     request.text,
                     review.destination.participant,
                     review.destination.model,

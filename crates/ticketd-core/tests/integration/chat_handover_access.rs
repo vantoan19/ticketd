@@ -242,16 +242,16 @@ fn tools_of_one_kind_with_different_choices_read_as_mixed() {
 }
 
 #[test]
-fn a_link_added_or_removed_afterwards_stops_nothing() {
+fn adding_or_removing_a_link_changes_what_the_destination_can_open() {
     for added in [true, false] {
         let mut f = fixture();
         let other = f.workspace.create_plan("Later").unwrap().id;
         let plan = if added { other } else { f.plan.clone() };
-        let request = f.request();
-        f.workspace
-            .set_chat_link(&f.chat, link(ChatLinkKind::Plan, &plan), added)
-            .unwrap();
-        f.workspace.claim_chat_handover(&request).unwrap();
+        f.refused_after(HandoverWait::Changed, |f| {
+            f.workspace
+                .set_chat_link(&f.chat, link(ChatLinkKind::Plan, &plan), added)
+                .unwrap();
+        });
     }
 }
 

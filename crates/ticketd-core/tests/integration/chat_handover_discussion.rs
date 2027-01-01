@@ -586,3 +586,72 @@ fn a_late_reply_asked_for_the_discussion_goes_only_to_an_agent_invited_to_it() {
         "{published:?}"
     );
 }
+
+#[test]
+fn a_previously_invited_discussion_agent_cannot_recall_memory_left_out_of_the_handoff() {
+    use ticketd_core::{MemoryScope, NewAgentMemory, SendHandover};
+
+    let mut a = asked();
+    a.f.observe(vec![says("asked", "Answered."), ended("asked")]);
+    let to = a.to_codex();
+    let f = &mut a.f;
+    let saved = f
+        .workspace
+        .save_agent_memory(
+            &f.reviewer,
+            NewAgentMemory {
+                text: "DISCUSSION-MARKER about whether it can charge twice".into(),
+                scope: MemoryScope::AllProjects,
+                source: None,
+            },
+        )
+        .unwrap();
+    let id = f
+        .workspace
+        .send_chat_handover(&SendHandover {
+            begin: BeginHandover {
+                cancel_restart: None,
+                request_id: "sent".into(),
+                chat_id: f.chat.clone(),
+                to,
+                timing: HandoverTiming::AfterTurn,
+            },
+            text: QUESTION.into(),
+            files: Vec::new(),
+            links: Vec::new(),
+            left_out: vec![format!("memory:{}", saved.id)],
+            edits: Vec::new(),
+            account: None,
+            desktop_access: Default::default(),
+        })
+        .unwrap()
+        .id;
+    f.workspace.record_chat_release(&id).unwrap();
+    let mut request = f.workspace.chat_handover_to_claim(&id).unwrap().unwrap();
+    request.request_id = "claim".into();
+    let opening = f
+        .workspace
+        .claim_chat_handover(&request)
+        .unwrap()
+        .message_id
+        .unwrap();
+    f.workspace
+        .record_chat_dispatch(
+            &f.chat,
+            &opening,
+            "opening",
+            ChatDispatch::Direct(ChatSubmissionIntent::NewTurn),
+            None,
+        )
+        .unwrap();
+    f.observe(vec![crate::chat_handover_continue::acknowledged("opening")]);
+
+    let input = f.addressed("later", QUESTION).unwrap();
+    assert_eq!(input.participant.as_ref(), Some(&f.reviewer));
+    assert!(
+        input
+            .sections
+            .iter()
+            .all(|section| !section.body.contains("DISCUSSION-MARKER"))
+    );
+}

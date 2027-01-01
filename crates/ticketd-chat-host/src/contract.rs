@@ -592,6 +592,12 @@ pub enum Refusal {
     AutomationPromptNotAllowed,
     /// The Host could not read Automation ownership at the write boundary.
     AutomationPromptOwnershipUnavailable,
+    /// The opening can no longer go to that Agent or continue that assignment.
+    HandoverDestinationGone,
+    /// The opening contains private context that changed before the write.
+    HandoverContextChanged,
+    /// The Host could not verify the opening at the write boundary.
+    HandoverContextUnavailable,
     /// A pending change of who does the Chat's work holds it.
     Held,
 }
@@ -620,6 +626,11 @@ impl Refusal {
                 "the system Codex login changed or could not be verified"
             }
             Self::Held => "a handoff is waiting in this Chat",
+            Self::HandoverDestinationGone => {
+                "the new Agent or its assignment was no longer available"
+            }
+            Self::HandoverContextChanged => "the new Agent's instructions or saved memory changed",
+            Self::HandoverContextUnavailable => "ticketd could not check the handoff context",
             Self::AutomationPromptNotAllowed => "the Automation no longer had confirmed ownership",
             Self::AutomationPromptOwnershipUnavailable => {
                 "ticketd could not check whether the Automation still owned this Chat"

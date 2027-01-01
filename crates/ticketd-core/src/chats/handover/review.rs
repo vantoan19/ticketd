@@ -163,15 +163,17 @@ impl Workspace {
         }
         // Each record on its own, so one can be left out. That says nothing about what
         // the Agent may open: see `access_of`.
+        let left_out = not_passed_on(&self.connection, chat_id, None)?;
         for record in self.chat_linked_records(chat_id)? {
-            if record.trashed {
+            let id = record_section(chat_id, record.kind, &record.id);
+            if record.trashed || left_out.contains(&id) {
                 continue;
             }
             let kind = kind_word(record.kind);
             let name = record.reference.as_deref().unwrap_or(kind);
             sections.push(HandoverSection::new(
                 ContextSection::new(
-                    record_section(chat_id, record.kind, &record.id),
+                    id,
                     ContextSectionKind::TaskContext,
                     quoted(&record_line(&record)),
                 ),
@@ -198,13 +200,8 @@ impl Workspace {
                 .extend(self.advice_carried(chat_id, &live)?.sections);
         }
         if let (Some(agent), Some((_, project))) = (&agent, &scope) {
-            let mut opening = format!("You are {}.", agent.name);
-            if !agent.description.trim().is_empty() {
-                opening.push_str("\n\n");
-                opening.push_str(agent.description.trim());
-            }
             sections.push(HandoverSection::new(
-                profile_section(agent, opening),
+                destination_defaults(agent),
                 format!("{}'s role and instructions", agent.name),
                 false,
             ));
@@ -309,7 +306,10 @@ impl Workspace {
 
     /// The Agent that is to take over, as they are now; `None` for a switch of
     /// Harness alone.
-    fn destination_agent(&self, handover: &ChatHandover) -> Result<Option<Agent>, Error> {
+    pub(super) fn destination_agent(
+        &self,
+        handover: &ChatHandover,
+    ) -> Result<Option<Agent>, Error> {
         let Some(id) = &handover.to.agent_id else {
             return Ok(None);
         };
@@ -351,6 +351,15 @@ impl Workspace {
             .codex_account
             .map(|account| account.id.to_string()))
     }
+}
+
+pub(super) fn destination_defaults(agent: &Agent) -> ContextSection {
+    let mut opening = format!("You are {}.", agent.name);
+    if !agent.description.trim().is_empty() {
+        opening.push_str("\n\n");
+        opening.push_str(agent.description.trim());
+    }
+    profile_section(agent, opening)
 }
 
 pub(super) fn fingerprint(value: &impl Serialize) -> Result<String, Error> {
