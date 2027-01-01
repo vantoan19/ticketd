@@ -522,7 +522,7 @@ pub(crate) fn one(connection: &Connection, id: &str) -> Result<AutomationRun, Er
 fn facts(connection: &Connection, ticket_id: &str) -> Result<TicketFacts, Error> {
     let (project_id, ticket_type) = connection
         .prepare_cached("SELECT project_id, type_id FROM tickets WHERE id = ?1")?
-        .query_row([ticket_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .query_row([ticket_id], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?
         .unwrap_or_default();
     let mut statement =
