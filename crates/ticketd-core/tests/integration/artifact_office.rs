@@ -183,6 +183,78 @@ fn a_deck_keeps_its_order_and_ids_and_names_what_it_cannot_draw() {
 }
 
 #[test]
+fn working_office_files_use_the_same_readers_without_an_artifact() {
+    use ticketd_core::{NewChat, preview_clicked_chat_file};
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let mut workspace = Workspace::open(root.join("workspace.sqlite3")).unwrap();
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "claude-code".into(),
+                execution_folder: root.to_string_lossy().into_owned(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+
+    for (name, bytes, expected) in [
+        (
+            "report.HTML",
+            b"<h1>Report</h1>".to_vec(),
+            serde_json::json!({ "kind": "html", "text": "<h1>Report</h1>" }),
+        ),
+        (
+            "orders.csv",
+            b"SKU,Units\nA,42\n".to_vec(),
+            serde_json::json!({ "kind": "csv", "text": "SKU,Units\nA,42\n" }),
+        ),
+        (
+            "brief.pdf",
+            b"%PDF-1.7\n".to_vec(),
+            serde_json::json!({ "kind": "pdf", "data_base64": "JVBERi0xLjcK" }),
+        ),
+    ] {
+        let path = root.join(name);
+        fs::write(&path, bytes).unwrap();
+        let preview = workspace.chat_preview_local_file(&chat.id, &path).unwrap();
+        assert_eq!(serde_json::to_value(preview).unwrap(), expected, "{name}");
+    }
+
+    let book = root.join("orders.xlsx");
+    fs::write(&book, workbook(r#"<worksheet><sheetData><row r="1"><c r="A1"><v>42</v></c></row></sheetData></worksheet>"#)).unwrap();
+    let preview = workspace.chat_preview_local_file(&chat.id, &book).unwrap();
+    let content = serde_json::to_value(preview).unwrap();
+    assert_eq!(content["kind"], "spreadsheet");
+    assert_eq!(content["content"]["sheets"][0]["rows"][0][0], "42");
+
+    let file = root.join("review.pptx");
+    fs::write(&file, deck()).unwrap();
+    let preview = preview_clicked_chat_file(root, &file, |_| false)
+        .unwrap()
+        .unwrap();
+    let content = serde_json::to_value(preview).unwrap();
+    assert_eq!(content["kind"], "presentation");
+    assert_eq!(content["content"]["deck"]["slides"][0]["id"], 300);
+
+    fs::write(&book, b"not a workbook").unwrap();
+    let preview = workspace.chat_preview_local_file(&chat.id, &book).unwrap();
+    let content = serde_json::to_value(preview).unwrap();
+    assert_eq!(content["kind"], "spreadsheet");
+    assert_eq!(content["content"]["kind"], "unreadable");
+    assert!(
+        content["content"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("password protected")
+    );
+}
+
+#[test]
 fn a_picture_too_large_to_show_costs_only_itself_on_every_slide_that_uses_it() {
     let ids = 1..=20;
     let listed: String = ids
