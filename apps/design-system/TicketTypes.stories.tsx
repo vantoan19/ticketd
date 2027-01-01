@@ -19,7 +19,7 @@ const sample: TicketType[] = [
       "## What happened\n\n## Steps to see it\n\n## What should happen\n\n## Done when\n\n- [ ] The original steps work on the fixed build",
     instructions:
       "Reproduce the reported behavior. Find the cause and verify the fix against the same steps.",
-    agent_id: null,
+    agent_id: "folio",
   },
   {
     id: "feature",
@@ -63,6 +63,30 @@ const sample: TicketType[] = [
   },
 ];
 
+const folio = {
+  id: "folio",
+  name: "Folio",
+  handle: "folio",
+  handle_ambiguous: false,
+  avatar: "",
+  description: "",
+  instructions: "",
+  preferences: "",
+  runs_with: { harness: "codex", model: null },
+  advisers: [],
+};
+
+const sampleFields = ["Severity", "Environment", "Build"].map((name) => ({
+  id: name.toLowerCase(),
+  name,
+  type: "text",
+  workspace: true,
+  on_cards: false,
+  types: name === "Build" ? [] : ["bug"],
+  tickets: 0,
+  kept: 0,
+}));
+
 function Settings({ firstType = false }: { firstType?: boolean }) {
   useLayoutEffect(() => {
     let types = firstType ? [] : [...sample];
@@ -75,7 +99,11 @@ function Settings({ firstType = false }: { firstType?: boolean }) {
           qa: 3,
           design: 3,
         };
-    const undo = new Map<string, TicketType[]>();
+    let fields = firstType ? [] : [...sampleFields];
+    const undo = new Map<
+      string,
+      { types: TicketType[]; fields: typeof fields }
+    >();
     function setup() {
       return { ticket_types: types };
     }
@@ -113,7 +141,7 @@ function Settings({ firstType = false }: { firstType?: boolean }) {
         case "change_setup": {
           if (!operation) throw new Error("Choose a ticket type.");
           const id = crypto.randomUUID();
-          undo.set(id, types);
+          undo.set(id, { types, fields });
           if (operation.kind === "delete_type") {
             types = types.filter((type) => type.id !== operation.id);
           } else if (operation.kind === "save_type") {
@@ -152,6 +180,16 @@ function Settings({ firstType = false }: { firstType?: boolean }) {
                 },
               ];
             }
+          } else if (operation.kind === "set_type_fields") {
+            fields = fields.map((field) => ({
+              ...field,
+              types: [
+                ...field.types.filter((id) => id !== operation.id),
+                ...(operation.field_ids.includes(field.id)
+                  ? [operation.id]
+                  : []),
+              ],
+            }));
           }
           return {
             kind: "applied",
@@ -160,13 +198,15 @@ function Settings({ firstType = false }: { firstType?: boolean }) {
             affected_tickets: 0,
           };
         }
-        case "undo_setup":
-          types = (change && undo.get(change)) || types;
+        case "undo_setup": {
+          const previous = change ? undo.get(change) : undefined;
+          if (previous) ({ types, fields } = previous);
           return { setup: setup(), restored_tickets: 0, skipped_tickets: [] };
+        }
         case "agent_list":
+          return firstType ? [] : [folio];
         case "workspace_fields":
-        case "project_fields":
-          return [];
+          return fields;
         default:
           return bridgeDefault(command);
       }
@@ -215,7 +255,7 @@ export const ManageTicketTypes: Story = {
     docs: {
       description: {
         story:
-          "Open a type to edit what its new tickets start with, the default Agent, and its name and appearance. Use the type’s menu to review the impact before deleting. Undo restores the change for ten seconds.",
+          "Open a type to edit what its new tickets start with, which fields it asks for, the default Agent, and its name and appearance. Use the type’s menu to review the impact before deleting. Undo restores the change for ten seconds.",
       },
     },
   },

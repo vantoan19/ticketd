@@ -49,12 +49,19 @@ import {
 } from "@/lib/workspace-reads";
 import { useRead } from "@/lib/workspace-reads/use-read";
 import { useWrote } from "@/lib/workspace-reads/use-wrote";
+import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
 import { aside, dragFrom, landing, moved, zoomOf } from "./drag";
 import "./workflow.css";
 import "./fields-studio.css";
 import { projectFieldsRead as fieldsRead } from "./fields-read";
 import { FieldPlacement, FieldSettings, type Saved } from "./FieldSettings";
-import { ShownValue, TypeNames, type Shown } from "./FieldLooks";
+import {
+  placementNames,
+  ShownValue,
+  TypeNames,
+  type PlacementType,
+  type Shown,
+} from "./FieldLooks";
 import {
   EXAMPLES,
   TILES,
@@ -141,6 +148,7 @@ export function FieldsStudio({
   const agents = useRead(agentsRead, null).value;
   const plans = useRead(plansRead, null).value;
   const vocabulary = useRead(ticketTagVocabularyRead, null).value;
+  const workflow = useWorkflowSetup().value;
   /** A move on show before the core has answered. */
   const [override, setOverride] = useState<ProjectFieldDetail[] | null>(null);
   const [selected, setSelected] = useState<string | null>(initialField ?? null);
@@ -181,12 +189,27 @@ export function FieldsStudio({
   const typeGroup = vocabulary?.groups.find(
     ({ name }) => name.toLowerCase() === "type",
   );
-  const types =
-    vocabulary?.tags.filter(({ group_id }) => group_id === typeGroup?.id) ?? [];
-  const typeGroupTags = typeGroup ? types : [];
-  const sampleTypes = typeGroupTags
-    .map(({ name }) => name)
-    .filter((name) => sample?.tags.includes(name));
+  const types: PlacementType[] = [
+    ...(workflow?.ticket_types.map((type) => ({
+      value: type.id,
+      name: type.name,
+      color: type.color,
+      icon: type.icon ? { kind: "builtin" as const, glyph: type.icon } : null,
+    })) ?? []),
+    ...(typeGroup
+      ? (vocabulary?.tags ?? [])
+          .filter(({ group_id }) => group_id === typeGroup.id)
+          .map((tag) => ({
+            value: tag.name,
+            name: tag.name,
+            color: tag.color,
+            icon: tag.icon,
+          }))
+      : []),
+  ];
+  const matchesSample = (value: string) =>
+    sample?.ticket_type?.id === value || sample?.tags.includes(value);
+  const sampleTypes = types.map(({ value }) => value).filter(matchesSample);
   const plan = plans?.find(({ id }) => id === sample?.plan_id);
   const agent =
     sample?.assigned_agent ??
@@ -199,14 +222,12 @@ export function FieldsStudio({
   const keptExcluded = excluded.filter(held);
   // As on the ticket itself: fields for its type, and any field it has a value for.
   const here = (item: ProjectFieldDetail) =>
-    !item.types.length ||
-    item.types.some((type) => sample?.tags.includes(type)) ||
-    held(item);
+    !item.types.length || item.types.some(matchesSample) || held(item);
   const keptSample = (item: ProjectFieldDetail) =>
     sample &&
     held(item) &&
     item.types.length > 0 &&
-    !item.types.some((type) => sample.tags.includes(type))
+    !item.types.some(matchesSample)
       ? sample.reference
       : null;
 
@@ -608,7 +629,7 @@ export function FieldsStudio({
                   <>
                     <dt>Type</dt>
                     <dd>
-                      <TypeNames names={sampleTypes} types={types} />
+                      <TypeNames values={sampleTypes} types={types} />
                     </dd>
                   </>
                 )}
@@ -679,7 +700,7 @@ export function FieldsStudio({
                           data-field-row={item.id}
                           aria-pressed={selected === item.id}
                           aria-disabled={readOnly || undefined}
-                          aria-label={`${item.name}, ${TYPE_LABELS[item.type]}${inherited(item) ? ", Workspace" : ""}${item.types.length ? `, only on ${item.types.join(", ")}` : ""}, ${index + 1} of ${fields.length}`}
+                          aria-label={`${item.name}, ${TYPE_LABELS[item.type]}${inherited(item) ? ", Workspace" : ""}${item.types.length ? `, only on ${placementNames(item.types, types).join(", ")}` : ""}, ${index + 1} of ${fields.length}`}
                           onPointerDown={(event) =>
                             grab(event, { id: item.id }, index)
                           }
@@ -738,7 +759,7 @@ export function FieldsStudio({
                           </span>
                           {item.types.length > 0 && (
                             <span className="wf-only">
-                              <TypeNames names={item.types} types={types} />
+                              <TypeNames values={item.types} types={types} />
                             </span>
                           )}
                         </button>
@@ -985,7 +1006,7 @@ export function FieldsStudio({
                   <p className="flow-panel-note">Placement in {owner}</p>
                   <FieldPlacement
                     field={field}
-                    types={typeGroupTags}
+                    types={types}
                     keptSample={keptSample(field)}
                     onEdit={(edit) =>
                       void change(() => client.edit(projectId, field.id, edit))
@@ -1016,7 +1037,7 @@ export function FieldsStudio({
               field={field}
               project={project}
               projects={projects}
-              types={typeGroupTags}
+              types={types}
               keptSample={keptSample(field)}
               isNew={fresh === field.id}
               confirmation={

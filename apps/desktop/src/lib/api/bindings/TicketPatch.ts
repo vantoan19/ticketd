@@ -45,6 +45,10 @@ assigned_agent?: string | null,
  */
 expected_assigned_agent?: string | null,
 /**
+ * A ticket type by name or ID; null clears it.
+ */
+ticket_type?: string | null,
+/**
  * Field values to set, each by field name or id; null empties a field.
  */
 fields?: { [key in string]?: string | number | boolean | null },

@@ -9,6 +9,10 @@ export type HistoryEntry = { origin?: RecordOrigin, kind: string, from_value: st
  */
 from_agent?: string, to_agent?: string,
 /**
+ * Names of the ticket types on each side of a `type` change. The values are their IDs.
+ */
+from_type?: string, to_type?: string,
+/**
  * The field of a `field:<id>` change.
  */
 field?: TicketFieldRef, };

@@ -9,6 +9,7 @@ import type { ReportedUpdate } from "./ReportedUpdate";
 import type { ReviewDelivery } from "./ReviewDelivery";
 import type { Status } from "./Status";
 import type { TicketFieldValue } from "./TicketFieldValue";
+import type { TicketTypeRef } from "./TicketTypeRef";
 
 export type SendBackResponse = { review_delivery: ReviewDelivery, id: string,
 /**
@@ -23,7 +24,7 @@ project_status?: ProjectStatusRef,
 /**
  * The Agent assigned to it. Assigning starts no work by itself.
  */
-assigned_agent?: AssignedAgent,
+assigned_agent?: AssignedAgent, ticket_type?: TicketTypeRef, type_instructions?: string,
 /**
  * The values of its fields, left out when it has none.
  */
