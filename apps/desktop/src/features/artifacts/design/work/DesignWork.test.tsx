@@ -694,14 +694,18 @@ describe("following an Agent on the canvas", () => {
     ).toBeDefined();
   });
 
-  it("sends the same request again after a failure", async () => {
+  it.each([
+    [[], "Your comments are still here and the Design is unchanged."],
+    [["payment"], "Your comments are still here. What it made is kept."],
+  ])("sends the same request again after a failure with %j handed over", async (handed, explanation) => {
     const { sent } = backend([
-      job({ state: "unanswered", turn_state: "failed" }),
+      job({ state: "unanswered", turn_state: "failed", handed }),
     ]);
     const { client } = chats({ activity: "failed" });
     open(client);
 
     expect(await screen.findByText("Couldn’t finish Payment")).toBeDefined();
+    expect(screen.getByText(`Codex stopped with an error. ${explanation}`)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({

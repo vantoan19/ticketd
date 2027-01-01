@@ -43,12 +43,14 @@ function Failed({ work, job }: { work: Work; job: WorkJob }) {
   const why = lost
     ? `${job.name} lost its connection.`
     : `${job.name} stopped with an error.`;
+  const kept = job.handed.length > 0
+    ? "Your comments are still here. What it made is kept."
+    : "Your comments are still here and the Design is unchanged.";
   return (
     <CanvasNotice
       title={`Couldn’t finish ${what}`}
       sentence={
-        actions.failure ??
-        `${why} Your comments are still here and the Design is unchanged.`
+        actions.failure ?? `${why} ${kept}`
       }
       actions={offered}
       onClose={() => dismiss(job)}
