@@ -579,7 +579,7 @@ impl Workspace {
             let mut statement = tx.prepare_cached(&format!(
                 "WITH page AS MATERIALIZED (
                     SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id,
-                           t.plan_id, t.updated_at, t.number, t.project_status_id
+                           t.plan_id, t.updated_at, t.number, t.project_status_id, t.type_id
                       FROM tickets t
                      WHERE t.plan_id = ?1 AND t.trashed = 0
                      ORDER BY t.number DESC LIMIT 501
