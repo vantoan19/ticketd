@@ -193,7 +193,7 @@ export function HeldReplyStatus({ chat }: { chat: ChatState }) {
     <div
       role="status"
       className={
-        waiting ? "chat-line chat-continue-line handover-line" : undefined
+        waiting ? "chat-line chat-continue-line handover-line" : "sr-only"
       }
       data-continue-scheduled={waiting ? "" : undefined}
     >

@@ -260,7 +260,12 @@ test("a private reply arriving while a handoff waits is announced without identi
   const readWaitingReply = vi.fn(async () => "A retry can charge twice");
   const { mock } = await open({ handover }, { client: { readWaitingReply } });
   const notice = "A private reply is waiting.";
-  const statusesBeforeReply = screen.getAllByRole("status");
+  const composer = await screen.findByRole("textbox");
+  composer.focus();
+  const hiddenStatuses = screen
+    .getAllByRole("status")
+    .filter((status) => status.classList.contains("sr-only"));
+  expect(hiddenStatuses.length).toBeGreaterThan(0);
   expect(screen.queryByText(notice)).toBeNull();
 
   act(() =>
@@ -282,8 +287,10 @@ test("a private reply arriving while a handoff waits is announced without identi
   const announcement = (await screen.findByText(notice)).closest(
     '[role="status"]',
   );
-  expect(statusesBeforeReply).toContain(announcement);
+  expect(hiddenStatuses).toContain(announcement);
+  expect(announcement?.classList.contains("sr-only")).toBe(false);
   expect(announcement?.textContent).toBe(notice);
+  expect(document.activeElement).toBe(composer);
   expect(
     screen.queryByText(/Security Expert|A retry can charge twice/),
   ).toBeNull();
@@ -292,6 +299,8 @@ test("a private reply arriving while a handoff waits is announced without identi
 
   act(() => mock.patch("c1", { handover: undefined }));
   await waitFor(() => expect(screen.queryByText(notice)).toBeNull());
+  expect(announcement?.classList.contains("sr-only")).toBe(true);
+  expect(document.activeElement).toBe(composer);
 });
 
 test("an unconfirmed exit leaves the message editable and removable", async () => {
