@@ -2933,7 +2933,8 @@ impl Chats {
     }
 
     pub async fn continue_interrupted(&self, chat_id: &str, turn_id: &str) -> Outcome<()> {
-        Ok(self.host()?.continue_interrupted(chat_id, turn_id).await?)
+        let host = self.host()?.from_person();
+        Ok(host.continue_interrupted(chat_id, turn_id).await?)
     }
 
     /// Mark as unread: the last turn reads as unseen until the Chat is next opened.
@@ -4398,7 +4399,7 @@ impl Chats {
     /// Creates a Chat and sends its first message. Repeating `command_id` finds the Chat
     /// and the message an earlier try saved instead of making them again.
     pub async fn create(self: &Arc<Self>, input: NewChatInput) -> Outcome<Created> {
-        self.create_following(input, None, None).await
+        self.create_following(input, None, None, true).await
     }
 
     // Single-checkout helper consolidating all post-create bindings (ticket start,
@@ -4466,6 +4467,7 @@ impl Chats {
         input: NewChatInput,
         follows: Option<participation::Follows>,
         today: Option<today::TodayDispatch>,
+        by_person: bool,
     ) -> Outcome<Created> {
         struct CreatePrepared {
             host: ChatHost,
@@ -4915,20 +4917,27 @@ impl Chats {
             }
             _ => None,
         };
+        let sender = if by_person {
+            host.from_person()
+        } else {
+            host.clone()
+        };
         let sent = match admission {
             Some(check) => {
-                host.send_start(&chat.id, &first, &message, attachments, check)
+                sender
+                    .send_start(&chat.id, &first, &message, attachments, check)
                     .await
             }
             None => {
-                host.send_with_attachments(
-                    &chat.id,
-                    Some(&first),
-                    &message,
-                    SendMode::Auto,
-                    attachments,
-                )
-                .await
+                sender
+                    .send_with_attachments(
+                        &chat.id,
+                        Some(&first),
+                        &message,
+                        SendMode::Auto,
+                        attachments,
+                    )
+                    .await
             }
         };
         if let Some(id) = worktree_id {
@@ -5146,6 +5155,7 @@ impl Chats {
             text: "Note from ticketd: This Chat continues from an earlier message in another Chat. Files in the working folder may have changed since then.".to_owned(),
         };
         let sent = host
+            .from_person()
             .send_branched(
                 &chat.id,
                 Some(&first),
@@ -6303,9 +6313,45 @@ impl Chats {
         text_argument(text, "The message")?;
         self.host_async()
             .await?
+            .from_person()
             .send(chat_id, None, text, mode)
             .await?;
         Ok(())
+    }
+
+    /// Writes to one agent of a Chat for a person's click outside the composer. The message opens a Turn, also
+    /// after a Stop, and never joins one that runs: then it waits. Returns its ID.
+    pub async fn send_for_click(
+        self: &Arc<Self>,
+        chat_id: &str,
+        participant: Option<&str>,
+        text: &str,
+    ) -> Outcome<String> {
+        let command_id = uuid::Uuid::new_v4().to_string();
+        let (chats, chat, request) = (Arc::clone(self), chat_id.to_owned(), command_id.clone());
+        let participant = participant.map(str::to_owned);
+        let host = blocking(move || -> Outcome<_> {
+            if participant.is_some() {
+                let mut workspace = chats.workspace()?;
+                let agent = workspace.chat_session_agent(&chat, participant.as_deref())?;
+                workspace.prepare_chat_input(&request, &chat, agent.as_deref(), &[])?;
+            }
+            chats.host()
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))??;
+        let message = host
+            .from_person()
+            .send_identified(
+                chat_id,
+                &command_id,
+                text,
+                SendMode::Start,
+                Vec::new(),
+                Vec::new(),
+            )
+            .await?;
+        Ok(message.id)
     }
 
     /// Send a fresh copy of the failed turn's input using the original attachment bytes.
@@ -6368,7 +6414,8 @@ impl Chats {
                 .collect::<Outcome<Vec<_>>>()?;
             (message.text, attachments)
         };
-        host.send_linking(chat_id, &text, SendMode::Auto, attachments, Vec::new())
+        host.from_person()
+            .send_linking(chat_id, &text, SendMode::Auto, attachments, Vec::new())
             .await?;
         Ok(())
     }
@@ -6502,15 +6549,16 @@ impl Chats {
                 self.resync(chat_id);
                 return Ok(());
             }
-            host.send_with_edit(
-                chat_id,
-                Some(&command_id),
-                text,
-                mode,
-                attachments,
-                Some(edit),
-            )
-            .await?;
+            host.from_person()
+                .send_with_edit(
+                    chat_id,
+                    Some(&command_id),
+                    text,
+                    mode,
+                    attachments,
+                    Some(edit),
+                )
+                .await?;
             self.resync(chat_id);
             return Ok(());
         }
@@ -6561,14 +6609,16 @@ impl Chats {
         .await
         .map_err(|error| failed(error.to_string()))??;
         if let Some(command_id) = command_id {
-            host.send_identified(chat_id, &command_id, text, mode, attachments, links)
+            host.from_person()
+                .send_identified(chat_id, &command_id, text, mode, attachments, links)
                 .await?;
             return Ok(());
         }
         if attachments.is_empty() && links.is_empty() {
             return self.send(chat_id, text, mode).await;
         }
-        host.send_linking(chat_id, text, mode, attachments, links)
+        host.from_person()
+            .send_linking(chat_id, text, mode, attachments, links)
             .await?;
         Ok(())
     }
@@ -6870,6 +6920,7 @@ impl Chats {
         Ok(self
             .host_async()
             .await?
+            .from_person()
             .send_queued_now(chat_id, message_id)
             .await?)
     }
@@ -7079,7 +7130,7 @@ impl Chats {
                 Ok(host.notify_changed(chat_id).await?)
             }
             // A new submission of this message alone; the rest of the queue waits.
-            UncertainDecision::Resend => Ok(host.resend(chat_id, message_id).await?),
+            UncertainDecision::Resend => Ok(host.from_person().resend(chat_id, message_id).await?),
         }
     }
 

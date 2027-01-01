@@ -15,6 +15,8 @@ flowchart TB
         ChatHost --> DesktopCore
         Channel[App channel] --> ChatHost
         Channel --> Broker[Connector broker]
+        Channel --> Browsers[Agent browsers]
+        Bridge --> Browsers
         Broker --> DesktopCore
         Broker <-->|MCP| Services[Hosted services]
     end
@@ -23,6 +25,7 @@ flowchart TB
     end
     DesktopCore --> DB[(Shared SQLite Workspace + Attachments)]
     CLICore --> DB
+    Browsers <-->|gate and pipe| Chromium[agent-browser & Chromium]
     ChatHost <-->|stdio / ACP / Agent SDK bridge| Harnesses[Claude Code / Codex / Antigravity]
     Harnesses --> CLI
     CLI -->|admitted agent commands| Channel
@@ -44,7 +47,8 @@ flowchart TB
 | [`crates/ticketd-chat-host`](../../crates/ticketd-chat-host/)                     | Chat supervisor, harness catalog & Step readers, Codex/Antigravity/Claude adapters, sub-agent/background-task lanes, worktree claims, and local observation journal.                   |
 | [`apps/chat-bridge-claude`](../../apps/chat-bridge-claude/)                       | Self-contained Bun-compiled executable wrapping the Claude Agent SDK against the user's installed Claude Code binary.                                                                  |
 | [`crates/ticketd-automation-runner`](../../crates/ticketd-automation-runner/)     | Device-local Automation loop over the Workspace event log and schedules; depends only on core and Chat host.                                                                           |
-| [`crates/ticketd-process`](../../crates/ticketd-process/)                         | Process-tree ownership and bounded stdio framing for Chat Harnesses and source extensions.                                                                                             |
+| [`crates/ticketd-process`](../../crates/ticketd-process/)                         | Process-tree ownership and bounded stdio framing for Chat Harnesses, source extensions and agent browsers.                                                                             |
+| [`crates/ticketd-browser-use`](../../crates/ticketd-browser-use/src/)             | Browsers that agents drive and people watch: starting, limiting, showing and ending them, and fetching the pinned programs.                                                            |
 | [`crates/ticketd-source-sdk`](../../crates/ticketd-source-sdk/)                   | Shared Contract 2 protocol types and stdio server runtime for out-of-process ticket source extensions.                                                                                 |
 | [`crates/ticketd-source-linear`](../../crates/ticketd-source-linear/)             | Bundled Linear ticket source extension built on `ticketd-source-sdk`.                                                                                                                  |
 | [`crates/ticketd-diagnostics`](../../crates/ticketd-diagnostics/)                 | `tracing` subscriber setup (`init_cli`, `init_desktop`) and diagnostic path redaction ([ADR 0017](../adr/0017-local-only-structured-logs.md)).                                         |
@@ -74,6 +78,7 @@ Read the matching subsystem page before changing its invariants:
 - [Workspace sync](workspace-sync.md) — Google Drive and S3 storage adapters, three-way merging, device codes, and version history.
 - [Ticket sources and extensions](ticket-sources.md) — source adapter layers, GitHub CLI integration, out-of-process extensions, external ownership, and publication recovery.
 - [Native Chats, Automations, and Tray](chats-automations.md) — supervisor, harness adapters, sub-agents, background tasks, autonomous linking, unattended permissions, managed worktrees, and Quick Capture.
+- [Browsers that agents drive](agent-browsers.md) — gate and proxy, who holds the page, lock order, what Chromium and the driver do, and how to try it.
 - [Attachments, previews, and drafts](attachments-drafts.md) — local snapshots, quarantine/purge, isolated loopback HTML previews, Drive references/uploads, and durable drafts.
 - [Structured logging and CI](logging-and-ci.md) — `tracing` event standard, privacy boundaries, CI change plan, shards, and visual lane.
 - [ADR index](../adr/README.md) — numbered architectural decisions and their current status.

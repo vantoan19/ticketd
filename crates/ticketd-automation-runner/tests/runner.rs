@@ -8,12 +8,13 @@ use std::time::Duration;
 
 use ticketd_automation_runner::Runner;
 use ticketd_chat_host::{
-    ApprovalDecision, Capabilities, Capability, ChatHost, CloseOutcome, EventKind, HarnessAdapter,
-    HostError, InteractionKind, InteractionRequest, NativeItemId, NativeRequestId, NativeSessionId,
-    NativeTurnId, Problem, ProblemKind, Refusal, RuntimeEvent, SendMode, SessionStart,
-    SettingChangeState, SettingKey, SettingOutcome, StopReason, TurnEnding, TurnOutcome,
-    WorkspaceOpener,
+    ApprovalDecision, CallerError, Capabilities, Capability, ChatHost, CloseOutcome, EventKind,
+    HarnessAdapter, HostError, InteractionKind, InteractionRequest, NativeItemId, NativeRequestId,
+    NativeSessionId, NativeTurnId, Problem, ProblemKind, Refusal, RuntimeEvent, SendMode,
+    SessionStart, SettingChangeState, SettingKey, SettingOutcome, StopReason, TurnEnding,
+    TurnOutcome, WorkspaceOpener,
 };
+use ticketd_core::app_channel::CallerClaims;
 use ticketd_core::{
     AgentHarness, Automation, AutomationAgentSettings, AutomationAgentTools, AutomationDefinition,
     AutomationNotification, AutomationRun, AutomationRunStatus, AutomationStepStatus,
@@ -146,9 +147,14 @@ impl Fixture {
             let workspace = opener(&path);
             let source: ticketd_chat_host::ContextSource = Arc::new(move |chat_id| {
                 let workspace = workspace().map_err(|error| error.to_string())?;
-                ticketd_chat_host::context::for_chat(&workspace, chat_id, &support::ready_cli())
-                    .map(Some)
-                    .map_err(|error| error.to_string())
+                ticketd_chat_host::context::for_chat(
+                    &workspace,
+                    chat_id,
+                    &support::ready_cli(),
+                    false,
+                )
+                .map(Some)
+                .map_err(|error| error.to_string())
             });
             source
         });
@@ -3637,4 +3643,30 @@ async fn automation_chat_follows_the_same_autonomous_linking_rules() {
         ]
     );
     assert!(!links.iter().any(|link| link.id == member.id));
+}
+
+/// What only a Turn that a person started may do, such as using a browser, is refused to the agent step's
+/// Turn. The person can open its Chat and take the run over: that ends the step's proof.
+#[tokio::test(start_paused = true)]
+async fn the_turn_of_an_agent_step_is_nobodys() {
+    let f = Fixture::new();
+    f.agent_working().await;
+    let secret = f.fake.opens()[0].secret.unwrap();
+    let step = f
+        .host
+        .admit_caller(Some(secret), &CallerClaims::default())
+        .unwrap();
+    assert_eq!(step.person_turn().await, Err(CallerError::NotPersonTurn));
+    assert_eq!(
+        step.with_person_turn(|| ()),
+        Err(CallerError::NotPersonTurn)
+    );
+
+    f.host
+        .from_person()
+        .send(&f.chat(), None, "Also check the docs", SendMode::Auto)
+        .await
+        .unwrap();
+    settle().await;
+    assert_eq!(step.person_turn().await, Err(CallerError::Inactive));
 }

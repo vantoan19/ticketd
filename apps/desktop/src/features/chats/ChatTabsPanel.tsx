@@ -67,6 +67,7 @@ import {
   useOwnerTabsRuntime,
   type OwnerTabsRuntimeOptions,
 } from "@/features/tabs/owner-tabs-runtime";
+import { WideTabsContext } from "@/features/tabs/browser/agent/store";
 
 const TICKET_TAB_KEY = "__ticket__";
 
@@ -85,7 +86,7 @@ function isEditableChatPanelTarget(target: EventTarget | null): boolean {
 }
 
 function tabIcon(
-  tab: Exclude<OwnerTab, { kind: "terminal" | "browser" }>,
+  tab: Exclude<OwnerTab, { kind: "terminal" | "browser" | "agent-browser" }>,
   ticketStatusByRef: ReadonlyMap<string, string>,
 ) {
   switch (tab.kind) {
@@ -199,6 +200,14 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
   const mainTabs = useOptionalMainObjectTabs();
   const recordContext = mainTabs?.extensions.recordContext;
   const { chat } = snapshot;
+  // Where the panel covers the Chat it is wide already, and leaving returns to the Chat.
+  const wideTabs = useMemo(
+    () =>
+      returnTo === undefined
+        ? { wide: expanded, toggle: onToggleExpand }
+        : null,
+    [returnTo, expanded, onToggleExpand],
+  );
   const owner = useMemo<MainObjectOwner>(
     () => ({ kind: "chat", id: chat.id }),
     [chat.id],
@@ -265,7 +274,11 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
           ...special,
         };
       }
-      if (tab.kind === "terminal" || tab.kind === "browser") {
+      if (
+        tab.kind === "terminal" ||
+        tab.kind === "browser" ||
+        tab.kind === "agent-browser"
+      ) {
         return { key: tab.key, title: tab.title, preview: tab.preview };
       }
       const diskPath = diskPathForTab(tab, chat.folder.path);
@@ -405,6 +418,7 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
     if (
       activeFileTab.kind === "terminal" ||
       activeFileTab.kind === "browser" ||
+      activeFileTab.kind === "agent-browser" ||
       activeFileTab.kind === "record"
     ) {
       return;
@@ -581,7 +595,11 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
                       "aria-label": tab.title,
                     })}
                 >
-                  {tab.kind === "terminal" || tab.kind === "browser" ? (
+                  {tab.kind === "agent-browser" ? (
+                    <WideTabsContext value={wideTabs}>
+                      {runtime.renderStage(tab, isTabActive)}
+                    </WideTabsContext>
+                  ) : tab.kind === "terminal" || tab.kind === "browser" ? (
                     runtime.renderStage(tab, isTabActive)
                   ) : tab.kind === "document" ||
                     (tab.kind === "record" && tab.recordKind === "document") ? (

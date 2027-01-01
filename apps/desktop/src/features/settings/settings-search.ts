@@ -19,6 +19,8 @@ export interface SettingsEntry {
   section: SettingsPageId;
   /** Shown only on macOS. */
   macOnly?: boolean;
+  /** Shown only where ticketd has a browser for agents. */
+  agentBrowserOnly?: boolean;
   /** Shown only when Workspace sync is connected (on the connected rail or its options). */
   syncConnectedOnly?: boolean;
 }
@@ -120,6 +122,13 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     keywords:
       "browser sign in sign out cookies cache session website storage clear",
     section: "browser",
+  },
+  {
+    title: "Let agents use a browser",
+    description: "Only for sites you allow.",
+    keywords: "agent browser sites allowed permission test chromium download",
+    section: "browser",
+    agentBrowserOnly: true,
   },
   {
     title: "Show icon in menu bar",

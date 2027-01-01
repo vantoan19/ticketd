@@ -1,0 +1,263 @@
+/* Takes the focus when what held it is gone. It is no control: no ring. */
+.agent-browser:focus {
+  outline: none;
+}
+.ab-bar {
+  height: 40px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px 0 8px;
+  border-bottom: 1px solid var(--group-hairline);
+}
+.ab-site {
+  flex: 1 1 0;
+  min-width: 0;
+  margin-inline: 8px 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: var(--text-ui)/var(--text-row-line) var(--font-mono);
+  color: var(--muted-foreground);
+}
+.ab-site b {
+  font-weight: 400;
+  color: var(--foreground);
+}
+.ab-build {
+  flex: none;
+  margin-inline-end: 2px;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.ab-who {
+  height: 40px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid var(--group-hairline);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ab-line {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  /* Two lines fill the strip, which never changes its height. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.ab-line b {
+  font-weight: 500;
+}
+.ab-line svg {
+  display: inline-block;
+  vertical-align: -2px;
+  margin-inline-end: 6px;
+}
+.ab-live,
+.ab-key {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline-end: 8px;
+  color: var(--muted-foreground);
+}
+.ab-live i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.ab-notice {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 8px 16px;
+  border-bottom: 1px solid var(--group-hairline);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ab-notice p {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 96px;
+  overflow-y: auto;
+}
+.ab-stage {
+  position: absolute;
+  inset: 0;
+  container-type: size;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  background: var(--recessed);
+}
+.ab-stage[hidden] {
+  display: none;
+}
+.ab-picture {
+  position: relative;
+}
+/* At actual size the stage scrolls. Auto margins center a picture that fits
+   and leave all of a wider one in reach. */
+.ab-stage[data-actual] {
+  overflow: auto;
+  justify-content: flex-start;
+}
+.ab-stage[data-actual] .ab-picture {
+  flex: none;
+  margin-inline: auto;
+}
+.ab-stage:focus-visible {
+  outline-offset: var(--focus-outline-inset);
+}
+.ab-picture canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.agent-browser[data-state="control"] .browser-page::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--ring);
+  pointer-events: none;
+}
+.ab-input {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+  user-select: none;
+}
+/* Holds the focus and takes what an input method writes; never seen. */
+.ab-keys {
+  /* Stays in the view: an input method writes here, and a box scrolled out of
+     sight would pull the view back to it. */
+  position: sticky;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  resize: none;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* What the picture shows, in words. */
+.ab-text {
+  flex: none;
+  padding: 12px 16px;
+  border-top: 1px solid var(--header-boundary);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ab-text dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 16px;
+  margin: 0;
+}
+.ab-text dt {
+  color: var(--muted-foreground);
+}
+.ab-text dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.ab-text dd.ab-whole {
+  display: block;
+}
+
+/* The tab: one pane, or two. Its own width decides how two are arranged. */
+.ab-set {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  container: ab-set / inline-size;
+}
+.ab-single {
+  display: contents;
+}
+.ab-pair {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: minmax(min-content, 1fr);
+}
+/* The page keeps some height; the two scroll where they don't fit. */
+.ab-pair .browser-page:not([hidden]) {
+  min-height: 8rem;
+}
+.ab-pair > * + * {
+  border-inline-start: 1px solid var(--header-boundary);
+}
+@container ab-set (max-width: 54rem) {
+  .ab-pair {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: repeat(2, minmax(min-content, 1fr));
+  }
+  .ab-pair > * + * {
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--header-boundary);
+  }
+}
+/* One enlarged, the other its two lines; each keeps its place. */
+.ab-pair[data-big] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.ab-pair[data-big="0"] {
+  grid-template-rows: minmax(min-content, 1fr) auto;
+}
+.ab-pair[data-big="1"] {
+  grid-template-rows: auto minmax(min-content, 1fr);
+}
+.ab-pair[data-big] > * + * {
+  border-inline-start: 0;
+  border-block-start: 1px solid var(--header-boundary);
+}
+.ab-pair > [data-folded] {
+  flex: none;
+}
+.ab-chat {
+  min-height: 28px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid var(--group-hairline);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  color: var(--muted-foreground);
+}
+.ab-chat button {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

@@ -777,6 +777,7 @@ impl Workspace {
     ) -> Result<(AttachmentContentUpdate, Option<AttachmentContentUndo>), Error> {
         // Reject a completed Drive upload before opening or staging the replacement.
         reject_drive_upload_content_change(&self.connection, id)?;
+        crate::browser_use::refuse_picture(source)?;
         let filename = source
             .file_name()
             .and_then(|name| name.to_str())

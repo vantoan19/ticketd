@@ -349,6 +349,7 @@ impl Chats {
                                 permission: None,
                             },
                             Some(revision),
+                            false,
                         )
                         .await
                     {

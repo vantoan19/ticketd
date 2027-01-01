@@ -101,6 +101,8 @@ export const failureCodes = [
   "program_not_found",
   "program_unavailable",
   "linear_source_changed",
+  // A setting of the browser for agents that could not be saved.
+  "not_saved",
   "linear_source_account_changed",
   "linear_publication_unavailable",
   "question_queue_full",

@@ -307,6 +307,21 @@ pub struct RequestPart {
 
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BrowserSiteView {
+    /// Such as `http://localhost:5173`.
+    pub origin: String,
+    pub asker: String,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BrowserKeepView {
+    /// Names the question to the browser that waits for its answer.
+    pub request: String,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ConnectorApprovalView {
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -540,6 +555,14 @@ pub enum Item {
         #[cfg_attr(test, ts(optional))]
         #[serde(skip_serializing_if = "Option::is_none")]
         connector_approval: Option<Box<ConnectorApprovalView>>,
+        /// An agent asks to use this site in a browser, so the window can show its own card.
+        #[cfg_attr(test, ts(optional))]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        browser_site: Option<Box<BrowserSiteView>>,
+        /// An agent asks to keep pictures of its browser as Files.
+        #[cfg_attr(test, ts(optional))]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        browser_keep: Option<BrowserKeepView>,
     },
     Marker {
         id: String,
@@ -2766,10 +2789,17 @@ fn approval_outcome(interaction: &ChatInteraction) -> Option<String> {
     {
         return None;
     }
+    // A yes about a site holds for the task, and the button said so.
+    let site = ticketd_core::browser_use::SiteQuestion::stored(interaction).is_some();
     Some(
         match interaction.response.as_deref()? {
+            "allow" if site => "You allowed this for the task",
             "allow" => "You allowed this once",
+            "keep" => "You chose Keep",
             "always_allow" => "You chose Always allow",
+            "allow_pictures" if site => "You allowed this for the task, with pictures",
+            "allow_pictures" => "You allowed this once, with pictures",
+            "always_allow_pictures" => "You chose Always allow, with pictures",
             "allow for session" => "You allowed this for this session",
             "deny" => "You declined this",
             choice if let Some(label) = choice.strip_prefix("choice:") => {
@@ -2875,6 +2905,8 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
         .find(|request| request.interaction_id == interaction.id)
         .filter(|_| interaction.state == ChatInteractionState::Pending);
     let connector = ticketd_core::connector_calls::ConnectorApproval::stored(interaction);
+    let site = ticketd_core::browser_use::SiteQuestion::stored(interaction);
+    let keep = ticketd_core::browser_use::KeepQuestion::stored(interaction);
     let approval = matches!(
         interaction.kind,
         ChatInteractionKind::Approval | ChatInteractionKind::ConnectorApproval
@@ -2928,6 +2960,22 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
             ),
             None,
         )
+    });
+    let (title, subject) = site.as_ref().map_or((title, subject), |question| {
+        let verb = if pending { "wants to" } else { "asked to" };
+        (
+            format!(
+                "{} {verb} use {} in a browser",
+                question.asker,
+                question.site()
+            ),
+            None,
+        )
+    });
+    let (title, subject) = keep.as_ref().map_or((title, subject), |(_, question)| {
+        let verb = if pending { "wants to" } else { "asked to" };
+        let title = format!("{} {verb} keep {}", question.asker, question.what());
+        (title, None)
     });
     let (mut options, free_text) = match asked.map(|request| &request.kind) {
         Some(InteractionKind::Approval { decisions, .. }) => (
@@ -2999,8 +3047,38 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
             Some(approval) => approval.prior_uncertain.then(|| {
                 "An earlier change here was not confirmed. Check the current content before allowing another change.".into()
             }),
-            None => interaction.reason.clone().filter(|reason| !reason.is_empty()),
+            // A question about a site keeps itself where others keep a reason.
+            None => match (&site, &keep) {
+                (Some(question), _) => Some(question.purpose.clone()),
+                (None, Some((_, question))) => {
+                    let become_files = if question.pictures == 1 {
+                        "It would become a File"
+                    } else {
+                        "They would become Files"
+                    };
+                    Some(format!(
+                        "{become_files} on {}, stay after the task, and sync with your Workspace.",
+                        question.record
+                    ))
+                }
+                (None, None) => interaction.reason.clone(),
+            }
+            .filter(|reason| !reason.is_empty()),
         },
+        // No step was asked for, so the answer keeps a row of its own.
+        folded: site.is_none()
+            && keep.is_none()
+            && interaction.kind == ChatInteractionKind::Approval
+            && state == "answered",
+        browser_keep: keep.map(|(request, _)| BrowserKeepView {
+            request: request.to_string(),
+        }),
+        browser_site: site.map(|question| {
+            Box::new(BrowserSiteView {
+                origin: question.origin,
+                asker: question.asker,
+            })
+        }),
         connector_approval: connector.map(|approval| Box::new(approval.into())),
         options,
         free_text,
@@ -3008,7 +3086,6 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
         state,
         outcome,
         answer: response.filter(|_| !approval).map(str::to_owned),
-        folded: interaction.kind == ChatInteractionKind::Approval && state == "answered",
         at: interaction.asked_at.clone().unwrap_or_default(),
         resolved_at: interaction.resolved_at.clone(),
         command: step
@@ -6020,6 +6097,48 @@ mod tests {
         ));
         assert_eq!(wrote.variant, Some("plan"));
         assert!(wrote.targets.is_empty());
+    }
+
+    #[test]
+    fn a_question_about_a_site_names_it_and_keeps_its_answer_in_view() {
+        let question = ticketd_core::browser_use::SiteQuestion::new(
+            "Codex".to_owned(),
+            "http://localhost:5173".to_owned(),
+            "Check the save button",
+        );
+        let interaction = ChatInteraction {
+            id: ticketd_core::browser_use::SiteQuestion::interaction_id(uuid::Uuid::new_v4()),
+            position: 0,
+            turn_id: None,
+            owner: ChatOwner::Main,
+            kind: ChatInteractionKind::Approval,
+            native_request_id: None,
+            prompt: "Codex wants to use localhost:5173 in a browser".to_owned(),
+            reason: Some(serde_json::to_string(&question).unwrap()),
+            state: ChatInteractionState::Answered,
+            response: Some("allow".to_owned()),
+            tool_id: None,
+            asked_at: None,
+            resolved_at: None,
+        };
+        let Item::Request {
+            title,
+            subject,
+            reason,
+            outcome,
+            folded,
+            browser_site,
+            ..
+        } = request(&interaction, &ChatLive::idle(), "Codex", &[])
+        else {
+            panic!("an interaction is a request");
+        };
+        assert_eq!(title, "Codex asked to use localhost:5173 in a browser");
+        assert_eq!(subject, None);
+        assert_eq!(reason.as_deref(), Some("Check the save button"));
+        assert_eq!(outcome.as_deref(), Some("You allowed this for the task"));
+        assert!(!folded);
+        assert_eq!(browser_site.unwrap().origin, "http://localhost:5173");
     }
 
     /// U4: the card shows what would run apart from why the harness asks.

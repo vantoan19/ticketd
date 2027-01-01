@@ -22,6 +22,7 @@ mod artifact_choice;
 mod artifact_cleanup;
 mod artifact_links;
 mod board;
+mod browser;
 mod connector;
 mod instructions;
 mod output;
@@ -57,6 +58,15 @@ enum CliCommand {
     Connector {
         #[command(subcommand)]
         command: connector::Command,
+    },
+    /// Use the agent's own temporary browser (not the person's Browser tabs)
+    ///
+    /// ticketd opens a separate, visible browser for this Chat's agent and removes it
+    /// afterwards. It never touches the person's Browser tabs, sign-ins or own browser.
+    /// Read `ticketd skills get browser-use` first.
+    Browser {
+        #[command(subcommand)]
+        command: browser::Command,
     },
     /// Manage the current ticketd Chat
     Chat {
@@ -4007,6 +4017,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             command: PluginCommand::Check { target },
         } => return plugin::check(output, origin, target),
         CliCommand::Connector { command } => return connector::run(command, output, origin),
+        CliCommand::Browser { command } => return browser::run(command, output, origin),
         CliCommand::Chat { command } => return chat_command(output, origin, command),
         CliCommand::Terminal { command } => return terminal_command(output, origin, command),
         CliCommand::Advice { command } => return advice::run(output, origin, command),
@@ -6645,55 +6656,26 @@ fn attachment_command(
             request_id,
             local,
         } => {
+            // Before a destination is noted for the request, which would have it retried.
+            ticketd_core::browser_use::refuse_picture(path.as_ref())?;
             let request_id = request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
             let destination = workspace.begin_attachment_upload(
                 &request_id,
                 local.then_some(ticketd_core::AttachmentUploadDestination::Local),
             )?;
-            let file = match destination {
-                ticketd_core::AttachmentUploadDestination::Local => {
-                    let result = workspace.write(
-                        Some(&request_id),
-                        WriteRequest::ImportAttachment {
-                            source: path,
-                            display_name: name.clone(),
-                        },
-                    )?;
-                    let WriteResult::Attachment(file) = result else {
-                        return Err("unexpected File result".into());
-                    };
-                    file
-                }
-                ticketd_core::AttachmentUploadDestination::GoogleDrive { destination, .. } => {
-                    let transport = ticketd_core::drive::GoogleTransport::default();
-                    let provider = ticketd_core::drive::GoogleDrive::new(
-                        &destination.connection_id,
-                        &ticketd_core::drive::PlatformCredentialStore,
-                        &transport,
-                    );
-                    let file = workspace.upload_drive_file(
-                        &request_id,
-                        &path,
-                        &destination,
-                        &provider,
-                        |_, _| true,
-                    ).map_err(|error| format!("Upload request {request_id} did not finish: {error}. Retry the same file with `attachment add --request-id {request_id}`; its original destination is retained. Use a new request ID for an explicit alternative."))?;
-                    if let Some(display_name) = name {
-                        match workspace.write(
-                            Some(&format!("upload-name:{request_id}")),
-                            WriteRequest::RenameAttachment {
-                                id: file.id.clone(),
-                                display_name,
-                            },
-                        )? {
-                            WriteResult::Attachment(file) => file,
-                            _ => return Err("unexpected File rename result".into()),
-                        }
+            let drive = matches!(
+                destination,
+                ticketd_core::AttachmentUploadDestination::GoogleDrive { .. }
+            );
+            let file = workspace
+                .store_attachment(&request_id, destination, path, name)
+                .map_err(|error| -> Box<dyn std::error::Error> {
+                    if drive {
+                        format!("Upload request {request_id} did not finish: {error}. Retry the same file with `attachment add --request-id {request_id}`; its original destination is retained. Use a new request ID for an explicit alternative.").into()
                     } else {
-                        file
+                        error.into()
                     }
-                }
-            };
+                })?;
             if let Some(ticket) = ticket {
                 workspace.set_ticket_attachment(&ticket, &file.id, true).map_err(|error| {
                     format!("File stored as {}; ticket association failed: {error}. Reuse it with `ticketd attachment link {} {ticket}`", file.id, file.id)

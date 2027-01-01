@@ -1352,3 +1352,51 @@ fn cli_reports_protected_unpublished_drafts_without_a_desktop_process() {
     );
     assert_eq!(std::fs::read(exported).unwrap(), b"unpublished");
 }
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn a_picture_of_an_agents_browser_is_kept_only_by_asking() {
+    let dir = tempfile::tempdir().unwrap();
+    let pictures = dir.path().join("agent-browsers/job-1/pictures");
+    std::fs::create_dir_all(&pictures).unwrap();
+    std::fs::write(pictures.join("1.png"), b"picture").unwrap();
+    let request = serde_json::json!({ "operation": "import_attachment", "source": "1.png" });
+    std::fs::write(dir.path().join("request.json"), request.to_string()).unwrap();
+    std::fs::write(dir.path().join("own.png"), b"own").unwrap();
+    let ticketd = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_ticketd"))
+            .env(
+                "TICKETD_TEST_WORKSPACE",
+                dir.path().join("workspace.sqlite3"),
+            )
+            .current_dir(&pictures)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let files = || ticketd(&["attachment", "list"]).stdout;
+    let own = ticketd(&["attachment", "add", "../../../own.png"]);
+    assert!(own.status.success());
+    let own: serde_json::Value = serde_json::from_slice(&own.stdout).unwrap();
+    let own = own["id"].as_str().unwrap();
+    let before = files();
+
+    let account = uuid::Uuid::new_v4().to_string();
+    #[rustfmt::skip]
+    let ways: [&[&str]; 7] = [
+        &["attachment", "add", "1.png"],
+        &["attachment", "add", "1.png", "--local"],
+        &["attachment", "update", own, "--file", "1.png"],
+        &["attachment", "drive-upload", "1.png", "--connection", &account, "--folder", "folder", "--request-id", "up"],
+        &["artifact", "save", "--title", "Check", "--member", "screenshot=1.png"],
+        &["artifact", "save", "--title", "Check", "--member", "screenshot=../pictures/1.png"],
+        &["write", "../../../request.json"],
+    ];
+    for way in ways {
+        let output = ticketd(way);
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{way:?}");
+        assert!(said.contains("ticketd browser keep"), "{way:?}: {said}");
+    }
+    assert_eq!(files(), before);
+}

@@ -1065,6 +1065,12 @@
   align-items: center;
   gap: 8px;
 }
+/* A step with a way to its agent's browser beside it. */
+.chat-step-with-link {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
 /* A step row: one 28px line, `[icon] Verb target · suffix`; it wraps when
    narrow. As a button its hover fill reaches 8px past the text. */
 .chat-steps {
@@ -1308,6 +1314,10 @@
   }
   [data-step-account][aria-expanded="false"] .chat-step-words {
     display: flex;
+    /* A command has no line height of its own, so at the top it would hang above the line. */
+    align-items: baseline;
+    /* The spaces between the words are gone in a flex row. */
+    column-gap: 4px;
     white-space: nowrap;
   }
   [data-step-account][aria-expanded="false"] .chat-step-verb {

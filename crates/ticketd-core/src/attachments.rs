@@ -268,6 +268,7 @@ impl Workspace {
             source: source_text.into(),
             display_name: display_name.map(str::to_owned),
         })?;
+        crate::browser_use::refuse_picture(source)?;
         let filename = source
             .file_name()
             .and_then(|n| n.to_str())

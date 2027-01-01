@@ -8,6 +8,8 @@ import { defaultQuickCaptureClient } from "@/features/quick-capture/client";
 import { SyncStatusProvider } from "@/features/sync/SyncStatusProvider";
 import { syncSettings, syncStatus } from "@/features/sync/sync-fixtures";
 import { SettingsView } from "@/features/settings/SettingsView";
+import { SearchPage } from "@/features/settings/pages/SearchPage";
+import { SettingsStateContext } from "@/features/settings/use-settings-state";
 import {
   SETTINGS_ENTRIES,
   sourceEntries,
@@ -76,6 +78,22 @@ vi.mock("@/lib/api/workspace", () => ({
 vi.mock("@/lib/api/cli", () => ({ cliClient: { check: vi.fn() } }));
 vi.mock("@/lib/api/agent-skills", () => ({
   agentSkillsClient: { list: vi.fn(), install: vi.fn() },
+}));
+const agentBrowser = vi.hoisted(() => ({ available: true }));
+vi.mock("@/lib/api/agent-browser-settings", () => ({
+  agentBrowserSettingsClient: {
+    listen: vi.fn(async () => () => {}),
+    read: vi.fn(async () => ({
+      available: agentBrowser.available,
+      on: false,
+      sites: [],
+      program: {
+        version: "160.0.0.0",
+        size: 1,
+        state: { state: "ready" },
+      },
+    })),
+  },
 }));
 vi.mock("@/lib/api/notifications", () => ({
   notificationClient: {
@@ -182,6 +200,40 @@ const plain = (text: string) =>
     .replace(/[.\s]+$/, "")
     .trim()
     .toLowerCase();
+
+test("Search offers the agent's browser only where ticketd has one", async () => {
+  const found = async () => {
+    render(
+      <SettingsStateContext.Provider
+        value={{
+          query: "chromium",
+          setQuery: () => {},
+          openPage: () => {},
+          openSetting: () => {},
+          needsSetup: {},
+          refreshIndicators: () => {},
+          browserSupported: true,
+        }}
+      >
+        <TestReads>
+          <SyncStatusProvider>
+            <SearchPage />
+          </SyncStatusProvider>
+        </TestReads>
+      </SettingsStateContext.Provider>,
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    const shown = screen.queryByText("Let agents use a browser") !== null;
+    cleanup();
+    return shown;
+  };
+  expect(await found()).toBe(true);
+  agentBrowser.available = false;
+  expect(await found()).toBe(false);
+  agentBrowser.available = true;
+});
 
 test("Agents show harness names only in the agents list", async () => {
   const client = createMockChatClient({

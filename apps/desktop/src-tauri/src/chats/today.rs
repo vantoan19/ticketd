@@ -405,16 +405,19 @@ impl Chats {
         self: &Arc<Self>,
         request: TodayGiveInput,
     ) -> Outcome<TodayGiven> {
-        self.give_today_checked(request, None).await
+        self.give_today_checked(request, None, true).await
     }
 
     pub(super) async fn give_today_checked(
         self: &Arc<Self>,
         request: TodayGiveInput,
         expected_revision: Option<String>,
+        // False when a planning Turn asked for the start.
+        by_person: bool,
     ) -> Outcome<TodayGiven> {
         let _one_at_a_time = self.ticket_starts.lock().await;
         let host = self.host()?;
+        let host = if by_person { host.from_person() } else { host };
         let service = Arc::clone(self);
         let approval = request.clone();
         let (row, launch, existing, revision) =
@@ -490,10 +493,12 @@ impl Chats {
                 }
                 chat_id
             } else {
-                self.create_today_chat(dispatch()?, &launch, picks).await?
+                self.create_today_chat(dispatch()?, &launch, picks, by_person)
+                    .await?
             }
         } else {
-            self.create_today_chat(dispatch()?, &launch, picks).await?
+            self.create_today_chat(dispatch()?, &launch, picks, by_person)
+                .await?
         };
         if !already_spoken {
             self.workspace()?.record_today_delegation(
@@ -815,6 +820,7 @@ impl Chats {
         dispatch: TodayDispatch,
         launch: &Launch,
         picks: StartSettings,
+        by_person: bool,
     ) -> Outcome<String> {
         let id = launch.request.request_id;
         let links: Vec<LinkRef> = launch.links.iter().cloned().map(LinkRef::from).collect();
@@ -859,6 +865,7 @@ impl Chats {
                 },
                 follows,
                 Some(dispatch),
+                by_person,
             )
             .await?;
         if let Some(error) = created.send_error {

@@ -1,4 +1,5 @@
 import { isMacPlatform } from "@/lib/platform";
+import { agentBrowserSettingsClient } from "@/lib/api/agent-browser-settings";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { SourceIcon } from "../sources/SourceIcon";
 import { emptyCopy } from "@/lib/empty-copy-views";
@@ -84,6 +85,7 @@ export function SettingsSearchResults() {
   const { entries: sources, github } = useSources();
   const { status: syncStatus } = useSyncStatus();
   const mac = isMacPlatform();
+  const agentBrowser = useAgentBrowserAvailable();
   const syncConnected = isSyncConnectedView(syncStatus);
   const resultId = useId();
 
@@ -98,6 +100,7 @@ export function SettingsSearchResults() {
         (entry) =>
           (entry.section !== "browser" || browserSupported) &&
           (!entry.macOnly || mac) &&
+          (!entry.agentBrowserOnly || agentBrowser) &&
           (!entry.syncConnectedOnly || syncConnected),
       ),
       ...supportEntries(),
@@ -131,7 +134,7 @@ export function SettingsSearchResults() {
       );
     }
     return { pages, entries };
-  }, [sources, github, browserSupported, mac, syncConnected]);
+  }, [sources, github, browserSupported, mac, agentBrowser, syncConnected]);
 
   // Clearing the field sends the person back to their page, which takes a
   // moment to fade this one out: keep showing the last results until it has.
@@ -280,6 +283,22 @@ export function SettingsSearchResults() {
       )}
     </div>
   );
+}
+
+/** False until the answer is here, and where no build of ticketd offers agents a browser. */
+function useAgentBrowserAvailable() {
+  const [available, setAvailable] = useState(false);
+  useEffect(() => {
+    let live = true;
+    agentBrowserSettingsClient.read().then(
+      (settings) => live && setAvailable(settings.available),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  return available;
 }
 
 export function SearchPage() {

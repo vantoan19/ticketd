@@ -5,7 +5,7 @@ use std::net::{TcpListener, TcpStream};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use ticketd_process::OwnedChild;
+use ticketd_process::{OwnedChild, OwnedGroup};
 use tokio::process::Command;
 
 const FIXTURE_ROLE: &str = "TICKETD_PROCESS_FIXTURE_ROLE";
@@ -44,10 +44,26 @@ fn fixture_process() {
             });
         return;
     }
+    // A program that starts one in the background, as far from itself as it can, and exits.
+    if role == "starter" {
+        let mut daemon = fixture("daemon", &listener);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // DETACHED_PROCESS and CREATE_NEW_PROCESS_GROUP
+            daemon.creation_flags(0x0000_0208);
+        }
+        // Left running on purpose: the group has to end it.
+        #[allow(clippy::zombie_processes)]
+        let _daemon = daemon.spawn().unwrap();
+        return;
+    }
     let (next, name) = match role.as_str() {
         "parent" => (Some("child"), b'P'),
         "child" => (Some("grandchild"), b'C'),
         "grandchild" => (None, b'G'),
+        "daemon" => (None, b'D'),
+        "other" => (None, b'O'),
         _ => panic!("unknown fixture role"),
     };
     let _descendant = next.map(|role| fixture(role, &listener).spawn().unwrap());
@@ -174,4 +190,57 @@ async fn force_quitting_the_host_closes_every_process_in_the_tree() {
     // Killing the host skips Rust drops and exercises OS-level ownership.
     host.kill().await.unwrap();
     assert_tree_closed(sockets);
+}
+
+#[tokio::test]
+async fn a_group_ends_every_program_it_started_and_no_other() {
+    let (listener, address) = listener();
+    let mut other = OwnedChild::spawn(fixture("other", &address).into()).unwrap();
+    let mut unrelated = ready(&listener, b"O").await;
+
+    let group = OwnedGroup::new().unwrap();
+    let mut starter = group.spawn(fixture("starter", &address).into()).unwrap();
+    let daemon = ready(&listener, b"D").await;
+    let status = tokio::time::timeout(WAIT, starter.wait())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(status.success());
+    let _second = group.spawn(fixture("grandchild", &address).into()).unwrap();
+    let second = ready(&listener, b"G").await;
+    // The daemon outlived the program that started it.
+    assert!(still_open(&daemon[0].1));
+
+    tokio::time::timeout(WAIT, group.end())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_tree_closed(daemon);
+    assert_tree_closed(second);
+    assert!(still_open(&unrelated[0].1));
+    drop(unrelated.pop());
+    tokio::time::timeout(WAIT, other.wait())
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_dropped_group_ends_its_programs() {
+    let (listener, address) = listener();
+    let group = OwnedGroup::new().unwrap();
+    let _child = group.spawn(fixture("parent", &address).into()).unwrap();
+    let sockets = ready(&listener, b"CGP").await;
+    drop(group);
+    assert_tree_closed(sockets);
+}
+
+fn still_open(mut socket: &TcpStream) -> bool {
+    socket
+        .set_read_timeout(Some(Duration::from_millis(100)))
+        .unwrap();
+    matches!(
+        socket.read(&mut [0]),
+        Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
+    )
 }

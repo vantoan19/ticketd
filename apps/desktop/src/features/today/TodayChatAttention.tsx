@@ -11,6 +11,7 @@ import {
 } from "@/features/chats/client";
 import type { PartDraft, PartsDraft } from "@/features/chats/question-drafts";
 import { partDraft, partValues } from "@/features/chats/question-parts";
+import { asksForAccess } from "@/features/chats/model";
 import { useChat } from "@/features/chats/use-chats";
 import { agentPageId } from "@/features/settings/settings-sections";
 import { SettingsNavigation } from "@/lib/settings-navigation";
@@ -54,7 +55,7 @@ export function TodayChatAttention({
   const currentTurn = items.filter((item) => item.kind === "turn").at(-1);
   const open = (
     <Button type="button" size="sm" variant="ghost" onClick={openChat}>
-      {first?.connector_approval ? "Review in Chat" : "Open Chat"}
+      {first && asksForAccess(first) ? "Review in Chat" : "Open Chat"}
     </Button>
   );
 
@@ -74,7 +75,7 @@ export function TodayChatAttention({
             {answered + 1} of {requests.length + answered}
           </p>
         )}
-        {first.connector_approval ? (
+        {asksForAccess(first) ? (
           <p className="my-1.5 text-sm wrap-anywhere">{first.title}</p>
         ) : (
           <TodayRequest

@@ -47,6 +47,36 @@ export type BrowserTabTarget = {
   url: string;
 };
 
+/**
+ * A view of an agent's own browser. It is never saved: the browser does not
+ * outlive the app, and closing the tab does not stop it.
+ */
+export type AgentBrowserTabTarget = {
+  kind: "agent-browser";
+  browserId: string;
+  /** The Personal Agent that drives it; null for the Chat's own agent. */
+  agent: string | null;
+  harness: { id: string; name: string };
+  /** Set while the tab shows two browsers side by side. */
+  pair?: AgentBrowserPair | undefined;
+};
+
+/** One of the two places. Its Chat says which later browser takes it over. */
+export type AgentBrowserSlot = {
+  id: string;
+  chat: string;
+  agent: string | null;
+};
+
+export type AgentBrowserPair = {
+  /** In the order in which the browsers were opened. */
+  slots: readonly AgentBrowserSlot[];
+  /** The place of this tab's own browser: where "Show one" goes back to. */
+  own: number;
+  /** "Show both" widened the Tabs, so "Show one" narrows them again. */
+  widened: boolean;
+};
+
 let nextFallbackTabId = 0;
 
 export function generateTabId(prefix: string): string {

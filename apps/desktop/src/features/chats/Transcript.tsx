@@ -182,8 +182,12 @@ import {
   goneWords,
   turnClock,
   turnSpanText,
+  asksForAccess,
 } from "@/features/chats/model";
 import { FileName, PathCode } from "@/features/chats/FileName";
+import { StepBrowserLink } from "@/features/tabs/browser/agent/AgentBrowserLinks";
+import { BrowserWaitLines } from "@/features/tabs/browser/agent/BrowserWaitLine";
+import { ranBrowserCommand } from "@/features/tabs/browser/agent/placement";
 import {
   ChatFilesContext,
   SentLinksContext,
@@ -1600,11 +1604,27 @@ export const StepRow = memo(function StepRow({
       )}
     </div>
   );
+  const browserLink =
+    step.kind === "run" &&
+    chatId &&
+    openFile &&
+    ranBrowserCommand(step.command) ? (
+      <StepBrowserLink chatId={chatId} harness={harness} onOpen={openFile} />
+    ) : null;
   return (
     <>
-      <Tooltip content={decision} side="right">
-        {row}
-      </Tooltip>
+      {browserLink ? (
+        <div className="chat-step-with-link">
+          <Tooltip content={decision} side="right">
+            {row}
+          </Tooltip>
+          {browserLink}
+        </div>
+      ) : (
+        <Tooltip content={decision} side="right">
+          {row}
+        </Tooltip>
+      )}
       {failure && (
         <p className="chat-fine chat-step-alert" role="alert">
           {failure}
@@ -1707,7 +1727,7 @@ function RecordStep({
  * command or path, so it is set in mono as step targets are (CH-30).
  */
 function ReceiptWords({ item }: { item: ItemOf<"request"> }) {
-  if (item.connector_approval)
+  if (asksForAccess(item))
     return `${item.outcome ?? "Expired"} · ${item.title}`;
   if (item.state !== "expired" || item.request === "question")
     return receiptLine(item);
@@ -3810,6 +3830,7 @@ export const Transcript = memo(function Transcript({
                       );
                     })()}
                     {trail}
+                    {!readOnly && <BrowserWaitLines chatId={chatId} />}
                     {chat.catching_up && (
                       <>
                         <div

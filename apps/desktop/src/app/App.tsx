@@ -1,3 +1,4 @@
+import "@/features/tabs/browser/agent/page-keys";
 import { planningClient, todayClient } from "@/lib/api/today";
 import { TodayQueueHint } from "@/features/today/TodayQueueHint";
 import { describeFailure } from "@/lib/api/describe-failure";

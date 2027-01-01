@@ -21,7 +21,9 @@ use tokio::time::{Instant, sleep, timeout, timeout_at};
 use crate::AddressSource;
 use crate::StopReason;
 use crate::monitor::HarnessMonitor;
-use crate::supervisor::{Command, CommandSender, Reply, Sources, Supervisor, bounded_close};
+use crate::supervisor::{
+    Command, CommandSender, PartQuestion, Reply, Sources, Supervisor, bounded_close,
+};
 use crate::unattended::{UnattendedChat, set_aside_first_message};
 use crate::{
     ContextUsage, EventKind, HarnessAdapter, HarnessCommand, HarnessRuntime, HarnessSettings,
@@ -128,6 +130,14 @@ pub enum HostError {
     TurnedOff,
 }
 
+/// What the person said when asked whether an agent may use a site.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SiteAnswer {
+    ThisTask { pictures: bool },
+    Always { pictures: bool },
+    No,
+}
+
 /// Both publication and tool calls use the same one-shot Chat approval.
 pub enum PromptOutcome {
     Allowed,
@@ -212,6 +222,8 @@ pub enum SendMode {
     Auto,
     /// Save to the visible queue without steering.
     Queue,
+    /// Start a turn when none runs, also after a Stop; otherwise queue. Never steers.
+    Start,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -418,6 +430,8 @@ pub(crate) struct OwnedClose {
 #[derive(Clone)]
 pub struct ChatHost {
     inner: Arc<Inner>,
+    /// What this handle releases to the Harness counts as a person's.
+    from_person: bool,
 }
 
 /// What every Chat's supervisor last reported, for readers that have no view attached:
@@ -798,6 +812,16 @@ struct SendWithChange<'a> {
 }
 
 impl ChatHost {
+    /// The same host, for a person's click or Enter in the window: the messages it sends,
+    /// queues or releases may open a Turn that is theirs. Nothing ticketd does on its own
+    /// may use it.
+    pub fn from_person(&self) -> Self {
+        Self {
+            inner: self.inner.clone(),
+            from_person: true,
+        }
+    }
+
     pub fn admit_caller(
         &self,
         proof: Option<ticketd_core::app_channel::SessionSecret>,
@@ -935,6 +959,7 @@ impl ChatHost {
         );
         let monitor = Arc::new(HarnessMonitor::new(adapters.clone(), locator));
         Ok(Self {
+            from_person: false,
             inner: Arc::new(Inner {
                 open_workspace,
                 persistence,
@@ -1657,10 +1682,52 @@ impl ChatHost {
         admission: crate::CallerAdmission,
         approval: ticketd_core::connector_calls::ConnectorApproval,
     ) -> Result<crate::ApprovalDecision, HostError> {
+        let question = PartQuestion::connector(&approval)?;
+        Ok(match self.ask_part(admission, question).await? {
+            "deny" => crate::ApprovalDecision::Deny,
+            _ => crate::ApprovalDecision::Allow,
+        })
+    }
+
+    /// Ask the person in the caller's Chat whether its agent may use a site in a browser, like
+    /// [`Self::ask_connector_approval`]. `request` names the question and is used once.
+    pub async fn ask_site(
+        &self,
+        admission: crate::CallerAdmission,
+        request: uuid::Uuid,
+        question: ticketd_core::browser_use::SiteQuestion,
+    ) -> Result<SiteAnswer, HostError> {
+        let question = PartQuestion::site(request, &question)?;
+        Ok(match self.ask_part(admission, question).await? {
+            "allow" => SiteAnswer::ThisTask { pictures: false },
+            "always_allow" => SiteAnswer::Always { pictures: false },
+            "allow_pictures" => SiteAnswer::ThisTask { pictures: true },
+            "always_allow_pictures" => SiteAnswer::Always { pictures: true },
+            _ => SiteAnswer::No,
+        })
+    }
+
+    /// Ask the person in the caller's Chat whether pictures of its agent's browser become Files.
+    /// Like [`Self::ask_site`]. Only a yes to this question is true.
+    pub async fn ask_keep(
+        &self,
+        admission: crate::CallerAdmission,
+        request: uuid::Uuid,
+        question: ticketd_core::browser_use::KeepQuestion,
+    ) -> Result<bool, HostError> {
+        let question = PartQuestion::keep(request, &question)?;
+        Ok(self.ask_part(admission, question).await? == "keep")
+    }
+
+    async fn ask_part(
+        &self,
+        admission: crate::CallerAdmission,
+        question: PartQuestion,
+    ) -> Result<&'static str, HostError> {
         let chat_id = admission.identity().chat_id.clone();
-        self.ask(&chat_id, |reply| Command::AskConnectorApproval {
+        self.ask(&chat_id, |reply| Command::AskPerson {
             admission,
-            approval: Box::new(approval),
+            question: Box::new(question),
             reply,
         })
         .await
@@ -2013,11 +2080,13 @@ impl ChatHost {
             && !self.journal_needs_rebind()?
             && let Some(sender) = self.cached_sender_for(chat_id, current, takeover)?
         {
-            return Ok(sender);
+            return Ok(sender.sending_for_person(self.from_person));
         }
         let chat_id = chat_id.to_owned();
+        let by_person = self.from_person;
         self.route_io(move |host| host.sender_for(&chat_id, generation, takeover))
             .await
+            .map(|sender| sender.sending_for_person(by_person))
     }
 
     pub(crate) async fn route_io<T: Send + 'static>(
@@ -2077,6 +2146,7 @@ impl ChatHost {
                 .lifecycle
                 .workspace_generation
                 .fetch_add(1, Ordering::SeqCst);
+            self.inner.lifecycle.sessions.changed.notify_waiters();
             chats.clear();
             // An old unattended waiter still holds a sender for its supervisor.
             // Wake it to observe the replaced ownership and release that sender.
@@ -2105,7 +2175,7 @@ impl ChatHost {
             return Ok(None);
         };
         self.check_agent_cleanup(chat_id)?;
-        Ok(Some(sender.clone()))
+        Ok(Some(sender.clone().sending_for_person(self.from_person)))
     }
 
     fn has_live_route(&self, chat_id: &str) -> bool {

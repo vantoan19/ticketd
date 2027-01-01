@@ -295,3 +295,9 @@ A **tick** records completion of a to-do on a particular day.
 **Terminal**: An interactive login shell running in a PTY inside a Main object's Tabs panel, owned by that Chat, ticket, Plan, or board rather than by a harness Turn; distinct from a **Background task** (agent-launched work in a Chat). Keeps running while the Tabs panel is closed or the person navigates elsewhere, reopens as a fresh shell after app relaunch, and allows scoped read-only CLI inspection (`ticketd terminal list` / `read`) unless marked **Hidden from agents**.
 
 **Browser**: An isolated OS-native child webview inside a Main object's Tabs panel on macOS and Windows, sharing one persistent device-local browsing store separate from ticketd's own webview and holding zero access to ticketd commands, files, or records; hidden on Linux, where web links open in the default system browser.
+
+**Agent browser**: A temporary, headless Chromium that ticketd runs for one agent in a Turn that a person started, shown live in a tab beside its Chat. It starts without sign-ins, reaches one **allowed site** and leaves nothing behind. Distinct from a **Browser** tab, which is the person's own. Windows only, and not offered in releases yet.
+
+**Allowed site**: An `http` address on this computer that the person lets agents open, for one task or from then on. The yes is given in the Chat, says what it covers and stays on this computer. Taking it back in Settings ends the browsers that use it.
+
+**Take over / Hand back**: The person takes an agent browser's page: their clicks and keys reach it, and the agent gets nothing of it. Handing back lets the agent look again and go on. If its Turn is over by then, one message in the person's name starts the Turn that gets the page.

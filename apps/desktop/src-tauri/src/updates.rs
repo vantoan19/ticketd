@@ -853,8 +853,16 @@ fn install(app: &AppHandle, requested_version: Option<&str>) -> Result<(), Strin
         requested_version,
         std::env::consts::OS,
         |snapshot| emit_snapshot(app, snapshot),
-        || crate::chat_commands::shutdown(app),
-        || crate::chat_commands::cancel_shutdown(app),
+        // Windows ends the program from inside the installer, without the usual quit. So what Quit
+        // ends is ended first: the agents' browsers, whose programs and files are gone on return.
+        (
+            || crate::browser_use::shutdown(app),
+            || crate::chat_commands::shutdown(app),
+        ),
+        || {
+            crate::chat_commands::cancel_shutdown(app);
+            crate::browser_use::cancel_shutdown(app);
+        },
         |ready, restart| {
             let started = Instant::now();
             #[cfg(windows)]
@@ -888,7 +896,7 @@ fn run_install_with<T>(
     requested_version: Option<&str>,
     platform: &str,
     emit: impl Fn(&Snapshot),
-    drain_chats: impl FnOnce(),
+    (end_browsers, drain_chats): (impl FnOnce(), impl FnOnce()),
     cancel_shutdown: impl FnOnce(),
     run_installer: impl FnOnce(&ReadyUpdate<T>, bool) -> Result<(), String>,
 ) -> Result<bool, String> {
@@ -937,6 +945,7 @@ fn run_install_with<T>(
 
     if let Some(snapshot) = closing_snapshot {
         emit(&snapshot);
+        end_browsers();
         drain_chats();
         let installing_snapshot = {
             let mut session = session_mutex
@@ -1239,7 +1248,7 @@ mod tests {
                 Some("0.3.0"),
                 "macos",
                 |_| {},
-                || {},
+                (|| {}, || {}),
                 || {},
                 |ready, restart| {
                     run_installer_handoff(&ready.info.version, restart, || Ok(()))
@@ -1254,7 +1263,7 @@ mod tests {
                 Some("0.3.1"),
                 "macos",
                 |_| {},
-                || {},
+                (|| {}, || {}),
                 || {},
                 |ready, restart| {
                     let started = Instant::now();
@@ -1505,7 +1514,7 @@ mod tests {
     }
 
     #[test]
-    fn restart_now_drains_chats_before_installing_and_emits_live_phases() {
+    fn restart_now_ends_browsers_and_chats_before_installing_and_emits_live_phases() {
         let info = sample_info("0.3.0", true);
         let session = test_session(
             Phase::Ready {
@@ -1530,9 +1539,10 @@ mod tests {
                     .to_owned();
                 events.lock().unwrap().push(format!("emit:{status}"));
             },
-            || {
-                events.lock().unwrap().push("drain_chats".into());
-            },
+            (
+                || events.lock().unwrap().push("end_browsers".into()),
+                || events.lock().unwrap().push("drain_chats".into()),
+            ),
             || {
                 events.lock().unwrap().push("cancel_shutdown".into());
             },
@@ -1547,6 +1557,7 @@ mod tests {
             *events.lock().unwrap(),
             vec![
                 "emit:closing_chats",
+                "end_browsers",
                 "drain_chats",
                 "emit:installing",
                 "install:true",
@@ -1580,7 +1591,10 @@ mod tests {
                     .to_owned();
                 events.lock().unwrap().push(format!("emit:{status}"));
             },
-            || events.lock().unwrap().push("drain_chats".into()),
+            (
+                || events.lock().unwrap().push("end_browsers".into()),
+                || events.lock().unwrap().push("drain_chats".into()),
+            ),
             || events.lock().unwrap().push("cancel_shutdown".into()),
             |_ready, _restart| Err("cancelled".into()),
         );
@@ -1590,6 +1604,7 @@ mod tests {
             *events.lock().unwrap(),
             vec![
                 "emit:closing_chats",
+                "end_browsers",
                 "drain_chats",
                 "emit:installing",
                 "cancel_shutdown",
@@ -1628,7 +1643,10 @@ mod tests {
                     .to_owned();
                 events.lock().unwrap().push(format!("emit:{status}"));
             },
-            || events.lock().unwrap().push("drain_chats".into()),
+            (
+                || events.lock().unwrap().push("end_browsers".into()),
+                || events.lock().unwrap().push("drain_chats".into()),
+            ),
             || events.lock().unwrap().push("cancel_shutdown".into()),
             |_ready, restart| {
                 events.lock().unwrap().push(format!("install:{restart}"));

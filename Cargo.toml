@@ -1,6 +1,6 @@
 [workspace]
-members = ["crates/ticketd-connectors", "crates/ticketd-process", "crates/ticketd-remote-storage", "crates/ticketd-s3", "crates/ticketd-core", "crates/ticketd-cli", "crates/ticketd-chat-host", "crates/ticketd-automation-runner", "crates/ticketd-diagnostics", "crates/ticketd-source-sdk", "crates/ticketd-source-linear", "crates/ticketd-macos-notifications", "crates/ticketd-webview-snapshot", "crates/ticketd-test-support", "apps/desktop/src-tauri"]
-default-members = ["crates/ticketd-connectors", "crates/ticketd-process", "crates/ticketd-remote-storage", "crates/ticketd-s3", "crates/ticketd-core", "crates/ticketd-cli", "crates/ticketd-chat-host", "crates/ticketd-automation-runner", "crates/ticketd-diagnostics", "crates/ticketd-source-sdk", "crates/ticketd-source-linear"]
+members = ["crates/ticketd-browser-use", "crates/ticketd-connectors", "crates/ticketd-process", "crates/ticketd-remote-storage", "crates/ticketd-s3", "crates/ticketd-core", "crates/ticketd-cli", "crates/ticketd-chat-host", "crates/ticketd-automation-runner", "crates/ticketd-diagnostics", "crates/ticketd-source-sdk", "crates/ticketd-source-linear", "crates/ticketd-macos-notifications", "crates/ticketd-webview-snapshot", "crates/ticketd-test-support", "apps/desktop/src-tauri"]
+default-members = ["crates/ticketd-browser-use", "crates/ticketd-connectors", "crates/ticketd-process", "crates/ticketd-remote-storage", "crates/ticketd-s3", "crates/ticketd-core", "crates/ticketd-cli", "crates/ticketd-chat-host", "crates/ticketd-automation-runner", "crates/ticketd-diagnostics", "crates/ticketd-source-sdk", "crates/ticketd-source-linear"]
 exclude = ["vendor/wry-0.57.1"]
 resolver = "3"
 
@@ -17,6 +17,7 @@ ticketd-process = { path = "crates/ticketd-process" }
 ticketd-remote-storage = { path = "crates/ticketd-remote-storage" }
 ticketd-s3 = { path = "crates/ticketd-s3" }
 ticketd-source-sdk = { path = "crates/ticketd-source-sdk" }
+ticketd-browser-use = { path = "crates/ticketd-browser-use" }
 ticketd-connectors = { path = "crates/ticketd-connectors" }
 ticketd-core = { path = "crates/ticketd-core" }
 ticketd-chat-host = { path = "crates/ticketd-chat-host" }

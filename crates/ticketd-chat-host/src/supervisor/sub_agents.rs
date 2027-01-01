@@ -654,6 +654,7 @@ impl Supervisor {
             early_rejection: None,
             preamble: None,
             finished: Vec::new(),
+            released: None,
         });
         let submission = Submission {
             submission: SubmissionId(attempt),
@@ -930,6 +931,7 @@ impl Supervisor {
                 matches!(kind, SubmissionKind::StartTurn),
                 runtime.session.as_ref().map(|session| session.secret),
                 Some(epoch),
+                None,
             ),
         }
         .ok_or(HostError::SubAgentInputRefused(Refusal::UnknownRequest))?;

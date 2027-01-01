@@ -1,4 +1,5 @@
 import { useSteady } from "@/lib/steady";
+import { ChatRowBrowser } from "@/features/tabs/browser/agent/AgentBrowserLinks";
 import "@/features/chats/chat-shell.css";
 import "@/features/chats/ticket-chats.css";
 import "@/features/chats/chats.css";
@@ -368,6 +369,7 @@ const ChatRow = memo(function ChatRow({
                   activity={chat.activity}
                   spinner
                 />
+                <ChatRowBrowser chatId={chat.id} />
                 <QuietTasks chat={chat} />
                 <RowContext chat={chat} />
               </span>

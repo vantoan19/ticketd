@@ -232,6 +232,7 @@ impl Workspace {
         progress: impl FnMut(u64, u64) -> bool,
     ) -> Result<Attachment, Error> {
         let source = source.as_ref();
+        crate::browser_use::refuse_picture(source)?;
         let filename = source
             .file_name()
             .and_then(|n| n.to_str())

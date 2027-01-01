@@ -1884,6 +1884,7 @@ fn run_stage_job(
 }
 
 fn stage_member_with_limit(root: &Path, source: &Path, limit: u64) -> Result<Staged, Error> {
+    crate::browser_use::refuse_picture(source)?;
     let filename = source
         .file_name()
         .and_then(|name| name.to_str())

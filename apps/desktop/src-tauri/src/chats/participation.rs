@@ -177,7 +177,7 @@ impl Chats {
         })
         .await
         .map_err(|error| failed(error.to_string()))??;
-        self.create_following(new, Some(follows), None).await
+        self.create_following(new, Some(follows), None, true).await
     }
 
     /// Starts an Agent on a ticket, in a Chat of its own with the ticket linked. One
@@ -280,7 +280,7 @@ impl Chats {
                 *expected_status,
             )?;
         }
-        self.create_following(new, Some(follows), None).await
+        self.create_following(new, Some(follows), None, true).await
     }
 
     /// Sends what an earlier start of this Chat could not, with the Agent's model and
@@ -321,22 +321,27 @@ impl Chats {
             expected_status,
         );
         if last.first_message == FirstMessage::Queued {
-            match host.resume_start_queue(&chat_id, admission).await {
+            match host
+                .from_person()
+                .resume_start_queue(&chat_id, admission)
+                .await
+            {
                 // A Chat that is working takes its queue itself: a second click got here
                 // while the first one's message was being handed over.
                 Ok(()) | Err(HostError::Working) => {}
                 Err(error) => return Err(error.into()),
             }
         } else {
-            host.send_start(
-                &chat_id,
-                &last.request_id,
-                &now.message,
-                Vec::new(),
-                admission,
-            )
-            .await
-            .map_err(ChatFailure::from)?;
+            host.from_person()
+                .send_start(
+                    &chat_id,
+                    &last.request_id,
+                    &now.message,
+                    Vec::new(),
+                    admission,
+                )
+                .await
+                .map_err(ChatFailure::from)?;
         }
         Ok(())
     }
@@ -443,6 +448,7 @@ impl Chats {
         .await
         .map_err(|error| failed(error.to_string()))??;
         let message = host
+            .from_person()
             .send(
                 &request.chat_id,
                 Some(&request_id),

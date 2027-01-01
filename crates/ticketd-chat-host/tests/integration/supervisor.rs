@@ -3180,6 +3180,7 @@ async fn an_automation_command_identifies_the_saved_agent_and_run() {
     assert_eq!(caller.identity().chat_id, chat_id);
     assert_eq!(caller.identity().run_id, claims.run_id);
     assert_eq!(caller.identity().agent_id, claims.agent_id);
+    assert_eq!(caller.person_turn().await, Err(CallerError::NotPersonTurn));
     assert!(matches!(
         fixture.host.admit_caller(
             proof,
@@ -4306,9 +4307,14 @@ async fn a_project_no_guide_stays_frozen_when_link_changes_refresh_context() {
         vec![Arc::new(f.fake.clone()) as Arc<dyn HarnessAdapter>],
         Some(Arc::new(move |chat_id| {
             let workspace = context_workspace().map_err(|error| error.to_string())?;
-            ticketd_chat_host::context::for_chat(&workspace, chat_id, &crate::support::ready_cli())
-                .map(Some)
-                .map_err(|error| error.to_string())
+            ticketd_chat_host::context::for_chat(
+                &workspace,
+                chat_id,
+                &crate::support::ready_cli(),
+                false,
+            )
+            .map(Some)
+            .map_err(|error| error.to_string())
         })),
     )
     .unwrap();
@@ -4921,6 +4927,58 @@ async fn resuming_the_queue_with_no_session_opens_one_and_sends_in_queue_order()
     eventually(|| core.chat(&f.chat.id).unwrap().active_turn.is_some()).await;
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
     assert_eq!(texts(f.wait_for_submissions(2).await), ["older", "old"]);
+}
+
+/// A message for a click outside the composer, such as handing a browser page back.
+#[tokio::test(start_paused = true)]
+async fn a_message_for_a_click_starts_a_turn_after_a_stop_and_never_joins_one() {
+    use ticketd_core::app_channel::CallerClaims;
+
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    f.queue("held").await;
+    f.host.stop(&f.chat.id).await.unwrap();
+    f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
+    let texts = |f: &Fixture| f.submits().into_iter().map(|s| s.text).collect::<Vec<_>>();
+    let click = async |text: &str| {
+        let person = f.host.from_person();
+        let sent = person.send(&f.chat.id, None, text, SendMode::Start);
+        let sent = sent.await.unwrap();
+        settle(&f.host).await;
+        sent
+    };
+
+    let started = click("click").await;
+    assert_eq!(texts(&f), ["first", "click"]);
+    assert_eq!(f.queued(), ["held"]);
+    let claims = CallerClaims {
+        chat_id: Some(f.chat.id.clone()),
+        ..Default::default()
+    };
+    let proof = f.fake.opens().last().unwrap().secret;
+    let caller = f.host.admit_caller(proof, &claims).unwrap();
+    let turn = caller.person_turn().await.unwrap();
+    assert_eq!(turn.message_id, Some(started.id));
+
+    // While that Turn runs, the next one waits: it doesn't steer.
+    let written = f.fake.written().len();
+    click("again").await;
+    assert_eq!(f.fake.written().len(), written);
+    assert_eq!(f.queued(), ["held", "again"]);
+
+    // It opens the next one, although the queue is still paused.
+    let ended = |number, outcome| {
+        let turn = NativeTurnId::new(format!("turn-{number}"));
+        f.emit(turn_ended(turn, outcome))
+    };
+    ended(2, TurnOutcome::Completed).await;
+    assert_eq!(texts(&f), ["first", "click", "again"]);
+    // Not after a Stop meanwhile: then the person decides.
+    click("late").await;
+    f.host.stop(&f.chat.id).await.unwrap();
+    ended(3, TurnOutcome::Interrupted).await;
+    assert_eq!(texts(&f), ["first", "click", "again"]);
+    assert_eq!(f.queued(), ["held", "late"]);
 }
 
 /// L6: a message sent while older input waits in a queue that is not paused goes after
