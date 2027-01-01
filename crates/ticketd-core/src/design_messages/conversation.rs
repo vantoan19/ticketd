@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde::{Deserialize, Serialize};
 
-use super::{Sent, sent_rows, states, work::turn_of};
+use super::{Sent, sent_columns, sent_rows, states, work::turn_of};
 use crate::chats::addressing::{ParticipantKey, continued_turns, final_words, turns_answering};
 use crate::format::{Storage, named::Migration};
 use crate::{
@@ -590,12 +590,10 @@ impl Workspace {
         let conn = &self.connection;
         let sent = sent_rows(
             conn,
-            "SELECT request_id, chat_id, message_id, artifact_id, version_id, sent_to,
-                 generation, has_result, result_version_id, waiting_attempt_id,
-                 purpose IN ('ask', 'answer'), purpose = 'answer'
-             FROM design_messages
-             WHERE artifact_id = ?1 AND message_id IS NOT NULL
-             ORDER BY rowid",
+            concat!(
+                sent_columns!(),
+                "WHERE artifact_id = ?1 AND message_id IS NOT NULL ORDER BY rowid"
+            ),
             &[&artifact_id],
         )?;
         let mentions: HashSet<String> = conn
