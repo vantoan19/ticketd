@@ -21,7 +21,10 @@ const openNew = (store: OwnerTabs) =>
  * Hears that a tab "New Design" went, by whatever way it was closed, and says so
  * where nothing had been made. A tab the saved Design took over answers false.
  */
-export function useNewDesignClosed(store: OwnerTabs, onNothingMade: () => void) {
+export function useNewDesignClosed(
+  store: OwnerTabs,
+  onNothingMade: () => void,
+) {
   const closed = useEffectEvent((chatId: string) => {
     void designNew.close(chatId).then(
       (nothing) => nothing && onNothingMade(),

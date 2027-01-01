@@ -40,7 +40,9 @@ pub(super) enum Named {
 impl Workspace {
     /// New Design was started in this Chat: the next words of the person ask for it.
     pub fn start_new_design(&mut self, chat_id: &str) -> Result<(), Error> {
-        write_scope::run(&self.connection, |tx| design_messages::start_new(tx, chat_id))
+        write_scope::run(&self.connection, |tx| {
+            design_messages::start_new(tx, chat_id)
+        })
     }
 
     /// The latest New Design of a Chat.
@@ -362,4 +364,3 @@ fn link_records(
     }
     Ok(())
 }
-

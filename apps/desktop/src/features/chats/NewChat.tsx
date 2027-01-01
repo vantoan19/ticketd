@@ -267,13 +267,14 @@ export function NewChat({
     pendingCreate ? "" : (home?.harness ?? ""),
   );
   const [initialFolder] = useState(() => ({
-    path: start?.folder !== undefined
-      ? start.folder
-      : pendingCreate
-        ? pendingCreate.request.folder
-        : inTab
-          ? null
-          : rememberedFolder(),
+    path:
+      start?.folder !== undefined
+        ? start.folder
+        : pendingCreate
+          ? pendingCreate.request.folder
+          : inTab
+            ? null
+            : rememberedFolder(),
     check: Boolean(start || !pendingCreate),
   }));
   const [worktreeDraft, setWorktreeDraft] = useState<{
@@ -1685,15 +1686,15 @@ export function NewChat({
               typed.trim() === "" &&
               !saving &&
               !harnessProblem && (
-              <Suggestions
-                folder={folder}
-                linked={links.flatMap((record) =>
-                  record.kind === "ticket" ? [record.id] : [],
-                )}
-                onChoose={choose}
-                refresh={seenFocus}
-              />
-            )}
+                <Suggestions
+                  folder={folder}
+                  linked={links.flatMap((record) =>
+                    record.kind === "ticket" ? [record.id] : [],
+                  )}
+                  onChoose={choose}
+                  refresh={seenFocus}
+                />
+              )}
             {folderMissing && folder === null && (
               <p className="chat-fine">
                 {start ? "Project folder" : "Remembered folder"} isn’t on this

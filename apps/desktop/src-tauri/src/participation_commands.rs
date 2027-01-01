@@ -7,8 +7,9 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter as _, State};
 use ticketd_core::{
     AgentRequest, AgentWork, ChangeRequest, ChangeTarget, ChatAgents, ChatLink, ContextSection,
-    DesignDraft, DesignNew, DesignRequests, DesignSentLine, DesignWaiting, Discussion, DiscussionHistory,
-    DiscussionOutcome, DiscussionSource, MessageReferences, NewSelection, Ticket,
+    DesignDraft, DesignNew, DesignRequests, DesignSentLine, DesignWaiting, Discussion,
+    DiscussionHistory, DiscussionOutcome, DiscussionSource, MessageReferences, NewSelection,
+    Ticket,
 };
 
 use super::{BridgeFailure, open_workspace};

@@ -455,12 +455,10 @@ pub(super) fn judge(
                             .collect::<Vec<_>>()
                     }
                     // It is asked for until it is made, in whichever turn that is.
-                    DesignCommandTarget::New => {
-                        design_messages::pending_new(tx, &caller.chat_id)?
-                            .into_iter()
-                            .map(Asking::Send)
-                            .collect()
-                    }
+                    DesignCommandTarget::New => design_messages::pending_new(tx, &caller.chat_id)?
+                        .into_iter()
+                        .map(Asking::Send)
+                        .collect(),
                 },
             )
         }
@@ -969,7 +967,11 @@ impl Workspace {
     }
 
     /// Save the folder into the unfinished version whole, or say why not.
-    pub(super) fn take_over_whole(&mut self, attempt_id: &str, scratchpad: &Path) -> Result<(), Error> {
+    pub(super) fn take_over_whole(
+        &mut self,
+        attempt_id: &str,
+        scratchpad: &Path,
+    ) -> Result<(), Error> {
         let screens = |workspace: &Self| -> Result<Vec<String>, Error> {
             Ok(read_record(&workspace.connection, attempt_id)?
                 .design

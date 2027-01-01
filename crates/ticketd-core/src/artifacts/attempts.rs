@@ -28,9 +28,9 @@ pub use design_commands::{
     DesignAnswer, DesignCommand, DesignComment, DesignOpened, DesignOutcome, DesignReplied,
     DesignSaved, DesignScreenFile, DesignVersion,
 };
-pub use new_design::DesignNew;
 pub use design_faults::{DesignFault, DesignFaultKind, DrawnPage, design_faults};
 pub use design_look::{DesignLook, DesignLookPages, DesignLookScreen, DesignLooked, DesignSeen};
+pub use new_design::DesignNew;
 pub use working_copy::{DesignCopy, DesignCopySkip, has_design_copy};
 
 type VerifiedAttemptMembers = (Vec<Result<(), Error>>, HashMap<String, Attachment>);

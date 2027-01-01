@@ -42,9 +42,7 @@ test("A New Design is an empty canvas until a screen is handed over", async () =
       />
     </TestReads>,
   );
-  expect(
-    await screen.findByText("Your screens will appear here"),
-  ).toBeTruthy();
+  expect(await screen.findByText("Your screens will appear here")).toBeTruthy();
 });
 
 test("The saved Design takes the tab over with the name the Agent gave it", async () => {

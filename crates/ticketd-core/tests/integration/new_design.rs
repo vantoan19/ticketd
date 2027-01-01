@@ -204,7 +204,10 @@ fn the_first_save_makes_the_design_with_the_records_of_the_chat() {
     assert_eq!(saved.version.as_ref().unwrap().number, 1);
     assert_eq!(start.library(), (1, 0));
     let made = start.workspace.design_new(&start.chat).unwrap().unwrap();
-    assert_eq!(made.artifact_id.as_deref(), Some(saved.artifact_id.as_str()));
+    assert_eq!(
+        made.artifact_id.as_deref(),
+        Some(saved.artifact_id.as_str())
+    );
     let linked = start
         .workspace
         .linked_artifacts(&ArtifactOwner::Ticket(start.ticket.clone()))
@@ -243,13 +246,7 @@ fn a_turn_that_ends_with_no_screen_leaves_no_trace() {
     start.ends(&turn);
 
     assert_eq!(start.library(), (0, 0));
-    assert!(
-        start
-            .workspace
-            .artifact_attempts(None)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(start.workspace.artifact_attempts(None).unwrap().is_empty());
     // A person who answers in words goes on with the same New Design.
     let turn = start.says("Email it");
     let again = start.open_new(&turn).unwrap();

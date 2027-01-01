@@ -3,23 +3,23 @@
 /**
  * Where the New Design of a Chat stands, for its tab.
  */
-export type DesignNew = { 
+export type DesignNew = {
 /**
  * The name the Agent gave it; none before it did.
  */
-title: string | null, 
+title: string | null,
 /**
  * The unfinished version, once a screen was handed over.
  */
-attempt_id: string | null, 
+attempt_id: string | null,
 /**
  * The Design, once it was saved.
  */
-artifact_id: string | null, 
+artifact_id: string | null,
 /**
  * How many screens were handed over.
  */
-screens: number, 
+screens: number,
 /**
  * The Agent is not writing it any more: it was stopped or interrupted.
  */

@@ -39,11 +39,7 @@ import {
   type ArtifactList,
 } from "./artifact-reads";
 import { everything } from "./artifacts-place";
-import {
-  kindLabel,
-  typeIcons,
-  typeNames,
-} from "./artifact-words";
+import { kindLabel, typeIcons, typeNames } from "./artifact-words";
 import { OlderFooter } from "./grouping/OlderFooter";
 import { ArtifactThumb } from "./ArtifactThumb";
 import { AttemptAge, AttemptLine } from "./writing/AttemptLine";

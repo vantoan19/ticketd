@@ -483,7 +483,10 @@ impl Sent {
 
     fn open(&mut self, turn: &str) -> DesignOpened {
         let design = self.design.id.clone();
-        match self.command(turn, DesignCommand::Open { design, new: None }).unwrap() {
+        match self
+            .command(turn, DesignCommand::Open { design, new: None })
+            .unwrap()
+        {
             DesignAnswer::Open(opened) => *opened,
             other => panic!("expected the Design, got {other:?}"),
         }

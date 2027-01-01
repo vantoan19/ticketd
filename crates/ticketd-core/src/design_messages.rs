@@ -1238,7 +1238,11 @@ impl Workspace {
         self.read(|workspace| {
             let conn = &workspace.connection;
             let artifact = workspace.artifact(artifact_id, None)?;
-            let sent = read_sent(conn, "artifact_id = ?1 AND purpose <> 'new'", &[&artifact_id])?;
+            let sent = read_sent(
+                conn,
+                "artifact_id = ?1 AND purpose <> 'new'",
+                &[&artifact_id],
+            )?;
             let numbers = |table: &str| -> Result<HashMap<String, u32>, Error> {
                 Ok(conn
                     .prepare_cached(&format!(
