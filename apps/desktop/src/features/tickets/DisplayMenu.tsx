@@ -6,7 +6,10 @@ import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { useVisited } from "@/hooks/use-visited";
 import type { ProjectField } from "@/lib/api/client";
 import { usePreferences } from "@/lib/preferences";
-import type { DisplaySortChoice } from "./DisplayMenuContent";
+import type {
+  DisplayGroupingChoice,
+  DisplaySortChoice,
+} from "./DisplayMenuContent";
 import { LazyTicketBoard } from "./LazyTicketBoard";
 
 const LazyDisplayMenuContent = lazyView(() =>
@@ -24,6 +27,7 @@ export function DisplayMenu({
   sorting,
   fields,
   grouping,
+  onOpenChange,
 }: {
   onError: (message: string) => void;
   /** Plans and Trash take their layout elsewhere; only Rows applies there. */
@@ -34,9 +38,8 @@ export function DisplayMenu({
   sorting?: DisplaySortChoice | undefined;
   /** Its fields, for the Board's cards to choose from. */
   fields?: readonly ProjectField[] | undefined;
-  grouping?:
-    | { value: "status" | "type"; onChange: (value: "status" | "type") => void }
-    | undefined;
+  onOpenChange?: ((open: boolean) => void) | undefined;
+  grouping?: DisplayGroupingChoice | undefined;
 }) {
   const { ticketLayout } = usePreferences();
   const [open, setOpen] = useState(false);
@@ -52,6 +55,7 @@ export function DisplayMenu({
     <Popover
       onOpenChange={(next) => {
         setOpen(next);
+        onOpenChange?.(next);
         if (next) preloadMenu();
       }}
     >

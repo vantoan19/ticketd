@@ -1242,11 +1242,13 @@ test("new ticket keeps type field values across recovery and submits them with t
   fireEvent.change(await screen.findByRole("textbox", { name: "Title" }), {
     target: { value: "Fix print colors" },
   });
-  expect(screen.queryByRole("textbox", { name: "Shade" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Shade: Empty" })).toBeNull();
   fireEvent.click(await screen.findByRole("button", { name: "Type: No type" }));
   fireEvent.click(await screen.findByRole("option", { name: "Bug" }));
-  const field = screen.getByRole("textbox", { name: "Shade" });
+  fireEvent.click(screen.getByRole("button", { name: "Shade: Empty" }));
+  const field = await screen.findByRole("textbox", { name: "Shade" });
   fireEvent.change(field, { target: { value: "Blue" } });
+  fireEvent.keyDown(field, { key: "Enter" });
   fireEvent.click(screen.getByRole("button", { name: "Confirmed: Empty" }));
   fireEvent.click(await screen.findByRole("option", { name: "No" }));
   await waitFor(() =>
@@ -1261,17 +1263,18 @@ test("new ticket keeps type field values across recovery and submits them with t
   first.unmount();
 
   render(view());
-  expect(await screen.findByRole("textbox", { name: "Shade" })).toHaveProperty(
-    "value",
-    "Blue",
-  );
+  expect(
+    await screen.findByRole("button", { name: "Shade: Blue" }),
+  ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Type: Bug" }));
   fireEvent.click(await screen.findByRole("option", { name: "No type" }));
   fireEvent.click(screen.getByRole("button", { name: "Project: Studio" }));
   fireEvent.click(await screen.findByRole("option", { name: "No project" }));
-  const kept = screen.getByRole("textbox", { name: "Shade" });
+  fireEvent.click(screen.getByRole("button", { name: "Shade: Blue" }));
+  const kept = await screen.findByRole("textbox", { name: "Shade" });
   expect(kept).toHaveProperty("value", "Blue");
   fireEvent.change(kept, { target: { value: "" } });
+  fireEvent.keyDown(kept, { key: "Enter" });
   fireEvent.click(screen.getByRole("button", { name: "Create ticket" }));
   fireEvent.click(await screen.findByRole("button", { name: "Retry safely" }));
   await waitFor(() => expect(create).toHaveBeenCalledTimes(2));

@@ -245,10 +245,20 @@ export function stepCard(
                 : ["Choose a change", false];
     const detail =
       change?.action === "post_update" ? textInWords(change.text) : "";
+    const deleted =
+      change?.action === "set_status" &&
+      change.project_status &&
+      names?.deletedStatuses &&
+      Object.hasOwn(names.deletedStatuses, change.project_status)
+        ? names.deletedStatuses[change.project_status]
+        : undefined;
     return {
       id: step.id,
       kind,
       title,
+      ...(deleted && {
+        words: { kind: "Set status to", title: `${deleted}, deleted` },
+      }),
       ...(detail && { detail }),
       icon: "change",
       unset: !finished,
@@ -269,10 +279,25 @@ export function stepCard(
   }
   if (step.kind === "if") {
     const asked = ifTitle(step.checks, projects, workspaceStatuses, names);
+    const only = step.checks.length === 1 ? step.checks[0] : undefined;
+    const deleted =
+      only?.kind === "status" &&
+      only.project_status &&
+      names?.deletedStatuses &&
+      Object.hasOwn(names.deletedStatuses, only.project_status)
+        ? names.deletedStatuses[only.project_status]
+        : undefined;
     return {
       id: step.id,
       kind,
       title: asked || "Choose what to check",
+      ...(deleted &&
+        only?.kind === "status" && {
+          words: {
+            kind: `If status ${only.is ? "is" : "is not"}`,
+            title: `${deleted}, deleted`,
+          },
+        }),
       icon: "if",
       unset: !asked,
       menu: "step",

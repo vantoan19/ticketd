@@ -1,4 +1,11 @@
-import { useId } from "react";
+import { useId, useState } from "react";
+import { Button } from "@/components/ui/button";
+import {
+  Popover,
+  PopoverBody,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -39,7 +46,6 @@ export function DraftFieldControl({
   onChange: (value: FieldInput) => void;
   disabled: boolean;
 }) {
-  const id = useId();
   const icon = <DesktopIcon name={FIELD_ICONS[field.type]} size={14} />;
   const empty = {
     value: "",
@@ -111,24 +117,76 @@ export function DraftFieldControl({
     );
   }
   return (
-    <Field>
-      <FieldLabel htmlFor={id}>{field.name}</FieldLabel>
-      <Input
-        id={id}
-        disabled={disabled}
-        type={field.type === "date" ? "date" : "text"}
-        inputMode={
-          field.type === "number"
-            ? "decimal"
-            : field.type === "link"
-              ? "url"
-              : undefined
-        }
-        value={
-          typeof value === "string" || typeof value === "number" ? value : ""
-        }
-        onChange={(event) => onChange(event.currentTarget.value || null)}
-      />
-    </Field>
+    <TextDraftField
+      field={field}
+      value={value}
+      disabled={disabled}
+      onChange={onChange}
+    />
+  );
+}
+
+function TextDraftField({
+  field,
+  value,
+  disabled,
+  onChange,
+}: {
+  field: ProjectField;
+  value: FieldInput | undefined;
+  disabled: boolean;
+  onChange: (value: FieldInput) => void;
+}) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const shown =
+    typeof value === "string" || typeof value === "number" ? String(value) : "";
+  return (
+    <Popover open={open && !disabled} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="property"
+          size="compact"
+          disabled={disabled}
+          aria-label={`${field.name}: ${shown || "Empty"}`}
+        >
+          <DesktopIcon name={FIELD_ICONS[field.type]} size={14} />
+          <span className="min-w-0 truncate">{shown || field.name}</span>
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" aria-label={field.name}>
+        <PopoverBody>
+          <Field>
+            <FieldLabel htmlFor={id}>{field.name}</FieldLabel>
+            <Input
+              id={id}
+              disabled={disabled}
+              type={field.type === "date" ? "date" : "text"}
+              inputMode={
+                field.type === "number"
+                  ? "decimal"
+                  : field.type === "link"
+                    ? "url"
+                    : undefined
+              }
+              value={shown}
+              onChange={(event) => onChange(event.currentTarget.value || null)}
+              onKeyDown={(event) => {
+                if (
+                  event.key === "Enter" &&
+                  !event.nativeEvent.isComposing &&
+                  !event.metaKey &&
+                  !event.ctrlKey
+                ) {
+                  event.preventDefault();
+                  setOpen(false);
+                }
+              }}
+            />
+          </Field>
+        </PopoverBody>
+      </PopoverContent>
+    </Popover>
   );
 }

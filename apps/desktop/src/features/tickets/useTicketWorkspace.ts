@@ -312,7 +312,7 @@ export function useTicketWorkspace(
 ) {
   const places = memory?.places;
   const active = memory?.active ?? true;
-  const { ticketLayout } = usePreferences();
+  const { ticketLayout, ticketGrouping } = usePreferences();
   const projectsState = useRead(projectsRead, undefined);
   const plansState = useRead(plansRead, undefined);
   const projects = projectsState.value ?? EMPTY_PROJECTS;
@@ -400,8 +400,12 @@ export function useTicketWorkspace(
     [],
   );
   const [typeFilter, setTypeFilterState] = useState<TicketTypeFilter>();
-  const types = useWorkflowSetup(active && navigation.kind !== "trash").value
-    ?.ticket_types;
+  const [typeControlsOpen, setTypeControlsOpen] = useState(false);
+  const types = useWorkflowSetup(
+    active &&
+      navigation.kind !== "trash" &&
+      Boolean(typeControlsOpen || typeFilter || ticketGrouping === "type"),
+  ).value?.ticket_types;
   const typeFilterActive = Boolean(
     typeFilter?.include_empty ||
     typeFilter?.ids.some(
@@ -1119,7 +1123,6 @@ export function useTicketWorkspace(
       sortDescending,
     ],
   );
-  const { ticketGrouping } = usePreferences();
   const canGroupByType = layout === "list" && !trash && !!types?.length;
   const groupedByType = canGroupByType && ticketGrouping === "type";
   function setGrouping(next: "status" | "type") {
@@ -2190,6 +2193,7 @@ export function useTicketWorkspace(
     statusMissing,
     tagGroupSelections: groupChoices,
     types,
+    setTypeControlsOpen,
     typeFilter,
     typeFilterActive,
     setTypeFilter,

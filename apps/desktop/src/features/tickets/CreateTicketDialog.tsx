@@ -34,6 +34,7 @@ import {
 import { agentsRead } from "@/features/agents/reads-boot";
 import { TicketTypeMark } from "@/features/ticket-types/TicketTypeMark";
 import { skip, useRead } from "@/lib/workspace-reads";
+import type { TicketType } from "@/lib/api/ticket-types";
 import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
 import { DraftFieldControl, fieldInputsForSubmit } from "./DraftFieldControl";
 import { fieldOffered, withWorkspaceFields } from "./fields";
@@ -103,6 +104,18 @@ const print = (draft: Draft) =>
     draft.ticketType,
     ...(draft.fields ? [draft.fields] : []),
   ]);
+function draftOfType(draft: Draft, type: TicketType | undefined): Draft {
+  const fill = !draft.body.trim() || draft.bodyFromType !== undefined;
+  return {
+    ...draft,
+    ticketType: type?.id,
+    ...(fill && {
+      body: type?.description ?? "",
+      bodyFromType: type?.description ? type.id : undefined,
+    }),
+  };
+}
+
 type CreateTicketDialogProps = {
   open: boolean;
   /** The status a status group's Add action starts the ticket with. */
@@ -243,16 +256,29 @@ function RecoveredCreateTicketDialog({
       ? { status: own.kind, projectStatus: own.id }
       : { status: value, projectStatus: undefined };
   };
-  // Opening from a status group's Add action sets that status, even on a
-  // draft kept from an earlier close.
-  const [wasOpen, setWasOpen] = useState(open);
+  const startingType = types.find((type) => type.id === initialType);
+  // Opening from a group's Add action sets its property on an editable draft.
+  const [wasOpen, setWasOpen] = useState(false);
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (open) setClosingDraft(null);
-    if (open && savedDraft && initialStatus && !savedDraft.requestId)
-      setDraft({ ...savedDraft, ...startingIn(initialStatus) });
+    if (open) {
+      setClosingDraft(null);
+      if (
+        savedDraft &&
+        !savedDraft.requestId &&
+        (initialStatus || initialType === null || startingType)
+      ) {
+        const placed = initialStatus
+          ? { ...savedDraft, ...startingIn(initialStatus) }
+          : savedDraft;
+        setDraft(
+          initialType === null || startingType
+            ? draftOfType(placed, startingType)
+            : placed,
+        );
+      }
+    }
   }
-  const startingType = types.find((type) => type.id === initialType);
   const blankDraft = (): Draft => ({
     title: "",
     body: startingType?.description ?? "",
@@ -810,19 +836,7 @@ function RecoveredCreateTicketDialog({
                 onSelect={(id) => {
                   if (id === (chosenTypeId ?? "")) return;
                   const next = types.find((type) => type.id === id);
-                  setDraft((old) => {
-                    if (!old) return old;
-                    const fill =
-                      !old.body.trim() || old.bodyFromType !== undefined;
-                    return {
-                      ...old,
-                      ticketType: next?.id,
-                      ...(fill && {
-                        body: next?.description ?? "",
-                        bodyFromType: next?.description ? next.id : undefined,
-                      }),
-                    };
-                  });
+                  setDraft((old) => old && draftOfType(old, next));
                 }}
               />
             )}

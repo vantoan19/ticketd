@@ -56,6 +56,7 @@ import {
   markProgrammaticScroll,
   watchManualScroll,
 } from "./reveal-after-layout";
+import type { DisplayGroupingChoice } from "./DisplayMenuContent";
 import { DisplayMenu } from "@/features/tickets/DisplayMenu";
 import { withWorkspaceFields } from "./fields";
 import { useWorkspaceFieldColumns } from "./workspace-fields";
@@ -852,6 +853,7 @@ function TicketListBody({
                   project={scopedProject?.id}
                   fields={cardFields}
                   grouping={displayGrouping(workspace)}
+                  onOpenChange={workspace.setTypeControlsOpen}
                   rowsOnly={trash || Boolean(navigation.plan)}
                   sorting={{
                     sort: workspace.sort,
@@ -1277,6 +1279,7 @@ function filterPropsOf(w: TicketWorkspace) {
     tags: w.tags,
     setTags: w.setTags,
     types: w.types,
+    onOpenChange: w.setTypeControlsOpen,
     typeFilter: w.typeFilter,
     setTypeFilter: w.setTypeFilter,
     tagGroups: w.tagGroupSelections,
@@ -1303,21 +1306,21 @@ function filterPropsOf(w: TicketWorkspace) {
   };
 }
 
-/**
- * Filters and Display for a Plan's list and board, reached through the
- * Plan header's More menu instead of a second list header.
- */
-function displayGrouping(workspace: TicketWorkspace) {
+function displayGrouping(
+  workspace: TicketWorkspace,
+): DisplayGroupingChoice | undefined {
   return workspace.canGroupByType
     ? {
-        value: workspace.groupedByType
-          ? ("type" as const)
-          : ("status" as const),
+        value: workspace.groupedByType ? "type" : "status",
         onChange: workspace.setGrouping,
       }
     : undefined;
 }
 
+/**
+ * Filters and Display for a Plan's list and board, reached through the
+ * Plan header's More menu instead of a second list header.
+ */
 export function PlanListControls({
   workspace,
   filtersMenu,
@@ -1342,6 +1345,7 @@ export function PlanListControls({
         onError={workspace.setError}
         rowsOnly
         grouping={displayGrouping(workspace)}
+        onOpenChange={workspace.setTypeControlsOpen}
       />
     </>
   );

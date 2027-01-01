@@ -765,6 +765,31 @@ test("an Automation card names the deleted status it referenced", async () => {
       to_project_status: "ready",
     },
     deleted_statuses: { ready: "Ready to try" },
+    steps: [
+      {
+        id: "move",
+        kind: "change_ticket",
+        change: {
+          action: "set_status",
+          status: "In review",
+          project_status: "ready",
+        },
+      },
+      {
+        id: "check",
+        kind: "if",
+        checks: [
+          {
+            kind: "status",
+            status: "In review",
+            project_status: "ready",
+            is: true,
+          },
+        ],
+        yes: [],
+        no: [],
+      },
+    ],
   });
-  expect(within(steps).getByText("Ready to try, deleted")).toBeTruthy();
+  expect(within(steps).getAllByText("Ready to try, deleted")).toHaveLength(3);
 });

@@ -17,6 +17,11 @@ import type { ListSort } from "./field-views";
 import { LazyOnCards } from "./LazyPickers";
 import "./display-menu.css";
 
+export type DisplayGroupingChoice = {
+  value: "status" | "type";
+  onChange: (value: "status" | "type") => void;
+};
+
 export type DisplaySortChoice = {
   sort: ListSort | null;
   /** Why the chosen field is left out, or null. */
@@ -43,9 +48,7 @@ export function DisplayMenuContent({
   project?: string | undefined;
   sorting?: DisplaySortChoice | undefined;
   fields?: readonly ProjectField[] | undefined;
-  grouping?:
-    | { value: "status" | "type"; onChange: (value: "status" | "type") => void }
-    | undefined;
+  grouping?: DisplayGroupingChoice | undefined;
 }) {
   const { ticketLayout, ticketRows } = usePreferences();
   const openWorkflow = useContext(WorkflowNavigation);

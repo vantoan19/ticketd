@@ -54,6 +54,7 @@ export type TicketFiltersProps = {
   tags: string;
   setTags: (value: string) => void;
   types?: readonly TicketTypeRef[] | undefined;
+  onOpenChange?: ((open: boolean) => void) | undefined;
   typeFilter?: TicketTypeFilter | undefined;
   setTypeFilter?: (value: TicketTypeFilter | undefined) => void;
   tagGroups: TicketTagGroupFilter[];
@@ -332,7 +333,13 @@ function FiltersMenu(
     );
   };
   return (
-    <DropdownMenu open={menu.open} onOpenChange={menu.setOpen}>
+    <DropdownMenu
+      open={menu.open}
+      onOpenChange={(open) => {
+        applied.onOpenChange?.(open);
+        menu.setOpen(open);
+      }}
+    >
       <DropdownMenuTrigger asChild>
         <PaneHeaderButton
           icon={<DesktopIcon name="ListFilter" />}

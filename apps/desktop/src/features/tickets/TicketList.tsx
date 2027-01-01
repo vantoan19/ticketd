@@ -324,6 +324,7 @@ type TicketListRowProps = {
   selectable: boolean;
   selectionDisabled: boolean;
   grouped: boolean;
+  typeInHeader: boolean;
   headerSaysWord: boolean;
   unreadUpdate: boolean;
   scope: RowScope;
@@ -439,6 +440,7 @@ const TicketListRow = memo(function TicketListRow({
   selectable,
   selectionDisabled,
   grouped,
+  typeInHeader,
   headerSaysWord,
   unreadUpdate,
   scope,
@@ -612,6 +614,7 @@ const TicketListRow = memo(function TicketListRow({
             <RowFace
               {...details}
               grouped={grouped}
+              typeInHeader={typeInHeader}
               headerSaysWord={headerSaysWord}
               unreadUpdate={unreadUpdate}
             />
@@ -1335,6 +1338,7 @@ export function TicketList({
                 selectable={selectable}
                 selectionDisabled={selectionDisabled}
                 grouped={Boolean(grouping && !singleStatus)}
+                typeInHeader={Boolean(typeGrouping)}
                 headerSaysWord={Boolean(
                   grouping?.source?.defaultColumn &&
                   !singleStatus &&
@@ -1442,6 +1446,8 @@ type RowFaceProps = {
   ticket: BrowseTicket;
   /** The group header names the status, so the row's glyph has no tooltip. */
   grouped: boolean;
+  /** The group header already shows the ticket type. */
+  typeInHeader: boolean;
   /** The group header already names the ticket's own status. */
   headerSaysWord: boolean;
   unreadUpdate: boolean;
@@ -1467,6 +1473,7 @@ type RowFaceProps = {
 const RowFace = memo(function RowFace({
   ticket,
   grouped,
+  typeInHeader,
   headerSaysWord,
   unreadUpdate,
   ...details
@@ -1517,7 +1524,12 @@ const RowFace = memo(function RowFace({
             <StatusDot tone="unread" size={6} />
           </span>
         )}
-        {ticket.ticket_type && <TicketTypeMark type={ticket.ticket_type} />}
+        {ticket.ticket_type &&
+          (typeInHeader ? (
+            <span className="sr-only">{ticket.ticket_type.name}</span>
+          ) : (
+            <TicketTypeMark type={ticket.ticket_type} />
+          ))}
         <SourcePill ticket={ticket} showOnRowFocus={!details.prAttention} />
       </span>
       {details.navigator ? (
