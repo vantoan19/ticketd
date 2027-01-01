@@ -49,6 +49,7 @@ import {
 } from "@/lib/workspace-reads";
 import { useRead } from "@/lib/workspace-reads/use-read";
 import { useWrote } from "@/lib/workspace-reads/use-wrote";
+import { fieldAskedBy, fieldOffered } from "@/features/tickets/fields";
 import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
 import { aside, dragFrom, landing, moved, zoomOf } from "./drag";
 import "./workflow.css";
@@ -217,13 +218,11 @@ export function FieldsStudio({
       : !!sample?.fields?.some(({ id }) => id === item.id);
   const keptExcluded = excluded.filter(held);
   // As on the ticket itself: fields for its type, and any field it has a value for.
+  const previewTicket = sample ?? { tags: [] };
   const here = (item: ProjectFieldDetail) =>
-    !item.types.length || item.types.some(matchesSample) || held(item);
+    fieldOffered(item, previewTicket, held(item));
   const keptSample = (item: ProjectFieldDetail) =>
-    sample &&
-    held(item) &&
-    item.types.length > 0 &&
-    !item.types.some(matchesSample)
+    sample && held(item) && !fieldAskedBy(item, sample)
       ? sample.reference
       : null;
 

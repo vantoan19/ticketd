@@ -43,6 +43,7 @@ import { WorkspaceFieldColumns } from "./workspace-fields";
 import { useBoardStatus } from "./useBoardStatus";
 import {
   client,
+  type FieldInput,
   type FindFilter,
   type Project,
   type StatusCounts,
@@ -1735,6 +1736,7 @@ export function useTicketWorkspace(
     blockers: string[] = [],
     projectStatus?: string,
     ticketType?: string,
+    fieldValues?: Record<string, FieldInput>,
   ) {
     const ticket = await client.createTicket(
       title,
@@ -1747,7 +1749,11 @@ export function useTicketWorkspace(
       requestId,
       blockers,
       projectStatus,
-      ...(ticketType ? ([ticketType] as const) : []),
+      ...(fieldValues
+        ? ([ticketType, fieldValues] as const)
+        : ticketType
+          ? ([ticketType] as const)
+          : []),
     );
     // The new Ticket is known at once; reads catch up behind it.
     const reported = wrote({ ticket });

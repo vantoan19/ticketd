@@ -202,6 +202,7 @@ export function TicketTypesPage({
   const meta = sectionMeta("ticket-types");
   const deleting = review?.kind === "delete";
   const hasPreview = review?.preview !== undefined;
+  const pausedAutomations = review?.preview?.affected_automations ?? 0;
   const title = deleting ? `Delete ${review.type.name}?` : "New ticket type";
   const submit = () => {
     if (!review) return;
@@ -373,6 +374,13 @@ export function TicketTypesPage({
                 }}
               />
             </label>
+          )}
+          {deleting && pausedAutomations > 0 && (
+            <p className="text-sm">
+              {pausedAutomations === 1
+                ? "1 Automation that uses this type will switch off."
+                : `${pausedAutomations} Automations that use this type will switch off.`}
+            </p>
           )}
           {review.preview && <CompatibilityWarning preview={review.preview} />}
         </DialogShell>

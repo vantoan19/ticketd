@@ -35,7 +35,12 @@ export type SetupRequest = Omit<WireSetupRequest, "basis"> & {
 };
 
 const setupSchema = lazySchema(() =>
-  g.object({ ticket_types: g.array(ticketTypeSchema) }),
+  g.object({
+    ticket_types: g.array(ticketTypeSchema),
+    deleted_ticket_types: g
+      .array(g.object({ id: g.string(), name: g.string() }))
+      .optional(),
+  }),
 );
 export type WorkflowSetup = ValidatedWire<
   typeof setupSchema,
@@ -52,6 +57,7 @@ const previewSchema = lazySchema(() =>
   g.object({
     basis: g.string(),
     affected_tickets: g.number().int().nonnegative(),
+    affected_automations: g.number().int().nonnegative().optional(),
     older_devices: g.array(syncDeviceSchema),
     inactive_devices: g.array(syncDeviceSchema),
   }),

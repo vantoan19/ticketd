@@ -21,7 +21,7 @@ import { ticketTagChoices, useTicketTagVocabulary } from "./ticket-tag-choices";
 import { IconButton } from "@/components/ui/icon-button";
 import { matchesShortcut } from "@/lib/shortcuts";
 import { Switch } from "@/components/ui/switch";
-import { client, type Project } from "@/lib/api/client";
+import { client, type FieldInput, type Project } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
 import { namedStatus, statusChoices, statusColumnsFor } from "./board-columns";
 import { WorkspaceStatusColumns } from "./workspace-statuses";
@@ -35,6 +35,9 @@ import { agentsRead } from "@/features/agents/reads-boot";
 import { TicketTypeMark } from "@/features/ticket-types/TicketTypeMark";
 import { skip, useRead } from "@/lib/workspace-reads";
 import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
+import { DraftFieldControl, fieldInputsForSubmit } from "./DraftFieldControl";
+import { fieldOffered, withWorkspaceFields } from "./fields";
+import { useWorkspaceFieldColumns } from "./workspace-fields";
 import { ticketTypeChoices } from "./ticket-type-choices";
 import "./create-ticket.css";
 
@@ -51,6 +54,8 @@ type Draft = {
   plan: string;
   tags: string[];
   blockers?: string[] | undefined;
+  fields?: Record<string, FieldInput> | undefined;
+  submittedFields?: Record<string, FieldInput> | undefined;
   restored: boolean;
   requestId?: string | undefined;
   followCreated?: boolean | undefined;
@@ -58,6 +63,10 @@ type Draft = {
   notes?: string[] | undefined;
   filled?: string | undefined;
 };
+const draftFieldSchema = z.record(
+  z.string(),
+  z.union([z.string(), z.number(), z.boolean(), z.array(z.string()), z.null()]),
+);
 const draftSchema = z.object({
   title: z.string(),
   body: z.string(),
@@ -69,6 +78,8 @@ const draftSchema = z.object({
   plan: z.string(),
   tags: z.array(z.string()),
   blockers: z.array(z.string()).optional(),
+  fields: draftFieldSchema.optional(),
+  submittedFields: draftFieldSchema.optional(),
   restored: z.boolean(),
   requestId: z.string().uuid().optional(),
   followCreated: z.boolean().optional(),
@@ -90,6 +101,7 @@ const print = (draft: Draft) =>
     draft.plan,
     draft.blockers ?? [],
     draft.ticketType,
+    ...(draft.fields ? [draft.fields] : []),
   ]);
 type CreateTicketDialogProps = {
   open: boolean;
@@ -120,6 +132,7 @@ type CreateTicketDialogProps = {
     blockers?: string[],
     projectStatus?: string,
     ticketType?: string,
+    fields?: Record<string, FieldInput>,
   ) => Promise<string>;
 };
 
@@ -146,6 +159,7 @@ function RecoveredCreateTicketDialog({
 }: CreateTicketDialogProps) {
   const recovery = useDraftRecovery();
   const workspaceStatuses = useContext(WorkspaceStatusColumns);
+  const workspaceFields = useWorkspaceFieldColumns();
   const tagRead = useTicketTagVocabulary(open);
   const workflowRead = useWorkflowSetup(open);
   const [expanded, setExpanded] = useState(false);
@@ -171,7 +185,8 @@ function RecoveredCreateTicketDialog({
       (savedDraft.requestId ||
         savedDraft.title ||
         savedDraft.body ||
-        savedDraft.ticketType)
+        savedDraft.ticketType ||
+        Object.keys(savedDraft.fields ?? {}).length)
         ? savedDraft
         : null;
     void recovery
@@ -335,6 +350,35 @@ function RecoveredCreateTicketDialog({
     : [];
   const update = (patch: Partial<Draft>) =>
     setDraft((old) => old && { ...old, ...patch });
+  const fieldValues = draft.fields ?? {};
+  const project = projects.find(({ id }) => id === draft.project);
+  const effectiveFields = withWorkspaceFields(
+    workspaceFields,
+    project?.fields,
+    project?.name,
+    project?.field_overrides,
+  );
+  const allFields = new Map(
+    [
+      ...workspaceFields,
+      ...projects.flatMap(({ fields }) => fields ?? []),
+      ...effectiveFields,
+    ].map((field) => [field.id, field]),
+  );
+  const kept = Object.keys(fieldValues).flatMap((id) => {
+    if (effectiveFields.some((field) => field.id === id)) return [];
+    const field = allFields.get(id);
+    return field ? [field] : [];
+  });
+  const placedFields = [...effectiveFields, ...kept].filter(
+    (field) =>
+      field.type !== "agent" &&
+      fieldOffered(
+        field,
+        { tags: draft.tags, ticket_type: chosenType },
+        Object.hasOwn(fieldValues, field.id),
+      ),
+  );
   const statuses = statusColumnsFor(
     draft.project || null,
     projects,
@@ -355,7 +399,8 @@ function RecoveredCreateTicketDialog({
       draft!.requestId ||
       draft!.title.trim() ||
       draft!.body.trim() ||
-      draft!.ticketType
+      draft!.ticketType ||
+      Object.keys(fieldValues).length
     );
     if (dirty) update({ restored: true });
     else {
@@ -399,6 +444,11 @@ function RecoveredCreateTicketDialog({
           followCreated:
             currentDraft.followCreated ?? loadPreferences().followCreated,
           createMore,
+          submittedFields:
+            currentDraft.submittedFields ??
+            (currentDraft.fields
+              ? fieldInputsForSubmit(currentDraft.fields, allFields)
+              : undefined),
           // A kept draft may name a status its Project never had or lost. Decided with
           // the request ID, so a retry sends exactly what the first try sent.
           projectStatus:
@@ -419,17 +469,25 @@ function RecoveredCreateTicketDialog({
           blockers?: string[],
           projectStatus?: string | undefined,
           ticketType?: string,
-        ] = submission.ticketType
+          fields?: Record<string, FieldInput>,
+        ] = submission.submittedFields
           ? [
               submission.blockers ?? [],
               submission.projectStatus,
               submission.ticketType,
+              submission.submittedFields,
             ]
-          : submission.projectStatus
-            ? [submission.blockers ?? [], submission.projectStatus]
-            : submission.blockers?.length
-              ? [submission.blockers]
-              : [];
+          : submission.ticketType
+            ? [
+                submission.blockers ?? [],
+                submission.projectStatus,
+                submission.ticketType,
+              ]
+            : submission.projectStatus
+              ? [submission.blockers ?? [], submission.projectStatus]
+              : submission.blockers?.length
+                ? [submission.blockers]
+                : [];
         const reference = await create(
           submission.title,
           submission.body,
@@ -490,13 +548,15 @@ function RecoveredCreateTicketDialog({
         const failure = describeFailure(reason, "confirm the new ticket");
         if (
           failure.code === "project_archived" ||
-          failure.code === "ticket_type"
+          failure.code === "ticket_type" ||
+          failure.code === "invalid_ticket_field"
         ) {
           setDraft({
             ...submission,
             requestId: undefined,
             followCreated: undefined,
             createMore: undefined,
+            submittedFields: undefined,
           });
           if (failure.code === "ticket_type") void workflowRead.retry();
           setError({ ...failure, title: "Couldn't create the ticket" });
@@ -524,6 +584,7 @@ function RecoveredCreateTicketDialog({
     delete next.requestId;
     delete next.followCreated;
     delete next.createMore;
+    delete next.submittedFields;
     lock.current = true;
     setPendingAction(primaryLabel);
     setError(null);
@@ -925,6 +986,23 @@ function RecoveredCreateTicketDialog({
               disabled={fieldsLocked}
               onChange={(blockers) => update({ blockers })}
             />
+            {placedFields.map((field) => (
+              <DraftFieldControl
+                key={field.id}
+                field={field}
+                value={fieldValues[field.id]}
+                disabled={fieldsLocked}
+                onChange={(value) =>
+                  setDraft(
+                    (current) =>
+                      current && {
+                        ...current,
+                        fields: { ...current.fields, [field.id]: value },
+                      },
+                  )
+                }
+              />
+            ))}
           </div>
           {chosenType?.agent_id && agents && (
             <p className="text-ui text-muted-foreground">
