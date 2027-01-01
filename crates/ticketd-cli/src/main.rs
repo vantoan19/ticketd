@@ -29,6 +29,7 @@ mod plugin;
 mod retry;
 mod skills;
 mod source_refresh;
+mod ticket_types;
 mod today;
 
 use output::{bare, ok};
@@ -1056,6 +1057,11 @@ enum Command {
         #[command(subcommand)]
         command: ProjectCommand,
     },
+    /// List Workspace ticket types or read one with `types show NAME`
+    Types {
+        #[command(subcommand)]
+        command: Option<TypesCommand>,
+    },
     /// Create a ticket with a title
     Create {
         title: String,
@@ -1065,6 +1071,9 @@ enum Command {
         /// Add the new ticket to this Plan ID
         #[arg(long)]
         plan: Option<String>,
+        /// A Workspace ticket type by name or ID. Use `ticketd types` to see the choices
+        #[arg(long = "type", value_name = "TYPE")]
+        ticket_type: Option<String>,
         /// Set a field of the ticket's Project, as NAME=VALUE; repeatable. Repeat a multiple
         /// choice field once per option
         #[arg(long = "field", value_name = "NAME=VALUE", allow_hyphen_values = true)]
@@ -1094,6 +1103,12 @@ enum Command {
         assigned_agent: Option<String>,
         #[arg(long)]
         clear_assigned_agent: bool,
+        /// A Workspace ticket type by name or ID. Use `ticketd types` to see the choices
+        #[arg(long = "type", value_name = "TYPE", conflicts_with = "clear_type")]
+        ticket_type: Option<String>,
+        /// Remove the ticket's type
+        #[arg(long)]
+        clear_type: bool,
         /// Set a field of the ticket's Project, as NAME=VALUE; repeatable. Repeat a multiple
         /// choice field once per option
         #[arg(long = "field", value_name = "NAME=VALUE", allow_hyphen_values = true)]
@@ -1320,8 +1335,13 @@ enum Command {
         #[command(subcommand)]
         command: Option<WorkspaceCommand>,
     },
-    /// Show a ticket by its reference
-    Show { reference: String },
+    /// Show a ticket by its reference, including instructions for its ticket type
+    Show {
+        reference: String,
+        /// Print the description and ticket type instructions as plain text
+        #[arg(long)]
+        text: bool,
+    },
     /// Connect and configure ticket sources
     #[command(
         after_help = "Use 'ticketd source CONNECTION --help' to see operations on an existing connection."
@@ -1965,6 +1985,12 @@ enum ProposalCommand {
 }
 
 #[derive(Subcommand)]
+enum TypesCommand {
+    /// Show a ticket type by name or ID, including its description and instructions
+    Show { name: String },
+}
+
+#[derive(Subcommand)]
 enum ProjectCommand {
     /// List the statuses a project uses, in order
     Statuses { project: String },
@@ -2237,7 +2263,7 @@ struct FieldAdd {
     /// Show it on the project's cards. A new agent field always starts shown
     #[arg(long)]
     on_cards: bool,
-    /// Limit it to these ticket types, tags of the Type group
+    /// Show it for these ticket type names or IDs. Existing tags of the Type group also work
     #[arg(long, value_delimiter = ',')]
     types: Vec<String>,
     /// Put it before this field
@@ -2257,7 +2283,7 @@ struct FieldEdit {
     /// Whether cards show it
     #[arg(long)]
     on_cards: Option<bool>,
-    /// Limit it to these ticket types
+    /// Show it for these ticket type names or IDs. Existing tags of the Type group also work
     #[arg(long, value_delimiter = ',', conflicts_with = "all_types")]
     types: Vec<String>,
     /// Show it on tickets of every type
@@ -3114,6 +3140,7 @@ impl Command {
             self,
             Self::List { .. }
                 | Self::Show { .. }
+                | Self::Types { .. }
                 | Self::Search { .. }
                 | Self::Context { .. }
                 | Self::Graph { .. }
@@ -3307,6 +3334,7 @@ fn parse_hot_create(rest: &[&str]) -> Option<Command> {
     let mut title = None;
     let mut project = None;
     let mut plan = None;
+    let mut ticket_type = None;
     let mut fields = Vec::new();
     let mut i = 0;
     while i < rest.len() {
@@ -3325,6 +3353,10 @@ fn parse_hot_create(rest: &[&str]) -> Option<Command> {
                     let val = take_opt_value(inline, rest, &mut i, false)?;
                     set_once(&mut plan, val.to_owned())?;
                 }
+                "--type" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut ticket_type, val.to_owned())?;
+                }
                 "--field" => {
                     let val = take_opt_value(inline, rest, &mut i, true)?;
                     fields.push(val.to_owned());
@@ -3339,6 +3371,7 @@ fn parse_hot_create(rest: &[&str]) -> Option<Command> {
         title: title?,
         project,
         plan,
+        ticket_type,
         fields,
     })
 }
@@ -3652,6 +3685,8 @@ fn parse_hot_change(rest: &[&str]) -> Option<Command> {
     let mut clear_project = false;
     let mut assigned_agent = None;
     let mut clear_assigned_agent = false;
+    let mut ticket_type = None;
+    let mut clear_type = false;
     let mut fields = Vec::new();
     let mut clear_fields = Vec::new();
     let mut i = 0;
@@ -3693,6 +3728,11 @@ fn parse_hot_change(rest: &[&str]) -> Option<Command> {
                     set_once(&mut assigned_agent, val.to_owned())?;
                 }
                 "--clear-assigned-agent" => set_flag_once(&mut clear_assigned_agent, inline)?,
+                "--type" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut ticket_type, val.to_owned())?;
+                }
+                "--clear-type" => set_flag_once(&mut clear_type, inline)?,
                 "--field" => {
                     let val = take_opt_value(inline, rest, &mut i, true)?;
                     fields.push(val.to_owned());
@@ -3710,6 +3750,7 @@ fn parse_hot_change(rest: &[&str]) -> Option<Command> {
     if (body.is_some() && body_file.is_some())
         || (project.is_some() && clear_project)
         || (assigned_agent.is_some() && clear_assigned_agent)
+        || (ticket_type.is_some() && clear_type)
     {
         return None;
     }
@@ -3724,6 +3765,8 @@ fn parse_hot_change(rest: &[&str]) -> Option<Command> {
         clear_project,
         assigned_agent,
         clear_assigned_agent,
+        ticket_type,
+        clear_type,
         fields,
         clear_fields,
     })
@@ -3867,6 +3910,7 @@ fn try_parse_hot_command(raw_args: &[OsString]) -> Option<CliCommand> {
             }
             Command::Show {
                 reference: (*reference).to_owned(),
+                text: false,
             }
         }
         "batch" => {
@@ -3964,6 +4008,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 | Command::Change { .. }
                 | Command::List { .. }
                 | Command::Search { .. }
+                | Command::Types { .. }
                 | Command::Show { .. },
             ) => conversation,
             _ => false,
@@ -4902,10 +4947,14 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             title,
             project,
             plan,
+            ticket_type,
             fields,
         } => {
             let fields = field_values(fields, Vec::new())?;
             let ticket = if let Some((chat, claim)) = origin.chat_id.as_deref().zip(planning.as_deref()) {
+                if ticket_type.is_some() {
+                    return Err("Choosing a type at creation is unavailable in a planning conversation.".into());
+                }
                 workspace.planning_ticket_write(
                     chat,
                     claim,
@@ -4925,7 +4974,20 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 let project = project
                     .as_deref()
                     .or_else(|| inferred.as_ref().map(|project| project.id.as_str()));
-                workspace.create_ticket_with_fields(&title, project, plan.as_deref(), fields)?
+                if let Some(ticket_type) = ticket_type {
+                    workspace.create_ticket_with_patch(
+                        &title,
+                        project,
+                        plan.as_deref(),
+                        TicketPatch {
+                            fields,
+                            ticket_type: Some(Some(ticket_type)),
+                            ..TicketPatch::default()
+                        },
+                    )?
+                } else {
+                    workspace.create_ticket_with_fields(&title, project, plan.as_deref(), fields)?
+                }
             };
             return output::write_json(output, &ticket);
         }
@@ -4940,6 +5002,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             clear_project,
             assigned_agent,
             clear_assigned_agent,
+            ticket_type,
+            clear_type,
             fields,
             clear_fields,
         } => {
@@ -4968,6 +5032,11 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     Some(None)
                 } else {
                     assigned_agent.map(Some)
+                },
+                ticket_type: if clear_type {
+                    Some(None)
+                } else {
+                    ticket_type.map(Some)
                 },
                 // The CLI never guards on a base revision: its change always applies.
                 ..TicketPatch::default()
@@ -5600,8 +5669,15 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             },
             None => return Err("workspace status was not printed".into()),
         },
-        Command::Show { reference } => {
-            return output::write_json(output, &workspace.show_ticket(&reference)?);
+        Command::Types { command } => {
+            return ticket_types::run(command, &workspace, output);
+        }
+        Command::Show { reference, text } => {
+            let ticket = workspace.show_ticket(&reference)?;
+            if text {
+                return ticket_types::write_ticket_text(output, &ticket);
+            }
+            return output::write_json(output, &ticket);
         }
         Command::Source {
             command: SourceCommand::ReconcileGithub { reference, issue },
