@@ -6,10 +6,7 @@ import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { connectorToolName } from "@/features/settings/plugins/connector-tools";
 import { ConnectorMark } from "@/features/settings/plugins/PluginsPicture";
-import {
-  ConnectorLogosContext,
-  useInstalledConnectorLogos,
-} from "@/features/settings/plugins/connector-logos";
+import { ConnectorLogos } from "@/features/settings/plugins/ConnectorLogos";
 import { connectorName } from "@/lib/api/connector-call";
 import { workspaceClient } from "@/lib/api/workspace";
 import {
@@ -78,12 +75,8 @@ export function RunAgainReview({
     .filter(Boolean)
     .join(" · ");
 
-  const logos = useInstalledConnectorLogos(
-    !!effects?.some(({ connector }) => connector.startsWith("plugin:")),
-  );
-
   return (
-    <ConnectorLogosContext value={logos}>
+    <ConnectorLogos ids={effects?.map(({ connector }) => connector) ?? []}>
       <DialogShell
         open={effects !== null}
         onOpenChange={(open) => {
@@ -166,6 +159,6 @@ export function RunAgainReview({
           </section>
         </Card>
       </DialogShell>
-    </ConnectorLogosContext>
+    </ConnectorLogos>
   );
 }

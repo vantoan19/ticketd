@@ -21,8 +21,9 @@ export function connectorLogo(
 
 export function connectorLogos(installed: readonly InstalledPlugin[]) {
   const known = new Map<string, PluginLogo>();
-  for (const { connectors } of installed) {
-    for (const { id, logo } of Object.values(connectors ?? {})) {
+  for (const { connectors, logos } of installed) {
+    for (const [name, { id }] of Object.entries(connectors ?? {})) {
+      const logo = connectorLogo(logos, name);
       if (logo) known.set(id, logo);
     }
   }

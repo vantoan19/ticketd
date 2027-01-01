@@ -69,10 +69,10 @@ test("a connector takes its logo from the plugin, and only a plugin connector do
     ["plugin:harbor:crm", logo],
     ["linear", logo],
   ]);
-  const mark = (id: string, own?: typeof logo | null) =>
+  const mark = (id: string) =>
     render(
       <ConnectorLogosContext value={known}>
-        <ConnectorMark id={id} {...(own !== undefined && { logo: own })} />
+        <ConnectorMark id={id} />
       </ConnectorLogosContext>,
     );
   expect(drawn(mark("plugin:harbor:crm"))?.getAttribute("href")).toBe(
@@ -86,6 +86,4 @@ test("a connector takes its logo from the plugin, and only a plugin connector do
   const gone = mark("plugin:removed:mail");
   expect(drawn(gone)).toBeNull();
   expect(gone.container.querySelector("svg")).toBeTruthy();
-  cleanup();
-  expect(drawn(mark("plugin:harbor:crm", null))).toBeNull();
 });

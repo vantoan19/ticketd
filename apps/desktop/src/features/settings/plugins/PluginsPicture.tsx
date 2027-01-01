@@ -179,21 +179,10 @@ export function LogoMark({
 }
 
 /** A connector's mark: its service's own, or a plugin's logo for a `plugin:` id. */
-export function ConnectorMark({
-  id,
-  logo,
-}: {
-  id: string;
-  logo?: PluginLogo | null | undefined;
-}) {
+export function ConnectorMark({ id }: { id: string }) {
   const known = useContext(ConnectorLogosContext);
   if (id.startsWith("plugin:"))
-    return (
-      <LogoMark
-        logo={logo === undefined ? known.get(id) : logo}
-        fallback={<Plug size={18} />}
-      />
-    );
+    return <LogoMark logo={known.get(id)} fallback={<Plug size={18} />} />;
   if (id === "github") return <GithubMark />;
   if (id === "linear") return <LinearMark />;
   if (id === "notion") return <NotionMark />;

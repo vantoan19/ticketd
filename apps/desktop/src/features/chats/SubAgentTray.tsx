@@ -23,10 +23,6 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { Textarea } from "@/components/ui/textarea";
 import { useChatClient, type TranscriptItem } from "@/features/chats/client";
 import { ActivityDock } from "@/features/chats/ActivityDock";
-import {
-  ConnectorLogosContext,
-  useInstalledConnectorLogos,
-} from "@/features/settings/plugins/connector-logos";
 import { DockSlot } from "@/features/chats/DockSlot";
 import { focusFirstChoice } from "@/features/chats/dock-focus";
 import { draftOf } from "@/features/chats/drafts";
@@ -121,11 +117,6 @@ export function SubAgentTray({
     target?.id,
   );
   const other = pending.find((request) => request.owner !== agent.id);
-  const logos = useInstalledConnectorLogos(
-    own.some((request) =>
-      request.connector_approval?.connector?.startsWith("plugin:"),
-    ),
-  );
   const running = agent.status === "running";
   const now = useNow(running && !own[0]);
   const elapsed =
@@ -309,46 +300,44 @@ export function SubAgentTray({
         {status}
       </span>
       <DockSlot className="chat-tray-top">
-        <ConnectorLogosContext value={logos}>
-          <ActivityDock
-            chat={chat}
-            showQueue={false}
-            dockRef={dock}
-            requests={own}
-            focusTarget={target ?? null}
-            asker={{ agents: chat.sub_agents }}
-            answerDrafts={answerDrafts}
-            questionDrafts={drafts}
-            lead={
-              other && (
-                <section className="chat-needs-elsewhere">
-                  <StatusDot tone="attention" size={6} />
-                  <span>
-                    <strong>{who}</strong> needs you
-                  </span>
-                  <span className="chat-spacer" />
-                  <Button
-                    variant="ghost"
-                    size="compact"
-                    data-sub-agent="needs-you"
-                    onClick={() =>
-                      onReview(
-                        askerOf(other, chat.sub_agents)?.id ?? null,
-                        other.id,
-                      )
-                    }
-                  >
-                    Review
-                  </Button>
-                </section>
-              )
-            }
-            onAnswer={(requestId, answer) =>
-              client.answer(chat.id, requestId, answer)
-            }
-            onLeave={leaveRequest}
-          />
-        </ConnectorLogosContext>
+        <ActivityDock
+          chat={chat}
+          showQueue={false}
+          dockRef={dock}
+          requests={own}
+          focusTarget={target ?? null}
+          asker={{ agents: chat.sub_agents }}
+          answerDrafts={answerDrafts}
+          questionDrafts={drafts}
+          lead={
+            other && (
+              <section className="chat-needs-elsewhere">
+                <StatusDot tone="attention" size={6} />
+                <span>
+                  <strong>{who}</strong> needs you
+                </span>
+                <span className="chat-spacer" />
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  data-sub-agent="needs-you"
+                  onClick={() =>
+                    onReview(
+                      askerOf(other, chat.sub_agents)?.id ?? null,
+                      other.id,
+                    )
+                  }
+                >
+                  Review
+                </Button>
+              </section>
+            )
+          }
+          onAnswer={(requestId, answer) =>
+            client.answer(chat.id, requestId, answer)
+          }
+          onLeave={leaveRequest}
+        />
       </DockSlot>
       {directInput && (
         <form
