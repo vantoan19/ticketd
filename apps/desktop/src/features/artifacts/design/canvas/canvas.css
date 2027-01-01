@@ -910,6 +910,15 @@
  * both names give way evenly; beside a Chat the Design's name goes first, since the
  * tab over it says it too.
  */
+/* The Design path has the inset of a pane title, including its return button. */
+.artifacts-viewer > .ui-pane-header[data-leading]:has(.design-path) {
+  padding-inline-start: 16px;
+}
+@container artifact-main (width < 600px) {
+  .artifacts-viewer > .ui-pane-header[data-leading]:has(.design-path) {
+    padding-inline-start: 12px;
+  }
+}
 .ui-pane-header-title:has(> .design-path) > [data-control],
 .ui-pane-header-title > .design-path,
 .artifact-tab-bar > .design-path {

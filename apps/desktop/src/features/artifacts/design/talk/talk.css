@@ -11,6 +11,11 @@
   border-left: 1px solid var(--border);
 }
 
+/* Keep the same edge when the conversation fills a narrow window. */
+.artifacts-page[data-discussion-covers] > .artifact-discussions.design-talk {
+  border-left: 1px solid var(--border);
+}
+
 /* The scrollbar always has its own room, so the words end where the field does. */
 .design-talk .discussion-scroll {
   overflow-y: scroll;
@@ -25,8 +30,13 @@
   padding: 0 12px 12px;
 }
 .design-talk .discussion-foot .design-field {
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--input);
+  background: var(--background);
   box-shadow: none;
+}
+.design-talk .discussion-foot .design-field:has(textarea:focus) {
+  border-color: var(--control-boundary);
+  outline: none;
 }
 /* The column is narrow: your words get their own row, over who answers. */
 .design-talk .design-field-row {
