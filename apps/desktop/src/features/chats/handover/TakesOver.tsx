@@ -255,6 +255,26 @@ export function TakesOverQueue({
   );
 }
 
+/** The message and its files remain visible together until it leaves the queue. */
+export function HeldMessageText({
+  text,
+  files,
+  children,
+}: {
+  text: string;
+  files: readonly { name: string }[];
+  children?: ReactNode;
+}) {
+  const names = files.map((file) => file.name).join(", ");
+  return (
+    <span className="chat-queue-text">
+      {text || names}
+      {text && names && <small>{names}</small>}
+      {children}
+    </span>
+  );
+}
+
 /** Written for the outgoing side before the handoff: they wait for a decision. */
 export function OnHold({
   name,
@@ -290,7 +310,7 @@ export function OnHold({
         <ol id={list}>
           {messages.map((message) => (
             <li key={message.id} className="handover-held-row">
-              <span className="chat-queue-text">{message.text}</span>
+              <HeldMessageText text={message.text} files={message.files} />
             </li>
           ))}
         </ol>

@@ -28,6 +28,7 @@ import {
   useHarnessTarget,
 } from "@/features/chats/harness-store";
 import { Gets } from "@/features/chats/handover/Gets";
+import { heldMessageGroups } from "@/features/chats/handover/held";
 import type { HandoverParty } from "@/features/chats/handover/party";
 import {
   lineWords,
@@ -59,6 +60,7 @@ export function useChatHandover({
   chat,
   draft,
   agents,
+  addresses,
   turnRecipient,
   messageBox,
   editing,
@@ -73,6 +75,8 @@ export function useChatHandover({
   draft: ComposerDraft;
   /** The Agents this Chat can address, for their handles. */
   agents: readonly AgentChoice[] | undefined;
+  /** Which messages were explicitly addressed and to whom. */
+  addresses: ReadonlyMap<string, { id: string; name: string }>;
   /** The Agent addressed by the active Turn, when it names one. */
   turnRecipient: string | null | undefined;
   messageBox: RefObject<HTMLTextAreaElement | null>;
@@ -302,6 +306,15 @@ export function useChatHandover({
         </DropdownMenu>
       ) : undefined;
     const behind = chat.queue.filter((one) => held.behind.includes(one.id));
+    const earlier = chat.queue
+      .filter((one) => !held.behind.includes(one.id))
+      .map((one) => {
+        const agent = addresses.get(one.id);
+        return {
+          ...message(one),
+          to: agent ? { ...held.from, agent } : held.from,
+        };
+      });
     queue = (
       <>
         <TakesOverQueue
@@ -327,12 +340,9 @@ export function useChatHandover({
           onEditBehind={onEditQueued}
           onRemoveBehind={onRemoveQueued}
         />
-        <OnHold
-          name={nameOf(held.from)}
-          messages={chat.queue
-            .filter((one) => !held.behind.includes(one.id))
-            .map(message)}
-        />
+        {heldMessageGroups(earlier).map(({ id, to, messages }) => (
+          <OnHold key={id} name={nameOf(to)} messages={messages} />
+        ))}
       </>
     );
   }
