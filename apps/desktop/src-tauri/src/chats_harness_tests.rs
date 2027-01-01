@@ -466,7 +466,27 @@ async fn today_follow_up_uses_the_switched_harness_when_the_saved_app_is_missing
             .id
     };
 
-    let handover = switch(&f, &chat, "planning-switch").await;
+    let PlanningHelper::Agent { id } = &saved else {
+        panic!("the saved helper is an Agent");
+    };
+    let handover = f
+        .chats
+        .send_handoff(
+            BeginHandoverInput {
+                cancel_restart: None,
+                request_id: "planning-switch".into(),
+                chat_id: chat.clone(),
+                to: HandoverToInput {
+                    agent_id: Some(id.clone()),
+                    harness: Some("claude-code".into()),
+                    ..HandoverToInput::default()
+                },
+                timing: HandoverTiming::Now,
+            },
+            "Plan the rest of the day.",
+        )
+        .await
+        .unwrap();
     let mut submission = None;
     wait_until("the handoff message reaches Claude Code", || {
         submission = claude
