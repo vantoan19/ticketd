@@ -87,7 +87,14 @@ export type PreviewDiscussion = {
   /** Where the canvas's field stands while a Design's conversation is open. */
   fieldPlace?: HTMLElement | null;
   /** A comment the conversation asks the canvas to open; `n` tells asks apart. */
-  ask?: { id: string; n: number } | null;
+  ask?: {
+    id: string;
+    n: number;
+    /** The version to open it on, and where it was made. */
+    at?: { on: string; versionId: string; locator: FileLocator };
+  } | null;
+  /** Told that its part is not on that version. */
+  onMissing?: (n: number) => void;
   /** Shows a comment on the version it was made on, open at its pin. */
   showOriginal?: (discussionId: string) => void;
   /** Moves a comment by hand to a part of the newest version. */

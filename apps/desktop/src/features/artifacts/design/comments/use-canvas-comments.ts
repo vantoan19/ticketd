@@ -2,6 +2,7 @@
  * Comments on the canvas of one Design: the box beside a part, the pins of those that
  * wait, and what the field sends.
  */
+import type { FileLocator } from "@/lib/api/discussions";
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import { designWaiting, type DesignWaiting } from "@/lib/api/design-waiting";
@@ -15,7 +16,7 @@ import {
   useDesignRequests,
 } from "../../discussion/design-states";
 import type { PinItem } from "./pins";
-import { heldBeside, toCarry, useSend } from "./use-send";
+import { heldBeside, leaving, toCarry, useSend } from "./use-send";
 import { takePictures } from "./pictures";
 import { useDesignQuestions } from "../questions/use-questions";
 import type { DesignQuestion } from "@/lib/api/design-questions";
@@ -243,13 +244,13 @@ export function useCanvasComments({
   );
   const close = useCallback(() => setOpen(null), []);
   const unlist = useCallback(() => setListing(null), []);
-  const openPin = (id: string, travel?: boolean) => {
+  const openPin = (id: string, travel?: boolean, at?: FileLocator) => {
     const mine = waiting.find((each) => each.discussion_id === id);
     if (mine && !mine.reply) return show(mine);
     const pin = marks?.pins.find(
       (each) => each.id === id || each.items?.some((item) => item.id === id),
     );
-    const locator = mine?.locator ?? pin?.locator;
+    const locator = at ?? mine?.locator ?? pin?.locator;
     if (!locator || !isDesignPlace(locator)) return false;
     const opened = openAt(
       locator,
@@ -353,13 +354,37 @@ export function useCanvasComments({
             partKey(each.locator) === partKey(open.place),
         )?.discussion_id ??
       null);
+  // A sent comment stops waiting before its Discussion is listed: it stands until then.
+  const [stood, setStood] = useState<DesignWaiting[]>([]);
+  // On a newer version it is listed with the older ones.
+  const listed = new Set(
+    [...(marks?.pins ?? []), ...(marks?.older ?? [])].flatMap((pin) => [
+      pin.id,
+      ...(pin.items ?? []).map((item) => item.id),
+    ]),
+  );
+  const onPins = [
+    ...waiting,
+    ...stood.filter(
+      (each) =>
+        leaving.has(each.discussion_id) &&
+        !waiting.some((one) => one.discussion_id === each.discussion_id),
+    ),
+  ].filter((each) => each.reply || !listed.has(each.discussion_id));
+  // A reply's pin is its thread's, which is listed already.
+  const kept = onPins.filter((each) => !each.reply);
+  if (
+    kept.length !== stood.length ||
+    kept.some((each, index) => each !== stood[index])
+  )
+    setStood(kept);
   const merged: PlaceMarks | undefined = marks && {
     ...marks,
     // An earlier version takes no words, so nothing waits on it.
     pins: askedPins(
       pinsWith(
         marks.pins,
-        old ? [] : waiting,
+        old ? [] : onPins,
         current,
         open && !current ? open.place : null,
         marks.places ?? 0,

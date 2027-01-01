@@ -1,4 +1,5 @@
 /** What the box and the field share. It changes with comments, never with a move. */
+import type { FileLocator } from "@/lib/api/discussions";
 import { createContext } from "react";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import type { DesignWaiting } from "@/lib/api/design-waiting";
@@ -48,7 +49,12 @@ export type CanvasComments = {
   /** Reads what waits again. */
   reload: () => void;
   /** Opens what a pin stands for: a comment that waits, or what was said. */
-  openPin: (discussionId: string, travel?: boolean) => boolean;
+  openPin: (
+    discussionId: string,
+    travel?: boolean,
+    /** Where it is, for a comment with no pin here. */
+    at?: FileLocator,
+  ) => boolean;
   /** The comments behind one pin, while their list is open. */
   listing: { items: PinItem[]; name: string | null } | null;
   list: (items: PinItem[]) => void;

@@ -4,6 +4,7 @@
 #![allow(clippy::panic, clippy::unwrap_used)] // Test setup and assertions.
 
 use std::fs;
+use std::io::Write as _;
 use std::path::PathBuf;
 
 use ticketd_core::app_channel::AppCaller;
@@ -11,10 +12,11 @@ use ticketd_core::{
     Addressing, AgentChanges, AgentHarness, AgentRequestState, Artifact, ArtifactAttemptReason,
     ArtifactAttemptState, ArtifactPin, ArtifactRevision, ArtifactSource, ArtifactType,
     ChatObservation, ChatOwner, ChatSubmissionIntent, ChatTurnOrigin, ChatTurnStarter,
-    ChatTurnState, DesignAnswer, DesignChanges, DesignCommand, DesignOpened, DesignOutcome,
-    DesignRequest, DesignWorkJob, DiscussionSource, Error, FileLocator, NewArtifact,
+    ChatTurnState, DesignAnswer, DesignChanges, DesignCommand, DesignLookPages, DesignOpened,
+    DesignOutcome, DesignRequest, DesignWorkJob, DiscussionSource, Error, FileLocator, NewArtifact,
     NewArtifactMember, NewChat, RunsWith, Workspace,
 };
+use zip::{ZipWriter, write::SimpleFileOptions};
 
 pub(crate) struct Desk {
     pub(crate) dir: tempfile::TempDir,
@@ -531,6 +533,78 @@ impl Sent {
             request_id: format!("reply-{turn}-{text}"),
         };
         self.command(turn, command)
+    }
+
+    /// The person saves a version by hand.
+    fn person_saves(&mut self, page: &str) -> Artifact {
+        let list = self.desk.dir.path().join("v1/ticketd-design.json");
+        let path = self.desk.dir.path().join("by-hand.html");
+        fs::write(&path, page).unwrap();
+        let current = self.desk.workspace.artifact(&self.design.id, None).unwrap();
+        let member = |name: &str, role: &str, path: PathBuf| NewArtifactMember {
+            name: Some(name.into()),
+            role: role.into(),
+            source: ArtifactSource::Path(path),
+        };
+        self.desk
+            .workspace
+            .revise_artifact(
+                "by-hand",
+                &self.design.id,
+                ArtifactRevision {
+                    expected_version_id: current.current_version_id,
+                    members: vec![
+                        member("ticketd-design.json", "design", list),
+                        member("bag.html", "page", path),
+                    ],
+                    primary: Some("bag.html".into()),
+                    agent: None,
+                    note: None,
+                },
+            )
+            .unwrap();
+        self.desk.workspace.artifact(&self.design.id, None).unwrap()
+    }
+
+    /// Words typed on the Design, delivered in turn `turn`.
+    fn says(&mut self, turn: &str, words: &str, version_id: &str) {
+        let request = format!("say-{turn}");
+        let attempt = format!("attempt-{turn}");
+        let changes = DesignChanges {
+            artifact_id: self.design.id.clone(),
+            version_id: version_id.into(),
+            words: Some(words.into()),
+            ..DesignChanges::default()
+        };
+        let chat = self.desk.chat.clone();
+        let workspace = &mut self.desk.workspace;
+        workspace
+            .prepare_design_changes(&request, &chat, &changes)
+            .unwrap();
+        let text = workspace
+            .design_changes_message(&request, &changes)
+            .unwrap();
+        let message = workspace
+            .save_chat_input(Some(&request), &chat, &text)
+            .unwrap()
+            .id;
+        workspace
+            .record_chat_submission(&chat, &message, &attempt, ChatSubmissionIntent::NewTurn)
+            .unwrap();
+        self.observe(vec![
+            ChatObservation::SubmissionAcknowledged {
+                attempt_id: attempt.clone(),
+            },
+            ChatObservation::TurnStarted {
+                turn_id: turn.into(),
+                native_turn_id: None,
+                origin: None,
+            },
+            ChatObservation::SubmissionProcessing {
+                attempt_id: attempt,
+                turn_id: turn.into(),
+            },
+        ]);
     }
 
     fn request(&self) -> DesignRequest {
@@ -1217,4 +1291,190 @@ fn comments_answered_without_opening_the_design_changed_nothing() {
     let job = sent.work().remove(0);
     assert!(job.unchanged);
     assert_eq!(job.answer.as_deref(), Some("The total is big enough."));
+}
+
+#[test]
+fn an_older_unfinished_version_is_not_read_after_a_later_save() {
+    let mut sent = sent();
+    let opened = sent.open("1");
+    let older = opened.attempt_id.unwrap();
+    fs::write(opened.folder.join("bag.html"), "<p>first try</p>").unwrap();
+    sent.say_and_end("1", "Stopping", ChatTurnState::Interrupted);
+    sent.desk
+        .workspace
+        .take_over_design_copies(&sent.scratchpad);
+    let by_hand = sent.person_saves("<p>by hand</p>");
+    sent.says("2", "Let people pay later", &by_hand.current_version_id);
+    sent.change_and_save("2");
+    let saved = sent.desk.workspace.artifact(&sent.design.id, None).unwrap();
+
+    let caller = AppCaller {
+        chat_id: sent.desk.chat.clone(),
+        turn_id: Some("2".into()),
+        ..AppCaller::default()
+    };
+    let look = sent
+        .desk
+        .workspace
+        .design_look(
+            &sent.design.id,
+            &[],
+            None,
+            false,
+            &caller,
+            &sent.scratchpad,
+            &|| Ok(()),
+        )
+        .unwrap();
+    assert_eq!(
+        look.pages,
+        Some(DesignLookPages::Version(saved.current_version_id))
+    );
+    let question = DesignCommand::Ask {
+        design: sent.design.id.clone(),
+        question: "Keep the address?".into(),
+        screen: None,
+        part: None,
+        answers: Vec::new(),
+        request_id: "ask".into(),
+    };
+    sent.command("2", question).unwrap();
+    let again = sent.open("2");
+    assert_eq!(
+        fs::read_to_string(again.folder.join("bag.html")).unwrap(),
+        "<p>bigger</p>"
+    );
+    // The older work is kept where it is.
+    let kept = sent
+        .desk
+        .workspace
+        .artifact_attempts(Some(&sent.design.id))
+        .unwrap();
+    assert!(kept.iter().any(|attempt| attempt.id == older), "{kept:?}");
+}
+
+#[test]
+fn a_version_that_waits_for_the_person_takes_nothing_more_from_the_folder() {
+    let mut sent = sent();
+    let opened = sent.open("1");
+    fs::write(opened.folder.join("bag.html"), "<p>seen</p>").unwrap();
+    sent.person_saves("<p>by hand</p>");
+    let DesignAnswer::Save(saved) = sent.save("1").unwrap() else {
+        panic!("expected a save");
+    };
+    assert_eq!(saved.outcome, DesignOutcome::PersonDecides);
+    let attempt = sent
+        .desk
+        .workspace
+        .artifact_attempts(Some(&sent.design.id))
+        .unwrap()
+        .remove(0)
+        .id;
+    fs::write(opened.folder.join("bag.html"), "<p>never seen</p>").unwrap();
+
+    // As at the end of a turn.
+    sent.desk
+        .workspace
+        .take_over_design_copies(&sent.scratchpad);
+
+    let (_, preview) = sent
+        .desk
+        .workspace
+        .open_artifact_attempt_html_preview(&attempt)
+        .unwrap();
+    assert_eq!(
+        preview
+            .read(&sent.desk.workspace, "bag.html")
+            .unwrap()
+            .bytes,
+        b"<p>seen</p>"
+    );
+    let note = sent.open("1").folder_note.unwrap();
+    assert!(
+        note.contains("bag.html") && note.contains("person's decision"),
+        "{note}"
+    );
+    assert_eq!(
+        fs::read_to_string(opened.folder.join("bag.html")).unwrap(),
+        "<p>never seen</p>"
+    );
+    assert!(
+        sent.desk
+            .workspace
+            .design_copies_hold_unsaved_work(&sent.scratchpad)
+    );
+}
+
+#[test]
+fn a_change_made_after_the_save_keeps_the_folder() {
+    let mut sent = sent();
+    sent.change_and_save("1");
+    let unsaved = |sent: &Sent| {
+        sent.desk
+            .workspace
+            .design_copies_hold_unsaved_work(&sent.scratchpad)
+    };
+    assert!(!unsaved(&sent));
+    let folder = sent.open("1").folder;
+
+    fs::write(folder.join("bag.html"), "<p>after the save</p>").unwrap();
+
+    assert!(unsaved(&sent));
+}
+
+#[test]
+fn a_change_in_the_view_of_an_imported_canvas_keeps_the_folder() {
+    let mut sent = sent();
+    let path = sent.desk.dir.path().join("board.zip");
+    let mut zip = ZipWriter::new(fs::File::create(&path).unwrap());
+    let canvas = r#"{"v":3,"pages":[{"id":"main","name":"Checkout"}],
+        "boards":{"Home.dc.html":{"x":0,"y":0,"w":800,"h":600,"title":"Home","page":"main"}},
+        "order":["Home.dc.html"]}"#;
+    for (name, bytes) in [
+        ("project/canvas.json", canvas),
+        ("project/Home.dc.html", "<x-dc><p>Home</p></x-dc>"),
+    ] {
+        zip.start_file(name, SimpleFileOptions::default()).unwrap();
+        zip.write_all(bytes.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
+    let imported = sent
+        .desk
+        .workspace
+        .save_artifact(
+            "imported",
+            NewArtifact {
+                title: "Board".into(),
+                summary: None,
+                artifact_type: ArtifactType::Design,
+                members: vec![NewArtifactMember {
+                    name: Some("board.zip".into()),
+                    role: "canvas".into(),
+                    source: ArtifactSource::Path(path),
+                }],
+                primary: None,
+                agent: None,
+                alternative_of: None,
+                note: None,
+            },
+        )
+        .unwrap();
+    // No message of the turn came from this Design, so the folder is only for reading.
+    let command = DesignCommand::Open {
+        design: imported.id,
+        new: None,
+    };
+    let DesignAnswer::Open(opened) = sent.command("1", command).unwrap() else {
+        panic!("expected the Design");
+    };
+    let unsaved = |sent: &Sent| {
+        sent.desk
+            .workspace
+            .design_copies_hold_unsaved_work(&sent.scratchpad)
+    };
+    assert!(!unsaved(&sent));
+
+    fs::write(opened.folder.join("Home.dc.html"), "<x-dc>mine</x-dc>").unwrap();
+
+    assert!(unsaved(&sent));
 }

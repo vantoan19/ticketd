@@ -149,6 +149,8 @@ function backend(
     questions?: unknown[];
     /** How many Sends fail before one leaves. */
     refuses?: number;
+    /** A Send takes what it carries from what waits, as the Workspace does. */
+    takes?: boolean;
   } = {},
 ) {
   const kept = [...waiting];
@@ -176,6 +178,14 @@ function backend(
           code: "failed",
           message: "Chat attachments could not be sent.",
         };
+      }
+      if (stands.takes) {
+        const { discussion_ids } = args.send as { discussion_ids: string[] };
+        for (const id of discussion_ids)
+          kept.splice(
+            kept.findIndex((one) => one.discussion_id === id),
+            1,
+          );
       }
       return { chat_id: "maker" };
     }
@@ -297,7 +307,7 @@ const sentPin = (id: string, words: string) => ({
 function open(given: PlaceMarks, old = false) {
   if (!mocked) backend();
   const onFacts = vi.fn();
-  render(
+  const viewer = (given: PlaceMarks) => (
     <TestReads>
       <ChatClientContext.Provider value={chats}>
         <PreviewDiscussionContext.Provider value={{ onFacts, marks: given }}>
@@ -310,8 +320,10 @@ function open(given: PlaceMarks, old = false) {
           />
         </PreviewDiscussionContext.Provider>
       </ChatClientContext.Provider>
-    </TestReads>,
+    </TestReads>
   );
+  const { rerender } = render(viewer(given));
+  return { marked: (next: PlaceMarks) => rerender(viewer(next)) };
 }
 
 /** Stands for the page's bridge: answers the request for its elements. */
@@ -1224,6 +1236,32 @@ describe("comments on a Design", () => {
     });
   });
 
+  it("keeps a sent comment's pin until its Discussion is listed", async () => {
+    mocked = true;
+    const at = backend([waits({})], { takes: true });
+    const { marked } = open(marks());
+    const waiting = {
+      name: "Comment 1 on Pay $54.00 button. Waits for Send",
+    };
+    await screen.findByRole("button", waiting);
+    const reads = at.sent("design_waiting").length;
+
+    fireEvent.click(await screen.findByRole("button", { name: "Send" }));
+
+    // It waits no more and is not listed yet: its pin stands as it was.
+    await waitFor(() =>
+      expect(at.sent("design_waiting").length).toBeGreaterThan(reads + 1),
+    );
+    await act(async () => {});
+    screen.getByRole("button", waiting);
+    // Listed: the same pin, filled.
+    marked(marks({ pins: [sentPin("w1", "Make it wider")], places: 1 }));
+    await screen.findByRole("button", {
+      name: "Comment 1 on Pay $54.00 button",
+    });
+    expect(screen.queryByRole("button", waiting)).toBeNull();
+  });
+
   it("shows no waiting pin on an earlier version", async () => {
     mocked = true;
     const at = backend([waits({})]);
@@ -1443,6 +1481,53 @@ describe("the field when the Discussion closes", () => {
 
     expect(document.activeElement === words).toBe(writing);
     panel.remove();
+  });
+});
+
+describe("a comment with no pin on the version looked at", () => {
+  function lead(screen: string) {
+    mocked = true;
+    backend([], { requests: [] });
+    const onMissing = vi.fn();
+    render(
+      <TestReads>
+        <ChatClientContext.Provider value={chats}>
+          <PreviewDiscussionContext.Provider
+            value={{
+              onFacts: vi.fn(),
+              marks: marks(),
+              ask: {
+                // Where a comment was found is kept between tests: one each.
+                id: screen === "gone" ? "lost" : "done",
+                n: 1,
+                at: {
+                  on: "v",
+                  versionId: "earlier",
+                  // An area has no part to look for: it stays with its screen.
+                  locator: { ...place, screen, selector: null } as never,
+                },
+              },
+              onMissing,
+            }}
+          >
+            <DesignViewer artifactId="a" versionId="v" member="index.html" />
+          </PreviewDiscussionContext.Provider>
+        </ChatClientContext.Provider>
+      </TestReads>,
+    );
+    return onMissing;
+  }
+
+  it("opens here when its part is here", async () => {
+    const onMissing = lead("payment");
+    await screen.findByRole("dialog");
+    expect(onMissing).not.toHaveBeenCalled();
+  });
+
+  it("says so when its screen is gone", async () => {
+    const onMissing = lead("gone");
+    await waitFor(() => expect(onMissing).toHaveBeenCalledWith(1));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 

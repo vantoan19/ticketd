@@ -92,7 +92,7 @@ export function PinProbe({
   versionId: string;
   design: ArtifactDesign;
   session: HtmlPreviewSession;
-  pins: OlderPin[] | undefined;
+  pins: Pick<OlderPin, "id" | "locator">[] | undefined;
 }) {
   useMoves();
   const destinations = useMemo(() => destinationsOf(design), [design]);

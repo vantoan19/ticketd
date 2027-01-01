@@ -163,6 +163,8 @@ pub struct DesignTalkMessage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DesignTalkAnswer {
     pub by: String,
+    /// When its turn ended, the time the Chat shows for it.
+    pub at: Option<String>,
     /// The saved Agent that answers; none for the Chat's own harness.
     pub agent_id: Option<String>,
     /// The harness that answers, for its mark.
@@ -806,8 +808,12 @@ impl Workspace {
                     Some(sent) => self.answerer_name(sent)?,
                     None => self.harness_name(&harness),
                 };
+                let at = conn
+                    .prepare_cached("SELECT ended_at FROM chat_turns WHERE id = ?1")?
+                    .query_row([turn], |row| row.get(0))?;
                 Some(DesignTalkAnswer {
                     by,
+                    at,
                     agent_id,
                     harness,
                     text: text.filter(|_| !trashed),

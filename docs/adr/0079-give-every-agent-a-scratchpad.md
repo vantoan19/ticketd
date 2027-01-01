@@ -17,6 +17,11 @@ removed when its Chat is trashed or deleted, or after seven days without a
 write, and never while it holds work saved nowhere else. An Automation has one
 only when its Agent may edit files.
 
+Work means what a Design's copy holds: before a folder is removed every file is
+compared with what ticketd last saw saved and with current, whatever became of the
+version it was filled from, and another Workspace keeps a folder with such a copy,
+since it cannot know.
+
 The permission is given to the session and nothing is written to the person's
 Harness settings:
 

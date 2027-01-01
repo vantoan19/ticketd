@@ -190,7 +190,8 @@ fn remove_in(root: &Path, chat_id: &str, unsaved: &dyn Fn(&Path) -> bool) {
 }
 
 /// Removes the folders that were quiet for seven days, and those of this Workspace
-/// whose Chat is in the trash or deleted.
+/// whose Chat is in the trash or deleted. Another Workspace's folder with a copy of a
+/// Design stays: only that Workspace knows whether its work is saved.
 pub(crate) fn sweep(core: &Workspace) {
     let (Ok(root), Ok(workspace)) = (root(), core.attachment_workspace_id()) else {
         return;
@@ -233,7 +234,9 @@ fn sweep_in(
             || !(changed_since(&marker, cutoff)
                 || changed_since(&marker.with_extension(""), cutoff))
         {
-            remove_in(root, chat_id, unsaved);
+            remove_in(root, chat_id, &|folder| {
+                !ours && ticketd_core::has_design_copy(folder) || unsaved(folder)
+            });
         }
     }
 }
@@ -423,6 +426,21 @@ mod tests {
         let folder = ensure_in(&root, CHAT, "mine").unwrap();
         sweep_in(&root, "mine", later(8), |_| true, &|_| true);
         assert!(folder.is_dir());
+    }
+
+    #[test]
+    fn another_workspace_keeps_a_folder_with_a_copy_of_a_design() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        let folder = ensure_in(&root, CHAT, "theirs").unwrap();
+        fs::write(folder.join("design-a.copy.json"), "{}").unwrap();
+
+        // It cannot know whether that work is saved, and answers that it is.
+        sweep_in(&root, "mine", later(8), |_| true, &|_| false);
+        assert!(folder.is_dir());
+
+        sweep_in(&root, "theirs", later(8), |_| false, &|_| false);
+        assert!(!folder.exists());
     }
 
     #[test]

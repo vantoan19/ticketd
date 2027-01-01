@@ -174,11 +174,13 @@ export function ArtifactTabStage({
   // Wide enough, a Design's conversation stands beside its canvas.
   const { connect, width } = useContainerWidth();
   const sideBySide = shown?.artifact_type === "design" && width >= TALK_BESIDE;
+  const [versionsOpen, setVersionsOpen] = useState(false);
   const discussion = useArtifactDiscussions({
     view: shown ?? null,
     member,
     cover: cover.value?.thumbnail ?? null,
     open: panel === "discussion",
+    timeLine: versionsOpen,
     tab: { active, beside: sideBySide },
     onOpenChange: (open) => {
       if (open) setPanel("discussion");
@@ -202,7 +204,6 @@ export function ArtifactTabStage({
     },
   });
   const missingFiles = useMissingFiles(shown);
-  const [versionsOpen, setVersionsOpen] = useState(false);
   const [dialog, setDialog] = useState<HistoryDialog | null>(null);
   const timeLine = useTimeLine({
     view: shown,
