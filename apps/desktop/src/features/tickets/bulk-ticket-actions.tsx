@@ -129,12 +129,12 @@ export function BulkActions({
   );
   const freeTagsByName = new Map(
     vocabulary?.tags
-      .filter((tag) => !tag.group_id)
+      .filter((tag) => !tag.group_id && !tag.converted_to_type)
       .map((tag) => [tag.name, tag] as const) ?? [],
   );
   const otherTags = [
     ...new Set([
-      ...(vocabulary?.tags.filter((tag) => !tag.group_id).map((t) => t.name) ??
+      ...(vocabulary?.tags.filter((tag) => !tag.group_id && !tag.converted_to_type).map((t) => t.name) ??
         []),
       ...details.flatMap((ticket) => ticket.tags),
     ]),
@@ -360,7 +360,7 @@ export function BulkActions({
         <SubContent indicators>
           {vocabulary?.groups.map((group, index) => {
             const groupTags = vocabulary.tags.filter(
-              (tag) => tag.group_id === group.id,
+              (tag) => tag.group_id === group.id && !tag.converted_to_type,
             );
             const selectedGroupTag =
               groupTags.find((tag) => withTag(tag.name) === count)?.id ?? "";

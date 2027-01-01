@@ -373,7 +373,7 @@ function RecoveredCreateTicketDialog({
   const draft = savedDraft ?? (open ? null : closingDraft);
   if (!draft) return null;
   const tagChoices = tagRead.vocabulary
-    ? ticketTagChoices(draft.tags, vocabulary, tagRead.vocabulary)
+    ? ticketTagChoices(draft.tags, vocabulary, tagRead.vocabulary, true)
     : [];
   const update = (patch: Partial<Draft>) =>
     setDraft((old) => old && { ...old, ...patch });

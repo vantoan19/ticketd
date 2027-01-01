@@ -89,9 +89,17 @@ export function TagsPage() {
   );
   const organizing =
     organize.pending || editor !== null || scopeEditor !== null;
-  const other = vocabulary?.tags.filter((tag) => tag.group_id === null) ?? [];
+  const visibleTags = (vocabulary?.tags ?? []).filter(
+    (tag) =>
+      !tag.converted_to_type ||
+      tag.document_usage_count > 0 ||
+      tag.file_usage_count > 0 ||
+      tag.note_usage_count > 0 ||
+      groups.some((group) => group.id === tag.group_id && group.scope.some((collection) => collection !== "tickets")),
+  );
+  const other = visibleTags.filter((tag) => tag.group_id === null);
   const empty = emptyCopy("ticket-tag-groups");
-  const many = (vocabulary?.tags.length ?? 0) >= MANY_TAGS;
+  const many = visibleTags.length >= MANY_TAGS;
   const needle = many ? query.trim().toLowerCase() : "";
   /** A long vocabulary reads most used first; a short one as it was made. */
   function ordered(tags: TicketTagVocabulary["tags"]) {
@@ -106,7 +114,7 @@ export function TagsPage() {
   const count = (tags: unknown[]) =>
     many && <span className="tags-count">{tags.length}</span>;
   const activeTag =
-    !returned && detail && vocabulary?.tags.find(({ id }) => id === detail.id);
+    !returned && detail && visibleTags.find(({ id }) => id === detail.id);
   const activeGroup =
     activeTag && vocabulary?.groups.find(({ id }) => id === activeTag.group_id);
   function openEditor(edit: TicketTagGroupEdit, opener: HTMLElement | null) {
@@ -154,7 +162,7 @@ export function TagsPage() {
                   <span className="tags-unused">Not used</span>
                 ) : (
                   <>
-                    <span>Tickets {tag.usage_count.toLocaleString()}</span>
+                    {!tag.converted_to_type && <span>Tickets {tag.usage_count.toLocaleString()}</span>}
                     <span>
                       Documents {tag.document_usage_count.toLocaleString()}
                     </span>
@@ -240,7 +248,7 @@ export function TagsPage() {
             />
           </label>
         )}
-        {needle && matching(vocabulary?.tags ?? []).length === 0 && (
+        {needle && matching(visibleTags).length === 0 && (
           <p role="status" className="text-sm text-muted-foreground">
             No tags match.
           </p>
@@ -285,9 +293,7 @@ export function TagsPage() {
             const scope = group.scope.map(
               (collection) => tagCollectionLabels[collection],
             );
-            const tags = vocabulary.tags.filter(
-              (tag) => tag.group_id === group.id,
-            );
+            const tags = visibleTags.filter((tag) => tag.group_id === group.id);
             if (needle && matching(tags).length === 0) return null;
             return (
               <SettingsSection

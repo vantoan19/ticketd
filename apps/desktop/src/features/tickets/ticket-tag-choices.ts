@@ -54,6 +54,7 @@ export function ticketTagChoices(
   assigned: readonly string[],
   suggestions: readonly string[],
   vocabulary: TicketTagVocabulary | undefined,
+  hideConverted = false,
 ) {
   const options = [];
   const grouped = new Set<string>();
@@ -68,6 +69,7 @@ export function ticketTagChoices(
     );
     for (const tag of tags) {
       grouped.add(tag.name);
+      if (hideConverted && tag.converted_to_type) continue;
       options.push({
         value: `tag:${tag.id}`,
         label: tag.name,
@@ -103,7 +105,7 @@ export function ticketTagChoices(
   const hasGroups = (vocabulary?.groups.length ?? 0) > 0;
   const definitions = new Map(vocabulary?.tags.map((tag) => [tag.name, tag]));
   for (const tag of new Set([...suggestions, ...assigned])) {
-    if (grouped.has(tag)) continue;
+    if (grouped.has(tag) || (hideConverted && definitions.get(tag)?.converted_to_type)) continue;
     options.push({
       ...ordinaryTagChoice(tag, assigned, false, definitions.get(tag)),
       ...(hasGroups && { group: "Tags", groupId: "ordinary-tags" }),

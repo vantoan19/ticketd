@@ -23,7 +23,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip } from "@/components/ui/tooltip";
 import { agentsRead } from "@/features/agents/reads";
 import { LazyMarkdownEditor } from "@/features/markdown/LazyMarkdownEditor";
-import { Ellipsis, Layers, Trash2, Workflow } from "@/features/settings/icons";
+import { Ellipsis, Layers, Tag, Trash2, Workflow } from "@/features/settings/icons";
 import { SettingsDrillIn } from "@/features/settings/layout/SettingsDrillIn";
 import {
   SettingsList,
@@ -161,6 +161,8 @@ export function TicketTypeDetails({
   type,
   onBack,
   onDelete,
+  onTurnBack,
+  moreButton,
   onSave,
   onSaveFields,
   onOpenWorkflow,
@@ -168,6 +170,8 @@ export function TicketTypeDetails({
   type: TicketType;
   onBack: () => void;
   onDelete: () => void;
+  onTurnBack?: () => void;
+  moreButton?: React.RefObject<HTMLButtonElement | null>;
   onSave: Save;
   onSaveFields: (ids: string[]) => Promise<void>;
   onOpenWorkflow?: () => void;
@@ -209,11 +213,17 @@ export function TicketTypeDetails({
       endSlot={
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <IconButton label={`More for ${type.name}`} size="sm">
+            <IconButton ref={moreButton} label={`More for ${type.name}`} size="sm">
               <Ellipsis />
             </IconButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
+            {!!type.took_tags?.length && onTurnBack && (
+              <DropdownMenuItem onSelect={onTurnBack}>
+                <Tag />
+                Turn back into a tag…
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem variant="destructive" onSelect={onDelete}>
               <Trash2 />
               Delete type…

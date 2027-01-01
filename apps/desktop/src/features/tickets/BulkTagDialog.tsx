@@ -3,6 +3,8 @@ import { Tag } from "@/lib/icons";
 import { ChoiceList } from "@/components/ui/choice-list";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { client } from "@/lib/api/client";
+import { isConvertedTicketTag } from "@/lib/api/ticket-tag-groups";
+import { useTicketTagVocabulary } from "./ticket-tag-choices";
 import "./bulk-controls.css";
 
 /**
@@ -28,6 +30,7 @@ export function BulkTagDialog({
   mode: "add" | "remove";
   onApply: (mode: "add" | "remove", tag: string) => void;
 }) {
+  const { vocabulary } = useTicketTagVocabulary(open);
   const [query, setQuery] = useState("");
   const [chosen, setChosen] = useState("");
   const [suggestions, setSuggestions] = useState<string[]>([]);
@@ -47,6 +50,8 @@ export function BulkTagDialog({
   }
 
   const name = query.trim();
+  const convertedName = isConvertedTicketTag(vocabulary, name);
+  const convertedChoice = isConvertedTicketTag(vocabulary, chosen);
   useEffect(() => {
     if (!open) return;
     let current = true;
@@ -83,7 +88,7 @@ export function BulkTagDialog({
       description={`Applies to ${tickets}.`}
       primaryLabel={verb}
       blockedReason={
-        chosen
+        chosen && !convertedChoice
           ? null
           : mode === "add"
             ? "Choose or create a tag."
@@ -96,7 +101,7 @@ export function BulkTagDialog({
           : `Removes “${chosen}” from ${count === 1 ? "1 ticket" : `${count} tickets`}.`)
       }
       onSubmit={() => {
-        if (!chosen) return;
+        if (!chosen || convertedChoice) return;
         onApply(mode, chosen);
         onOpenChange(false);
       }}
@@ -109,16 +114,16 @@ export function BulkTagDialog({
           onQueryChange={setQuery}
           groups={[
             ...suggestions.filter((tag) =>
-              tag.toLowerCase().includes(name.toLowerCase()),
+              !isConvertedTicketTag(vocabulary, tag) && tag.toLowerCase().includes(name.toLowerCase()),
             ),
             // A tag may be removed by name even when suggestions miss it.
-            ...(mode === "remove" && name && !suggestions.includes(name)
+            ...(mode === "remove" && name && !convertedName && !suggestions.includes(name)
               ? [name]
               : []),
           ].map((tag) => ({ value: tag, label: tag, icon }))}
           selected={chosen}
           onSelect={setChosen}
-          {...(mode === "add" && { create: setChosen })}
+          {...(mode === "add" && !convertedName && { create: setChosen })}
           {...(unavailable && {
             notice:
               mode === "add"
