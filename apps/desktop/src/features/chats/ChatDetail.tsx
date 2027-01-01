@@ -3529,8 +3529,9 @@ export const ChatDetail = memo(function ChatDetail({
   >(null);
   const ticketBeside = Boolean(besideTicket?.reference);
   const besideContext = useContext(BesideTicket) !== null;
-  // A Chat in a record's tab: it has no Tabs of its own to show or make room for.
+  // A Chat inside a record starts on its transcript even if it has kept tabs.
   const beside = besideContext && !besideTicket;
+  const [besidePreview, setBesidePreview] = useState(false);
   const hasOwnTabs = visible && !beside;
   const ownTabs = useTabsPanelShown({
     store: hasOwnTabs ? tabs : null,
@@ -3545,11 +3546,17 @@ export const ChatDetail = memo(function ChatDetail({
     },
   });
   const setTabsPanelOpen = (open: boolean) => {
+    if (beside) {
+      setBesidePreview(open);
+      return;
+    }
     if (open) ownTabs.showHere();
     tabs.setPanelOpen(open);
     mainTabs?.registry.setPanelOpen(open);
   };
-  const tabsPanelOpen = hasOwnTabs && (ticketBeside || ownTabs.shown);
+  const tabsPanelOpen = beside
+    ? visible && besidePreview && previewActive
+    : hasOwnTabs && (ticketBeside || ownTabs.shown);
   const inspecting = tabsPanelOpen;
   useLayoutEffect(() => {
     onInspectingChange?.(inspecting);
@@ -3949,7 +3956,8 @@ export const ChatDetail = memo(function ChatDetail({
         setOpenedByDetails(fromDetails);
       }
       tabs.open(file, { messageFiles });
-      mainTabs?.registry.setPanelOpen(true);
+      if (beside) setBesidePreview(true);
+      else mainTabs?.registry.setPanelOpen(true);
       if (
         fromDetails &&
         isDetailsDockedPopover(layoutWidth, true, panelWidth)
@@ -3968,6 +3976,7 @@ export const ChatDetail = memo(function ChatDetail({
     [
       id,
       tabs,
+      beside,
       mainTabs,
       layoutWidth,
       panelWidth,
@@ -4052,7 +4061,8 @@ export const ChatDetail = memo(function ChatDetail({
   }
   const singlePaneTabs =
     tabsPanelOpen &&
-    remainingMainWidth(layoutWidth, true, panelWidth, 0) < MIN_MAIN_WIDTH;
+    (beside ||
+      remainingMainWidth(layoutWidth, true, panelWidth, 0) < MIN_MAIN_WIDTH);
   const maximized = tabsPanelOpen && (singlePaneTabs || inspectorMaximized);
   function returnFromTabs(
     destination: "return-from-tabs" | "review-draft" = "return-from-tabs",
@@ -5031,7 +5041,7 @@ export const ChatDetail = memo(function ChatDetail({
           onTreeStateChange={setTreeState}
         />
       )}
-      {snapshot && closedSnapshot && !beside && (
+      {snapshot && closedSnapshot && (!beside || tabsPanelOpen) && (
         <ChatTabsPanel
           open={tabsPanelOpen}
           snapshot={tabsPanelOpen ? snapshot : closedSnapshot}
@@ -5057,7 +5067,7 @@ export const ChatDetail = memo(function ChatDetail({
             chat?.retention !== "trashed"
           }
           composerBridge={composerBridge.store}
-          newTabControl={chatNewTabControl}
+          newTabControl={beside ? undefined : chatNewTabControl}
           emptyState={mainTabs?.extensions.emptyState}
         />
       )}
@@ -5071,7 +5081,7 @@ export const ChatDetail = memo(function ChatDetail({
       {...drop.props}
       onKeyDownCapture={searchKey}
       onKeyDown={
-        !beside && !drawerOpen && (view || maximized)
+        !drawerOpen && ((!beside && view) || maximized)
           ? (event) => {
               if (
                 event.key === "Escape" &&
