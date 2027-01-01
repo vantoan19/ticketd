@@ -1509,10 +1509,11 @@ fn save_bug_type(workspace: &mut Workspace) -> String {
         basis: None,
     };
     request.basis = Some(workspace.preview_setup(&request).unwrap().basis);
-    let SetupAnswer::Applied(made) = workspace.change_setup("bug", &request).unwrap() else {
-        panic!("type creation requested another review")
-    };
-    made.setup.ticket_types[0].id.clone()
+    assert!(matches!(
+        workspace.change_setup("bug", &request).unwrap(),
+        SetupAnswer::Applied(_)
+    ));
+    workspace.ticket_type("Bug").unwrap().id
 }
 
 fn watch_bug_type(bug: &str) -> AutomationDefinition {
