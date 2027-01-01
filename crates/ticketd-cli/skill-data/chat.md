@@ -94,13 +94,13 @@ can retrieve its result if the harness ends the command first.
 
 ## Follow the Chat's reporting instructions
 
-Use the workflow guide sent with the Chat's first message. Before working on a
+Use the agent guide sent with the Chat's first message. Before working on a
 topic, run `ticketd instructions <topic>` for the latest directions. When the
 Chat context names a Project for instructions, use
 `ticketd instructions <topic> --project PROJECT_ID` with that ID for every topic
 read. Use `updates` for Activities, `evidence` for proof, and `tickets` for
 status. Follow the person's request first, then the Project topic instructions,
-then the Workspace topic instructions, then the workflow guide.
+then the Workspace topic instructions, then the agent guide.
 
 ## Track work when requested
 
@@ -119,7 +119,7 @@ Give each intended work operation a unique `--request-id`. Save the command and
 retry it with the same arguments and ID if the result is uncertain.
 
 The main agent and sub-agents run their own work commands. When delegating, give
-the worker the ticket, the expected result, and the Chat's workflow guide. If
+the worker the ticket, the expected result, and the Chat's agent guide. If
 ticketd reports an unidentified sub-agent, use `ticketd activity add` to report
 progress or the result.
 
@@ -146,7 +146,7 @@ This example guide asks for milestone Activities, the revision and checks, and
 human review. The main agent gives a sub-agent this prompt.
 
 > Verify the sign-in fix on T-KQ1. Record the exact revision, the check results,
-> and any open checks. Follow this Chat's workflow guide and the current topic
+> and any open checks. Follow this Chat's agent guide and the current topic
 > instructions for reporting and handing off the result.
 
 ```sh

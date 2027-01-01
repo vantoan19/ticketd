@@ -3289,7 +3289,7 @@ async fn an_automation_chat_keeps_the_guide_sent_with_its_prompt() {
     let mut core = f.core();
     let WriteResult::Document(guide) = core.write(None, WriteRequest::CreateWorkflowGuide).unwrap()
     else {
-        panic!("expected a workflow guide");
+        panic!("expected an agent guide");
     };
     core.change_document(
         &guide.id,
@@ -3756,7 +3756,7 @@ async fn a_guide_read_failure_settles_the_attempt_and_stops_the_runtime() {
     let mut core = f.core();
     let WriteResult::Document(guide) = core.write(None, WriteRequest::CreateWorkflowGuide).unwrap()
     else {
-        panic!("expected a workflow guide");
+        panic!("expected an agent guide");
     };
     core.change_document(
         &guide.id,
@@ -4176,7 +4176,7 @@ async fn a_chat_without_links_sends_its_frozen_guide_instead_of_the_current_docu
     let mut core = f.core();
     let WriteResult::Document(guide) = core.write(None, WriteRequest::CreateWorkflowGuide).unwrap()
     else {
-        panic!("expected a workflow guide");
+        panic!("expected an agent guide");
     };
     let update = |core: &mut Workspace, title: &str, body: &str| {
         core.change_document(
@@ -4250,7 +4250,7 @@ async fn a_chat_without_links_sends_its_frozen_guide_instead_of_the_current_docu
     assert!(!step.input.contains("Guide text at the first send."));
     assert_eq!(
         step.output.as_deref(),
-        Some("Workflow guide: Everyday workflow")
+        Some("Agent guide: Everyday workflow")
     );
 }
 
@@ -4285,7 +4285,7 @@ async fn a_project_no_guide_stays_frozen_when_link_changes_refresh_context() {
     .unwrap();
     let WriteResult::Document(guide) = core.write(None, WriteRequest::CreateWorkflowGuide).unwrap()
     else {
-        panic!("expected a workflow guide");
+        panic!("expected an agent guide");
     };
     core.change_document(
         &guide.id,
@@ -5782,7 +5782,7 @@ async fn a_linked_edit_during_open_holds_link_context_but_sends_the_first_turns_
     let mut core = f.core();
     let WriteResult::Document(guide) = core.write(None, WriteRequest::CreateWorkflowGuide).unwrap()
     else {
-        panic!("expected a workflow guide");
+        panic!("expected an agent guide");
     };
     let update_guide = |core: &mut Workspace, title: &str, body: &str| {
         core.change_document(
@@ -5894,7 +5894,7 @@ async fn a_linked_edit_during_open_holds_link_context_but_sends_the_first_turns_
     assert!(step.input.is_empty());
     assert_eq!(
         step.output.as_deref(),
-        Some("Workflow guide: Everyday workflow")
+        Some("Agent guide: Everyday workflow")
     );
 
     update_guide(&mut core, "Renamed workflow", "Edited guide text.");

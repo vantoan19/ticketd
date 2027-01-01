@@ -4568,12 +4568,12 @@ impl Supervisor {
             Some(guide) => {
                 let title = guide.title.escape_debug();
                 let text = format!(
-                    "Workflow guide for this Workspace: {title}\n\n\
+                    "Agent guide for this Workspace: {title}\n\n\
                      Follow this guide for ticketd work. The person's request comes first.\n\n\
-                     {}\n\nEnd of workflow guide.",
+                     {}\n\nEnd of agent guide.",
                     guide.markdown
                 );
-                (Some(format!("Workflow guide: {title}")), Some(text))
+                (Some(format!("Agent guide: {title}")), Some(text))
             }
             None => (None, None),
         };

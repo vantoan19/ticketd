@@ -185,7 +185,7 @@ export function ProjectFormDialog({
       {...(resolveReturnFocus && { resolveReturnFocus })}
       title={project ? "Edit project" : "New project"}
       {...(!project && {
-        description: "Start from the repository folder on this computer.",
+        description: "Start from the folder on this computer.",
       })}
       primaryLabel={project ? "Save project" : "Create project"}
       submitShortcut
@@ -230,9 +230,9 @@ export function ProjectFormDialog({
       <FieldGroup data-project-form="">
         {!project && (
           <FolderPicker
-            label="Repository folder"
+            label="Folder"
             path={path}
-            title="Choose the repository folder"
+            title="Choose the folder"
             hint="It becomes the project's first checkout."
             disabled={busy}
             onChoose={(next) => edit({ path: next })}

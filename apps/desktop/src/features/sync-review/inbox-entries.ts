@@ -12,7 +12,7 @@ import type { SyncProvider } from "@/lib/sync-api";
 import { useSyncStatus } from "@/features/sync/sync-status";
 import { useLatchedWorkspaceChange } from "@/lib/workspace-change";
 import { useVisible } from "@/lib/workspace-reads";
-import { fieldList } from "./labels";
+import { fieldList, syncRecordTitle } from "./labels";
 
 /** What sync puts in the Inbox: a conflict to review, or a notice needing no decision. */
 export type SyncEntry = {
@@ -45,7 +45,7 @@ export function fromConflict(conflict: ConflictSummary): SyncEntry {
   return {
     id: conflict.id,
     reference: conflict.reference,
-    title: conflict.title,
+    title: syncRecordTitle(conflict),
     summary: `Needs review · ${fields} changed on two desktops`,
     fields,
     timestamp: conflict.detected_at,

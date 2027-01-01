@@ -186,11 +186,11 @@ test("writes the first guide from the Workspace outline and reopens the saved ed
   expect(
     screen.getByRole("heading", { level: 1, name: "Instructions" }),
   ).toBeTruthy();
-  await screen.findByText("No workflow guide yet");
+  await screen.findByText("No agent guide yet");
   expect(screen.queryByRole("button", { name: "New guide" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Write a guide" }));
 
-  const editor = await screen.findByRole("dialog", { name: "Workflow guide" });
+  const editor = await screen.findByRole("dialog", { name: "Agent guide" });
   expect(invoke).toHaveBeenCalledWith("create_workflow_guide", {
     requestId: expect.any(String),
   });
@@ -198,20 +198,20 @@ test("writes the first guide from the Workspace outline and reopens the saved ed
   const body = within(editor).getByRole("textbox", { name: "Your thought" });
   expect(title).toHaveProperty("value", "Untitled guide");
   expect(body).toHaveProperty("value", outline);
-  await within(editor).findByText("Active workflow guide");
+  await within(editor).findByText("Active agent guide");
   expect(within(editor).getByText("Kept in Documents")).toBeTruthy();
   expect(
     within(editor).getByText("Start writing. We’ll save as you go."),
   ).toBeTruthy();
 
-  fireEvent.change(title, { target: { value: "Everyday workflow" } });
+  fireEvent.change(title, { target: { value: "Workflow guide" } });
   fireEvent.change(body, { target: { value: "Use one Type tag." } });
   await waitFor(() =>
     expect(invoke).toHaveBeenCalledWith(
       "save_document",
       expect.objectContaining({
         id: "guide-id",
-        title: "Everyday workflow",
+        title: "Workflow guide",
         body: "Use one Type tag.",
         expectedUpdatedAt: newGuide.updated_at,
       }),
@@ -220,7 +220,7 @@ test("writes the first guide from the Workspace outline and reopens the saved ed
   fireEvent.keyDown(title, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-  await screen.findByText("Everyday workflow");
+  await screen.findByText("Workflow guide");
   expect(screen.getByRole("button", { name: "New guide" })).toBeTruthy();
   expect(screen.getByText("Updated").textContent).toMatch(/^Updated .*2020$/);
 
@@ -228,11 +228,11 @@ test("writes the first guide from the Workspace outline and reopens the saved ed
   await waitFor(() => expect(document.activeElement).toBe(open));
   fireEvent.click(open);
   const reopened = await screen.findByRole("dialog", {
-    name: "Workflow guide",
+    name: "Agent guide",
   });
   expect(
     within(reopened).getByRole("textbox", { name: "Title" }),
-  ).toHaveProperty("value", "Everyday workflow");
+  ).toHaveProperty("value", "Workflow guide");
   expect(
     within(reopened).getByRole("textbox", { name: "Your thought" }),
   ).toHaveProperty("value", "Use one Type tag.");
@@ -240,7 +240,7 @@ test("writes the first guide from the Workspace outline and reopens the saved ed
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
   fireEvent.click(open);
-  await screen.findByRole("dialog", { name: "Workflow guide" });
+  await screen.findByRole("dialog", { name: "Agent guide" });
   // Press outside the portaled dialog, on the blurred Settings page.
   const outside = screen.getByText(
     "Tell agents how you work in this Workspace.",
@@ -295,14 +295,14 @@ test("changes the guide in use from the editor metadata and actions menu", async
   renderInstructions([everydayGuide], everydayGuide.id);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "New guide" }));
-  const editor = await screen.findByRole("dialog", { name: "Workflow guide" });
+  const editor = await screen.findByRole("dialog", { name: "Agent guide" });
   await user.click(
     within(editor).getByRole("button", { name: "Use this guide" }),
   );
-  await within(editor).findByText("Active workflow guide");
+  await within(editor).findByText("Active agent guide");
 
   const actions = within(editor).getByRole("button", {
-    name: "Workflow guide actions",
+    name: "Agent guide actions",
   });
   await user.click(actions);
   await user.click(
@@ -316,7 +316,7 @@ test("changes the guide in use from the editor metadata and actions menu", async
 
   await user.click(actions);
   await user.click(screen.getByRole("menuitem", { name: "Use this guide" }));
-  await within(editor).findByText("Active workflow guide");
+  await within(editor).findByText("Active agent guide");
   expect(invoke).toHaveBeenCalledWith("choose_workflow_guide", {
     id: newGuide.id,
     requestId: expect.any(String),
@@ -328,12 +328,12 @@ test("duplicates the saved draft without choosing it and opens the copy in Docum
   renderInstructions([everydayGuide], everydayGuide.id, openDocument);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Open" }));
-  const editor = await screen.findByRole("dialog", { name: "Workflow guide" });
+  const editor = await screen.findByRole("dialog", { name: "Agent guide" });
   const body = within(editor).getByRole("textbox", { name: "Your thought" });
   fireEvent.change(body, { target: { value: "Use one Type tag." } });
 
   await user.click(
-    within(editor).getByRole("button", { name: "Workflow guide actions" }),
+    within(editor).getByRole("button", { name: "Agent guide actions" }),
   );
   await user.click(screen.getByRole("menuitem", { name: "Duplicate" }));
   await waitFor(() =>
@@ -356,9 +356,7 @@ test("duplicates the saved draft without choosing it and opens the copy in Docum
     expect.anything(),
   );
 
-  await user.click(
-    screen.getByRole("button", { name: "Workflow guide actions" }),
-  );
+  await user.click(screen.getByRole("button", { name: "Agent guide actions" }));
   await user.click(screen.getByRole("menuitem", { name: "Open in Documents" }));
   await waitFor(() => expect(openDocument).toHaveBeenCalledWith("copy-id"));
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -368,9 +366,9 @@ test("duplicates the saved draft without choosing it and opens the copy in Docum
 async function trashOpenWorkflowGuide(
   user: ReturnType<typeof userEvent.setup>,
 ) {
-  const editor = await screen.findByRole("dialog", { name: "Workflow guide" });
+  const editor = await screen.findByRole("dialog", { name: "Agent guide" });
   await user.click(
-    within(editor).getByRole("button", { name: "Workflow guide actions" }),
+    within(editor).getByRole("button", { name: "Agent guide actions" }),
   );
   const menu = screen.getByRole("menu");
   const actions = within(menu).getAllByRole("menuitem");
@@ -454,9 +452,9 @@ test("undoes moving an unused guide to Trash and keeps the current choice", asyn
   renderInstructions([everydayGuide], everydayGuide.id);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Open" }));
-  const editor = await screen.findByRole("dialog", { name: "Workflow guide" });
+  const editor = await screen.findByRole("dialog", { name: "Agent guide" });
   await user.click(
-    within(editor).getByRole("button", { name: "Workflow guide actions" }),
+    within(editor).getByRole("button", { name: "Agent guide actions" }),
   );
   await user.click(screen.getByRole("menuitem", { name: "Duplicate" }));
   await screen.findByRole("button", { name: "Use this guide" });
@@ -545,13 +543,13 @@ test.each(["Back", "Escape", "Back after archiving"])(
     const opener = { name: "Open instructions for Billing" };
     await user.click(await screen.findByRole("button", opener));
     await screen.findByRole("heading", { level: 1, name: "Billing" });
-    await screen.findByRole("button", { name: "Change Workflow guide" });
+    await screen.findByRole("button", { name: "Change Agent guide" });
     if (action === "Back after archiving") {
       archived = true;
       act(() => signal.change());
       await waitFor(() =>
         expect(
-          screen.queryByRole("button", { name: "Change Workflow guide" }),
+          screen.queryByRole("button", { name: "Change Agent guide" }),
         ).toBeNull(),
       );
     }
@@ -820,7 +818,7 @@ test("trashing a Project’s guide offers plain Restore and Undo of the selectio
     }),
   );
   await user.click(
-    await screen.findByRole("button", { name: "Change Workflow guide" }),
+    await screen.findByRole("button", { name: "Change Agent guide" }),
   );
   await user.click(
     await screen.findByRole("menuitemradio", { name: "Revised workflow" }),
@@ -830,13 +828,13 @@ test("trashing a Project’s guide offers plain Restore and Undo of the selectio
     choice: { mode: "guide", guide_id: revisedGuide.id },
     requestId: expect.any(String),
   });
-  const region = within(screen.getByRole("region", { name: "Workflow guide" }));
+  const region = within(screen.getByRole("region", { name: "Agent guide" }));
   await region.findByText("Revised workflow");
   async function trashGuide() {
     await user.click(region.getByRole("button", { name: "Open" }));
-    const guide = await screen.findByRole("dialog", { name: "Workflow guide" });
+    const guide = await screen.findByRole("dialog", { name: "Agent guide" });
     await user.click(
-      within(guide).getByRole("button", { name: "Workflow guide actions" }),
+      within(guide).getByRole("button", { name: "Agent guide actions" }),
     );
     await user.click(
       await screen.findByRole("menuitem", { name: "Move to Trash" }),
@@ -863,7 +861,7 @@ test("trashing a Project’s guide offers plain Restore and Undo of the selectio
   expect(region.getByText("No guide")).toBeTruthy();
 });
 
-test("keeps a Workflow guide draft open if the Project is archived from another desktop", async () => {
+test("keeps an Agent guide draft open if the Project is archived from another desktop", async () => {
   const signal = fakeChangeSignal();
   let archived = false;
   const details = {

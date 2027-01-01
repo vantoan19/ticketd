@@ -1989,7 +1989,7 @@ enum ProjectCommand {
     Create {
         /// The project's name
         name: String,
-        /// The repository folder
+        /// The folder
         path: String,
         /// Use this Project remote (host/owner/name)
         #[arg(long, conflicts_with = "no_remote")]
@@ -2003,7 +2003,7 @@ enum ProjectCommand {
         id: String,
         /// The project's new name
         name: String,
-        /// The repository folder
+        /// The folder
         path: String,
         /// Set the Project remote (host/owner/name)
         #[arg(long, conflicts_with = "clear_remote")]

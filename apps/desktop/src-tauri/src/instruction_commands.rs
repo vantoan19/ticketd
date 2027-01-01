@@ -40,7 +40,7 @@ fn create_workflow_guide(request_id: String) -> Result<Document, BridgeFailure> 
         .and_then(|mut w| w.write(Some(&request_id), WriteRequest::CreateWorkflowGuide))?
     {
         WriteResult::Document(document) => Ok(document),
-        _ => Err("Unexpected workflow guide result".into()),
+        _ => Err("Unexpected agent guide result".into()),
     }
 }
 
@@ -69,7 +69,7 @@ fn duplicate_workflow_guide(id: String, request_id: String) -> Result<Document, 
         )
     })? {
         WriteResult::Document(document) => Ok(document),
-        _ => Err("Unexpected workflow guide result".into()),
+        _ => Err("Unexpected agent guide result".into()),
     }
 }
 
@@ -94,7 +94,7 @@ fn trash_workflow_guide(
             was_active,
             project_ids,
         }),
-        _ => Err("Unexpected workflow guide Trash result".into()),
+        _ => Err("Unexpected agent guide Trash result".into()),
     }
 }
 
