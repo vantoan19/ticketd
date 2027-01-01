@@ -215,6 +215,66 @@ fn a_definition_that_refers_to_itself_must_match_in_every_definition() {
 }
 
 #[test]
+fn a_reference_the_comparison_cannot_follow_is_a_difference() {
+    // A definition that refers to itself forces the fallback comparison.
+    let cyclic = |reference: &str| {
+        json!({
+            "type": "object",
+            "properties": {
+                "tree": {"$ref": "#/$defs/node"},
+                "other": {"type": "string"},
+                "note": {"type": "string"}
+            },
+            "$defs": {"node": {
+                "type": "object",
+                "properties": {"child": {"$ref": "#/$defs/node"}, "extra": {"$ref": reference}}
+            }}
+        })
+    };
+    let sent = [request(json!({"tree": "anything"}))];
+    let cases = [
+        ("#/properties/other", "/properties/other/type"),
+        ("#", "/properties/note/type"),
+    ];
+    for (reference, changed) in cases {
+        let saved = cyclic(reference);
+        // Even against itself: the fallback cannot see where this reference lands.
+        assert!(!input_fits(&saved, &saved, &sent), "{reference}");
+        let mut live = saved.clone();
+        *live.pointer_mut(changed).unwrap() = json!("integer");
+        assert!(!input_fits(&saved, &live, &sent), "{reference}");
+    }
+    // A reference into a definition still counts by what it reaches.
+    let mut saved = cyclic("#/$defs/leaf");
+    saved["$defs"]["leaf"] = json!({"type": "string"});
+    assert!(input_fits(&saved, &saved, &sent));
+    let mut live = saved.clone();
+    live["$defs"]["leaf"]["type"] = json!("integer");
+    assert!(!input_fits(&saved, &live, &sent));
+}
+
+#[test]
+fn a_dynamic_or_recursive_reference_is_a_difference() {
+    let cases = [
+        ("$dynamicRef", "#node", "$dynamicAnchor", json!("node")),
+        ("$recursiveRef", "#", "$recursiveAnchor", json!(true)),
+    ];
+    for (keyword, target, anchor, marker) in cases {
+        let saved = json!({
+            "type": "object",
+            "properties": {"body": {keyword: target}},
+            "$defs": {"text": {anchor: marker, "type": "string"}}
+        });
+        let sent = [request(json!({"body": "Hello"}))];
+        // Not even the same definition is trusted: where it lands is unknown.
+        assert!(!input_fits(&saved, &saved, &sent), "{keyword}");
+        let mut live = saved.clone();
+        live["$defs"]["text"]["type"] = json!("integer");
+        assert!(!input_fits(&saved, &live, &sent), "{keyword}");
+    }
+}
+
+#[test]
 fn a_reference_and_its_neighbour_that_repeat_a_rule_cannot_be_read() {
     // Both apply, so this really allows 5 characters. Merging would say 100.
     let saved = json!({
