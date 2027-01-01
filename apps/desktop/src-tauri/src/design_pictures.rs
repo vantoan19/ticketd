@@ -6,7 +6,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use base64::Engine;
 use serde::Serialize;
@@ -211,9 +211,8 @@ impl Queue {
 
     /// The number of the window to open beside window `number`, when one would help.
     /// It is the other of the two, since window `number` still has its label.
-    fn second_window(&mut self, number: usize, took: Duration) -> Option<usize> {
-        let helps =
-            self.windows == 1 && self.waiting.len() > SECOND_WINDOW_QUEUE && took > SLOW_PICTURE;
+    fn second_window(&mut self, number: usize) -> Option<usize> {
+        let helps = self.windows == 1 && self.waiting.len() > SECOND_WINDOW_QUEUE;
         self.windows += usize::from(helps);
         helps.then_some(1 - number)
     }
@@ -276,6 +275,24 @@ impl Default for Pictures {
 impl Pictures {
     fn queue(&self) -> MutexGuard<'_, Queue> {
         self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Another Design's cover can be in flight for the full draw timeout when
+    /// a canvas opens. Recheck demand as it arrives, before that cover finishes.
+    async fn help_for_slow_picture(&self, number: usize) -> Option<usize> {
+        tokio::time::sleep(SLOW_PICTURE).await;
+        loop {
+            {
+                let mut queue = self.queue();
+                if queue.closed || queue.windows != 1 {
+                    return None;
+                }
+                if let Some(other) = queue.second_window(number) {
+                    return Some(other);
+                }
+            }
+            self.more.notified().await;
+        }
     }
 
     fn gave_up(&self) -> MutexGuard<'_, HashMap<(String, String), GaveUp>> {
@@ -637,15 +654,22 @@ async fn draw(app: AppHandle, number: usize) {
             close(&pictures.previews, versions);
             return;
         };
-        let started = Instant::now();
         let open = || pictures.open_window(&app);
         let mut tried = false;
-        let second = match work {
+        match work {
             Work::Screen(job) => {
-                let picture = screen(&app, &mut window, &mut versions, &mut unsaved, &job).await;
-                let mut queue = pictures.queue();
-                queue.answer(&job, &picture);
-                queue.second_window(number, started.elapsed())
+                let drawing = screen(&app, &mut window, &mut versions, &mut unsaved, &job);
+                tokio::pin!(drawing);
+                let picture = tokio::select! {
+                    picture = &mut drawing => picture,
+                    helper = pictures.help_for_slow_picture(number) => {
+                        if let Some(other) = helper {
+                            tauri::async_runtime::spawn(draw_second(app.clone(), other));
+                        }
+                        drawing.await
+                    }
+                };
+                pictures.queue().answer(&job, &picture);
             }
             Work::Ahead(job) => {
                 let picture = match pictures.given_up(&job) {
@@ -655,7 +679,6 @@ async fn draw(app: AppHandle, number: usize) {
                 let mut queue = pictures.queue();
                 queue.answer(&job, &picture);
                 queue.drawn_ahead(&picture);
-                None
             }
             Work::Agent(AgentShot { drawing, answer }) => {
                 let looked = loop {
@@ -674,11 +697,7 @@ async fn draw(app: AppHandle, number: usize) {
                 let _ = answer.send(looked);
                 pictures.queue().agent_drawing = false;
                 pictures.more.notify_one();
-                None
             }
-        };
-        if let Some(number) = second {
-            tauri::async_runtime::spawn(draw_second(app.clone(), number));
         }
     }
     unsaved.close(&pictures.previews);
@@ -1021,9 +1040,34 @@ mod tests {
         ));
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_canvas_opened_while_a_cover_is_stuck_gets_another_window() {
+        let pictures = Pictures::default();
+        pictures.queue().windows = 1;
+        let help = pictures.help_for_slow_picture(0);
+        tokio::pin!(help);
+        // A slow cover on its own does not justify a second window.
+        assert!(
+            tokio::time::timeout(SLOW_PICTURE * 2, &mut help)
+                .await
+                .is_err()
+        );
+        for screen in 0..=SECOND_WINDOW_QUEUE {
+            pictures
+                .queue()
+                .ask(wanted(&screen.to_string()), oneshot::channel().0);
+            pictures.more.notify_one();
+        }
+        // Nobody has answered the cover yet.
+        assert_eq!(
+            tokio::time::timeout(SLOW_PICTURE, &mut help).await.ok(),
+            Some(Some(1))
+        );
+        assert_eq!(pictures.queue().windows, 2);
+    }
+
     #[test]
     fn a_second_window_never_takes_the_number_of_the_one_still_open() {
-        let slow = SLOW_PICTURE * 2;
         // The first window has closed and the one opened beside it is left.
         for open in [0, 1] {
             let mut queue = Queue {
@@ -1033,9 +1077,9 @@ mod tests {
             for screen in 0..=SECOND_WINDOW_QUEUE {
                 queue.ask(wanted(&screen.to_string()), oneshot::channel().0);
             }
-            assert_eq!(queue.second_window(open, slow), Some(1 - open));
+            assert_eq!(queue.second_window(open), Some(1 - open));
             // There are never more than two.
-            assert_eq!(queue.second_window(open, slow), None);
+            assert_eq!(queue.second_window(open), None);
         }
     }
 
