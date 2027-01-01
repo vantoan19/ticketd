@@ -115,8 +115,6 @@
   flex: none;
   flex-direction: column;
   min-width: 0;
-  /* Keep the Chat usable even with a much wider saved tab preference. */
-  max-width: max(320px, calc(100% - 480px));
   border-inline-start: 1px solid var(--hairline);
 }
 
