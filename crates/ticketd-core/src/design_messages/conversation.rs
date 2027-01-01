@@ -51,7 +51,6 @@ pub(crate) const STORAGE: Storage = Storage {
     }],
 };
 
-#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DesignTalkFilter {
@@ -118,11 +117,15 @@ pub struct DesignTalkEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DesignTalkBody {
-    /// The chapter's own place, so that a version with nothing said has one.
+    // The chapter's own place, so that a version with nothing said has one.
     Chapter,
-    Message(Box<DesignTalkMessage>),
-    /// A comment, a note or a question that no message holds.
-    Comment(Box<DesignTalkComment>),
+    Message {
+        message: Box<DesignTalkMessage>,
+    },
+    // A comment, a note or a question that no message holds.
+    Comment {
+        comment: Box<DesignTalkComment>,
+    },
     Approved {
         by: Option<String>,
     },
@@ -367,7 +370,12 @@ impl Workspace {
         for (id, version_id, origin) in approvals(conn, artifact_id)? {
             let (number, version_id) = chapter(Some(&version_id));
             items.push(Item {
-                place: Place(number, version_id, origin.created_at.clone(), format!("a:{id}")),
+                place: Place(
+                    number,
+                    version_id,
+                    origin.created_at.clone(),
+                    format!("a:{id}"),
+                ),
                 what: What::Approved(origin.agent()),
                 open: false,
                 talk: false,
@@ -395,11 +403,14 @@ impl Workspace {
             );
             let open = asked_open
                 || if pins.is_empty() {
-                    message.state != Some(AgentRequestState::Answered)
-                        && message.version.is_none()
+                    message.state != Some(AgentRequestState::Answered) && message.version.is_none()
                 } else {
-                    pins.iter()
-                        .any(|(comment, _)| !resolved.get(comment.discussion_id.as_str()).copied().unwrap_or(false))
+                    pins.iter().any(|(comment, _)| {
+                        !resolved
+                            .get(comment.discussion_id.as_str())
+                            .copied()
+                            .unwrap_or(false)
+                    })
                 };
             let looked_at = message.sent.as_ref().map(|sent| sent.version_id.as_str());
             // Work that still goes on, or waits, has no chapter yet.
@@ -450,7 +461,10 @@ impl Workspace {
             .iter()
             .enumerate()
             .filter(|(_, message)| {
-                message.sent.as_ref().is_none_or(|sent| sent.ask || message.mention)
+                message
+                    .sent
+                    .as_ref()
+                    .is_none_or(|sent| sent.ask || message.mention)
             })
             .map(|(index, _)| index)
             .collect::<HashSet<_>>();
@@ -518,15 +532,19 @@ impl Workspace {
                         .iter()
                         .position(|question| &question.discussion_id == id)
                         .map(|at| questions.swap_remove(at));
-                    DesignTalkBody::Comment(Box::new(self.talk_comment(id, question)?))
+                    DesignTalkBody::Comment {
+                        comment: Box::new(self.talk_comment(id, question)?),
+                    }
                 }
-                What::Message(index) => DesignTalkBody::Message(Box::new(self.talk_message(
-                    artifact_id,
-                    &said[*index],
-                    chats.get(&said[*index].chat_id),
-                    &by_id,
-                    &last_place,
-                )?)),
+                What::Message(index) => DesignTalkBody::Message {
+                    message: Box::new(self.talk_message(
+                        artifact_id,
+                        &said[*index],
+                        chats.get(&said[*index].chat_id),
+                        &by_id,
+                        &last_place,
+                    )?),
+                },
             };
             let Place(number, version, at, key) = &item.place;
             entries.push(DesignTalkEntry {
@@ -739,17 +757,19 @@ impl Workspace {
                 for (comment, words) in &comments {
                     let id = comment.discussion_id.as_str();
                     let here = last_place.get(id) == Some(&said.message_id.as_str());
-                    pins.push(self.talk_pin(
-                        id,
-                        Some(words.clone()),
-                        comment
-                            .reply_entry_id
-                            .as_deref()
-                            .filter(|_| !comment.general),
-                        comment.reply_entry_id.as_deref(),
-                        here,
-                        self.talk_pinned(&sent.request_id, id)?,
-                    )?);
+                    pins.push(
+                        self.talk_pin(
+                            id,
+                            Some(words.clone()),
+                            comment
+                                .reply_entry_id
+                                .as_deref()
+                                .filter(|_| !comment.general),
+                            comment.reply_entry_id.as_deref(),
+                            here,
+                            self.talk_pinned(&sent.request_id, id)?,
+                        )?,
+                    );
                 }
             }
             None => {}
@@ -846,7 +866,9 @@ impl Workspace {
             .optional()?;
         match stored {
             Some(pinned) => Ok(Some(serde_json::from_str(&pinned)?)),
-            None => crate::design_waiting::carried_place(&self.connection, request_id, discussion_id),
+            None => {
+                crate::design_waiting::carried_place(&self.connection, request_id, discussion_id)
+            }
         }
     }
 
@@ -981,7 +1003,10 @@ fn typed_words(text: &str) -> Option<String> {
 
 fn cut(text: &str) -> String {
     match text.char_indices().nth(TEXT_CHARS) {
-        Some((at, _)) => format!("{}\n\n(Cut here. Open the Chat for all of it.)", &text[..at]),
+        Some((at, _)) => format!(
+            "{}\n\n(Cut here. Open the Chat for all of it.)",
+            &text[..at]
+        ),
         None => text.to_owned(),
     }
 }
@@ -1085,7 +1110,10 @@ mod tests {
                 "Both on Payment.\n\nMake these 2 changes to Checkout v3:\n1. A\n2. B",
                 Some("Both on Payment."),
             ),
-            ("Could you Make these bolder", Some("Could you Make these bolder")),
+            (
+                "Could you Make these bolder",
+                Some("Could you Make these bolder"),
+            ),
         ] {
             assert_eq!(typed_words(text).as_deref(), typed, "{text:?}");
         }

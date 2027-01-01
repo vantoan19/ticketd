@@ -11,8 +11,8 @@ use ticketd_core::{
     Addressing, AgentChanges, AgentHarness, AgentRequestState, Artifact, ArtifactPin,
     ArtifactSource, ArtifactType, ChatObservation, ChatOwner, ChatSubmissionIntent, ChatTurnOrigin,
     ChatTurnStarter, ChatTurnState, DesignAnswer, DesignChanges, DesignCommand, DesignOpened,
-    DesignOutcome, DesignRequest, DesignWorkJob, DiscussionSource, Error, FileLocator,
-    NewArtifact, NewArtifactMember, NewChat, RunsWith, Workspace,
+    DesignOutcome, DesignRequest, DesignWorkJob, DiscussionSource, Error, FileLocator, NewArtifact,
+    NewArtifactMember, NewChat, RunsWith, Workspace,
 };
 
 pub(crate) struct Desk {
