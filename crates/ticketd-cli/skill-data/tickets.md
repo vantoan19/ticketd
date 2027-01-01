@@ -238,10 +238,12 @@ In `write` and `batch` JSON, `"fields": {"Budget": 1200, "Publish date": null}`
 sets and empties values by field name or ID, and `expected_fields` of the same
 shape refuses a change based on older values. A date is a calendar day as
 `YYYY-MM-DD`, a link is `http`, `https` or `ticketd://`, a number has at most 15
-significant digits, and a checkbox takes `true` or `false`. `--types` names tags
-of the Type group; it says where the app offers the field and never blocks a
-value. A value stays when the ticket's type or Project changes. `delete` prints
-how many tickets use the field, keeps their values and `restore` brings them back.
+significant digits, and a checkbox takes `true` or `false`. For `--types`, use a
+ticket type name or ID. Existing tags of the Type group also work. If a tag and
+a type share a name, use the type's ID. This choice controls where the app
+offers the field. A value stays when the ticket's type or Project changes.
+`delete` prints how many tickets use the field and keeps their values.
+`restore` brings them back.
 A choice takes an option's name or ID. Repeat `--field` once per option of a
 multiple choice; in JSON give a list. Output has `{id, name, color}`. Projects
 that use one field share its options: add it to another project by leaving out

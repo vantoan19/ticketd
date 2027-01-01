@@ -2263,7 +2263,7 @@ struct FieldAdd {
     /// Show it on the project's cards. A new agent field always starts shown
     #[arg(long)]
     on_cards: bool,
-    /// Limit it to these ticket types, tags of the Type group
+    /// Show it for these ticket type names or IDs. Existing tags of the Type group also work
     #[arg(long, value_delimiter = ',')]
     types: Vec<String>,
     /// Put it before this field
@@ -2283,7 +2283,7 @@ struct FieldEdit {
     /// Whether cards show it
     #[arg(long)]
     on_cards: Option<bool>,
-    /// Limit it to these ticket types
+    /// Show it for these ticket type names or IDs. Existing tags of the Type group also work
     #[arg(long, value_delimiter = ',', conflicts_with = "all_types")]
     types: Vec<String>,
     /// Show it on tickets of every type

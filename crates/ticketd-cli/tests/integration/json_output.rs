@@ -78,16 +78,44 @@ fn ticket_type_is_readable_and_current_in_json_and_text() {
     assert_eq!(types.as_array().unwrap().len(), 1);
     let bug = json(root, &["types", "show", "bug"]);
     assert_eq!(bug, types[0]);
+    json(
+        root,
+        &[
+            "workspace",
+            "field",
+            "add",
+            "Observed",
+            "--type",
+            "text",
+            "--types",
+            "Bug",
+        ],
+    );
 
     // `--` asks the full parser to handle an unambiguously positional title.
     for args in [
-        &["create", "Fast", "--type", "BUG"][..],
-        &["create", "--type=BUG", "--", "Full"][..],
+        &[
+            "create",
+            "Fast",
+            "--type",
+            "BUG",
+            "--field",
+            "Observed=Crash",
+        ][..],
+        &[
+            "create",
+            "--type=BUG",
+            "--field",
+            "Observed=Crash",
+            "--",
+            "Full",
+        ][..],
     ] {
         let made = json(root, args);
         assert_eq!(made["ticket_type"]["id"], bug["id"]);
         assert_eq!(made["body"], "## Reproduction");
         assert_eq!(made["assigned_agent"]["name"], "Reviewer");
+        assert_eq!(made["fields"][0]["value"], "Crash");
     }
 
     let shown = json(root, &["show", "T-KQ1"]);
