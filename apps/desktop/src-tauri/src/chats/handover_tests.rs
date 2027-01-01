@@ -8,7 +8,7 @@ use ticketd_chat_host::{
 use ticketd_core::{AgentChanges, AgentHarness, NewChat, RunsWith};
 
 use super::*;
-use crate::chats::harness_status;
+use crate::chats::{ChatFailure, harness_status};
 
 #[path = "handover_tests/kinds.rs"]
 mod kinds;
@@ -149,9 +149,16 @@ fn beginning_writes_the_asking_permission_and_can_be_repeated_but_not_doubled() 
     );
 
     let id = f.workspace.open_chat_handover(&f.chat).unwrap().unwrap().id;
-    let view = review(&f.workspace, &id, |_| ChatLive::idle(), &|_| None).unwrap();
+    assert!(!id.is_empty());
+    let looked = PreviewHandoverInput {
+        chat_id: f.chat.clone(),
+        to: f.input("look", None).to,
+        text: "Review the change.".into(),
+        edits: Vec::new(),
+    };
+    let view = preview(&mut f.workspace, looked, &[], &|_| None, None, None).unwrap();
     assert_eq!(view.to.agent.unwrap().name, "Reviewer");
-    assert!(!view.review.sections.is_empty());
+    assert!(!view.sections.is_empty());
 }
 
 #[test]

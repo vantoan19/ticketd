@@ -150,8 +150,8 @@ pub struct HandingOver<'a> {
     pub phase: HandoverPhase,
     /// Who takes over, by Agent name, else by Harness name.
     pub to: &'a str,
-    /// The last try to start them was refused.
-    pub refused: bool,
+    /// The sent message waits for the person's click instead of going by itself.
+    pub waits: bool,
 }
 
 fn is_zero(count: &usize) -> bool {
@@ -452,14 +452,21 @@ pub fn status(facts: &Facts<'_>) -> Status {
     if let Some(handover) = facts.handover {
         let to = handover.to;
         let toward = || Some(format!("to {to}"));
+        let left = &facts.live.outstanding;
         match handover.phase {
-            HandoverPhase::Waiting if facts.chat.active_turn.is_some() => {
-                return make(Rank::Working, "Handing off", toward());
+            // What still runs comes first: the reason it waits shows once nothing does.
+            HandoverPhase::Waiting | HandoverPhase::Review
+                if handover.waits && facts.chat.active_turn.is_none() && left.is_empty() =>
+            {
+                return make(
+                    Rank::Question,
+                    "Handoff is waiting",
+                    Some("for you".to_owned()),
+                );
             }
-            // Calm and never announced: an idle Chat passes through here in a moment.
-            HandoverPhase::Waiting => {
-                let left = &facts.live.outstanding;
-                let detail = if left.is_empty() {
+            // It goes on by itself, so there is nothing to ask.
+            HandoverPhase::Waiting | HandoverPhase::Review => {
+                let detail = if facts.chat.active_turn.is_some() || left.is_empty() {
                     toward()
                 } else if left
                     .iter()
@@ -469,25 +476,13 @@ pub fn status(facts: &Facts<'_>) -> Status {
                 } else {
                     Some(format!("{} left", left.len()))
                 };
-                return make(Rank::Monitoring, "Handing off", detail);
-            }
-            HandoverPhase::Review => {
-                let word = if handover.refused {
-                    "Handoff didn't start"
-                } else {
-                    "Review the handoff"
-                };
-                return make(Rank::Question, word, toward());
+                return make(Rank::Working, "Handing off", detail);
             }
             HandoverPhase::Starting | HandoverPhase::Sending => {
                 return make(Rank::Working, &format!("Starting {to}"), None);
             }
             HandoverPhase::Unknown => {
-                return make(
-                    Rank::Question,
-                    "Not confirmed",
-                    Some(format!("Handoff to {to}")),
-                );
+                return make(Rank::Question, "Not confirmed", Some("for you".to_owned()));
             }
             // Settled: the Chat reads as any other.
             HandoverPhase::Accepted | HandoverPhase::Cancelled | HandoverPhase::SetAside => {}

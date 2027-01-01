@@ -8066,6 +8066,7 @@ fn an_approval_comes_first_then_chat_by_chat_main_agent_before_its_sub_agents() 
         chat_id: chat.to_owned(),
         started_agent_id: None,
         agent_name: None,
+        agent_id: None,
         for_this_chat_only: false,
         retention: "active",
         chat_title: chat.to_owned(),

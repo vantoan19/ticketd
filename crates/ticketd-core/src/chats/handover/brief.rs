@@ -971,6 +971,29 @@ impl Workspace {
         self.read(|workspace| since_handover(&workspace.connection, chat_id))
     }
 
+    /// How many of the conversation's messages came since the latest accepted handoff,
+    /// its own first one included; `None` in a Chat that was never handed over.
+    pub fn chat_messages_since_handover(&self, chat_id: &str) -> Result<Option<usize>, Error> {
+        self.read(|workspace| {
+            let start = since_handover(&workspace.connection, chat_id)?;
+            if start == 0 {
+                return Ok(None);
+            }
+            // Input that never arrived is not part of the conversation.
+            let count: i64 = workspace.connection.query_row(
+                "SELECT COUNT(*) FROM chat_messages m
+                 WHERE m.chat_id = ?1 AND m.position >= ?2 AND m.sub_agent_id IS NULL
+                     AND (m.role <> 'user' OR (
+                         SELECT a.delivery = 'acknowledged' OR a.turn_id IS NOT NULL
+                         FROM chat_submission_attempts a WHERE a.message_id = m.id
+                         ORDER BY a.rowid DESC LIMIT 1))",
+                params![chat_id, start],
+                |row| row.get(0),
+            )?;
+            Ok(Some(usize::try_from(count).unwrap_or_default()))
+        })
+    }
+
     /// The linked records the Chat's program is told of: all but those the person
     /// left out of the latest handoff. What it may open is not narrowed by this.
     pub fn chat_records_to_tell(&self, chat: &crate::Chat) -> Result<Vec<ChatLinkedRecord>, Error> {

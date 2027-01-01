@@ -275,16 +275,14 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
     );
 
     export!(crate::handover_access::HandoverAccessView);
-    export!(core::HandoverBrief, core::BriefEdit);
+    export!(core::BriefEdit, core::HandoverSent);
     export!(
         crate::chats::HandoverChoices,
-        crate::chats::BeginHandoverInput,
+        crate::chats::SendHandoverInput,
+        crate::chats::PreviewHandoverInput,
+        crate::chats::HandoverPreviewView,
+        crate::chats::HandoverTakenBack,
         crate::chats::HandoverCheck,
-        crate::chats::HandoverReviewView,
-        crate::chats::ContinueHandoverInput,
-        crate::chats::ChangeHandoverInput,
-        crate::chats::HandoverDraftView,
-        crate::chats::HandoverContinued,
         crate::chats::HandoverSetAside,
         crate::chats::HeldMessage,
         crate::chats::SendHeldInput,

@@ -53,9 +53,11 @@ pub(crate) use planning::{PlanningMessage, PlanningPlace, PlanningView, tend_pla
 pub(crate) use today::{TodayGiveInput, TodayGiven, TodayStartStatus};
 mod readiness;
 use crate::ticket_agents::{self, TicketAgentView};
+#[cfg(test)]
+pub(crate) use handover::BeginHandoverInput;
 pub(crate) use handover::{
-    BeginHandoverInput, ChangeHandoverInput, ContinueHandoverInput, HandoverCheck, HandoverChoices,
-    HandoverContinued, HandoverDraftView, HandoverReviewView, HandoverSetAside,
+    HandoverCheck, HandoverChoices, HandoverPreviewView, HandoverSetAside, HandoverStopFacts,
+    HandoverTakenBack, PreviewHandoverInput, SendHandoverInput, stop_facts,
 };
 pub(crate) use held::{HeldMessage, SendHeldInput};
 pub use participation::{
@@ -1685,6 +1687,7 @@ impl Chats {
                     queue,
                     held,
                     handover: None,
+                    messages_since_handover: None,
                     waiting_replies: Vec::new(),
                     handed_to: None,
                 },
@@ -1707,6 +1710,7 @@ impl Chats {
             cached_local_codex_name(&self.codex_accounts, id)
         })?;
         around.handed_to = workspace.chat_handed_to(&chat.id)?;
+        around.messages_since_handover = workspace.chat_messages_since_handover(&chat.id)?;
         replies::place(workspace, &chat.id, &mut around)?;
         Ok((around, cursor))
     }
@@ -2145,6 +2149,8 @@ pub struct Chats {
     /// Starts on tickets go one at a time, so that two clicks make one Chat.
     ticket_starts: tokio::sync::Mutex<()>,
     planning_starts: tokio::sync::Mutex<()>,
+    /// Planning Turns of handoffs that are already followed.
+    followed_openings: Mutex<HashSet<String>>,
     /// A restore waits here for in-flight New Chat, worktree, and sub-agent link writes.
     worktree_creations: tokio::sync::RwLock<()>,
     restore_owner: tokio::sync::Mutex<()>,
@@ -2257,6 +2263,7 @@ impl Chats {
             worktree_creations: tokio::sync::RwLock::new(()),
             ticket_starts: tokio::sync::Mutex::new(()),
             planning_starts: tokio::sync::Mutex::new(()),
+            followed_openings: Mutex::default(),
             restore_owner: tokio::sync::Mutex::new(()),
             host: Mutex::new(None),
             checked: Mutex::new(HashMap::new()),
@@ -3430,7 +3437,7 @@ impl Chats {
     /// it did (or `force` is set), builds the full overview bundle under the same single
     /// Workspace checkout.
     pub fn overview_bundle_if_changed(
-        &self,
+        self: &Arc<Self>,
         seen: Option<&OverviewDigestKey>,
         force: bool,
         include_sub_agent_links: bool,
@@ -3458,6 +3465,7 @@ impl Chats {
         drop(workspace);
         if let Ok(bundle) = &bundle {
             self.settle_today_delegations(&bundle.rows, &bundle.trashed);
+            self.follow_planning_openings();
         }
         OverviewCheck::Changed {
             digest: current,
@@ -3522,7 +3530,7 @@ impl Chats {
     /// Runs initial `watch_overview` startup under one Workspace checkout: refreshes
     /// Projects, builds the initial overview bundle (with sub-agent links), publishes
     /// settled agent answers, and settles Today delegations.
-    pub fn watch_overview_startup(&self) -> (Outcome<bool>, Outcome<OverviewBundle>) {
+    pub fn watch_overview_startup(self: &Arc<Self>) -> (Outcome<bool>, Outcome<OverviewBundle>) {
         let mut workspace = match self.workspace() {
             Ok(workspace) => workspace,
             Err(error) => return (Err(error.clone()), Err(error)),
@@ -3534,6 +3542,7 @@ impl Chats {
         drop(workspace);
         if let Ok(bundle) = &bundle {
             self.settle_today_delegations(&bundle.rows, &bundle.trashed);
+            self.follow_planning_openings();
         }
         (projects_result, bundle)
     }

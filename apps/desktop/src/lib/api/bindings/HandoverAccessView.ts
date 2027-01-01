@@ -4,15 +4,9 @@ import type { HandoverFolder } from "./HandoverFolder";
 import type { HandoverServiceView } from "./HandoverServiceView";
 import type { HandoverTerminal } from "./HandoverTerminal";
 import type { HandoverUnknown } from "./HandoverUnknown";
-import type { PartVersion } from "./PartVersion";
 
 /**
  * The parts in the order they are shown. A part that is empty of a value could not be
  * checked: it never means there is nothing.
  */
-export type HandoverAccessView = { folder: HandoverFolder | null, records: Array<HandoverAccessRecord> | null, terminals: Array<HandoverTerminal> | null, services: Array<HandoverServiceView> | null, unknown: Array<HandoverUnknown>,
-/**
- * The terminals and each service's sign-in, each with its own version: Continue
- * names the ones that were read. The rest is in the review's `parts`.
- */
-parts: Array<PartVersion>, };
+export type HandoverAccessView = { folder: HandoverFolder | null, records: Array<HandoverAccessRecord> | null, terminals: Array<HandoverTerminal> | null, services: Array<HandoverServiceView> | null, unknown: Array<HandoverUnknown>, };

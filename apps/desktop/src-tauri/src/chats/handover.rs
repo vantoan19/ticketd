@@ -1,5 +1,5 @@
-//! What the screens of a handoff ask: who could take over, the review, and the steps
-//! a person takes. The rules are core's and the host's; this words them for the window.
+//! What the screens of a handoff ask: who could take over, what they would get, and the
+//! steps a person takes. The rules are core's and the host's; this words them for the window.
 
 use std::sync::Arc;
 
@@ -7,17 +7,18 @@ use serde::{Deserialize, Serialize};
 use ticketd_chat_host::{ChatHost, ChatLive, HarnessTarget, HarnessUsage, UsageScope, UsageState};
 use ticketd_core::harnesses::{PermissionChoice, descriptor};
 use ticketd_core::{
-    AdviceState, Agent, BeginHandover, ChatAttachment, HandoverBlocker, HandoverBlockerCode,
-    HandoverPhase, HandoverReview, HandoverTiming, HandoverTo, HandoverWait, PartVersion,
-    Workspace,
+    AdviceState, Agent, BeginHandover, BriefEdit, BriefOmission, BriefRoom, BriefSection,
+    BriefSource, CodexAccount, HandoverBlocker, HandoverBlockerCode, HandoverGroup, HandoverPhase,
+    HandoverSection, HandoverSent, HandoverTiming, HandoverTo, SendHandover, TakenBack, Workspace,
 };
 use uuid::Uuid;
 
 use super::{
-    AttachmentInput, ChatFailure, Chats, HarnessStatus, Outcome, blocking, cached_local_codex_name,
-    failed, recorded_start_settings,
+    AttachmentInput, Chats, HarnessStatus, Outcome, blocking, cached_local_codex_accounts,
+    cached_local_codex_name, failed, log_failure, recorded_start_settings,
 };
 use crate::chat_view;
+use crate::handover_access::{self, HandoverAccessView, HandoverServiceView, HandoverTerminal};
 use crate::handover_view::{self, HandoverName, HandoverOutstanding, HandoverParty};
 
 #[cfg(test)]
@@ -52,7 +53,7 @@ pub struct HandoverChoices {
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HandoverStopFacts {
     pub turn: bool,
     pub sub_agents: usize,
@@ -172,109 +173,222 @@ impl From<HandoverBlocker> for HandoverRefusal {
     }
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+/// What a handoff is held with.
 pub struct BeginHandoverInput {
     pub request_id: String,
     pub chat_id: String,
     pub to: HandoverToInput,
-    /// `now`, `after_turn` or `stop`.
-    #[cfg_attr(test, ts(type = "string"))]
     pub timing: HandoverTiming,
     /// The scheduled restart the person agreed to cancel: the time they were shown.
-    #[cfg_attr(test, ts(optional))]
-    #[serde(default)]
     pub cancel_restart: Option<String>,
 }
 
+/// Who the person picked. An absent part is the destination's own default.
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct HandoverToInput {
     #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
     #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub harness: Option<String>,
     #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub account_id: Option<String>,
     #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub permission: Option<String>,
 }
 
-/// The review as core builds it, with who gets it in words and what is written so far.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Serialize)]
-pub struct HandoverReviewView {
-    #[serde(flatten)]
-    pub review: HandoverReview,
-    /// Why Continue would be refused as things stand.
-    #[cfg_attr(test, ts(optional))]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub blocker: Option<HandoverRefusal>,
-    pub to: HandoverParty,
-    pub draft: String,
-    #[cfg_attr(test, ts(type = "number"))]
-    pub draft_revision: i64,
-    // Both stay empty until the window moves to Send: it no longer names what it read.
-    pub parts: Vec<PartVersion>,
-    pub version: String,
-}
-
-#[allow(dead_code)] // goes when the window moves to Send
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Serialize)]
-pub struct HandoverDraftView {
-    pub text: String,
-    pub files: Vec<ChatAttachment>,
-    /// Raised by every save, also another window's.
-    #[cfg_attr(test, ts(type = "number"))]
-    pub revision: i64,
-}
-
-#[allow(dead_code)] // goes when the window moves to Send
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ChangeHandoverInput {
-    /// Repeating it changes nothing more.
-    pub request_id: String,
-    pub handover_id: String,
-    pub to: HandoverToInput,
-}
-
-#[allow(dead_code)] // goes when the window moves to Send
+/// The person's message with the handoff it starts: sending is the approval.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ContinueHandoverInput {
-    /// Repeating it never sends twice.
+pub struct SendHandoverInput {
+    /// Made once per try, and repeated only when the very same try is.
     pub request_id: String,
-    pub handover_id: String,
+    pub chat_id: String,
+    pub to: HandoverToInput,
+    #[cfg_attr(test, ts(type = "\"now\" | \"after_turn\" | \"stop\""))]
+    pub timing: HandoverTiming,
+    /// The scheduled restart that sending cancels: the time the person was shown.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(default)]
+    pub cancel_restart: Option<String>,
     pub text: String,
-    /// The draft revision this window has. Its saved files are sent.
-    #[cfg_attr(test, ts(type = "number"))]
-    pub draft_revision: i64,
-    /// Sections of the review to leave out.
+    pub attachments: Vec<AttachmentInput>,
+    /// Records and memory left out, by section ID.
     pub left_out: Vec<String>,
-    /// The review's `parts` as they were read.
-    pub seen: Vec<PartVersion>,
-    /// The `parts` of what the next Agent can open, as they were read.
-    pub access: Vec<PartVersion>,
+    pub edits: Vec<BriefEdit>,
 }
 
-#[allow(dead_code)] // goes when the window moves to Send
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, PartialEq, Eq, Serialize)]
-#[serde(tag = "outcome", rename_all = "snake_case")]
-pub enum HandoverContinued {
-    Sent,
-    // Nothing was sent: these parts differ from what the person read.
-    Changed { changed: Vec<String> },
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreviewHandoverInput {
+    pub chat_id: String,
+    pub to: HandoverToInput,
+    pub edits: Vec<BriefEdit>,
+    /// Saved facts are picked by these words, as when the message is sent.
+    pub text: String,
+}
+
+/// One part of what would be sent.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Serialize)]
+pub struct HandoverPreviewSection {
+    /// An excerpt's ID goes into `edits`; the others' into `left_out`.
+    pub id: String,
+    pub group: HandoverGroup,
+    pub kind: String,
+    pub title: String,
+    pub body: String,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub original: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<BriefSource>,
+    /// To check before relying on it.
+    pub caution: bool,
+    /// The person rewrote it.
+    pub changed: bool,
+    pub removable: bool,
+    pub editable: bool,
+}
+
+impl HandoverPreviewSection {
+    fn excerpt(found: &BriefSection) -> Self {
+        Self {
+            id: found.id.clone(),
+            group: HandoverGroup::Chat,
+            kind: word(&found.kind),
+            title: found.title.clone(),
+            body: found.body.clone(),
+            original: found.original.clone(),
+            author: found.author.clone(),
+            at: Some(found.at.clone()).filter(|at| !at.is_empty()),
+            source: found.source.clone(),
+            caution: found.caution,
+            changed: found.original.is_some(),
+            removable: true,
+            editable: true,
+        }
+    }
+
+    fn fixed(section: &HandoverSection) -> Self {
+        Self {
+            id: section.id.clone(),
+            group: if section.removable {
+                HandoverGroup::Record
+            } else {
+                HandoverGroup::Always
+            },
+            kind: word(&section.kind),
+            title: section.title.clone(),
+            body: section.body.clone(),
+            original: None,
+            author: None,
+            at: None,
+            source: None,
+            caution: false,
+            changed: false,
+            removable: section.removable,
+            editable: false,
+        }
+    }
+}
+
+/// A kind under the word it is saved with.
+fn word(kind: &impl Serialize) -> String {
+    match serde_json::to_value(kind) {
+        Ok(serde_json::Value::String(word)) => word,
+        _ => String::new(),
+    }
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Serialize)]
+pub struct HandoverPreviewLeftOut {
+    pub section: HandoverPreviewSection,
+    pub why: BriefOmission,
+}
+
+/// What the destination would get. Reading it saves nothing.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Serialize)]
+pub struct HandoverPreviewView {
+    pub to: HandoverParty,
+    /// In the order they are sent.
+    pub sections: Vec<HandoverPreviewSection>,
+    /// Excerpts that are not sent.
+    pub left_out: Vec<HandoverPreviewLeftOut>,
+    pub more_left_out: bool,
+    pub room: BriefRoom,
+    /// Characters the excerpts are over what one message can carry.
+    pub over: usize,
+    /// The destination worked here before and starts fresh all the same.
+    pub returning: bool,
+    pub notes: Vec<String>,
+    /// Why sending would be refused as things stand.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocker: Option<HandoverRefusal>,
+    /// What keeps the destination's Harness from being used on this computer.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub needs: Option<chat_view::Problem>,
+    /// What the destination can still open, sent or not.
+    pub access: HandoverAccessView,
+}
+
+/// A sent message brought back for Edit.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Serialize)]
+pub struct HandoverTakenBack {
+    pub to: HandoverToInput,
+    pub text: String,
+    pub attachments: Vec<AttachmentInput>,
+    pub left_out: Vec<String>,
+    pub edits: Vec<BriefEdit>,
+}
+
+impl From<TakenBack> for HandoverTakenBack {
+    fn from(taken: TakenBack) -> Self {
+        let to = taken.to;
+        Self {
+            to: HandoverToInput {
+                agent_id: to.agent_id,
+                harness: to.harness,
+                account_id: to.account_id,
+                model: to.model,
+                effort: to.effort,
+                permission: to.permission,
+            },
+            text: taken.text,
+            attachments: taken
+                .files
+                .into_iter()
+                .map(AttachmentInput::from_content)
+                .collect(),
+            left_out: taken.left_out,
+            edits: taken.edits,
+        }
+    }
 }
 
 // The receipt can have won; a handoff that only waits for the program to end shows in
@@ -470,7 +584,11 @@ fn choices(
     })
 }
 
-fn stop_facts(workspace: &Workspace, chat_id: &str, harness: &str) -> Outcome<HandoverStopFacts> {
+pub(crate) fn stop_facts(
+    workspace: &Workspace,
+    chat_id: &str,
+    harness: &str,
+) -> Result<HandoverStopFacts, ticketd_core::Error> {
     let records = workspace.chat_release_records(chat_id)?;
     let harness = descriptor(harness);
     let sub_agents = records.sub_agents.len();
@@ -547,10 +665,10 @@ fn write_permission(workspace: &Workspace, chat_id: &str, to: &mut HandoverTo) -
     Ok(())
 }
 
-/// What the host is asked to begin. A blocker is asked again here, because the window
-/// may have read the choices a while ago, and so is what the destination's Harness
-/// lacks. A permission is always written down: without a choice it is the mode of that
-/// Harness that asks first.
+/// What a handoff is held with. A blocker is asked again here, because the window may
+/// have read the choices a while ago, and so is what the destination's Harness lacks. A
+/// permission is always written down: without a choice it is the mode of that Harness
+/// that asks first.
 fn begin_request(
     workspace: &Workspace,
     input: BeginHandoverInput,
@@ -564,10 +682,9 @@ fn begin_request(
         cancel_restart,
     } = input;
     let mut to = HandoverTo::from(to);
-    // Asking again for the handoff that is already open must answer with it.
-    let repeated = workspace
-        .open_chat_handover(&chat_id)?
-        .is_some_and(|open| open.request_id == request_id);
+    // Asking again for a handoff that was saved must answer with it, also when it has
+    // gone on since: an error would have the person send the message a second time.
+    let repeated = workspace.chat_handover_requested(&request_id)?;
     if !repeated && let Some(blocker) = blocker(workspace, &chat_id, &to, false)? {
         return Err(failed(blocker.sentence));
     }
@@ -584,49 +701,164 @@ fn begin_request(
     })
 }
 
-fn review(
+/// This computer's sign-in by its ID.
+type SignIn<'a> = &'a dyn Fn(Uuid) -> Option<CodexAccount>;
+
+/// The sign-in picked for the destination, from this computer's list. The Chat's own
+/// needs none.
+fn picked_account(
     workspace: &Workspace,
-    handover_id: &str,
-    live: impl FnOnce(&str) -> ChatLive,
-    account_name: AccountName<'_>,
-) -> Outcome<HandoverReviewView> {
-    let review = workspace.chat_handover_review(handover_id)?;
-    let handover = workspace.chat_handover(handover_id)?;
-    let chat = workspace.chat(&review.chat_id)?;
-    let (_, mut to) = handover_view::parties(workspace, &chat, &handover, account_name)?;
-    handover_view::label(&mut to, &chat, &live(&chat.id));
-    Ok(HandoverReviewView {
-        blocker: review.blocker.clone().map(HandoverRefusal::from),
-        review,
+    chat_id: &str,
+    to: &HandoverTo,
+    sign_in: SignIn<'_>,
+) -> Outcome<Option<CodexAccount>> {
+    let Some(wanted) = &to.account_id else {
+        return Ok(None);
+    };
+    if let Some(account) = wanted.parse().ok().and_then(sign_in) {
+        return Ok(Some(account));
+    }
+    let own = workspace.chat(chat_id)?.codex_account;
+    if own.is_some_and(|own| own.id.to_string() == *wanted) {
+        return Ok(None);
+    }
+    Err(failed(
+        "This Codex account is unavailable. Check Accounts in Settings.",
+    ))
+}
+
+/// The message and its choices as core saves them.
+fn send_request(
+    workspace: &Workspace,
+    input: SendHandoverInput,
+    known: &[Known],
+    sign_in: SignIn<'_>,
+) -> Outcome<SendHandover> {
+    let SendHandoverInput {
+        request_id,
+        chat_id,
         to,
-        draft: handover.draft,
-        draft_revision: 0,
-        parts: Vec::new(),
-        version: String::new(),
+        timing,
+        cancel_restart,
+        text,
+        attachments,
+        left_out,
+        edits,
+    } = input;
+    let held = BeginHandoverInput {
+        request_id,
+        chat_id,
+        to,
+        timing,
+        cancel_restart,
+    };
+    let begin = begin_request(workspace, held, known)?;
+    let account = picked_account(workspace, &begin.chat_id, &begin.to, sign_in)?;
+    let limit = if attachments.is_empty() {
+        0
+    } else {
+        workspace.attachment_upload_limit()?
+    };
+    let files = Chats::decode_message_attachments(&text, attachments, limit)?;
+    Ok(SendHandover {
+        begin,
+        text,
+        files,
+        left_out,
+        edits,
+        account,
     })
 }
 
-/// The window still drives a handoff by the old steps. Until it sends the message with
-/// the handoff, the steps that no longer exist refuse instead of doing something else.
-const NOT_MOVED: &str = "This step of a handoff is not available yet.";
+/// What the destination would get, without what the desktop reads besides core.
+fn preview(
+    workspace: &mut Workspace,
+    input: PreviewHandoverInput,
+    known: &[Known],
+    account_name: AccountName<'_>,
+    terminals: Option<Vec<HandoverTerminal>>,
+    services: Option<Vec<HandoverServiceView>>,
+) -> Outcome<HandoverPreviewView> {
+    let chat_id = input.chat_id;
+    let mut to = HandoverTo::from(input.to);
+    write_permission(workspace, &chat_id, &mut to)?;
+    let read = workspace.preview_chat_handover(&chat_id, &to, &input.edits, &input.text)?;
+    let chat = workspace.chat(&chat_id)?;
+    let review = read.review;
+    let mut destination = handover_view::destination(
+        workspace,
+        &review.destination,
+        &chat.harness,
+        chat.codex_account.as_ref(),
+        account_name,
+    )?;
+    // The sign-in that Harness is used with, where nobody picked one.
+    if destination.account.is_none() && destination.harness.id != chat.harness {
+        destination.account = known
+            .iter()
+            .find(|known| known.descriptor.key.as_str() == destination.harness.id)
+            .and_then(|known| known.usage.as_ref()?.account.clone());
+    }
+    let needs = known
+        .iter()
+        .filter(|_| destination.harness.id != chat.harness)
+        .find(|known| known.descriptor.key.as_str() == destination.harness.id)
+        .and_then(Known::needs);
+    // An excerpt's section in the review frames its words; the brief has them plain.
+    let excerpt = format!("handover:{}:", review.handover_id);
+    let sections = review
+        .sections
+        .iter()
+        .map(|section| {
+            section
+                .id
+                .strip_prefix(&excerpt)
+                .and_then(|id| read.brief.sections.iter().find(|found| found.id == id))
+                .map_or_else(
+                    || HandoverPreviewSection::fixed(section),
+                    HandoverPreviewSection::excerpt,
+                )
+        })
+        .collect();
+    Ok(HandoverPreviewView {
+        to: destination,
+        sections,
+        left_out: read
+            .brief
+            .left_out
+            .iter()
+            .map(|left| HandoverPreviewLeftOut {
+                section: HandoverPreviewSection::excerpt(&left.section),
+                why: left.why,
+            })
+            .collect(),
+        more_left_out: read.brief.more_left_out,
+        room: read.brief.room,
+        over: review.over,
+        returning: review.returning,
+        notes: review.notes,
+        blocker: review.blocker.map(HandoverRefusal::from),
+        needs,
+        access: handover_access::view(Some(read.access), terminals, services),
+    })
+}
 
 impl Chats {
     /// Reads the Workspace off the async threads, with this computer's sign-in names.
     async fn handover_work<T: Send + 'static>(
         self: &Arc<Self>,
-        work: impl FnOnce(&Workspace, AccountName<'_>) -> Outcome<T> + Send + 'static,
+        work: impl FnOnce(&mut Workspace, AccountName<'_>) -> Outcome<T> + Send + 'static,
     ) -> Outcome<T> {
         let chats = Arc::clone(self);
         blocking(move || {
-            let workspace = chats.workspace()?;
-            work(&workspace, &|id| {
+            let mut workspace = chats.workspace()?;
+            work(&mut workspace, &|id| {
                 cached_local_codex_name(&chats.codex_accounts, id)
             })
         })
         .await
         .map_err(|error| failed(error.to_string()))?
     }
-
     /// Every Harness as this computer last saw it, under its own sign-in.
     fn known_harnesses(&self, host: &ChatHost) -> Vec<Known> {
         let monitor = host.monitor();
@@ -663,34 +895,112 @@ impl Chats {
         .await
     }
 
-    pub(crate) async fn begin_handover(
+    pub(crate) async fn preview_handover(
         self: &Arc<Self>,
-        input: BeginHandoverInput,
+        input: PreviewHandoverInput,
+        terminals: Option<Vec<HandoverTerminal>>,
+        services: Option<Vec<HandoverServiceView>>,
+    ) -> Outcome<HandoverPreviewView> {
+        let host = self.host_async().await?;
+        let known = self.known_harnesses(&host);
+        self.handover_work(move |workspace, names| {
+            preview(workspace, input, &known, names, terminals, services)
+        })
+        .await
+    }
+
+    /// Tells the Chat's views after a step that is already saved. A failure here must
+    /// not read as a failed step: the person would send the message again.
+    async fn told(chat_id: &str, host: &ChatHost) {
+        log_failure(
+            Some(chat_id),
+            "show the handoff",
+            host.notify_changed(chat_id).await.map_err(Into::into),
+        );
+    }
+
+    /// Saves the message with its handoff and answers with the handoff's ID. The Chat
+    /// host takes every step after that.
+    pub(crate) async fn send_handover(
+        self: &Arc<Self>,
+        input: SendHandoverInput,
     ) -> Outcome<String> {
         let host = self.host_async().await?;
         let known = self.known_harnesses(&host);
-        let request = self
-            .handover_work(move |workspace, _| begin_request(workspace, input, &known))
-            .await?;
-        let chat_id = request.chat_id.clone();
-        let stops = request.timing == HandoverTiming::Stop;
         let chats = Arc::clone(self);
-        // Held with no message, so nothing can be sent from it.
-        let id = blocking(move || {
-            let mut workspace = chats.workspace()?;
-            let id = workspace.begin_chat_handover(&request)?.id;
-            workspace.hold_chat_handover(&id, HandoverWait::Reopened, None)?;
-            Ok::<_, ChatFailure>(id)
-        })
-        .await
-        .map_err(|error| failed(error.to_string()))??;
-        host.notify_changed(&chat_id).await?;
-        if stops {
-            host.take_over_now(&id).await?;
-        }
-        Ok(id)
+        let request = self
+            .handover_work(move |workspace, _| {
+                send_request(workspace, input, &known, &|id| {
+                    cached_local_codex_accounts(&chats.codex_accounts)
+                        .and_then(|accounts| accounts.binding(id).ok().flatten())
+                })
+            })
+            .await?;
+        let chat_id = request.begin.chat_id.clone();
+        let sent = host.send_handover(request).await?;
+        Self::told(&chat_id, &host).await;
+        Ok(sent.id)
     }
 
+    pub(crate) async fn take_over_now(self: &Arc<Self>, handover_id: &str) -> Outcome<()> {
+        let host = self.host_async().await?;
+        let taken = host.take_over_now(handover_id).await?;
+        Self::told(&taken.chat_id, &host).await;
+        Ok(())
+    }
+
+    pub(crate) async fn start_handover(self: &Arc<Self>, handover_id: &str) -> Outcome<()> {
+        let host = self.host_async().await?;
+        let started = host.start_handover(handover_id).await?;
+        Self::told(&started.chat_id, &host).await;
+        Ok(())
+    }
+
+    pub(crate) async fn take_back_handover(
+        self: &Arc<Self>,
+        handover_id: &str,
+    ) -> Outcome<HandoverTakenBack> {
+        let host = self.host_async().await?;
+        let taken = host.take_back_handover(handover_id).await?;
+        Self::told(&taken.chat_id, &host).await;
+        Ok(taken.into())
+    }
+
+    pub(crate) async fn handover_sent(
+        self: &Arc<Self>,
+        handover_id: String,
+    ) -> Outcome<Vec<HandoverSent>> {
+        self.handover_work(move |workspace, _| Ok(workspace.chat_handover_sent(&handover_id)?))
+            .await
+    }
+
+    /// A handoff sent with its message, as the window sends one.
+    #[cfg(test)]
+    pub(crate) async fn send_handoff(
+        self: &Arc<Self>,
+        input: BeginHandoverInput,
+        text: &str,
+    ) -> Outcome<String> {
+        let BeginHandoverInput {
+            request_id,
+            chat_id,
+            to,
+            timing,
+            cancel_restart,
+        } = input;
+        self.send_handover(SendHandoverInput {
+            request_id,
+            chat_id,
+            to,
+            timing,
+            cancel_restart,
+            text: text.into(),
+            attachments: Vec::new(),
+            left_out: Vec::new(),
+            edits: Vec::new(),
+        })
+        .await
+    }
     pub(crate) async fn check_handover(self: &Arc<Self>, chat_id: &str) -> Outcome<HandoverCheck> {
         let release = self.host_async().await?.check_handover(chat_id).await?;
         Ok(HandoverCheck {
@@ -719,81 +1029,6 @@ impl Chats {
         Ok(())
     }
 
-    pub(crate) async fn handover_review(
-        self: &Arc<Self>,
-        handover_id: String,
-    ) -> Outcome<HandoverReviewView> {
-        let host = self.host_async().await?;
-        self.handover_work(move |workspace, names| {
-            review(workspace, &handover_id, |chat| host.live_for(chat), names)
-        })
-        .await
-    }
-
-    /// A handoff sent with its message, which is how tests hand a Chat over until the
-    /// window does.
-    #[cfg(test)]
-    pub(crate) async fn send_handoff(
-        self: &Arc<Self>,
-        input: BeginHandoverInput,
-        text: &str,
-    ) -> Outcome<String> {
-        let begin = {
-            let workspace = self.workspace()?;
-            begin_request(&workspace, input, &[])?
-        };
-        let sent = self
-            .host()?
-            .send_handover(ticketd_core::SendHandover {
-                begin,
-                text: text.into(),
-                files: Vec::new(),
-                left_out: Vec::new(),
-                edits: Vec::new(),
-                account: None,
-            })
-            .await?;
-        Ok(sent.id)
-    }
-
-    pub(crate) async fn save_handover_draft(
-        self: &Arc<Self>,
-        _handover_id: String,
-        _text: String,
-    ) -> Outcome<i64> {
-        Err(failed(NOT_MOVED))
-    }
-
-    pub(crate) async fn handover_draft(
-        self: &Arc<Self>,
-        _handover_id: String,
-    ) -> Outcome<HandoverDraftView> {
-        Err(failed(NOT_MOVED))
-    }
-
-    pub(crate) async fn add_handover_draft_files(
-        self: &Arc<Self>,
-        _handover_id: String,
-        _attachments: Vec<AttachmentInput>,
-    ) -> Outcome<HandoverDraftView> {
-        Err(failed(NOT_MOVED))
-    }
-
-    pub(crate) async fn remove_handover_draft_file(
-        self: &Arc<Self>,
-        _handover_id: String,
-        _file_id: String,
-    ) -> Outcome<HandoverDraftView> {
-        Err(failed(NOT_MOVED))
-    }
-
-    pub(crate) async fn change_handover_destination(
-        self: &Arc<Self>,
-        _input: ChangeHandoverInput,
-    ) -> Outcome<()> {
-        Err(failed(NOT_MOVED))
-    }
-
     pub(crate) async fn stop_handover_work(
         self: &Arc<Self>,
         chat_id: &str,
@@ -805,13 +1040,5 @@ impl Chats {
             outstanding: release.outstanding.iter().map(Into::into).collect(),
             lost_turn: release.lost_turn,
         })
-    }
-
-    pub(crate) async fn continue_handover(
-        self: &Arc<Self>,
-        _input: ContinueHandoverInput,
-        _access_now: Vec<PartVersion>,
-    ) -> Outcome<HandoverContinued> {
-        Err(failed(NOT_MOVED))
     }
 }

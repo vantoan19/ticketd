@@ -856,6 +856,11 @@ pub struct ChatState {
     /// They are on another Harness than their profile names, in this Chat only.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub for_this_chat_only: bool,
+    #[cfg_attr(test, ts(optional, type = "number"))]
+    /// Present in a Chat that was handed over: how many messages came since, which is
+    /// all a fresh session is given by itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub messages_since_handover: Option<usize>,
     #[cfg_attr(test, ts(optional))]
     /// The earlier Chat and message this Chat branched from.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1266,6 +1271,8 @@ pub struct Surroundings {
     pub handover: Option<Box<HandoverState>>,
     /// Who an accepted handoff left responsible.
     pub handed_to: Option<ticketd_core::ChatResponsible>,
+    /// Read only for an open Chat, for its fresh-session dialog.
+    pub messages_since_handover: Option<usize>,
     /// Replies that wait; an open handoff carries them itself.
     pub waiting_replies: Vec<WaitingReplyView>,
 }
@@ -3941,6 +3948,7 @@ pub(crate) fn chat_state_changed(prev: &ChatState, next: &ChatState) -> bool {
         waiting_replies: p_waiting_replies,
         agent_name: p_agent_name,
         for_this_chat_only: p_for_this_chat_only,
+        messages_since_handover: p_messages_since_handover,
         continued_from: p_continued_from,
         editable_message_ids: p_editable_message_ids,
         problem: p_problem,
@@ -3986,6 +3994,7 @@ pub(crate) fn chat_state_changed(prev: &ChatState, next: &ChatState) -> bool {
         waiting_replies: n_waiting_replies,
         agent_name: n_agent_name,
         for_this_chat_only: n_for_this_chat_only,
+        messages_since_handover: n_messages_since_handover,
         continued_from: n_continued_from,
         editable_message_ids: n_editable_message_ids,
         problem: n_problem,
@@ -4033,6 +4042,7 @@ pub(crate) fn chat_state_changed(prev: &ChatState, next: &ChatState) -> bool {
         || p_waiting_replies != n_waiting_replies
         || p_agent_name != n_agent_name
         || p_for_this_chat_only != n_for_this_chat_only
+        || p_messages_since_handover != n_messages_since_handover
         || p_continued_from != n_continued_from
         || p_editable_message_ids != n_editable_message_ids
         || p_problem != n_problem
@@ -4891,6 +4901,7 @@ pub fn chat_state(
             .handed_to
             .as_ref()
             .is_some_and(|owner| owner.for_this_chat_only),
+        messages_since_handover: around.messages_since_handover,
         continued_from: around.continued_from.clone(),
         editable_message_ids: around.editable_message_ids.clone(),
         storage_problem,
@@ -5163,7 +5174,7 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
                 .agent
                 .as_ref()
                 .map_or(&handover.to.harness.name, |agent| &agent.name),
-            refused: handover.refusal.is_some(),
+            waits: handover.waits.is_some(),
         }),
     });
     if status.rank == Rank::Idle
@@ -5260,10 +5271,7 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         planning: false,
         handoff_waits: status.rank == Rank::Question
             && around.handover.as_deref().is_some_and(|handover| {
-                matches!(
-                    handover.phase,
-                    HandoverPhase::Review | HandoverPhase::Unknown
-                )
+                handover.waits.is_some() || handover.phase == HandoverPhase::Unknown
             }),
         first_ticket_title: around.links.iter().find_map(|link| match link {
             LinkedRecord::Ticket { title, .. } => Some(title.clone()),

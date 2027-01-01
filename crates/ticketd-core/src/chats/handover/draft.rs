@@ -45,6 +45,25 @@ pub(super) fn discard_files(connection: &Connection, handover_id: &str) -> Resul
 }
 
 impl Workspace {
+    /// A file of the Chat's open handover, for the person's own window. An Agent's
+    /// reads go through `chat_attachment_content`, which never sees these.
+    pub(crate) fn open_handover_file(
+        &self,
+        chat_id: &str,
+        file_id: &str,
+    ) -> Result<Option<ChatAttachmentContent>, Error> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT f.name, f.media_type, f.bytes FROM chat_handover_files f
+                 JOIN chat_handovers h ON h.id = f.handover_id
+                 WHERE h.chat_id = ?1 AND f.id = ?2 AND h.settled_at IS NULL",
+                [chat_id, file_id],
+                attachments::read_content,
+            )
+            .optional()?)
+    }
+
     /// The files of a handover's message, until it is accepted.
     pub fn chat_handover_files(&self, handover_id: &str) -> Result<Vec<ChatAttachment>, Error> {
         crate::read_scope::run(&self.connection, |connection| {
