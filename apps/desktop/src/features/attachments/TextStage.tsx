@@ -382,6 +382,7 @@ function TextLines({
   );
   const appliedLayout = useRef(layoutKey);
   const appliedLog = useRef({ start: scope.logStart, lines: lines.length });
+  const openAtEnd = useRef(scope.logStart !== undefined && scope.partial);
   const heights = useMemo(() => {
     if (measured?.key !== layoutKey) return estimates;
     const result = Float64Array.from(estimates);
@@ -571,7 +572,11 @@ function TextLines({
     if (prepended) reveal.current = null;
     // The first width measurement replaces the initial wrap estimate. A link
     // takes precedence over restoring the top line of that provisional layout.
-    if (
+    if (openAtEnd.current && !lineJump) {
+      if (!size.width || !size.height) return;
+      openAtEnd.current = false;
+      stage.scrollTop = Math.max(0, stage.scrollHeight - stage.clientHeight);
+    } else if (
       lineJump &&
       lastJump.current !== lineJump &&
       selectedLine !== undefined &&
@@ -602,6 +607,7 @@ function TextLines({
     selectedLine,
     lines.length,
     scope.logStart,
+    size.height,
     size.width,
   ]);
 
@@ -777,7 +783,7 @@ function TextLines({
           }
         >
           <DesktopIcon name="Info" />
-          <span>{note}</span>
+          {note}
           {showEarlier}
         </div>
       )}
