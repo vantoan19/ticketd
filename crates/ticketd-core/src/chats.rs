@@ -4693,7 +4693,7 @@ impl Workspace {
 
     /// One immediate transaction: records and their change entries commit together or not at all.
     pub(crate) fn chat_write<T>(
-        &mut self,
+        &self,
         write: impl FnOnce(&Connection) -> Result<T, Error>,
     ) -> Result<T, Error> {
         if self.connection.is_autocommit() {
@@ -6953,7 +6953,9 @@ impl Workspace {
                 dispatch,
                 ChatDispatch::Direct(ChatSubmissionIntent::NewTurn)
             ) && handover::is_unsent_opening(connection, chat_id, message_id)?;
-            if !opening {
+            if opening {
+                self.require_chat_handover_context(chat_id, message_id)?;
+            } else {
                 handover::require_unheld(connection, chat_id)?;
             }
             review_handoff::require_original_session(connection, &chat, message_id)?;

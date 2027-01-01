@@ -156,6 +156,12 @@ pub struct ChatPromptAdmission {
     start_pending: AtomicBool,
     /// The handover whose own message this is, so its first write passes the hold.
     handover: OnceLock<String>,
+    handover_context: OnceLock<HandoverContext>,
+}
+
+struct HandoverContext {
+    workspace: WorkspaceOpener,
+    message: String,
 }
 
 impl ChatPromptAdmission {
@@ -187,6 +193,7 @@ impl ChatPromptAdmission {
             session,
             start_pending: AtomicBool::new(starts_turn),
             handover: OnceLock::new(),
+            handover_context: OnceLock::new(),
         });
         if let Some((lead, _)) = &input.marks.lead {
             let advisers = &mut stops.chats.entry(lead.clone()).or_default().advisers;
@@ -203,7 +210,42 @@ impl ChatPromptAdmission {
         self
     }
 
+    pub(crate) fn with_handover_context(
+        self: Arc<Self>,
+        workspace: WorkspaceOpener,
+        message: String,
+    ) -> Arc<Self> {
+        let _ = self
+            .handover_context
+            .set(HandoverContext { workspace, message });
+        self
+    }
+
+    fn require_handover_context(&self) -> Result<(), crate::Refusal> {
+        // A later Steer has its own context checks. This guard covers just the opening.
+        if self.start_pending.load(Ordering::Relaxed)
+            && let Some(context) = self.handover_context.get()
+        {
+            let workspace =
+                (context.workspace)().map_err(|_| crate::Refusal::HandoverContextUnavailable)?;
+            workspace
+                .require_chat_handover_context(&self.chat, &context.message)
+                .map_err(|error| match error {
+                    ticketd_core::Error::HandoverWaits {
+                        why: ticketd_core::HandoverWait::Gone,
+                        ..
+                    } => crate::Refusal::HandoverDestinationGone,
+                    ticketd_core::Error::HandoverWaits { .. } => {
+                        crate::Refusal::HandoverContextChanged
+                    }
+                    _ => crate::Refusal::HandoverContextUnavailable,
+                })?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn check(&self) -> Result<(), crate::Refusal> {
+        self.require_handover_context()?;
         let mut stops = self.lifecycle.advice_stops();
         self.validate(&stops)?;
         self.unheld(&stops)?;
@@ -214,6 +256,7 @@ impl ChatPromptAdmission {
     /// A hold is checked here and not at the first byte: once a Harness's protocol
     /// state holds a message, it goes out and its real delivery is recorded.
     pub(crate) fn before_prepare(&self) -> Result<(), crate::Refusal> {
+        self.require_handover_context()?;
         let stops = self.lifecycle.advice_stops();
         self.validate(&stops)?;
         self.unheld(&stops)

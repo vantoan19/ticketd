@@ -827,3 +827,78 @@ fn a_plan_left_out_stays_out_of_later_openings_after_reopening() {
         f.workspace = Workspace::open(f.dir.path().join("workspace.sqlite3")).unwrap();
     }
 }
+
+#[test]
+fn the_opening_waits_if_memory_or_agent_is_revoked_during_harness_start() {
+    use ticketd_core::{Addressing, MemoryScope, NewAgentMemory};
+
+    for removed_agent in [false, true] {
+        let mut f = fixture();
+        let memory = f
+            .workspace
+            .save_agent_memory(
+                &f.reviewer,
+                NewAgentMemory {
+                    text: "REVOKED-MARKER about duplicate charges".into(),
+                    scope: MemoryScope::AllProjects,
+                    source: None,
+                },
+            )
+            .unwrap();
+        let id = send(&mut f, "sent");
+        f.workspace.record_chat_release(&id).unwrap();
+        let opening = claim(&mut f, &id, "claim");
+        let Addressing::Addressed(input) =
+            f.workspace.address_chat_input(&f.chat, &opening).unwrap()
+        else {
+            panic!("opening is addressed while context is valid");
+        };
+        assert!(
+            input
+                .sections
+                .iter()
+                .any(|s| s.body.contains("REVOKED-MARKER"))
+        );
+        let mut other = Workspace::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+        if removed_agent {
+            other.delete_automation_agent(&f.reviewer).unwrap();
+        } else {
+            other.forget_agent_memory(&memory.id).unwrap();
+        }
+        assert!(matches!(
+            f.workspace.address_chat_input(&f.chat, &opening).unwrap(),
+            Addressing::Held { .. }
+        ));
+        assert!(matches!(
+            f.workspace.record_chat_dispatch(
+                &f.chat,
+                &opening,
+                "opening",
+                ChatDispatch::Direct(ChatSubmissionIntent::NewTurn),
+                None,
+            ),
+            Err(Error::HandoverWaits { .. })
+        ));
+        assert_eq!(f.phase(&id), HandoverPhase::Starting);
+        f.workspace.record_chat_release(&id).unwrap();
+        f.workspace
+            .return_chat_handover(&id, HandoverWait::Changed, Some("Context changed."))
+            .unwrap();
+        assert_eq!(f.workspace.chat_handover(&id).unwrap().draft, WORDS);
+        if !removed_agent {
+            f.workspace.start_chat_handover(&id).unwrap();
+            let opening = claim(&mut f, &id, "rechecked");
+            let Addressing::Addressed(input) =
+                f.workspace.address_chat_input(&f.chat, &opening).unwrap()
+            else {
+                panic!("opening is ready after Start");
+            };
+            assert!(
+                input
+                    .sections
+                    .iter()
+                    .all(|s| !s.body.contains("REVOKED-MARKER"))
+            );
+        }
+    }
+}

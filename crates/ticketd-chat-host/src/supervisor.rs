@@ -942,7 +942,11 @@ pub(crate) async fn bounded_close(handle: &dyn HarnessRuntime) -> Option<String>
 fn prompt_admission_refused(refusal: &Refusal) -> bool {
     matches!(
         refusal,
-        Refusal::AutomationPromptNotAllowed | Refusal::AutomationPromptOwnershipUnavailable
+        Refusal::AutomationPromptNotAllowed
+            | Refusal::AutomationPromptOwnershipUnavailable
+            | Refusal::HandoverDestinationGone
+            | Refusal::HandoverContextChanged
+            | Refusal::HandoverContextUnavailable
     )
 }
 
@@ -4638,6 +4642,7 @@ impl Supervisor {
         let prepare_chat = chat.clone();
         let prepare_id = message_id.to_owned();
         let prepare_attempt = attempt.clone();
+        let opener = self.open_workspace.clone();
         let allows_images = handle.supports_steer_image_input() != Some(false);
         let stop_revision = self.stop_revision;
         let addressing = if reviewed {
@@ -4701,7 +4706,11 @@ impl Supervisor {
                     handover.as_ref().map(|(_, stop_epoch)| *stop_epoch),
                 );
                 let chat_admission = match &handover {
-                    Some((handover, _)) => chat_admission.map(|input| input.for_handover(handover)),
+                    Some((handover, _)) => chat_admission.map(|input| {
+                        input
+                            .for_handover(handover)
+                            .with_handover_context(opener, prepare_id.clone())
+                    }),
                     None => chat_admission,
                 };
                 if chat_admission.is_none() {
@@ -4852,6 +4861,10 @@ impl Supervisor {
             }
             // The hold landed during preparation: the input stays queued.
             Err(HostError::Core(Error::ChatHandoverPending(_))) => {
+                return DispatchProgress::Finished;
+            }
+            Err(HostError::Core(Error::HandoverWaits { why, message })) => {
+                self.end_opening(why, Some(message));
                 return DispatchProgress::Finished;
             }
             Err(HostError::Core(error)) => {
