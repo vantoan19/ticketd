@@ -2176,6 +2176,53 @@ fn planning_reuses_one_chat_and_only_publishes_finished_suggestions() {
 }
 
 #[test]
+fn a_planning_turn_sends_its_own_message_and_no_other() {
+    use ticketd_core::{NewChat, today::PlanningHelper};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = Workspace::open(dir.path().join("planning.sqlite3")).unwrap();
+    let chat = ws
+        .planning_chat(
+            NaiveDate::from_ymd_opt(2026, 12, 29).unwrap(),
+            &PlanningHelper::App { id: "codex".into() },
+            NewChat {
+                title: Some("Plan for Tuesday".into()),
+                harness: "codex".into(),
+                execution_folder: dir.path().to_string_lossy().into_owned(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap()
+        .id;
+    let first = ws.begin_planning_turn(&chat).unwrap();
+    let missed = ws
+        .save_planning_prompt(&chat, &first, "Suggest three things")
+        .unwrap();
+    ws.finish_planning_turn(&first, "stopped").unwrap();
+    assert_eq!(
+        ws.record_automation_chat_submission(&chat, &first, &missed.id, "late")
+            .unwrap(),
+        None,
+        "a Turn that is over sends nothing"
+    );
+
+    let second = ws.begin_planning_turn(&chat).unwrap();
+    let prompt = ws
+        .save_planning_prompt(&chat, &second, "Suggest two things")
+        .unwrap();
+    assert!(
+        ws.record_automation_chat_submission(&chat, &second, &missed.id, "other")
+            .is_err()
+    );
+    let sent = ws
+        .record_automation_chat_submission(&chat, &second, &prompt.id, "own")
+        .unwrap()
+        .unwrap();
+    assert_eq!((sent.id, sent.attempts.len()), (prompt.id, 1));
+}
+
+#[test]
 fn weekday_suggestions_are_opt_in_and_consider_the_whole_day() {
     use ticketd_core::today::{PlanningHelper, PlanningSettings};
     let dir = tempfile::tempdir().unwrap();

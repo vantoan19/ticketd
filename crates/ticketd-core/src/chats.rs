@@ -4162,6 +4162,40 @@ fn owns_running_chat(connection: &Connection, chat_id: &str, run_id: &str) -> Re
     )?)
 }
 
+/// Whether this owner of an unattended Chat may still send in it. A planning Turn
+/// belongs to no run: it owns its Chat while its claim holds.
+fn unattended_owns(connection: &Connection, chat_id: &str, owner: &str) -> Result<bool, Error> {
+    if crate::today::is_planning_claim(owner) {
+        crate::today::planning_owns(connection, chat_id, owner)
+    } else {
+        owns_running_chat(connection, chat_id, owner)
+    }
+}
+
+/// The one message this owner of an unattended Chat may send.
+fn unattended_prompt(
+    connection: &Connection,
+    chat_id: &str,
+    owner: &str,
+) -> Result<Option<String>, Error> {
+    if crate::today::is_planning_claim(owner) {
+        return Ok(connection
+            .query_row(
+                "SELECT json_extract(outcome, '$') FROM request_outcomes
+                 WHERE id = ?1 AND json_extract(request, '$.operation') = 'save_chat_input'
+                     AND json_extract(request, '$.chat_id') = ?2
+                     AND json_extract(request, '$.input_source') = 'planning_prompt'",
+                params![owner, chat_id],
+                |row| row.get(0),
+            )
+            .optional()?);
+    }
+    Ok(match automation_prompt_receipt(connection, chat_id)? {
+        Some(AutomationPromptReceipt::Marked(id)) => Some(id),
+        _ => None,
+    })
+}
+
 fn set_aside_input(
     connection: &Connection,
     chat_id: &str,
@@ -6164,11 +6198,7 @@ impl Workspace {
 
     /// Whether the unattended Prompt can still dispatch under this claim.
     pub fn unattended_chat_owned_by_run(&self, chat_id: &str, run_id: &str) -> Result<bool, Error> {
-        if crate::today::is_planning_claim(run_id) {
-            self.planning_has_claim(chat_id, run_id)
-        } else {
-            self.automation_chat_owned_by_run(chat_id, run_id)
-        }
+        unattended_owns(&self.connection, chat_id, run_id)
     }
 
     /// Whether the Prompt can still be dispatched for this running owner.
@@ -6846,14 +6876,11 @@ impl Workspace {
     ) -> Result<Option<ChatDispatchReceipt>, Error> {
         self.chat_write(|connection| {
             let from_queue = matches!(dispatch, ChatDispatch::Queued(_));
-            if let ChatDispatch::Automation(run_id) = dispatch {
-                if !owns_running_chat(connection, chat_id, run_id)? {
+            if let ChatDispatch::Automation(owner) = dispatch {
+                if !unattended_owns(connection, chat_id, owner)? {
                     return Ok(None);
                 }
-                if !matches!(
-                    automation_prompt_receipt(connection, chat_id)?,
-                    Some(AutomationPromptReceipt::Marked(id)) if id == message_id
-                ) {
+                if unattended_prompt(connection, chat_id, owner)?.as_deref() != Some(message_id) {
                     return Err(invalid("only the Automation Prompt can be submitted"));
                 }
             } else {

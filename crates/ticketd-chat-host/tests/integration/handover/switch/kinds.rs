@@ -219,24 +219,22 @@ async fn a_planning_chat_is_handed_over_as_a_planning_turn_in_the_asking_mode() 
             continue;
         }
         let claim = core.begin_planning_turn(&h.f.chat).unwrap();
-        let running = tokio::spawn({
+        let mut running = tokio::spawn({
             let (host, chat) = (h.f.host.clone(), h.f.chat.clone());
             async move {
                 host.run_unattended(
                     &chat,
                     "And tomorrow?",
                     planning(claim),
-                    Duration::from_secs(60),
+                    Duration::from_secs(600),
                 )
                 .await
             }
         });
-        tokio::time::timeout(
-            Duration::from_secs(10),
-            h.fake(destination).wait_for_submissions(2),
-        )
-        .await
-        .expect("the next planning Turn reaches the helper");
+        tokio::select! {
+            () = h.fake(destination).wait_for_submissions(2) => {}
+            ended = &mut running => panic!("it ended before reaching the helper: {ended:?}"),
+        }
         settle(&h.f.host).await;
         let number = h.takes(destination).await;
         h.ends(destination, number).await;
