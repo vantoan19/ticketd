@@ -4399,6 +4399,41 @@ test("Switch Harness on the usage limit card labels and focuses the destination 
   expect(box.placeholder).toBe("Message Codex");
 });
 
+test("the interrupted Turn card offers a switch and prepares a continuation draft", async () => {
+  await open(
+    one(
+      {
+        id: "c1",
+        title: "Retries",
+        harness: { id: "codex", name: "Codex" },
+        activity: "interrupted",
+        problem: {
+          kind: "failed",
+          title: "Turn interrupted",
+          message: "Work already saved is kept.",
+          past: true,
+        },
+      },
+      [youSaid],
+    ),
+  );
+  const card = await screen.findByRole("alert");
+  expect(
+    card.querySelector('[data-slot="alert-description"]')?.textContent,
+  ).toBe("Work already saved is kept.");
+  await within(card).findByRole("button", { name: "Check again" });
+  await within(card).findByRole("button", { name: "Switch Harness" });
+  openMenu("Switch Harness");
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: /^Claude Code/ }),
+  );
+  const box = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message Claude Code",
+  });
+  await waitFor(() => expect(document.activeElement).toBe(box));
+  expect(box.value).toBe("Continue from where you stopped.");
+});
+
 test("Switch Harness from Chat actions labels the keyboard-selected destination until canceled", async () => {
   await open(
     one(

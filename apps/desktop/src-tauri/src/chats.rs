@@ -7331,7 +7331,10 @@ impl Chats {
                 result => result?,
             }
         }
-        if let Some(turn) = tracker.failed_turn() {
+        if let Some(turn) = tracker
+            .failed_turn()
+            .or_else(|| tracker.interrupted_turn().map(|(turn, _)| turn))
+        {
             // A sign-in the probe cannot see is not shown to be in order by it.
             let signed_out = matches!(
                 TurnEnding::of(turn),

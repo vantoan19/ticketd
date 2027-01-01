@@ -6108,11 +6108,8 @@ async fn a_message_whose_session_did_not_open_is_back_in_the_queue() {
     assert_eq!(f.submitted(), ["first"], "nothing is resent automatically");
 }
 
-/// N4: losing the harness mid-turn is told once, by the transcript's marker ("whether
-/// this turn finished is unknown"), not again by an error card claiming the turn is
-/// not complete.
 #[tokio::test(start_paused = true)]
-async fn contact_lost_mid_turn_is_told_once() {
+async fn contact_lost_mid_turn_offers_recovery_without_claiming_failure() {
     let f = Fixture::new().await;
     let id = f.chat().await;
     f.wait_for_turn(&id, ChatTurnState::Active).await;
@@ -6133,10 +6130,16 @@ async fn contact_lost_mid_turn_is_told_once() {
         .filter(|item| matches!(item, Item::Marker { message: Some(text), .. } if text.starts_with("Contact with")))
         .count();
     assert_eq!(markers, 1);
-    assert_eq!(
-        opened.snapshot.chat.problem.map(|problem| problem.kind),
-        None
-    );
+    assert_eq!(opened.snapshot.chat.activity, "interrupted");
+    let problem = opened
+        .snapshot
+        .chat
+        .problem
+        .expect("interrupted Turn recovery card");
+    assert_eq!(problem.kind, ChatProblemKind::Failed);
+    assert_eq!(problem.title, "Turn interrupted");
+    assert!(problem.past);
+    assert!(!problem.blocks_send);
 }
 
 /// L9: a Chat's folder that goes missing, or comes back, is seen when ticketd checks
