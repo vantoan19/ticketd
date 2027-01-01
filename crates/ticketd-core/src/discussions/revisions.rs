@@ -249,7 +249,7 @@ impl Asked {
     pub(crate) fn result(&self, conn: &Connection) -> Result<Option<Option<String>>, Error> {
         Ok(match self.recorded(conn)? {
             Some(Recorded::Result(version)) => Some(version),
-            _ => None,
+            Some(Recorded::Draft(_)) | None => None,
         })
     }
 

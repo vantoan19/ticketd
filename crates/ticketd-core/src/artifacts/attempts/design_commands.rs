@@ -536,7 +536,7 @@ pub(super) fn judge(
                         .participant_id
                         .as_deref()
                         .map(|participant| ParticipantKey::parse(participant).agent_id.to_owned()),
-                    _ => request.sent_to().map(str::to_owned),
+                    Asking::Send(_) | Asking::Request(_) => request.sent_to().map(str::to_owned),
                 },
                 stopped: request.withdrawn(tx)?,
                 answered: request.result(tx)?.is_some(),
@@ -894,7 +894,7 @@ impl Workspace {
         });
         let missing = match self.artifact_design(artifact_id, Some(&start))? {
             ArtifactDesignStatus::Ready { design } => design.missing.unwrap_or_default(),
-            _ => Vec::new(),
+            ArtifactDesignStatus::None | ArtifactDesignStatus::Invalid { .. } => Vec::new(),
         };
         Ok(DesignOpened {
             missing,
@@ -965,7 +965,13 @@ impl Workspace {
                     )
                 }
                 FileLocator::HtmlPassage { page, quote, .. } => (on_page(&page), Some(quote), None),
-                _ => (
+                FileLocator::Whole
+                | FileLocator::ImageRegion { .. }
+                | FileLocator::PdfRegion { .. }
+                | FileLocator::Time { .. }
+                | FileLocator::Slide { .. }
+                | FileLocator::Cells { .. }
+                | FileLocator::Unread { .. } => (
                     pinned.artifact.and_then(|spot| on_page(&spot.member)),
                     None,
                     None,

@@ -151,7 +151,13 @@ impl Workspace {
                 DesignEdit::Text { file, digest, .. } | DesignEdit::Value { file, digest, .. } => {
                     (file, digest)
                 }
-                _ => continue,
+                DesignEdit::Move { .. }
+                | DesignEdit::SectionTitle { .. }
+                | DesignEdit::NoteText { .. }
+                | DesignEdit::AddSection { .. }
+                | DesignEdit::AddNote { .. }
+                | DesignEdit::RemoveSection { .. }
+                | DesignEdit::RemoveNote { .. } => continue,
             };
             let member = members
                 .iter()

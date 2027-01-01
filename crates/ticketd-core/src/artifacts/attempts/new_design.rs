@@ -352,10 +352,16 @@ fn link_records(
     agent: &str,
 ) -> Result<(), Error> {
     for link in links {
-        let query = match link.kind {
-            ChatLinkKind::Ticket => "SELECT reference FROM tickets WHERE id = ?1 AND NOT trashed",
-            ChatLinkKind::Plan => "SELECT id FROM plans WHERE id = ?1",
-            ChatLinkKind::Document => "SELECT id FROM documents WHERE id = ?1 AND NOT trashed",
+        let (query, owned_by): (_, fn(String) -> ArtifactOwner) = match link.kind {
+            ChatLinkKind::Ticket => (
+                "SELECT reference FROM tickets WHERE id = ?1 AND NOT trashed",
+                ArtifactOwner::Ticket,
+            ),
+            ChatLinkKind::Plan => ("SELECT id FROM plans WHERE id = ?1", ArtifactOwner::Plan),
+            ChatLinkKind::Document => (
+                "SELECT id FROM documents WHERE id = ?1 AND NOT trashed",
+                ArtifactOwner::Document,
+            ),
             ChatLinkKind::Project => continue,
         };
         let Some(found) = tx
@@ -364,11 +370,7 @@ fn link_records(
         else {
             continue;
         };
-        let owner = match link.kind {
-            ChatLinkKind::Ticket => ArtifactOwner::Ticket(found),
-            ChatLinkKind::Plan => ArtifactOwner::Plan(found),
-            _ => ArtifactOwner::Document(found),
-        };
+        let owner = owned_by(found);
         crate::artifact_links::link(tx, artifact_id, &owner, &ArtifactPin::Default, Some(agent))?;
     }
     Ok(())

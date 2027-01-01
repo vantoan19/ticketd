@@ -663,10 +663,17 @@ fn states(conn: &Connection, sent: &[Sent]) -> Result<Vec<Option<AgentRequestSta
                 SettledStatus::Answered { .. } => AgentRequestState::Answered,
                 SettledStatus::Unanswered { state, .. } => match state {
                     ChatTurnState::Interrupted => AgentRequestState::Stopped,
-                    _ => AgentRequestState::Unanswered,
+                    ChatTurnState::Active
+                    | ChatTurnState::Completed
+                    | ChatTurnState::Failed
+                    | ChatTurnState::Unknown => AgentRequestState::Unanswered,
                 },
                 // What came back from a backup goes nowhere.
-                _ if sent.generation != generation => AgentRequestState::Unanswered,
+                SettledStatus::Waiting { .. } | SettledStatus::Unconfirmed
+                    if sent.generation != generation =>
+                {
+                    AgentRequestState::Unanswered
+                }
                 SettledStatus::Waiting { handed_over: false } => AgentRequestState::Waiting,
                 SettledStatus::Waiting { handed_over: true } => AgentRequestState::Working,
                 SettledStatus::Unconfirmed => AgentRequestState::Unconfirmed,
@@ -687,7 +694,12 @@ pub(crate) fn on_its_way(
         let unconfirmed = match state {
             Some(AgentRequestState::Waiting | AgentRequestState::Working) => false,
             Some(AgentRequestState::Unconfirmed) => true,
-            _ => continue,
+            Some(
+                AgentRequestState::Answered
+                | AgentRequestState::Unanswered
+                | AgentRequestState::Stopped,
+            )
+            | None => continue,
         };
         return Ok(Some(crate::DesignSending {
             chat_id: sent.chat_id.clone(),
@@ -1178,7 +1190,13 @@ fn place(screens: &[DesignScreen], pinned: &FileRevisionRef) -> Option<String> {
         FileLocator::HtmlPassage { page, quote, .. } => {
             format!("page {page:?}, part {quote:?}")
         }
-        _ => format!("{:?}", pinned.artifact.as_ref()?.member),
+        FileLocator::Whole
+        | FileLocator::ImageRegion { .. }
+        | FileLocator::PdfRegion { .. }
+        | FileLocator::Time { .. }
+        | FileLocator::Slide { .. }
+        | FileLocator::Cells { .. }
+        | FileLocator::Unread { .. } => format!("{:?}", pinned.artifact.as_ref()?.member),
     })
 }
 
@@ -2057,7 +2075,7 @@ impl Workspace {
     ) -> Result<Vec<DesignScreen>, Error> {
         Ok(match self.artifact_design(artifact_id, Some(version_id))? {
             ArtifactDesignStatus::Ready { design } => design.screens,
-            _ => Vec::new(),
+            ArtifactDesignStatus::None | ArtifactDesignStatus::Invalid { .. } => Vec::new(),
         })
     }
 

@@ -69,7 +69,14 @@ fn screen_of(locator: &FileLocator) -> Option<String> {
         FileLocator::Design { screen, state, .. } => {
             Some(state.clone().unwrap_or_else(|| screen.clone()))
         }
-        _ => None,
+        FileLocator::Whole
+        | FileLocator::ImageRegion { .. }
+        | FileLocator::PdfRegion { .. }
+        | FileLocator::HtmlPassage { .. }
+        | FileLocator::Time { .. }
+        | FileLocator::Slide { .. }
+        | FileLocator::Cells { .. }
+        | FileLocator::Unread { .. } => None,
     }
 }
 
@@ -219,7 +226,10 @@ impl Workspace {
             } else {
                 match self.chat_settled_result(&sent.chat_id, &sent.message_id)? {
                     ChatSettledResult::Answered { text, .. } => Some(text),
-                    _ => None,
+                    ChatSettledResult::Waiting
+                    | ChatSettledResult::Unconfirmed
+                    | ChatSettledResult::SetAside
+                    | ChatSettledResult::Unanswered { .. } => None,
                 }
             };
             let again = !self.comments_left(&sent)?.is_empty();

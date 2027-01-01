@@ -2345,7 +2345,8 @@ impl Supervisor {
         if match &self.problem {
             Some(ChatProblem::RuntimeLost { .. } | ChatProblem::OpenFailed { .. }) => session_gone,
             Some(ChatProblem::DispatchRefused { .. }) => true,
-            _ => false,
+            Some(ChatProblem::StorageFailed { .. } | ChatProblem::CleanupUnconfirmed { .. })
+            | None => false,
         } {
             self.problem = None;
         }
