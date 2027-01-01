@@ -951,6 +951,35 @@ fn words_about_a_selected_part_keep_the_context_without_taking_a_pin_number() {
 }
 
 #[test]
+fn plain_words_count_once_beside_the_open_comments_in_discussion() {
+    let mut sent = delivered(Some("Let people pay later"), false);
+    sent.desk
+        .workspace
+        .start_artifact_discussion(
+            &sent.design.id,
+            &sent.design.version.id,
+            "bag.html",
+            &on_a_part("bag"),
+            "Make the button larger",
+            None,
+        )
+        .unwrap();
+    let open = |sent: &Sent| {
+        sent.desk
+            .workspace
+            .design_conversation(&ticketd_core::DesignTalkQuery {
+                artifact_id: sent.design.id.clone(),
+                ..Default::default()
+            })
+            .unwrap()
+            .open
+    };
+    assert_eq!(open(&sent), 2);
+    sent.say_and_end("1", "It is possible.", ChatTurnState::Completed);
+    assert_eq!(open(&sent), 1);
+}
+
+#[test]
 fn a_stopped_ask_stays_open() {
     let mut sent = delivered(Some("Let people pay later"), false);
     sent.say_and_end("1", "Stopping", ChatTurnState::Interrupted);

@@ -388,14 +388,26 @@ impl Workspace {
                 resolved: false,
             });
         }
+        let mut typed_discussions = HashSet::new();
+        let mut open_messages = 0;
         for (index, message) in said.iter().enumerate() {
-            let pins = message
-                .sent
-                .as_ref()
-                .filter(|sent| !sent.ask)
-                .map(|sent| sent.comments(conn))
-                .transpose()?
-                .unwrap_or_default();
+            let mut pins = Vec::new();
+            let mut plain = true;
+            if let Some(sent) = &message.sent {
+                plain = !sent.answer && (sent.ask || message.mention);
+                if sent.ask && !sent.answer && !sent.new {
+                    typed_discussions.extend(
+                        sent.comments(conn)?
+                            .into_iter()
+                            .map(|(comment, _)| comment.discussion_id),
+                    );
+                } else if !sent.ask {
+                    pins = sent.comments(conn)?;
+                }
+            }
+            let awaiting_answer =
+                message.state != Some(AgentRequestState::Answered) && message.version.is_none();
+            open_messages += usize::from(plain && awaiting_answer);
             let asked_open = message
                 .question
                 .as_ref()
@@ -410,7 +422,7 @@ impl Workspace {
             );
             let open = asked_open
                 || if pins.is_empty() {
-                    message.state != Some(AgentRequestState::Answered) && message.version.is_none()
+                    awaiting_answer
                 } else {
                     pins.iter().any(|(comment, _)| {
                         !resolved
@@ -473,25 +485,11 @@ impl Workspace {
             });
         }
 
-        let loose = said
-            .iter()
-            .enumerate()
-            .filter(|(_, message)| {
-                message
-                    .sent
-                    .as_ref()
-                    .is_none_or(|sent| sent.ask || message.mention)
-            })
-            .map(|(index, _)| index)
-            .collect::<HashSet<_>>();
-        let open = discussions.iter().filter(|d| !d.resolved).count()
-            + items
+        let open = open_messages
+            + discussions
                 .iter()
-                .filter(|item| match item.what {
-                    What::Message(index) => item.open && loose.contains(&index),
-                    What::Chapter | What::Comment(_) | What::Approved(_) | What::Restored(..) => {
-                        false
-                    }
+                .filter(|discussion| {
+                    !discussion.resolved && !typed_discussions.contains(&discussion.id)
                 })
                 .count();
         items.retain(|item| match query.filter {
