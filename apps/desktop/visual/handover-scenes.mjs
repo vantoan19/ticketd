@@ -8,14 +8,26 @@ export const screens = [
   ["A4", "starts", "", 1440],
   ["A5", "took", "", 1440],
   ["A6", "took-answered", "", 1440],
+  ["B1", "quiet", "models"],
+  ["B2", "quiet", "menu"],
+  ["B3", "quiet-limit"],
+  ["B4", "quiet-restart"],
+  ["B5", "quiet-error"],
+  ["B6", "quiet-plain", "models"],
+  ["B7", "quiet-task", "switches"],
   ["C1", "picked-idle"],
+  ["C2", "picked-other"],
+  ["C3", "picked-cross"],
   ["C4", "picked-switch"],
+  ["C5", "picked-restart"],
+  ["C6", "picked-plain"],
   ["C7", "picked-words"],
   ["C8", "picked-signin"],
   ["C9", "picked-long"],
   ["C10", "picked-guest"],
   ["C11", "picked-task"],
   ["C12", "picked-answered"],
+  ["C13", "picked-back"],
   ["D1", "picked-idle", "gets"],
   ["D2", "picked-out", "untick"],
   ["D3", "picked-idle", "part"],
@@ -23,6 +35,7 @@ export const screens = [
   ["D5", "picked-idle", "plan"],
   ["E1", "queued-more", "now"],
   ["E2", "halting"],
+  ["E3", "queued-switch"],
   ["E4", "queued", "back"],
   ["E5", "queued-question"],
   ["E6", "queued-held"],
@@ -42,6 +55,9 @@ export const screens = [
   ["G8", "task-gone"],
   ["G9", "did-not-start"],
   ["H1", "took-answered", "sent"],
+  ["H4", "took-switch"],
+  ["H5", "took-plain"],
+  ["H6", "took-back"],
 ];
 
 const heights = { 1440: 900, 960: 600, 480: 800 };
@@ -57,7 +73,26 @@ async function gets(page) {
   await page.evaluate(() => document.activeElement?.blur());
 }
 
+// Another Harness's models, from the picker in the message box.
+async function models(page) {
+  await composer(page)
+    .getByRole("button", { name: /, model / })
+    .click();
+  await page.getByRole("tab", { name: "Claude Code" }).click();
+  await page.getByRole("radio", { name: /^Opus 5\.5/ }).waitFor();
+  await page.mouse.move(0, 0);
+}
+
+async function chatMenu(page, item, row) {
+  await page.getByRole("button", { name: "Chat actions" }).click();
+  await page.getByRole("menuitem", { name: item }).click({ delay: 20 });
+  await page.getByRole("menuitem", { name: row }).first().waitFor();
+}
+
 export const acts = {
+  models,
+  menu: (page) => chatMenu(page, /^Hand off to Agent/, /Codex · /),
+  switches: (page) => chatMenu(page, /^Switch Harness/, /^Claude Code/),
   async recipient(page) {
     await composer(page)
       .getByRole("button", { name: /Choose an Agent$/ })

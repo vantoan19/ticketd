@@ -44,6 +44,16 @@ interface Scene {
   queued?: string[];
   /** The next one's effort is known, and shown. */
   effort?: boolean;
+  /** A Chat without an Agent: only its Harness can change. */
+  plain?: boolean;
+  /** Why Builder's work was cut short, on the card over the message box. */
+  problem?: "usage_limit" | "failed";
+  /** A restart is planned for when the limit resets. */
+  restart?: boolean;
+  /** One Harness can never take this Chat. */
+  never?: boolean;
+  /** Switched to Claude Code before, and with `back` to Codex again. */
+  switched?: "once" | "back";
 }
 
 const work = (
@@ -82,8 +92,42 @@ const idle = (pick: Scene["pick"] = {}): Scene => ({
   pick,
 });
 
+const claude = () => party("builder", HARNESS.claude);
+const plainClaude = () => party(null, HARNESS.claude);
+
 const SCENES: Record<string, Scene> = {
   quiet: {},
+  "quiet-limit": { work: "failed", problem: "usage_limit" },
+  "quiet-restart": {
+    work: "failed",
+    problem: "usage_limit",
+    restart: true,
+  },
+  "quiet-error": { work: "failed", problem: "failed" },
+  "quiet-plain": { plain: true },
+  "quiet-task": { never: true },
+  "picked-other": {
+    pick: { to: claude, words: "Now cover the retry after a refund." },
+  },
+  "picked-cross": { pick: { to: () => party("security") } },
+  "picked-restart": {
+    work: "failed",
+    restart: true,
+    pick: { to: claude, words: CONTINUE },
+  },
+  "picked-plain": {
+    plain: true,
+    pick: { to: plainClaude, words: "Now cover the retry after a refund." },
+  },
+  "picked-back": {
+    work: "finished",
+    switched: "once",
+    pick: { to: () => party("builder", HARNESS.codex), words: CONTINUE },
+  },
+  "queued-switch": { waiting: { to: claude(), message: CONTINUE } },
+  "took-switch": { work: "finished", switched: "once" },
+  "took-plain": { work: "finished", switched: "once", plain: true },
+  "took-back": { work: "finished", switched: "back" },
   picked: { pick: {}, effort: true },
   "picked-idle": idle(),
   "picked-out": idle(),
@@ -171,10 +215,12 @@ if (!scene) throw new Error("No scene " + name);
 
 const how = scene.work ?? "running";
 const running = how === "running";
-const builder = party("builder");
+/** The Harness the Chat is on now. */
+const on = scene.switched === "once" ? HARNESS.claude : HARNESS.codex;
+const builder = party(scene.plain ? null : "builder", on);
 const next = scene.waiting?.to ?? scene.pick?.to?.() ?? party("reviewer");
 const to = scene.effort ? { ...next, effort: "medium" } : next;
-const switched = scene.took ? party("reviewer") : builder;
+const taken = scene.took ? party("reviewer") : builder;
 const behind = (scene.queued ?? []).map((text, n) => ({ id: "b" + n, text }));
 const held = scene.held
   ? [
@@ -198,6 +244,87 @@ if (scene.question)
     free_text: true,
     state: "pending",
   } as TranscriptItem);
+
+/** A switch made earlier, and what the Harness it went to answered. */
+function switchedTurn(
+  n: number,
+  from: HandoverParty,
+  to: HandoverParty,
+  when: string,
+  ended: string,
+  reply: string,
+) {
+  const model = story.MODEL[to.harness.id];
+  return [
+    {
+      kind: "handover",
+      id: "handover:s" + n,
+      at: when,
+      handover_id: "s" + n,
+      from,
+      to,
+      parts: scene!.plain || scene!.pick ? 7 : 8,
+    },
+    {
+      kind: "user",
+      id: "m" + n,
+      at: when,
+      text: CONTINUE,
+      delivery: "delivered",
+    },
+    {
+      kind: "turn",
+      id: "t" + n,
+      at: when,
+      turn_id: "turn-" + n,
+      started_at: when,
+      harness: to.harness,
+      model,
+      ended_at: ended,
+      outcome: "completed",
+    },
+    {
+      kind: "steps",
+      id: "s" + n,
+      turn_id: "turn-" + n,
+      at: when,
+      steps: [{ kind: "read", target: "src/payments/retry.ts", state: "done" }],
+    },
+    {
+      kind: "response",
+      id: "r" + n,
+      turn_id: "turn-" + n,
+      at: ended,
+      text: reply,
+      state: "complete",
+    },
+  ] as TranscriptItem[];
+}
+if (scene.switched) {
+  const side = (harness: (typeof HARNESS)["codex" | "claude"]) =>
+    party(scene.plain ? null : "builder", harness);
+  conversation.push(
+    ...switchedTurn(
+      3,
+      side(HARNESS.codex),
+      side(HARNESS.claude),
+      at(10, 48),
+      at(10, 52),
+      "I read the change and ran the tests again: 14 of 14 pass. Next I’ll cover the retry after a refund.",
+    ),
+  );
+  if (scene.switched === "back")
+    conversation.push(
+      ...switchedTurn(
+        4,
+        side(HARNESS.claude),
+        side(HARNESS.codex),
+        at(11, 4),
+        at(11, 9),
+        "The refund case is covered now: 15 of 15 pass. The payment rules still need one line about it.",
+      ),
+    );
+}
 
 const handoffId = "h1";
 if (scene.took) {
@@ -284,7 +411,7 @@ const main: MockChat = {
   chat: chatState({
     id: CHAT,
     title: "Payment retries",
-    harness: HARNESS.codex,
+    harness: on,
     folder: {
       path: "/Users/alex/Projects/Mori",
       name: "Mori",
@@ -292,15 +419,29 @@ const main: MockChat = {
     },
     links: story.LINKS as never,
     // Starting the next one counts as work, with no turn of anyone's yet.
-    activity:
-      working || scene.waiting?.phase === "starting"
+    activity: scene.problem
+      ? "failed"
+      : working || scene.waiting?.phase === "starting"
         ? "working"
         : scene.question
           ? "waiting"
           : "idle",
     turn_running: working,
     unseen: false,
-    settings: story.settingsOf(HARNESS.codex) as never,
+    settings: story.settingsOf(on) as never,
+    ...(scene.problem && {
+      problem: {
+        kind: scene.problem,
+        past: true,
+        ...(scene.problem === "usage_limit"
+          ? { resets_at: Date.parse(at(14, 0)) / 1000 }
+          : {
+              message:
+                "It closed in the middle of the turn. Edits already made are kept.",
+            }),
+      },
+    }),
+    ...(scene.restart && { continue_at: at(14, 0) }),
     queue: [...held, ...behind],
     queue_paused: Boolean(scene.waiting),
     ...(scene.waiting && {
@@ -330,17 +471,22 @@ const main: MockChat = {
 };
 
 const mock = story.client(main);
-const from = switched;
+const from = taken;
 const pick = scene.pick;
 
 mock.agents = async (id) =>
-  id !== CHAT
+  id !== CHAT || scene.plain
     ? { choices: [], inputs: [], answering: null }
     : {
         choices: story.AGENTS.map((one) => story.choice(one.id)),
         inputs: [
           { message_id: "m1", agent_id: "builder", agent_name: "Builder" },
           { message_id: "m2", agent_id: "builder", agent_name: "Builder" },
+          ...(scene.switched ? ["m3", "m4"] : []).map((message_id) => ({
+            message_id,
+            agent_id: "builder",
+            agent_name: "Builder",
+          })),
           ...(scene.took
             ? [
                 {
@@ -386,15 +532,26 @@ mock.gitStatus = async () => ({
 mock.handoverChoices = async () =>
   handoverChoicesSchema.parse({
     from,
-    agents: ["reviewer", "security", "writer"].map((id) => ({
-      to: party(id),
-      notes: [],
-    })),
-    harnesses: [HARNESS.claude, HARNESS.agy].map((harness) => ({
-      to: { ...party(null, harness), agent: from.agent },
-      notes: [],
-      permissions: [],
-    })),
+    agents: (scene.plain ? [] : ["reviewer", "security", "writer"]).map(
+      (id) => ({ to: party(id), notes: [] }),
+    ),
+    harnesses: [HARNESS.claude, HARNESS.codex, HARNESS.agy]
+      .filter((harness) => harness.id !== from.harness.id)
+      .map((harness) => ({
+        to: {
+          ...party(null, harness),
+          ...(from.agent && { agent: from.agent }),
+        },
+        ...(scene.never &&
+          harness.id === HARNESS.agy.id && {
+            blocker: {
+              code: "harness",
+              sentence: "Only for Chats you drive",
+            },
+          }),
+        notes: [],
+        permissions: [],
+      })),
     queued: 0,
     running,
     timings: ["now"],
@@ -402,6 +559,7 @@ mock.handoverChoices = async () =>
 mock.previewHandover = async (input) => {
   const target =
     input.to.agent_id && !input.to.harness ? party(input.to.agent_id) : to;
+  // Codex has worked in this Chat before, and starts fresh all the same.
   const all = story.excerpts(running, how === "stopped" || how === "failed");
   const removed = input.edits
     .filter((each) => each.action === "remove")
@@ -433,7 +591,7 @@ mock.previewHandover = async (input) => {
     more_left_out: false,
     room: { limit: 1, used: 1, over: pick?.over ?? 0 },
     over: pick?.over ?? 0,
-    returning: false,
+    returning: scene.switched === "once",
     notes: pick?.notes ?? [],
     ...(pick?.signedOut && {
       needs: {
