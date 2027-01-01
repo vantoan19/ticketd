@@ -208,7 +208,7 @@ export function TakesOverQueue({
               <DesktopIcon name="X" />
             </IconButton>
           ) : (
-            !busy && (
+            (phase === "waiting" || phase === "review") && (
               <>
                 <IconButton
                   type="button"

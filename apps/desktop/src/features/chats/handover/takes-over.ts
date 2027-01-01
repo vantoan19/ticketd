@@ -77,7 +77,15 @@ export interface Waiting {
 /** Above a sent message: what it waits for, and the one thing to do about it. */
 export function waitingWords(
   state: HandoverState,
-  { folder, guest }: { folder?: string | undefined; guest?: boolean },
+  {
+    folder,
+    guest,
+    signedIn,
+  }: {
+    folder?: string | undefined;
+    guest?: boolean;
+    signedIn?: boolean | undefined;
+  },
 ): Waiting {
   const { from, to, phase, waits, running } = state;
   const next = nextName(from, to);
@@ -90,8 +98,6 @@ export function waitingWords(
     };
   if (phase === "starting" || phase === "sending")
     return { sentence: `Starting ${next}…`, busy: true };
-  if (phase === "waiting" && state.timing === "stop")
-    return { sentence: `Stopping ${nameOf(from)}…`, busy: true };
   const left = state.outstanding.filter((one) => one.kind !== "turn");
   if (phase === "waiting" && !running && left.length) {
     // Nothing can say whether a program ended: ticketd only looks again.
@@ -110,6 +116,8 @@ export function waitingWords(
       }),
     };
   }
+  if (phase === "waiting" && state.timing === "stop" && !waits)
+    return { sentence: `Stopping ${nameOf(from)}…`, busy: true };
   if (waits) {
     const start = { act: "start", label: `Start ${next}` } as const;
     const needs = { stuck: true } as const;
@@ -148,12 +156,19 @@ export function waitingWords(
           sentence: `ticketd was closed. ${next} is waiting`,
         };
       case "sign_in":
-        return {
-          ...needs,
-          act: "sign_in",
-          label: "Sign in",
-          sentence: `${to.harness.name} is signed out, so ${next} can’t start`,
-        };
+        return signedIn
+          ? {
+              ...needs,
+              ...start,
+              calm: true,
+              sentence: `${to.harness.name} is signed in. ${next} is waiting`,
+            }
+          : {
+              ...needs,
+              act: "sign_in",
+              label: "Sign in",
+              sentence: `${to.harness.name} is signed out, so ${next} can’t start`,
+            };
       case "folder":
         return {
           ...needs,

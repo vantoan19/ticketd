@@ -22,6 +22,10 @@ import type { ChatAttachmentInput } from "@/features/chats/composer-attachments"
 import type { ComposerDraft } from "@/features/chats/drafts";
 import type { HandoverPreviewSection } from "@/features/chats/handover/commands";
 import { destinationChat } from "@/features/chats/handover/destination-chat";
+import {
+  useHarnessStore,
+  useHarnessTarget,
+} from "@/features/chats/harness-store";
 import { Gets } from "@/features/chats/handover/Gets";
 import type { HandoverParty } from "@/features/chats/handover/party";
 import {
@@ -117,6 +121,23 @@ export function useChatHandover({
 
   const to: HandoverParty | undefined = held?.to ?? pick?.to;
   const options = useHarnessModels(to ? [to.harness.id] : []);
+  const signInHarness =
+    held?.waits?.why === "sign_in" && held.to.harness.id !== "codex"
+      ? held.to.harness.id
+      : undefined;
+  const harnessStore = useHarnessStore();
+  const readiness = useHarnessTarget(signInHarness);
+  useEffect(() => {
+    if (signInHarness)
+      void harnessStore
+        .refreshTarget(signInHarness, undefined, { force: true })
+        .catch(() => {});
+  }, [harnessStore, signInHarness]);
+  const signedIn =
+    !readiness?.refreshing &&
+    readiness?.status?.usable &&
+    (readiness.status.status === "ready" ||
+      readiness.status.status === "not_subscription");
 
   const edit = (handoverId: string) => {
     if (!held) return;
@@ -195,6 +216,7 @@ export function useChatHandover({
   let queue: ReactNode;
   if (held) {
     const words = waitingWords(held, {
+      signedIn,
       folder: chat.folder.name,
       guest: Boolean(
         answering && held.from.agent && answering.id !== held.from.agent.id,

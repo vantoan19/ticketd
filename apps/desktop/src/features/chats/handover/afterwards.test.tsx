@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
+import type { ContextType } from "react";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -13,12 +15,15 @@ import { ChatProvider } from "@/features/chats/ChatProvider";
 import {
   ChatClientContext,
   type ChatClient,
+  type HarnessSnapshot,
   type TranscriptItem,
 } from "@/features/chats/client";
+import type { HandoverState } from "@/features/chats/handover/state";
 import { ResumeDialog } from "@/features/chats/dialogs";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { SettingsNavigation } from "@/lib/settings-navigation";
 import { TestReads } from "@/lib/workspace-reads/testing";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -55,17 +60,27 @@ async function open(
   {
     items = [],
     client = {},
-  }: { items?: TranscriptItem[]; client?: Partial<ChatClient> } = {},
+    goToSettings,
+    harnesses,
+  }: {
+    items?: TranscriptItem[];
+    client?: Partial<ChatClient>;
+    goToSettings?: ContextType<typeof SettingsNavigation>;
+    harnesses?: Parameters<typeof createMockChatClient>[0]["harnesses"];
+  } = {},
 ) {
   const mock = createMockChatClient({
     chats: [{ chat: chatState({ id: "c1", title: "Retry", ...chat }), items }],
+    harnesses,
   });
   render(
     <TestReads signal={fakeChangeSignal()}>
       <ChatClientContext value={{ ...mock, ...client }}>
         <ChatProvider>
           <StatusLineRegion>
-            <ChatsView />
+            <SettingsNavigation value={goToSettings ?? null}>
+              <ChatsView />
+            </SettingsNavigation>
           </StatusLineRegion>
         </ChatProvider>
       </ChatClientContext>
@@ -219,3 +234,117 @@ test("a fresh session of a handed over Chat offers only what came since", () => 
   expect(screen.getByText("3 messages since then")).toBeTruthy();
   expect(screen.queryByText(/whole conversation/)).toBeNull();
 });
+
+const WAITING_HANDOFF = {
+  id: "handoff-1",
+  from: BUILDER,
+  to: party("mock-reviewer", "Reviewer"),
+  phase: "waiting",
+  timing: "stop",
+  running: false,
+  outstanding: [],
+  message: "Check for duplicate charges.",
+  files: [],
+  behind: [],
+  since: "2027-01-01T10:48:00Z",
+} satisfies HandoverState;
+
+test("an unconfirmed exit leaves the message editable and removable", async () => {
+  const checkHandover = vi.fn(async () => ({ outstanding: [] }));
+  const startHandover = vi.fn(async () => {});
+  const { user } = await open(
+    {
+      handover: {
+        ...WAITING_HANDOFF,
+        outstanding: [
+          {
+            id: "program",
+            kind: "program",
+            title: "The program running this Chat",
+            stoppable: false,
+            stopping: false,
+          },
+        ],
+      },
+    },
+    { client: { checkHandover, startHandover } },
+  );
+
+  expect(
+    screen.getByText("ticketd can’t tell whether Builder’s work has ended"),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Edit in the message box" }),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Remove. Builder stays" }),
+  ).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Check again" }));
+  expect(checkHandover).toHaveBeenCalledWith("c1");
+  expect(startHandover).not.toHaveBeenCalled();
+});
+
+test.each([
+  { id: "claude-code", name: "Claude Code" },
+  { id: "antigravity", name: "Antigravity" },
+])(
+  "signing in from Settings exposes deliberate Start for $name",
+  async (harness) => {
+    const startHandover = vi.fn(async () => {});
+    const goToSettings = vi.fn();
+    let pushSnapshot: ((snapshot: HarnessSnapshot) => void) | undefined;
+    const { user } = await open(
+      {
+        handover: {
+          ...WAITING_HANDOFF,
+          timing: "after_turn",
+          to: { agent: { id: "mock-reviewer", name: "Reviewer" }, harness },
+          outstanding: [],
+          waits: { why: "sign_in" },
+        },
+      },
+      {
+        goToSettings,
+        harnesses: [{ ...harness, status: "not_signed_in" }],
+        client: {
+          startHandover,
+          onHarnessSnapshot: (listener) => {
+            pushSnapshot = listener;
+            return () => {
+              pushSnapshot = undefined;
+            };
+          },
+        },
+      },
+    );
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(goToSettings).toHaveBeenCalled();
+    act(() =>
+      pushSnapshot?.({
+        seq: 100,
+        target_seq: 100,
+        harness_id: harness.id,
+        status: {
+          ...harness,
+          status: "ready",
+          usable: true,
+          supports_usage: false,
+          path: "/bin/example",
+        },
+        usage: null,
+        catalog: { options: null, error: null, stale: false, version: null },
+        paused: false,
+        removed: false,
+      }),
+    );
+    expect(startHandover).not.toHaveBeenCalled();
+    await user.click(
+      await screen.findByRole(
+        "button",
+        { name: "Start Reviewer" },
+        { timeout: 2000 },
+      ),
+    );
+    expect(startHandover).toHaveBeenCalledWith(WAITING_HANDOFF.id);
+  },
+);
