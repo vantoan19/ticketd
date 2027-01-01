@@ -54,9 +54,9 @@ import {
 } from "./place-label";
 import { SendToChatDialog } from "./SendToChatDialog";
 import { useAsking } from "./use-asking";
-import { useWaiting } from "../design/comments/use-waiting";
 import { placeOn, useMoves } from "../design/changes/pin-moves";
 import { DesignTalk } from "../design/talk/DesignTalk";
+import { useOpenCount } from "../design/talk/use-open-count";
 import {
   spokenQuestion,
   useDesignQuestions,
@@ -577,16 +577,12 @@ export function useArtifactDiscussions({
     view?.artifact_type === "design" ? view.id : null,
   );
   const asks = open ? null : spokenQuestion(questions, null);
-  // A Design's button counts what is open, comments that still wait included.
-  const { waiting } = useWaiting(asTalk ? view.id : null);
-  const openCount = asTalk
-    ? new Set([
-        ...items.filter((item) => !item.resolved_at).map((item) => item.id),
-        ...waiting
-          .filter((each) => !each.reply && !each.gone)
-          .map((each) => each.discussion_id),
-      ]).size
-    : 0;
+  // A Design's button and its Discussion say the same number.
+  const openCount = useOpenCount(
+    asTalk ? view.id : null,
+    list.reloadKey,
+    items.filter((item) => !item.resolved_at).length,
+  );
   const buttonLabel = [
     "Discussion",
     openCount ? `${openCount} open` : null,
@@ -774,6 +770,7 @@ export function useArtifactDiscussions({
       artifactId={view.id}
       versionId={view.version_id}
       current={onCanvas}
+      open={openCount}
       changed={list.reloadKey}
       onClose={found.close}
       showVersion={(toVersion) => {

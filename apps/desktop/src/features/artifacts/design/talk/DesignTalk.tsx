@@ -92,6 +92,8 @@ export type DesignTalkProps = Omit<
   versionId: string;
   /** The comment that is open on the canvas. */
   current?: string | null;
+  /** What the Discussion button counts: "Open" says the same. */
+  open?: number;
   changed?: string;
   doing?: Doing;
   onClose: () => void;
@@ -102,6 +104,7 @@ export type DesignTalkProps = Omit<
 export function DesignTalk({
   versionId,
   current = null,
+  open,
   changed,
   doing = () => undefined,
   onClose,
@@ -140,7 +143,7 @@ export function DesignTalk({
               {
                 value: "open",
                 label: "Open",
-                ...(page && { count: page.open }),
+                ...(page && { count: open ?? page.open }),
               },
               { value: "resolved", label: "Resolved" },
             ]}
