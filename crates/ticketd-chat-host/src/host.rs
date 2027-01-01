@@ -1946,6 +1946,15 @@ impl ChatHost {
         .await
     }
 
+    /// Lets an existing supervisor publish a saved history change without probing
+    /// for work or starting a supervisor for a Chat nobody is viewing.
+    pub(crate) async fn notify_history_changed(&self, chat_id: &str) {
+        let sender = self.chats().get(chat_id).cloned();
+        if let Some(sender) = sender {
+            let _ = sender.send(Command::HistoryChanged).await;
+        }
+    }
+
     /// Publishes Chat changes written directly through the core (title, links, folder,
     /// archive, restore) to attached views.
     pub async fn notify_changed(&self, chat_id: &str) -> Result<(), HostError> {
