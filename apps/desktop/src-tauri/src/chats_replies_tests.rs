@@ -36,27 +36,36 @@ impl Fixture {
         .await;
     }
 
-    async fn reviews(&self, chat_id: &str, agent: &str, request: &str) -> String {
-        let handover = self
-            .chats
-            .begin_handover(BeginHandoverInput {
-                request_id: request.into(),
-                chat_id: chat_id.into(),
-                to: HandoverToInput {
-                    agent_id: Some(agent.into()),
-                    ..HandoverToInput::default()
-                },
-                timing: HandoverTiming::Now,
-                cancel_restart: None,
-            })
-            .await
-            .unwrap();
-        wait_until("the review is ready", || {
-            self.core().chat_handover(&handover).unwrap().phase
-                == ticketd_core::HandoverPhase::Review
+    /// A handoff that waits for the Turn that is running.
+    async fn waits_for_the_turn(&self, chat_id: &str, agent: &str, request: &str) -> String {
+        self.emit(EventKind::TurnStarted {
+            turn: NativeTurnId::new("turn-3"),
+            origin: None,
         })
         .await;
-        handover
+        wait_until("the Turn is running", || {
+            self.core()
+                .chat_latest_turn(chat_id)
+                .unwrap()
+                .is_some_and(|turn| turn.state == ChatTurnState::Active)
+        })
+        .await;
+        self.chats
+            .send_handoff(
+                BeginHandoverInput {
+                    request_id: request.into(),
+                    chat_id: chat_id.into(),
+                    to: HandoverToInput {
+                        agent_id: Some(agent.into()),
+                        ..HandoverToInput::default()
+                    },
+                    timing: HandoverTiming::AfterTurn,
+                    cancel_restart: None,
+                },
+                "Review it.",
+            )
+            .await
+            .unwrap()
     }
 
     /// The adviser's answer, as their own Chat records it.
@@ -126,7 +135,7 @@ async fn a_waiting_reply_is_shown_without_its_text_until_the_person_reads_it() {
     let first = f
         .chats
         .send_handoff(
-            crate::chats::BeginHandoverInput {
+            BeginHandoverInput {
                 request_id: "take".into(),
                 chat_id: id.clone(),
                 to: HandoverToInput {
@@ -154,7 +163,7 @@ async fn a_waiting_reply_is_shown_without_its_text_until_the_person_reads_it() {
         .unwrap();
     f.turn_ends("turn-2").await;
 
-    let second = f.reviews(&id, &reviewer, "review").await;
+    let second = f.waits_for_the_turn(&id, &reviewer, "review").await;
     f.answers();
     let (held, seen) = f.open(&id).await;
     let chat = &held.snapshot.chat;

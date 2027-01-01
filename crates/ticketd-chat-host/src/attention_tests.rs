@@ -873,41 +873,44 @@ fn moves_inside_one_kind_net_by_their_project_statuses() {
     );
 }
 
-fn held<'a>(chat: &'a Chat, live: &'a ChatLive, phase: HandoverPhase, refused: bool) -> Facts<'a> {
+fn held<'a>(chat: &'a Chat, live: &'a ChatLive, phase: HandoverPhase, waits: bool) -> Facts<'a> {
     Facts {
         handover: Some(HandingOver {
             phase,
             to: "Reviewer",
-            refused,
+            waits,
         }),
         ..facts(chat, live, None)
     }
 }
 
 #[test]
-fn a_held_chat_says_who_takes_over_and_asks_only_when_the_person_must_act() {
+fn a_held_chat_asks_for_the_person_only_when_the_message_waits_or_may_have_arrived() {
     let chat = chat(0);
     let mut live = idle();
     let said = |facts: Facts<'_>| {
         let status = status(&facts);
         (status.rank, status.line())
     };
+    let waiting = "Handoff is waiting · for you";
     let cases = [
+        (HandoverPhase::Review, true, Rank::Question, waiting),
+        (HandoverPhase::Waiting, true, Rank::Question, waiting),
         (
             HandoverPhase::Review,
             false,
-            Rank::Question,
-            "Review the handoff · to Reviewer",
+            Rank::Working,
+            "Handing off · to Reviewer",
         ),
         (
-            HandoverPhase::Review,
-            true,
-            Rank::Question,
-            "Handoff didn't start · to Reviewer",
+            HandoverPhase::Waiting,
+            false,
+            Rank::Working,
+            "Handing off · to Reviewer",
         ),
         (
             HandoverPhase::Starting,
-            false,
+            true,
             Rank::Working,
             "Starting Reviewer",
         ),
@@ -921,18 +924,12 @@ fn a_held_chat_says_who_takes_over_and_asks_only_when_the_person_must_act() {
             HandoverPhase::Unknown,
             false,
             Rank::Question,
-            "Not confirmed · Handoff to Reviewer",
-        ),
-        (
-            HandoverPhase::Waiting,
-            false,
-            Rank::Monitoring,
-            "Handing off · to Reviewer",
+            "Not confirmed · for you",
         ),
     ];
-    for (phase, refused, rank, line) in cases {
+    for (phase, waits, rank, line) in cases {
         assert_eq!(
-            said(held(&chat, &live, phase, refused)),
+            said(held(&chat, &live, phase, waits)),
             (rank, line.to_owned()),
             "{phase:?}"
         );
@@ -949,9 +946,10 @@ fn a_held_chat_says_who_takes_over_and_asks_only_when_the_person_must_act() {
         outstanding("task", OutstandingKind::BackgroundTask),
         outstanding("program", OutstandingKind::Program),
     ];
+    // What still runs comes before the reason.
     assert_eq!(
-        said(held(&chat, &live, HandoverPhase::Waiting, false)).1,
-        "Handing off · 2 left"
+        said(held(&chat, &live, HandoverPhase::Waiting, true)),
+        (Rank::Working, "Handing off · 2 left".to_owned())
     );
     live.outstanding.remove(0);
     assert_eq!(
@@ -965,4 +963,39 @@ fn a_held_chat_says_who_takes_over_and_asks_only_when_the_person_must_act() {
         said(held(&chat, &live, HandoverPhase::Waiting, false)).0,
         Rank::Approval
     );
+}
+
+#[test]
+fn a_handoff_notifies_once_when_it_begins_to_need_the_person_and_not_when_it_goes_on() {
+    let chat = chat(0);
+    let live = idle();
+    let mut notifier = Notifier::default();
+    let now = Instant::now();
+    let mut seen = |phase, waits| {
+        let status = status(&held(&chat, &live, phase, waits));
+        let row = Row {
+            id: "chat",
+            title: "Retry the payment",
+            status: &status,
+            muted: false,
+        };
+        notifier.update(&[row], &HashSet::new(), true, now)
+    };
+    assert_eq!(seen(HandoverPhase::Waiting, false), []);
+    for phase in [
+        HandoverPhase::Review,
+        HandoverPhase::Starting,
+        HandoverPhase::Sending,
+    ] {
+        assert_eq!(seen(phase, false), [], "{phase:?}");
+    }
+    assert_eq!(
+        seen(HandoverPhase::Review, true),
+        [Alert::Show {
+            chat_id: "chat".into(),
+            title: "Retry the payment".into(),
+            body: "Handoff is waiting · for you".into(),
+        }]
+    );
+    assert_eq!(seen(HandoverPhase::Review, true), []);
 }

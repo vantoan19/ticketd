@@ -73,6 +73,10 @@ pub struct TicketAgentView {
     /// the one at work.
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    /// Their name.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_name: Option<String>,
     #[cfg_attr(test, ts(as = "Option<_>", optional))]
     /// They are on another Harness than their profile names, in this Chat only.
@@ -186,6 +190,7 @@ impl Facts {
             },
             chat_id: chat.id.clone(),
             started_agent_id: None,
+            agent_id: None,
             agent_name: None,
             for_this_chat_only: false,
             retention: retention(chat),
@@ -243,6 +248,7 @@ impl Facts {
             id: work.id.clone(),
             chat_id: work.chat_id.clone(),
             started_agent_id: None,
+            agent_id: None,
             agent_name: None,
             for_this_chat_only: false,
             retention: retention(&self.snapshot.chat),
@@ -594,7 +600,8 @@ impl<'a> Reader<'a> {
         for view in agents.iter_mut().filter(|view| view.sub_agent.is_none()) {
             if let Some(owner) = self.workspace.chat_handed_to_at_work(&view.chat_id)? {
                 view.for_this_chat_only = owner.for_this_chat_only;
-                view.agent_name = owner.agent.map(|agent| agent.name);
+                (view.agent_id, view.agent_name) =
+                    owner.agent.map(|agent| (agent.id, agent.name)).unzip();
             }
             let key = (view.chat_id.clone(), ticket_id.to_owned());
             if let Some(started) = self.started_agents.get(&key) {

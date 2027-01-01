@@ -6,14 +6,14 @@ use ticketd_chat_host::{HostError, ProblemKind, SendMode, StartSettings, TurnEnd
 use ticketd_core::{
     AutomationAgentTools, ChatTurnState, InstructionTopic, NewChat,
     today::{
-        DaySuggestion, PlanningAction, PlanningConversation, PlanningHelper, PlanningSettings,
-        PlanningTurn,
+        DaySuggestion, HandoverPlanningOpening, PlanningAction, PlanningConversation,
+        PlanningHelper, PlanningSettings, PlanningTurn,
     },
 };
 use uuid::Uuid;
 
 use super::{
-    Answer, ChatFailure, Chats, Outcome, failed, managed_chat_folders,
+    Answer, ChatFailure, Chats, Outcome, failed, lock, managed_chat_folders,
     today::{Recipient, TodayGiveInput},
 };
 
@@ -425,37 +425,45 @@ impl Chats {
             .await
     }
 
-    /// Follows the planning Turn that the opening of a handover is, as one the person
-    /// wrote on Antigravity is followed; a Chat whose opening is none gets nothing.
-    /// `earlier` is the Chat's last Turn before it.
-    // The Chat host sends the opening now: the window's side has to follow it from there.
-    #[allow(dead_code)]
-    pub(super) fn follow_planning_opening(
-        self: &Arc<Self>,
-        chat_id: String,
-        earlier: Option<String>,
-    ) {
+    /// The Chat host sends a handoff's message by itself, perhaps hours after the
+    /// person did, so the planning Turns such messages began are looked for whenever
+    /// the Chats changed, also after ticketd was reopened.
+    pub(super) fn follow_planning_openings(self: &Arc<Self>) {
+        let openings = match self
+            .workspace()
+            .and_then(|workspace| Ok(workspace.handover_planning_openings()?))
+        {
+            Ok(openings) => openings,
+            // The next change reads again.
+            Err(failure) => {
+                tracing::debug!(code = %failure.code, "planning Turns could not be read");
+                return;
+            }
+        };
+        for opening in openings {
+            if lock(&self.followed_openings).insert(opening.claim.clone()) {
+                self.follow_planning_opening(opening);
+            }
+        }
+    }
+
+    /// Follows a planning Turn that the opening of a handoff is, as one the person wrote
+    /// on Antigravity is followed.
+    fn follow_planning_opening(self: &Arc<Self>, opening: HandoverPlanningOpening) {
         let service = self.clone();
         tauri::async_runtime::spawn(async move {
             let Ok(host) = service.host() else { return };
-            // The message is sent: a read that fails here is tried again, not answered.
-            let claim = loop {
-                let read = service
-                    .workspace()
-                    .and_then(|workspace| Ok(workspace.handover_planning_turn(&chat_id)?));
-                match read {
-                    Ok(claim) => break claim,
-                    Err(failure) => {
-                        tracing::debug!(code = %failure.code, "the planning Turn could not be read");
-                        tokio::time::sleep(Duration::from_millis(500)).await;
-                    }
-                }
-            };
-            let Some(claim) = claim else { return };
             let result = service
-                .planning_turn_end(&host, &chat_id, &claim, earlier)
+                .planning_turn_end(
+                    &host,
+                    &opening.chat_id,
+                    &opening.claim,
+                    opening.earlier_turn,
+                )
                 .await;
-            service.settle_planning(&chat_id, &claim, result).await;
+            service
+                .settle_planning(&opening.chat_id, &opening.claim, result)
+                .await;
         });
     }
 

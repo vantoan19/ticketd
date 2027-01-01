@@ -115,6 +115,23 @@ fn broker(open: OpenWorkspaceFn, services: Vec<Service>) -> Arc<ReadBroker> {
     Arc::new(ReadBroker::new(open, servers))
 }
 
+/// The list as the command composes it, for a Chat that holds a handoff.
+fn read_access(
+    open_workspace: &OpenWorkspaceFn,
+    registry: &TerminalRegistry,
+    broker: &ReadBroker,
+    handover_id: &str,
+) -> Result<HandoverAccessView, ticketd_core::Error> {
+    let chat_id = open_workspace()?.chat_handover(handover_id)?.chat_id;
+    let services = services(broker);
+    let access = checked(
+        open_workspace().and_then(|workspace| workspace.chat_handover_access(handover_id)),
+        "folder and records",
+    );
+    let terminals = terminals(&registry.open_workspace_fn(), registry, &chat_id);
+    Ok(view(access, terminals, services))
+}
+
 struct Fixture {
     dir: tempfile::TempDir,
     open: OpenWorkspaceFn,
@@ -246,35 +263,6 @@ async fn the_terminals_listed_are_the_ones_the_agent_can_read() {
     registry.set_hidden_from_agents(&readable[1], true).unwrap();
     let after = f.read(&registry, &broker);
     assert_eq!(listed(&after), [readable[0].clone(), readable[2].clone()]);
-    assert_ne!(after.parts, before.parts);
-    registry.shutdown_all().await;
-}
-
-#[tokio::test]
-async fn a_new_title_is_no_change_and_a_terminal_that_ends_is() {
-    let f = fixture();
-    let registry = registry(Arc::clone(&f.open));
-    let broker = broker(Arc::clone(&f.open), Vec::new());
-    let id = f
-        .terminal(&registry, MainObjectOwner::Chat { id: f.chat.clone() })
-        .await;
-    let owners = resolve_allowed_owners(&f.open, &f.chat).unwrap();
-    let listed = registry.list_for_owners(&owners);
-    let before = access_parts(&f.open, &registry, &broker, &f.handover);
-    assert_eq!(before.len(), 1);
-    assert_eq!(before[0].id, format!("terminal:{id}"));
-    assert_eq!(parts(Some(&listed), Some(&[])), before);
-
-    // A program running in it renames it.
-    let mut renamed = listed.clone();
-    renamed[0].title = "busy".into();
-    assert_eq!(parts(Some(&renamed), Some(&[])), before);
-
-    let mut ended = listed;
-    ended[0].status = TerminalStatus::Exited { code: 0 };
-    let ended = parts(Some(&ended), Some(&[]));
-    assert_eq!(ended.len(), 1);
-    assert_ne!(ended, before);
     registry.shutdown_all().await;
 }
 

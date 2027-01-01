@@ -193,7 +193,7 @@ fn an_open_handoff_says_who_has_the_chat_and_who_gets_it() {
         (HandoverPhase::Waiting, HandoverTiming::AfterTurn)
     );
     assert!(!state.running);
-    assert_eq!((state.ended, state.draft_revision), (None, 0));
+    assert_eq!(state.ended, None);
     assert_eq!(state.from.agent, None);
     assert_eq!(state.from.harness.name, "Claude Code");
     assert_eq!(state.to.agent.as_ref().unwrap().name, "Reviewer");
@@ -201,9 +201,6 @@ fn an_open_handoff_says_who_has_the_chat_and_who_gets_it() {
     let permission = state.to.permission.as_ref().unwrap();
     assert_eq!(permission.id, "default");
     assert_ne!(permission.label, "default", "the composer's name for it");
-    // Words that were not sent are not on their way.
-    assert_eq!(
-        (state.instruction.as_deref(), state.sent_at.as_deref()),
-        (None, None)
-    );
+    // Words that were not written are not on their way.
+    assert_eq!((state.message.as_str(), state.sent_at), ("", None));
 }

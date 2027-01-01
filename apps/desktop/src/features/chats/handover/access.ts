@@ -54,8 +54,6 @@ export const handoverAccessSchema = z.object({
       sentence: z.string(),
     }),
   ),
-  /** Sent back with Continue, which refuses when one has changed since. */
-  parts: z.array(z.object({ id: z.string(), version: z.string() })),
 });
 
 /**
@@ -64,7 +62,6 @@ export const handoverAccessSchema = z.object({
  * A window showing it reads it again when the Workspace changes (links, tool choices),
  * when the connector directory changes, when a terminal reports that it ended, and after
  * its own commands that open, hide or close a terminal, which announce nothing else.
- * Continue refuses a list that is no longer true, whatever was missed here.
  */
 export type HandoverAccess = ValidatedWire<
   typeof handoverAccessSchema,

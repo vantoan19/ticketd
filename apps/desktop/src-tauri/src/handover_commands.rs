@@ -4,14 +4,15 @@ use std::sync::Arc;
 
 use tauri::State;
 use ticketd_connectors::reads::ReadBroker;
+use ticketd_core::HandoverSent;
 
 use crate::chat_commands::ChatBridge;
 use crate::chats::{
-    AttachmentInput, BeginHandoverInput, ChangeHandoverInput, ChatFailure, ContinueHandoverInput,
-    HandoverCheck, HandoverChoices, HandoverContinued, HandoverDraftView, HandoverReviewView,
-    HandoverSetAside, SendHeldInput,
+    ChatFailure, HandoverCheck, HandoverChoices, HandoverPreviewView, HandoverSetAside,
+    HandoverTakenBack, PreviewHandoverInput, SendHandoverInput, SendHeldInput,
 };
-use crate::handover_access::access_parts;
+use crate::command_dispatch::blocking;
+use crate::handover_access;
 use crate::terminal::TerminalRegistry;
 
 type Outcome<T> = Result<T, ChatFailure>;
@@ -25,11 +26,66 @@ async fn chat_handover_choices(
 }
 
 #[tauri::command]
-async fn begin_chat_handover(
+async fn preview_chat_handover(
     bridge: State<'_, ChatBridge>,
-    input: BeginHandoverInput,
+    terminals: State<'_, Arc<TerminalRegistry>>,
+    broker: State<'_, Arc<ReadBroker>>,
+    input: PreviewHandoverInput,
+) -> Outcome<HandoverPreviewView> {
+    let (registry, broker) = (Arc::clone(&terminals), Arc::clone(&broker));
+    let chat_id = input.chat_id.clone();
+    // A list that can't be read at all says it could not be checked.
+    let (terminals, services) = blocking(move || {
+        let services = handover_access::services(&broker);
+        let open = registry.open_workspace_fn();
+        (
+            handover_access::terminals(&open, &registry, &chat_id),
+            services,
+        )
+    })
+    .await
+    .unwrap_or_default();
+    bridge
+        .chats()
+        .preview_handover(input, terminals, services)
+        .await
+}
+
+#[tauri::command]
+async fn send_chat_handover(
+    bridge: State<'_, ChatBridge>,
+    input: SendHandoverInput,
 ) -> Outcome<String> {
-    bridge.chats().begin_handover(input).await
+    bridge.chats().send_handover(input).await
+}
+
+/// Stops the outgoing Turn instead of waiting for it to end.
+#[tauri::command]
+async fn take_over_chat_now(bridge: State<'_, ChatBridge>, handover_id: String) -> Outcome<()> {
+    bridge.chats().take_over_now(&handover_id).await
+}
+
+/// The person's click on a waiting message. Clicking twice sends once.
+#[tauri::command]
+async fn start_chat_handover(bridge: State<'_, ChatBridge>, handover_id: String) -> Outcome<()> {
+    bridge.chats().start_handover(&handover_id).await
+}
+
+/// For Edit: cancels the handoff and returns its message.
+#[tauri::command]
+async fn take_back_chat_handover(
+    bridge: State<'_, ChatBridge>,
+    handover_id: String,
+) -> Outcome<HandoverTakenBack> {
+    bridge.chats().take_back_handover(&handover_id).await
+}
+
+#[tauri::command]
+async fn chat_handover_sent(
+    bridge: State<'_, ChatBridge>,
+    handover_id: String,
+) -> Outcome<Vec<HandoverSent>> {
+    bridge.chats().handover_sent(handover_id).await
 }
 
 /// Also "Check again": safe to repeat at any time.
@@ -54,63 +110,6 @@ async fn cancel_chat_handover(bridge: State<'_, ChatBridge>, handover_id: String
     bridge.chats().cancel_handover(&handover_id).await
 }
 
-#[tauri::command]
-async fn chat_handover_review(
-    bridge: State<'_, ChatBridge>,
-    handover_id: String,
-) -> Outcome<HandoverReviewView> {
-    bridge.chats().handover_review(handover_id).await
-}
-
-#[tauri::command]
-async fn save_chat_handover_draft(
-    bridge: State<'_, ChatBridge>,
-    handover_id: String,
-    text: String,
-) -> Outcome<i64> {
-    bridge.chats().save_handover_draft(handover_id, text).await
-}
-
-#[tauri::command]
-async fn chat_handover_draft(
-    bridge: State<'_, ChatBridge>,
-    handover_id: String,
-) -> Outcome<HandoverDraftView> {
-    bridge.chats().handover_draft(handover_id).await
-}
-
-#[tauri::command]
-async fn add_chat_handover_draft_files(
-    bridge: State<'_, ChatBridge>,
-    handover_id: String,
-    attachments: Vec<AttachmentInput>,
-) -> Outcome<HandoverDraftView> {
-    bridge
-        .chats()
-        .add_handover_draft_files(handover_id, attachments)
-        .await
-}
-
-#[tauri::command]
-async fn remove_chat_handover_draft_file(
-    bridge: State<'_, ChatBridge>,
-    handover_id: String,
-    file_id: String,
-) -> Outcome<HandoverDraftView> {
-    bridge
-        .chats()
-        .remove_handover_draft_file(handover_id, file_id)
-        .await
-}
-
-#[tauri::command]
-async fn change_chat_handover_destination(
-    bridge: State<'_, ChatBridge>,
-    input: ChangeHandoverInput,
-) -> Outcome<()> {
-    bridge.chats().change_handover_destination(input).await
-}
-
 /// Stops one thing the outgoing side has not finished; the handoff goes on.
 #[tauri::command]
 async fn stop_chat_handover_work(
@@ -119,24 +118,6 @@ async fn stop_chat_handover_work(
     work_id: String,
 ) -> Outcome<HandoverCheck> {
     bridge.chats().stop_handover_work(&chat_id, &work_id).await
-}
-
-#[tauri::command]
-async fn continue_chat_handover(
-    bridge: State<'_, ChatBridge>,
-    terminals: State<'_, Arc<TerminalRegistry>>,
-    broker: State<'_, Arc<ReadBroker>>,
-    input: ContinueHandoverInput,
-) -> Outcome<HandoverContinued> {
-    let (terminals, broker) = (Arc::clone(&terminals), Arc::clone(&broker));
-    let id = input.handover_id.clone();
-    // A read that fails altogether compares as everything gone.
-    let access_now = crate::command_dispatch::blocking(move || {
-        access_parts(&terminals.open_workspace_fn(), &terminals, &broker, &id)
-    })
-    .await
-    .unwrap_or_default();
-    bridge.chats().continue_handover(input, access_now).await
 }
 
 /// The text of a private reply that waits. Reading it makes it the person's to pass on.
@@ -157,18 +138,16 @@ async fn chat_send_held(bridge: State<'_, ChatBridge>, input: SendHeldInput) -> 
 
 command_family![
     chat_handover_choices,
-    begin_chat_handover,
+    preview_chat_handover,
+    send_chat_handover,
+    take_over_chat_now,
+    start_chat_handover,
+    take_back_chat_handover,
+    chat_handover_sent,
     check_chat_handover,
     cancel_chat_handover,
     set_aside_chat_handover,
-    chat_handover_review,
-    save_chat_handover_draft,
-    chat_handover_draft,
-    add_chat_handover_draft_files,
-    remove_chat_handover_draft_file,
-    change_chat_handover_destination,
     stop_chat_handover_work,
-    continue_chat_handover,
     chat_send_held,
     read_waiting_reply,
 ];

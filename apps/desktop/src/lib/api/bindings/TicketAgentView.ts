@@ -19,6 +19,10 @@ started_agent_id?: string,
  * The Agent a handed over Chat belongs to, on its main agent's row while they are
  * the one at work.
  */
+agent_id?: string,
+/**
+ * Their name.
+ */
 agent_name?: string,
 /**
  * They are on another Harness than their profile names, in this Chat only.

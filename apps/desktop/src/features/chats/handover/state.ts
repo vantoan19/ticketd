@@ -2,6 +2,8 @@ import { z } from "zod";
 import { chatAttachmentSchema } from "@/features/chats/chat-attachment";
 import { handoverPartySchema } from "@/features/chats/handover/party";
 import { waitingReplySchema } from "@/features/chats/handover/replies";
+import type { HandoverState as WireState } from "@/lib/api/bindings/HandoverState";
+import type { ValidatedWire } from "@/lib/api/validated-wire";
 
 export const handoverOutstandingSchema = z.object({
   id: z.string(),
@@ -77,5 +79,9 @@ export const handoverStateSchema = z.object({
 
 export type HandoverOutstanding = z.infer<typeof handoverOutstandingSchema>;
 export type HandoverWait = z.infer<typeof handoverWaitSchema>;
-// Not paired with the generated wire type yet: the host side is still being built.
-export type HandoverState = z.infer<typeof handoverStateSchema>;
+export type HandoverState = ValidatedWire<
+  typeof handoverStateSchema,
+  // The host words an outstanding thing's kind as plain text.
+  Omit<WireState, "outstanding"> &
+    Pick<z.infer<typeof handoverStateSchema>, "outstanding">
+>;

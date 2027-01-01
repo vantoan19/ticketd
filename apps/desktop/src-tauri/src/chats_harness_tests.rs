@@ -145,6 +145,7 @@ async fn every_place_says_the_agent_and_the_harness_of_this_chat_only() {
     let at_work = f.agents(&ticket.id);
     let main = at_work.iter().find(|agent| agent.chat_id == id).unwrap();
     assert_eq!(main.agent_name.as_deref(), Some("Builder"));
+    assert_eq!(main.agent_id.as_deref(), Some(builder.as_str()));
     assert_eq!(main.harness_name, "Claude Code");
     assert!(main.for_this_chat_only);
 
@@ -294,4 +295,97 @@ async fn switch(f: &Fixture, chat: &str, request: &str) -> String {
     .await;
     settle().await;
     handover
+}
+
+/// By the wall clock: a planning Turn runs on the app's own runtime, which has no other.
+#[tokio::test]
+async fn the_planning_turn_of_a_handoff_is_followed_through_a_busy_workspace() {
+    let claude = FakeAdapter::claude();
+    let f = Fixture::with_adapters(FakeAdapter::codex(), Some(claude.clone())).await;
+    let planning = || {
+        let core = f.core();
+        let day = core.today_day(chrono::Local::now()).unwrap();
+        core.latest_planning_turn(day).unwrap().unwrap()
+    };
+    f.chats
+        .start_today_planning(
+            Some(ticketd_core::today::PlanningHelper::App { id: "codex".into() }),
+            false,
+        )
+        .await
+        .unwrap();
+    let id = planning().chat_id;
+    wait_until("the first plan is asked for", || {
+        f.core()
+            .chat_latest_turn(&id)
+            .unwrap()
+            .is_some_and(|turn| turn.state == ChatTurnState::Active)
+    })
+    .await;
+    f.end_turn().await;
+    wait_until("the first plan is made", || planning().state == "finished").await;
+
+    f.chats
+        .send_handoff(
+            BeginHandoverInput {
+                cancel_restart: None,
+                request_id: "plan".into(),
+                chat_id: id.clone(),
+                to: HandoverToInput {
+                    harness: Some("claude-code".into()),
+                    ..HandoverToInput::default()
+                },
+                timing: HandoverTiming::Now,
+            },
+            "Plan the rest of the day.",
+        )
+        .await
+        .unwrap();
+    wait_until("the message is written", || {
+        claude
+            .written()
+            .iter()
+            .any(|written| matches!(written, Written::Submit(_)))
+    })
+    .await;
+    // As the watcher does when the Chats change.
+    let _ = f.chats.overview_bundle_if_changed(None, true, false);
+    // Longer than it takes whoever follows the Turn to look again.
+    f.storage_locked.store(true, Ordering::SeqCst);
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    f.storage_locked.store(false, Ordering::SeqCst);
+    let submission = claude
+        .written()
+        .into_iter()
+        .find_map(|written| match written {
+            Written::Submit(submission) => Some(submission.submission),
+            _ => None,
+        })
+        .unwrap();
+    let turn = NativeTurnId::new("claude-turn");
+    for kind in [
+        EventKind::TurnStarted {
+            turn: turn.clone(),
+            origin: None,
+        },
+        EventKind::SubmissionEvidence {
+            submission,
+            evidence: DeliveryEvidence::Processing { turn: turn.clone() },
+        },
+    ] {
+        assert!(claude.emit(kind).await);
+        settle().await;
+    }
+    assert_eq!(planning().state, "working");
+    assert!(
+        claude
+            .emit(EventKind::TurnEnded {
+                turn,
+                outcome: TurnOutcome::Completed,
+                submissions: Vec::new(),
+            })
+            .await
+    );
+    settle().await;
+    wait_until("the new plan is made", || planning().state == "finished").await;
 }

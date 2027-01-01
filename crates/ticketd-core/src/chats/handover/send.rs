@@ -243,6 +243,14 @@ impl Workspace {
         })
     }
 
+    /// Whether a handover was already saved for this request, open or settled: a
+    /// repeated Send is then answered with it and not judged again.
+    pub fn chat_handover_requested(&self, request_id: &str) -> Result<bool, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            Ok(super::read_one(connection, "request_id = ?1", [request_id])?.is_some())
+        })
+    }
+
     /// What the destination would get. Saves nothing: it holds the Chat and changes the
     /// excerpts exactly as a send would, reads the review, and always rolls back. So it
     /// is the code that sends, and it works while a Turn runs.

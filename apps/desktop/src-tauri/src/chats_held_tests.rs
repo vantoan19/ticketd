@@ -3,7 +3,10 @@
 use ticketd_core::{AgentChanges, AgentHarness, HandoverTiming, RunsWith};
 
 use super::*;
-use crate::chats::{BeginHandoverInput, SendHeldInput, handover::HandoverToInput};
+use crate::chats::{
+    AttachmentInput, BeginHandoverInput, SendHandoverInput, SendHeldInput,
+    handover::HandoverToInput,
+};
 
 impl Fixture {
     /// A Chat handed to Reviewer while each of `waiting` was in its Queue, with a view
@@ -129,4 +132,78 @@ async fn an_open_window_reads_held_messages_and_edits_removes_and_sends_them() {
     })
     .await;
     assert!(f.core().chat_held_messages(&id).unwrap().is_empty());
+    let (opened, _) = f.open(&id).await;
+    assert!(opened.snapshot.chat.messages_since_handover.is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sent_handoff_shows_its_message_and_files_and_comes_back_for_edit() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let reviewer = f
+        .core()
+        .create_agent(AgentChanges {
+            name: Some("Reviewer".into()),
+            runs_with: Some(RunsWith {
+                harness: AgentHarness::Codex,
+                model: None,
+            }),
+            ..AgentChanges::default()
+        })
+        .unwrap()
+        .agent
+        .id;
+    let (before, _) = f.open(&id).await;
+    assert_eq!(before.snapshot.chat.messages_since_handover, None);
+
+    let send = || SendHandoverInput {
+        request_id: "send".into(),
+        chat_id: id.clone(),
+        to: HandoverToInput {
+            agent_id: Some(reviewer.clone()),
+            ..HandoverToInput::default()
+        },
+        // The first Turn still runs.
+        timing: HandoverTiming::AfterTurn,
+        cancel_restart: None,
+        text: "Check the retry.".into(),
+        attachments: vec![AttachmentInput {
+            name: "note.txt".into(),
+            data_url: "data:text/plain;base64,aGk=".into(),
+        }],
+        left_out: Vec::new(),
+        edits: Vec::new(),
+    };
+    let handover = f.chats.send_handover(send()).await.unwrap();
+    // The same press again is answered with what was saved.
+    assert_eq!(f.chats.send_handover(send()).await.unwrap(), handover);
+    f.chats
+        .send(&id, "and the docs", SendMode::Queue)
+        .await
+        .unwrap();
+    settle().await;
+
+    let (opened, _) = f.open(&id).await;
+    let chat = &opened.snapshot.chat;
+    let state = chat.handover.as_ref().unwrap();
+    assert_eq!(state.message, "Check the retry.");
+    // What the destination may do is always written down.
+    assert!(state.to.permission.is_some());
+    assert!(state.waits.is_none() && state.would_stop.is_some());
+    assert_eq!(state.behind, [chat.queue[0].id.clone()]);
+    let [file] = state.files.as_slice() else {
+        panic!("{:?}", state.files);
+    };
+    // The files of a waiting message can be looked at.
+    f.chats.attachment_preview(&id, &file.id).unwrap();
+
+    let taken = f.chats.take_back_handover(&handover).await.unwrap();
+    assert_eq!(taken.text, "Check the retry.");
+    let taken = serde_json::to_value(&taken).unwrap();
+    assert_eq!(
+        taken["attachments"],
+        serde_json::json!([{ "name": "note.txt", "dataUrl": "data:text/plain;base64,aGk=" }])
+    );
+    let (opened, _) = f.open(&id).await;
+    assert!(opened.snapshot.chat.handover.is_none());
 }

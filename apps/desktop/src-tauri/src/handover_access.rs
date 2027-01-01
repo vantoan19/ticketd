@@ -1,22 +1,18 @@
 //! What the destination of a handover can still open on its own, read for the person
-//! who is about to continue. Each part is asked of the code that answers the Agent:
+//! who is about to send. Each part is asked of the code that answers the Agent:
 //! core for the folder and records, the terminal channel for terminals and the
 //! connector broker for services. No output, content or account is read out.
 
-use std::sync::Arc;
-
 use serde::Serialize;
-use tauri::State;
 use ticketd_connectors::reads::{ChatService, ReadBroker};
 use ticketd_core::{
-    ChatLinkKind, HandoverAccess, HandoverFolder, PartVersion, connector_calls::ToolKindChoices,
+    ChatLinkKind, HandoverAccess, HandoverFolder, connector_calls::ToolKindChoices,
     connector_setup::PluginConnectorStatus,
 };
 
-use crate::BridgeFailure;
 use crate::terminal::TerminalRegistry;
 use crate::terminal::ipc::resolve_allowed_owners;
-use crate::terminal::registry::{OpenWorkspaceFn, TerminalInfo, TerminalStatus};
+use crate::terminal::registry::{OpenWorkspaceFn, TerminalStatus};
 
 #[cfg(test)]
 #[path = "handover_access_tests.rs"]
@@ -32,9 +28,6 @@ pub(crate) struct HandoverAccessView {
     pub terminals: Option<Vec<HandoverTerminal>>,
     pub services: Option<Vec<HandoverServiceView>>,
     pub unknown: Vec<HandoverUnknown>,
-    /// The terminals and each service's sign-in, each with its own version: Continue
-    /// names the ones that were read. The rest is in the review's `parts`.
-    pub parts: Vec<PartVersion>,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -105,44 +98,39 @@ const UNKNOWN: [(HandoverUnknownKind, &str); 2] = [
     ),
 ];
 
-/// What [`HandoverAccessView::parts`] is now, read right before Continue. A terminal
-/// can still change between this read and the claim; that is fine, since no content of
-/// it is sent and every read of it is checked when it happens.
-pub(crate) fn access_parts(
+/// The terminals the Chat may read. A terminal hidden from Agents is not listed.
+pub(crate) fn terminals(
     open_workspace: &OpenWorkspaceFn,
-    terminals: &TerminalRegistry,
-    broker: &ReadBroker,
-    handover_id: &str,
-) -> Vec<PartVersion> {
-    // A handoff that can't be read is refused by the claim, in its own words.
-    read_access(open_workspace, terminals, broker, handover_id)
-        .map(|view| view.parts)
-        .unwrap_or_default()
+    registry: &TerminalRegistry,
+    chat_id: &str,
+) -> Option<Vec<HandoverTerminal>> {
+    let owners = checked(resolve_allowed_owners(open_workspace, chat_id), "terminals")?;
+    Some(
+        registry
+            .list_for_owners(&owners)
+            .into_iter()
+            .map(|terminal| HandoverTerminal {
+                running: matches!(terminal.status, TerminalStatus::Running),
+                id: terminal.id,
+                title: terminal.title,
+                shell_name: terminal.shell_name,
+            })
+            .collect(),
+    )
 }
 
-pub(crate) fn read_access(
-    open_workspace: &OpenWorkspaceFn,
-    terminals: &TerminalRegistry,
-    broker: &ReadBroker,
-    handover_id: &str,
-) -> Result<HandoverAccessView, BridgeFailure> {
-    let chat_id = open_workspace()?.chat_handover(handover_id)?.chat_id;
-    // Before core's read: a first listing can save the choices core then reads.
-    let services = checked(broker.chat_services(), "services").map(service_views);
-    let access: Option<HandoverAccess> =
-        match open_workspace().and_then(|workspace| workspace.chat_handover_access(handover_id)) {
-            // The handoff itself is refused, which is not a part that failed.
-            Err(error @ ticketd_core::Error::Chat(_)) => return Err(error.into()),
-            read => checked(read, "folder and records"),
-        };
-    let listed = checked(
-        resolve_allowed_owners(&terminals.open_workspace_fn(), &chat_id),
-        "terminals",
-    )
-    .map(|owners| terminals.list_for_owners(&owners));
+/// The connected services with their choices. Read this before core's read: a first
+/// listing can save the choices core then reads.
+pub(crate) fn services(broker: &ReadBroker) -> Option<Vec<HandoverServiceView>> {
+    checked(broker.chat_services(), "services").map(service_views)
+}
 
-    let parts = parts(listed.as_deref(), services.as_deref());
-
+/// What core read of the folder and records, with what the desktop read besides.
+pub(crate) fn view(
+    access: Option<HandoverAccess>,
+    terminals: Option<Vec<HandoverTerminal>>,
+    services: Option<Vec<HandoverServiceView>>,
+) -> HandoverAccessView {
     let (folder, records) = match access {
         Some(access) => (
             Some(access.folder),
@@ -161,64 +149,20 @@ pub(crate) fn read_access(
         ),
         None => (None, None),
     };
-    Ok(HandoverAccessView {
+    HandoverAccessView {
         folder,
         records,
-        terminals: listed.map(|listed| {
-            listed
-                .into_iter()
-                .map(|terminal| HandoverTerminal {
-                    running: matches!(terminal.status, TerminalStatus::Running),
-                    id: terminal.id,
-                    title: terminal.title,
-                    shell_name: terminal.shell_name,
-                })
-                .collect()
-        }),
+        terminals,
         services,
         unknown: UNKNOWN
             .map(|(kind, sentence)| HandoverUnknown { kind, sentence })
             .into(),
-        parts,
-    })
-}
-
-/// A terminal's title is left out: a program that runs in it renames it, and that
-/// changes nothing the next Agent may open. A terminal hidden from Agents is not
-/// listed at all. A kind that couldn't be read is a part of its own, so reading it on
-/// one side only counts as a change.
-fn parts(
-    terminals: Option<&[TerminalInfo]>,
-    services: Option<&[HandoverServiceView]>,
-) -> Vec<PartVersion> {
-    let part = |id: String, version: String| PartVersion { id, version };
-    let unchecked = |id: &str| part(id.to_owned(), "unchecked".to_owned());
-    let mut parts = Vec::new();
-    match terminals {
-        Some(terminals) => parts.extend(terminals.iter().map(|terminal| {
-            let running = matches!(terminal.status, TerminalStatus::Running);
-            part(
-                format!("terminal:{}", terminal.id),
-                format!("{:?} running={running}", terminal.owner),
-            )
-        })),
-        None => parts.push(unchecked("terminals")),
     }
-    match services {
-        Some(services) => parts.extend(services.iter().map(|service| {
-            part(
-                format!("service:{}", service.connector),
-                format!("{:?}", service.state),
-            )
-        })),
-        None => parts.push(unchecked("services")),
-    }
-    parts
 }
 
 /// A part that can't be read says so and the rest is still returned. Only the kind of
 /// part is logged: the error can hold a path or a name.
-fn checked<T, E>(read: Result<T, E>, part: &'static str) -> Option<T> {
+pub(crate) fn checked<T, E>(read: Result<T, E>, part: &'static str) -> Option<T> {
     if read.is_err() {
         tracing::warn!(part, "could not check what a handoff leaves open");
     }
@@ -257,19 +201,3 @@ fn service_views(services: Vec<ChatService>) -> Vec<HandoverServiceView> {
     });
     views
 }
-
-#[tauri::command]
-fn chat_handover_access(
-    handover_id: String,
-    terminals: State<'_, Arc<TerminalRegistry>>,
-    broker: State<'_, Arc<ReadBroker>>,
-) -> Result<HandoverAccessView, BridgeFailure> {
-    read_access(
-        &terminals.open_workspace_fn(),
-        &terminals,
-        &broker,
-        &handover_id,
-    )
-}
-
-command_family![chat_handover_access: blocking];

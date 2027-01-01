@@ -165,9 +165,6 @@ type Feed = {
 
 /** Full Chat client loaded on first call outside the 6 boot/overview methods. */
 export function createFullHostChatClient(bridge: HostBridge): ChatClient {
-  // Commands the host has yet to register: the list of them is generated from it.
-  const unlisted = (command: string) => command as BridgeCommand;
-
   async function call(command: BridgeCommand, args?: Record<string, unknown>) {
     try {
       return await bridge.invoke(command, args);
@@ -491,19 +488,19 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
       ),
     previewHandover: async (input) =>
       handoverPreviewSchema.parse(
-        await call(unlisted("preview_chat_handover"), { input }),
+        await call("preview_chat_handover", { input }),
       ),
     sendHandover: async (input) =>
-      z.string().parse(await call(unlisted("send_chat_handover"), { input })),
+      z.string().parse(await call("send_chat_handover", { input })),
     takeOverNow: async (handoverId) => {
-      await call(unlisted("take_over_chat_now"), { handoverId });
+      await call("take_over_chat_now", { handoverId });
     },
     startHandover: async (handoverId) => {
-      await call(unlisted("start_chat_handover"), { handoverId });
+      await call("start_chat_handover", { handoverId });
     },
     takeBackHandover: async (handoverId) =>
       takenBackSchema.parse(
-        await call(unlisted("take_back_chat_handover"), { handoverId }),
+        await call("take_back_chat_handover", { handoverId }),
       ),
     checkHandover: async (chatId) =>
       handoverCheckSchema.parse(await call("check_chat_handover", { chatId })),
@@ -520,7 +517,7 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
       ),
     handoverSent: async (handoverId) =>
       handoverSentSchema.parse(
-        await call(unlisted("chat_handover_sent"), { handoverId }),
+        await call("chat_handover_sent", { handoverId }),
       ),
     sendHeld: async (input) => {
       await call("chat_send_held", { input });

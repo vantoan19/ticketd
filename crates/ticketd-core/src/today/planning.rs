@@ -116,6 +116,14 @@ pub struct DaySuggestion {
 
 const CLAIM_PREFIX: &str = "today-suggest:";
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandoverPlanningOpening {
+    pub chat_id: String,
+    pub claim: String,
+    /// The Chat's last Turn before the opening.
+    pub earlier_turn: Option<String>,
+}
+
 pub fn is_planning_claim(value: &str) -> bool {
     value.starts_with(CLAIM_PREFIX)
 }
@@ -346,6 +354,29 @@ impl Workspace {
                 |row| row.get(0),
             )
             .optional()?)
+    }
+
+    /// Every planning Turn that a handover's opening began and that still works, for
+    /// whoever follows it to its end.
+    pub fn handover_planning_openings(&self) -> Result<Vec<HandoverPlanningOpening>, Error> {
+        let mut query = self.connection.prepare_cached(
+            "SELECT h.chat_id, t.id,
+                 (SELECT u.id FROM chat_turns u
+                  WHERE u.chat_id = h.chat_id AND u.position < m.position
+                  ORDER BY u.position DESC LIMIT 1)
+             FROM today_planning_turns t
+             JOIN chat_handovers h ON h.planning_claim = t.id
+             JOIN chat_messages m ON m.id = h.message_id
+             WHERE t.state = 'working'",
+        )?;
+        let openings = query.query_map([], |row| {
+            Ok(HandoverPlanningOpening {
+                chat_id: row.get(0)?,
+                claim: row.get(1)?,
+                earlier_turn: row.get(2)?,
+            })
+        })?;
+        Ok(openings.collect::<Result<_, _>>()?)
     }
 
     /// Check the caller before CLI dispatch without upgrading a Workspace for a read-only command.

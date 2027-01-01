@@ -6,14 +6,14 @@ use std::collections::HashMap;
 use serde::Serialize;
 use ticketd_chat_host::{ChatLive, OutstandingKind, OutstandingWork};
 use ticketd_core::{
-    Chat, ChatHandover, ChatItem, ChatMessage, CodexAccount, Error, HandoverDivider,
-    HandoverOutcome, HandoverPhase, HandoverSide, HandoverTiming, OutgoingEnd, Workspace,
-    harnesses::descriptor,
+    Chat, ChatAttachment, ChatHandover, ChatItem, ChatMessage, CodexAccount, Error,
+    HandoverDivider, HandoverOutcome, HandoverPhase, HandoverSide, HandoverTarget, HandoverTiming,
+    HandoverWait, OutgoingEnd, Workspace, harnesses::descriptor,
 };
 use uuid::Uuid;
 
 use crate::chat_view::{Item, harness_name, model_label};
-use crate::chats::{WaitingReplyView, recorded_start_settings};
+use crate::chats::{HandoverStopFacts, WaitingReplyView, recorded_start_settings, stop_facts};
 
 /// An Agent or a Harness under its name.
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -86,39 +86,59 @@ impl HandoverParty {
     }
 }
 
+/// Why a sent message waits for the person.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HandoverWaits {
+    pub why: HandoverWait,
+    /// The words for `changed`, `gone`, `refused` and a sign-in; otherwise the window's.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sentence: Option<String>,
+}
+
 /// Who holds the Chat while a handoff is open, what it still waits for, and the words
 /// of the person that are on their way.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HandoverState {
     pub id: String,
-    /// `waiting`, `review`, `starting`, `sending` or `unknown`.
-    #[cfg_attr(test, ts(type = "string"))]
+    #[cfg_attr(
+        test,
+        ts(type = "\"waiting\" | \"review\" | \"starting\" | \"sending\" | \"unknown\"")
+    )]
     pub phase: HandoverPhase,
-    /// `now`, `after_turn` or `stop`.
-    #[cfg_attr(test, ts(type = "string"))]
+    #[cfg_attr(test, ts(type = "\"now\" | \"after_turn\" | \"stop\""))]
     pub timing: HandoverTiming,
     pub from: HandoverParty,
     pub to: HandoverParty,
     /// A Turn of the outgoing side still runs.
     pub running: bool,
-    /// How its newest Turn ended: `finished`, `stopped`, `failed`, `limit` or `lost`
-    /// (no result was recorded). Absent while it runs and where there was none.
-    #[cfg_attr(test, ts(optional, type = "string"))]
+    /// How its newest Turn ended; `lost` means no result was recorded. Absent while it
+    /// runs and where there was none.
+    #[cfg_attr(
+        test,
+        ts(
+            optional,
+            type = "\"finished\" | \"stopped\" | \"failed\" | \"limit\" | \"lost\""
+        )
+    )]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended: Option<OutgoingEnd>,
-    /// Raised by every save of the draft for the next Agent, also another window's.
-    #[cfg_attr(test, ts(type = "number"))]
-    pub draft_revision: i64,
     pub outstanding: Vec<HandoverOutstanding>,
-    /// Why the last try didn't start.
+    /// Absent while the message goes on by itself, and while something still runs.
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub refusal: Option<String>,
-    /// What the person wrote, while it is on its way or not confirmed.
+    pub waits: Option<HandoverWaits>,
+    /// What the person sent, until the destination has it.
+    pub message: String,
+    pub files: Vec<ChatAttachment>,
+    /// The queued messages written after it, which wait behind it.
+    pub behind: Vec<String>,
+    /// What taking over now would end, while something runs.
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub instruction: Option<String>,
+    pub would_stop: Option<HandoverStopFacts>,
     /// The usage-limit restart the hold keeps.
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -235,7 +255,30 @@ pub fn parties(
     from.permission = choices.permission.map(|id| permission(&source.harness, id));
     from.account = account.as_ref().map(name_of);
 
-    let target = &handover.to;
+    from.for_this_chat_only = workspace
+        .chat_handed_to(&chat.id)?
+        .is_some_and(|owner| owner.for_this_chat_only);
+    let to = destination(
+        workspace,
+        &handover.to,
+        &source.harness,
+        account.as_ref(),
+        account_name,
+    )?;
+    Ok((from, to))
+}
+
+/// Who would take over: `source_harness` and `account` are the Chat's, whose sign-in
+/// goes with a destination on the same Harness.
+pub fn destination(
+    workspace: &Workspace,
+    target: &HandoverTarget,
+    source_harness: &str,
+    account: Option<&CodexAccount>,
+    account_name: &dyn Fn(Uuid) -> Option<String>,
+) -> Result<HandoverParty, Error> {
+    let name_of =
+        |account: &CodexAccount| account_name(account.id).unwrap_or_else(|| account.name.clone());
     let mut to = HandoverParty::named(
         target.agent_id.as_deref().zip(target.agent_name.as_deref()),
         &target.harness,
@@ -255,23 +298,20 @@ pub fn parties(
     });
     to.for_this_chat_only =
         profile.is_some_and(|agent| agent.runs_with.harness.as_str() != target.harness);
-    from.for_this_chat_only = workspace
-        .chat_handed_to(&chat.id)?
-        .is_some_and(|owner| owner.for_this_chat_only);
     to.effort = target.effort.clone();
     to.permission = target
         .permission
         .clone()
         .map(|id| permission(&target.harness, id));
     to.account = match &target.account_id {
-        Some(wanted) => match account.as_ref().filter(|own| own.id.to_string() == *wanted) {
+        Some(wanted) => match account.filter(|own| own.id.to_string() == *wanted) {
             Some(own) => Some(name_of(own)),
             None => wanted.parse().ok().and_then(account_name),
         },
-        None if target.harness == source.harness => from.account.clone(),
+        None if target.harness == source_harness => account.map(name_of),
         None => None,
     };
-    Ok((from, to))
+    Ok(to)
 }
 
 /// Gives a party's model the name the live session of this Harness gives it.
@@ -332,25 +372,35 @@ pub fn pending(
     } else {
         None
     };
+    let id = handover.id.as_str();
+    let would_stop = if workspace.chat_running(&chat.id)? {
+        Some(stop_facts(workspace, &chat.id, &chat.harness)?)
+    } else {
+        None
+    };
     Ok(Some(Box::new(HandoverState {
-        id: handover.id,
         phase: handover.phase,
         timing: handover.timing,
         from,
         to,
         running: false,
         ended: workspace.chat_outgoing_end(&chat.id)?,
-        // The window still asks for it; nothing saves a draft piece by piece now.
-        draft_revision: 0,
         outstanding: Vec::new(),
-        refusal: handover.refusal,
-        instruction: claimed.then_some(handover.draft),
+        waits: handover.waits.map(|why| HandoverWaits {
+            why,
+            sentence: handover.refusal,
+        }),
+        message: handover.draft,
+        files: workspace.chat_handover_files(id)?,
+        behind: workspace.chat_handover_behind(id)?,
+        would_stop,
         restart_at: handover.continue_at,
         since: handover.started_at,
         sent_at,
         set_aside: handover.set_aside_at.is_some(),
         replies: Vec::new(),
         working,
+        id: handover.id,
     })))
 }
 
@@ -359,6 +409,10 @@ pub fn now(saved: &HandoverState, chat: &Chat, live: &ChatLive) -> Box<HandoverS
     let mut state = Box::new(saved.clone());
     state.running = chat.active_turn.is_some();
     state.outstanding = live.outstanding.iter().map(Into::into).collect();
+    // What still runs comes first; the reason it waits shows once nothing does.
+    if state.running || !state.outstanding.is_empty() {
+        state.waits = None;
+    }
     label(&mut state.from, chat, live);
     label(&mut state.to, chat, live);
     state
