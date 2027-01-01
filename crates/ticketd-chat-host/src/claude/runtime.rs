@@ -532,6 +532,7 @@ impl Connection {
             open["design_tool"] = json!({
                 "cli": cli.to_string_lossy(),
                 "verbs": ticketd_core::DesignCommand::verbs(),
+                "refused_options": ticketd_core::DesignCommand::REFUSED_OPTIONS,
                 "description": crate::codex::design_description(),
             });
         }

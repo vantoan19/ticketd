@@ -151,7 +151,7 @@ export function ArtifactViewer({
                     </IconButton>
                   ),
                 }
-              : // Beside the list a Design's header is its name alone (canvas v9).
+              : // Beside the list a Design's header is its name alone.
                 picture
                 ? {}
                 : {

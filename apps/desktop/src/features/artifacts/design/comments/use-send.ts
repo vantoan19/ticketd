@@ -58,18 +58,31 @@ export const whatWaits = async (artifactId: string) =>
 const CHAT = "chat:";
 const key = (artifactId: string) => `ticketd.design-who.${artifactId}`;
 
+/**
+ * A choice of who answers, and core's default as it stood then. Core moves the
+ * default to whoever made the newest version, which ends the choice.
+ */
+interface Choice {
+  value: string;
+  usual: string | null;
+}
+
 /** The choice made for this Design on this computer. */
-function kept(artifactId: string | null) {
+function kept(artifactId: string | null): Choice | null {
   try {
-    return artifactId && localStorage.getItem(key(artifactId));
+    return artifactId
+      ? (JSON.parse(
+          localStorage.getItem(key(artifactId)) ?? "null",
+        ) as Choice | null)
+      : null;
   } catch {
     return null;
   }
 }
 
-function keep(artifactId: string, value: string) {
+function keep(artifactId: string, choice: Choice) {
   try {
-    localStorage.setItem(key(artifactId), value);
+    localStorage.setItem(key(artifactId), JSON.stringify(choice));
   } catch {
     // Remembering is a convenience; the choice itself still applies.
   }
@@ -156,14 +169,17 @@ export function useSend(
   const [boxMenu, setBoxMenu] = useState(false);
   const found = useAnswerers(artifactId, menu || boxMenu);
   const { found: sent } = useDesignRequests(artifactId, !!artifactId);
-  const [picked, setPicked] = useState<string | null>(null);
+  const [choice, setChoice] = useState<Choice | null>(null);
   const [busy, setBusy] = useState(false);
   /** Why the last Send did not leave. */
   const [why, setWhy] = useState<string | null>(null);
   // Beside a Chat, its own box is the field, and it answers.
   const beside = useContext(BesideChatContext)?.chatId;
   const list = found?.list ?? [];
-  const stored = kept(artifactId);
+  const stands = (each: Choice | null) =>
+    each && found && each.usual === found.default ? each.value : null;
+  const picked = stands(choice);
+  const stored = stands(kept(artifactId));
   /** The new Chat a Send made, until the list of who answers holds it. */
   const [made, setMade] = useState<Answerer | null>(null);
   // A choice made just now holds even when it is gone: nothing goes elsewhere unsaid.
@@ -198,9 +214,10 @@ export function useSend(
   const sending = useRef(false);
 
   const choose = (value: string) => {
-    setPicked(value);
+    const next = { value, usual: found?.default ?? null };
+    setChoice(next);
     setWhy(null);
-    if (artifactId) keep(artifactId, value);
+    if (artifactId) keep(artifactId, next);
   };
 
   const send = async (
