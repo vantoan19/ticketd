@@ -1217,6 +1217,42 @@ fn approved_access_is_checked_again_during_harness_start() {
 }
 
 #[test]
+fn two_start_actions_from_an_old_wait_cannot_approve_an_unseen_link_change() {
+    use ticketd_core::{ChatLink, ChatLinkKind};
+
+    let mut f = fixture();
+    running(&mut f);
+    let id = send(&mut f, "sent");
+    f.workspace
+        .hold_chat_handover(&id, HandoverWait::Stopped, None)
+        .unwrap();
+    released(&mut f, &id);
+    let mut other = Workspace::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+    let first_view = f.workspace.chat_handover(&id).unwrap();
+    let second_view = other.chat_handover(&id).unwrap();
+    assert_eq!(first_view.waits, Some(HandoverWait::Stopped));
+    assert_eq!(second_view.waits, Some(HandoverWait::Stopped));
+
+    let plan = other.create_plan("NEW-PLAN").unwrap();
+    other
+        .set_chat_link(
+            &f.chat,
+            ChatLink {
+                kind: ChatLinkKind::Plan,
+                id: plan.id,
+            },
+            true,
+        )
+        .unwrap();
+
+    let disclosed = f.workspace.start_chat_handover(&first_view.id).unwrap();
+    assert_eq!(disclosed.waits, Some(HandoverWait::Changed));
+    let still_waiting = other.start_chat_handover(&second_view.id).unwrap();
+    assert_eq!(still_waiting.waits, Some(HandoverWait::Changed));
+    assert!(other.chat_handover_to_claim(&id).unwrap().is_none());
+}
+
+#[test]
 fn start_after_stop_or_reopen_surfaces_each_new_link_change_first() {
     use ticketd_core::{Addressing, ChatLink, ChatLinkKind};
 
@@ -1277,6 +1313,150 @@ fn start_after_stop_or_reopen_surfaces_each_new_link_change_first() {
                 .all(|s| !s.body.contains("ORIGINAL-PLAN"))
         );
     }
+}
+
+#[test]
+fn selected_memory_and_destination_defaults_cannot_change_between_send_and_claim() {
+    use ticketd_core::{AgentChanges, MemoryScope, NewAgentMemory};
+
+    for (change, subject) in [
+        ("add", Some("Saved memory")),
+        ("edit", Some("Saved memory")),
+        ("profile", Some("The destination Agent’s role and instructions")),
+        ("unrelated", None),
+        ("left out", None),
+    ] {
+        let mut f = fixture();
+        let memory = f
+            .workspace
+            .save_agent_memory(
+                &f.reviewer,
+                NewAgentMemory {
+                    text: "Investigate duplicate charges using the old checklist.".into(),
+                    scope: MemoryScope::AllProjects,
+                    source: None,
+                },
+            )
+            .unwrap();
+        running(&mut f);
+        let mut request = message(&f, "sent");
+        if change == "left out" {
+            request.left_out.push(format!("memory:{}", memory.id));
+        }
+        let id = f.workspace.send_chat_handover(&request).unwrap().id;
+
+        let mut other = Workspace::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+        match change {
+            "add" | "unrelated" => {
+                other
+                    .save_agent_memory(
+                        &f.reviewer,
+                        NewAgentMemory {
+                            text: if change == "add" {
+                                "Investigate duplicate charges using this new incident report."
+                            } else {
+                                "Prefer inline citations in Spanish poetry."
+                            }
+                            .into(),
+                            scope: MemoryScope::AllProjects,
+                            source: None,
+                        },
+                    )
+                    .unwrap();
+            }
+            "edit" | "left out" => {
+                other
+                    .edit_agent_memory(
+                        &memory.id,
+                        "Investigate duplicate charges using the revised checklist.",
+                        MemoryScope::AllProjects,
+                    )
+                    .unwrap();
+            }
+            "profile" => {
+                other
+                    .update_agent(
+                        &f.reviewer,
+                        AgentChanges {
+                            instructions: Some("Use the newest checklist.".into()),
+                            ..AgentChanges::default()
+                        },
+                    )
+                    .unwrap();
+            }
+            _ => unreachable!(),
+        }
+        released(&mut f, &id);
+        let mut opening = f.workspace.chat_handover_to_claim(&id).unwrap().unwrap();
+        opening.request_id = "claim".into();
+        let result = f.workspace.claim_chat_handover(&opening);
+        if let Some(subject) = subject {
+            let Err(Error::HandoverWaits {
+                why: HandoverWait::Changed,
+                message,
+            }) = result
+            else {
+                panic!("{change} must hold the opening");
+            };
+            assert!(message.contains(subject), "{message}");
+            assert_eq!(f.workspace.chat_handover(&id).unwrap().draft, WORDS);
+        } else {
+            let claimed = result.unwrap();
+            let sections = f.workspace.chat_handover_sent(&id).unwrap();
+            assert!(claimed.message_id.is_some());
+            assert!(sections.iter().all(|section| {
+                !section.text.contains("revised checklist")
+                    && !section.text.contains("Spanish poetry")
+            }));
+        }
+    }
+}
+
+#[test]
+fn a_start_notice_names_all_changed_access_categories() {
+    use serde_json::json;
+    use ticketd_core::{
+        ChatLink, ChatLinkKind,
+        connector_calls::{ReviewedConnectorTool, ToolChoice},
+        connector_setup::ToolKind,
+    };
+
+    let mut f = fixture();
+    let plan = f.workspace.create_plan("PLAN").unwrap();
+    let link = ChatLink {
+        kind: ChatLinkKind::Plan,
+        id: plan.id,
+    };
+    f.workspace
+        .set_chat_link(&f.chat, link.clone(), true)
+        .unwrap();
+    let tools = f
+        .workspace
+        .review_connector_tools(
+            "development",
+            &[ReviewedConnectorTool::new(
+                "development",
+                "read_note",
+                "Read a test note.",
+                ToolKind::Read,
+                &json!({}),
+            )],
+        )
+        .unwrap();
+    let id = send(&mut f, "sent");
+    f.workspace
+        .hold_chat_handover(&id, HandoverWait::Stopped, None)
+        .unwrap();
+    f.workspace.set_chat_link(&f.chat, link, false).unwrap();
+    f.workspace
+        .choose_connector_tools(&[tools[0].key.clone()], true, ToolChoice::Block)
+        .unwrap();
+
+    let waiting = f.workspace.start_chat_handover(&id).unwrap();
+    assert_eq!(waiting.waits, Some(HandoverWait::Changed));
+    let notice = waiting.refusal.unwrap().to_lowercase();
+    assert!(notice.contains("linked records"), "{notice}");
+    assert!(notice.contains("connected service"), "{notice}");
 }
 
 #[test]
