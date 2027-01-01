@@ -9355,17 +9355,122 @@ async fn an_explicit_chat_preview_reads_scratch_content_without_an_observation()
 
     assert_eq!(f.chats.has_local_file(&id, path).unwrap(), json!("ask"));
     assert!(f.chats.preview_local_file(&id, path).is_err());
-    assert_eq!(
-        f.chats
-            .preview_clicked_file(&id, path, |_| panic!("a local file needs no consent"))
-            .unwrap(),
-        Some(ticketd_core::ChatLocalFilePreview::Text {
-            text: "scratch content".into()
-        })
-    );
+    let preview = f
+        .chats
+        .preview_clicked_file(&id, path, |_| panic!("a local file needs no consent"))
+        .unwrap()
+        .unwrap();
+    let preview = serde_json::to_value(preview).unwrap();
+    assert_eq!(preview["kind"], "text");
+    assert_eq!(preview["text"], "scratch content");
     assert_eq!(
         serde_json::to_value(f.core().chat_snapshot(&id, 100).unwrap()).unwrap(),
         before
+    );
+}
+
+#[tokio::test]
+async fn chat_file_refresh_detects_in_place_edits_and_keeps_the_original_receipt() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let file = f.dir.path().join("notes.txt");
+    std::fs::write(&file, "before").unwrap();
+    let modified = file.metadata().unwrap().modified().unwrap();
+    let preview =
+        serde_json::to_value(f.chats.preview_local_file(&id, "notes.txt").unwrap()).unwrap();
+    let receipt = preview["refresh_id"].as_str().unwrap();
+    assert_eq!(preview["kind"], "text");
+    assert_eq!(preview["text"], "before");
+    assert_eq!(preview["size"], 6);
+    assert!(preview["modified_ms"].is_u64());
+    assert!(f.chats.refresh_file(&id, receipt).unwrap().is_none());
+
+    std::fs::write(&file, "after!").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    let refreshed = f.chats.refresh_file(&id, receipt).unwrap().unwrap();
+    let refreshed = serde_json::to_value(refreshed).unwrap();
+    assert_eq!(refreshed["text"], "after!");
+    assert_eq!(refreshed["size"], preview["size"]);
+    assert_eq!(refreshed["modified_ms"], preview["modified_ms"]);
+    assert_ne!(refreshed["refresh_id"], preview["refresh_id"]);
+    let current = refreshed["refresh_id"].as_str().unwrap();
+    assert!(f.chats.refresh_file(&id, current).unwrap().is_none());
+    assert!(f.chats.refresh_file(&id, receipt).unwrap().is_some());
+}
+
+#[tokio::test]
+async fn chat_file_refresh_rejects_missing_and_replaced_scratch_files() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let outside = tempfile::tempdir().unwrap();
+    for replaced in [false, true] {
+        let file = outside.path().join("scratch.txt");
+        std::fs::write(&file, "original").unwrap();
+        let preview = f
+            .chats
+            .preview_clicked_file(&id, file.to_str().unwrap(), |_| {
+                panic!("a local file needs no consent")
+            })
+            .unwrap()
+            .unwrap();
+        let preview = serde_json::to_value(preview).unwrap();
+        let receipt = preview["refresh_id"].as_str().unwrap();
+        std::fs::rename(&file, outside.path().join(format!("moved-{replaced}.txt"))).unwrap();
+        if replaced {
+            std::fs::write(&file, "replacement").unwrap();
+        }
+        assert_eq!(
+            f.chats.refresh_file(&id, receipt).unwrap_err().code,
+            if replaced { "replaced" } else { "gone" }
+        );
+        assert_eq!(
+            f.chats.refresh_file(&id, receipt).unwrap_err().code,
+            "stale"
+        );
+    }
+}
+
+#[tokio::test]
+async fn chat_file_refresh_is_bound_to_the_chat_folder_and_workspace_generation() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let other_id = f.chat().await;
+    std::fs::write(f.dir.path().join("notes.txt"), "notes").unwrap();
+    let preview =
+        serde_json::to_value(f.chats.preview_local_file(&id, "notes.txt").unwrap()).unwrap();
+    let receipt = preview["refresh_id"].as_str().unwrap();
+    assert_eq!(
+        f.chats.refresh_file(&other_id, receipt).unwrap_err().code,
+        "stale"
+    );
+    let outside = tempfile::tempdir().unwrap();
+    f.core()
+        .set_chat_execution_folder(&id, outside.path().to_str().unwrap(), false)
+        .unwrap();
+    assert_eq!(
+        f.chats.refresh_file(&id, receipt).unwrap_err().code,
+        "stale"
+    );
+
+    f.core()
+        .set_chat_execution_folder(&id, f.dir.path().to_str().unwrap(), false)
+        .unwrap();
+    assert_eq!(
+        f.chats.refresh_file(&id, receipt).unwrap_err().code,
+        "stale"
+    );
+    let preview =
+        serde_json::to_value(f.chats.preview_local_file(&id, "notes.txt").unwrap()).unwrap();
+    let receipt = preview["refresh_id"].as_str().unwrap();
+    lock(&f.chats.restore_state).generation += 1;
+    assert_eq!(
+        f.chats.refresh_file(&id, receipt).unwrap_err().code,
+        "stale"
     );
 }
 
@@ -9376,9 +9481,11 @@ async fn an_explicit_chat_preview_rechecks_its_workspace_after_consent() {
     let id = f.chat().await;
     let path = r"\\file-server.invalid\share\scratch.txt";
     assert_eq!(f.chats.has_local_file(&id, path).unwrap(), json!("ask"));
-    assert_eq!(
-        f.chats.preview_clicked_file(&id, path, |_| false).unwrap(),
-        None
+    assert!(
+        f.chats
+            .preview_clicked_file(&id, path, |_| false)
+            .unwrap()
+            .is_none()
     );
     let error = f.chats.preview_clicked_file(&id, path, |request| {
         assert!(matches!(request, ticketd_core::ClickedChatFileConsent::Network(target) if target == Path::new(path)));

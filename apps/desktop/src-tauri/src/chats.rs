@@ -4,7 +4,7 @@
 //! Requests are validated here and carried out by the core and the host; this module
 //! decides nothing about dispatch. It has no Tauri dependency so it can be tested with
 //! the fake adapter; `chat_commands` exposes it over the bridge.
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -42,6 +42,8 @@ use crate::folder_probe;
 
 mod advice;
 pub(crate) use advice::tend_advice;
+mod file_previews;
+pub(crate) use file_previews::ChatFilePreview;
 mod participation;
 mod planning;
 mod today;
@@ -2068,6 +2070,7 @@ struct RowHistory {
 struct RestoreState {
     replacing: bool,
     generation: u64,
+    file_previews: VecDeque<file_previews::FilePreviewReceipt>,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -2630,7 +2633,11 @@ impl Chats {
                     blocked.reason,
                 )
             })?;
-            lock(&chats.restore_state).generation += 1;
+            {
+                let mut restore = lock(&chats.restore_state);
+                restore.generation += 1;
+                restore.file_previews.clear();
+            }
             let restored = tokio::task::spawn_blocking(move || replace(backup))
                 .await
                 .map_err(|error| error.to_string())?;
@@ -7941,61 +7948,6 @@ impl Chats {
                 None => "ask".into(),
             },
         )
-    }
-
-    pub fn preview_local_file(
-        &self,
-        chat_id: &str,
-        path: &str,
-    ) -> Outcome<ticketd_core::ChatLocalFilePreview> {
-        self.workspace()?
-            .chat_preview_local_file(chat_id, Path::new(path))
-            .map_err(|error| local_file_failure(path, error))
-    }
-
-    pub fn preview_clicked_file(
-        &self,
-        chat_id: &str,
-        path: &str,
-        mut consent: impl FnMut(ticketd_core::ClickedChatFileConsent<'_>) -> bool,
-    ) -> Outcome<Option<ticketd_core::ChatLocalFilePreview>> {
-        let generation = lock(&self.restore_state).generation;
-        self.check_restore_generation(generation)?;
-        let chat = self.workspace()?.chat(chat_id)?;
-        let validate_chat = || {
-            self.check_restore_generation(generation)?;
-            let current = self.workspace()?.chat(chat_id)?;
-            if current.trashed || current.execution_folder != chat.execution_folder {
-                return Err(failed(
-                    "The Chat or its folder changed. Open the file again.",
-                ));
-            }
-            self.check_restore_generation(generation)
-        };
-        validate_chat()?;
-        let preview = ticketd_core::preview_clicked_chat_file(
-            Path::new(&chat.execution_folder),
-            Path::new(path),
-            |request| consent(request) && validate_chat().is_ok(),
-        );
-        validate_chat()?;
-        preview.map_err(|error| match error {
-            ticketd_core::Error::Directory(ref io)
-                if io.kind() == std::io::ErrorKind::InvalidInput =>
-            {
-                ChatFailure {
-                    code: "not_regular_file",
-                    message: "Choose an ordinary file to preview.".into(),
-                    prepared_worktree: None,
-                }
-            }
-            ticketd_core::Error::Directory(ref io)
-                if io.raw_os_error().is_some() && io.kind() != std::io::ErrorKind::NotFound =>
-            {
-                failed("The file could not be opened safely.")
-            }
-            error => local_file_failure(path, error),
-        })
     }
 
     /// A file in the Chat's folder, for the system to open: one a step named

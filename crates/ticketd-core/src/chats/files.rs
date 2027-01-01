@@ -13,6 +13,11 @@ use super::invalid;
 
 mod comparison;
 pub use comparison::{ChatGitComparison, GitChanges, GitComparisonScope};
+mod refresh;
+pub use refresh::{
+    ChatFilePreviewReceipt, ChatFileRefreshError, RefreshableChatFilePreview,
+    preview_local_chat_file_with_refresh,
+};
 
 pub(super) const LOCAL_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -866,8 +871,16 @@ pub enum ClickedChatFileConsent<'a> {
 pub fn preview_clicked_chat_file(
     folder: &Path,
     path: &Path,
-    mut consent: impl FnMut(ClickedChatFileConsent<'_>) -> bool,
+    consent: impl FnMut(ClickedChatFileConsent<'_>) -> bool,
 ) -> Result<Option<ChatLocalFilePreview>, Error> {
+    Ok(preview_clicked_chat_file_with_refresh(folder, path, consent)?.map(|(preview, _)| preview))
+}
+
+pub fn preview_clicked_chat_file_with_refresh(
+    folder: &Path,
+    path: &Path,
+    mut consent: impl FnMut(ClickedChatFileConsent<'_>) -> bool,
+) -> Result<Option<RefreshableChatFilePreview>, Error> {
     let mut path = path;
     let mut base = if path.is_absolute() {
         PathBuf::new()
@@ -885,9 +898,15 @@ pub fn preview_clicked_chat_file(
         .parent()
         .filter(|_| path.is_absolute())
         .ok_or_else(not_regular_file)?;
-    let opened = open_clicked(parent, &path, &mut consent)?;
+    let mut needed_consent = false;
+    let opened = open_clicked(parent, &path, &mut |request| {
+        needed_consent = true;
+        consent(request)
+    })?;
     opened
-        .map(|file| preview_local_bytes(&path, file.read(LOCAL_IMAGE_BYTES)?))
+        .map(|(file, direct)| {
+            refresh::preview_with_refresh(parent, &path, file, direct && !needed_consent)
+        })
         .transpose()
 }
 
@@ -901,8 +920,8 @@ fn open_clicked(
     parent: &Path,
     path: &Path,
     _consent: &mut dyn FnMut(ClickedChatFileConsent<'_>) -> bool,
-) -> io::Result<Option<OpenedLocalFile>> {
-    open_local(parent, path, false, true).map(Some)
+) -> io::Result<Option<(OpenedLocalFile, bool)>> {
+    open_local(parent, path, false, true).map(|opened| Some((opened, true)))
 }
 
 #[cfg(windows)]
@@ -1001,7 +1020,7 @@ fn open_clicked(
     _parent: &Path,
     path: &Path,
     consent: &mut dyn FnMut(ClickedChatFileConsent<'_>) -> bool,
-) -> io::Result<Option<OpenedLocalFile>> {
+) -> io::Result<Option<(OpenedLocalFile, bool)>> {
     use std::path::Prefix;
 
     let mut path = path.to_owned();
@@ -1037,7 +1056,7 @@ fn open_clicked(
             _ => return Err(io::Error::other("Choose an ordinary file.")),
         };
         let link = match result {
-            Ok(result) => return Ok(result),
+            Ok(result) => return Ok(result.map(|opened| (opened, links.is_empty()))),
             Err(error) => error.downcast::<WindowsLink>()?,
         };
         let target = link.target()?;

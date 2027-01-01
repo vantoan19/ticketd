@@ -1269,7 +1269,7 @@ pub fn chat_preview_local_file(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
     path: String,
-) -> Outcome<ticketd_core::ChatLocalFilePreview> {
+) -> Outcome<crate::chats::ChatFilePreview> {
     bridge.chats.preview_local_file(&chat_id, &path)
 }
 
@@ -1279,7 +1279,7 @@ pub fn chat_preview_clicked_file(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
     path: String,
-) -> Outcome<Option<ticketd_core::ChatLocalFilePreview>> {
+) -> Outcome<Option<crate::chats::ChatFilePreview>> {
     use ticketd_core::ClickedChatFileConsent;
 
     bridge.chats.preview_clicked_file(&chat_id, &path, |request| {
@@ -1300,6 +1300,15 @@ pub fn chat_preview_clicked_file(
             .buttons(MessageDialogButtons::OkCancelCustom(allow.into(), "Cancel".into()))
             .blocking_show()
     })
+}
+
+#[tauri::command]
+pub fn chat_refresh_file(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    refresh_id: String,
+) -> Outcome<Option<crate::chats::ChatFilePreview>> {
+    bridge.chats.refresh_file(&chat_id, &refresh_id)
 }
 
 /// Opens a file in the Chat's folder (a step's file, or one a turn changed) in the
@@ -2209,6 +2218,7 @@ command_family![
     chat_has_local_file: blocking,
     chat_preview_local_file: blocking,
     chat_preview_clicked_file: blocking,
+    chat_refresh_file: blocking,
     chat_file_diff: blocking,
     chat_turn_changes: blocking,
     ticket_commit_changes: blocking,
