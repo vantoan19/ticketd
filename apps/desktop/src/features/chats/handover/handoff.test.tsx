@@ -70,6 +70,7 @@ async function open({
   send,
   preview,
   beforeStopWork,
+  refreshHarnessTarget,
   sameHarnessRecipients = false,
 }: {
   working?: boolean;
@@ -80,6 +81,7 @@ async function open({
   send?: ChatClient["sendHandover"];
   preview?: ChatClient["previewHandover"];
   beforeStopWork?: Promise<void>;
+  refreshHarnessTarget?: ChatClient["refreshHarnessTarget"];
   sameHarnessRecipients?: boolean;
 } = {}) {
   const plain = Boolean(handover && !handover.from.agent);
@@ -134,6 +136,7 @@ async function open({
     takeOverNow,
     cancelHandover,
     ...(preview && { previewHandover: preview }),
+    ...(refreshHarnessTarget && { refreshHarnessTarget }),
     ...(sameHarnessRecipients && {
       handoverChoices: async (chatId) => {
         const choices = await mock.handoverChoices!(chatId);
@@ -1061,20 +1064,150 @@ test("a shortened omission list explains that it does not show every earlier mes
   ).toBeTruthy();
 });
 
-test("the preview identifies the destination account before sending", async () => {
+test("the previewed account can receive the first Send without a separate confirmation", async () => {
   const plain = createMockChatClient({
     chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
   });
-  const { user, pickReviewer, sendHandover } = await open({
+  const review = { harness: "codex", identity: "synthetic-alpha" };
+  const { user, box, enter, pickReviewer, sendHandover, write } = await open({
     preview: async (input) => {
       const result = await plain.previewHandover!(input);
-      return { ...result, to: { ...result.to, account: "Retry QA account" } };
+      return {
+        ...result,
+        to: { ...result.to, account: "QA Alpha" },
+        account_review: review,
+      };
     },
   });
   await pickReviewer();
+  write(WORDS);
   await user.click(screen.getByRole("button", { name: "What Reviewer gets" }));
-  expect(await screen.findByText("Account: Retry QA account")).toBeTruthy();
+  expect(await screen.findByText("Account: QA Alpha")).toBeTruthy();
   expect(sendHandover).not.toHaveBeenCalled();
+  await user.keyboard("{Escape}");
+  enter();
+  await waitFor(() => expect(box().value).toBe(""));
+  expect(sendHandover).toHaveBeenCalledOnce();
+  expect(sendHandover.mock.calls[0]![0]).toMatchObject({
+    text: WORDS,
+    account_review: review,
+  });
+  expect(screen.queryByRole("button", { name: "Review account" })).toBeNull();
+});
+
+test("a changed account keeps the draft and requires another review and Send", async () => {
+  const plain = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+  });
+  const alpha = { harness: "codex", identity: "synthetic-alpha" };
+  const beta = { harness: "codex", identity: "synthetic-beta" };
+  let shown: typeof alpha | null = alpha;
+  let active = alpha;
+  let checks = 0;
+  const { box, user, enter, pickReviewer, write, sendHandover, ordinary } =
+    await open({
+      preview: async (input) => {
+        const result = await plain.previewHandover!(input);
+        if (!shown) return result;
+        return {
+          ...result,
+          to: {
+            ...result.to,
+            account: shown === alpha ? "QA Alpha" : "QA Beta",
+          },
+          account_review: shown,
+        };
+      },
+      refreshHarnessTarget: async (harness, options) => {
+        if (options?.force && options.withUsage) {
+          checks++;
+          shown = checks === 1 ? null : active;
+        }
+        return plain.refreshHarnessTarget!(harness, options);
+      },
+      send: async (input) => {
+        if (input.account_review?.identity !== active.identity)
+          throw new ChatError(
+            "handover_account_changed",
+            "The account changed.",
+          );
+        return "sent";
+      },
+    });
+  const allowFullAccess = async () => {
+    fireEvent.keyDown(
+      await screen.findByRole("button", {
+        name: /^Permissions: Codex settings/,
+      }),
+      { key: "Enter" },
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitemradio", { name: /^Full access/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Allow full access" }),
+    );
+  };
+
+  await pickReviewer();
+  write(WORDS);
+  await user.click(screen.getByRole("button", { name: "What Reviewer gets" }));
+  expect(await screen.findByText("Account: QA Alpha")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await allowFullAccess();
+  active = beta;
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Send" })).toHaveProperty(
+      "disabled",
+      false,
+    ),
+  );
+  enter();
+
+  await waitFor(() => expect(sendHandover).toHaveBeenCalledOnce());
+  expect(sendHandover.mock.calls[0]![0]).toMatchObject({
+    text: WORDS,
+    to: { agent_id: "mock-reviewer", permission: "full-access" },
+    account_review: alpha,
+  });
+  const check = await screen.findByRole("button", { name: "Check account" });
+  expect(box().value).toBe(WORDS);
+  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  expect(
+    screen.queryByRole("button", { name: /^Permissions: Full access/ }),
+  ).toBeNull();
+  enter();
+  expect(sendHandover).toHaveBeenCalledOnce();
+
+  await user.click(check);
+  const review = await screen.findByRole("button", { name: "Review account" });
+  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  await user.click(review);
+  expect(await screen.findByText("Account: QA Beta")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  expect(sendHandover).toHaveBeenCalledOnce();
+  await allowFullAccess();
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Send" })).toHaveProperty(
+      "disabled",
+      false,
+    ),
+  );
+  enter();
+  await waitFor(() => expect(box().value).toBe(""));
+  expect(sendHandover).toHaveBeenCalledTimes(2);
+  expect(sendHandover.mock.calls[1]![0]).toMatchObject({
+    text: WORDS,
+    to: { agent_id: "mock-reviewer", permission: "full-access" },
+    account_review: beta,
+  });
+  expect(ordinary).not.toHaveBeenCalled();
 });
 
 test("the preview identifies different service choices and checks it could not make", async () => {

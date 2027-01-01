@@ -1,6 +1,7 @@
 /** Everything an open Chat shows and does while its next message changes hands. */
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -15,6 +16,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ChatFolderChoices } from "@/features/chats/ChatFolderChoices";
 import {
+  ChatError,
   useChatClient,
   type ChatState,
   type LinkRef,
@@ -98,6 +100,31 @@ export function useChatHandover({
   const destination = useHandoverPick(id);
   const pick = editing || held ? null : destination.pick;
   const running = turnRuns(chat);
+  const harnessStore = useHarnessStore();
+  const reviewingAccount = Boolean(pick?.accountReviewRequired);
+  const [accountCheck, setAccountCheck] = useState<{
+    to: HandoverParty;
+    state: "checking" | "checked" | "failed";
+  }>();
+  const check =
+    reviewingAccount && accountCheck?.to === pick?.to
+      ? accountCheck
+      : undefined;
+  const checkAccount = async (to: HandoverParty) => {
+    const checking = { to, state: "checking" } as const;
+    setAccountCheck(checking);
+    const settle = (state: "checked" | "failed") =>
+      setAccountCheck((last) => (last === checking ? { to, state } : last));
+    try {
+      await harnessStore.refreshTarget(to.harness.id, undefined, {
+        force: true,
+        withUsage: true,
+      });
+      settle("checked");
+    } catch {
+      settle("failed");
+    }
+  };
   // What the box holds that only an ordinary send can carry.
   const uncarried = useSyncExternalStore(draft.subscribe, () => {
     const { notes, queueEdits } = draft.snapshot();
@@ -149,17 +176,29 @@ export function useChatHandover({
         setTerminalRevision((revision) => revision + 1);
     });
   }, [chat.links, draft, id, picking]);
+  const contextRevision = `${workspace} ${terminalRevision} ${running} ${JSON.stringify(chat.links)}`;
+  const previewRevision = useMemo(
+    () => ({ contextRevision, check }),
+    [contextRevision, check],
+  );
   const {
     preview: lastPreview,
     failure,
     refreshing,
   } = useHandoverPreview(
     id,
-    pick,
-    `${workspace} ${terminalRevision} ${running} ${JSON.stringify(chat.links)}`,
+    !reviewingAccount || check?.state === "checked" ? pick : null,
+    previewRevision,
   );
 
-  const preview = failure ? undefined : lastPreview;
+  const preview =
+    failure || (reviewingAccount && refreshing) ? undefined : lastPreview;
+  const checkingAccount =
+    check?.state === "checking" || (check?.state === "checked" && refreshing);
+  const { reviewAccount } = destination;
+  useEffect(() => {
+    if (pick && preview && !reviewingAccount) reviewAccount(pick, preview);
+  }, [pick, preview, reviewingAccount, reviewAccount]);
   const emptyExcerpt = Boolean(
     pick?.edits.some((edit) => edit.action === "text" && !edit.text.trim()),
   );
@@ -169,7 +208,6 @@ export function useChatHandover({
     held?.waits?.why === "sign_in" && held.to.harness.id !== "codex"
       ? held.to.harness.id
       : undefined;
-  const harnessStore = useHarnessStore();
   const readiness = useHarnessTarget(signInHarness);
   useEffect(() => {
     if (signInHarness)
@@ -198,17 +236,35 @@ export function useChatHandover({
   if (pick) {
     const { needs, blocker, over = 0 } = preview ?? {};
     const stuck = Boolean(
-      uncarried || emptyExcerpt || needs || blocker || over || failure,
+      uncarried ||
+      emptyExcerpt ||
+      needs ||
+      blocker ||
+      over ||
+      failure ||
+      reviewingAccount,
     );
     const name = nextName(pick.from, pick.to);
     const problem = failure
       ? describeFailure(failure, `hand off to ${name}`).sentence
       : undefined;
+    const review =
+      reviewingAccount && preview?.account_review && preview.to.account
+        ? preview
+        : undefined;
+    const accountProblem = !reviewingAccount
+      ? undefined
+      : checkingAccount
+        ? "The destination account changed. Checking the current account…"
+        : review
+          ? "The destination account changed. Review the current account before sending."
+          : "The destination account changed. Check the current account before sending.";
     const sentence =
       uncarried ??
       (emptyExcerpt ? "Edit or remove the empty excerpt." : undefined) ??
-      problem ??
       needs?.title ??
+      accountProblem ??
+      problem ??
       blocker?.sentence ??
       lineWords({
         from: pick.from,
@@ -239,15 +295,30 @@ export function useChatHandover({
         notes={notes}
         stuck={stuck}
         fix={
-          needs && !uncarried ? (
-            <SignInButton chatId={id} harnessId={pick.to.harness.id} />
-          ) : undefined
+          <>
+            {needs && !uncarried && (
+              <SignInButton chatId={id} harnessId={pick.to.harness.id} />
+            )}
+            {reviewingAccount && !review && !checkingAccount && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="compact"
+                onClick={() => void checkAccount(pick.to)}
+              >
+                Check account
+              </Button>
+            )}
+          </>
         }
         gets={
           <Gets
             chat={chat}
             name={name}
-            preview={lastPreview}
+            preview={reviewingAccount ? preview : lastPreview}
+            {...(review && {
+              onReviewAccount: () => reviewAccount(pick, review),
+            })}
             problem={problem}
             emptyExcerpt={emptyExcerpt}
             refreshing={refreshing}
@@ -397,6 +468,9 @@ export function useChatHandover({
       pick?.choice ?? {},
       options.get(to.harness.id),
       held && `Sent with your message to ${nameOf(to)}`,
+      reviewingAccount
+        ? "Review the current account before changing permissions."
+        : undefined,
     );
 
   /** Who the recipient control shows, and what choosing there does. */
@@ -424,7 +498,8 @@ export function useChatHandover({
         preview?.needs ||
         preview?.blocker ||
         preview?.over ||
-        failure,
+        failure ||
+        reviewingAccount,
       );
       // Later previews update the brief as the person writes. Only the
       // initial check is needed to know whether this destination can take over.
@@ -449,7 +524,25 @@ export function useChatHandover({
         text: string,
         links: LinkRef[],
         attachments: ChatAttachmentInput[] = [],
-      ) => destination.send(text, links, attachments, chat.continue_at)
+      ) => {
+        try {
+          return await destination.send(
+            text,
+            links,
+            attachments,
+            chat.continue_at,
+            preview?.account_review,
+          );
+        } catch (reason: unknown) {
+          if (!(
+            reason instanceof ChatError &&
+            reason.code === "handover_account_changed"
+          ))
+            throw reason;
+          if (destination.accountChanged(pick)) void checkAccount(pick.to);
+          return "keep_draft" as const;
+        }
+      }
     : undefined;
 
   return {
