@@ -1,9 +1,10 @@
 /** The line above the field: who works, waits for an answer or stopped. */
-import { Suspense, useContext, useState } from "react";
+import { Suspense, useContext } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { Square } from "@/lib/icons";
+import { useNow } from "@/lib/use-now";
 import { ChatRequestsContext } from "@/features/chats/chat-contexts";
 import { RunningTime } from "../../writing/RunningTime";
 import { PreviewDiscussionContext } from "../../preview-discussion";
@@ -34,8 +35,7 @@ export function useWorkLine() {
   const actions = useActions(work);
   const inConversation = !!useContext(PreviewDiscussionContext)?.fieldPlace;
   const { gone, dismiss } = useDismiss();
-  // Whether a limit has ended is judged when the line appears.
-  const [now] = useState(() => Date.now());
+  const now = useNow();
   if (!work) return null;
   const chosen = comments?.send.chosen?.replace(/^chat:/, "");
   const job = shownJob(

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -468,6 +469,35 @@ describe("following an Agent on the canvas", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
     expect(calls.continueInterrupted).toHaveBeenCalledWith("chat", "turn");
+  });
+
+  it("offers to try again once a limit ends while the canvas is open", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const resets = Math.floor(Date.now() / 1000) + 30;
+      backend([job({ state: "unanswered", turn_state: "failed" })]);
+      const { client } = chats({
+        activity: "failed",
+        problem: {
+          kind: "usage_limit",
+          title: "Codex usage limit reached",
+          blocks_send: true,
+          resets_at: resets,
+        },
+      });
+      open(client);
+      await screen.findByRole("button", { name: "Continue then" });
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+
+      await act(() => vi.advanceTimersByTimeAsync(90_000));
+
+      await screen.findByRole("button", { name: "Try again" });
+      expect(
+        screen.queryByRole("button", { name: "Continue then" }),
+      ).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("says when a usage limit ends", async () => {
