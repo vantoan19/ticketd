@@ -5,6 +5,10 @@ import { visualElementStore } from "motion/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { MotionProvider } from "@/components/ui/motion";
 import type { Ticket } from "@/lib/api/client";
+import type {
+  TicketTag,
+  TicketTagVocabulary,
+} from "@/lib/api/ticket-tag-groups";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { frames } from "@/test/motion-clock";
 import { motionTestbed, SETTLED_MS } from "@/test/motion-testbed";
@@ -68,6 +72,25 @@ const ticket = (n: number): Ticket => ({
   prerequisites: [],
 });
 
+const tag = (name: string, group: string | null = null): TicketTag => ({
+  id: name,
+  name,
+  group_id: group,
+  color: "neutral",
+  description: null,
+  icon: null,
+  usage_count: 0,
+  document_usage_count: 0,
+  file_usage_count: 0,
+  note_usage_count: 0,
+});
+const tagVocabulary: TicketTagVocabulary = {
+  groups: [{ id: "type", name: "Type", scope: ["tickets"], look: "tint" }],
+  tags: [tag("api"), tag("ui"), tag("design", "type")],
+  other_look: "dot",
+  read_only: false,
+};
+
 type State = {
   loading: boolean;
   layout: "list" | "board";
@@ -108,8 +131,12 @@ function workspaceOf({
     matchingReferences: vi.fn(async () => []),
     plan: "",
     status: "",
+    statusFilter: "",
     tags,
     tagGroups,
+    tagGroupSelections: tagGroups,
+    tagVocabulary,
+    fieldChoices: [],
     availability: "",
     family: "",
     source: "all",
@@ -309,6 +336,9 @@ test("a grouped filter releases a selected row that no longer matches", async ()
   );
   await frames();
   await testbed.advance(SETTLED_MS);
+  expect(screen.getByLabelText("Active filters").textContent).toContain(
+    "Typedesign",
+  );
   expect(screen.queryByText(first.title)).toBeNull();
   expect(rowOf(second.title)).toBeTruthy();
 });
