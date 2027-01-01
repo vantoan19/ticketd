@@ -7869,12 +7869,10 @@ impl Chats {
     ) -> Outcome<crate::chat_reports::TurnChangesView> {
         use ticketd_core::{ChatGitComparison, GitComparisonScope};
         let workspace = self.workspace()?;
-        let reference = workspace
-            .ticket_reference_of(ticket_id)?
-            .ok_or_else(|| failed("This ticket is no longer available."))?;
-        let ticket = workspace.show_ticket(&reference)?;
+        let reference = workspace.ticket_reference_of(ticket_id)?;
+        let ticket = workspace.show_ticket(reference.as_deref().unwrap_or(ticket_id))?;
         let evidence = workspace
-            .ticket_evidence(&reference, evidence_id)?
+            .ticket_evidence(&ticket.reference, evidence_id)?
             .filter(|item| item.kind == ticketd_core::EvidenceKind::Commit)
             .ok_or_else(|| {
                 ticketd_core::Error::Chat("This commit is no longer on the ticket.".into())

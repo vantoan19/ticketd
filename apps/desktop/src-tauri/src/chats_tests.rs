@@ -12688,6 +12688,11 @@ async fn ticket_commit_changes_are_bound_to_the_evidence_owner() {
         .ticket_commit_changes(&ticket.id, &evidence.id)
         .unwrap();
     let changes = serde_json::to_value(result).unwrap();
+    let from_reference = fixture
+        .chats
+        .ticket_commit_changes(&ticket.reference, &evidence.id)
+        .unwrap();
+    assert_eq!(changes, serde_json::to_value(from_reference).unwrap());
     assert_eq!(
         changes["files"][0]["diffs"][0]["hunks"][0]["lines"],
         json!([
