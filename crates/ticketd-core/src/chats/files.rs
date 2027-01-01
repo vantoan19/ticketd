@@ -497,7 +497,6 @@ fn open_local(
     read: bool,
 ) -> io::Result<OpenedLocalFile> {
     use std::path::Prefix;
-    use winsafe::co::DRIVE;
 
     let Some(Component::Prefix(prefix)) = path.components().next() else {
         return Err(io::Error::other("This location has no local drive."));
@@ -505,14 +504,8 @@ fn open_local(
     let Prefix::Disk(drive) = prefix.kind() else {
         return Err(io::Error::other("This location has no local drive."));
     };
-    let root = format!("{}:\\", char::from(drive));
-    if !matches!(
-        winsafe::GetDriveType(Some(&root)),
-        DRIVE::FIXED | DRIVE::REMOVABLE | DRIVE::RAMDISK | DRIVE::CDROM
-    ) {
-        return Err(io::Error::other("This location has no local drive."));
-    }
-    open_windows(path, directory, read, None)?.ok_or_else(|| {
+    let local = mounted_windows_path(path, drive)?;
+    open_windows(&local, directory, read, None)?.ok_or_else(|| {
         io::Error::other("This location needs a download before it can be previewed.")
     })
 }
@@ -909,21 +902,27 @@ fn mounted_windows_path(path: &Path, drive: u8) -> io::Result<PathBuf> {
     if !list.status.success() {
         return Err(unavailable());
     }
+    path_on_listed_volume(path, drive, &String::from_utf8_lossy(&list.stdout))
+        .ok_or_else(unavailable)
+}
+
+#[cfg(windows)]
+fn path_on_listed_volume(path: &Path, drive: u8, mounts: &str) -> Option<PathBuf> {
     let root = format!("{}:\\", char::from(drive));
     let mut volume = None;
-    for line in String::from_utf8_lossy(&list.stdout).lines().map(str::trim) {
+    for line in mounts.lines().map(str::trim) {
         if let Some(guid) = line
             .strip_prefix(r"\\?\Volume{")
             .and_then(|line| line.strip_suffix(r"}\"))
         {
             volume = uuid::Uuid::parse_str(guid).ok();
         } else if line.eq_ignore_ascii_case(&root) {
-            let volume = volume.ok_or_else(unavailable)?;
-            let relative = path.strip_prefix(&root).map_err(io::Error::other)?;
-            return Ok(PathBuf::from(format!(r"\\?\Volume{{{volume}}}\")).join(relative));
+            let volume = volume?;
+            let relative = path.strip_prefix(&root).ok()?;
+            return Some(PathBuf::from(format!(r"\\?\Volume{{{volume}}}\")).join(relative));
         }
     }
-    Err(unavailable())
+    None
 }
 
 #[cfg(windows)]
@@ -1872,6 +1871,21 @@ mod tests {
 mod windows_tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn only_a_listed_local_volume_can_resolve_a_drive_letter() {
+        let mounts = r"\\?\Volume{49a9b2bb-557d-483e-85e5-a0859781ee95}\
+            C:\
+            C:\mounts\other\";
+        assert_eq!(
+            path_on_listed_volume(Path::new(r"C:\work\report.txt"), b'C', mounts),
+            Some(PathBuf::from(
+                r"\\?\Volume{49a9b2bb-557d-483e-85e5-a0859781ee95}\work\report.txt"
+            ))
+        );
+        assert!(path_on_listed_volume(Path::new(r"Z:\report.txt"), b'Z', mounts).is_none());
+        assert!(path_on_listed_volume(Path::new(r"Z:\report.txt"), b'Z', "Z:\\").is_none());
+    }
 
     #[test]
     fn a_declined_network_path_does_not_reach_the_first_open() {
