@@ -25,7 +25,7 @@ assert(browserType, "Choose chromium or webkit");
 const WIDTHS = [
   { width: 1440, height: 900 },
   { width: 1280, height: 800 },
-  { width: 480, height: 800 },
+  { width: 480, height: 600 },
 ];
 
 async function openChatsView(page, width) {
@@ -410,6 +410,29 @@ async function runViewport(page, capture, width) {
       `480px: .chat-subagent-right must stay on line 1, got ${JSON.stringify(check480.wrapped)}`,
     );
   }
+
+  await openChat(page, "Payment retries (jitter)", width);
+  const lineLink = page.getByRole("button", {
+    name: "src/stall.ts:50",
+    exact: true,
+  });
+  await lineLink.focus();
+  await page.keyboard.press("Enter");
+  const line = page
+    .locator('[aria-current="location"]')
+    .filter({ hasText: "checkoutDeadline" });
+  await line.waitFor({ timeout: 6000 });
+  const visible = await line.evaluate((element) => {
+    const { left, top, width, height } = element.getBoundingClientRect();
+    const center = document.elementFromPoint(
+      left + width / 2,
+      top + height / 2,
+    );
+    return element.contains(center);
+  });
+  assert(visible, `${prefix}: the linked line should be in view`);
+  await assertNoOverflow(page, `${prefix} file preview`);
+  await capture(`${prefix}-06-file-preview`);
 }
 
 await mkdir(target, { recursive: true });
