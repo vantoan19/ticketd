@@ -15,7 +15,8 @@ first: every screen, state and flow a person should be able to open.
    and components, and reuse it exactly, wording too. Without one, choose a
    simple look: neutral surfaces, one accent, system fonts, one spacing scale.
 
-Work in your scratchpad folder, not in the Project.
+Work in your scratchpad folder, not in the Project. To delete a file there, run
+one plain `rm FILE`, with nothing chained to it.
 
 ## The list of screens
 
