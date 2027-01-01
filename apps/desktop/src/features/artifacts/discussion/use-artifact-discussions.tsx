@@ -57,6 +57,7 @@ import {
 } from "./place-label";
 import { SendToChatDialog } from "./SendToChatDialog";
 import { useAsking } from "./use-asking";
+import { placeOn, useMoves } from "../design/changes/pin-moves";
 import "./discussion.css";
 
 /** Open and resolved are counted apart, so every page of both is read. */
@@ -292,21 +293,62 @@ export function useArtifactDiscussions({
   const pinned = groups.flatMap((group) => {
     const shown = group.open.filter(onScreen);
     return shown.length
-      ? [{ group, first: shown[0]!, count: shown.length }]
+      ? [{ group, first: shown[0]!, count: shown.length, shown }]
       : [];
   });
+  // Open comments of earlier versions, which the Design may find a home for on this one.
+  const older =
+    exact === "design"
+      ? groups.flatMap((group) => {
+          const earlier = group.open.filter((item) => {
+            const file = item.file;
+            const spot = file?.pinned.artifact;
+            return (
+              !!file?.reviewed_available &&
+              file.pinned.locator.kind === "design" &&
+              spot?.member === shownMember &&
+              !!file.version_number &&
+              file.version_number < (view?.number ?? 0)
+            );
+          });
+          const first = earlier[0];
+          return first
+            ? [
+                {
+                  id: first.id,
+                  number: group.number,
+                  locator: first.file!.pinned.locator,
+                  count: earlier.length,
+                  current: false,
+                  versionNumber: first.file!.version_number!,
+                },
+              ]
+            : [];
+        })
+      : [];
   // The list, not one thread, is what the panel shows.
   const listed = found.view === null && items.length > 1;
   const current = spot ?? pinned[0]?.group.key;
   const marks: PlaceMarks | undefined = exact && {
-    pins: pinned.map(({ group, first, count }) => ({
+    pins: pinned.map(({ group, first, count, shown }) => ({
       id: first.id,
       number: group.number,
       locator: first.file!.pinned.locator,
+      items: shown.map((each) => ({
+        id: each.id,
+        words: each.first_entry?.body ?? "",
+      })),
       count,
       current: open && listed && group.key === current,
     })),
+    older,
     open: (id) => {
+      const moved = older.find((each) => each.id === id);
+      if (moved) {
+        found.setOpen(true);
+        found.setView(moved.count > 1 ? null : id);
+        return;
+      }
       const hit = pinned.find((each) => each.first.id === id);
       if (!hit) return;
       found.setOpen(true);
@@ -373,6 +415,7 @@ export function useArtifactDiscussions({
     };
   };
 
+  useMoves();
   const canPick = picture || places !== null || exact !== undefined;
   const relocate = (item: Discussion) => {
     const away = narrow && canPick;
@@ -392,7 +435,9 @@ export function useArtifactDiscussions({
       file.reviewed_available &&
       at.version_id === versionId &&
       file.pinned.locator.kind === "whole";
-    if ((onScreen(item) || whole) && !moving) return null;
+    // Its part was found on this version, so its pin stands there.
+    const here = !!placeOn(versionId, item.id);
+    if ((onScreen(item) || whole || here) && !moving) return null;
     const number = file.version_number;
     const available = file.reviewed_available;
     const elsewhere = at.version_id !== versionId;
@@ -578,6 +623,11 @@ export function useArtifactDiscussions({
 
   // Where the panel covers the preview, it steps aside while a place is picked.
   const aside = narrow && (found.picking || preview.picking);
+  // An earlier version of a Design takes no words.
+  const closed =
+    view?.artifact_type === "design" &&
+    !view.unresolved &&
+    view.version_id !== view.current_version_id;
   const panel = view && open && !aside && (
     <DiscussionPanel
       className="artifact-discussions"
@@ -595,7 +645,22 @@ export function useArtifactDiscussions({
       resolved={list.resolved}
       onResolved={list.setResolved}
       onClose={found.close}
-      fresh={found.fresh}
+      fresh={closed ? null : found.fresh}
+      below={
+        closed && (
+          <div className="artifact-discussion-old">
+            <span>You are looking at v{view.number}.</span>
+            <Button
+              type="button"
+              variant="edge"
+              size="compact"
+              onClick={() => onOpenVersion(view.id, view.current_version_id)}
+            >
+              Back to v{view.current_number}
+            </Button>
+          </div>
+        )
+      }
       ownList={{
         body: (
           <ArtifactDiscussionList
@@ -619,7 +684,7 @@ export function useArtifactDiscussions({
             }}
           />
         ),
-        footer: found.composer(null),
+        footer: closed ? null : found.composer(null),
       }}
       thread={(item, chrome) => (
         <ArtifactThread
@@ -637,7 +702,7 @@ export function useArtifactDiscussions({
           }
           discussion={item}
           chrome={chrome}
-          readOnly={false}
+          readOnly={!!closed}
           selection={null}
           canSelect={false}
           whole="File"

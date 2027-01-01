@@ -6,6 +6,7 @@
  * zooms and a drag moves you wherever it starts.
  */
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -38,6 +39,8 @@ import {
   type PlacedTitle,
 } from "./arrange";
 import type { CanvasSlots } from "./canvas-context";
+import { EditableText, type Editing } from "../hand/EditableText";
+import { ADDED, type HandSurface } from "../hand/use-hand-canvas";
 import { ScreenNode, type ScreenData } from "./ScreenNode";
 import type { Camera } from "./use-camera";
 import { keepSize } from "./use-keep-size";
@@ -59,18 +62,31 @@ const RESIZE = 1.25;
 /** A screen narrower than this has no room for its count beside its number. */
 const CRAMPED = 64;
 
-type TitleData = { title: string };
+type TitleData = {
+  title: string;
+  /** Focus reaches it, to move and name it by keyboard. */
+  editable: boolean;
+  editing: Editing | null;
+};
 type TitleNodeType = Node<TitleData, "title">;
 
 function TitleNode({ data }: NodeProps<TitleNodeType>) {
   return (
-    <h3 className="design-section-title" data-keep-size="k">
-      {data.title}
+    <h3
+      className="design-section-title"
+      data-keep-size="k"
+      tabIndex={data.editable ? 0 : undefined}
+    >
+      {data.editing ? (
+        <EditableText editing={data.editing} line label="Section title" />
+      ) : (
+        data.title
+      )}
     </h3>
   );
 }
 
-type NoteNodeType = Node<{ text: string }, "note">;
+type NoteNodeType = Node<{ text: string; editing: Editing | null }, "note">;
 
 /** Text only, never read as HTML. Focus is how it is selected. */
 function NoteNode({ data }: NodeProps<NoteNodeType>) {
@@ -82,7 +98,11 @@ function NoteNode({ data }: NodeProps<NoteNodeType>) {
       aria-label={`Note: ${data.text}`}
       tabIndex={0}
     >
-      {data.text}
+      {data.editing ? (
+        <EditableText editing={data.editing} label="Note" />
+      ) : (
+        data.text
+      )}
     </div>
   );
 }
@@ -187,6 +207,8 @@ export function CanvasSurface({
   dataOf,
   slots,
   onSpace,
+  hand,
+  onPicture,
 }: {
   camera: Camera;
   screens: PlacedScreen[];
@@ -196,6 +218,13 @@ export function CanvasSurface({
   slots: CanvasSlots;
   /** Space is held, so a drag moves even over a surface that would take it. */
   onSpace: boolean;
+  /** Arranging by hand, where this Design allows it. */
+  hand: HandSurface;
+  /**
+   * The canvas is a picture: it takes no wheel, drag or hover, and a click opens
+   * the screen under it, or all screens.
+   */
+  onPicture?: ((screen: string | null) => void) | undefined;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const [panning, setPanning] = useState(false);
@@ -209,9 +238,11 @@ export function CanvasSurface({
 
   // The wheel moves, and with Ctrl or a pinch it zooms to the pointer. React's
   // own wheel listener cannot stop the browser from scrolling or zooming.
+  const still = !!onPicture;
   useEffect(() => {
     const element = root.current;
-    if (!element) return;
+    // A picture lets the wheel pass.
+    if (!element || still) return;
     const wheel = (event: WheelEvent) => {
       const target = event.target as Element;
       // A panel over the canvas scrolls its own list.
@@ -237,15 +268,18 @@ export function CanvasSurface({
       capture: true,
     });
     return () => element.removeEventListener("wheel", wheel, { capture: true });
-  }, []);
+  }, [still]);
 
   const press = (event: PointerEvent<HTMLDivElement>) => {
     dragged.current = false;
+    if (still) return;
     const target = event.target as Element;
     const middle = event.button === 1;
     if (!middle) {
       if (event.button !== 0) return;
       if (!onSpace && target.closest("[data-float], .design-comment")) return;
+      // A screen's name, a title or a note is picked up instead.
+      if (!onSpace && hand.press(event, () => (dragged.current = true))) return;
     }
     if (middle) event.preventDefault();
     const element = event.currentTarget;
@@ -289,13 +323,15 @@ export function CanvasSurface({
     if (!event.currentTarget.contains(target)) return;
     if (target.closest("[data-float], .design-comment")) return;
     const id = target.closest("[data-screen]")?.getAttribute("data-screen");
-    if (id) {
+    if (onPicture) onPicture(id ?? null);
+    else if (id) {
       if (id !== here) camera.openScreen(id);
     } else if (target.closest(ON_THE_DESK)) {
       // WebKit gives a clicked element no focus.
-      target.closest<HTMLElement>(".design-note")?.focus({
-        preventScroll: true,
-      });
+      if (!target.closest("[contenteditable]"))
+        target.closest<HTMLElement>(ON_THE_DESK)?.focus({
+          preventScroll: true,
+        });
     } else if (here) camera.allScreens();
   };
 
@@ -306,6 +342,7 @@ export function CanvasSurface({
     screen?.setAttribute("data-hover", "");
   };
   const hover = (event: PointerEvent) => {
+    if (still) return;
     const { clientX: x, clientY: y } = event;
     // Content that moved under a resting pointer reports the same place.
     if (x === pointer.current.x && y === pointer.current.y) return;
@@ -333,7 +370,16 @@ export function CanvasSurface({
             position: { x: title.x, y: title.y },
             width: 1,
             height: 1,
-            data: { title: title.title },
+            // A title is picked up and written, so the pointer has to find it.
+            style: SEEN,
+            data: {
+              title: title.title,
+              editable: hand.editable,
+              editing:
+                hand.editing?.node === `title:${title.id}`
+                  ? hand.editing
+                  : null,
+            },
           })),
           ...screens.map((screen) => ({
             id: screen.id,
@@ -351,7 +397,11 @@ export function CanvasSurface({
             position: { x: note.x, y: note.y },
             width: note.width,
             height: note.height,
-            data: { text: note.text },
+            data: {
+              text: note.text,
+              editing:
+                hand.editing?.node === `note:${note.id}` ? hand.editing : null,
+            },
             style: SEEN,
           })),
         ]
@@ -369,8 +419,14 @@ export function CanvasSurface({
       ref={root}
       className="design-canvas"
       data-open={here ? "" : undefined}
+      role="group"
+      aria-label={`Canvas, ${screens.length} ${screens.length === 1 ? "screen" : "screens"}`}
+      data-picture={still ? "" : undefined}
       data-space={onSpace ? "" : undefined}
       data-panning={panning ? "" : undefined}
+      data-hand={hand.editable ? "" : undefined}
+      onDoubleClick={hand.doubleClick}
+      onContextMenu={hand.contextMenu}
       onPointerDown={press}
       onPointerMove={hover}
       onPointerLeave={() => light(null)}
@@ -404,11 +460,15 @@ export function CanvasSurface({
         >
           <Follow watch={watch} />
           {slots.between && (
-            <ViewportPortal>{slots.between(screens)}</ViewportPortal>
+            <ViewportPortal>
+              {slots.between.map((part, index) => (
+                <Fragment key={index}>{part(screens)}</Fragment>
+              ))}
+            </ViewportPortal>
           )}
         </ReactFlow>
       )}
-      {rest && (
+      {rest && !still && (
         <div className="wb-float wb-zoom design-zoom" data-float="">
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
@@ -432,6 +492,16 @@ export function CanvasSurface({
               <DropdownMenuItem onSelect={() => camera.fit()}>
                 All screens
               </DropdownMenuItem>
+              {hand.editable && <DropdownMenuSeparator />}
+              {hand.editable &&
+                ADDED.map(({ label, kind }) => (
+                  <DropdownMenuItem
+                    key={kind}
+                    onSelect={() => hand.addInView(kind)}
+                  >
+                    {label}
+                  </DropdownMenuItem>
+                ))}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>

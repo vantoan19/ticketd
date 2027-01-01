@@ -72,7 +72,11 @@ export function CanvasPanel({
     >
       <header>
         <strong>{title}</strong>
-        <IconButton label={`Close ${title}`} onClick={onClose}>
+        <IconButton
+          label={`Close ${title}`}
+          size="icon-compact"
+          onClick={onClose}
+        >
           <DesktopIcon name="X" />
         </IconButton>
       </header>

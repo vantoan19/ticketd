@@ -1,5 +1,11 @@
 /** The open box and the outline of its part, on the canvas in canvas units. */
-import { memo, useContext, useEffect, useSyncExternalStore } from "react";
+import {
+  memo,
+  useContext,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { createPortal } from "react-dom";
 import { useBackLayer } from "@/lib/back-layers";
 import { designWaiting } from "@/lib/api/design-waiting";
@@ -7,9 +13,12 @@ import type { PlacedScreen } from "../canvas/arrange";
 import { CommentBox } from "./CommentBox";
 import { CommentsContext, type CanvasComments, type OpenBox } from "./context";
 import { PartOutline } from "./PartOutline";
-import { boxOf, resizable } from "./part";
+import { boxOf, nameSide, resizable, union } from "./part";
 import { useDraft } from "./use-draft";
+import { useSeat } from "./use-seat";
 import { toSend } from "./use-send";
+import { ThreadBox } from "./ThreadBox";
+import { travel } from "./travel";
 
 /** Narrower than this, the box is a sheet above the field. */
 const SMALL = "(max-width: 640px)";
@@ -52,17 +61,24 @@ function Box({
     return () => document.removeEventListener("pointerdown", press, true);
   }, [close]);
 
-  const { place, destination, side } = open;
+  const { place, destination } = open;
   const part = boxOf(place, destination);
   const held = comments.waiting.find(
     (each) => each.discussion_id === open.start.discussion_id,
   );
-  // Beside the part the edges line up; under or over it the box leaves it free.
-  const low = side.x === "under" ? side.y === "down" : side.y === "up";
-  const at = {
-    x: screen.x + part.x + (side.x === "left" ? 0 : part.width),
-    y: screen.y + part.y + (low ? part.height : 0),
-  };
+  const [element, setElement] = useState<HTMLDivElement | null>(null);
+  const [pulling, setPulling] = useState(false);
+  const area = !place.selector && place.words === "Area";
+  // While an edge is pulled, the box stays where it was.
+  const [wishAtRest, setWishAtRest] = useState(draft.wish);
+  if (!pulling && wishAtRest !== draft.wish) setWishAtRest(draft.wish);
+  const shown = wishAtRest ? union(part, { ...part, ...wishAtRest }) : part;
+  // A thread is about something already said, so the ring does not name it.
+  const named = !area && !wishAtRest && !open.thread;
+  // A box under the part keeps clear of the label there: the name, or the wished size.
+  const under =
+    !open.thread && !area && nameSide(part, [], destination.screen) === "under";
+  useSeat(element, screen, shown, under);
 
   const add = async () => {
     const id = await draft.flush();
@@ -72,6 +88,14 @@ function Box({
       comments.reload();
     }
     await draft.close();
+    // A note is said now; a comment goes to wait at the field.
+    if (!draft.note) {
+      const ring = document.querySelector(".design-outline");
+      travel(
+        ring?.getBoundingClientRect() ?? null,
+        ring?.closest(".design-canvas") ?? null,
+      );
+    }
     close();
   };
   const sendNow = async () => {
@@ -87,19 +111,40 @@ function Box({
     if (id) await comments.remove(id);
   };
 
-  const box = (
-    <CommentBox
-      inSheet={small && !!comments.sheet}
+  const inSheet = small && !!comments.sheet;
+  const others = toSend(comments.waiting).filter(
+    (each) => each.discussion_id !== draft.id,
+  ).length;
+  const box = open.thread ? (
+    <ThreadBox
+      ref={setElement}
+      inSheet={inSheet}
+      id={open.thread}
       name={place.words || place.title}
       draft={draft}
-      at={at}
-      side={side}
+      pulling={pulling}
       send={send}
-      waiting={
-        toSend(comments.waiting).filter(
-          (each) => each.discussion_id !== draft.id,
-        ).length
-      }
+      waiting={others}
+      replying={!!held}
+      sending={held?.sending ?? null}
+      state={comments.states?.get(open.thread)?.words ?? null}
+      old={comments.old}
+      onAdd={() => void add()}
+      onSend={() => void sendNow()}
+      onDelete={() => void bin()}
+      onClose={close}
+    />
+  ) : (
+    <CommentBox
+      ref={setElement}
+      inSheet={inSheet}
+      name={place.words || place.title}
+      why={open.why}
+      draft={draft}
+      pulling={pulling}
+      send={send}
+      waiting={others}
+      existing={!!open.start.revision}
       sending={held?.sending ?? null}
       gone={held?.gone ?? false}
       onAdd={() => void add()}
@@ -118,10 +163,18 @@ function Box({
           part={part}
           wish={draft.wish}
           screen={destination.screen}
-          onWish={resizable(place) && !held?.sending ? draft.resize : undefined}
+          area={area}
+          name={named ? place.words || undefined : undefined}
+          side={nameSide(part, [], destination.screen)}
+          onWish={
+            resizable(place) && !held?.sending && !open.thread
+              ? draft.resize
+              : undefined
+          }
+          onPulling={setPulling}
         />
       </div>
-      {small && comments.sheet ? createPortal(box, comments.sheet) : box}
+      {inSheet ? createPortal(box, comments.sheet!) : box}
     </>
   );
 }

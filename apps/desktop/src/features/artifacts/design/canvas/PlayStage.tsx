@@ -1,44 +1,36 @@
 /** The played prototype, over the canvas, which stays as it was underneath. */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
-import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import { PlayFrame } from "../DesignFrame";
 import type { Destination } from "../design-model";
 import { useElementSize } from "../use-design";
+import "./play.css";
+
+/** The room around the page, and under it for the bar. */
+const ROOM = { side: 48, under: 112 };
 
 export function PlayStage({
-  design,
   session,
   destination,
-  flow,
+  step,
+  steps,
   command,
-  run,
-  canGoBack,
   onBack,
-  onRestart,
-  onFlow,
+  onNext,
   onReached,
   onStop,
 }: {
-  design: ArtifactDesign;
   session: HtmlPreviewSession;
   destination: Destination;
-  flow: string | null;
+  /** Where this screen stands, from 0, and how many there are. */
+  step: number;
+  steps: number;
   command: number;
-  run: number;
-  canGoBack: boolean;
   onBack: () => void;
-  onRestart: () => void;
-  onFlow: (id: string) => void;
+  onNext: () => void;
   onReached: (reached: { path: string; query: string; hash: string }) => void;
   onStop: () => void;
 }) {
@@ -46,49 +38,75 @@ export function PlayStage({
   const size = useElementSize(root);
   const { width, height } = destination.screen;
   const scale = Math.max(
-    0.2,
-    Math.min(1.25, (size.width - 40) / width, (size.height - 92) / height),
+    0.1,
+    Math.min(
+      1,
+      (size.width - ROOM.side) / width,
+      (size.height - ROOM.under) / height,
+    ),
   );
+  // The arrow keys and Escape are Play's from the start.
+  useEffect(() => {
+    root?.focus({ preventScroll: true });
+  }, [root]);
   return (
-    <div ref={setRoot} className="design-play-stage">
-      <div className="wb-float design-play-bar">
-        <IconButton
-          label="Back"
-          size="icon-compact"
-          disabled={!canGoBack}
-          onClick={onBack}
-        >
-          <DesktopIcon name="ChevronLeft" />
-        </IconButton>
-        <IconButton label="Restart" size="icon-compact" onClick={onRestart}>
-          <DesktopIcon name="RotateCcw" />
-        </IconButton>
-        {design.flows.length > 1 && (
-          <Select value={flow ?? ""} onValueChange={onFlow}>
-            <SelectTrigger size="compact" variant="ghost" aria-label="Flow">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {design.flows.map((each) => (
-                <SelectItem key={each.id} value={each.id}>
-                  {each.title}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+    <div
+      ref={setRoot}
+      className="design-play-stage"
+      role="dialog"
+      aria-label="Play"
+      tabIndex={-1}
+    >
+      <div className="design-play-page">
+        {size.width > 0 && (
+          <PlayFrame
+            key={session.token}
+            session={session}
+            destination={destination}
+            scale={scale}
+            command={command}
+            onReached={onReached}
+            onEscape={onStop}
+          />
         )}
       </div>
-      {size.width > 0 && (
-        <PlayFrame
-          key={`${session.token}/${run}`}
-          session={session}
-          destination={destination}
-          scale={scale}
-          command={command}
-          onReached={onReached}
-          onEscape={onStop}
-        />
-      )}
+      <div
+        className="wb-float design-play-bar"
+        role="toolbar"
+        aria-label="Play"
+      >
+        <IconButton
+          label="Screen before"
+          size="icon-compact"
+          disabled={steps < 2}
+          onClick={onBack}
+        >
+          <DesktopIcon name="ArrowLeft" />
+        </IconButton>
+        <span className="design-play-at">
+          <span className="design-play-title">{destination.title}</span>
+          <small>
+            {step + 1} of {steps}
+          </small>
+        </span>
+        <IconButton
+          label="Next screen"
+          size="icon-compact"
+          disabled={steps < 2}
+          onClick={onNext}
+        >
+          <DesktopIcon name="ArrowRight" />
+        </IconButton>
+        <hr />
+        <Button
+          variant="ghost"
+          size="compact"
+          aria-label="Stop"
+          onClick={onStop}
+        >
+          Stop <kbd aria-hidden="true">Esc</kbd>
+        </Button>
+      </div>
     </div>
   );
 }

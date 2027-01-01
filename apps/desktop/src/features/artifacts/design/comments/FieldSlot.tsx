@@ -1,9 +1,11 @@
 /** The field's place at the bottom of the canvas, and the sheet above it. */
 import { useContext, useEffect } from "react";
+import { useChangesLine } from "../changes/use-changes-line";
 import { BesideChatContext } from "./beside";
 import { CommentField } from "./CommentField";
 import { CommentsContext } from "./context";
 import { useWorkLine } from "../work/use-work-line";
+import { useHandLine } from "../hand/HandLine";
 import {
   useAskedLine,
   useCannotAnswerLine,
@@ -63,16 +65,18 @@ export function FieldSlot() {
     // who was chosen cannot answer
     useCannotAnswerLine(),
     // your own unsaved edits (T-AX750)
+    useHandLine(),
     // an Agent works, asks or was stopped (T-UB1206, T-AX747)
     useWorkLine(),
     useOnTheWayLine(),
     // what the last request brought (T-UB1201, T-UB1205)
     useAskedLine(),
+    useChangesLine(),
   ];
+  const line = lines.find(Boolean);
   // Said under that line: it is about where the words go, not about what happened.
   const newChat = useNewChatLine();
-  const line = lines.find(Boolean);
-  // Where nothing can be said, as on an older version, only the line stands.
+  // Where no comments are written, the line stands alone.
   if (!comments)
     return line ? (
       <div className="design-foot">
