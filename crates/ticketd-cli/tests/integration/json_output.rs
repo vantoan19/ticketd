@@ -879,13 +879,19 @@ fn workflows_list_and_cli_moves_report_the_effective_status() {
     let root = dir.path();
     let mut workspace = ticketd_core::Workspace::open(root.join("workspace.sqlite3")).unwrap();
     let workflow = "ead9c70e-567e-42aa-a9bd-cc50e93bd017";
+    let fixed = "ef3aa566-6ae6-4e39-935f-2f0848fe5995";
     let request: ticketd_core::SetupRequest = serde_json::from_value(serde_json::json!({
         "changes": [
             { "kind": "save_type", "entries": { "name": "Bug" } },
             { "kind": "save_workflow", "id": workflow, "name": "Bug Fixing" },
             { "kind": "save_step", "workflow": workflow, "entries": { "name": "Triage", "kind": "Todo", "start": true } },
-            { "kind": "save_step", "workflow": workflow, "entries": { "name": "Fixing", "kind": "In progress" } },
-            { "kind": "save_step", "workflow": workflow, "entries": { "name": "Fixed", "kind": "Done" } },
+            { "kind": "save_step", "workflow": workflow, "entries": {
+                "name": "Fixing", "kind": "In progress", "outcomes": [
+                    { "id": "98226092-0181-4bd5-8836-29b8ed0e33ab", "name": "Ship the fix",
+                      "to": { "kind": "step", "id": fixed } }
+                ]
+            } },
+            { "kind": "save_step", "workflow": workflow, "id": fixed, "entries": { "name": "Fixed", "kind": "Done" } },
             { "kind": "follow", "ticket_type": "Bug", "workflow": workflow }
         ]
     })).unwrap();
@@ -909,6 +915,21 @@ fn workflows_list_and_cli_moves_report_the_effective_status() {
     assert_eq!(changed["place"]["step"]["name"], "Triage");
     let fixing = json(root, &["change", reference, "--status", "Fixing"]);
     assert_eq!(fixing["status"], "In progress");
+    let incompatible = invoke(
+        root,
+        &[
+            "change",
+            reference,
+            "--outcome",
+            "Ship the fix",
+            "--status",
+            "Done",
+        ],
+    );
+    assert!(!incompatible.status.success());
+    let completed = json(root, &["change", reference, "--outcome", "Ship the fix"]);
+    assert_eq!(completed["status"], "Done");
+    assert_eq!(completed["place"]["step"]["id"], fixed);
     let review = json(root, &["change", reference, "--status", "In review"]);
     assert_eq!(review["status"], "In review");
     assert_eq!(review["place"]["step"]["name"], "In review");
