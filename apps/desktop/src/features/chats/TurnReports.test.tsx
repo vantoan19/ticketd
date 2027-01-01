@@ -365,6 +365,20 @@ test("the files changed button opens a single Turn Changes tab", async () => {
     items: [
       you,
       {
+        id: "check",
+        at,
+        kind: "steps",
+        turn_id: "turn-1",
+        steps: [
+          {
+            kind: "run",
+            target: "npm test",
+            command: "npm test",
+            state: "done",
+          },
+        ],
+      },
+      {
         id: "files-1",
         at,
         kind: "files",
@@ -381,6 +395,11 @@ test("the files changed button opens a single Turn Changes tab", async () => {
     ],
   });
   const row = screen.getByRole("button", { name: /2 files changed/ });
+  expect(within(row).getByText("limiter.ts, handler.ts")).toBeTruthy();
+  const check = screen.getByRole("button", { name: /Check passed/ });
+  expect(
+    row.compareDocumentPosition(check) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
   fireEvent.click(row);
   expect(await screen.findByRole("tab", { name: "Turn Changes" })).toBeTruthy();
 });
@@ -441,7 +460,9 @@ test("changed files below the response open every recorded file in one tab", asy
   const row = results.getByRole("button", {
     name: "3 files changed · 1 not confirmed +53 −7",
   });
-  expect(row.textContent).toBe("3 files changed · 1 not confirmed +53 −7");
+  expect(row.getAttribute("aria-describedby")).toBe(
+    within(row).getByText("limiter.ts, handler.ts, README.md").id,
+  );
   expect(results.queryByRole("list", { name: "Changed files" })).toBeNull();
   // Below the response.
   const response = within(screen.getByLabelText("Conversation")).getByText(

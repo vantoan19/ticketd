@@ -471,6 +471,7 @@ export function FilesSummary({
         type="button"
         className="chat-steps chat-report-row chat-files-summary"
         aria-expanded={onPreview ? undefined : open}
+        aria-describedby={onPreview ? id : undefined}
         aria-controls={!onPreview && open ? id : undefined}
         onClick={(event) => {
           if (onPreview) {
@@ -488,7 +489,20 @@ export function FilesSummary({
           <span className="chat-files-summary-label">{summary.text}</span>
           {summary.unconfirmed && <> · {summary.unconfirmed}</>}
         </span>
-        {!onPreview && <Chevron open={open} />}
+        <Chevron open={open} />
+        {onPreview && (
+          <span
+            id={id}
+            className="chat-result-title text-muted-foreground"
+            aria-hidden="true"
+          >
+            {item.files
+              .slice(0, 3)
+              .map((file) => fileTabTitle(file.path))
+              .join(", ")}
+            {item.files.length > 3 && "…"}
+          </span>
+        )}
         {summary.counts && (
           <>
             {" "}

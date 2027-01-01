@@ -84,6 +84,16 @@
   margin-left: auto;
 }
 
+.attachment-preview-stage.working-page {
+  background: var(--surface);
+  gap: 0;
+}
+
+.working-page > .markdown-document {
+  flex: 1 0 auto;
+  padding: 24px clamp(16px, 5%, 32px) 72px;
+}
+
 .diff-stage-header {
   display: flex;
   flex: none;

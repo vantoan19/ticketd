@@ -2670,18 +2670,6 @@ const TurnView = memo(function TurnView({
   );
   const settledChanges = (
     <>
-      <TurnChecks
-        turn={turn}
-        renderCheck={(step, result, failed) => (
-          <StepRow
-            key={step.sourceKeys?.[0]}
-            step={step}
-            harness={harness}
-            live={false}
-            check={{ result, failed }}
-          />
-        )}
-      />
       {!turn.live &&
         turn.files &&
         turn.files.state !== "running" &&
@@ -2702,6 +2690,18 @@ const TurnView = memo(function TurnView({
             </div>
           </>
         )}
+      <TurnChecks
+        turn={turn}
+        renderCheck={(step, result, failed) => (
+          <StepRow
+            key={step.sourceKeys?.[0]}
+            step={step}
+            harness={harness}
+            live={false}
+            check={{ result, failed }}
+          />
+        )}
+      />
       {!turn.live && turn.changes.length > 0 && (
         <div className="chat-changed" {...anchorGroup("changes", turn.ids)}>
           {/* Never folded; "N more" opens the fold, where each is a step row. */}
