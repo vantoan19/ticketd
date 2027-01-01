@@ -32,7 +32,6 @@ interface Scene {
     notes?: string[];
     signedOut?: boolean;
     over?: number;
-    guest?: boolean;
   };
   /** Sent and waiting. */
   waiting?: Partial<HandoverState>;
@@ -145,7 +144,7 @@ const SCENES: Record<string, Scene> = {
   },
   "picked-signin": idle({ to: () => party("security"), signedOut: true }),
   "picked-long": idle({ over: 1240 }),
-  "picked-guest": { guest: true, pick: { guest: true } },
+  "picked-guest": { guest: true, pick: {} },
   "picked-task": { pick: { notes: ["The result still goes to Planner."] } },
   "picked-answered": idle({
     notes: ["Planner has the answer. New ones stay here."],
@@ -243,6 +242,12 @@ const builder = party(scene.plain ? null : "builder", on);
 const next = scene.waiting?.to ?? scene.pick?.to?.() ?? party("reviewer");
 const to = scene.effort ? { ...next, effort: "medium" } : next;
 const taken = scene.took ? party("reviewer") : builder;
+const guest = scene.guest ? story.choice("security") : null;
+const profiles = story.AGENTS.map((agent) =>
+  agent.id === guest?.id
+    ? { ...agent, runs_with: { ...agent.runs_with, harness: on.id } }
+    : agent,
+);
 const behind = (scene.queued ?? []).map((text, n) => ({ id: "b" + n, text }));
 const held = scene.held
   ? [
@@ -251,7 +256,14 @@ const held = scene.held
     ]
   : [];
 
-const conversation = story.items(how);
+const conversation = story.items(how).map((item) =>
+  scene.guest && item.kind === "user" && item.id === "m2"
+    ? {
+        ...item,
+        text: "Could a retry charge twice if the bank drops its reply?",
+      }
+    : item,
+);
 if (scene.question)
   conversation.push({
     kind: "request",
@@ -461,6 +473,7 @@ const main: MockChat = {
     turn_running: working,
     unseen: away && scene.took === "answered",
     ...(scene.took && { agent_name: "Reviewer" }),
+    ...(guest && { agent_name: "Builder" }),
     ...(scene.onHold && {
       held: [
         { id: "q1", text: "Publish the branch." },
@@ -541,7 +554,11 @@ mock.agents = async (id) =>
         choices: story.AGENTS.map((one) => story.choice(one.id)),
         inputs: [
           { message_id: "m1", agent_id: "builder", agent_name: "Builder" },
-          { message_id: "m2", agent_id: "builder", agent_name: "Builder" },
+          {
+            message_id: "m2",
+            agent_id: guest?.id ?? "builder",
+            agent_name: guest?.name ?? "Builder",
+          },
           ...(scene.switched ? ["m3", "m4"] : []).map((message_id) => ({
             message_id,
             agent_id: "builder",
@@ -558,9 +575,7 @@ mock.agents = async (id) =>
             : []),
         ],
         elsewhere: [],
-        answering: story.choice(
-          scene.guest ? "security" : scene.took ? "reviewer" : "builder",
-        ),
+        answering: story.choice(scene.took ? "reviewer" : "builder"),
         skipped: [],
         follows: null,
         followed_by: [],
@@ -632,7 +647,7 @@ mock.handoverChoices = async () =>
   handoverChoicesSchema.parse({
     from,
     agents: (scene.plain ? [] : ["reviewer", "security", "writer"]).map(
-      (id) => ({ to: party(id), notes: [] }),
+      (id) => ({ to: party(id, id === guest?.id ? on : undefined), notes: [] }),
     ),
     harnesses: [HARNESS.claude, HARNESS.codex, HARNESS.agy]
       .filter((harness) => harness.id !== from.harness.id)
@@ -747,7 +762,7 @@ mockIPC(
   (command, payload) => {
     switch (command) {
       case "agent_list":
-        return story.AGENTS;
+        return profiles;
       case "agent_chats":
         return scene.plain
           ? []
