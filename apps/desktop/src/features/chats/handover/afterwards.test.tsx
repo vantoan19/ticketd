@@ -459,6 +459,29 @@ test("a private reply arriving while a handoff waits is announced without identi
   expect(document.activeElement).toBe(composer);
 });
 
+test("Start sends the displayed wait revision and ignores a second click in flight", async () => {
+  const pending = new Promise<void>(() => {});
+  const startHandover = vi.fn(() => pending);
+  const waits = {
+    why: "changed" as const,
+    sentence: "The Chat's linked records changed since you sent this.",
+    revision: "linked-records-reviewed",
+  };
+  const { user } = await open(
+    { handover: { ...WAITING_HANDOFF, waits } },
+    { client: { startHandover } },
+  );
+
+  expect(screen.getByText(waits.sentence)).toBeTruthy();
+  const start = screen.getByRole("button", { name: "Start Reviewer" });
+  await user.click(start);
+  await user.click(start);
+
+  expect(startHandover.mock.calls).toEqual([
+    [WAITING_HANDOFF.id, waits.revision],
+  ]);
+});
+
 test("an unconfirmed exit leaves the message editable and removable", async () => {
   const checkHandover = vi.fn(async () => ({ outstanding: [] }));
   const startHandover = vi.fn(async () => {});
@@ -510,7 +533,7 @@ test.each([
           timing: "after_turn",
           to: { agent: { id: "mock-reviewer", name: "Reviewer" }, harness },
           outstanding: [],
-          waits: { why: "sign_in" },
+          waits: { why: "sign_in", revision: "sign-in-reviewed" },
         },
       },
       {
@@ -555,7 +578,10 @@ test.each([
         { timeout: 2000 },
       ),
     );
-    expect(startHandover).toHaveBeenCalledWith(WAITING_HANDOFF.id);
+    expect(startHandover).toHaveBeenCalledWith(
+      WAITING_HANDOFF.id,
+      "sign-in-reviewed",
+    );
   },
 );
 

@@ -12,18 +12,18 @@ import { SettingsNavigation } from "@/lib/settings-navigation";
 export function SignInButton({
   chatId,
   harnessId,
-  handoverId,
+  onSignedIn,
 }: {
   chatId: string;
   harnessId: string;
   /** A sent message, which goes on once the sign-in is done. */
-  handoverId?: string;
+  onSignedIn?: () => Promise<void>;
 }) {
   const client = useChatClient();
   const goToSettings = useContext(SettingsNavigation);
   const signIn = useCodexSignIn(async () => {
     await client.checkAgain(chatId);
-    if (handoverId) await client.startHandover?.(handoverId);
+    await onSignedIn?.();
   });
   return (
     <Button

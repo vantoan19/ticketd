@@ -97,6 +97,7 @@ export function useChatHandover({
   const id = chat.id;
   const held = editing ? undefined : chat.handover;
   const groupStopPending = useRef<string | null>(null);
+  const startsPending = useRef(new Set<string>());
   const destination = useHandoverPick(id);
   const pick = editing || held ? null : destination.pick;
   const running = turnRuns(chat);
@@ -354,11 +355,16 @@ export function useChatHandover({
       text: queued.text,
       files: queued.attachments ?? [],
     });
-    const start = () =>
-      quietly(
-        client.startHandover?.(held.id) ?? Promise.resolve(),
-        `start ${nextName(held.from, held.to)}`,
-      );
+    const start = async () => {
+      const pending = startsPending.current;
+      if (pending.has(held.id) || !client.startHandover) return;
+      pending.add(held.id);
+      try {
+        await client.startHandover(held.id, held.waits?.revision);
+      } finally {
+        pending.delete(held.id);
+      }
+    };
     const act = (action: NonNullable<Waiting["act"]>) => {
       if (action === "check")
         quietly(client.checkHandover?.(id) ?? Promise.resolve(), "check again");
@@ -387,14 +393,14 @@ export function useChatHandover({
             `stop ${work.title}`,
           );
         }
-      else start();
+      else quietly(start(), `start ${nextName(held.from, held.to)}`);
     };
     const fix =
       words.act === "sign_in" ? (
         <SignInButton
           chatId={id}
           harnessId={held.to.harness.id}
-          handoverId={held.id}
+          onSignedIn={start}
         />
       ) : words.act === "folder" ? (
         <DropdownMenu>

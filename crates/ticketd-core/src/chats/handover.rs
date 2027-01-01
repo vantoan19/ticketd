@@ -209,6 +209,34 @@ pub(crate) const STORAGE: Storage = Storage {
             },
             tables: &[],
         },
+        Migration {
+            id: "chats.handover-wait-revision",
+            requires: &["chats.handover-approval-notice"],
+            apply: |tx| {
+                crate::format::add_column_if_missing(
+                    tx,
+                    "chat_handovers",
+                    "wait_revision",
+                    "TEXT",
+                )?;
+                tx.execute_batch(
+                    "CREATE TRIGGER IF NOT EXISTS chat_handover_wait_revision
+                     AFTER UPDATE OF waits, refusal, noticed_agreement ON chat_handovers
+                     WHEN NEW.waits IS NOT OLD.waits OR NEW.refusal IS NOT OLD.refusal
+                          OR NEW.noticed_agreement IS NOT OLD.noticed_agreement
+                     BEGIN
+                         UPDATE chat_handovers
+                         SET wait_revision = CASE WHEN NEW.waits IS NOT NULL
+                                                  THEN lower(hex(randomblob(16))) END
+                         WHERE id = NEW.id;
+                     END;
+                     UPDATE chat_handovers SET wait_revision = lower(hex(randomblob(16)))
+                     WHERE waits IS NOT NULL AND wait_revision IS NULL;",
+                )?;
+                Ok(())
+            },
+            tables: &[],
+        },
     ],
 };
 
@@ -311,6 +339,9 @@ pub struct ChatHandover {
     pub draft: String,
     /// `None` while it goes on by itself.
     pub waits: Option<HandoverWait>,
+    /// Opaque revision of the notice that a Start may confirm.
+    #[serde(default)]
+    pub wait_revision: Option<String>,
     pub message_id: Option<String>,
     pub refusal: Option<String>,
     pub accepted_turn_id: Option<String>,
@@ -575,7 +606,7 @@ impl Workspace {
     }
 }
 
-const COLUMNS: &str = "id, request_id, chat_id, generation, phase, timing, from_agent_id, from_agent_name, from_participant, from_harness, from_account, from_settings, to_agent_id, to_agent_name, to_participant, to_harness, to_account, to_model, to_effort, to_permission, continue_at, released_at, draft, message_id, refusal, accepted_turn_id, started_at, settled_at, left_out, set_aside_at, waits";
+const COLUMNS: &str = "id, request_id, chat_id, generation, phase, timing, from_agent_id, from_agent_name, from_participant, from_harness, from_account, from_settings, to_agent_id, to_agent_name, to_participant, to_harness, to_account, to_model, to_effort, to_permission, continue_at, released_at, draft, message_id, refusal, accepted_turn_id, started_at, settled_at, left_out, set_aside_at, waits, wait_revision";
 
 fn from_row(row: &Row<'_>) -> rusqlite::Result<ChatHandover> {
     Ok(ChatHandover {
@@ -617,6 +648,7 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<ChatHandover> {
             Some(_) => Some(named(row, 30)?),
             None => None,
         },
+        wait_revision: row.get(31)?,
     })
 }
 
