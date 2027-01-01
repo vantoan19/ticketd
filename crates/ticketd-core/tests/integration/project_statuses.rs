@@ -540,16 +540,29 @@ fn a_move_within_a_kind_is_history_and_a_version_but_starts_nothing_that_waits_f
         )
         .unwrap();
     assert_eq!(shown(&undone), is(Status::InReview, "Client approval"));
+    world.add("Fixing", Status::InProgress);
+    world
+        .workspace
+        .edit_project_status(
+            &world.project,
+            "Fixing",
+            ProjectStatusEdit {
+                default: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        world.workspace.send_back_destination(&reference).unwrap(),
+        "Fixing"
+    );
     let send = WriteRequest::SendBack {
         reference: reference.clone(),
         brief: "Shorten it".into(),
         expected_status_history_number: undone.status_history_number.unwrap(),
     };
     world.workspace.write(Some("send"), send).unwrap();
-    assert_eq!(
-        world.shown(&reference),
-        is(Status::InProgress, "In progress")
-    );
+    assert_eq!(world.shown(&reference), is(Status::InProgress, "Fixing"));
     world
         .workspace
         .write(

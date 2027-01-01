@@ -138,6 +138,15 @@ fn count_snapshot(
 }
 
 #[tauri::command]
+fn held_agent_filter_choices(
+    ids: Vec<String>,
+) -> Result<Vec<ticketd_core::AssignedAgent>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.held_agent_filter_choices(&ids))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
 fn board_status_layout(
     filter: TicketFilter,
 ) -> Result<ticketd_core::BoardStatusLayout, BridgeFailure> {
@@ -537,6 +546,7 @@ command_family![
     find_ticket_rows: blocking,
     count_tickets: blocking,
     board_status_layout: blocking,
+    held_agent_filter_choices: blocking,
     list_trash: blocking,
     set_trashed: blocking,
     create_ticket: blocking,

@@ -1371,6 +1371,18 @@ pub(crate) fn record_patch_auto_link(
 }
 
 impl Workspace {
+    /// The current destination of a review's Send back action.
+    pub fn send_back_destination(&self, reference: &str) -> Result<String, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            let ticket = read_ticket(connection, reference)?;
+            let kind = Status::InProgress;
+            Ok(
+                statuses::default_ref_of(connection, ticket.project_id.as_deref(), kind)?
+                    .map_or_else(|| kind.to_string(), |status| status.name),
+            )
+        })
+    }
+
     /// Change one ticket with every edit of a [`TicketChange`], atomically. It is a batch
     /// of one: it has a batch's limits and refuses to leave Duplicate.
     pub fn apply_ticket_change(

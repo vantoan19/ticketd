@@ -1056,7 +1056,7 @@ impl Workspace {
             values.push(plan.clone().into());
         }
         if filter.status.is_some() || !filter.project_statuses.is_empty() {
-            let (any, more) = crate::status_columns::condition(&self.connection, filter)?;
+            let (any, more) = crate::status_columns::condition(self, &self.connection, filter)?;
             sql.push_str(&any);
             values.extend(more);
         }

@@ -90,11 +90,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.ticket-board[data-own-statuses]
-  .board-column-header:has(.board-column-refused)
-  > [aria-label$="matching tickets"] {
-  display: none;
-}
 .board-column-actions {
   display: flex;
   margin-left: auto;

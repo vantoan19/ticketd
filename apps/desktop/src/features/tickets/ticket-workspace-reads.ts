@@ -23,6 +23,12 @@ export const githubRepositoriesRead = read({
   failure: "load GitHub settings",
 });
 
+export const heldAgentFilterChoicesRead = read({
+  key: "held-agent-filter-choices",
+  call: (ids: string[]) => client.heldAgentFilterChoices(ids),
+  failure: "load retained Agent filters",
+});
+
 export const projectsRead = read({
   key: "projects",
   call: () => client.listProjects(),

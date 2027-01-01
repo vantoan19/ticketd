@@ -151,6 +151,16 @@ pub(crate) fn change(
     Ok(true)
 }
 
+/// Whether an Agent filter still names a saved or retained assignment.
+pub(crate) fn exists_for_filter(connection: &Connection, id: &str) -> Result<bool, Error> {
+    if agents::exists(connection, id)? {
+        return Ok(true);
+    }
+    Ok(connection
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM tickets WHERE assigned_agent_id = ?1)")?
+        .query_row([id], |row| row.get(0))?)
+}
+
 /// The Agent a filter names: a saved one, or a removed one that some ticket still has.
 pub(crate) fn resolve_for_filter(connection: &Connection, text: &str) -> Result<String, Error> {
     let unsaved = match resolve(connection, "", text) {
@@ -250,6 +260,23 @@ pub(crate) fn resolve(
 }
 
 impl Workspace {
+    /// Retained choices for saved Agent filters, independent of the current page.
+    pub fn held_agent_filter_choices(&self, ids: &[String]) -> Result<Vec<AssignedAgent>, Error> {
+        let ids = serde_json::to_string(ids)?;
+        let mut statement = self.connection.prepare_cached(&format!(
+            "SELECT DISTINCT {} FROM tickets t
+             WHERE t.assigned_agent_id IN (SELECT value FROM json_each(?1))",
+            ref_sql("t")
+        ))?;
+        let agents = statement
+            .query_map([ids], |row| row.get::<_, AssignedAgent>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(agents
+            .into_iter()
+            .filter(|agent| !agent.available)
+            .collect())
+    }
+
     /// The IDs of the Agents this Project already uses: those assigned to one of its
     /// tickets, or run by an Automation that works on its tickets. `None` is no Project.
     pub fn project_agents(&self, project_id: Option<&str>) -> Result<Vec<String>, Error> {

@@ -1124,6 +1124,11 @@ export function TicketBoard({
                         <StatusIcon status={kind} color={color} />
                         <h2>{name}</h2>
                         <Count
+                          className={
+                            customized && allowed === false
+                              ? "sr-only"
+                              : undefined
+                          }
                           aria-label={`${total ?? "Unknown"} matching tickets`}
                         >
                           {total ?? "…"}

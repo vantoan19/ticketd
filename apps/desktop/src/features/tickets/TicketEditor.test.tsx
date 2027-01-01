@@ -1013,6 +1013,7 @@ test("Escape finishes Description editing before dismissing the focused Send bac
               field={null}
               brief={brief}
               sourceName={undefined}
+              destination="In progress"
               pending={false}
               disabled={false}
               onChange={setBrief}

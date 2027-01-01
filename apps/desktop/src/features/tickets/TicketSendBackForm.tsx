@@ -11,7 +11,8 @@ export function TicketSendBackForm({
   field,
   brief,
   sourceName,
-  destination = "In progress",
+  destination,
+  retryDestination,
   meta,
   pending,
   disabled,
@@ -22,7 +23,8 @@ export function TicketSendBackForm({
   field: Ref<HTMLTextAreaElement>;
   brief: string;
   sourceName: string | undefined;
-  destination?: string;
+  destination: string | undefined;
+  retryDestination?: (() => void) | undefined;
   meta?: ReactNode;
   pending: boolean;
   disabled: boolean;
@@ -63,9 +65,24 @@ export function TicketSendBackForm({
       <div className="ticket-decision-row ticket-review-form-actions">
         <div className="ticket-review-form-leading">
           {meta && <div className="ticket-review-meta">{meta}</div>}
-          <span className="ticket-decision-byline">
-            Moves the ticket to {destination}
-          </span>
+          {destination ? (
+            <span className="ticket-decision-byline">
+              Moves the ticket to {destination}
+            </span>
+          ) : retryDestination ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="compact"
+              onClick={retryDestination}
+            >
+              Retry loading the return status
+            </Button>
+          ) : (
+            <span className="ticket-decision-byline" role="status">
+              Loading the return status…
+            </span>
+          )}
           {sourceName && (
             <span className="ticket-decision-byline">
               Not posted to {sourceName}
@@ -86,13 +103,15 @@ export function TicketSendBackForm({
           <Button
             type="submit"
             size="compact"
-            disabled={disabled || !brief.trim()}
+            disabled={disabled || !destination || !brief.trim()}
             busy={pending}
             aria-keyshortcuts={ariaKeyShortcuts(
               "ticket-review-send-back-submit",
             )}
           >
-            Ask for a change · {destination}
+            {destination
+              ? `Ask for a change · ${destination}`
+              : "Ask for a change"}
             <ButtonKeyHint>
               {shortcutLabel("ticket-review-send-back-submit")}
             </ButtonKeyHint>
