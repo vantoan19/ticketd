@@ -47,8 +47,10 @@ pub struct ChangeBaseline {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 enum Seen {
     Document(String),
-    /// None means the folder could not be read; a result there cannot be confirmed.
+    /// None means there was no starting Git revision, including older baselines
+    /// that could not distinguish a missing revision from a read failure.
     Folder(Option<FolderState>),
+    FolderUnavailable(String),
     /// The result is recorded by the save that delivers it, so nothing is compared.
     Artifact,
 }
@@ -107,18 +109,17 @@ fn hex(hash: Sha256) -> String {
         .collect()
 }
 
-fn git(folder: &Path, arguments: &[&str]) -> Option<String> {
-    let output = command(folder, Hooks::Off)
-        .ok()?
+fn git(folder: &Path, arguments: &[&str]) -> std::io::Result<Option<String>> {
+    let output = command(folder, Hooks::Off)?
         .args(["-c", "core.quotePath=false"])
         .args(arguments)
-        .output()
-        .ok()?;
+        .output()?;
     output
         .status
         .success()
-        .then(|| String::from_utf8(output.stdout).ok())
-        .flatten()
+        .then(|| String::from_utf8(output.stdout))
+        .transpose()
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
 }
 
 fn file_fingerprint(path: &Path) -> Option<String> {
@@ -137,11 +138,15 @@ fn file_fingerprint(path: &Path) -> Option<String> {
     Some(hex(hash))
 }
 
-fn folder_state(folder: &Path) -> Option<FolderState> {
-    let root = PathBuf::from(git(folder, &["rev-parse", "--show-toplevel"])?.trim_end());
-    let head = git(folder, &["rev-parse", "--verify", "HEAD"])?
-        .trim_end()
-        .to_owned();
+fn folder_state(folder: &Path) -> std::io::Result<Option<FolderState>> {
+    let Some(root) = git(folder, &["rev-parse", "--show-toplevel"])? else {
+        return Ok(None);
+    };
+    let root = PathBuf::from(root.trim_end());
+    let Some(head) = git(folder, &["rev-parse", "--verify", "HEAD"])? else {
+        return Ok(None);
+    };
+    let head = head.trim_end().to_owned();
     let status = git(
         folder,
         &[
@@ -151,34 +156,47 @@ fn folder_state(folder: &Path) -> Option<FolderState> {
             "--no-renames",
             "--untracked-files=all",
         ],
-    )?;
+    )?
+    .ok_or_else(|| std::io::Error::other("Git could not read the checkout status"))?;
     let dirty = status
         .split('\0')
         .filter_map(|entry| entry.get(3..))
         .map(|path| (path.to_owned(), file_fingerprint(&root.join(path))))
         .collect();
-    Some(FolderState { head, dirty })
+    Ok(Some(FolderState { head, dirty }))
 }
 
 fn check_folder(folder: &Path, before: Option<&FolderState>) -> ChangeCheck {
+    check_folder_state(folder, before).unwrap_or_else(|error| ChangeCheck::Unverifiable {
+        reason: format!(
+            "Git could not read the folder. Check the Git settings and try again. {error}"
+        ),
+    })
+}
+
+fn check_folder_state(folder: &Path, before: Option<&FolderState>) -> std::io::Result<ChangeCheck> {
     let unverifiable = |reason: &str| ChangeCheck::Unverifiable {
         reason: reason.into(),
     };
     let Some(before) = before else {
-        return unverifiable(
+        return Ok(unverifiable(
             "the folder had no Git history when the change was requested, so there is nothing to compare",
-        );
+        ));
     };
-    let Some(now) = folder_state(folder) else {
-        return unverifiable("the folder or its Git history can no longer be read");
+    let Some(now) = folder_state(folder)? else {
+        return Ok(unverifiable(
+            "the folder or its Git history can no longer be read",
+        ));
     };
     if git(
         folder,
         &["merge-base", "--is-ancestor", &before.head, &now.head],
-    )
+    )?
     .is_none()
     {
-        return unverifiable("the folder's history no longer contains where the request started");
+        return Ok(unverifiable(
+            "the folder's history no longer contains where the request started",
+        ));
     }
     let range = format!("{}..{}", before.head, now.head);
     let lines = |output: Option<String>| -> Option<Vec<String>> {
@@ -191,13 +209,13 @@ fn check_folder(folder: &Path, before: Option<&FolderState>) -> ChangeCheck {
         )
     };
     let (Some(commits), Some(committed)) = (
-        lines(git(folder, &["rev-list", &range])),
+        lines(git(folder, &["rev-list", &range])?),
         lines(git(
             folder,
             &["diff", "--name-only", "-z", "--no-renames", &range, "--"],
-        )),
+        )?),
     ) else {
-        return unverifiable("Git could not list what the folder gained");
+        return Ok(unverifiable("Git could not list what the folder gained"));
     };
     let mut uncommitted: Vec<String> = now
         .dirty
@@ -215,19 +233,19 @@ fn check_folder(folder: &Path, before: Option<&FolderState>) -> ChangeCheck {
     );
     uncommitted.sort();
     if commits.is_empty() && uncommitted.is_empty() {
-        return ChangeCheck::Unchanged;
+        return Ok(ChangeCheck::Unchanged);
     }
     let mut parts = vec![now.head.as_bytes()];
     for (path, state) in &now.dirty {
         parts.push(path.as_bytes());
         parts.push(state.as_deref().unwrap_or_default().as_bytes());
     }
-    ChangeCheck::FolderChanged {
+    Ok(ChangeCheck::FolderChanged {
         revision: fingerprint(&parts),
         commits,
         committed,
         uncommitted,
-    }
+    })
 }
 
 impl Workspace {
@@ -249,7 +267,10 @@ impl Workspace {
             target: target.clone(),
             seen: match target {
                 ChangeTarget::Document { id } => Seen::Document(self.document_revision(id)?),
-                ChangeTarget::Folder { path } => Seen::Folder(folder_state(path)),
+                ChangeTarget::Folder { path } => match folder_state(path) {
+                    Ok(state) => Seen::Folder(state),
+                    Err(error) => Seen::FolderUnavailable(error.to_string()),
+                },
                 ChangeTarget::Artifact { id, version_id } => {
                     self.artifact(id, Some(version_id))?;
                     Seen::Artifact
@@ -264,6 +285,13 @@ impl Workspace {
             (ChangeTarget::Document { id }, Seen::Document(revision)) => (id, revision),
             (ChangeTarget::Folder { path }, Seen::Folder(state)) => {
                 return Ok(check_folder(path, state.as_ref()));
+            }
+            (ChangeTarget::Folder { .. }, Seen::FolderUnavailable(error)) => {
+                return Ok(ChangeCheck::Unverifiable {
+                    reason: format!(
+                        "Git could not read the folder when the change was requested. Check the Git settings and request the change again. {error}"
+                    ),
+                });
             }
             // `change_requests` reads what the save recorded.
             (ChangeTarget::Artifact { .. }, Seen::Artifact) => return Ok(ChangeCheck::Unchanged),
