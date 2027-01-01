@@ -87,3 +87,39 @@ fn a_screen_that_is_not_utf_8_is_copied_byte_for_byte() {
     let (_dir, folder) = converted(&[("Pay.dc.html", latin)]);
     assert_eq!(fs::read(folder.join("Pay.html")).unwrap(), latin);
 }
+
+#[test]
+fn a_file_that_only_a_script_or_srcset_names_comes_along() {
+    let home = br#"<!doctype html><script src="./support.js"></script>
+<x-dc><img srcset="photos/b.jpg 1x, photos/c.jpg 2x" src="{{ s.img }}">
+<a href='Pay.dc.html'>Pay</a></x-dc>
+<script type="module" src="lib/main.js"></script>
+<script data-dc-script>const shots = [{ img: "photos/a.jpg" }, { img: 'icons/a.jpg' }];
+go("Pay.dc.html#x");</script>"#;
+    let (_dir, folder) = converted(&[
+        ("Home.dc.html", home),
+        ("Pay.dc.html", b"<x-dc><p>Pay</p></x-dc>"),
+        ("photos/a.jpg", b"a"),
+        ("icons/a.jpg", b"icon"),
+        ("photos/b.jpg", b"b"),
+        ("photos/c.jpg", b"c"),
+        ("lib/main.js", b"import \"./deep/more.js\";"),
+        ("lib/deep/more.js", b"export {};"),
+        ("spare/z.png", b"z"),
+    ]);
+    let read = |name: &str| fs::read_to_string(folder.join(name)).unwrap();
+    let home = read("Home.html");
+    assert!(home.contains(r#"srcset="b.jpg 1x, c.jpg 2x""#), "{home}");
+    assert!(home.contains("<a href='Pay.html'>"), "{home}");
+    assert!(home.contains(r#"go("Pay.html#x")"#), "{home}");
+    assert_eq!(read("main.js"), "import \"./more.js\";");
+    assert_eq!(read("z.png"), "z");
+    // Two files of one name: each place still names its own.
+    let named = |key: &str| {
+        let at = home.find(key).unwrap() + key.len();
+        read(home[at..].split(['"', '\'']).next().unwrap())
+    };
+    assert_eq!(named("img: \""), "a");
+    assert_eq!(named("img: '"), "icon");
+    assert!(!folder.join("canvas.json").exists());
+}

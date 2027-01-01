@@ -43,6 +43,10 @@ impl ClaudeZip {
         self.zip.canvas()
     }
 
+    pub(crate) fn names(&self) -> Vec<String> {
+        self.zip.names().map(str::to_owned).collect()
+    }
+
     pub(crate) fn has(&self, path: &str) -> bool {
         self.zip.has(path)
     }

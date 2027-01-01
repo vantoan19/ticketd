@@ -328,10 +328,12 @@ impl Workspace {
         let Some(zip) = self.claude_zip(version)? else {
             return Ok(None);
         };
+        let limit = self.attachment_upload_limit()?;
         Ok(zip.canvas().map(|canvas| {
             claude::convert(
                 canvas,
-                &|path| zip.has(path),
+                &zip.names(),
+                limit,
                 &mut |path| zip.read(path),
                 ARTIFACT_DESIGN_MEMBER,
             )

@@ -460,6 +460,8 @@ static TAGS: LazyLock<Option<Regex>> = LazyLock::new(|| {
 static ATTRIBUTES: LazyLock<Option<Regex>> = LazyLock::new(|| {
     pattern(r#"(?i)\s(?:src|href|poster|xlink:href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))"#)
 });
+static SOURCE_SETS: LazyLock<Option<Regex>> =
+    LazyLock::new(|| pattern(r#"(?i)\s(?:image)?srcset\s*=\s*(?:"([^"]*)"|'([^']*)')"#));
 static STYLES: LazyLock<Option<Regex>> =
     LazyLock::new(|| pattern(r#"(?i)(?:url\(\s*|@import\s+)(?:"([^"]*)"|'([^']*)'|([^\s)"';]+))"#));
 static COMPONENTS: LazyLock<Option<Regex>> =
@@ -492,6 +494,20 @@ fn references(text: &str, html: bool) -> Vec<Range<usize>> {
             }
         }
     }
+    if html && let (Some(tags), Some(sets)) = (TAGS.as_ref(), SOURCE_SETS.as_ref()) {
+        for tag in tags.find_iter(&markup) {
+            for captures in sets.captures_iter(tag.as_str()) {
+                if let Some(at) = value(&captures) {
+                    let from = tag.start() + at.start();
+                    found.extend(
+                        candidates(at.as_str())
+                            .into_iter()
+                            .map(|url| from + url.start..from + url.end),
+                    );
+                }
+            }
+        }
+    }
     if let Some(styles) = STYLES.as_ref() {
         for captures in styles.captures_iter(&markup) {
             if let Some(at) = value(&captures) {
@@ -502,6 +518,48 @@ fn references(text: &str, html: bool) -> Vec<Range<usize>> {
     found.sort_by_key(|range| range.start);
     found.dedup();
     found
+}
+
+/// Where each address of a `srcset` stands. One ends at a space, so that the commas of
+/// a `data:` address are its own.
+fn candidates(set: &str) -> Vec<Range<usize>> {
+    let space = |c: char| c.is_ascii_whitespace();
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(start) = set[at..].find(|c: char| !space(c) && c != ',') {
+        let start = at + start;
+        let url = &set[start..];
+        let url = &url[..url.find(space).unwrap_or(url.len())];
+        let bare = url.trim_end_matches(',');
+        found.push(start..start + bare.len());
+        at = start + url.len();
+        // What follows is its width or density, up to the next comma.
+        if bare.len() == url.len() {
+            at += set[at..].find(',').unwrap_or(set.len() - at);
+        }
+    }
+    found
+}
+
+/// A path written in quotes, looked for no further than this.
+const QUOTED_BYTES: usize = 512;
+
+/// What stands in quotes in `text[within]`, up to its query or anchor: how a script
+/// names a file. Every quote is tried, so an apostrophe in a comment hides nothing.
+fn quoted(text: &str, within: Range<usize>) -> impl Iterator<Item = Range<usize>> {
+    let bytes = text.as_bytes();
+    within.filter_map(move |at| {
+        let quote = bytes[at];
+        if !matches!(quote, b'"' | b'\'' | b'`') {
+            return None;
+        }
+        let from = at + 1;
+        let length = bytes[from..]
+            .iter()
+            .take(QUOTED_BYTES)
+            .position(|&b| b == quote || matches!(b, b'?' | b'#' | b'\n'))?;
+        (length > 0 && bytes[from + length] != b'\n').then_some(from..from + length)
+    })
 }
 
 /// What one reference asks for.
@@ -631,36 +689,176 @@ fn free_name(wanted: &str, taken: &mut HashSet<String>) -> String {
     name
 }
 
+/// The most files a Design's working copy holds, its script and list of screens aside.
+const FILE_LIMIT: usize = 1_998;
+
+/// The names a canvas's files are called by when they are its files no more.
+struct Renaming<'a> {
+    canvas: &'a Canvas,
+    /// Every file that goes along, by its path, with its new name.
+    names: BTreeMap<String, String>,
+    taken: HashSet<String>,
+    /// The paths of `names`, in the order they were taken.
+    queue: Vec<String>,
+}
+
+impl Renaming<'_> {
+    fn take(&mut self, path: &str, wanted: &str) {
+        let usable = crate::attachments::valid_filename(wanted)
+            && !wanted.chars().any(char::is_control)
+            && self.queue.len() < FILE_LIMIT;
+        if usable && !self.names.contains_key(path) {
+            let name = free_name(wanted, &mut self.taken);
+            self.names.insert(path.to_owned(), name);
+            self.queue.push(path.to_owned());
+        }
+    }
+
+    /// `Some(true)` for a page, `Some(false)` for a stylesheet.
+    fn kind(&self, path: &str) -> Option<bool> {
+        if self.canvas.is_board(path) {
+            Some(true)
+        } else {
+            kind(path)
+        }
+    }
+
+    /// Where `text`, the file at `path`, writes the name of another file, with the
+    /// path of that file and what follows its name. `has` says whether one is there.
+    fn mentions(
+        &self,
+        path: &str,
+        text: &str,
+        has: &dyn Fn(&str) -> bool,
+    ) -> Vec<(Range<usize>, String, String)> {
+        let mut found = Vec::new();
+        let html = self.kind(path);
+        if let Some(html) = html {
+            for range in references(text, html) {
+                if let Named::File(to, after) =
+                    named(path, &text[range.clone()], &self.canvas.blobs)
+                    && has(&to)
+                {
+                    found.push((range, to, after.to_owned()));
+                }
+            }
+        }
+        let extension = path.rsplit_once('.').map_or("", |(_, extension)| extension);
+        // In a script any file may be named; in a page's own markup, another screen.
+        let scripts: Vec<Range<usize>> = match html {
+            Some(true) => SCRIPTS.as_ref().map_or_else(Vec::new, |scripts| {
+                scripts.find_iter(text).map(|found| found.range()).collect()
+            }),
+            None if matches!(extension, "js" | "mjs" | "json") => {
+                std::iter::once(0..text.len()).collect()
+            }
+            _ => Vec::new(),
+        };
+        let markup = (html == Some(true)).then_some(0..text.len());
+        let in_scripts = scripts
+            .iter()
+            .flat_map(|within| quoted(text, within.clone()));
+        let links = markup.into_iter().flat_map(|within| {
+            quoted(text, within).filter(|range| {
+                let written = &text[range.clone()];
+                written.ends_with(SCREEN)
+            })
+        });
+        for range in in_scripts.chain(links) {
+            let overlaps = found
+                .iter()
+                .any(|(other, ..): &(Range<usize>, String, String)| {
+                    other.start < range.end && range.start < other.end
+                });
+            if overlaps {
+                continue;
+            }
+            let written = &text[range.clone()];
+            let decoded = percent_decode_str(written).decode_utf8_lossy();
+            let to = [folder_of(path), &self.canvas.folder]
+                .into_iter()
+                .filter_map(|from| join(from, &decoded))
+                .find(|to| has(to) && !self.canvas.serves_runtime(to));
+            if let Some(to) = to {
+                found.push((range, to, String::new()));
+            }
+        }
+        found.sort_by_key(|(range, ..)| range.start);
+        found
+    }
+
+    /// The file at `path` with each file it names called by its new name.
+    fn rewritten(&self, path: &str, text: &str, has: &dyn Fn(&str) -> bool) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut done = 0;
+        for (range, to, after) in self.mentions(path, text, has) {
+            let Some(name) = self.names.get(&to) else {
+                continue;
+            };
+            if range.start < done {
+                continue;
+            }
+            let written = &text[range.clone()];
+            out.push_str(&text[done..range.start]);
+            // A module is imported by a path that starts with a dot.
+            if self.kind(path).is_none() && written.starts_with('.') {
+                out.push_str("./");
+            }
+            out.push_str(name);
+            out.push_str(&after);
+            done = range.end;
+        }
+        out.push_str(&text[done..]);
+        for (id, to) in &self.canvas.blobs {
+            if let Some(name) = self.names.get(to) {
+                out = replace_blob(&out, id, name);
+            }
+        }
+        out
+    }
+}
+
+/// `all` are the paths of every file there is; a file larger than `limit` stays behind.
 pub(crate) fn convert(
     canvas: &Canvas,
-    has: &dyn Fn(&str) -> bool,
+    all: &[String],
+    limit: u64,
     read: &mut Reader<'_>,
     list_name: &str,
 ) -> Converted {
-    let mut taken: HashSet<String> = [RUNTIME_NAME.to_owned(), list_name.to_lowercase()].into();
-    // Every file that goes along, by its path, with its new name.
-    let mut names: BTreeMap<String, String> = BTreeMap::new();
-    let mut queue = Vec::new();
+    let there: HashSet<&str> = all.iter().map(String::as_str).collect();
+    let has = |path: &str| there.contains(path);
+    let mut renaming = Renaming {
+        canvas,
+        names: BTreeMap::new(),
+        taken: [RUNTIME_NAME.to_owned(), list_name.to_lowercase()].into(),
+        queue: Vec::new(),
+    };
     for board in canvas.boards() {
         let file = name_of(board);
         let stem = &file[..file.len() - SCREEN.len()];
-        names.insert(
-            board.clone(),
-            free_name(&format!("{stem}.html"), &mut taken),
-        );
-        queue.push(board.clone());
+        renaming.take(board, &format!("{stem}.html"));
     }
+    // The canvas's own descriptions and Claude Design's script are not the Design's.
+    let mut rest = all.iter().filter(|path| {
+        path.strip_prefix(&canvas.folder).is_some_and(|within| {
+            !matches!(within, CANVAS | ASSETS | RUNTIME_NAME) && !canvas.serves_runtime(path)
+        })
+    });
     let mut texts: BTreeMap<String, String> = BTreeMap::new();
     let mut at = 0;
-    while let Some(path) = queue.get(at).cloned() {
-        at += 1;
-        let html = if canvas.is_board(&path) {
-            Some(true)
-        } else {
-            kind(&path)
+    loop {
+        // What is named comes first; then everything else under the canvas, one by one.
+        let Some(path) = renaming.queue.get(at).cloned() else {
+            let Some(next) = rest.find(|path| !renaming.names.contains_key(*path)) else {
+                break;
+            };
+            renaming.take(next, name_of(next));
+            continue;
         };
+        at += 1;
         let extension = path.rsplit_once('.').map_or("", |(_, extension)| extension);
-        if html.is_none() && !matches!(extension, "js" | "mjs" | "json" | "svg") {
+        if renaming.kind(&path).is_none() && !matches!(extension, "js" | "mjs" | "json" | "svg") {
             continue;
         }
         let bytes = match read(&path) {
@@ -670,65 +868,37 @@ pub(crate) fn convert(
         let Ok(text) = String::from_utf8(bytes) else {
             continue;
         };
-        let mut more: Vec<String> = canvas
+        let blobs = canvas
             .blobs
             .iter()
             .filter(|(id, _)| replace_blob(&text, id, "") != text)
             .map(|(_, to)| to.clone())
+            .filter(|to| has(to));
+        let mentioned = renaming.mentions(&path, &text, &has);
+        let more: Vec<String> = blobs
+            .chain(mentioned.into_iter().map(|(_, to, _)| to))
             .collect();
-        if let Some(html) = html {
-            for range in references(&text, html) {
-                if let Named::File(to, _) = named(&path, &text[range], &canvas.blobs) {
-                    more.push(to);
-                }
-            }
-        }
         for to in more {
-            if !names.contains_key(&to) && has(&to) {
-                names.insert(to.clone(), free_name(name_of(&to), &mut taken));
-                queue.push(to);
-            }
+            renaming.take(&to, name_of(&to));
         }
         texts.insert(path, text);
     }
 
-    let files = names
+    let files = renaming
+        .names
         .iter()
         .filter_map(|(path, name)| {
+            let board = canvas.is_board(path);
             let bytes = match texts.get(path) {
-                Some(text) => {
-                    let mut text = match canvas.is_board(path).then_some(true).or(kind(path)) {
-                        Some(html) => renamed(canvas, path, text, html, &names),
-                        None => text.clone(),
-                    };
-                    for (id, to) in &canvas.blobs {
-                        if let Some(name) = names.get(to) {
-                            text = replace_blob(&text, id, name);
-                        }
-                    }
-                    // Links from one screen to another.
-                    if canvas.is_board(path) {
-                        for board in canvas.boards() {
-                            text = text.replace(
-                                &format!("\"{}\"", name_of(board)),
-                                &format!("\"{}\"", names[board]),
-                            );
-                        }
-                    }
-                    text.into_bytes()
-                }
+                Some(text) => renaming.rewritten(path, text, &has).into_bytes(),
                 None => match read(path) {
                     // As it is: a screen that is not UTF-8 is still the person's page.
-                    Some(bytes) => bytes,
-                    None if canvas.is_board(path) => canvas.placeholder(path),
-                    None => return None,
+                    Some(bytes) if board || bytes.len() as u64 <= limit => bytes,
+                    None if board => canvas.placeholder(path),
+                    _ => return None,
                 },
             };
-            let role = if canvas.is_board(path) {
-                "page"
-            } else {
-                "asset"
-            };
+            let role = if board { "page" } else { "asset" };
             Some((name.clone(), role, bytes))
         })
         .chain([(
@@ -739,33 +909,6 @@ pub(crate) fn convert(
         .collect();
     Converted {
         files,
-        list: canvas.list(|board| names.get(board).cloned()),
+        list: canvas.list(|board| renaming.names.get(board).cloned()),
     }
-}
-
-/// The text with each file it names called by its new name.
-fn renamed(
-    canvas: &Canvas,
-    path: &str,
-    text: &str,
-    html: bool,
-    names: &BTreeMap<String, String>,
-) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut done = 0;
-    for range in references(text, html) {
-        if range.start < done {
-            continue;
-        }
-        if let Named::File(to, after) = named(path, &text[range.clone()], &canvas.blobs)
-            && let Some(name) = names.get(&to)
-        {
-            out.push_str(&text[done..range.start]);
-            out.push_str(name);
-            out.push_str(after);
-            done = range.end;
-        }
-    }
-    out.push_str(&text[done..]);
-    out
 }
