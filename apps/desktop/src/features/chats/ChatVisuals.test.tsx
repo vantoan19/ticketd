@@ -9,12 +9,14 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { deferred } from "@/lib/workspace-reads/test-support";
 import {
   ChatClientContext,
+  ChatError,
   transcriptItemSchema,
   type Suggestion,
   type TranscriptItem,
@@ -393,7 +395,10 @@ test("a turn with a work line preserves its reading-column alignment", async () 
     {
       chat: chatState({ id: "c1", title: "Limiter" }),
       items: [
-        ...steps({ kind: "read", target: "a.ts", targets: [{ text: "a.ts" }] }),
+        ...steps(
+          { kind: "read", target: "a.ts", targets: [{ text: "a.ts" }] },
+          { kind: "run", target: "npm test", command: "npm test" },
+        ),
         {
           id: "turn:t1",
           at,
@@ -626,45 +631,70 @@ test("reads and searches in a row are one 'Explored' row that opens to what they
   expect(screen.getByText("limiter", { selector: "code" })).toBeTruthy();
 });
 
-test("a Read step file opens externally; one that is gone becomes plain text and says so", async () => {
-  const client = await show(
-    [
-      {
-        chat: chatState({
-          id: "explored-gone-file",
-          title: "Limiter",
-          activity: "working",
-        }),
-        items: steps(
-          {
-            kind: "read",
-            target: "src/auth/index.ts",
-            targets: [
-              { text: "src/auth/index.ts" },
-              { text: "src/api/index.ts" },
-            ],
-          },
-          { kind: "read", target: "old.ts", targets: [{ text: "old.ts" }] },
-        ),
-      },
-    ],
-    { goneFiles: ["old.ts"] },
-  );
+test("a Read Step opens a working file tab with external open or a missing-file state", async () => {
+  const user = userEvent.setup();
+  const client = await show([
+    {
+      chat: chatState({
+        id: "explored-gone-file",
+        title: "Limiter",
+        activity: "working",
+      }),
+      items: steps(
+        {
+          kind: "read",
+          target: "src/auth/index.ts",
+          targets: [
+            { text: "src/auth/index.ts" },
+            { text: "src/api/index.ts" },
+          ],
+        },
+        { kind: "read", target: "old.ts", targets: [{ text: "old.ts" }] },
+      ),
+    },
+  ]);
+  const preview = vi
+    .spyOn(client, "previewLocalFile")
+    .mockImplementation(async (_chatId, path) => {
+      if (path === "old.ts") throw new ChatError("gone", "File is missing.");
+      return { kind: "text", text: "// Preview of index.ts" };
+    });
   fireEvent.click(button("Read 3 files"));
   const first = button("Open src/auth/index.ts");
   // Main-agent steps show the file name only; the full path lives in the tooltip and accessible name.
   expect(first.textContent).toBe("index.ts");
   expect(first.querySelector(".chat-path-dir")).toBeNull();
-  fireEvent.click(first);
-  await waitFor(() =>
-    expect(client.openedFiles).toEqual(["src/auth/index.ts"]),
+  await user.click(first);
+  const panel = await screen.findByRole("complementary", { name: "Tabs" });
+  expect(
+    within(panel).getByRole("tab", { name: "index.ts", selected: true }),
+  ).toBeTruthy();
+  expect(await within(panel).findByText("// Preview of index.ts")).toBeTruthy();
+  expect(preview).toHaveBeenCalledWith(
+    "explored-gone-file",
+    "src/auth/index.ts",
   );
-  fireEvent.click(button("Open old.ts"));
-  expect((await screen.findByRole("alert")).textContent).toBe(
-    "old.ts is no longer in this folder.",
+  expect(client.openedFiles).toEqual([]);
+  await user.click(within(panel).getByRole("button", { name: "File actions" }));
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Open externally" }),
   );
-  expect(screen.queryByRole("button", { name: "Open old.ts" })).toBeNull();
-  expect(screen.getByText("old.ts", { selector: "code *" })).toBeTruthy();
+  expect(client.openedFiles).toEqual(["src/auth/index.ts"]);
+
+  await user.click(button("Open old.ts"));
+  expect(
+    within(panel).getByRole("tab", { name: "old.ts", selected: true }),
+  ).toBeTruthy();
+  expect(
+    await within(panel).findByText("old.ts is no longer in this folder."),
+  ).toBeTruthy();
+  expect(preview).toHaveBeenCalledWith("explored-gone-file", "old.ts");
+  await user.click(within(panel).getByRole("button", { name: "File actions" }));
+  const external = await screen.findByRole("menuitem", {
+    name: "Open externally",
+  });
+  expect(external.getAttribute("aria-disabled")).toBe("true");
+  expect(client.openedFiles).toEqual(["src/auth/index.ts"]);
 });
 
 test("a bounded patch shows omitted paths and qualifies its line counts", async () => {
@@ -700,19 +730,58 @@ test("a bounded patch shows omitted paths and qualifies its line counts", async 
     screen.getByText("Applied the patch.", { selector: "pre" }),
   ).toBeTruthy();
   expect(screen.getByText("+3")).toBeTruthy();
-  const diff = vi.spyOn(client, "fileDiff");
+  const changes = vi.spyOn(client, "turnChanges").mockResolvedValue({
+    commands: [],
+    incomplete: true,
+    files: [
+      {
+        path: "src/exact.ts",
+        paths: ["src/exact.ts"],
+        from: null,
+        incomplete: false,
+        diffs: [],
+      },
+      {
+        path: "src/a.ts",
+        paths: ["src/a.ts"],
+        from: null,
+        incomplete: false,
+        diffs: [
+          {
+            path: "src/a.ts",
+            binary: false,
+            hunks: [
+              {
+                old_start: 1,
+                old_count: 0,
+                new_start: 1,
+                new_count: 1,
+                lines: [{ kind: "add", text: "recorded patch line" }],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
   fireEvent.click(button("Open src/a.ts"));
   const panel = await screen.findByRole("complementary", {
     name: "Tabs",
   });
   expect(
-    within(panel).getByRole("tab", { name: "a.ts", selected: true }),
+    within(panel).getByRole("tab", { name: "Turn Changes", selected: true }),
   ).toBeTruthy();
-  expect(within(panel).getByText("src/a.ts")).toBeTruthy();
+  const target = await within(panel).findByRole("heading", {
+    name: "src/a.ts",
+  });
+  await waitFor(() => expect(document.activeElement).toBe(target));
   expect(
-    within(panel).getByRole("button", { name: "Open externally" }),
+    within(panel).getByText("+recorded patch line", { selector: "code" }),
   ).toBeTruthy();
-  expect(diff).toHaveBeenCalledWith("c1", "src/a.ts", "s1");
+  expect(
+    within(panel).getByText("Some file paths were not recorded."),
+  ).toBeTruthy();
+  expect(changes).toHaveBeenCalledWith("c1", "s1");
   expect(client.openedFiles).toEqual([]);
 });
 
