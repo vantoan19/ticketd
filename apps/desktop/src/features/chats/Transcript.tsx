@@ -1300,6 +1300,9 @@ function StepDetail({
               </ul>
             )
           )}
+          {step.kind === "other" && step.description && (
+            <code>{step.target}</code>
+          )}
           {output && <pre className="chat-out">{plainOutput(output)}</pre>}
         </>
       )}
@@ -1412,8 +1415,11 @@ export const StepRow = memo(function StepRow({
   }, [running, verbWidth, eased]);
   const now = useNow(running && Boolean(step.started_at));
   const started = step.started_at ? Date.parse(step.started_at) : NaN;
+  const hasAccount =
+    step.kind === "run" && Boolean(step.description) && !step.ticketd?.length;
+  const elapsed = running ? now - started : (step.duration_ms ?? 0);
   const clock =
-    running && now - started >= 1000 ? duration(now - started) : undefined;
+    elapsed >= 1000 && (running || hasAccount) ? duration(elapsed) : undefined;
   const [failure, setFailure] = useState("");
   // The first step of the item that started a background task carries its badge.
   const task = useStepTask(
@@ -1426,6 +1432,7 @@ export const StepRow = memo(function StepRow({
       (step.kind === "web" && (step.targets?.length ?? 0) > 0) ||
       (Boolean(step.output) &&
         !(readHasPicture(step) && step.output === "[image]")) ||
+      Boolean(step.kind === "other" && step.description) ||
       Boolean(call?.receipt && !blockedInSettings(call.receipt.summary)) ||
       (step.targets?.length ?? 0) > 2 ||
       Boolean(step.omitted_files && step.targets?.length) ||
@@ -1482,7 +1489,7 @@ export const StepRow = memo(function StepRow({
               ref={verb}
               className="chat-step-verb"
               style={
-                verbWidth && !running
+                verbWidth && !running && !hasAccount
                   ? { minWidth: eased ? 0 : verbWidth }
                   : undefined
               }
@@ -1539,7 +1546,12 @@ export const StepRow = memo(function StepRow({
           </span>
         </span>
       ) : (
-        clock && <span aria-hidden="true"> · {clock}</span>
+        clock && (
+          <span className="chat-step-clock" aria-hidden="true">
+            {" "}
+            · {clock}
+          </span>
+        )
       )}
       {task && openFile && (
         <BackgroundTaskBadge
@@ -1570,9 +1582,7 @@ export const StepRow = memo(function StepRow({
       className="chat-steps"
       data-step-row=""
       data-connector-step={call?.connector ? "" : undefined}
-      data-step-account={
-        running && step.kind === "run" && step.description ? "" : undefined
-      }
+      data-step-account={hasAccount ? "" : undefined}
       data-step-failed={failed ? "" : undefined}
       {...anchor}
       data-chat-search={check ? undefined : step.sourceKeys?.[0]}
@@ -2051,8 +2061,11 @@ const StretchView = memo(function StretchView({
   const kept = useKeptOpen(!stretch.ongoing, part, inView);
   // Shown bare (steps only) while it is the work going on, or kept after it ends in
   // view, so the row does not appear above steps someone is reading.
+  const singleton = previous.length === 1 ? previous[0] : undefined;
   const bare =
-    always || (!partitioned && toggled === undefined && (kept || pinResults));
+    always ||
+    (!partitioned && singleton?.kind === "step" && !singleton.step.explored) ||
+    (!partitioned && toggled === undefined && (kept || pinResults));
   // A new running Step can add a work line above the Steps already in use.
   const open =
     bare || (toggled ?? (defaultOpen || (partitioned && inspected))) || found;
@@ -2416,7 +2429,14 @@ const TurnView = memo(function TurnView({
     !isContextInjectionStep(each.step);
   const visibleRows = turn.rows.filter(rowVisible);
   // Still-running rows remain counted in the summary line while staying visible beneath it.
-  const folds = visibleRows.some((row) => !keeps(row));
+  const onlyRow = visibleRows.length === 1 ? visibleRows[0] : undefined;
+  const oneStep =
+    onlyRow?.kind === "step" &&
+    !inSubAgent &&
+    !turn.marker &&
+    !onlyRow.step.explored &&
+    !backgroundTasks.some((task) => task.tool_id === onlyRow.step.toolId);
+  const folds = !oneStep && visibleRows.some((row) => !keeps(row));
   const showFoldButton = !alwaysOpen && !summaryOnly && !turn.live && folds;
   const useMainSummary = !inSubAgent && !turn.live;
   const showSummaryStatic =
@@ -3908,7 +3928,11 @@ export const Transcript = memo(function Transcript({
                       !parts.some(
                         (part) => part.kind === "turn" && part.turn.unconfirmed,
                       ) ? (
-                      <BetweenSteps running={stepRuns}>
+                      <BetweenSteps
+                        running={
+                          stepRuns || (waitingOnForegroundAgent && !writing)
+                        }
+                      >
                         {writing ? (
                           // Words are arriving: the one live line says so, with its own clock.
                           <WorkingLine

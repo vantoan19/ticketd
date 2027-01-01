@@ -30,6 +30,8 @@ use crate::chat_ticketd::{self, Call};
 use crate::folder_probe::Branch;
 use ticketd_chat_host::{ApprovalOptionKind, step_kind};
 
+mod tool_words;
+
 pub fn harness_name(id: &str) -> &str {
     ticketd_core::harnesses::descriptor(id).map_or(id, |descriptor| descriptor.name)
 }
@@ -3325,6 +3327,16 @@ fn steps_while(
             ..base
         }];
     }
+    if let Some(words) = tool_words::tool_words(tool, &chat.harness, state) {
+        let output = words.answer.as_deref().map(output_tail).map(str::to_owned);
+        return vec![Step {
+            target: words.name,
+            targets: Vec::new(),
+            description: Some(words.label),
+            output,
+            ..base
+        }];
+    }
     let folder = chat.execution_folder.as_str();
     read_tool_steps(
         &chat.harness,
@@ -4122,11 +4134,18 @@ pub(crate) fn main_agent_model(live: &ChatLive) -> Option<String> {
 /// What a running Step is doing in a few words ("Running npm test -- rate-limit"), for a
 /// line that says what an agent does now.
 pub(crate) fn running_words(tool: &ChatTool, chat: &Chat) -> Option<String> {
+    step_headline(tool, chat, true)
+}
+
+fn step_headline(tool: &ChatTool, chat: &Chat, active: bool) -> Option<String> {
     const LIMIT: usize = 60;
     let harness = harness_name(&chat.harness);
-    let step = steps_while(tool, harness, chat, None, true)
+    let step = steps_while(tool, harness, chat, None, active)
         .into_iter()
         .next()?;
+    if let Some(description) = step.description.as_deref().and_then(first_line_of) {
+        return Some(cut_at_word(&description, LIMIT));
+    }
     if step.ticketd.is_some() {
         return Some(cut_at_word(&step.target, LIMIT));
     }
@@ -4137,16 +4156,22 @@ pub(crate) fn running_words(tool: &ChatTool, chat: &Chat) -> Option<String> {
         .filter(|what| !what.is_empty())
         .unwrap_or_else(|| step.target.clone());
     let what = cut_at_word(first_line_of(&what).as_deref().unwrap_or(&what), LIMIT);
-    Some(match step.kind {
-        "run" => format!("Running {what}"),
-        "read" => format!("Reading {what}"),
-        "search" => format!("Searching {what}"),
-        "edit" => format!("Editing {what}"),
-        "create" => format!("Creating {what}"),
-        "delete" => format!("Deleting {what}"),
-        "web" => format!("Browsing {what}"),
-        _ => format!("Using {what}"),
-    })
+    let (running, done, otherwise) = match step.kind {
+        "run" => ("Running", "Ran", "Run"),
+        "read" => ("Reading", "Read", "Read"),
+        "search" => ("Searching for", "Searched for", "Search for"),
+        "edit" => ("Editing", "Edited", "Edit"),
+        "create" => ("Creating", "Created", "Create"),
+        "delete" => ("Deleting", "Deleted", "Delete"),
+        "web" => ("Browsing", "Browsed", "Browse"),
+        _ => ("Using", "Used", "Use"),
+    };
+    let verb = match step.state {
+        "running" => running,
+        "done" => done,
+        _ => otherwise,
+    };
+    Some(format!("{verb} {what}"))
 }
 
 /// A sub-agent as the screens read it, or `None` when it has no run yet.
@@ -4904,6 +4929,59 @@ fn quota_ready(chat: &Chat, tracker: &Tracker, problem: Option<&Problem>, now: i
     })
 }
 
+fn current_work(chat: &Chat, tracker: &Tracker) -> Option<String> {
+    let active = chat.active_turn.as_ref().map(|turn| turn.id.as_str());
+    let plan_step = active.and_then(|id| {
+        tracker
+            .reports
+            .values()
+            .filter(|tool| tool.turn_id.as_deref() == Some(id))
+            .filter_map(|tool| Some((tool.position, chat_reports::plan_record(tool)?)))
+            .max_by_key(|(position, _)| *position)?
+            .1
+            .steps
+            .into_iter()
+            .find(|step| step.status == ticketd_chat_host::PlanStepStatus::InProgress)
+    });
+    if let Some(step) = plan_step {
+        return Some(step.active_label.unwrap_or(step.text));
+    }
+    let main_steps = || {
+        tracker
+            .turn_tools
+            .values()
+            .map(|kept| &kept.tool)
+            .filter(|tool| {
+                tool.name != CONTEXT_RECORD_NAME
+                    && tool.name != AGENT_CHANGES_RECORD_NAME
+                    && matches!(tool.owner, ChatOwner::Main)
+                    && !tracker.starts_sub_agent(tool, &chat.harness)
+            })
+    };
+    if let Some(tool) = main_steps()
+        .filter(|tool| {
+            active.is_some_and(|id| tool.turn_id.as_deref() == Some(id))
+                && tool.state == ChatToolState::Running
+        })
+        .max_by_key(|tool| tool.position)
+    {
+        return running_words(tool, chat);
+    }
+    let working = tracker
+        .sub_agents
+        .iter()
+        .filter_map(ChatSubAgent::latest)
+        .filter(|run| run.state == ChatSubAgentState::Running)
+        .count();
+    match working {
+        0 => main_steps()
+            .max_by_key(|tool| tool.position)
+            .and_then(|tool| step_headline(tool, chat, false)),
+        1 => Some("1 sub-agent working".to_owned()),
+        _ => Some(format!("{working} sub-agents working")),
+    }
+}
+
 pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroundings) -> Summary {
     let first_change = tracker.first_change();
     let activity = activity(live, tracker);
@@ -4968,19 +5046,7 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         Some(TurnEnding::StoppedByTicketd(_)) => Some("quit"),
         _ => None,
     };
-    let current_step = chat.active_turn.as_ref().and_then(|turn| {
-        tracker
-            .turn_tools
-            .values()
-            .map(|kept| &kept.tool)
-            .filter(|tool| {
-                tool.state == ChatToolState::Running
-                    && tool.turn_id.as_deref() == Some(turn.id.as_str())
-                    && !tracker.starts_sub_agent(tool, &chat.harness)
-            })
-            .max_by_key(|tool| tool.position)
-            .and_then(|tool| running_words(tool, chat))
-    });
+    let current_step = current_work(chat, tracker);
     let today_answer = tracker.last_turn.as_ref().and_then(|turn| {
         if chat.archived
             || chat.trashed

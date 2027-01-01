@@ -446,8 +446,11 @@ export function stepWords(
         text: `Explored ${exploredCounts(files.length, searches.length)}`,
       },
     ];
-  } else if (step.kind === "run" && step.description) {
-    // The harness's own account of the command; opened, the row shows what ran.
+  } else if (
+    (step.kind === "run" || step.kind === "other") &&
+    step.description
+  ) {
+    // Opened, the row shows the exact command or tool name.
     parts = [{ text: step.description }];
   } else if (step.kind === "other" && targets.length === 0) {
     parts = [
@@ -2471,12 +2474,16 @@ export function rowStatus(
       detail: null,
     };
   }
-  if (!step || (status.word !== "Working" && status.word !== "Stopping"))
-    return status;
-  return {
-    ...status,
-    detail: [status.detail, step].filter(Boolean).join(" \u00b7 "),
-  };
+  if (!step) return status;
+  if (status.word === "Working" || status.word === "Stopping")
+    return { ...status, detail: step };
+  if (
+    status.rank === "done" ||
+    status.rank === "idle" ||
+    status.rank === "monitoring"
+  )
+    return { ...status, detail: step };
+  return status;
 }
 
 /** Where a linked ticket sits by its status; a status not named is not started. */

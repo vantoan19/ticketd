@@ -609,7 +609,7 @@ const stepSchema = z.object({
     .optional(),
   /** The command without its shell wrappers. */
   command: z.string().nullish(),
-  /** The harness's own one-line account of the command. Absent from older hosts and records. */
+  /** A command's description from the harness or a plain-language tool label from the host. */
   description: z.string().nullish(),
   exit_code: z.number().int().nullish(),
   /** Where the command ran, when that is not the Chat's folder. */

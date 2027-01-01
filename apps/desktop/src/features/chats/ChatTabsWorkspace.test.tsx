@@ -964,13 +964,7 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
       });
       fireEvent.doubleClick(imageTab);
 
-      // Command output step inside Worked fold -> opens output tab
-      const workedBtn = within(mainPane).getByRole("button", {
-        name: "Ran 1 command",
-      });
-      if (workedBtn.getAttribute("aria-expanded") !== "true") {
-        await user.click(workedBtn);
-      }
+      // The lone command opens straight to its output.
       const commandClip = vi
         .spyOn(HTMLElement.prototype, "scrollHeight", "get")
         .mockReturnValue(320);
@@ -979,7 +973,7 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
         .mockReturnValue(200);
       try {
         await user.click(
-          within(mainPane).getByRole("button", { name: "Ran Run unit tests" }),
+          within(mainPane).getByRole("button", { name: "Run unit tests" }),
         );
         await user.click(
           within(mainPane).getByRole("button", { name: "Open in tab" }),

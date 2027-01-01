@@ -4601,13 +4601,16 @@ test("a finished turn shows its start once, on the work line, with the exact tim
       youSaid,
       turnTiming("completed", "2026-11-10T10:02:13Z"),
       readFile("s1"),
+      stepItem("test", npmTest),
       inTurn(reply("r1", "The limiter is in.")),
     ]),
   );
   const time = document.querySelector<HTMLElement>(".chat-turn-time")!;
   expect(time.textContent).toMatch(/^Nov\s+10$/);
   // The time is not part of the fold button's name: that stays the work line's words.
-  expect(button("Read 1 file").textContent).not.toMatch(/Nov/);
+  expect(button("Read 1 file and ran 1 command").textContent).not.toMatch(
+    /Nov/,
+  );
   fireEvent.pointerMove(time);
   expect((await screen.findByRole("tooltip")).textContent).toMatch(
     /^Started Nov 10(, 2026)?, .+ · Ended .+$/,
@@ -5512,7 +5515,7 @@ test("opening Steps at the bottom pauses following until Jump to latest", async 
     ]),
   );
   const jump = document.querySelector<HTMLElement>(".chat-jump")!;
-  const work = button("Ran 1 command · 1 failed");
+  const work = button("Run npm run test:all, Failed");
   expect(jump.hasAttribute("inert")).toBe(true);
   fireEvent.click(work);
   expect(work.getAttribute("aria-expanded")).toBe("true");
@@ -8483,6 +8486,11 @@ const readLimiter: Step = {
   targets: [{ text: "src/auth/limiter.ts" }],
 };
 const npmTest: Step = { kind: "run", target: "npm test", command: "npm test" };
+const npmBuild: Step = {
+  kind: "run",
+  target: "npm run build",
+  command: "npm run build",
+};
 const stretchRows = () =>
   Array.from(document.querySelectorAll<HTMLElement>(".chat-stretch-row")).map(
     (row) => row.textContent,
@@ -8494,15 +8502,22 @@ test("a working Chat opens with its done stretches folded and the one in progres
       youSaid,
       turnTiming("active"),
       stepItem("s1", readLimiter),
+      stepItem("s1-note", npmTest),
       inTurn(reply("n1", "Reading the limiter first.")),
       stepItem("s2", npmTest),
+      stepItem("s2-note", npmBuild),
       inTurn(reply("n2", "The tests ran.")),
       stepItem("s3", { ...npmTest, target: "npm run lint" }, "running"),
     ]),
   );
   // The notes stay as lines of the story; each finished stretch is one row.
-  expect(stretchRows()).toEqual(["Read 1 file", "Ran 1 command"]);
-  expect(button("Read 1 file").getAttribute("aria-expanded")).toBe("false");
+  expect(stretchRows()).toEqual([
+    "Read 1 file and ran 1 command",
+    "Ran 2 commands",
+  ]);
+  expect(
+    button("Read 1 file and ran 1 command").getAttribute("aria-expanded"),
+  ).toBe("false");
   expect(screen.queryByText("src/auth/limiter.ts")).toBeNull();
   // The stretch in progress shows its steps as they come, with no row of its own.
   expect(button("Running npm run lint")).toBeTruthy();
@@ -8694,6 +8709,7 @@ test("a stretch that finishes in view stays open until it has left the view, the
       one({ id: "stretch-held", title: "Limiter", activity: "working" }, [
         youSaid,
         turnTiming("active"),
+        stepItem("build", npmBuild),
         stepItem("s1", npmTest, "running"),
       ]),
     );
@@ -8706,7 +8722,7 @@ test("a stretch that finishes in view stays open until it has left the view, the
     expect(stretchRows()).toEqual([]);
     // It leaves the view: only now does it fold to its row.
     view.sees(false);
-    expect(stretchRows()).toEqual(["Ran 1 command"]);
+    expect(stretchRows()).toEqual(["Ran 2 commands"]);
     expect(screen.queryByRole("button", { name: "Ran npm test" })).toBeNull();
   } finally {
     view.done();
@@ -8720,6 +8736,7 @@ test("a stretch that left the view keeps a focused step until focus moves on", a
       one({ id: "stretch-focused", title: "Limiter", activity: "working" }, [
         youSaid,
         turnTiming("active"),
+        stepItem("build", npmBuild),
         stepItem("s1", npmTest, "running"),
       ]),
     );
@@ -8739,7 +8756,7 @@ test("a stretch that left the view keeps a focused step until focus moves on", a
     expect(stretchRows()).toEqual([]);
     // Focus moves on: now it folds.
     act(() => step.blur());
-    await waitFor(() => expect(stretchRows()).toEqual(["Ran 1 command"]));
+    await waitFor(() => expect(stretchRows()).toEqual(["Ran 2 commands"]));
   } finally {
     view.done();
   }
@@ -8752,6 +8769,7 @@ test("focus leaving a stretch that has just scrolled back into view does not fol
       one({ id: "stretch-returned", title: "Limiter", activity: "working" }, [
         youSaid,
         turnTiming("active"),
+        stepItem("build", npmBuild),
         stepItem("s1", npmTest, "running"),
       ]),
     );
@@ -8786,6 +8804,7 @@ test("a stretch that finishes out of view folds at once", async () => {
       one({ id: "stretch-away", title: "Limiter", activity: "working" }, [
         youSaid,
         turnTiming("active"),
+        stepItem("build", npmBuild),
         stepItem("s1", npmTest, "running"),
       ]),
     );
@@ -8793,7 +8812,7 @@ test("a stretch that finishes out of view folds at once", async () => {
       client.push("stretch-away", stepItem("s1", npmTest));
       client.push("stretch-away", inTurn(reply("n1", "The tests ran.")));
     });
-    expect(stretchRows()).toEqual(["Ran 1 command"]);
+    expect(stretchRows()).toEqual(["Ran 2 commands"]);
   } finally {
     view.done();
   }
@@ -8888,24 +8907,31 @@ test("the stretches you open stay as you left them for the session", async () =>
       youSaid,
       turnTiming("active"),
       stepItem("s1", readLimiter),
+      stepItem("build", npmBuild),
       inTurn(reply("n1", "Reading the limiter first.")),
       stepItem("s2", npmTest, "running"),
     ]),
   );
-  fireEvent.click(button("Read 1 file"));
-  expect(button("Read 1 file").getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(button("Read 1 file and ran 1 command"));
+  expect(
+    button("Read 1 file and ran 1 command").getAttribute("aria-expanded"),
+  ).toBe("true");
   // Away and back: the Chat's rows are drawn again, the toggles are kept.
   openMenu("Chat actions");
   fireEvent.click(await screen.findByRole("menuitem", { name: "Close Chat" }));
   fireEvent.click(await screen.findByRole("button", { name: /^Limiter/ }));
   await screen.findByRole("heading", { name: "Limiter" });
-  expect(button("Read 1 file").getAttribute("aria-expanded")).toBe("true");
+  expect(
+    button("Read 1 file and ran 1 command").getAttribute("aria-expanded"),
+  ).toBe("true");
   expect(
     screen.getByRole("button", { name: "Open src/auth/limiter.ts" }),
   ).toBeTruthy();
   // And closing one stays closed.
-  fireEvent.click(button("Read 1 file"));
-  expect(button("Read 1 file").getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(button("Read 1 file and ran 1 command"));
+  expect(
+    button("Read 1 file and ran 1 command").getAttribute("aria-expanded"),
+  ).toBe("false");
 });
 
 test("between steps, while words stream, the one live line says Writing", async () => {
@@ -9338,6 +9364,7 @@ test("finds folded Steps and messages, wraps with Enter and restores focus on Es
         at,
         kind: "steps",
         steps: [
+          npmBuild,
           {
             kind: "read",
             state: "done",
@@ -9391,6 +9418,7 @@ test("finds and marks visible Step wording instead of tooltip-only path segments
         at,
         kind: "steps",
         steps: [
+          npmBuild,
           {
             kind: "search",
             state: "done",
@@ -10490,4 +10518,76 @@ test("T-UB952: opening another Chat releases the held failed Chat into Settled",
       "Settled Chat",
     ]),
   );
+});
+
+test("a lone completed browser Step keeps its words and reveals the original tool and result", async () => {
+  await open(
+    one({ id: "browser-step", title: "Checkout" }, [
+      youSaid,
+      turnTiming("completed", "2026-11-10T10:02:13Z"),
+      inTurn({
+        id: "browser-click",
+        at,
+        kind: "steps",
+        steps: [
+          {
+            kind: "other",
+            target: "playwright.browser_click",
+            description: "Clicked Pay €98.00",
+            state: "done",
+            output: "Payment accepted",
+          },
+        ],
+      }),
+      inTurn(reply("r1", "Checkout succeeded.")),
+    ]),
+  );
+  fireEvent.click(button("Clicked Pay €98.00"));
+  expect(screen.getByText("playwright.browser_click")).toBeTruthy();
+  expect(screen.getByText("Payment accepted")).toBeTruthy();
+});
+
+test("a Chats row shows current plan work and samples newer Step words after 15 seconds", async () => {
+  const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
+  const chatId = "current-list-work";
+  const plan = inTurn({
+    id: "plan",
+    at,
+    kind: "plan",
+    state: "running",
+    steps: [{ text: "Check checkout", status: "in_progress" }],
+  });
+  const client = await open(
+    one({ id: chatId, title: "Checkout", activity: "working" }, [
+      youSaid,
+      turnTiming("active"),
+      stepItem("previous", npmTest),
+      stepItem("running", { ...npmTest, target: "npm run smoke" }, "running"),
+      plan,
+    ]),
+  );
+  const list = within(screen.getByRole("region", { name: "Chat list" }));
+  expect(
+    list.getByRole("button", { name: /Checkout.*Check checkout/ }),
+  ).toBeTruthy();
+
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  clock.mockReturnValue(4000);
+  await act(async () => {
+    client.push(chatId, {
+      ...plan,
+      kind: "plan",
+      state: "running",
+      steps: [{ text: "Check checkout", status: "completed" }],
+    });
+  });
+  act(() => vi.advanceTimersByTime(11_999));
+  expect(
+    list.getByRole("button", { name: /Checkout.*Check checkout/ }),
+  ).toBeTruthy();
+  clock.mockReturnValue(16_000);
+  await act(async () => vi.advanceTimersByTime(1));
+  expect(
+    list.getByRole("button", { name: /Checkout.*Running npm run smoke/ }),
+  ).toBeTruthy();
 });

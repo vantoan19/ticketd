@@ -16,11 +16,13 @@ export function ChatStatus({
   status,
   activity,
   spinner = false,
+  preserveDetail = false,
 }: {
   status: Status;
   activity: Activity;
   /** Show the activity indicator beside Working. */
   spinner?: boolean;
+  preserveDetail?: boolean;
 }) {
   const working =
     status.rank === "working" &&
@@ -57,7 +59,11 @@ export function ChatStatus({
         </CrossfadeText>
       </span>
       {detail && (
-        <FittedDetail detail={detail} working={working && spinner === true} />
+        <FittedDetail
+          detail={detail}
+          working={working && spinner}
+          preserveDetail={preserveDetail}
+        />
       )}
     </span>
   );

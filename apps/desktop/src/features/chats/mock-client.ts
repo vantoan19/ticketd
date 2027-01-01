@@ -53,6 +53,7 @@ import {
   type TicketAgentInput,
 } from "@/features/chats/ticket-agents";
 import { plainText } from "@/features/documents/graph-text";
+import { count } from "@/features/chats/stretch";
 import {
   captureChatAttachment,
   type ChatAttachmentInput,
@@ -825,19 +826,36 @@ export function createMockChatClient(
     const marker = items.at(-1)?.kind === "marker" ? last("marker") : undefined;
     const ticket = chat.links.find((link) => link.kind === "ticket");
     const active = last("turn");
+    const plan = last("plan");
+    const activePlanStep =
+      active?.outcome === "active" && plan?.turn_id === active.turn_id
+        ? plan.steps.find((step) => step.status === "in_progress")
+        : undefined;
+    const steps = items.flatMap((item) =>
+      item.kind === "steps" && !item.owner
+        ? item.steps.map((step) => ({ step, turn: item.turn_id }))
+        : [],
+    );
     const runningStep =
       active?.outcome === "active"
-        ? items
-            .flatMap((item) =>
-              item.kind === "steps" &&
-              !item.owner &&
-              item.turn_id === active.turn_id
-                ? item.steps
-                : [],
+        ? steps
+            .filter(
+              ({ step, turn }) =>
+                step.state === "running" && turn === active.turn_id,
             )
-            .filter((step) => step.state === "running")
-            .at(-1)
+            .at(-1)?.step
         : undefined;
+    const working = chat.sub_agents.filter(
+      (agent) => agent.status === "running",
+    ).length;
+    const lastStep = steps.at(-1)?.step;
+    const currentWork = activePlanStep
+      ? activePlanStep.active_label || activePlanStep.text
+      : runningStep
+        ? stepWords(runningStep).label
+        : working
+          ? `${count(working, "sub-agent")} working`
+          : lastStep && stepWords(lastStep).label;
     const status = marked.has(chat.id)
       ? { ...mockStatus({ ...chat, unseen: false }, items), unseen: true }
       : mockStatus(chat, items);
@@ -868,7 +886,7 @@ export function createMockChatClient(
       first_ticket: ticket?.kind === "ticket" ? ticket.reference : null,
       retention: chat.retention,
       activity: chat.activity,
-      ...(runningStep && { current_step: stepWords(runningStep).label }),
+      ...(currentWork && { current_step: currentWork }),
       ...(chat.problem?.kind === "usage_limit" &&
         chat.problem.resets_at != null && {
           limit_resets_at: chat.problem.resets_at,
