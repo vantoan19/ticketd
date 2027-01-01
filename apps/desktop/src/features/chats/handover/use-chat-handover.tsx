@@ -51,6 +51,7 @@ import {
 } from "@/features/chats/handover/use-handover";
 import { useHarnessModels } from "@/features/chats/handover/use-harness-models";
 import { turnRuns, type ComposerControls } from "@/features/chats/model";
+import { quoteLinks, quoteDraft } from "@/features/chats/quotes";
 import type { AgentChoice } from "@/features/chats/recipient";
 import { subscribeAnyOwnerTerminals } from "@/features/tabs/terminal/use-owner-terminals";
 import { describeFailure } from "@/lib/api/describe-failure";
@@ -125,18 +126,29 @@ export function useChatHandover({
   useEffect(() => {
     if (!picking) return;
     return subscribeAnyOwnerTerminals((owner) => {
+      const records = [
+        ...chat.links,
+        ...draft
+          .snapshot()
+          .tokens.flatMap((token) =>
+            token.kind === "record" ? [token.record] : [],
+          ),
+      ];
       if (
         (owner.kind === "chat" && owner.id === id) ||
-        chat.links.some(
+        records.some(
           (link) =>
             link.kind === owner.kind &&
             (link.id === owner.id ||
               (link.kind === "ticket" && link.reference === owner.id)),
+        ) ||
+        quoteLinks(quoteDraft(id)).some(
+          (link) => link.kind === owner.kind && link.id === owner.id,
         )
       )
         setTerminalRevision((revision) => revision + 1);
     });
-  }, [chat.links, id, picking]);
+  }, [chat.links, draft, id, picking]);
   const { preview, failure, refreshing } = useHandoverPreview(
     id,
     pick,
@@ -421,10 +433,7 @@ export function useChatHandover({
         text: string,
         links: LinkRef[],
         attachments: ChatAttachmentInput[] = [],
-      ) => {
-        for (const link of links) await client.addLink(id, link);
-        await destination.send(text, attachments, chat.continue_at);
-      }
+      ) => destination.send(text, links, attachments, chat.continue_at)
     : undefined;
 
   return {

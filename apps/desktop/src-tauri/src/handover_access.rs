@@ -13,8 +13,8 @@ use ticketd_core::{
 pub(crate) use ticketd_core::{HandoverServiceView, HandoverTerminal};
 
 use crate::terminal::TerminalRegistry;
-use crate::terminal::ipc::resolve_allowed_owners;
-use crate::terminal::registry::{OpenWorkspaceFn, TerminalStatus};
+use crate::terminal::registry::{TerminalStatus, to_ipc_owner};
+use ticketd_core::terminal_ipc::TerminalOwner;
 
 #[cfg(test)]
 #[path = "handover_access_tests.rs"]
@@ -71,25 +71,27 @@ const UNKNOWN: [(HandoverUnknownKind, &str); 2] = [
     ),
 ];
 
-/// The terminals the Chat may read. A terminal hidden from Agents is not listed.
-pub(crate) fn terminals(
-    open_workspace: &OpenWorkspaceFn,
+/// Observe visible terminal metadata without opening a Workspace. The same records
+/// used for the handoff will determine its scope.
+pub(crate) fn terminal_observations(
     registry: &TerminalRegistry,
-    chat_id: &str,
-) -> Option<Vec<HandoverTerminal>> {
-    let owners = checked(resolve_allowed_owners(open_workspace, chat_id), "terminals")?;
-    Some(
-        registry
-            .list_for_owners(&owners)
-            .into_iter()
-            .map(|terminal| HandoverTerminal {
-                running: matches!(terminal.status, TerminalStatus::Running),
-                id: terminal.id,
-                title: terminal.title,
-                shell_name: terminal.shell_name,
-            })
-            .collect(),
-    )
+) -> Vec<(TerminalOwner, HandoverTerminal)> {
+    registry
+        .list(None)
+        .into_iter()
+        .filter(|terminal| !terminal.hidden_from_agents)
+        .map(|terminal| {
+            (
+                to_ipc_owner(&terminal.owner),
+                HandoverTerminal {
+                    running: matches!(terminal.status, TerminalStatus::Running),
+                    id: terminal.id,
+                    title: terminal.title,
+                    shell_name: terminal.shell_name,
+                },
+            )
+        })
+        .collect()
 }
 
 /// The connected services with their choices. Read this before core's read: a first
@@ -114,6 +116,7 @@ pub(crate) fn view(
         HandoverDesktopAccess {
             terminals,
             services,
+            ..HandoverDesktopAccess::default()
         },
     )
 }

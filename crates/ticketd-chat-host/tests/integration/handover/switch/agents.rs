@@ -232,7 +232,7 @@ async fn a_memory_left_out_at_the_handoff_is_not_given_later() {
     let words_sent = "Check duplicate charges.";
     let preview =
         h.f.core()
-            .preview_chat_handover(&h.f.chat, &to(&reviewer, None), &[], words_sent)
+            .preview_chat_handover(&h.f.chat, &to(&reviewer, None), &[], words_sent, &[])
             .unwrap();
     let left_out: Vec<String> = preview
         .review

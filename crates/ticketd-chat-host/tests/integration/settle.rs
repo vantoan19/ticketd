@@ -68,6 +68,7 @@ pub fn sent_with(begin: BeginHandover, text: &str) -> SendHandover {
         left_out: Vec::new(),
         edits: Vec::new(),
         account: None,
+        links: Vec::new(),
         desktop_access: Default::default(),
     }
 }

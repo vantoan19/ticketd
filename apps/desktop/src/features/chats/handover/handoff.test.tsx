@@ -18,6 +18,7 @@ import {
   type ChatClient,
   type LinkedRecord,
 } from "@/features/chats/client";
+import { addQuote, clearQuotes } from "@/features/chats/quotes";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import { notifyOwnerTerminalsChanged } from "@/features/tabs/terminal/use-owner-terminals";
 import { StatusLineRegion } from "@/components/ui/status-line";
@@ -101,6 +102,7 @@ async function open({
     ],
   });
   if (working && !handover) await mock.send("c1", "Make the retry safe.", []);
+  const addLink = vi.fn(mock.addLink);
   const sendHandover = vi.fn(send ?? mock.sendHandover!);
   const ordinary = vi.fn(mock.send);
   const stopWork = vi.fn(async (chatId: string, workId: string) => {
@@ -113,6 +115,7 @@ async function open({
   const client: ChatClient = {
     ...mock,
     send: ordinary,
+    addLink,
     sendHandover,
     stopHandoverWork: stopWork,
     stop,
@@ -186,6 +189,7 @@ async function open({
     enter,
     pickAgent,
     pickReviewer: () => pickAgent(/^Reviewer/),
+    addLink,
     sendHandover,
     ordinary,
     stopWork,
@@ -857,3 +861,57 @@ test.each([
     ).toBeTruthy();
   },
 );
+
+test("a refused handoff keeps quoted and mentioned records in the draft", async () => {
+  const plain = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+  });
+  const preview = vi.fn(plain.previewHandover!);
+  const { addLink, box, draft, pickReviewer, sendHandover, user } = await open({
+    preview,
+    send: async () => {
+      throw new ChatError("failed", "The destination is unavailable.");
+    },
+  });
+  const record = {
+    kind: "ticket" as const,
+    id: "mentioned-ticket",
+    title: "Retry behavior",
+    reference: "T-QA7",
+  };
+  const quoted = { kind: "document" as const, id: "quoted-document" };
+  try {
+    await pickReviewer();
+    act(() => {
+      draft.setText(record.reference, [
+        { kind: "record", start: 0, end: 5, text: record.reference, record },
+      ]);
+      addQuote("c1", {
+        source: "QA notes",
+        text: "Retry once.",
+        record: quoted,
+      });
+    });
+    const send = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Send",
+    });
+    await waitFor(() => expect(send.disabled).toBe(false));
+    await user.click(send);
+    await waitFor(() => expect(sendHandover).toHaveBeenCalledTimes(1));
+    expect(addLink).not.toHaveBeenCalled();
+    const expected = {
+      text: "> From QA notes:\n> Retry once.\n\nT-QA7",
+      links: [{ kind: "ticket", id: record.id }, quoted],
+    };
+    expect(sendHandover).toHaveBeenCalledWith(
+      expect.objectContaining(expected),
+    );
+    await waitFor(() =>
+      expect(preview).toHaveBeenCalledWith(expect.objectContaining(expected)),
+    );
+    await screen.findByText(/The destination is unavailable/);
+    expect(box().value).toBe(record.reference);
+  } finally {
+    act(() => clearQuotes("c1"));
+  }
+});

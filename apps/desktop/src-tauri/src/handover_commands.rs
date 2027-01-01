@@ -32,16 +32,8 @@ async fn preview_chat_handover(
     broker: State<'_, Arc<ReadBroker>>,
     input: PreviewHandoverInput,
 ) -> Outcome<HandoverPreviewView> {
-    let access = desktop_access(
-        Arc::clone(&terminals),
-        Arc::clone(&broker),
-        input.chat_id.clone(),
-    )
-    .await;
-    bridge
-        .chats()
-        .preview_handover(input, access.terminals, access.services)
-        .await
+    let access = desktop_access(Arc::clone(&terminals), Arc::clone(&broker)).await;
+    bridge.chats().preview_handover(input, access).await
 }
 
 #[tauri::command]
@@ -51,29 +43,19 @@ async fn send_chat_handover(
     broker: State<'_, Arc<ReadBroker>>,
     input: SendHandoverInput,
 ) -> Outcome<String> {
-    let access = desktop_access(
-        Arc::clone(&terminals),
-        Arc::clone(&broker),
-        input.chat_id.clone(),
-    )
-    .await;
+    let access = desktop_access(Arc::clone(&terminals), Arc::clone(&broker)).await;
     bridge.chats().send_handover(input, access).await
 }
 
 async fn desktop_access(
     registry: Arc<TerminalRegistry>,
     broker: Arc<ReadBroker>,
-    chat_id: String,
 ) -> HandoverDesktopAccess {
     // A list that can't be read at all says it could not be checked.
-    blocking(move || {
-        let services = handover_access::services(&broker);
-        let open = registry.open_workspace_fn();
-        let terminals = handover_access::terminals(&open, &registry, &chat_id);
-        HandoverDesktopAccess {
-            services,
-            terminals,
-        }
+    blocking(move || HandoverDesktopAccess {
+        services: handover_access::services(&broker),
+        terminal_observations: Some(handover_access::terminal_observations(&registry)),
+        ..HandoverDesktopAccess::default()
     })
     .await
     .unwrap_or_default()
@@ -93,8 +75,7 @@ async fn start_chat_handover(
     broker: State<'_, Arc<ReadBroker>>,
     handover_id: String,
 ) -> Outcome<()> {
-    let chat_id = bridge.chats().handover_chat_id(handover_id.clone()).await?;
-    let access = desktop_access(Arc::clone(&terminals), Arc::clone(&broker), chat_id).await;
+    let access = desktop_access(Arc::clone(&terminals), Arc::clone(&broker)).await;
     bridge.chats().start_handover(&handover_id, access).await
 }
 

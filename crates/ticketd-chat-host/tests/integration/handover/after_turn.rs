@@ -148,6 +148,7 @@ async fn a_message_sent_as_the_handoff_begins_never_goes_out_after_it() {
         left_out: Vec::new(),
         edits: Vec::new(),
         account: None,
+        links: Vec::new(),
         desktop_access: Default::default(),
     };
     let (handover, sent) = tokio::join!(

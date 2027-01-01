@@ -2,9 +2,8 @@
 
 use std::sync::Arc;
 
-use ticketd_core::ChatLinkKind;
 use ticketd_core::app_channel::{AppCommand, AppReply};
-use ticketd_core::terminal_ipc::{TerminalIpcAction, TerminalSummary};
+use ticketd_core::terminal_ipc::{TerminalIpcAction, TerminalOwner, TerminalSummary};
 
 use super::registry::{
     MainObjectOwner, OpenWorkspaceFn, TerminalInfo, TerminalRegistry, to_ipc_owner, to_ipc_status,
@@ -162,25 +161,15 @@ pub(crate) fn resolve_allowed_owners(
         .chat_linked_records(&chat.id)
         .map_err(|error| ("workspace_error".to_owned(), error.to_string()))?;
 
-    let mut owners = vec![MainObjectOwner::Chat { id: chat.id }];
-    for record in linked {
-        if record.trashed {
-            continue;
-        }
-        match record.kind {
-            ChatLinkKind::Ticket => {
-                owners.push(MainObjectOwner::Ticket { id: record.id });
-                if let Some(reference) = record.reference {
-                    owners.push(MainObjectOwner::Ticket { id: reference });
-                }
-            }
-            ChatLinkKind::Plan => {
-                owners.push(MainObjectOwner::Plan { id: record.id });
-            }
-            ChatLinkKind::Project | ChatLinkKind::Document => {}
-        }
-    }
-    Ok(owners)
+    Ok(TerminalOwner::chat_scope(chat_id, &linked)
+        .into_iter()
+        .map(|owner| match owner {
+            TerminalOwner::Chat { id } => MainObjectOwner::Chat { id },
+            TerminalOwner::Ticket { id } => MainObjectOwner::Ticket { id },
+            TerminalOwner::Plan { id } => MainObjectOwner::Plan { id },
+            TerminalOwner::Board { id } => MainObjectOwner::Board { id },
+        })
+        .collect())
 }
 
 #[cfg(test)]

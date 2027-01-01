@@ -15,11 +15,11 @@ use ticketd_core::{
 use uuid::Uuid;
 
 use super::{
-    AttachmentInput, Chats, HarnessStatus, Outcome, blocking, cached_local_codex_accounts,
+    AttachmentInput, Chats, HarnessStatus, LinkRef, Outcome, blocking, cached_local_codex_accounts,
     cached_local_codex_name, failed, log_failure, recorded_start_settings,
 };
 use crate::chat_view;
-use crate::handover_access::{self, HandoverAccessView, HandoverServiceView, HandoverTerminal};
+use crate::handover_access::{self, HandoverAccessView};
 use crate::handover_view::{self, HandoverName, HandoverOutstanding, HandoverParty};
 
 #[cfg(test)]
@@ -226,6 +226,9 @@ pub struct SendHandoverInput {
     pub cancel_restart: Option<String>,
     pub text: String,
     pub attachments: Vec<AttachmentInput>,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub links: Vec<LinkRef>,
     /// Records and memory left out, by section ID.
     pub left_out: Vec<String>,
     pub edits: Vec<BriefEdit>,
@@ -240,6 +243,9 @@ pub struct PreviewHandoverInput {
     pub edits: Vec<BriefEdit>,
     /// Saved facts are picked by these words, as when the message is sent.
     pub text: String,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub links: Vec<LinkRef>,
 }
 
 /// One part of what would be sent.
@@ -750,6 +756,7 @@ fn send_request(
         cancel_restart,
         text,
         attachments,
+        links,
         left_out,
         edits,
     } = input;
@@ -772,6 +779,7 @@ fn send_request(
         begin,
         text,
         files,
+        links: links.into_iter().map(Into::into).collect(),
         left_out,
         edits,
         account,
@@ -785,13 +793,14 @@ fn preview(
     input: PreviewHandoverInput,
     known: &[Known],
     account_name: AccountName<'_>,
-    terminals: Option<Vec<HandoverTerminal>>,
-    services: Option<Vec<HandoverServiceView>>,
+    desktop_access: HandoverDesktopAccess,
 ) -> Outcome<HandoverPreviewView> {
     let chat_id = input.chat_id;
     let mut to = HandoverTo::from(input.to);
     write_permission(workspace, &chat_id, &mut to)?;
-    let read = workspace.preview_chat_handover(&chat_id, &to, &input.edits, &input.text)?;
+    let links: Vec<_> = input.links.into_iter().map(Into::into).collect();
+    let read = workspace.preview_chat_handover(&chat_id, &to, &input.edits, &input.text, &links)?;
+    let desktop_access = desktop_access.for_chat(&chat_id, &read.access.records);
     let chat = workspace.chat(&chat_id)?;
     let review = read.review;
     let mut destination = handover_view::destination(
@@ -848,7 +857,11 @@ fn preview(
         notes: review.notes,
         blocker: review.blocker.map(HandoverRefusal::from),
         needs,
-        access: handover_access::view(Some(read.access), terminals, services),
+        access: handover_access::view(
+            Some(read.access),
+            desktop_access.terminals,
+            desktop_access.services,
+        ),
     })
 }
 
@@ -907,13 +920,12 @@ impl Chats {
     pub(crate) async fn preview_handover(
         self: &Arc<Self>,
         input: PreviewHandoverInput,
-        terminals: Option<Vec<HandoverTerminal>>,
-        services: Option<Vec<HandoverServiceView>>,
+        desktop_access: HandoverDesktopAccess,
     ) -> Outcome<HandoverPreviewView> {
         let host = self.host_async().await?;
         let known = self.known_harnesses(&host);
         self.handover_work(move |workspace, names| {
-            preview(workspace, input, &known, names, terminals, services)
+            preview(workspace, input, &known, names, desktop_access)
         })
         .await
     }
@@ -958,11 +970,6 @@ impl Chats {
         let taken = host.take_over_now(handover_id).await?;
         Self::told(&taken.chat_id, &host).await;
         Ok(())
-    }
-
-    pub(crate) async fn handover_chat_id(self: &Arc<Self>, handover_id: String) -> Outcome<String> {
-        self.handover_work(move |workspace, _| Ok(workspace.chat_handover(&handover_id)?.chat_id))
-            .await
     }
 
     pub(crate) async fn start_handover(
@@ -1025,6 +1032,7 @@ impl Chats {
                 cancel_restart,
                 text: text.into(),
                 attachments: Vec::new(),
+                links: Vec::new(),
                 left_out: Vec::new(),
                 edits: Vec::new(),
             },

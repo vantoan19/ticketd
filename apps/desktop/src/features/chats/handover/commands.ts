@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { harnessInfoSchema, problemSchema } from "@/features/chats/client";
+import {
+  harnessInfoSchema,
+  problemSchema,
+  type LinkRef,
+} from "@/features/chats/client";
 import type { ChatAttachmentInput } from "@/features/chats/composer-attachments";
 import { handoverAccessSchema } from "@/features/chats/handover/access";
 import { handoverPartySchema } from "@/features/chats/handover/party";
@@ -154,6 +158,7 @@ export interface PreviewHandover {
   to: HandoverTo;
   edits: BriefEdit[];
   text: string;
+  links: LinkRef[];
 }
 
 /** The person's message with the handoff it starts: sending is the approval. */
@@ -167,6 +172,7 @@ export interface SendHandover {
   cancel_restart?: string | undefined;
   text: string;
   attachments: ChatAttachmentInput[];
+  links: LinkRef[];
   /** Records and memory left out, by section ID. */
   left_out: string[];
   edits: BriefEdit[];

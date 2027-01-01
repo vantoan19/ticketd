@@ -13,6 +13,7 @@ const message = (changes: Partial<SendHandover> = {}): SendHandover => ({
   timing: "after_turn",
   text: "Check the retry.",
   attachments: [],
+  links: [],
   left_out: [],
   edits: [],
   ...changes,

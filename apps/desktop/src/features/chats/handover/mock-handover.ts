@@ -1,5 +1,10 @@
 import { ChatError } from "@/features/chats/client";
-import type { ChatState, TranscriptItem } from "@/features/chats/client";
+import type {
+  ChatState,
+  LinkedRecord,
+  LinkRef,
+  TranscriptItem,
+} from "@/features/chats/client";
 import type { ChatAttachmentInput } from "@/features/chats/composer-attachments";
 import {
   handoverCheckSchema,
@@ -24,7 +29,12 @@ import type {
 export interface HandoverHost {
   chat(chatId: string): ChatState;
   turnRuns(chat: ChatState): boolean;
-  set(chatId: string, handover: HandoverState | undefined): void;
+  set(
+    chatId: string,
+    handover: HandoverState | undefined,
+    links?: LinkedRecord[],
+  ): void;
+  links(chatId: string, links: LinkRef[]): LinkedRecord[];
   restartAt(chatId: string, at: string | undefined): void;
   hold(chatId: string, held: HeldMessage[] | undefined): void;
   send(chatId: string, text: string): void;
@@ -93,7 +103,7 @@ export function mockHandovers(host: HandoverHost) {
   }
   const open = new Map<string, Saved>();
   /** Each request that made a handoff, answered again when repeated. */
-  const claimed = new Map<string, string>();
+  const claimed = new Map<string, { id: string; input: string }>();
   const sentWith = new Map<string, HandoverSent>();
   const stateOf = (chatId: string) => host.chat(chatId).handover;
   const change = (chatId: string, changes: Partial<HandoverState>) => {
@@ -179,7 +189,10 @@ export function mockHandovers(host: HandoverHost) {
     return choice;
   };
   const preview = (input: PreviewHandover) => {
-    const chat = host.chat(input.chat_id);
+    const chat = {
+      ...host.chat(input.chat_id),
+      links: host.links(input.chat_id, input.links),
+    };
     const choice = partyOf(chat, input.to);
     return {
       ...mockPreview(chat, choice.to, input.edits),
@@ -265,7 +278,15 @@ export function mockHandovers(host: HandoverHost) {
     previewHandover: async (input: PreviewHandover) => preview(input),
     async sendHandover(input: SendHandover) {
       const repeated = claimed.get(input.request_id);
-      if (repeated) return repeated;
+      const request = JSON.stringify(input);
+      if (repeated) {
+        if (repeated.input !== request)
+          throw new ChatError(
+            "failed",
+            "This handoff request was already used.",
+          );
+        return repeated.id;
+      }
       const chat = host.chat(input.chat_id);
       if (chat.handover) throw heldError();
       const restartAt = chat.continue_at ?? undefined;
@@ -281,6 +302,7 @@ export function mockHandovers(host: HandoverHost) {
         to: input.to,
         edits: input.edits,
         text: input.text,
+        links: input.links,
       });
       if (what.blocker) throw new ChatError("failed", what.blocker.sentence);
       if (what.over)
@@ -293,7 +315,7 @@ export function mockHandovers(host: HandoverHost) {
         );
       const running = host.turnRuns(chat);
       const id = `handover-${input.request_id}`;
-      claimed.set(input.request_id, id);
+      claimed.set(input.request_id, { id, input: request });
       sentWith.set(id, {
         sections: mockSent(what, input.left_out),
         access: what.access,
@@ -306,7 +328,7 @@ export function mockHandovers(host: HandoverHost) {
       });
       host.restartAt(chat.id, undefined);
       host.pauseQueue(chat.id);
-      host.set(chat.id, {
+      const handover: HandoverState = {
         id,
         phase: running ? "waiting" : "starting",
         timing: input.timing,
@@ -342,7 +364,8 @@ export function mockHandovers(host: HandoverHost) {
         }),
         restart_at: restartAt,
         since: host.now,
-      });
+      };
+      host.set(chat.id, handover, host.links(chat.id, input.links));
       return id;
     },
     async takeOverNow(handoverId: string) {

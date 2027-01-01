@@ -21,6 +21,8 @@ use ticketd_core::{
 
 use super::*;
 use crate::terminal::MainObjectOwner;
+use crate::terminal::ipc::resolve_allowed_owners;
+use crate::terminal::registry::OpenWorkspaceFn;
 use crate::workspace_session::Session;
 
 /// A service with made-up tools. The list never calls one.
@@ -128,8 +130,16 @@ fn read_access(
         open_workspace().and_then(|workspace| workspace.chat_handover_access(handover_id)),
         "folder and records",
     );
-    let terminals = terminals(&registry.open_workspace_fn(), registry, &chat_id);
-    Ok(view(access, terminals, services))
+    let desktop = HandoverDesktopAccess {
+        services,
+        terminal_observations: Some(terminal_observations(registry)),
+        ..HandoverDesktopAccess::default()
+    };
+    let desktop = match &access {
+        Some(access) => desktop.for_chat(&chat_id, &access.records),
+        None => desktop,
+    };
+    Ok(view(access, desktop.terminals, desktop.services))
 }
 
 struct Fixture {
@@ -230,13 +240,14 @@ async fn the_terminals_listed_are_the_ones_the_agent_can_read() {
     ] {
         readable.push(f.terminal(&registry, owner).await);
     }
-    f.terminal(
-        &registry,
-        MainObjectOwner::Ticket {
-            id: f.unlinked.clone(),
-        },
-    )
-    .await;
+    let prospective = f
+        .terminal(
+            &registry,
+            MainObjectOwner::Ticket {
+                id: f.unlinked.clone(),
+            },
+        )
+        .await;
     let hidden = f
         .terminal(&registry, MainObjectOwner::Chat { id: f.chat.clone() })
         .await;
@@ -263,6 +274,35 @@ async fn the_terminals_listed_are_the_ones_the_agent_can_read() {
     registry.set_hidden_from_agents(&readable[1], true).unwrap();
     let after = f.read(&registry, &broker);
     assert_eq!(listed(&after), [readable[0].clone(), readable[2].clone()]);
+
+    let mut workspace = (f.open)().unwrap();
+    workspace.cancel_chat_handover(&f.handover).unwrap();
+    let preview = workspace
+        .preview_chat_handover(
+            &f.chat,
+            &HandoverTo {
+                harness: Some("codex".into()),
+                ..Default::default()
+            },
+            &[],
+            "Check the other ticket.",
+            &[ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: f.unlinked.clone(),
+            }],
+        )
+        .unwrap();
+    let access = HandoverDesktopAccess {
+        terminal_observations: Some(terminal_observations(&registry)),
+        ..HandoverDesktopAccess::default()
+    }
+    .for_chat(&f.chat, &preview.access.records);
+    let shown = view(Some(preview.access), access.terminals, access.services);
+    assert_eq!(
+        listed(&shown),
+        [readable[0].clone(), readable[2].clone(), prospective]
+    );
+    assert_eq!(resolve_allowed_owners(&f.open, &f.chat).unwrap(), owners);
     registry.shutdown_all().await;
 }
 
@@ -354,15 +394,6 @@ fn services_show_the_choice_for_each_kind_and_that_a_sign_in_ended() {
 #[test]
 fn a_part_that_cannot_be_read_says_so_and_the_rest_is_still_returned() {
     let f = fixture();
-    let terminals_fail = f.read(
-        &registry(closed()),
-        &broker(Arc::clone(&f.open), Vec::new()),
-    );
-    assert!(terminals_fail.terminals.is_none());
-    assert!(terminals_fail.folder.is_some());
-    assert_eq!(terminals_fail.records.unwrap().len(), 2);
-    assert_eq!(terminals_fail.services.unwrap().len(), 0);
-
     let services_fail = f.read(
         &registry(Arc::clone(&f.open)),
         &broker(

@@ -1365,7 +1365,22 @@ export function createMockChatClient(
   const handovers = mockHandovers({
     chat: (id) => get(id).chat,
     turnRuns,
-    set: (id, handover) => commit(get(id), () => patch(id, { handover })),
+    set: (id, handover, links) =>
+      commit(get(id), () => patch(id, { handover, ...(links && { links }) })),
+    links: (id, requested) => {
+      const links = [...get(id).chat.links];
+      for (const link of requested) {
+        const record = (seed.records ?? []).find(
+          (item) => item.kind === link.kind && item.id === link.id,
+        );
+        if (
+          record &&
+          !links.some((item) => item.kind === link.kind && item.id === link.id)
+        )
+          links.push(record);
+      }
+      return links;
+    },
     restartAt: (id, at) =>
       commit(get(id), () => patch(id, { continue_at: at ?? null })),
     push: (id, item) => commit(get(id), () => push(id, item)),
