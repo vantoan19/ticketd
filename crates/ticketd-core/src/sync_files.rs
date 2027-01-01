@@ -2404,14 +2404,21 @@ fn readable_name(title: &str) -> String {
 pub(crate) fn missing_ticket_type<'a>(
     connection: &Connection,
     record: &'a SyncRecord,
-) -> Result<Option<&'a str>, Error> {
+) -> Result<Option<std::borrow::Cow<'a, str>>, Error> {
+    if record.kind == SyncKind::Automation {
+        return crate::automations::missing_type_definition(
+            connection,
+            text(&record.fields, "body").unwrap_or(""),
+        )
+        .map(|missing| missing.map(std::borrow::Cow::Owned));
+    }
     if record.kind == SyncKind::Ticket
         && let Some(id) = text(&record.fields, TICKET_TYPE)
         && !connection
             .prepare_cached("SELECT EXISTS(SELECT 1 FROM ticket_types WHERE id = ?1)")?
             .query_row([id], |row| row.get::<_, bool>(0))?
     {
-        return Ok(Some(id));
+        return Ok(Some(std::borrow::Cow::Borrowed(id)));
     }
     Ok(None)
 }
@@ -5377,7 +5384,10 @@ impl Apply<'_> {
         if !self.defer_automation_check
             && matches!(
                 record.kind,
-                SyncKind::AutomationAgent | SyncKind::Automation | SyncKind::ProjectStatus
+                SyncKind::AutomationAgent
+                    | SyncKind::Automation
+                    | SyncKind::ProjectStatus
+                    | SyncKind::TicketType
             )
         {
             crate::automations::switch_off_unfinished(c)?;
@@ -5838,7 +5848,7 @@ impl Workspace {
             if let Some(id) = missing_ticket_type(transaction, record)? {
                 return Ok(vec![MissingTarget {
                     field: TICKET_TYPE.into(),
-                    id: id.into(),
+                    id: id.into_owned(),
                 }]);
             }
             if crate::today::sync::owns(record.kind) {

@@ -110,6 +110,11 @@ fn changed(event: &WorkspaceEvent, status_name: &dyn Fn(&str) -> Option<String>)
     let previous = |name: &str| event.previous.as_ref().and_then(|v| v[name].as_str());
     match event.kind {
         WorkspaceEventType::TicketCreated => "The ticket was created.".to_owned(),
+        WorkspaceEventType::TicketUpdated
+            if field("ticket_type").is_some() || previous("ticket_type").is_some() =>
+        {
+            "The ticket type changed.".to_owned()
+        }
         WorkspaceEventType::TicketUpdated => "The ticket was edited.".to_owned(),
         WorkspaceEventType::TicketStatusChanged => {
             // The Project's status where the event names one, else the kind.
@@ -147,7 +152,8 @@ fn started_by(run: &AutomationRun, status_name: &dyn Fn(&str) -> Option<String>)
                 | Trigger::TagAdded { .. }
                 | Trigger::TagRemoved { .. }
                 | Trigger::ActivityCreated
-                | Trigger::AgentAssigned,
+                | Trigger::AgentAssigned
+                | Trigger::TicketTypeChanged { .. },
             )
             | None => StartedBy::UnnamedTicket,
         };
@@ -301,6 +307,10 @@ impl Workspace {
             AutomationRunStatus::Queued => {
                 return Err(Error::AutomationRun("the run is not running".into()));
             }
+        }
+        if crate::automations::has_unavailable_type(&self.connection, &run.definition)? {
+            end(&self.connection, run_id, Cause::TurnedOff)?;
+            return Ok(RunAction::Ended);
         }
         let current = run
             .steps

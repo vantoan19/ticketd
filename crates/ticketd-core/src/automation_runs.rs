@@ -542,6 +542,7 @@ fn facts(connection: &Connection, ticket_id: &str) -> Result<TicketFacts, Error>
         .unwrap_or_else(|| LOCAL_SOURCE.to_owned());
     Ok(TicketFacts {
         project_id,
+        ticket_type,
         source,
         tags,
     })
@@ -863,7 +864,9 @@ impl Workspace {
                         Err(Error::InvalidAutomation(_)) => continue,
                         Err(error) => return Err(error),
                     };
-                    automations.push((automation_id, cursor, definition));
+                    if !crate::automations::has_unavailable_type(transaction, &definition)? {
+                        automations.push((automation_id, cursor, definition));
+                    }
                 }
             }
             let Some(min_cursor) = automations.iter().map(|(_, cursor, _)| *cursor).min() else {

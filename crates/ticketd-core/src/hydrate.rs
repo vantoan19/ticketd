@@ -31,6 +31,7 @@ pub(crate) struct TablePresence {
     pub(crate) ticket_tags: bool,
     pub(crate) ticket_attachments: bool,
     pub(crate) activities: bool,
+    pub(crate) ticket_types: bool,
 }
 
 impl TablePresence {
@@ -47,7 +48,8 @@ impl TablePresence {
                         EXISTS(SELECT 1 FROM publication_attempts),
                         EXISTS(SELECT 1 FROM ticket_tags),
                         EXISTS(SELECT 1 FROM ticket_attachments),
-                        EXISTS(SELECT 1 FROM activities)",
+                        EXISTS(SELECT 1 FROM activities),
+                        EXISTS(SELECT 1 FROM ticket_types WHERE trashed = 0)",
             )?
             .query_row([], |row| {
                 Ok(Self {
@@ -62,6 +64,7 @@ impl TablePresence {
                     ticket_tags: row.get(8)?,
                     ticket_attachments: row.get(9)?,
                     activities: row.get(10)?,
+                    ticket_types: row.get(11)?,
                 })
             })?)
     }
@@ -402,7 +405,7 @@ pub(crate) fn inlined_meta_sql(alias: &str, presence: TablePresence) -> (String,
          (SELECT MAX(h.number) FROM ticket_history h WHERE h.ticket_id = {alias}.id AND h.kind = 'status'), \
          {status_col}, {}, {sourced_sql}, {publishing_sql}, {}",
         crate::assigned_agent::ref_sql(alias),
-        crate::workflows::ref_sql(alias),
+        crate::workflows::list_ref_sql(alias, presence.ticket_types),
     );
     (cols, activity_join)
 }

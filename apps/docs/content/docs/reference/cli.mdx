@@ -93,6 +93,9 @@ Pass `--plan PLAN_ID` in place of a ticket reference on `activity`, `evidence`, 
 | `inbox`    | Read followed-ticket updates and items needing attention.                                             |
 | `reminder` | `show`, `set`, `snooze`, and `dismiss` a ticket reminder.                                             |
 
+`list` and `search` accept repeatable `--type NAME_OR_ID` to match any of the
+selected ticket types. Add `--no-type` to include tickets without a type.
+
 ## Documents, Plans, Projects, and Chats
 
 | Command    | Does                                                                                                                                                                                                                            |
