@@ -429,14 +429,13 @@ impl Workspace {
         Ok((!locks.is_empty()).then(|| ManagedWorktreeUse(Arc::from(locks))))
     }
 
-    fn local_usage_root(&self, stored: &StoredWorktree) -> Result<Option<PathBuf>, Error> {
-        let root = self.worktree_root_path()?;
-        let root = match fs::canonicalize(root) {
-            Ok(root) => root,
-            Err(cause) if cause.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(cause) => return Err(cause.into()),
-        };
-        Ok((stored.worktree.path.parent() == Some(&root)).then_some(root))
+    pub(super) fn local_usage_root(
+        &self,
+        stored: &StoredWorktree,
+    ) -> Result<Option<PathBuf>, Error> {
+        Ok(self
+            .canonical_worktree_root()?
+            .filter(|root| stored.worktree.path.parent() == Some(root.as_path())))
     }
 }
 

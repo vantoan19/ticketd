@@ -927,6 +927,12 @@ impl ChatHost {
     ) -> Result<Self, HostError> {
         let lifecycle = Arc::new(HostLifecycle::default());
         crate::persistence::replay_before_reconciliation(workspace, store.as_mut(), &lifecycle)?;
+        if let Err(cause) = workspace.finish_interrupted_worktree_operations() {
+            tracing::warn!(
+                error_kind = cause.kind().code(),
+                "could not reconcile worktrees at startup"
+            );
+        }
         let persistence = crate::persistence::Persistence::new(
             open_workspace.clone(),
             lifecycle.clone(),

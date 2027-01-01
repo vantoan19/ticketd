@@ -3065,14 +3065,6 @@ impl Supervisor {
                 let ordinary_chat = request.unattended.is_none();
                 let admission_fut = tokio::task::spawn_blocking(move || {
                     let workspace = open_workspace()?;
-                    if workspace.chat_worktree_id(&admission_chat.id)?.is_some()
-                        && !workspace.chat_execution_folder_available(&admission_chat)?
-                    {
-                        return Err(Error::Worktree(
-                            "the Chat's folder is unavailable. Restore it, or pick another folder"
-                                .to_owned(),
-                        ));
-                    }
                     let planning = workspace.is_today_planning_chat(&admission_chat.id)?;
                     if planning
                         && ordinary_chat
@@ -3085,6 +3077,7 @@ impl Supervisor {
                             "Send a planning message from Today".into(),
                         ));
                     }
+                    workspace.prepare_chat_execution_folder(&admission_chat)?;
                     let (folder, worktree_use) = workspace.admit_managed_worktree_runtime(
                         Path::new(&admission_chat.execution_folder),
                     )?;

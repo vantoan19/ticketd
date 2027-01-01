@@ -86,7 +86,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Project context**: The Project selected for one UI or CLI interaction (explicit selection overrides registered-checkout inference; unlinked displays as "No project").
 
-**Managed worktree**: A linked Git checkout created by ticketd for a Project on this device with stable local identity.
+**Managed worktree**: A local record and linked Git checkout that ticketd creates for a Project. It belongs to a Chat, Ticket, Plan or delegated Agent. The record keeps its branch and path after the checkout folder goes, so the owner can use the same folder again.
 
 **Plan**: A named, optional grouping of tickets pursuing a shared objective across Projects (at most one Plan per ticket). Progress is non-trashed status counts, parents and subtickets equally. _Avoid_: work, initiative.
 

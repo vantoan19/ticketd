@@ -161,6 +161,7 @@ impl Workspace {
         };
         // Save intent before Git can remove the checkout or its administration data.
         let prior_intent = std::mem::replace(&mut stored.creation.removing_branch, preview.branch);
+        let prior_commit = std::mem::replace(&mut stored.creation.removal_commit, preview.commit);
         self.save_removal_receipt(&stored)?;
         let git_process = claim.prepare_child()?;
 
@@ -172,6 +173,7 @@ impl Workspace {
         if !fresh || (!git_review.ignored.is_empty() && !acknowledge_ignored) {
             git_process.confirm_exit();
             stored.creation.removing_branch = prior_intent;
+            stored.creation.removal_commit = prior_commit;
             self.save_removal_receipt(&stored)?;
             if !fresh {
                 return Ok(WorktreeRemovalOutcome::ReviewAgain);
@@ -193,6 +195,7 @@ impl Workspace {
             Err(cause) => {
                 git_process.confirm_exit();
                 stored.creation.removing_branch = prior_intent;
+                stored.creation.removal_commit = prior_commit;
                 self.save_removal_receipt(&stored)?;
                 return Err(error(format!(
                     "could not run Git to remove the worktree: {cause}"
@@ -219,6 +222,7 @@ impl Workspace {
         if !result.status.success() {
             if stored.worktree.availability(&stored.creation) == WorktreeAvailability::Available {
                 stored.creation.removing_branch = None;
+                stored.creation.removal_commit = None;
                 self.save_removal_receipt(&stored)?;
             }
             return Ok(WorktreeRemovalOutcome::GitRefused {
@@ -261,6 +265,7 @@ impl Workspace {
         let branch = branch.clone();
         stored.creation.removing_branch = None;
         stored.creation.removed_branch = Some(branch.clone());
+        stored.creation.removed_at = Some(chrono::Utc::now());
         self.save_removal_receipt(stored)?;
         Ok(Some(branch))
     }
@@ -543,13 +548,32 @@ impl GitReview {
     }
 }
 
-struct Registration {
-    branch: Option<Vec<u8>>,
+pub(super) struct Registration {
+    pub(super) path: PathBuf,
+    pub(super) branch: Option<Vec<u8>>,
+    pub(super) prunable: bool,
     commit: Option<Vec<u8>>,
-    locked: bool,
+    pub(super) locked: bool,
+    bare: bool,
 }
 
 fn git_registration(creation: &Creation, root: &Path) -> Result<Option<Registration>, Error> {
+    let root = crate::restore::reported_path(root.to_path_buf());
+    let mut found = None;
+    for entry in git_registrations(creation)? {
+        if entry.path == root {
+            if entry.prunable || entry.bare {
+                return Err(error("Git did not report an active linked checkout"));
+            }
+            if found.replace(entry).is_some() {
+                return Err(error("Git reported the checkout path more than once"));
+            }
+        }
+    }
+    Ok(found)
+}
+
+pub(super) fn git_registrations(creation: &Creation) -> Result<Vec<Registration>, Error> {
     let output = repo_git(creation)?
         .args(["worktree", "list", "--porcelain", "-z"])
         .output()?;
@@ -558,44 +582,46 @@ fn git_registration(creation: &Creation, root: &Path) -> Result<Option<Registrat
             "Git could not verify the linked checkout registration",
         ));
     }
-    let mut found = None;
-    let root = crate::restore::reported_path(root.to_path_buf());
+    let mut registrations = Vec::new();
     let mut records = output.stdout.split(|&byte| byte == 0);
     while let Some(first) = records.next().filter(|entry| !entry.is_empty()) {
         let path = first
             .strip_prefix(b"worktree ")
             .ok_or_else(|| error("Git returned an invalid worktree registration"))?;
-        let fields = records.by_ref().take_while(|entry| !entry.is_empty());
-        let matches = std::str::from_utf8(path).is_ok_and(|path| Path::new(path) == root);
-        if matches {
-            let mut entry = Registration {
-                branch: None,
-                commit: None,
-                locked: false,
-            };
-            for field in fields {
-                if let Some(branch) = field.strip_prefix(b"branch ") {
-                    entry.branch = Some(branch.to_vec());
-                } else if let Some(commit) = field.strip_prefix(b"HEAD ") {
-                    entry.commit = Some(commit.to_vec());
-                } else if field == b"locked" || field.starts_with(b"locked ") {
-                    entry.locked = true;
-                } else if field == b"prunable"
-                    || field.starts_with(b"prunable ")
-                    || field == b"bare"
-                {
-                    return Err(error("Git did not report an active linked checkout"));
-                }
+        #[cfg(unix)]
+        let path = {
+            use std::os::unix::ffi::OsStrExt;
+            PathBuf::from(std::ffi::OsStr::from_bytes(path))
+        };
+        #[cfg(windows)]
+        let path = PathBuf::from(
+            std::str::from_utf8(path)
+                .map_err(|_| error("Git returned an invalid worktree path"))?,
+        );
+        let mut entry = Registration {
+            path,
+            branch: None,
+            prunable: false,
+            commit: None,
+            locked: false,
+            bare: false,
+        };
+        for field in records.by_ref().take_while(|entry| !entry.is_empty()) {
+            if let Some(branch) = field.strip_prefix(b"branch ") {
+                entry.branch = Some(branch.to_vec());
+            } else if let Some(commit) = field.strip_prefix(b"HEAD ") {
+                entry.commit = Some(commit.to_vec());
+            } else if field == b"locked" || field.starts_with(b"locked ") {
+                entry.locked = true;
+            } else if field == b"prunable" || field.starts_with(b"prunable ") {
+                entry.prunable = true;
+            } else if field == b"bare" {
+                entry.bare = true;
             }
-            if found.replace(entry).is_some() {
-                return Err(error("Git reported the checkout path more than once"));
-            }
-        } else {
-            // The next worktree starts after the empty record.
-            fields.for_each(|_| {});
         }
+        registrations.push(entry);
     }
-    Ok(found)
+    Ok(registrations)
 }
 
 pub(super) fn check_git_activity(
