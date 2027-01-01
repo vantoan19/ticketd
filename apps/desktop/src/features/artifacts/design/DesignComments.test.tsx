@@ -1898,7 +1898,7 @@ describe("a design question", () => {
     });
     const time = await within(box).findByText("4m");
     expect(time).toHaveAttribute("datetime", at);
-    });
+  });
 
   it("opens a question about the whole screen without drawing a part outline", async () => {
     mocked = true;
