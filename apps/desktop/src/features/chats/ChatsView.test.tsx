@@ -4364,7 +4364,7 @@ test("a model of another Harness switches the next message to it, and one of the
   );
 });
 
-test("Switch Harness on the usage limit card picks the other one and writes what to send", async () => {
+test("Switch Harness on the usage limit card labels and focuses the destination draft", async () => {
   await open(
     one(
       {
@@ -4383,12 +4383,57 @@ test("Switch Harness on the usage limit card picks the other one and writes what
     await screen.findByRole("menuitem", { name: /^Claude Code/ }),
   );
   await waitFor(() =>
-    expect(
-      document.querySelector<HTMLTextAreaElement>(".chat-composer textarea")
-        ?.value,
-    ).toBe("Continue from where you stopped."),
+    expect(document.activeElement).toBe(screen.getByRole("textbox")),
   );
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message Claude Code",
+  });
+  expect(box.placeholder).toBe("Message Claude Code");
+  expect(box.value).toBe("Continue from where you stopped.");
   expect(screen.queryByRole("alert")).toBeNull();
+
+  fireEvent.click(button("Stay with Codex"));
+  expect(document.activeElement).toBe(
+    screen.getByRole("textbox", { name: "Message Codex" }),
+  );
+  expect(box.placeholder).toBe("Message Codex");
+});
+
+test("Switch Harness from Chat actions labels the keyboard-selected destination until canceled", async () => {
+  await open(
+    one(
+      {
+        id: "c1",
+        title: "Retries",
+        harness: { id: "claude-code", name: "Claude Code" },
+      },
+      [youSaid],
+    ),
+  );
+  const user = userEvent.setup();
+  openMenu("Chat actions");
+  const switchHarness = await screen.findByRole("menuitem", {
+    name: "Switch Harness",
+  });
+  act(() => switchHarness.focus());
+  await user.keyboard("{ArrowRight}");
+  const codex = await screen.findByRole("menuitem", { name: /^Codex/ });
+  expect(document.activeElement).toBe(codex);
+  await user.keyboard("{Enter}");
+
+  await waitFor(() =>
+    expect(document.activeElement).toBe(screen.getByRole("textbox")),
+  );
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message Codex",
+  });
+  expect(box.placeholder).toBe("Message Codex");
+
+  await user.click(button("Stay with Claude Code"));
+  expect(document.activeElement).toBe(
+    screen.getByRole("textbox", { name: "Message Claude Code" }),
+  );
+  expect(box.placeholder).toBe("Message Claude Code");
 });
 
 test("usage limit waiting card lets you opt in to continue once, hides Continue when missing or past, and collapses to Cancel line", async () => {

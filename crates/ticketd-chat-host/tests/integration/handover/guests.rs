@@ -43,14 +43,31 @@ impl Handoff {
             .address_chat_agent(request, &self.f.chat, agent)
             .unwrap();
         let before = self.submitted();
-        self.f
+        let opens_before = self.f.fake.opens().len();
+        let message = self
+            .f
             .host
             .send(&self.f.chat, Some(request), text, SendMode::Auto)
             .await
             .unwrap();
         settle(&self.f.host).await;
         assert_eq!(self.submitted(), before + 1, "{text} was not sent");
-        self.f.fake.opens().pop().unwrap().session
+        let recipient = self
+            .f
+            .core()
+            .chat_agent_inputs(&self.f.chat)
+            .unwrap()
+            .into_iter()
+            .find(|input| input.message_id == message.id)
+            .unwrap_or_else(|| panic!("{text} has no recorded recipient"));
+        assert_eq!(recipient.agent_id, agent, "recipient for {text}");
+        let mut opens = self.f.fake.opens();
+        assert_eq!(
+            opens.len(),
+            opens_before + 1,
+            "opening a session for {text}"
+        );
+        opens.pop().unwrap().session
     }
 
     async fn hands_to(&mut self, agent: &str, request: &str, text: &str) -> String {
@@ -59,12 +76,6 @@ impl Handoff {
         self.continue_with(&id, text).await;
         assert_eq!(self.row(&id).phase, HandoverPhase::Accepted);
         id
-    }
-
-    /// The Agent the latest addressed message of the Chat went to.
-    fn last_asked(&self) -> String {
-        let inputs = self.f.core().chat_agent_inputs(&self.f.chat).unwrap();
-        inputs.last().unwrap().agent_name.clone()
     }
 }
 
@@ -90,10 +101,12 @@ async fn a_handoff_starts_afresh_whoever_answered_here_as_a_guest() {
     );
     h.answers("reviewer-1").await;
 
+    let opens_before = h.f.fake.opens().len();
     h.hands_to(&reviewer, "review", "Review it.").await;
 
-    let opened = h.f.fake.opens().pop().unwrap();
-    assert_eq!(opened.session, SessionStart::New);
+    let opens = h.f.fake.opens();
+    assert_eq!(opens.len(), opens_before + 1);
+    assert_eq!(opens.last().unwrap().session, SessionStart::New);
     h.answers("reviewer-2").await;
     let resumed = |id: &str| {
         let resume = SessionStart::Resume(NativeSessionId::new(id));
@@ -105,7 +118,22 @@ async fn a_handoff_starts_afresh_whoever_answered_here_as_a_guest() {
         h.invites(&builder, "ask-builder", "One question.").await,
         SessionStart::New
     );
-    assert_eq!(h.last_asked(), "Builder");
+    let question = h
+        .f
+        .fake
+        .written()
+        .into_iter()
+        .find_map(|written| match written {
+            Written::Submit(submission) if submission.text == "One question." => Some(submission),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        question
+            .context
+            .iter()
+            .any(|section| section.contains("You are Builder."))
+    );
     h.answers("builder-2").await;
     assert!(!resumed("builder-1"));
 

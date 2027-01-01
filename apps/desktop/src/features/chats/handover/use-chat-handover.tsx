@@ -387,11 +387,12 @@ export function useChatHandover({
     controls,
     send,
     onSetting: destination.settle,
-    /** The question the box asks while another Agent is picked. */
-    placeholder:
-      pick && !sameAgent(pick.from, pick.to)
-        ? `What should ${nameOf(pick.to)} do?`
-        : undefined,
+    /** Who will receive the message while a destination is picked. */
+    placeholder: pick
+      ? sameAgent(pick.from, pick.to)
+        ? `Message ${pick.to.harness.name}`
+        : `What should ${nameOf(pick.to)} do?`
+      : undefined,
   };
 }
 
