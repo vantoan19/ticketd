@@ -144,21 +144,6 @@ export function TurnChangesStage({
         aria-label="Recorded file changes"
         tabIndex={0}
       >
-        {changes.commands.some(commandMayHaveChangedFiles) && (
-          <p className="border-b px-3 py-2 text-muted-foreground">
-            A command may have changed more files.
-            {onShowUncommitted && (
-              <Button
-                type="button"
-                variant="link"
-                size="inline"
-                onClick={onShowUncommitted}
-              >
-                See everything not committed
-              </Button>
-            )}
-          </p>
-        )}
         {changes.incomplete && (
           <p className="border-b px-3 py-2 text-muted-foreground">
             {repositoryComparison
@@ -320,6 +305,21 @@ export function TurnChangesStage({
           );
         })}
       </div>
+      {changes.commands.some(commandMayHaveChangedFiles) && (
+        <p className="flex flex-col items-start gap-1 border-t px-3 py-2 text-muted-foreground">
+          A command may have changed more files.
+          {onShowUncommitted && (
+            <Button
+              type="button"
+              variant="link"
+              size="inline"
+              onClick={onShowUncommitted}
+            >
+              See everything not committed
+            </Button>
+          )}
+        </p>
+      )}
     </div>
   );
 }
