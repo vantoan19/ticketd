@@ -72,6 +72,7 @@ import {
 } from "@/features/settings/settings-sections";
 import {
   ConnectorLogosContext,
+  connectorLogo,
   connectorLogos,
 } from "@/features/settings/plugins/connector-logos";
 import {
@@ -1292,7 +1293,7 @@ function InstalledPluginRow({
                 <Fragment key={name}>
                   <span>
                     <LogoMark
-                      logo={plugin.connectors?.[name]?.logo}
+                      logo={connectorLogo(plugin.logos, name)}
                       size={16}
                       fallback={<DesktopIcon name="Plug" />}
                     />

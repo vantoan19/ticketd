@@ -108,8 +108,6 @@ const installedSchema = lazySchema(() =>
         z.object({
           id: z.string(),
           name: z.string(),
-          /** The connector's own logo, else the plugin's. */
-          logo: logoSchema.nullable().optional(),
         }),
       )
       .optional(),

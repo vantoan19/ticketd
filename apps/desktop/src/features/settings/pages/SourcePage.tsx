@@ -15,6 +15,7 @@ import type { SettingsPageId } from "@/features/settings/settings-sections";
 import {
   afterSourceWrite,
   sourceConnectionPageId,
+  sourceItems,
 } from "@/features/settings/sources/source-rows";
 import { CircleDot } from "@/features/settings/icons";
 import "@/features/settings/sources/sources.css";
@@ -60,6 +61,7 @@ export function SourcePage({
       id={connection}
       name={entry.saved?.name ?? entry.source.name}
       sourceName={entry.source.name}
+      items={sourceItems(entry.source)}
       {...(entry.next_id &&
         !entry.unavailable && { onAdd: () => setAdding(true) })}
       onRemoved={() => {

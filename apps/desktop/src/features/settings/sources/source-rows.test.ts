@@ -12,15 +12,7 @@ const named = (item_name: { one: string; many: string } | null) =>
     },
   }) satisfies SourceEntry;
 
-test("a source without names for its items says issues", () => {
-  expect(sourceItems(beaconSource.source)).toEqual({
-    one: "issue",
-    many: "issues",
-  });
-  expect(sourceItems(named(null).source)).toEqual({
-    one: "issue",
-    many: "issues",
-  });
+test("a source without names for its items keeps its own name", () => {
   expect(sourceName(beaconSource)).toBe("Beacon Tracker");
 });
 

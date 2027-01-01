@@ -76,7 +76,7 @@ A server in `mcp.json` can have its own logo in the same two fields, for a Plugi
 
 A logo that ticketd cannot use never costs you the Plugin or its server. The review lists it under **Left out** with the reason, such as "The file is missing", and the Plugin keeps its plain icon. Changing a logo or an item name asks for a review like any other change, and needs no new sign-in.
 
-A ticketd from before this field skips a server that has `tickets.items`, because it refuses fields it does not know, and ignores `logo`. Use them when your readers run the current ticketd.
+A ticketd from before this field skips a server that has `tickets.items` or its own `logo` in `mcp.json`, because it refuses fields it does not know. It ignores the `logo` in `plugin.json`. Use them when your readers run the current ticketd.
 
 ## Sign-in fields
 

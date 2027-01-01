@@ -238,7 +238,10 @@ impl Fixture {
         let session = self.session.clone();
         let broker = ReadBroker::new(Arc::new(move || session.workspace()), Default::default())
             .with_remote_connector(
-                Arc::new(RemoteFixture(self.address, writes_whole_request)),
+                Arc::new(RemoteFixture {
+                    address: self.address,
+                    writes_whole_request,
+                }),
                 true,
             );
         broker
@@ -1375,7 +1378,10 @@ fn status_shape() -> ToolShape {
     }
 }
 
-struct RemoteFixture(&'static str, bool);
+struct RemoteFixture {
+    address: &'static str,
+    writes_whole_request: bool,
+}
 
 impl RemoteConnector for RemoteFixture {
     fn id(&self) -> ConnectorId {
@@ -1383,7 +1389,7 @@ impl RemoteConnector for RemoteFixture {
     }
 
     fn address(&self) -> &str {
-        self.0
+        self.address
     }
 
     fn service(&self) -> &'static str {
@@ -1409,7 +1415,7 @@ impl RemoteConnector for RemoteFixture {
 
     /// Like the built-in services, this one writes its whole request.
     fn sent_requests(&self, wire_tool: &str, _: &Value) -> Option<Vec<Input>> {
-        (self.1 && wire_tool == WRITE_TOOL).then(|| {
+        (self.writes_whole_request && wire_tool == WRITE_TOOL).then(|| {
             vec![Map::from_iter([
                 ("page_id".into(), json!("page")),
                 ("markdown".into(), json!("text")),

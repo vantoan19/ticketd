@@ -11,7 +11,7 @@ use ticketd_connectors::{FolderRemote, reads::ReadBroker};
 use ticketd_core::{
     connector_setup::{ConnectorId, FolderConnectorView, ProgramAccount},
     plugins::{
-        ApprovedPlugin, Folder, FolderError, Logo, PluginLogos, PluginRegistry, PluginReview,
+        ApprovedPlugin, Folder, FolderError, PluginLogos, PluginRegistry, PluginReview,
         PreparedPlugin, ProgramTrial, Purpose, ServerEntry, StartError,
     },
 };
@@ -543,8 +543,6 @@ pub(crate) struct InstalledPluginView {
 struct PluginConnectorName {
     id: String,
     name: String,
-    /// The connector's own logo, else the plugin's.
-    logo: Option<Logo>,
 }
 
 impl From<ApprovedPlugin> for InstalledPluginView {
@@ -561,7 +559,6 @@ impl From<ApprovedPlugin> for InstalledPluginView {
                     PluginConnectorName {
                         id: id.as_str().to_owned(),
                         name: plugin.folder.service_name(server).to_owned(),
-                        logo: logos.connector(&server.name).cloned(),
                     },
                 ))
             })

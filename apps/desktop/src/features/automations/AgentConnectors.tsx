@@ -25,10 +25,7 @@ import {
 } from "@/features/settings/layout/SettingsList";
 import { connectorToolName } from "@/features/settings/plugins/connector-tools";
 import { ConnectorMark } from "@/features/settings/plugins/PluginsPicture";
-import {
-  ConnectorLogosContext,
-  useInstalledConnectorLogos,
-} from "@/features/settings/plugins/connector-logos";
+import { ConnectorLogos } from "@/features/settings/plugins/ConnectorLogos";
 import {
   describeFailure,
   type FailureDescription,
@@ -226,9 +223,6 @@ export function AgentConnectors({
     }
   }
 
-  const logos = useInstalledConnectorLogos(
-    !!connectors?.some(({ id }) => id.startsWith("plugin:")),
-  );
   const selected = connectors?.filter((connector) => connector.selected) ?? [];
   const available =
     connectors?.filter(
@@ -236,7 +230,7 @@ export function AgentConnectors({
     ) ?? [];
 
   return (
-    <ConnectorLogosContext value={logos}>
+    <ConnectorLogos ids={connectors?.map(({ id }) => id) ?? []}>
       <section
         ref={section}
         className="auto-agent-field"
@@ -309,7 +303,7 @@ export function AgentConnectors({
           </SettingsList>
         )}
       </section>
-    </ConnectorLogosContext>
+    </ConnectorLogos>
   );
 }
 

@@ -218,6 +218,10 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Connector sign-in**: One checked connection per Connector on this computer. It can identify a service account or verify access to a hosted server. Its saved key or browser grant lives in the operating system keychain, or in memory for the current session on Linux without Secret Service.
 
+**Item name**: What a Ticket source from a Plugin calls its items, such as "card" and "cards", set in `tickets.items`. Its page and list use it where they would say "issue".
+
+**Plugin logo**: A PNG or SVG image a Plugin, or one of its servers, names as its own, with an optional one for dark mode. ticketd draws it only as an image wherever it names the Plugin, and a Connector without its own uses the Plugin's.
+
 ### Today
 
 **Today** is the daily work list and the first Destination. Its day starts at 04:00 on the local computer. **Ready** and **In progress** are counted filters of All tickets.

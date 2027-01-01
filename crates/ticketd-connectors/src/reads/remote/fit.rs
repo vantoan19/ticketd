@@ -46,6 +46,8 @@ const SCHEMAS: [&str; 16] = [
 ];
 /// Definitions matter only where an input that ticketd sends reaches them.
 const DEFINITIONS: [&str; 2] = ["$defs", "definitions"];
+/// References whose target depends on the place they are used from.
+const DYNAMIC: [&str; 2] = ["$dynamicRef", "$recursiveRef"];
 
 /// The saved input rules against the live ones, for the requests ticketd sends.
 pub(super) fn input_fits(saved: &Value, live: &Value, sent: &[Input]) -> bool {
@@ -281,8 +283,27 @@ fn equal(saved: Side<'_>, live: Side<'_>) -> bool {
         return saved == live;
     }
     // A definition that refers to itself cannot be laid out flat. Then the
-    // schema and every definition of both documents must match.
-    plain(saved.0) == plain(live.0) && definitions(saved.1) == definitions(live.1)
+    // schema and every definition of both documents must match, which only
+    // covers a reference that points into a definition.
+    only_definitions(saved.1)
+        && only_definitions(live.1)
+        && plain(saved.0) == plain(live.0)
+        && definitions(saved.1) == definitions(live.1)
+}
+
+/// Whether every reference in the document points into `$defs` or `definitions`.
+fn only_definitions(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map.iter().all(|(key, value)| match (key.as_str(), value) {
+            ("$dynamicRef" | "$recursiveRef", _) => false,
+            ("$ref", Value::String(reference)) => DEFINITIONS
+                .iter()
+                .any(|name| reference.starts_with(&format!("#/{name}/"))),
+            _ => only_definitions(value),
+        }),
+        Value::Array(items) => items.iter().all(only_definitions),
+        _ => true,
+    }
 }
 
 fn definitions(root: &Value) -> Value {
@@ -320,6 +341,9 @@ fn resolve(schema: &Value, root: &Value) -> Option<Value> {
         let Value::Object(map) = &current else {
             return Some(current);
         };
+        if DYNAMIC.iter().any(|key| map.contains_key(*key)) {
+            return None;
+        }
         let Some(reference) = map.get("$ref") else {
             return Some(current);
         };
@@ -362,6 +386,10 @@ fn inline(schema: &Value, root: &Value, depth: usize) -> Option<Value> {
     let Value::Object(map) = schema else {
         return Some(schema.clone());
     };
+    // What these point to depends on where the schema is used. Not laid out flat.
+    if DYNAMIC.iter().any(|key| map.contains_key(*key)) {
+        return None;
+    }
     let mut out = match map.get("$ref") {
         Some(reference) => {
             let followed = inline(target(reference.as_str()?, root)?, root, depth + 1)?;

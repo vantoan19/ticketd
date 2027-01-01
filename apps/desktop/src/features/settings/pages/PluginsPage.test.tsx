@@ -238,7 +238,7 @@ const pictured = (from: Partial<InstalledPlugin> = {}): InstalledPlugin => ({
       },
     })),
   },
-  connectors: { crm: { id: "plugin:harbor:crm", name: "Harbor CRM", logo } },
+  connectors: { crm: { id: "plugin:harbor:crm", name: "Harbor CRM" } },
   logos: { plugin: logo, servers: {} },
   origin: "/fixtures/harbor",
   revision: "harbor-added",
