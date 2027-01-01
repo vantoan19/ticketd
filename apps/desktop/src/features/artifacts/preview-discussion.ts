@@ -1,5 +1,6 @@
 /** What the open discussion draws on the preview, and what it learns about it. */
 import { createContext, type ReactNode } from "react";
+import type { DesignQuestion } from "@/lib/api/design-questions";
 import type { HtmlPlacing } from "@/features/attachments/HtmlStage";
 import type { PdfPlacing } from "@/features/attachments/PdfStage";
 import type { MediaPlacing } from "@/features/discussions/media-player";
@@ -55,7 +56,14 @@ export type PreviewFacts = {
 /** What an Agent does now, by the Chat it does it in. */
 export type AtWork = ReadonlyMap<string, { words: string; stop: () => void }>;
 
+export type Answerer = (
+  question: DesignQuestion,
+  words: string,
+) => Promise<boolean>;
+
 export type PreviewDiscussion = {
+  /** Where the canvas puts its own way to answer a question, for the conversation. */
+  setAnswerer?: (answerer: Answerer | null) => void;
   /** Told who is at work on the Design on the canvas. */
   onDoing?: (atWork: AtWork) => void;
   /** Where the canvas's field stands while a Design's conversation is open. */

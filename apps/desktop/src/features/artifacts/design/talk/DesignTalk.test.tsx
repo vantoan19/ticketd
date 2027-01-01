@@ -164,7 +164,7 @@ function open(extra: Partial<ComponentProps<typeof DesignTalk>> = {}) {
     showChange: vi.fn(),
     openChat: vi.fn(),
     resolve: vi.fn(),
-    answer: vi.fn(async () => null),
+    answer: vi.fn(async () => true),
     numberOf: () => 1,
     onClose: vi.fn(),
   };

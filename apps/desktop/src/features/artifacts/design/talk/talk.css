@@ -253,6 +253,17 @@ button.talk-chapter:is(:hover, [aria-current]) {
 .talk-shots + .talk-words {
   margin-top: 12px;
 }
+[data-artifact-discussion][data-asks] {
+  position: relative;
+}
+.talk-asks {
+  display: flex;
+}
+.artifact-tab [data-artifact-discussion] .talk-asks {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+}
 .talk-answers {
   display: flex;
   flex-wrap: wrap;

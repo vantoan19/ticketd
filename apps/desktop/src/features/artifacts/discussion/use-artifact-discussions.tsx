@@ -3,10 +3,11 @@
  * pins on the version on screen. A pin names one exact version, member and place; moving
  * it is the person's own relocation, and writing a comment starts no Chat.
  */
-import { useContext, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
+import { StatusDot } from "@/components/ui/status-dot";
 import { DiscussionPanel } from "@/features/discussions/DiscussionPanel";
 import type { Quote } from "@/features/discussions/PanelShell";
 import { formatTime } from "@/features/discussions/media-time";
@@ -34,6 +35,7 @@ import {
 } from "@/lib/api/discussions";
 import { ArtifactThumb, type ThumbSource } from "../ArtifactThumb";
 import type {
+  Answerer,
   AtWork,
   PlaceMarks,
   PreviewDiscussion,
@@ -54,11 +56,12 @@ import { SendToChatDialog } from "./SendToChatDialog";
 import { useAsking } from "./use-asking";
 import { placeOn, useMoves } from "../design/changes/pin-moves";
 import { DesignTalk } from "../design/talk/DesignTalk";
+import {
+  spokenQuestion,
+  useDesignQuestions,
+} from "../design/questions/use-questions";
 import type { TalkChange, TalkPin } from "@/lib/api/design-conversation";
 import { ChatFeatureContext } from "@/features/chats/use-chats";
-import { describeFailure } from "@/lib/api/describe-failure";
-import { designRequests } from "@/lib/api/design-requests";
-import { addressed } from "../design/comments/use-send";
 import "./discussion.css";
 
 /** Open and resolved are counted apart, so every page of both is read. */
@@ -553,28 +556,44 @@ export function useArtifactDiscussions({
     );
   };
 
+  // While the Discussion is closed, its button says that an Agent asks you.
+  const questions = useDesignQuestions(
+    view?.artifact_type === "design" ? view.id : null,
+  );
+  const asks = open ? null : spokenQuestion(questions, null);
+  const buttonLabel = asks
+    ? `Discussion, ${asks.asked_by} asks you`
+    : "Discussion";
+  const dot = asks && (
+    <span className="talk-asks">
+      <StatusDot tone="attention" />
+    </span>
+  );
   const toggleProps = {
     ref: toggle,
     type: "button" as const,
     "aria-pressed": open,
     "data-artifact-discussion": true,
+    "data-asks": asks ? true : undefined,
     onClick: found.toggleOpen,
   };
   const button =
     view &&
     (tab ? (
-      <IconButton label="Discussion" size="icon-compact" {...toggleProps}>
+      <IconButton label={buttonLabel} size="icon-compact" {...toggleProps}>
         <DesktopIcon name="MessagesSquare" />
+        {dot}
       </IconButton>
     ) : (
       <Button
         variant="ghost"
         size="control"
-        aria-label="Discussion"
+        aria-label={buttonLabel}
         {...toggleProps}
       >
         <DesktopIcon name="MessagesSquare" />
         <span className="artifact-bar-word">Discussion</span>
+        {dot}
       </Button>
     ));
 
@@ -639,6 +658,10 @@ export function useArtifactDiscussions({
   const [ask, setAsk] = useState<{ id: string; n: number } | null>(null);
   const [onCanvas, setOnCanvas] = useState<string | null>(null);
   const [atWork, setAtWork] = useState<AtWork>(NOBODY);
+  const answerer = useRef<Answerer>(null);
+  const setAnswerer = useCallback((next: Answerer | null) => {
+    answerer.current = next;
+  }, []);
   const showAt = (toVersion: string, place: ViewerPlace | undefined) => {
     if (!view) return;
     if (narrow) found.close();
@@ -688,22 +711,9 @@ export function useArtifactDiscussions({
         )
       }
       doing={(chatId) => atWork.get(chatId)}
-      answer={async (question, words) => {
-        try {
-          await designRequests.send({
-            request_id: crypto.randomUUID(),
-            artifact_id: view.id,
-            version_id: view.current_version_id,
-            discussion_ids: [],
-            ...addressed(`chat:${question.chat_id}`, null),
-            words,
-            answers: question.discussion_id,
-          });
-          return null;
-        } catch (reason) {
-          return describeFailure(reason, "send your answer").sentence;
-        }
-      }}
+      answer={async (question, words) =>
+        (await answerer.current?.(question, words)) ?? false
+      }
       numberOf={(id) =>
         groups.find((group) =>
           [...group.open, ...group.resolved].some((item) => item.id === id),
@@ -807,6 +817,7 @@ export function useArtifactDiscussions({
       ask,
       onCurrent: setOnCanvas,
       onDoing: setAtWork,
+      setAnswerer,
       overlay: found.overlay,
       pin: picture
         ? {

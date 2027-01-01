@@ -17,8 +17,10 @@ export type TalkActions = {
   showChange: (change: TalkChange, screen: string) => void;
   openChat: (chatId: string, messageId: string | null) => void;
   resolve: (discussionId: string, resolved: boolean) => void;
-  /** Answers an Agent's question; the words that say why it did not go, else null. */
-  answer: (question: TalkQuestion, words: string) => Promise<string | null>;
+  /** Answers an Agent's question; true once the words are away. */
+  answer: (question: TalkQuestion, words: string) => Promise<boolean>;
+  /** The questions as they stand now. */
+  questions: TalkQuestion[];
   /** The number of a comment's pin on the canvas. */
   numberOf: (discussionId: string) => number | undefined;
   /** The number of a version. */

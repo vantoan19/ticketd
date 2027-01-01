@@ -35,8 +35,11 @@ export function FieldSlot() {
   useLayoutEffect(() => {
     if (!target) return;
     target.append(host);
+    // Opening the conversation, you write at its end.
+    if (target === place)
+      host.querySelector("textarea")?.focus({ preventScroll: true });
     return () => host.remove();
-  }, [target, host]);
+  }, [target, place, host]);
   const viewer = own?.closest(".design-viewer") ?? null;
   // Letters typed on the canvas are words for the field.
   useEffect(() => {
@@ -69,8 +72,7 @@ export function FieldSlot() {
     document.addEventListener("keydown", keys);
     return () => document.removeEventListener("keydown", keys);
   }, [sendAll]);
-  // At most one line stands above the field: the first of these with something
-  // to say. A ticket writes its line as a hook in its own folder and adds it
+  // One line says what happened: the first of these with something to say. A ticket writes its line as a hook in its own folder and adds it
   // at its place; every hook runs each time.
   const lines = [
     // a deleted comment or note, with Undo
@@ -81,8 +83,6 @@ export function FieldSlot() {
     useCannotAnswerLine(),
     // your own unsaved edits (T-AX750)
     useHandLine(),
-    // an Agent's question waits for you (T-AX747)
-    useQuestionLine(),
     // an Agent works, asks or was stopped (T-UB1206, T-AX747)
     useWorkLine(),
     useOnTheWayLine(),
@@ -91,11 +91,15 @@ export function FieldSlot() {
     useChangesLine(),
   ];
   const line = lines.find(Boolean);
+  // An Agent's question stands over it; in the conversation it is asked there.
+  const asked = useQuestionLine();
+  const question = place ? null : asked;
   // Said under that line: it is about where the words go, not about what happened.
   const newChat = useNewChatLine();
   // Where no comments are written, the line stands alone.
   const field = (comments || line) && (
     <>
+      {question}
       {line}
       {comments && newChat}
       {comments && (

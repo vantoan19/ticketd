@@ -22,6 +22,7 @@ import type {
   TalkEntry,
   TalkFilter,
 } from "@/lib/api/design-conversation";
+import { useDesignQuestions } from "../questions/use-questions";
 import { Entry, type Doing } from "./Entry";
 import { TalkContext, type TalkActions } from "./actions";
 import { useTalk } from "./use-talk";
@@ -59,7 +60,10 @@ function walk(event: KeyboardEvent<HTMLDivElement>) {
   next.focus();
 }
 
-export type DesignTalkProps = Omit<TalkActions, "versionNumber"> & {
+export type DesignTalkProps = Omit<
+  TalkActions,
+  "versionNumber" | "questions"
+> & {
   /** The version on the canvas: the conversation follows it. */
   versionId: string;
   /** The comment that is open on the canvas. */
@@ -78,8 +82,10 @@ export function DesignTalk({
   doing = () => undefined,
   onClose,
   footer,
-  ...actions
+  ...given
 }: DesignTalkProps) {
+  const questions = useDesignQuestions(given.artifactId);
+  const actions = { ...given, questions };
   const [filter, setFilter] = useState<TalkFilter>("all");
   const { page, failure, loadOlder, reload } = useTalk(
     actions.artifactId,

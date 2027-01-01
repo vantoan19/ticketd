@@ -10,6 +10,7 @@ import type {
   TalkQuestion,
 } from "@/lib/api/design-conversation";
 import type { AtWork } from "../../preview-discussion";
+import { ReadyAnswers } from "../questions/QuestionAnswers";
 import { useTalkActions, whereIn } from "./actions";
 import { Shots } from "./Shots";
 import { Mine, Pinned, Sign, TalkEvent, Theirs } from "./Voices";
@@ -50,21 +51,16 @@ export type Doing = (chatId: string) => ReturnType<AtWork["get"]>;
 
 /** What an Agent asks, with its ready answers while it waits for one. */
 function Question({
-  question,
+  question: told,
   current,
 }: {
   question: TalkQuestion;
   current: string | null;
 }) {
-  const { answer } = useTalkActions();
+  const { answer, questions } = useTalkActions();
+  const question =
+    questions.find((each) => each.discussion_id === told.discussion_id) ?? told;
   const [sent, setSent] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  const give = async (words: string) => {
-    setSent(true);
-    const failed = await answer(question, words);
-    setFailure(failed);
-    if (failed) setSent(false);
-  };
   return (
     <div
       className="talk-words"
@@ -72,23 +68,14 @@ function Question({
       aria-current={current === question.discussion_id || undefined}
     >
       <p>{question.question}</p>
-      {question.open && question.chat_id && question.answers.length > 0 && (
-        <div className="talk-answers" role="group" aria-label="Answers">
-          {question.answers.map((words) => (
-            <Button
-              key={words}
-              type="button"
-              variant="edge"
-              size="compact"
-              disabled={sent}
-              onClick={() => void give(words)}
-            >
-              {words}
-            </Button>
-          ))}
-        </div>
-      )}
-      {failure && <p role="alert">{failure}</p>}
+      <ReadyAnswers
+        question={question}
+        disabled={sent}
+        onAnswer={(words) => {
+          setSent(true);
+          void answer(question, words).then((went) => went || setSent(false));
+        }}
+      />
     </div>
   );
 }

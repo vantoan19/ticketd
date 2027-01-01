@@ -262,6 +262,13 @@ function Viewed({
     answered.current = asked.n;
     comments.context.openPin(asked.id);
   });
+  // The conversation answers by the same way as the field and the box.
+  const setAnswerer = discussion?.setAnswerer;
+  const { answer, writable } = comments.context;
+  useEffect(() => {
+    setAnswerer?.(writable ? answer : null);
+    return () => setAnswerer?.(null);
+  });
   const opened = comments.context.open?.start.discussion_id ?? null;
   useEffect(() => onCurrent?.(opened), [onCurrent, opened]);
   useEffect(() => {
