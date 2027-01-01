@@ -158,7 +158,7 @@ impl Fixture {
                     harness: Some("codex".into()),
                     ..HandoverTo::default()
                 },
-                timing: HandoverTiming::Now,
+                timing: HandoverTiming::AfterTurn,
             })
             .unwrap()
             .id

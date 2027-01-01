@@ -284,7 +284,11 @@ fn another_destination_keeps_the_draft_and_needs_a_new_review() {
 fn where_an_agent_works_another_destination_cannot_be_a_harness_alone() {
     let mut f = fixture();
     f.sent();
-    f.observe(vec![acknowledged("opening"), ended("reviewer's")]);
+    f.observe(vec![
+        acknowledged("opening"),
+        started("reviewer's"),
+        ended("reviewer's"),
+    ]);
     let security = to_agent(&f.security);
     let id = f
         .workspace

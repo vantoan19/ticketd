@@ -1,6 +1,8 @@
 //! A handoff begun while the Chat runs: the Turn goes on to its end, what outlives it
 //! is named and can be stopped one by one, and the review then opens by itself.
 
+use std::time::Duration;
+
 use ticketd_chat_host::{
     ApprovalDecision, BackgroundTaskKind, BackgroundTaskStart, EventKind, InteractionAnswer,
     InteractionKind, InteractionRequest, NativeBackgroundTaskId, NativeRequestId, NativeSubAgentId,
@@ -342,24 +344,30 @@ async fn after_a_restart_the_review_says_the_turn_was_lost_and_sends_nothing() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_stop_while_the_workspace_is_busy_still_cancels_the_handoff() {
+async fn a_stop_while_a_message_waits_for_a_busy_workspace_still_cancels_the_handoff() {
     let f = Fixture::new(FakeAdapter::codex());
     f.send("first").await;
     let handover = f.begin().await;
-
     let writer = rusqlite::Connection::open(&f.path).unwrap();
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();
-    let (host, chat) = (f.host.clone(), f.chat.clone());
-    let sending =
-        tokio::spawn(async move { host.send(&chat, None, "publish", SendMode::Auto).await });
-    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    let (host, chat) = (f.host.clone(), f.chat.clone());
-    let stopping = tokio::spawn(async move { host.stop(&chat).await });
-    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 
-    writer.execute_batch("ROLLBACK").unwrap();
-    sending.await.unwrap().unwrap();
-    stopping.await.unwrap().unwrap();
+    // SQLite waits by the wall clock, so this part does too.
+    tokio::time::resume();
+    let after = |wait| tokio::time::sleep(Duration::from_millis(wait));
+    let (_, stopped, ()) = tokio::join!(
+        // It may be given up: a message waits only briefly for a busy Workspace.
+        f.host.send(&f.chat, None, "publish", SendMode::Auto),
+        async {
+            after(50).await;
+            f.host.stop(&f.chat).await
+        },
+        async {
+            after(150).await;
+            writer.execute_batch("ROLLBACK").unwrap();
+        },
+    );
+    tokio::time::pause();
+    stopped.unwrap();
     settle(&f.host).await;
 
     assert_eq!(f.row(&handover.id).phase, HandoverPhase::Cancelled);

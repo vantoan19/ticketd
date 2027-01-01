@@ -337,7 +337,10 @@ async fn records_are_not_told_again_until_they_change() {
     let received = h.received();
     assert_eq!(received[1].text, "And the totals.");
     assert!(!received[1].context.concat().contains("LINKED-ONE"));
-    assert!(received[2].text.contains("LINKED-TWO"), "{received:?}");
+    assert!(
+        received[2].context.concat().contains("LINKED-TWO"),
+        "{received:?}"
+    );
 }
 
 #[tokio::test(start_paused = true)]

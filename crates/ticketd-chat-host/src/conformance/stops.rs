@@ -491,7 +491,7 @@ async fn stop_one_leaves_only_that_one_stopped(declared: Declared) {
 }
 
 /// What the person does to release the Chat for someone else.
-async fn hold(h: &HostScript) {
+async fn hold(h: &HostScript, request: &str) {
     let harness = h.core().chat(h.chat_id()).unwrap().harness;
     let other = if harness == "codex" {
         "antigravity"
@@ -500,13 +500,13 @@ async fn hold(h: &HostScript) {
     };
     h.host()
         .begin_handover(BeginHandover {
-            request_id: "handover".to_owned(),
+            request_id: request.to_owned(),
             chat_id: h.chat_id().to_owned(),
             to: HandoverTo {
                 harness: Some(other.to_owned()),
                 ..HandoverTo::default()
             },
-            timing: HandoverTiming::Stop,
+            timing: HandoverTiming::AfterTurn,
         })
         .await
         .unwrap();
@@ -535,11 +535,12 @@ fn outstanding(release: &Release, kind: OutstandingKind) -> usize {
         .count()
 }
 
-/// Release names the Turn and every sub-agent while they run, closing nothing, and
-/// once they have ended closes the program and leaves nothing running.
+/// Release names the Turn and every sub-agent while they run, closing nothing. The
+/// person's Stop ends them and the handoff that waited; the next one closes the program
+/// and leaves nothing running.
 async fn release_names_what_runs_then_leaves_nothing_running(declared: Declared) {
     let mut h = reach(&declared.in_turn).await;
-    hold(&h).await;
+    hold(&h, "while it runs").await;
 
     let running = release(&mut h).await;
     assert_eq!(
@@ -564,6 +565,7 @@ async fn release_names_what_runs_then_leaves_nothing_running(declared: Declared)
     h.play_all().await;
     // Claude Code may go on by itself for a moment after a sub-agent ends.
     h.pass(Duration::from_secs(15)).await;
+    hold(&h, "after the Stop").await;
 
     assert_eq!(release(&mut h).await.outstanding, []);
     h.finish().await;
@@ -589,7 +591,7 @@ async fn release_waits_for_sub_agents_and_a_background_task_of_claude() {
     ] {
         h.play_to(mark).await;
     }
-    hold(&h).await;
+    hold(&h, "after the Turn").await;
 
     let running = release(&mut h).await;
     assert_eq!(

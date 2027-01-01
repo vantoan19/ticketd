@@ -374,12 +374,14 @@ async fn a_switch_to_an_antigravity_without_an_asking_mode_gives_the_chat_back()
         .unwrap();
     h.settle().await;
     let mut core = h.core();
-    core.save_chat_handover_draft(&handover.id, "Carry on.")
+    let saved = core
+        .save_chat_handover_draft(&handover.id, "Carry on.")
         .unwrap();
     let request = ContinueHandover {
         handover_id: handover.id.clone(),
         request_id: "continue".into(),
         text: "Carry on.".into(),
+        draft_revision: saved.draft_revision,
         seen: core.chat_handover_review(&handover.id).unwrap().parts,
         ..ContinueHandover::default()
     };
