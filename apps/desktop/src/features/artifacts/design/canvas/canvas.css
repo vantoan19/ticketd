@@ -444,7 +444,7 @@
 .design-screen-name[data-counted] {
   container: screen-name / inline-size;
 }
-@container screen-name (width < 28px) {
+@container screen-name (width < 22px) {
   .design-screen-name > :not(.design-screen-number) {
     visibility: hidden;
   }
