@@ -861,14 +861,17 @@ impl Workspace {
     }
 
     /// A managed checkout can be requested even when its folder is currently gone.
-    /// This read-only view keeps the Chat composer open. Admission reports refusals.
+    /// An occupied replacement still shows the folder-unavailable warning. Admission
+    /// checks Git before starting a Chat in a recoverable folder.
     pub fn chat_can_request_execution_folder(&self, chat: &Chat) -> Result<bool, Error> {
         let folder = Path::new(&chat.execution_folder);
         if let Some(id) = self.chat_worktree_id(&chat.id)?
             && let Some(stored) = self.stored_worktree(id)?
             && stored.matches_execution_folder(folder)
         {
-            return Ok(stored.ready && self.local_usage_root(&stored)?.is_some());
+            return Ok(stored.ready
+                && self.local_usage_root(&stored)?.is_some()
+                && stored.execution_folder_admissible(true));
         }
         Ok(folder.is_dir())
     }
@@ -958,8 +961,7 @@ impl Workspace {
                     let available = *worktree_ok.entry(stored.worktree.id).or_insert_with(|| {
                         stored.ready
                             && root == stored.worktree.path.parent()
-                            && (allow_recovery
-                                || stored.worktree.still_at_original_folder(&stored.creation))
+                            && stored.execution_folder_admissible(allow_recovery)
                     });
                     result.insert(chat.id.clone(), available);
                     continue;
