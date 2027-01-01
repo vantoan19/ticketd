@@ -546,7 +546,16 @@ export function DesignBoard({
           }
         : undefined,
     }),
-    [pictures, slots, missing, reportPicture, can.play, can.comment, can.move, words],
+    [
+      pictures,
+      slots,
+      missing,
+      reportPicture,
+      can.play,
+      can.comment,
+      can.move,
+      words,
+    ],
   );
 
   // By page, then section.
@@ -777,17 +786,23 @@ export function DesignBoard({
             onClose={() => setMissingSaid(true)}
           />
         )}
-        {!leftOut && !lacking && !picture && slow && waiting && !quiet && !play && (
-          <CanvasNotice
-            sentence={`${pictured} of ${counted.length} pictures ready`}
-            actions={
-              shown!.size < laid.screens.length
-                ? [{ label: "Show all", run: () => camera.fit() }]
-                : []
-            }
-            onClose={() => setQuiet(true)}
-          />
-        )}
+        {!leftOut &&
+          !lacking &&
+          !picture &&
+          slow &&
+          waiting &&
+          !quiet &&
+          !play && (
+            <CanvasNotice
+              sentence={`${pictured} of ${counted.length} pictures ready`}
+              actions={
+                shown!.size < laid.screens.length
+                  ? [{ label: "Show all", run: () => camera.fit() }]
+                  : []
+              }
+              onClose={() => setQuiet(true)}
+            />
+          )}
       </div>
       {picking && (
         <p className="design-hint" role="status">
