@@ -75,6 +75,93 @@ async fn seen(events: &mut EventStream) -> Vec<String> {
     drain(events).await.iter().map(brief).collect()
 }
 
+#[tokio::test]
+async fn a_claude_picture_is_readable_only_in_its_live_chat_and_never_present_in_step_detail() {
+    use base64::Engine;
+
+    let (mut peer, io) = pipes();
+    peer.load(fixture!("handshake"));
+    let options = Options::default();
+    let request = OpenRequest {
+        secret: None,
+        generation: GENERATION,
+        chat_id: "picture-chat".into(),
+        working_directory: PathBuf::from("/work/chat-1"),
+        session: SessionStart::New,
+        unattended: None,
+        ticketd_cli: None,
+        codex_account: None,
+        taken_over: false,
+        isolate_memory: false,
+        recorded_settings: None,
+        settings: StartSettings::default(),
+    };
+    let (opened, ()) = tokio::join!(
+        open_over(io, &request, Path::new(CLAUDE), options.clone()),
+        peer.play()
+    );
+    let mut opened = opened.unwrap();
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(1, 1)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let png = base64::engine::general_purpose::STANDARD.encode(png.into_inner());
+    peer.send(&format!(
+        "{}\n{}\n{}\n{}\n",
+        json!({"v":1,"event":"session_info","generation":7,"session_id":"live-session"}),
+        json!({"v":1,"event":"assistant_content","generation":7,"blocks":[{"type":"tool_use","id":"pic","name":"mcp__demo__take_screenshot","input":{}}]}),
+        json!({"v":1,"event":"tool_result","generation":7,"tool_use_id":"pic","picture_session":"another-session","pictures":[{"media_type":"image/png","data":png}],"text":"wrong session"}),
+        json!({"v":1,"event":"tool_result","generation":7,"tool_use_id":"pic","picture_session":"live-session","pictures":[{"media_type":"image/png","data":png}, {"media_type":"image/png","data":"aGVsbG8="}],"text":"[image]\n[image]"}),
+    ))
+    .await;
+    let mut finished = 0;
+    let mut pictures = Vec::new();
+    while finished < 2 {
+        let event = timeout(Duration::from_secs(3), opened.events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        if let EventKind::ToolUpdated {
+            status: crate::ToolStatus::Succeeded,
+            detail: Some(detail),
+            output,
+            ..
+        } = event.kind
+        {
+            finished += 1;
+            assert!(!detail.payload().contains(&png));
+            assert!(!output.unwrap_or_default().contains(&png));
+            pictures = crate::claude_step_pictures(detail.payload());
+            if finished == 1 {
+                assert!(pictures.is_empty());
+            }
+        }
+    }
+    assert_eq!(pictures.len(), 2);
+    assert_eq!((pictures[0].width, pictures[0].height), (Some(1), Some(1)));
+    assert_eq!((pictures[1].width, pictures[1].height), (None, None));
+    let id = &pictures[0].id;
+    assert!(
+        options
+            .pictures
+            .read(&request.chat_id, id, false)
+            .unwrap()
+            .starts_with(b"\x89PNG")
+    );
+    assert!(options.pictures.read("another-chat", id, false).is_none());
+    assert!(
+        options
+            .pictures
+            .read(&request.chat_id, &pictures[1].id, false)
+            .is_none()
+    );
+    let (_, ()) = tokio::join!(opened.runtime.close(), async {
+        assert!(peer.stdin_closed().await);
+        peer.exit(0);
+    });
+    assert!(options.pictures.read(&request.chat_id, id, false).is_none());
+}
+
 async fn drain(events: &mut EventStream) -> Vec<EventKind> {
     sleep(Duration::from_millis(1)).await;
     let mut kinds = Vec::new();

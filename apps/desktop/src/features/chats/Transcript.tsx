@@ -124,6 +124,7 @@ import {
   ChatWorkspaceImages,
 } from "./ChatTranscriptMedia";
 import { ChatGitCommitCards } from "./ChatGitCommitCard";
+import { StepPictures } from "./StepPictures";
 import "./chat-results.css";
 import { draftOf } from "./drafts";
 import { openFileLineTarget, type OpenChatFile } from "./chat-file-tabs";
@@ -1606,6 +1607,7 @@ export const StepRow = memo(function StepRow({
       <Tooltip content={decision} side="right">
         {row}
       </Tooltip>
+      {!!step.pictures?.length && <StepPictures pictures={step.pictures} />}
       {failure && (
         <p className="chat-fine chat-step-alert" role="alert">
           {failure}
@@ -2103,6 +2105,13 @@ const StretchView = memo(function StretchView({
             )}
           </div>
         ))}
+      {!open && !resultsOnly && (
+        <StepPictures
+          pictures={previous.flatMap((row) =>
+            row.kind === "step" ? (row.step.pictures ?? []) : [],
+          )}
+        />
+      )}
       {partitioned && !resultsOnly && (
         <div className="chat-turn-rows chat-current-steps">
           <ReadingContext value={currentReading}>

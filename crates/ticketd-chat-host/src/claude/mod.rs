@@ -11,11 +11,13 @@
 //! when the person picked that for their Chat, never for an unattended session.
 
 mod background;
+mod pictures;
 mod report;
 mod runtime;
 mod session;
 mod steps;
 
+pub use pictures::{StepPicture, StepPictureKind, claude_step_pictures};
 pub use steps::read_claude_steps;
 pub(crate) use steps::read_patches;
 #[cfg(test)]
@@ -183,6 +185,10 @@ impl ClaudeAdapter {
 
 #[async_trait]
 impl HarnessAdapter for ClaudeAdapter {
+    fn read_step_picture(&self, chat_id: &str, id: &str, original: bool) -> Option<Vec<u8>> {
+        self.options.pictures.read(chat_id, id, original)
+    }
+
     fn harness(&self) -> Harness {
         &ticketd_core::harnesses::CLAUDE_CODE
     }

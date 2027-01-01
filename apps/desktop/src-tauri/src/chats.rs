@@ -7846,6 +7846,18 @@ impl Chats {
             .chat_read_local_image(chat_id, Path::new(path))?)
     }
 
+    pub fn read_step_picture(&self, chat_id: &str, id: &str, original: bool) -> Outcome<Vec<u8>> {
+        let Some(host) = self.started_host_with_generation() else {
+            return Ok(Vec::new());
+        };
+        let (host, generation) = host?;
+        let bytes = host
+            .read_step_picture(chat_id, id, original)
+            .unwrap_or_default();
+        self.check_restore_generation(generation)?;
+        Ok(bytes)
+    }
+
     /// A file in the Chat's folder, for the system to open: one a step named
     /// (relative to the folder) or one a turn reported changing (absolute). A path
     /// that resolves outside the folder, through `..` or a link, is refused; a file

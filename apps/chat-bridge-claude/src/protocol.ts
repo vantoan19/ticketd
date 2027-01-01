@@ -245,6 +245,8 @@ export type CommandOption = {
 };
 
 /** What a tool's structured result says, for the tools whose result is shown. */
+export type InlinePicture = { media_type: "image/png"; data: string };
+
 export type ToolOutcome =
   | {
       kind: "file";
@@ -449,6 +451,9 @@ type EventBody =
       text: string;
       truncated: boolean;
       outcome: ToolOutcome | null;
+      picture_session?: string;
+      /** Only the host's transient preview reader may consume these bytes. */
+      pictures?: (InlinePicture | null)[];
     }
   | {
       event: "permission_request";

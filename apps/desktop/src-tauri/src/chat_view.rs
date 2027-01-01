@@ -181,6 +181,15 @@ pub struct Step {
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub omitted_files: Option<OmittedFilesView>,
+    #[cfg_attr(
+        test,
+        ts(
+            type = "Array<{ id: string; kind: 'screenshot' | 'opened_image' | 'tool_image'; width: number | null; height: number | null }>",
+            optional
+        )
+    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pictures: Option<Vec<ticketd_chat_host::StepPicture>>,
     /// The command without its shell wrappers, for a command step.
     pub command: Option<String>,
     #[cfg_attr(test, ts(optional))]
@@ -3241,6 +3250,9 @@ fn steps_while(
         target: tool.name.clone(),
         targets: vec![target(&tool.name)],
         omitted_files: None,
+        pictures: (chat.harness == ticketd_core::harnesses::CLAUDE_CODE.key.as_str())
+            .then(|| ticketd_chat_host::claude_step_pictures(&tool.input))
+            .filter(|pictures| !pictures.is_empty()),
         command: None,
         description: None,
         exit_code: None,

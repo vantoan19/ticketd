@@ -1755,6 +1755,7 @@ export function createMockChatClient(
         new ChatError("failed", "A native file drop is unavailable."),
       ),
     attachmentPreview: async () => ({ kind: "unsupported" }),
+    readStepPicture: async () => new Uint8Array(),
     readLocalImage: async () => {
       throw new ChatError("gone", "The image could not be found.");
     },

@@ -1198,6 +1198,19 @@ pub fn chat_file_diff(
 }
 
 #[tauri::command]
+pub fn chat_read_step_picture(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    id: String,
+    original: bool,
+) -> Outcome<tauri::ipc::Response> {
+    bridge
+        .chats
+        .read_step_picture(&chat_id, &id, original)
+        .map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
 pub fn chat_read_local_image(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -2102,6 +2115,7 @@ command_family![
     chat_suggestions: blocking,
     chat_open_file: blocking,
     chat_read_local_image: blocking,
+    chat_read_step_picture: blocking,
     chat_file_diff: blocking,
     chat_open_folder: blocking,
     chat_git_status: blocking,

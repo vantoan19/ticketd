@@ -61,6 +61,7 @@ pub use addressed::AddressSource;
 pub use advice::{AdviceClock, AdviceCoordinator, with_advice};
 pub use caller::{CallerAdmission, CallerError, CallerIdentity};
 pub use claude::{BRIDGE_SIDECAR_NAME, ClaudeAdapter, read_claude_steps};
+pub use claude::{StepPicture, StepPictureKind, claude_step_pictures};
 pub use codex::{
     CodexAccounts, CodexAdapter, CodexSignIn, CodexUpdate, InstallError as CodexInstallError,
     InstallStage as CodexInstallStage, ManagedCodex,
