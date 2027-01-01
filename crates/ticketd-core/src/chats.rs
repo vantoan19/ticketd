@@ -6377,6 +6377,7 @@ impl Workspace {
                 return Err(Error::ChatTrashed(chat_id.to_owned()));
             }
             let mut requires_link_context = !links.is_empty();
+            let kept = handover::kept_place(connection, chat_id, replaces)?;
             for original in replaces {
                 let message = require_input(connection, chat_id, original)?;
                 if !(message.queued || message.held) || !message.editing {
@@ -6395,7 +6396,7 @@ impl Workspace {
             let position = log(connection, chat_id, "message", &id)?;
             connection.execute(
                 "INSERT INTO chat_messages (id, chat_id, position, role, text, complete, requires_link_context) VALUES (?1, ?2, ?3, 'user', ?4, 1, ?5)",
-                params![id, chat_id, position, text, requires_link_context],
+                params![id, chat_id, kept.unwrap_or(position), text, requires_link_context],
             )?;
             if !matches!(source, InputSource::AutomationPrompt(_)) {
                 clear_continue_at(connection, chat_id)?;

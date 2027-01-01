@@ -91,6 +91,12 @@ impl Workspace {
                  WHERE id = ?1",
                 params![handover_id, name(phase)?],
             )?;
+            // Nothing runs now, so how it ended can be judged.
+            if pending.phase == HandoverPhase::Waiting
+                && let Some(why) = super::send::end_wait(connection, &pending)?
+            {
+                super::send::hold(connection, handover_id, why, None)?;
+            }
             log(connection, chat_id, "chat", chat_id)?;
             trim(connection, chat_id)?;
             read_one(connection, "id = ?1", [handover_id])?.ok_or_else(missing)

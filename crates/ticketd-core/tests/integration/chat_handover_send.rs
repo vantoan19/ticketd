@@ -1,0 +1,436 @@
+#![allow(clippy::unwrap_used, clippy::panic)] // Setup and assertions that fail fail the test.
+
+//! Sending is the approval: the message is saved with the hold, goes once by itself,
+//! and waits for the person only for a reason saved on the row.
+
+use ticketd_core::{
+    BeginHandover, BriefEdit, ChatAttachmentContent, ChatDispatch, ChatObservation,
+    ChatSubmissionIntent, ChatTurnState, Error, HandoverGroup, HandoverPhase, HandoverTiming,
+    HandoverTo, HandoverWait, OutgoingEnd, SendHandover, Workspace,
+};
+
+use crate::chat_handover_continue::{Fixture, acknowledged, ended, fixture, identified, started};
+
+const WORDS: &str = "Check duplicate charges.";
+
+fn file(name: &str) -> ChatAttachmentContent {
+    ChatAttachmentContent::from_data_url(name, "data:text/plain;base64,c25hcHNob3Q=", 100).unwrap()
+}
+
+fn to_agent(agent: &str) -> HandoverTo {
+    HandoverTo {
+        agent_id: Some(agent.to_owned()),
+        ..HandoverTo::default()
+    }
+}
+
+fn message(f: &Fixture, request: &str) -> SendHandover {
+    SendHandover {
+        begin: BeginHandover {
+            cancel_restart: None,
+            request_id: request.to_owned(),
+            chat_id: f.chat.clone(),
+            to: to_agent(&f.reviewer),
+            timing: HandoverTiming::AfterTurn,
+        },
+        text: WORDS.to_owned(),
+        files: vec![file("notes.txt")],
+        left_out: Vec::new(),
+        edits: Vec::new(),
+        account: None,
+    }
+}
+
+fn send(f: &mut Fixture, request: &str) -> String {
+    let message = message(f, request);
+    f.workspace.send_chat_handover(&message).unwrap().id
+}
+
+fn running(f: &mut Fixture) {
+    f.observe(vec![identified("ordinary"), started("t")]);
+}
+
+/// Released, which the host proves.
+fn released(f: &mut Fixture, id: &str) {
+    f.observe(vec![ended("t")]);
+    f.workspace.record_chat_release(id).unwrap();
+}
+
+fn waits(f: &Fixture, id: &str) -> Option<HandoverWait> {
+    f.workspace.chat_handover(id).unwrap().waits
+}
+
+/// Claims what the host would, under `request`, and returns the message.
+fn claim(f: &mut Fixture, id: &str, request: &str) -> String {
+    let mut claim = f.workspace.chat_handover_to_claim(id).unwrap().unwrap();
+    claim.request_id = request.to_owned();
+    f.workspace
+        .claim_chat_handover(&claim)
+        .unwrap()
+        .message_id
+        .unwrap()
+}
+
+fn queued(f: &mut Fixture, request: &str, text: &str) -> String {
+    let chat = f.chat.clone();
+    f.workspace
+        .prepare_chat_input(request, &chat, None, &[])
+        .unwrap();
+    f.workspace
+        .save_chat_input(Some(request), &chat, text)
+        .unwrap()
+        .id
+}
+
+fn names(f: &Fixture, id: &str) -> Vec<String> {
+    let files = f.workspace.chat_handover_files(id).unwrap();
+    files.into_iter().map(|file| file.name).collect()
+}
+
+#[test]
+fn a_running_chat_is_handed_off_after_its_turn_never_now() {
+    let mut f = fixture();
+    running(&mut f);
+
+    let mut now = message(&f, "now");
+    now.begin.timing = HandoverTiming::Now;
+    let refused = f.workspace.send_chat_handover(&now).unwrap_err();
+    assert!(refused.to_string().contains("running"), "{refused}");
+    assert_eq!(f.workspace.open_chat_handover(&f.chat).unwrap(), None);
+
+    let id = send(&mut f, "after");
+    assert_eq!(f.phase(&id), HandoverPhase::Waiting);
+    assert_eq!(waits(&f, &id), None);
+}
+
+#[test]
+fn a_send_saves_everything_once_and_a_refused_one_saves_nothing() {
+    let mut f = fixture();
+    running(&mut f);
+    for text in ["/compact", "!rm -rf build"] {
+        let mut command = message(&f, "command");
+        command.text = text.to_owned();
+        assert!(f.workspace.send_chat_handover(&command).is_err(), "{text}");
+    }
+    assert_eq!(f.workspace.open_chat_handover(&f.chat).unwrap(), None);
+
+    let sent = message(&f, "one");
+    let saved = f.workspace.send_chat_handover(&sent).unwrap();
+    assert_eq!(saved.draft, WORDS);
+    assert_eq!(names(&f, &saved.id), ["notes.txt"]);
+    assert_eq!(f.workspace.send_chat_handover(&sent).unwrap().id, saved.id);
+    let mut other = sent.clone();
+    other.text = "Something else.".to_owned();
+    assert!(matches!(
+        f.workspace.send_chat_handover(&other),
+        Err(Error::RequestConflict(_))
+    ));
+    assert!(f.workspace.chat_queue(&f.chat).unwrap().is_empty());
+}
+
+#[test]
+fn a_preview_writes_nothing_and_reads_like_the_review() {
+    let mut f = fixture();
+    f.said(None, "Fix the retry", "ordinary");
+    let to = to_agent(&f.reviewer);
+
+    let preview = f
+        .workspace
+        .preview_chat_handover(&f.chat, &to, &[], WORDS)
+        .unwrap();
+
+    assert_eq!(f.workspace.open_chat_handover(&f.chat).unwrap(), None);
+    assert!(f.workspace.chat_queue(&f.chat).unwrap().is_empty());
+    let id = send(&mut f, "one");
+    let review = f.workspace.chat_handover_review(&id).unwrap();
+    let read = |sections: &[ticketd_core::HandoverSection]| -> Vec<(String, String)> {
+        sections
+            .iter()
+            .map(|section| (section.title.clone(), section.body.clone()))
+            .collect()
+    };
+    assert_eq!(read(&preview.review.sections), read(&review.sections));
+}
+
+#[test]
+fn a_message_goes_by_itself_once_and_what_was_sent_can_be_read_again() {
+    let mut f = fixture();
+    running(&mut f);
+    let id = send(&mut f, "one");
+    released(&mut f, &id);
+    assert_eq!(waits(&f, &id), None);
+    assert!(f.workspace.chat_handover_sent(&id).unwrap().is_empty());
+
+    let message = claim(&mut f, &id, "claim");
+
+    assert_eq!(f.phase(&id), HandoverPhase::Starting);
+    assert!(f.workspace.chat_handover_to_claim(&id).unwrap().is_none());
+    let files = f
+        .workspace
+        .chat_message_attachment_contents(&f.chat, &message)
+        .unwrap();
+    assert_eq!(files, [file("notes.txt")]);
+    let listed = f.workspace.chat_handover_sent(&id).unwrap();
+    assert!(
+        listed
+            .iter()
+            .any(|part| part.group == HandoverGroup::Always),
+        "{listed:?}"
+    );
+
+    // Given back unsent, the files are still the handoff's.
+    f.workspace.record_chat_release(&id).unwrap();
+    f.workspace
+        .return_chat_handover(&id, HandoverWait::Refused, Some("No room."))
+        .unwrap();
+    assert_eq!(waits(&f, &id), Some(HandoverWait::Refused));
+    assert_eq!(names(&f, &id), ["notes.txt"]);
+}
+
+#[test]
+fn an_end_that_went_wrong_waits_for_the_person_and_one_click_clears_it() {
+    for (problem, why) in [
+        ("other", HandoverWait::Failed),
+        ("quota_exhausted", HandoverWait::Limit),
+    ] {
+        let mut f = fixture();
+        running(&mut f);
+        let id = send(&mut f, "one");
+        f.observe(vec![ChatObservation::TurnEnded {
+            turn_id: "t".into(),
+            state: ChatTurnState::Failed,
+            detail: None,
+            problem: Some(problem.to_owned()),
+            problem_resets_at: None,
+            ending: None,
+        }]);
+        f.workspace.record_chat_release(&id).unwrap();
+        assert_eq!(waits(&f, &id), Some(why));
+        assert!(f.workspace.chat_handover_to_claim(&id).unwrap().is_none());
+
+        f.workspace.start_chat_handover(&id).unwrap();
+        f.workspace.start_chat_handover(&id).unwrap();
+
+        assert_eq!(waits(&f, &id), None);
+        claim(&mut f, &id, "claim");
+        f.workspace.start_chat_handover(&id).unwrap();
+        assert_eq!(f.phase(&id), HandoverPhase::Starting);
+    }
+}
+
+#[test]
+fn a_stop_holds_the_message_until_the_person_starts_it() {
+    let mut f = fixture();
+    running(&mut f);
+    let id = send(&mut f, "one");
+    f.workspace
+        .hold_chat_handover(&id, HandoverWait::Stopped, None)
+        .unwrap();
+    // A Stop says more than anything that follows it.
+    f.workspace
+        .hold_chat_handover(&id, HandoverWait::Failed, None)
+        .unwrap();
+    released(&mut f, &id);
+
+    assert_eq!(waits(&f, &id), Some(HandoverWait::Stopped));
+    assert!(f.workspace.chat_handover_to_claim(&id).unwrap().is_none());
+    f.workspace.start_chat_handover(&id).unwrap();
+    claim(&mut f, &id, "claim");
+}
+
+#[test]
+fn taking_over_now_stops_waiting_for_the_turn() {
+    let mut f = fixture();
+    running(&mut f);
+    let id = send(&mut f, "one");
+
+    let handover = f.workspace.take_over_chat_now(&id).unwrap();
+
+    assert_eq!(handover.timing, HandoverTiming::Stop);
+    assert_eq!(handover.waits, None);
+    assert_eq!(handover.phase, HandoverPhase::Waiting);
+}
+
+#[test]
+fn a_message_left_when_ticketd_closed_needs_a_click() {
+    let mut f = fixture();
+    running(&mut f);
+    let id = send(&mut f, "one");
+
+    f.workspace = Workspace::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+    f.workspace.reopen_chat_handovers().unwrap();
+
+    assert_eq!(waits(&f, &id), Some(HandoverWait::Reopened));
+    released(&mut f, &id);
+    assert!(f.workspace.chat_handover_to_claim(&id).unwrap().is_none());
+    assert!(f.history().is_empty(), "nothing was sent by itself");
+}
+
+#[test]
+fn a_message_taken_back_returns_as_it_was_and_not_once_it_was_sent() {
+    let mut f = fixture();
+    f.said(None, "Fix the retry", "ordinary");
+    let to = to_agent(&f.reviewer);
+    let preview = f
+        .workspace
+        .preview_chat_handover(&f.chat, &to, &[], WORDS)
+        .unwrap();
+    let excerpt = preview.brief.sections[0].id.clone();
+    let mut sent = message(&f, "one");
+    sent.edits = vec![BriefEdit::Text {
+        id: excerpt,
+        text: "Narrowed goal".into(),
+    }];
+    let id = f.workspace.send_chat_handover(&sent).unwrap().id;
+
+    let taken = f.workspace.take_back_chat_handover(&id).unwrap();
+
+    assert_eq!(taken.text, WORDS);
+    assert_eq!(taken.files, [file("notes.txt")]);
+    assert_eq!(taken.edits, sent.edits);
+    assert_eq!(taken.to.agent_id, to.agent_id);
+    assert_eq!(f.workspace.open_chat_handover(&f.chat).unwrap(), None);
+
+    let id = send(&mut f, "two");
+    f.workspace.record_chat_release(&id).unwrap();
+    claim(&mut f, &id, "claim");
+    assert!(f.workspace.take_back_chat_handover(&id).is_err());
+    assert_eq!(f.phase(&id), HandoverPhase::Starting);
+}
+
+#[test]
+fn messages_written_after_sending_follow_the_opening_in_order() {
+    let mut f = fixture();
+    running(&mut f);
+    let id = send(&mut f, "one");
+    let first = queued(&mut f, "first", "Then the totals.");
+    let second = queued(&mut f, "second", "Then the logs.");
+    assert_eq!(
+        f.workspace.chat_handover_behind(&id).unwrap(),
+        [first.clone(), second.clone()]
+    );
+    released(&mut f, &id);
+
+    let opening = claim(&mut f, &id, "claim");
+
+    let place = |f: &Fixture, message: &str| -> i64 {
+        f.database()
+            .query_row(
+                "SELECT position FROM chat_messages WHERE id = ?1",
+                [message],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    assert!(place(&f, &opening) < place(&f, &first));
+    assert!(place(&f, &first) < place(&f, &second));
+}
+
+#[test]
+fn a_restored_backup_and_an_export_leave_the_message_out() {
+    let mut f = fixture();
+    let mut sent = message(&f, "one");
+    sent.text = "zz-draft-words".to_owned();
+    f.workspace.send_chat_handover(&sent).unwrap();
+    let backup = f.dir.path().join("backup.sqlite3");
+    f.workspace.backup(&backup).unwrap();
+    assert!(
+        !f.workspace
+            .export()
+            .unwrap()
+            .to_string()
+            .contains("zz-draft-words")
+    );
+
+    let target = f.dir.path().join("restored.sqlite3");
+    Workspace::restore(&target, &backup).unwrap();
+    f.workspace = Workspace::open(&target).unwrap();
+
+    assert_eq!(f.workspace.open_chat_handover(&f.chat).unwrap(), None);
+    assert!(f.workspace.chat_queue(&f.chat).unwrap().is_empty());
+}
+
+#[test]
+fn setting_a_handoff_aside_lets_its_files_go() {
+    let mut f = fixture();
+    let id = send(&mut f, "one");
+    f.workspace.record_chat_release(&id).unwrap();
+    let message = claim(&mut f, &id, "claim");
+    f.workspace
+        .record_chat_dispatch(
+            &f.chat,
+            &message,
+            "opening",
+            ChatDispatch::Direct(ChatSubmissionIntent::NewTurn),
+            None,
+        )
+        .unwrap();
+    f.observe(vec![ChatObservation::SubmissionUncertain {
+        attempt_id: "opening".into(),
+        detail: None,
+    }]);
+    f.workspace.set_aside_chat_handover(&id).unwrap();
+    assert_eq!(names(&f, &id), ["notes.txt"], "not before it ends");
+
+    f.workspace.record_chat_release(&id).unwrap();
+    let ended = f.workspace.finish_set_aside_chat_handover(&id).unwrap();
+
+    assert_eq!(ended.phase, HandoverPhase::SetAside);
+    assert!(names(&f, &id).is_empty());
+}
+
+#[test]
+fn an_accepted_message_keeps_no_files_of_its_own() {
+    let mut f = fixture();
+    let id = send(&mut f, "one");
+    f.workspace.record_chat_release(&id).unwrap();
+    let message = claim(&mut f, &id, "claim");
+    f.workspace
+        .record_chat_dispatch(
+            &f.chat,
+            &message,
+            "opening",
+            ChatDispatch::Direct(ChatSubmissionIntent::NewTurn),
+            None,
+        )
+        .unwrap();
+    f.observe(vec![acknowledged("opening")]);
+
+    assert_eq!(f.phase(&id), HandoverPhase::Accepted);
+    assert!(names(&f, &id).is_empty());
+}
+
+#[test]
+fn the_review_says_how_the_outgoing_side_ended() {
+    let mut f = fixture();
+    assert_eq!(f.workspace.chat_outgoing_end(&f.chat).unwrap(), None);
+    for (turn, state, problem, end) in [
+        ("a", ChatTurnState::Completed, None, OutgoingEnd::Finished),
+        ("b", ChatTurnState::Interrupted, None, OutgoingEnd::Stopped),
+        (
+            "c",
+            ChatTurnState::Failed,
+            Some("other"),
+            OutgoingEnd::Failed,
+        ),
+        (
+            "d",
+            ChatTurnState::Failed,
+            Some("quota_exhausted"),
+            OutgoingEnd::Limit,
+        ),
+        ("e", ChatTurnState::Unknown, None, OutgoingEnd::Lost),
+    ] {
+        f.observe(vec![started(turn)]);
+        assert_eq!(f.workspace.chat_outgoing_end(&f.chat).unwrap(), None);
+        f.observe(vec![ChatObservation::TurnEnded {
+            turn_id: turn.into(),
+            state,
+            detail: None,
+            problem: problem.map(str::to_owned),
+            problem_resets_at: None,
+            ending: None,
+        }]);
+        assert_eq!(f.workspace.chat_outgoing_end(&f.chat).unwrap(), Some(end));
+    }
+}

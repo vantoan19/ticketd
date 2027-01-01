@@ -424,6 +424,13 @@ impl AdviceCoordinator {
 impl ChatHost {
     /// The person's Stop also takes over a running Automation.
     pub async fn stop(&self, lead: &str) -> Result<(), HostError> {
+        // Noted before anything is stopped, so no step sends past it.
+        let held = self.advice_stops().held(lead).map(str::to_owned);
+        if let Some(handover) = held {
+            self.inner_lifecycle()
+                .handovers
+                .person_stopped(lead, &handover);
+        }
         let stopped = self.stop_with_advisers(lead, self.stop_one(lead)).await;
         self.cancel_stopped_handover(lead).await;
         stopped

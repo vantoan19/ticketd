@@ -305,7 +305,7 @@ fn stop(connection: &Connection, request_id: &str) -> Result<(), Error> {
 pub(crate) fn cancelled(connection: &Connection, chat_id: &str) -> Result<(), Error> {
     let stopped_since: Option<String> = connection
         .prepare_cached(
-            "SELECT CASE timing WHEN 'stop' THEN started_at END FROM chat_handovers
+            "SELECT CASE timing WHEN 'stop' THEN COALESCE(stop_at, started_at) END FROM chat_handovers
              WHERE chat_id = ?1 ORDER BY rowid DESC LIMIT 1",
         )?
         .query_row([chat_id], |row| row.get(0))
@@ -337,7 +337,7 @@ pub(crate) fn accepted(
         Option<String>,
     ) = connection.query_row(
         "SELECT chat_id, claim_request_id, from_agent_id, to_agent_id,
-                CASE timing WHEN 'stop' THEN started_at END
+                CASE timing WHEN 'stop' THEN COALESCE(stop_at, started_at) END
          FROM chat_handovers WHERE id = ?1",
         [handover_id],
         |row| {

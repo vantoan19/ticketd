@@ -181,7 +181,7 @@ impl HandoverBrief {
 
 /// One change the person makes to the brief.
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum BriefEdit {
     Text { id: String, text: String },
@@ -752,6 +752,45 @@ fn saved_edits(connection: &Connection, handover_id: &str) -> Result<Edits, Erro
         .unwrap_or_default())
 }
 
+/// The excerpts the person changed or included.
+pub(super) fn chosen(connection: &Connection, handover_id: &str) -> Result<HashSet<String>, Error> {
+    Ok(saved_edits(connection, handover_id)?
+        .into_iter()
+        .filter(|(_, edit)| edit.text.is_some() || edit.included == Some(true))
+        .map(|(id, _)| id)
+        .collect())
+}
+
+/// The saved edits as changes that can be replayed onto another handover. Words that
+/// were written for a source that has since changed are not among them.
+pub(super) fn saved_as_changes(
+    workspace: &Workspace,
+    handover_id: &str,
+) -> Result<Vec<BriefEdit>, Error> {
+    let brief = workspace.brief(handover_id)?;
+    let current = |id: &str| {
+        brief
+            .sections
+            .iter()
+            .chain(brief.left_out.iter().map(|left| &left.section))
+            .find(|section| section.id == id)
+    };
+    let mut changes = Vec::new();
+    for (id, edit) in saved_edits(&workspace.connection, handover_id)? {
+        match edit.included {
+            Some(true) => changes.push(BriefEdit::Include { id: id.clone() }),
+            Some(false) => changes.push(BriefEdit::Remove { id: id.clone() }),
+            None => {}
+        }
+        if let Some(text) = edit.text
+            && current(&id).is_some_and(|section| !section.changed)
+        {
+            changes.push(BriefEdit::Text { id, text });
+        }
+    }
+    Ok(changes)
+}
+
 /// Where the conversation since the last accepted handoff begins; 0 without one.
 /// Earlier conversation is never offered again from before it.
 pub(crate) fn since_handover(connection: &Connection, chat_id: &str) -> Result<i64, Error> {
@@ -966,68 +1005,80 @@ impl Workspace {
                     "This handoff can no longer be changed. Its excerpts stay as they were.",
                 ));
             }
-            for change in changes {
-                let brief = workspace.brief(handover_id)?;
-                let mut edits = saved_edits(&workspace.connection, handover_id)?;
-                let (BriefEdit::Text { id, .. }
-                | BriefEdit::Remove { id }
-                | BriefEdit::Include { id }
-                | BriefEdit::Undo { id }) = change;
-                if matches!(change, BriefEdit::Undo { .. }) {
-                    edits.remove(id);
-                } else {
-                    let shown = brief
-                        .sections
-                        .iter()
-                        .map(|section| (section, None))
-                        .chain(
-                            brief
-                                .left_out
-                                .iter()
-                                .map(|left| (&left.section, Some(left.why))),
-                        )
-                        .find(|(section, _)| section.id == *id);
-                    let Some((section, why)) = shown else {
-                        return Err(invalid("that excerpt is no longer part of the handoff"));
-                    };
-                    if matches!(why, Some(BriefOmission::NotCopied | BriefOmission::Gone)) {
-                        return Err(invalid("that excerpt cannot be sent along"));
-                    }
-                    let words = section.original.as_ref().unwrap_or(&section.body);
-                    let base = hash(&[words]);
-                    let edit = edits.entry(id.clone()).or_default();
-                    // Words saved for an earlier version of the source are dropped.
-                    if edit.base != base {
-                        edit.text = None;
-                        edit.base = base;
-                    }
-                    match change {
-                        BriefEdit::Text { text, .. } => {
-                            if chars(text) > EDIT_CHARS {
-                                return Err(invalid("That excerpt is too long."));
-                            }
-                            if text.trim().is_empty() {
-                                return Err(invalid("Remove the excerpt instead of emptying it."));
-                            }
-                            edit.text = Some(text.clone());
-                        }
-                        BriefEdit::Remove { .. } => edit.included = Some(false),
-                        _ => edit.included = Some(true),
-                    }
-                }
-                workspace.connection.execute(
-                    "INSERT INTO chat_handover_briefs (handover_id, chat_id, edits)
-                     VALUES (?1, ?2, ?3)
-                     ON CONFLICT (handover_id) DO UPDATE SET edits = excluded.edits",
-                    params![
-                        handover_id,
-                        handover.chat_id,
-                        serde_json::to_string(&edits)?
-                    ],
-                )?;
-            }
+            workspace.change_brief(&handover, changes)?;
             workspace.brief(handover_id)
         })
+    }
+
+    /// Replays changes onto the excerpts inside the caller's write.
+    pub(super) fn change_brief(
+        &mut self,
+        handover: &ChatHandover,
+        changes: &[BriefEdit],
+    ) -> Result<(), Error> {
+        let handover_id = handover.id.as_str();
+        let workspace = self;
+        for change in changes {
+            let brief = workspace.brief(handover_id)?;
+            let mut edits = saved_edits(&workspace.connection, handover_id)?;
+            let (BriefEdit::Text { id, .. }
+            | BriefEdit::Remove { id }
+            | BriefEdit::Include { id }
+            | BriefEdit::Undo { id }) = change;
+            if matches!(change, BriefEdit::Undo { .. }) {
+                edits.remove(id);
+            } else {
+                let shown = brief
+                    .sections
+                    .iter()
+                    .map(|section| (section, None))
+                    .chain(
+                        brief
+                            .left_out
+                            .iter()
+                            .map(|left| (&left.section, Some(left.why))),
+                    )
+                    .find(|(section, _)| section.id == *id);
+                let Some((section, why)) = shown else {
+                    return Err(invalid("that excerpt is no longer part of the handoff"));
+                };
+                if matches!(why, Some(BriefOmission::NotCopied | BriefOmission::Gone)) {
+                    return Err(invalid("that excerpt cannot be sent along"));
+                }
+                let words = section.original.as_ref().unwrap_or(&section.body);
+                let base = hash(&[words]);
+                let edit = edits.entry(id.clone()).or_default();
+                // Words saved for an earlier version of the source are dropped.
+                if edit.base != base {
+                    edit.text = None;
+                    edit.base = base;
+                }
+                match change {
+                    BriefEdit::Text { text, .. } => {
+                        if chars(text) > EDIT_CHARS {
+                            return Err(invalid("That excerpt is too long."));
+                        }
+                        if text.trim().is_empty() {
+                            return Err(invalid("Remove the excerpt instead of emptying it."));
+                        }
+                        edit.text = Some(text.clone());
+                    }
+                    BriefEdit::Remove { .. } => edit.included = Some(false),
+                    _ => edit.included = Some(true),
+                }
+            }
+            workspace.connection.execute(
+                "INSERT INTO chat_handover_briefs (handover_id, chat_id, edits)
+                     VALUES (?1, ?2, ?3)
+                     ON CONFLICT (handover_id) DO UPDATE SET edits = excluded.edits",
+                params![
+                    handover_id,
+                    handover.chat_id,
+                    serde_json::to_string(&edits)?
+                ],
+            )?;
+        }
+        Ok(())
     }
 
     fn brief_chat<'a>(&'a self, handover: &'a ChatHandover) -> Result<Chat<'a>, Error> {

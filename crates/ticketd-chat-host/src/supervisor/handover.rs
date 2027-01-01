@@ -4,7 +4,9 @@
 
 use std::sync::Arc;
 
-use ticketd_core::{ChatReleaseRecords, ChatSessionOrigin, Error, HandoverPhase, HandoverTarget};
+use ticketd_core::{
+    ChatReleaseRecords, ChatSessionOrigin, Error, HandoverPhase, HandoverTarget, HandoverWait,
+};
 use tokio::time::{Instant, timeout};
 
 use super::background_tasks::{TaskStop, ask_task_stops, task_label};
@@ -12,12 +14,12 @@ use super::{
     Command, DispatchProgress, Done, INTERRUPT_TIMEOUT, QUEUE_READ_RETRY, Reply, StopState,
     Supervisor,
 };
-use crate::handover::{CLOSED_BEFORE_SENT, STOPPED_BEFORE_SENT, destination_name};
+use crate::handover::destination_name;
 use crate::host::{HostLifecycle, is_refusal};
 use crate::turn_ending::StopReason;
 use crate::{
-    HostError, InterruptOutcome, InterruptRequest, OutstandingKind, OutstandingWork, Release,
-    SessionStart, StartSettings,
+    HostError, InterruptOutcome, InterruptRequest, OutstandingKind, OutstandingWork, Problem,
+    ProblemKind, Release, SessionStart, StartSettings,
 };
 
 mod recovery;
@@ -45,7 +47,7 @@ pub(super) struct HandoverOpening {
     pub(super) attempt: Option<String>,
     /// The Chat's Stops when the person continued.
     pub(super) stop_epoch: u64,
-    reason: Option<String>,
+    reason: Option<(HandoverWait, Option<String>)>,
     chat_id: String,
     lifecycle: Arc<HostLifecycle>,
 }
@@ -56,12 +58,8 @@ impl Drop for HandoverOpening {
         if self.attempt.is_some() {
             signals.look_at(&self.chat_id);
         } else {
-            let reason = self.reason.take();
-            signals.never_sent(
-                &self.chat_id,
-                &self.handover_id,
-                reason.unwrap_or_else(|| CLOSED_BEFORE_SENT.to_owned()),
-            );
+            let (why, sentence) = self.reason.take().unwrap_or((HandoverWait::Reopened, None));
+            signals.never_sent(&self.chat_id, &self.handover_id, why, sentence);
         }
     }
 }
@@ -107,10 +105,6 @@ pub(super) struct Watch {
     /// What the last release named, for views.
     pub(super) outstanding: Vec<OutstandingWork>,
     pub(super) opening: Option<HandoverOpening>,
-    /// The handover this supervisor was asked to open a destination for, so a Stop
-    /// during it is not about outgoing work. It outlives `opening`; a later handover
-    /// of the same Chat has another ID.
-    opens_for: Option<String>,
     /// The Turn was asked to stop by itself or for the handover: its end says nothing
     /// about the sub-agents that run beside it, which end when the Harness says so.
     pub(super) leaves_helpers: bool,
@@ -128,7 +122,6 @@ impl Supervisor {
             return;
         }
         if self.handover.opening.is_none() {
-            self.handover.opens_for = Some(request.handover_id.clone());
             self.permissions.start_with(start_picks(&request.to));
             self.handover.opening = Some(HandoverOpening {
                 name: destination_name(&request.to),
@@ -141,7 +134,7 @@ impl Supervisor {
                 lifecycle: Arc::clone(&self.lifecycle),
             });
             if self.lifecycle.advice_stops().epoch(&self.chat_id) != request.stop_epoch {
-                self.end_opening(STOPPED_BEFORE_SENT);
+                self.end_opening(HandoverWait::Stopped, None);
             }
         }
         let _ = reply.send(Ok(()));
@@ -157,9 +150,9 @@ impl Supervisor {
 
     /// The message will not be tried, for this reason. One already tried is left to its
     /// delivery evidence.
-    pub(super) fn end_opening(&mut self, reason: &str) {
+    pub(super) fn end_opening(&mut self, why: HandoverWait, sentence: Option<String>) {
         if let Some(mut opening) = self.handover.opening.take_if(|o| o.attempt.is_none()) {
-            opening.reason = Some(reason.to_owned());
+            opening.reason = Some((why, sentence));
         }
     }
 
@@ -167,7 +160,19 @@ impl Supervisor {
     pub(super) fn fail_opening(&mut self, detail: &str) {
         if let Some(opening) = &self.handover.opening {
             let reason = format!("{} couldn't start: {detail}", opening.name);
-            self.end_opening(&reason);
+            self.end_opening(HandoverWait::Refused, Some(reason));
+        }
+    }
+
+    /// The destination's start failed. A sign-in it lacks is the person's to fix first.
+    pub(super) fn fail_opening_with(&mut self, problem: &Problem) {
+        if matches!(
+            problem.kind,
+            ProblemKind::LoginRequired | ProblemKind::NotInstalled
+        ) {
+            self.end_opening(HandoverWait::SignIn, Some(problem.message.clone()));
+        } else {
+            self.fail_opening(&problem.message);
         }
     }
 
@@ -219,7 +224,7 @@ impl Supervisor {
                     .as_ref()
                     .is_some_and(|opening| opening.stop_epoch != stops)
                 {
-                    self.end_opening(STOPPED_BEFORE_SENT);
+                    self.end_opening(HandoverWait::Stopped, None);
                 }
                 self.fail_opening("ticketd could not send the message.");
             }
@@ -321,19 +326,18 @@ impl Supervisor {
         }
     }
 
-    /// Noted before a Stop: one that arrives while the handover still waits for work
-    /// to end cancels it. In review there is nothing to stop, and the review stays.
+    /// Noted before a Stop: a message that waits to be sent then waits for the
+    /// person's click instead.
     pub(super) fn note_stop_for_handover(&self) {
         let stops = self.lifecycle.advice_stops();
         let Some(handover) = stops.held(&self.chat_id).map(str::to_owned) else {
             return;
         };
         drop(stops);
-        if self.working() && self.handover.opens_for.as_ref() != Some(&handover) {
-            self.lifecycle
-                .handovers
-                .person_stopped(&self.chat_id, &handover);
-        }
+        self.lifecycle
+            .handovers
+            .person_stopped(&self.chat_id, &handover);
+        self.lifecycle.handovers.look_at(&self.chat_id);
     }
 
     /// The Turn alone: its sub-agents and background tasks run on, each to be stopped

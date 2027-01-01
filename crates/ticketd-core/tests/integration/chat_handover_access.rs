@@ -7,10 +7,13 @@ use rusqlite::{Connection, params};
 use serde_json::json;
 use ticketd_core::{
     AgentChanges, AgentHarness, BeginHandover, ChatLink, ChatLinkKind, ContinueHandover, Error,
-    HandoverPhase, HandoverTiming, HandoverTo, NewChat, RunsWith, TicketPatch, Workspace,
+    HandoverPhase, HandoverTiming, HandoverTo, HandoverWait, NewChat, RunsWith, TicketPatch,
+    Workspace,
     connector_calls::{KindChoice, ReviewedConnectorTool, ToolChoice, ToolKindChoices},
     connector_setup::ToolKind,
 };
+
+use crate::chat_handover_continue::claim_of;
 
 const SERVICE: &str = "development";
 
@@ -117,35 +120,28 @@ impl Fixture {
     }
 
     fn request(&mut self) -> ContinueHandover {
-        let saved = self
-            .workspace
-            .save_chat_handover_draft(&self.handover, "Check duplicate charges.")
-            .unwrap();
-        ContinueHandover {
-            draft_revision: saved.draft_revision,
-            handover_id: self.handover.clone(),
-            request_id: "continue".into(),
-            text: "Check duplicate charges.".into(),
-            seen: self
-                .workspace
-                .chat_handover_review(&self.handover)
-                .unwrap()
-                .parts,
-            ..ContinueHandover::default()
-        }
+        let database = database(self);
+        claim_of(
+            &mut self.workspace,
+            &database,
+            &self.handover,
+            "continue",
+            "Check duplicate charges.",
+        )
     }
 
-    /// The list reads differently after `change`, and Continue is refused.
-    fn refused_after(&mut self, change: impl FnOnce(&mut Self)) {
+    /// The list reads differently after `change`, and the claim waits for the person.
+    fn refused_after(&mut self, why: HandoverWait, change: impl FnOnce(&mut Self)) {
         let request = self.request();
         let before = self.version();
         let binding = self.workspace.chat_binding(&self.chat).unwrap();
         change(self);
         assert_ne!(self.version(), before);
-        assert!(matches!(
-            self.workspace.claim_chat_handover(&request),
-            Err(Error::HandoverChanged { .. })
-        ));
+        let refused = self.workspace.claim_chat_handover(&request);
+        assert!(
+            matches!(&refused, Err(Error::HandoverWaits { why: named, .. }) if *named == why),
+            "{refused:?}"
+        );
         assert_eq!(self.workspace.chat_binding(&self.chat).unwrap(), binding);
         assert_eq!(
             self.workspace.chat_handover(&self.handover).unwrap().phase,
@@ -246,35 +242,29 @@ fn tools_of_one_kind_with_different_choices_read_as_mixed() {
 }
 
 #[test]
-fn a_link_added_stops_continue() {
-    let mut f = fixture();
-    let other = f.workspace.create_plan("Later").unwrap().id;
-    f.refused_after(|f| {
+fn a_link_added_or_removed_afterwards_stops_nothing() {
+    for added in [true, false] {
+        let mut f = fixture();
+        let other = f.workspace.create_plan("Later").unwrap().id;
+        let plan = if added { other } else { f.plan.clone() };
+        let request = f.request();
         f.workspace
-            .set_chat_link(&f.chat, link(ChatLinkKind::Plan, &other), true)
+            .set_chat_link(&f.chat, link(ChatLinkKind::Plan, &plan), added)
             .unwrap();
-    });
-}
-
-#[test]
-fn a_link_removed_stops_continue() {
-    let mut f = fixture();
-    f.refused_after(|f| {
-        let plan = f.plan.clone();
-        f.workspace
-            .set_chat_link(&f.chat, link(ChatLinkKind::Plan, &plan), false)
-            .unwrap();
-    });
+        f.workspace.claim_chat_handover(&request).unwrap();
+    }
 }
 
 #[test]
 fn a_folder_that_is_gone_or_replaced_stops_continue() {
     let mut f = fixture();
-    f.refused_after(|f| std::fs::remove_dir_all(f.folder.path()).unwrap());
+    f.refused_after(HandoverWait::Folder, |f| {
+        std::fs::remove_dir_all(f.folder.path()).unwrap();
+    });
 
     let mut f = fixture();
     let other = tempfile::tempdir().unwrap();
-    f.refused_after(|f| {
+    f.refused_after(HandoverWait::Folder, |f| {
         f.workspace
             .set_chat_execution_folder(&f.chat, &other.path().to_string_lossy(), false)
             .unwrap();
@@ -285,13 +275,15 @@ fn a_folder_that_is_gone_or_replaced_stops_continue() {
 fn a_service_choice_changed_stops_continue() {
     let mut f = fixture();
     f.choose("read_note", ToolChoice::Ask);
-    f.refused_after(|f| f.choose("read_note", ToolChoice::Block));
+    f.refused_after(HandoverWait::Changed, |f| {
+        f.choose("read_note", ToolChoice::Block);
+    });
 }
 
 #[test]
 fn a_new_tool_that_waits_for_a_review_stops_continue() {
     let mut f = fixture();
-    f.refused_after(|f| {
+    f.refused_after(HandoverWait::Changed, |f| {
         f.workspace
             .review_connector_tools(
                 SERVICE,
@@ -397,18 +389,15 @@ fn a_record_left_out_is_not_sent_and_stays_linked_and_open_to_the_next_agent() {
     assert_eq!(linked, [f.plan.clone(), f.ticket.clone()]);
 }
 
-/// The parts Continue names after `change` made to what was on the screen.
-fn named_after(change: impl FnOnce(&mut Fixture)) -> Vec<String> {
+/// Why the claim waits after `change` made to what the person agreed to.
+fn waits_after(change: impl FnOnce(&mut Fixture)) -> Option<HandoverWait> {
     let mut f = fixture();
     f.choose("read_note", ToolChoice::Allow);
     let request = f.request();
     change(&mut f);
     match f.workspace.claim_chat_handover(&request) {
-        Ok(_) => Vec::new(),
-        Err(Error::HandoverChanged { mut changed }) => {
-            changed.sort();
-            changed
-        }
+        Ok(_) => None,
+        Err(Error::HandoverWaits { why, .. }) => Some(why),
         Err(other) => panic!("{other}"),
     }
 }
@@ -446,72 +435,49 @@ fn move_folder(f: &mut Fixture) {
 }
 
 #[test]
-fn continue_names_each_part_that_changed_since_it_was_read() {
-    let defaults = |f: &Fixture| format!("agent:{}:defaults", agent_of(f));
-    let mut role = String::new();
-    let changed = named_after(|f| {
-        role = defaults(f);
-        instruct(f);
-    });
-    assert_eq!(changed, [role]);
+fn only_what_was_agreed_to_can_make_the_message_wait() {
+    use HandoverWait::{Changed, Folder};
 
-    assert_eq!(
-        named_after(|f| {
+    let set = |column: &'static str| {
+        move |f: &mut Fixture| {
             database(f)
-                .execute("UPDATE chat_handovers SET to_model = 'another'", [])
+                .execute(
+                    &format!("UPDATE chat_handovers SET {column} = 'another'"),
+                    [],
+                )
+                .unwrap();
+        }
+    };
+    assert_eq!(waits_after(set("to_account")), Some(Changed));
+    assert_eq!(waits_after(move_folder), Some(Folder));
+    assert_eq!(
+        waits_after(|f| f.choose("read_note", ToolChoice::Block)),
+        Some(Changed)
+    );
+
+    // What the next Agent reads afresh is no change.
+    assert_eq!(waits_after(instruct), None);
+    assert_eq!(waits_after(set("to_model")), None);
+    assert_eq!(
+        waits_after(|f| {
+            f.workspace
+                .change_ticket(
+                    &f.reference,
+                    TicketPatch {
+                        title: Some("Renamed".into()),
+                        ..TicketPatch::default()
+                    },
+                )
                 .unwrap();
         }),
-        ["destination"]
+        None
     );
     assert_eq!(
-        named_after(|f| {
-            database(f)
-                .execute("UPDATE chat_handovers SET to_account = 'another'", [])
-                .unwrap();
-        }),
-        ["account"]
-    );
-    assert_eq!(named_after(move_folder), ["folder"]);
-    assert_eq!(
-        named_after(|f| f.choose("read_note", ToolChoice::Block)),
-        [format!("service:{SERVICE}")]
-    );
-
-    let mut expected = Vec::new();
-    let changed = named_after(|f| {
-        f.workspace
-            .change_ticket(
-                &f.reference,
-                TicketPatch {
-                    title: Some("Renamed".into()),
-                    ..TicketPatch::default()
-                },
-            )
-            .unwrap();
-        expected = vec![
-            format!("chat:{}:record:ticket:{}", f.chat, f.ticket),
-            format!("record:ticket:{}", f.ticket),
-        ];
-    });
-    assert_eq!(changed, expected);
-}
-
-#[test]
-fn two_changes_are_both_named_and_an_unrelated_one_is_not_a_change() {
-    let mut role = String::new();
-    let changed = named_after(|f| {
-        role = format!("agent:{}:defaults", agent_of(f));
-        instruct(f);
-        move_folder(f);
-    });
-    assert_eq!(changed, [role, "folder".to_owned()]);
-
-    assert_eq!(
-        named_after(|f| {
+        waits_after(|f| {
             f.workspace
                 .create_document(Some("Not linked here"), "Body")
                 .unwrap();
         }),
-        Vec::<String>::new()
+        None
     );
 }

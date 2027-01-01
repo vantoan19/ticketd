@@ -6,9 +6,11 @@ use rusqlite::{Connection, params};
 use ticketd_core::{
     AgentChanges, AgentHarness, BackgroundTaskKind, BeginHandover, BriefEdit, BriefKind,
     BriefOmission, ChatObservation, ChatOwner, ChatSessionOrigin, ChatSubmissionIntent,
-    ChatToolState, ChatTurnState, ContinueHandover, Error, HandoverBrief, HandoverTiming,
-    HandoverTo, MemoryScope, NewAgentMemory, NewChat, RunsWith, Workspace,
+    ChatToolState, ChatTurnState, HandoverBrief, HandoverTiming, HandoverTo, MemoryScope,
+    NewAgentMemory, NewChat, RunsWith, Workspace,
 };
+
+use crate::chat_handover_continue::{claim_of, write};
 
 struct Fixture {
     dir: tempfile::TempDir,
@@ -176,22 +178,18 @@ impl Fixture {
                 params![handover],
             )
             .unwrap();
-        let saved = self
-            .workspace
-            .save_chat_handover_draft(handover, instruction)
-            .unwrap();
-        let seen = self.workspace.chat_handover_review(handover).unwrap().parts;
+        let database = self.database();
+        let mut request = claim_of(
+            &mut self.workspace,
+            &database,
+            handover,
+            &format!("continue-{handover}"),
+            instruction,
+        );
+        request.left_out = left_out.to_vec();
         let message = self
             .workspace
-            .claim_chat_handover(&ContinueHandover {
-                handover_id: handover.to_owned(),
-                request_id: format!("continue-{handover}"),
-                text: instruction.to_owned(),
-                draft_revision: saved.draft_revision,
-                seen,
-                left_out: left_out.to_vec(),
-                ..ContinueHandover::default()
-            })
+            .claim_chat_handover(&request)
             .unwrap()
             .message_id
             .unwrap();
@@ -1069,9 +1067,7 @@ fn what_was_left_out_or_reworded_at_a_handoff_never_comes_back() {
     );
     f.edit(&first, BriefEdit::Remove { id: answer });
     let memory_section = format!("memory:{memory}");
-    f.workspace
-        .save_chat_handover_draft(&first, "Take the retry path")
-        .unwrap();
+    write(&f.database(), &first, "Take the retry path");
     let review = f.workspace.chat_handover_review(&first).unwrap();
     assert!(format!("{review:?}").contains("MEMORY-MARKER"));
 
@@ -1135,33 +1131,23 @@ fn a_memory_forgotten_before_or_during_the_review_goes_nowhere() {
             params![id],
         )
         .unwrap();
-    let saved = f
-        .workspace
-        .save_chat_handover_draft(&id, "Take the retry path")
-        .unwrap();
+    let database = f.database();
+    let request = claim_of(
+        &mut f.workspace,
+        &database,
+        &id,
+        "continue",
+        "Take the retry path",
+    );
     let read = f.workspace.chat_handover_review(&id).unwrap();
     assert!(!format!("{read:?}").contains("BEFORE-MARKER"));
     assert!(format!("{read:?}").contains("DURING-MARKER"));
 
+    // A forgotten fact is no change to wait for: it is just not sent.
     f.workspace.forget_agent_memory(&during).unwrap();
-    let request = |seen| ContinueHandover {
-        handover_id: id.clone(),
-        request_id: "continue".into(),
-        text: "Take the retry path".into(),
-        draft_revision: saved.draft_revision,
-        seen,
-        ..ContinueHandover::default()
-    };
-    // What was read is no longer what would be sent.
-    let refused = f.workspace.claim_chat_handover(&request(read.parts));
-    assert!(
-        matches!(refused, Err(Error::HandoverChanged { .. })),
-        "{refused:?}"
-    );
-    let again = f.workspace.chat_handover_review(&id).unwrap();
     let message = f
         .workspace
-        .claim_chat_handover(&request(again.parts))
+        .claim_chat_handover(&request)
         .unwrap()
         .message_id
         .unwrap();
@@ -1210,21 +1196,17 @@ fn a_file_left_out_is_neither_named_nor_copied_for_the_destination() {
             params![id],
         )
         .unwrap();
-    let saved = f
-        .workspace
-        .save_chat_handover_draft(&id, "Check duplicate charges.")
-        .unwrap();
-    let seen = f.workspace.chat_handover_review(&id).unwrap().parts;
+    let database = f.database();
+    let request = claim_of(
+        &mut f.workspace,
+        &database,
+        &id,
+        "continue",
+        "Check duplicate charges.",
+    );
     let message = f
         .workspace
-        .claim_chat_handover(&ContinueHandover {
-            handover_id: id.clone(),
-            request_id: "continue".into(),
-            text: "Check duplicate charges.".into(),
-            draft_revision: saved.draft_revision,
-            seen,
-            ..ContinueHandover::default()
-        })
+        .claim_chat_handover(&request)
         .unwrap()
         .message_id
         .unwrap();

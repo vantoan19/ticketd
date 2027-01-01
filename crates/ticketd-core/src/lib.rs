@@ -415,11 +415,11 @@ pub use chats::artifacts::{
 pub use chats::handover::{
     BeginHandover, BriefEdit, BriefKind, BriefOmission, BriefRoom, BriefSection, BriefSource,
     ChatHandover, ChatReleaseRecords, ChatResponsible, ContinueHandover, HandoverAccess,
-    HandoverBlocker, HandoverBlockerCode, HandoverBrief, HandoverDivider, HandoverDraft,
-    HandoverFolder, HandoverOutcome, HandoverPhase, HandoverReview, HandoverSection,
-    HandoverService, HandoverSide, HandoverSource, HandoverTarget, HandoverTiming, HandoverTo,
-    HandoverWorktree, HeldChatMessage, HeldMessageKind, LeftOut, OutgoingEnd, PartVersion,
-    ResponsibleAgent,
+    HandoverBlocker, HandoverBlockerCode, HandoverBrief, HandoverDivider, HandoverFolder,
+    HandoverGroup, HandoverOutcome, HandoverPhase, HandoverPreview, HandoverReview,
+    HandoverSection, HandoverSent, HandoverService, HandoverSide, HandoverSource, HandoverTarget,
+    HandoverTiming, HandoverTo, HandoverWait, HandoverWorktree, HeldChatMessage, HeldMessageKind,
+    LeftOut, OutgoingEnd, PartVersion, ResponsibleAgent, SendHandover, TakenBack,
 };
 pub use chats::journal::{
     ChatJournal, ChatJournalCutoff, JournaledChatBatch, SettledChatJournalCutoff,
@@ -552,9 +552,10 @@ pub enum Error {
     /// Carries the pending handover, so a caller can name it.
     #[error("A handoff is waiting in this Chat. Finish or cancel it first.")]
     ChatHandoverPending(String),
-    /// `changed` names the parts of the review that differ from what was read.
-    #[error("What would be sent has changed. Review the handoff again.")]
-    HandoverChanged { changed: Vec<String> },
+    /// A saved message cannot go on by itself: the host saves why. Only some
+    /// reasons carry a sentence for the person.
+    #[error("{message}")]
+    HandoverWaits { why: HandoverWait, message: String },
     /// A question, not a failure: ask, then send `restart_at` back as agreed.
     #[error("A restart is scheduled for this Chat. Confirm that it is cancelled first.")]
     RestartScheduled { restart_at: String },
