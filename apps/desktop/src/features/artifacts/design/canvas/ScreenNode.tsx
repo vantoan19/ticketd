@@ -392,14 +392,8 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
   );
 }
 
-/** A source is made anew each time: what it names is compared. */
-const same = (key: keyof ScreenData, a: unknown, b: unknown) =>
-  a === b ||
-  ((key === "source" || key === "earlier") &&
-    JSON.stringify(a) === JSON.stringify(b));
-
 export const ScreenNode = memo(ScreenNodeView, (before, after) =>
-  (Object.keys(after.data) as (keyof ScreenData)[]).every((key) =>
-    same(key, before.data[key], after.data[key]),
+  (Object.keys(after.data) as (keyof ScreenData)[]).every(
+    (key) => before.data[key] === after.data[key],
   ),
 );

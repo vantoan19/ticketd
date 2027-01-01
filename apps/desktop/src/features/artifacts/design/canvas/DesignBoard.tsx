@@ -66,7 +66,11 @@ import type { ScreenData } from "./ScreenNode";
 import { PicturePaneContext } from "./picture-pane";
 import { useCamera } from "./use-camera";
 import { useCanvasKeys } from "./use-canvas-keys";
-import type { PictureSource, ScreenPicture } from "./use-screen-picture";
+import type {
+  PictureSource,
+  ScreenPicture,
+  ScreenSource,
+} from "./use-screen-picture";
 import type { Unfinished } from "../work/use-unfinished";
 import "./canvas.css";
 
@@ -441,6 +445,16 @@ export function DesignBoard({
   const kept = rest ? visible(rest, laid.screens, size, 1) : null;
   const shown = rest ? visible(rest, laid.screens, size, 0) : null;
   const ready = (id: string) => frameStateOf(id) === "ready";
+  // A screen is drawn again when its data changes, so the same source is the
+  // same object each time.
+  const [sources] = useState(() => new Map<string, ScreenSource>());
+  const one = (source: ScreenSource | null) => {
+    if (!source) return null;
+    const name = JSON.stringify(source);
+    const held = sources.get(name) ?? source;
+    sources.set(name, held);
+    return held;
+  };
   /** What stands for a screen, and whether its page runs when it is near. */
   const standsFor = (id: string): ScreenPicture & { state: FrameState } => {
     // What an Agent wrote and has not saved is drawn from what it handed over.
@@ -553,8 +567,8 @@ export function DesignBoard({
           : null,
       width: widthOf(id, item.screen.width),
       live: live.has(id),
-      source,
-      earlier: made ? earlier : null,
+      source: one(source),
+      earlier: made ? one(earlier) : null,
       handed: !!made,
       unseen: unseen.has(id),
       liveKey: made
