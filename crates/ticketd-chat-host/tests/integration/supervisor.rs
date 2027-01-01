@@ -29,6 +29,7 @@ use ticketd_chat_host::{
     PlanStep, PlanStepStatus, Setting, SettingChange, SettingChangeState, SettingKey,
     SettingOption, SettingOutcome, StartSettings,
 };
+use ticketd_core::today::PlanningHelper;
 use ticketd_core::{
     AgentChanges, AutomationAgentSettings, AutomationAgentTools, AutomationDefinition,
     CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAttachmentContent, ChatDelivery, ChatDeliveryDecision,
@@ -3204,6 +3205,67 @@ async fn an_automation_command_identifies_the_saved_agent_and_run() {
         .await;
     assert!(matches!(run.await.unwrap(), Ok(TurnEnd::Finished)));
     assert_eq!(caller.check(), Err(CallerError::Inactive));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_planning_turn_reaches_its_agent_with_no_run_behind_it() {
+    for adapter in [FakeAdapter::claude(), FakeAdapter::codex()] {
+        let fixture = Fixture::new(adapter);
+        let harness = fixture.fake.harness().key.as_str().to_owned();
+        let mut core = fixture.core();
+        let chat = core
+            .planning_chat(
+                "2026-12-29".parse().unwrap(),
+                &PlanningHelper::App {
+                    id: harness.clone(),
+                },
+                NewChat {
+                    title: None,
+                    harness,
+                    execution_folder: fixture._dir.path().to_string_lossy().into_owned(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap()
+            .id;
+        let claim = core.begin_planning_turn(&chat).unwrap();
+        let mut run = tokio::spawn({
+            let host = fixture.host.clone();
+            async move {
+                let planning = Unattended {
+                    run_id: claim,
+                    agent: None,
+                    model: None,
+                    tools: AutomationAgentTools {
+                        read_files: false,
+                        edit_files: false,
+                        run_commands: false,
+                        any_command: false,
+                        allowed_commands: Vec::new(),
+                        use_web: false,
+                    },
+                    turn_limit: 12,
+                };
+                host.run_unattended(
+                    &chat,
+                    "Suggest three things",
+                    planning,
+                    Duration::from_secs(180),
+                )
+                .await
+            }
+        });
+        let sent = tokio::select! {
+            sent = fixture.wait_for_submissions(1) => sent,
+            ended = &mut run => panic!("it ended before reaching its Agent: {ended:?}"),
+        };
+        assert!(sent[0].text.ends_with("Suggest three things"));
+        fixture
+            .emit(turn_ended(turn_1(), TurnOutcome::Completed))
+            .await;
+        assert!(matches!(run.await.unwrap(), Ok(TurnEnd::Finished)));
+    }
 }
 
 #[tokio::test(start_paused = true)]
