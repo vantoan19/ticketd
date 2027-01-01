@@ -10,7 +10,7 @@ import {
   zoomTo,
 } from "./camera";
 
-/** The canvas of v9's window: 1440 by 900 less the sidebar and header. */
+/** The canvas in a window of 1440 by 900, less the sidebar and header. */
 const size = { width: 1181, height: 820 };
 const col = (at: number) => at * 470;
 const screens = [
@@ -32,7 +32,7 @@ const screens = [
 const titles = [{ id: "buy", title: "Buy", x: 0, y: -20 }];
 
 describe("the camera over a Design", () => {
-  it("fits everything and its titles as v9 does, at 36%", () => {
+  it("fits everything and its titles, at 36%", () => {
     const view = fitAll(screens, titles, size);
     expect(Math.round(view.z * 100)).toBe(36);
     // Centered in the room the field leaves free.
@@ -156,7 +156,7 @@ it("keeps the open screen out from under a panel", () => {
   expect(right(beside)).toBeLessThanOrEqual(size.width - PANEL_ROOM);
 });
 
-describe("the open screen in a small window (canvas v9 at 480 by 600)", () => {
+describe("the open screen in a small window of 480 by 600", () => {
   const window = { width: 480, height: 520 };
   const row = [0, 1, 2].map((at) => ({
     id: `s${at}`,

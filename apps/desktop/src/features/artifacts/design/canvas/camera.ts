@@ -1,6 +1,5 @@
 /**
  * The view onto the canvas: a canvas point `p` is drawn at `p * z + (x, y)`.
- * Distances are those of canvas v9.
  */
 import type { PlacedTitle, Rect } from "./arrange";
 
