@@ -1,6 +1,10 @@
-/** The field's place at the bottom of the canvas. */
-import { useContext, useEffect } from "react";
+/** The field's place: at the bottom of the canvas, or at the end of the conversation. */
+import { useContext, useEffect, useLayoutEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import { PreviewDiscussionContext } from "../../preview-discussion";
+import { TIGHT } from "../canvas/camera";
 import { useChangesLine } from "../changes/use-changes-line";
+import { useElementSize } from "../use-design";
 import { BesideChatContext } from "./beside";
 import { CommentField } from "./CommentField";
 import { CommentsContext } from "./context";
@@ -20,18 +24,35 @@ export function FieldSlot() {
   const comments = useContext(CommentsContext);
   const inChat = !!useContext(BesideChatContext);
   const sendAll = comments?.sendAll;
+  // One field, moved between the canvas and the conversation with all it holds.
+  const place = useContext(PreviewDiscussionContext)?.fieldPlace ?? null;
+  const [host] = useState(() => {
+    const element = document.createElement("div");
+    element.className = "design-field-host";
+    return element;
+  });
+  const [own, setOwn] = useState<HTMLDivElement | null>(null);
+  const target = place ?? own;
+  useLayoutEffect(() => {
+    if (!target) return;
+    target.append(host);
+    // Opening the conversation, you write at its end.
+    if (target === place)
+      host.querySelector("textarea")?.focus({ preventScroll: true });
+    return () => host.remove();
+  }, [target, place, host]);
+  const viewer = own?.closest(".design-viewer") ?? null;
+  const { width } = useElementSize(viewer as HTMLElement | null);
+  const tight = !place && width > 0 && width < TIGHT;
   // Letters typed on the canvas are words for the field.
   useEffect(() => {
     const letters = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.defaultPrevented || !/^\p{L}$/u.test(event.key)) return;
       const from = event.target instanceof Element ? event.target : null;
-      const viewer = from?.closest(".design-viewer");
-      if (!viewer || from?.closest("textarea, input, [contenteditable]"))
-        return;
-      const field = viewer.querySelector<HTMLTextAreaElement>(
-        ".design-field textarea",
-      );
+      if (!viewer || from?.closest(".design-viewer") !== viewer) return;
+      if (from.closest("textarea, input, [contenteditable]")) return;
+      const field = host.querySelector("textarea");
       if (!field) return;
       // Before the app's shortcuts read it; the letter still lands in the field.
       event.stopPropagation();
@@ -39,7 +60,7 @@ export function FieldSlot() {
     };
     window.addEventListener("keydown", letters, true);
     return () => window.removeEventListener("keydown", letters, true);
-  }, []);
+  }, [host, viewer]);
   // Ctrl and Enter send what waits, from anywhere on the canvas.
   useEffect(() => {
     if (!sendAll) return;
@@ -54,8 +75,8 @@ export function FieldSlot() {
     document.addEventListener("keydown", keys);
     return () => document.removeEventListener("keydown", keys);
   }, [sendAll]);
-  // At most one line stands above the field: the first of these with something
-  // to say. A ticket writes its line as a hook in its own folder and adds it
+  const changes = useChangesLine();
+  // One line says what happened: the first of these with something to say. A ticket writes its line as a hook in its own folder and adds it
   // at its place; every hook runs each time.
   const lines = [
     // a deleted comment or note, with Undo
@@ -66,34 +87,43 @@ export function FieldSlot() {
     useCannotAnswerLine(),
     // your own unsaved edits (T-AX750)
     useHandLine(),
-    // an Agent's question waits for you (T-AX747)
-    useQuestionLine(),
     // an Agent works, asks or was stopped (T-UB1206, T-AX747)
     useWorkLine(),
     useOnTheWayLine(),
     // what the last request brought (T-UB1201, T-UB1205)
     useAskedLine(),
-    useChangesLine(),
+    changes,
   ];
   const line = lines.find(Boolean);
+  // Before and now are about the canvas, so they stay on it.
+  const below = place && line === changes ? changes : null;
+  // An Agent's question stands over it; in the conversation it is asked there.
+  const asked = useQuestionLine();
+  const question = place ? null : asked;
   // Said under that line: it is about where the words go, not about what happened.
   const newChat = useNewChatLine();
   // Where no comments are written, the line stands alone.
-  if (!comments)
-    return line ? (
-      <div className="design-foot">
-        <div className="design-field" data-float="" data-box-part="">
-          {line}
-        </div>
-      </div>
-    ) : null;
+  const field = (comments || line) && (
+    <>
+      {question}
+      {!below && line}
+      {comments && newChat}
+      {comments && (
+        <CommentField
+          tight={tight}
+          inChat={inChat}
+          comments={comments}
+          viewer={viewer}
+        />
+      )}
+    </>
+  );
   return (
     <div className="design-foot">
-      <div className="design-field" data-float="" data-box-part="">
-        {line}
-        {newChat}
-        <CommentField inChat={inChat} comments={comments} />
+      <div ref={setOwn} className="design-field" data-float="" data-box-part="">
+        {below}
       </div>
+      {createPortal(field, host)}
     </div>
   );
 }

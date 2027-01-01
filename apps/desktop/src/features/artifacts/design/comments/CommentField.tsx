@@ -1,20 +1,26 @@
 /**
  * The field at the bottom of the canvas: who answers, what waits, your words and Send.
  */
-import { useCallback, useContext, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useContext,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { ArrowUp } from "@/lib/icons";
-import { TIGHT } from "../canvas/camera";
 import { destinationsOf } from "../design-model";
 import { questionOfChosen } from "../questions/use-questions";
 import { HandContext } from "../hand/context";
-import { useElementSize } from "../use-design";
 import { useActions } from "../work/actions";
 import { WorkContext } from "../work/context";
 import type { CanvasComments } from "./context";
 import { lookingAt } from "./looking";
+import { FieldPictures, PictureClip } from "./FieldPictures";
+import { takePictures, useFieldPictures } from "./pictures";
 import { savesFirst } from "./saves-first";
 import { toSend } from "./use-send";
 import { WhoAnswers } from "./WhoAnswers";
@@ -39,9 +45,15 @@ function useHere(viewer: Element | null) {
 const typed = new Map<string, string>();
 
 export function CommentField({
+  tight,
   inChat,
   comments,
+  viewer,
 }: {
+  /** A narrow canvas has no room to name the screen in the hint. */
+  tight: boolean;
+  /** The canvas the field belongs to, wherever it stands. */
+  viewer: Element | null;
   /** The comments wait in the Chat's box, so there is no second field here. */
   inChat: boolean;
   comments: CanvasComments;
@@ -50,20 +62,13 @@ export function CommentField({
     () => typed.get(comments.artifactId) ?? "",
   );
   const [listed, setListed] = useState(false);
-  const [viewer, setViewer] = useState<Element | null>(null);
-  const attach = useCallback(
-    (form: HTMLFormElement | null) =>
-      setViewer(form?.closest(".design-viewer") ?? null),
-    [],
-  );
+  const row = useRef<HTMLFormElement | null>(null);
   const here = useHere(viewer);
-  const { width } = useElementSize(viewer as HTMLElement | null);
-  // A narrow field has no room to name the screen.
-  const tight = width > 0 && width < TIGHT;
   const unsaved = useContext(HandContext)?.unsaved ?? 0;
   const { waiting, send, design, artifactId } = comments;
   const actions = useActions(useContext(WorkContext));
   const { working } = send;
+  const pictures = useFieldPictures(artifactId, row);
   const write = (value: string) => {
     typed.set(artifactId, value);
     setWords(value);
@@ -76,14 +81,28 @@ export function CommentField({
   const asked = count
     ? null
     : questionOfChosen(comments.questions, send.chosen);
-  const ready = !!(count || said) && !!send.chosen && !send.busy;
-  const go = async (viewer: Element | null) => {
+  const attached = pictures.items.length > 0;
+  const ready =
+    !!(count || said) &&
+    !!send.chosen &&
+    !send.busy &&
+    pictures.items.every((item) => item.state === "ready");
+  const go = async () => {
     if (!ready) return;
-    const sent = count
-      ? await comments.sendAll(said || undefined)
-      : asked
-        ? await comments.answer(asked, said)
-        : await send.send([], said, lookingAt(viewer, design));
+    let sent: boolean;
+    if (count) sent = await comments.sendAll(said || undefined);
+    else {
+      const taken = takePictures(artifactId);
+      if (!taken) return;
+      sent = await send.send(
+        [],
+        said,
+        asked ? undefined : lookingAt(viewer, design),
+        asked ?? undefined,
+        taken.files,
+      );
+      if (sent) taken.sent();
+    }
     // What was typed while it went stays.
     if (sent && typed.get(artifactId)?.trim() === said) write("");
   };
@@ -115,16 +134,20 @@ export function CommentField({
           ))}
         </ul>
       )}
+      <FieldPictures pictures={pictures} busy={send.busy} />
       <form
-        ref={attach}
+        ref={row}
         className="design-field-row"
+        {...pictures.field}
         onSubmit={(event) => {
           event.preventDefault();
-          void go(event.currentTarget.closest(".design-viewer"));
+          void go();
         }}
       >
         <WhoAnswers send={send} />
-        {actions.failure && <span role="alert">{actions.failure}</span>}
+        {(actions.failure || pictures.failure) && (
+          <span role="alert">{actions.failure || pictures.failure}</span>
+        )}
         {waiting.length > 0 && (
           <Button
             type="button"
@@ -145,17 +168,19 @@ export function CommentField({
           rows={1}
           aria-label="Ask"
           placeholder={
-            working
-              ? "Queue a change…"
-              : waiting.length
-                ? "Add anything else…"
-                : asked
-                  ? `Answer ${asked.asked_by}, or ask for something else…`
-                  : at
-                    ? tight
-                      ? "Click a part, or ask…"
-                      : `Click a part to comment, or ask about ${at}…`
-                    : "Ask for a change or a new screen…"
+            attached && !count
+              ? "What should happen with it?"
+              : working
+                ? "Queue a change…"
+                : waiting.length
+                  ? "Add anything else…"
+                  : asked
+                    ? `Answer ${asked.asked_by}, or ask for something else…`
+                    : at
+                      ? tight
+                          ? "Click a part, or ask…"
+                          : `Click a part to comment, or ask about ${at}…`
+                      : "Ask for a change or a new screen…"
           }
           value={words}
           onChange={(event) => write(event.target.value)}
@@ -167,6 +192,7 @@ export function CommentField({
             event.currentTarget.form?.requestSubmit();
           }}
         />
+        <PictureClip pictures={pictures} busy={send.busy} />
         {/* Stop stands alone until there is something to queue. */}
         {working && (
           <Button

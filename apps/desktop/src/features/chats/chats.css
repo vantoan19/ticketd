@@ -1624,7 +1624,7 @@ button.web-source-pill {
    end. At the smallest sizes the leading controls can use their own line. */
 /* Files sit above the words: two rows, then they scroll. A picture is a
    square; any other file is a card with one line of facts. */
-.chat-composer > .chat-attachments {
+:is(.chat-composer, .design-field) > .chat-attachments {
   display: flex;
   flex: none;
   flex-wrap: wrap;

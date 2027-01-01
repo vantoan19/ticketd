@@ -1,5 +1,7 @@
 /** What the open discussion draws on the preview, and what it learns about it. */
 import { createContext, type ReactNode } from "react";
+import type { DesignQuestion } from "@/lib/api/design-questions";
+import type { WorkJob } from "./design/work/context";
 import type { HtmlPlacing } from "@/features/attachments/HtmlStage";
 import type { PdfPlacing } from "@/features/attachments/PdfStage";
 import type { MediaPlacing } from "@/features/discussions/media-player";
@@ -56,7 +58,35 @@ export type PreviewFacts = {
   places: PreviewPlaceKind | null;
 };
 
+/** What an Agent does now, by the Chat it does it in. */
+export type AtWork = ReadonlyMap<
+  string,
+  {
+    words: string;
+    since: WorkJob["since"];
+    /** Absent where the field under the conversation has Stop itself. */
+    stop: (() => void) | undefined;
+  }
+>;
+
+export type Answerer = (
+  question: DesignQuestion,
+  words: string,
+) => Promise<boolean>;
+
 export type PreviewDiscussion = {
+  /** Where the canvas puts its own way to answer a question, for the conversation. */
+  setAnswerer?: (answerer: Answerer | null) => void;
+  /** Told who is at work on the Design on the canvas. */
+  onDoing?: (atWork: AtWork) => void;
+  /** Where the canvas's field stands while a Design's conversation is open. */
+  fieldPlace?: HTMLElement | null;
+  /** A comment the conversation asks the canvas to open; `n` tells asks apart. */
+  ask?: { id: string; n: number } | null;
+  /** Told that it is open. */
+  onAsked?: () => void;
+  /** Told which comment the canvas has open. */
+  onCurrent?: (discussionId: string | null) => void;
   onFacts: (facts: PreviewFacts) => void;
   marks?: PlaceMarks | undefined;
   overlay?: ReactNode;

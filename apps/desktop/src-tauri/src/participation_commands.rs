@@ -7,9 +7,9 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter as _, State};
 use ticketd_core::{
     AgentRequest, AgentWork, ChangeRequest, ChangeTarget, ChatAgents, ChatLink, ContextSection,
-    DesignDraft, DesignNew, DesignQuestion, DesignRequests, DesignSentLine, DesignWaiting,
-    DesignWork, Discussion, DiscussionHistory, DiscussionOutcome, DiscussionSource,
-    MessageReferences, NewSelection, Ticket,
+    DesignDraft, DesignNew, DesignQuestion, DesignRequests, DesignSentLine, DesignTalkPage,
+    DesignTalkQuery, DesignWaiting, DesignWork, Discussion, DiscussionHistory, DiscussionOutcome,
+    DiscussionSource, MessageReferences, NewSelection, Ticket,
 };
 
 use super::{BridgeFailure, open_workspace};
@@ -256,6 +256,14 @@ fn design_requests(artifact_id: String) -> Result<DesignRequests, BridgeFailure>
         .map_err(BridgeFailure::from)
 }
 
+/// One page of the conversation about a Design.
+#[tauri::command]
+fn design_conversation(query: DesignTalkQuery) -> Result<DesignTalkPage, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.design_conversation(&query))
+        .map_err(BridgeFailure::from)
+}
+
 /// Who works on a Design, what waits after that and how the last request ended.
 #[tauri::command]
 fn design_work(artifact_id: String) -> Result<DesignWork, BridgeFailure> {
@@ -416,6 +424,7 @@ command_family![
     chat_message_references: blocking,
     chat_assign_to_start: blocking,
     discussion_change_requests: blocking,
+    design_conversation: blocking,
     design_questions: blocking,
     design_questions_open: blocking,
     design_requests: blocking,

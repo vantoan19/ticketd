@@ -443,7 +443,11 @@
   box-shadow: var(--shadow-large);
   pointer-events: all;
 }
-.design-field:empty {
+.design-field-host {
+  display: contents;
+}
+.design-field:empty,
+.design-field:has(> .design-field-host:empty) {
   display: none;
 }
 .design-line {
@@ -510,9 +514,13 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.design-field:has(textarea:focus) {
+.design-field:has(textarea:focus),
+.design-field:has([data-over]) {
   outline: 1px solid var(--control-boundary);
   outline-offset: -1px;
+}
+.design-field-row [data-attach] {
+  color: var(--icon-foreground);
 }
 .design-field-row [data-comments] > svg {
   color: var(--tag-purple-glyph);
@@ -560,7 +568,7 @@
     margin: 4px 8px;
     order: -1;
   }
-  .design-field-row > [data-field-send] {
+  .design-field-row > [data-attach] {
     margin-left: auto;
   }
 }

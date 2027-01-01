@@ -14,7 +14,14 @@ import {
   PreviewDiscussionContext,
   type PlaceMarks,
 } from "../preview-discussion";
-import { NO_ATTACHMENTS } from "@/features/chats/composer-attachments";
+import {
+  ChatClientContext,
+  unavailableChatClient,
+} from "@/features/chats/client";
+import {
+  captureChatAttachment,
+  NO_ATTACHMENTS,
+} from "@/features/chats/composer-attachments";
 import { ComposerDraft } from "@/features/chats/drafts";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { ComposerDesignComments } from "./comments/ComposerDesignComments";
@@ -37,6 +44,14 @@ beforeAll(() => {
     configurable: true,
     get: () => 800,
   });
+});
+
+/** Captures what is picked, up to 64 bytes. */
+const chats = new Proxy(unavailableChatClient, {
+  get: (none, method) =>
+    method === "captureAttachment"
+      ? (file: File) => captureChatAttachment(file, 64)
+      : (Reflect.get(none, method) as unknown),
 });
 
 /** A test that reads the calls sets up the backend itself. */
@@ -125,7 +140,13 @@ const answerers = {
 /** A pretend backend that keeps what waits and records what is sent. */
 function backend(
   waiting: Record<string, unknown>[] = [],
-  stands: { who?: unknown; requests?: unknown[]; questions?: unknown[] } = {},
+  stands: {
+    who?: unknown;
+    requests?: unknown[];
+    questions?: unknown[];
+    /** How many Sends fail before one leaves. */
+    refuses?: number;
+  } = {},
 ) {
   const kept = [...waiting];
   const calls: [string, Record<string, unknown>][] = [];
@@ -144,7 +165,16 @@ function backend(
     if (command === "design_answerers") return stands.who ?? answerers;
     if (command === "design_sent_lines") return [];
     if (command === "agent_list") return [];
-    if (command === "design_send") return { chat_id: "maker" };
+    if (command === "design_send") {
+      if (stands.refuses) {
+        stands.refuses -= 1;
+        throw {
+          code: "failed",
+          message: "Chat attachments could not be sent.",
+        };
+      }
+      return { chat_id: "maker" };
+    }
     if (command === "discussion_thread") return thread(args.id as string);
     if (command === "design_waiting_keep") {
       const draft = args.draft as Record<string, unknown>;
@@ -265,14 +295,16 @@ function open(given: PlaceMarks, old = false) {
   const onFacts = vi.fn();
   render(
     <TestReads>
-      <PreviewDiscussionContext.Provider value={{ onFacts, marks: given }}>
-        <DesignViewer
-          artifactId="a"
-          versionId="v"
-          member="index.html"
-          old={old}
-        />
-      </PreviewDiscussionContext.Provider>
+      <ChatClientContext.Provider value={chats}>
+        <PreviewDiscussionContext.Provider value={{ onFacts, marks: given }}>
+          <DesignViewer
+            artifactId="a"
+            versionId="v"
+            member="index.html"
+            old={old}
+          />
+        </PreviewDiscussionContext.Provider>
+      </ChatClientContext.Provider>
     </TestReads>,
   );
 }
@@ -369,6 +401,126 @@ describe("asking in the field on a Design", () => {
         }),
       },
     ]);
+  });
+
+  it("takes a picture along, and keeps it until it has left", async () => {
+    const at = backend([], { refuses: 1 });
+    mocked = true;
+    open(marks());
+    const words = await field();
+    await screen.findByRole("button", { name: /^Sending to Bag page/ });
+    const choose = () =>
+      fireEvent.change(screen.getByLabelText("Choose a picture or sketch"), {
+        target: { files: [new File(["notes"], "sketch.txt")] },
+      });
+    const picture = { name: "sketch.txt", dataUrl: expect.any(String) };
+
+    choose();
+    const remove = await screen.findByRole("button", {
+      name: "Remove sketch.txt",
+    });
+    // A picture alone does not send.
+    expect(words.placeholder).toBe("What should happen with it?");
+    enter(words);
+    fireEvent.click(remove);
+    expect(
+      screen.queryByRole("list", { name: "Message attachments" }),
+    ).toBeNull();
+    choose();
+    await screen.findByRole("button", { name: "Remove sketch.txt" });
+    fireEvent.change(words, { target: { value: "Make it like this" } });
+    await waitFor(() =>
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", { name: "Send" })
+          .disabled,
+      ).toBe(false),
+    );
+    enter(words);
+
+    await screen.findByText(/^Not sent\./);
+    expect(words.value).toBe("Make it like this");
+    screen.getByRole("button", { name: "Remove sketch.txt" });
+    enter(words);
+
+    await waitFor(() => expect(words.value).toBe(""));
+    expect(
+      screen.queryByRole("list", { name: "Message attachments" }),
+    ).toBeNull();
+    const [refused, sent] = at.sent("design_send");
+    expect(at.sent("design_send")).toHaveLength(2);
+    expect(sent).toMatchObject({
+      send: { words: "Make it like this", attachments: [picture] },
+    });
+    // The same Send again is the same request.
+    expect(sent).toEqual(refused);
+  });
+
+  it("keeps a pasted and a dropped picture while you are away", async () => {
+    const at = backend([waits({})]);
+    mocked = true;
+    open(marks());
+    const words = await field();
+    const file = (name: string) => new File(["notes"], name);
+
+    fireEvent.paste(words, {
+      clipboardData: { files: [file("pasted.txt")], items: [] },
+    });
+    fireEvent.drop(words, {
+      dataTransfer: { files: [file("dropped.txt")], types: ["Files"] },
+    });
+    await screen.findByRole("button", { name: "Remove pasted.txt" });
+    await screen.findByRole("button", { name: "Remove dropped.txt" });
+    cleanup();
+    open(marks());
+
+    await screen.findByRole("button", { name: "Remove pasted.txt" });
+    // Ctrl and Enter on the canvas send what waits, with the field's pictures.
+    await screen.findByRole("button", { name: "1 comment" });
+    await screen.findByRole("button", { name: /^Sending to Bag page/ });
+    fireEvent.keyDown(document.querySelector(".design-viewer")!, {
+      key: "Enter",
+      ctrlKey: true,
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("list", { name: "Message attachments" }),
+      ).toBeNull(),
+    );
+    expect(at.sent("design_send")).toEqual([
+      {
+        send: expect.objectContaining({
+          discussion_ids: ["w1"],
+          attachments: [
+            expect.objectContaining({ name: "pasted.txt" }),
+            expect.objectContaining({ name: "dropped.txt" }),
+          ],
+        }),
+      },
+    ]);
+  });
+
+  it("says when a picture is over the limit, and does not send without it", async () => {
+    const at = backend();
+    mocked = true;
+    open(marks());
+    const words = await field();
+    await screen.findByRole("button", { name: /^Sending to Bag page/ });
+
+    fireEvent.change(words, { target: { value: "Make it like this" } });
+    fireEvent.paste(words, {
+      clipboardData: {
+        files: [new File(["x".repeat(65)], "big.txt")],
+        items: [],
+      },
+    });
+
+    await screen.findByText("Over the 64 B limit");
+    enter(words);
+    expect(at.sent("design_send")).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Remove big.txt" }));
+    // What is typed is kept by Design, and the next test starts with none.
+    fireEvent.change(words, { target: { value: "" } });
   });
 
   it("sends typed words along with what waits", async () => {
