@@ -913,3 +913,48 @@ fn workflows_list_and_cli_moves_report_the_effective_status() {
     assert_eq!(review["status"], "In review");
     assert_eq!(review["place"]["step"]["name"], "In review");
 }
+
+#[test]
+fn legacy_tag_commands_use_the_converted_ticket_type() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut workspace = ticketd_core::Workspace::open(root.join("workspace.sqlite3")).unwrap();
+    workspace
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let original = json(root, &["create", "Original printer bug"]);
+    let original_ref = original["reference"].as_str().unwrap();
+    json(root, &["add-tag", original_ref, "bug"]);
+    let tag = workspace.ticket_tag_vocabulary().unwrap().tags.remove(0);
+    let mut request: ticketd_core::SetupRequest = serde_json::from_value(serde_json::json!({
+        "changes": [{"kind": "take_tags", "choices": [{
+            "tag_id": tag.id,
+            "decision": {"kind": "new_type", "name": "Bug"}
+        }]}]
+    }))
+    .unwrap();
+    request.basis = Some(workspace.preview_setup(&request).unwrap().basis);
+    assert!(matches!(
+        workspace
+            .change_setup("cli-tag-conversion", &request)
+            .unwrap(),
+        ticketd_core::SetupAnswer::Applied(_)
+    ));
+
+    let old_filter = json(root, &["list", "--tag", "bug"]);
+    let new_filter = json(root, &["list", "--type", "Bug"]);
+    assert_eq!(old_filter, new_filter);
+    assert_eq!(old_filter[0]["reference"], original_ref);
+    assert_eq!(old_filter[0]["tags"], serde_json::json!([]));
+
+    let another = json(root, &["create", "Another printer bug"]);
+    let another_ref = another["reference"].as_str().unwrap();
+    let added = json(root, &["add-tag", another_ref, "BUG"]);
+    assert_eq!(added["ticket_type"]["name"], "Bug");
+    assert_eq!(added["tags"], serde_json::json!([]));
+    let cleared = json(root, &["remove-tag", original_ref, "bug"]);
+    assert!(cleared["ticket_type"].is_null());
+    let found = json(root, &["search", "printer", "--tag", "bug"]);
+    assert_eq!(found.as_array().unwrap().len(), 1);
+    assert_eq!(found[0]["reference"], another_ref);
+}
