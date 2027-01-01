@@ -784,8 +784,13 @@ function WorkingFileStage({
   }>();
   const [openFailure, setOpenFailure] = useState<FailureDescription>();
   const page = useRef<HTMLDivElement>(null);
-  const selectedView = useRef<HTMLButtonElement>(null);
   const retainViewFocus = useRef(false);
+  const selectedView = useCallback((button: HTMLButtonElement | null) => {
+    if (button && retainViewFocus.current) {
+      retainViewFocus.current = false;
+      button.focus({ preventScroll: true });
+    }
+  }, []);
   const markdown = file?.kind === "text" && /\.(?:md|markdown)$/i.test(title);
   const source =
     layout && layout.jump === jumpId ? layout.source : line !== undefined;
@@ -815,10 +820,6 @@ function WorkingFileStage({
     [line, jumpId],
   );
   useLayoutEffect(() => {
-    if (retainViewFocus.current) {
-      retainViewFocus.current = false;
-      selectedView.current?.focus({ preventScroll: true });
-    }
     if (
       page.current?.closest(
         "[data-chat-file-preview], [data-tab-stage-active]",
