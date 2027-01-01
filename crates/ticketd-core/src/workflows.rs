@@ -804,7 +804,6 @@ fn apply_copy_edits(
         return Err(validation("supply at most 50 edits to the copied Workflow"));
     }
     let step_id = |source: &str| definitions::copy_step_id(workflow, source);
-    let copy_seed = format!("{workflow}:{seed}");
     for (index, edit) in edits.iter().enumerate() {
         match edit {
             ProjectWorkflowEdit::Rename { name } => {
