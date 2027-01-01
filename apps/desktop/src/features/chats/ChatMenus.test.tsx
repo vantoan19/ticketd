@@ -66,12 +66,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function withStatus(node: React.ReactNode) {
+function withStatus(node: React.ReactNode, client = createMockChatClient()) {
   return (
     <StatusLineContext value={statusLine}>
-      <ChatClientContext value={createMockChatClient()}>
-        {node}
-      </ChatClientContext>
+      <ChatClientContext value={client}>{node}</ChatClientContext>
     </StatusLineContext>
   );
 }
@@ -81,7 +79,7 @@ const rows = (name: string) =>
     .getAllByRole("menuitem")
     .map((item) => item.textContent);
 
-function tabsFixture() {
+function tabsFixture(client = createMockChatClient()) {
   const store = createOwnerTabsRegistry().forOwner({ kind: "chat", id: "c1" });
   act(() => {
     store.open(
@@ -113,6 +111,7 @@ function tabsFixture() {
       >
         <p>Transcript</p>
       </ChatFileTabs>,
+      client,
     ),
   );
   return store;
@@ -120,7 +119,9 @@ function tabsFixture() {
 
 test("a file tab menu closes tabs and copies and reveals its path", async () => {
   const reveal = vi.spyOn(workspaceClient, "reveal").mockResolvedValue();
-  const store = tabsFixture();
+  const client = createMockChatClient();
+  const openFile = vi.spyOn(client, "openFile");
+  const store = tabsFixture(client);
   fireEvent.contextMenu(screen.getByRole("tab", { name: "pic.png" }));
   expect(rows("pic.png tab actions")).toEqual([
     "Close tab",
@@ -132,7 +133,8 @@ test("a file tab menu closes tabs and copies and reveals its path", async () => 
   fireEvent.click(
     screen.getByRole("menuitem", { name: `Show in ${fileManagerName()}` }),
   );
-  expect(reveal).toHaveBeenCalledWith("/repo/pic.png");
+  expect(openFile).toHaveBeenCalledWith("c1", "/repo/pic.png", true);
+  expect(reveal).not.toHaveBeenCalled();
   fireEvent.contextMenu(screen.getByRole("tab", { name: "pic.png" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "Copy path" }));
   await vi.waitFor(() => expect(written).toEqual(["/repo/pic.png"]));
@@ -635,9 +637,10 @@ test("RightChatSidebar offers right-click menus on changed files, folder and lin
   fireEvent.click(screen.getByRole("menuitem", { name: "Open in Chat tab" }));
   expect(onPreview).toHaveBeenCalledWith(
     {
-      kind: "diff",
+      kind: "turn-changes",
       path: "/wt/feat/src/app.ts",
-      title: "app.ts",
+      scope: JSON.stringify([null, "turn-1"]),
+      title: "Turn Changes",
       toolId: "f1",
     },
     undefined,
