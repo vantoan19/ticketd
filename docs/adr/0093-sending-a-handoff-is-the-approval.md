@@ -24,8 +24,10 @@ or a destination that refused.
 
 What was agreed to is recorded by core when the message is sent, not named by the
 window: the destination's sign-in, the folder, the assignment, the guide, the
-excerpts the person changed or included, and the connected services' choices.
-New answers, steps and linked records join what is sent.
+excerpts the person changed or included, the set of linked records, and the
+connected services' choices. New answers and steps can join what is sent.
+Adding or removing a linked record holds the message until the person
+deliberately starts it with the updated links.
 
 The preview before sending is the send itself inside a write that is always
 rolled back, so it cannot drift from what is sent.

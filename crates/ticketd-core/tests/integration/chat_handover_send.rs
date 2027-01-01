@@ -690,3 +690,79 @@ fn planning_handoffs_include_only_the_persons_words_from_planning_prompts() {
         }
     }
 }
+
+#[test]
+fn a_link_change_waits_for_start_and_the_outgoing_answer_still_goes_with_it() {
+    use ticketd_core::{Addressing, ChatLink, ChatLinkKind, ChatOwner};
+
+    for added in [true, false] {
+        let mut f = fixture();
+        let plan = f.workspace.create_plan("ROLLOUT-PLAN").unwrap();
+        let link = ChatLink {
+            kind: ChatLinkKind::Plan,
+            id: plan.id,
+        };
+        if !added {
+            f.workspace
+                .set_chat_link(&f.chat, link.clone(), true)
+                .unwrap();
+        }
+        let source = queued(&mut f, "source", "Investigate the charge.");
+        f.workspace
+            .record_chat_submission(
+                &f.chat,
+                &source,
+                "source-attempt",
+                ChatSubmissionIntent::NewTurn,
+            )
+            .unwrap();
+        running(&mut f);
+        f.observe(vec![ChatObservation::SubmissionProcessing {
+            attempt_id: "source-attempt".into(),
+            turn_id: "t".into(),
+        }]);
+        let id = send(&mut f, "sent");
+        f.workspace.set_chat_link(&f.chat, link, added).unwrap();
+        f.observe(vec![ChatObservation::AssistantText {
+            message_id: "final-answer".into(),
+            turn_id: Some("t".into()),
+            owner: ChatOwner::Main,
+            text: "FINAL-ANSWER".into(),
+            complete: true,
+        }]);
+        released(&mut f, &id);
+        let mut automatic = f.workspace.chat_handover_to_claim(&id).unwrap().unwrap();
+        automatic.request_id = "automatic".into();
+        let Error::HandoverWaits { why, message } =
+            f.workspace.claim_chat_handover(&automatic).unwrap_err()
+        else {
+            panic!("a link change must hold the handoff");
+        };
+        assert_eq!(why, HandoverWait::Changed);
+        assert!(message.contains("linked record"), "{message}");
+        f.workspace
+            .hold_chat_handover(&id, why, Some(&message))
+            .unwrap();
+        assert!(f.workspace.chat_handover_to_claim(&id).unwrap().is_none());
+        f.workspace.start_chat_handover(&id).unwrap();
+        let opening = claim(&mut f, &id, "manual");
+        let Addressing::Addressed(input) =
+            f.workspace.address_chat_input(&f.chat, &opening).unwrap()
+        else {
+            panic!("opening is addressed");
+        };
+        assert_eq!(
+            input
+                .sections
+                .iter()
+                .any(|s| s.body.contains("ROLLOUT-PLAN")),
+            added
+        );
+        assert!(
+            input
+                .sections
+                .iter()
+                .any(|s| s.body.contains("FINAL-ANSWER"))
+        );
+    }
+}

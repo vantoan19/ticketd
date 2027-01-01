@@ -592,7 +592,7 @@ impl Workspace {
     }
 
     /// Saves what the person agrees to: only what must not change before the message
-    /// goes. New answers, steps and linked records are no change.
+    /// goes. The outgoing Turn's final answer and steps can still join the brief.
     pub(super) fn agree(&mut self, handover: &ChatHandover) -> Result<(), Error> {
         let review = self.review_of(handover, &handover.draft)?;
         let agreed = self.agreed_parts(handover, &review)?;
@@ -651,15 +651,24 @@ impl Workspace {
                 )?);
             }
         }
-        parts.extend(
-            self.access_of(&chat)?
-                .services
-                .into_iter()
-                .map(|service| PartVersion {
-                    id: format!("service:{}", service.connector),
-                    version: service.version,
-                }),
-        );
+        let access = self.access_of(&chat)?;
+        let mut linked = chat
+            .links
+            .iter()
+            .map(|link| brief::record_section(&chat.id, link.kind, &link.id))
+            .collect::<Vec<_>>();
+        let mut accessible = access
+            .records
+            .iter()
+            .map(|record| brief::record_section(&chat.id, record.kind, &record.id))
+            .collect::<Vec<_>>();
+        linked.sort_unstable();
+        accessible.sort_unstable();
+        parts.push(PartVersion::of("links", &(linked, accessible))?);
+        parts.extend(access.services.into_iter().map(|service| PartVersion {
+            id: format!("service:{}", service.connector),
+            version: service.version,
+        }));
         Ok(parts)
     }
 }
@@ -678,9 +687,9 @@ pub(super) fn difference(
     let changed: Vec<&str> = agreed
         .iter()
         .filter(|part| version(now, &part.id).as_ref() != Some(&part.version))
-        // A new guide or service was not agreed to either.
+        // A newly tracked set of links, a new guide or service needs approval too.
         .chain(now.iter().filter(|part| {
-            (part.id.starts_with("guide:") || part.id.starts_with("service:"))
+            (part.id == "links" || part.id.starts_with("guide:") || part.id.starts_with("service:"))
                 && version(agreed, &part.id).is_none()
         }))
         .map(|part| part.id.as_str())
@@ -696,6 +705,7 @@ pub(super) fn difference(
         "account" => "The sign-in",
         "assignment" => "The task",
         "guide" => "The workflow guide",
+        "links" => "The Chat's linked records",
         "excerpt" => "Something you changed or added to what goes along",
         "service" => "What a connected service allows",
         _ => "Something",
