@@ -176,6 +176,22 @@ export function TicketFiltersMenuContent(
   const archivedPlans = p.plans.filter((item) => item.archived);
   // Per-status totals mean something only while no status narrows them.
   const source = p.columns ?? builtInBoardColumns;
+  const labelForStatus = (column: BoardColumnSpec) => {
+    const name = column.name.toLowerCase();
+    if (
+      column.id === column.kind &&
+      source.filterStatuses?.some((step) => step.name.toLowerCase() === name)
+    )
+      return `${column.name} (all statuses)`;
+    if (
+      !column.waiting &&
+      source.columns.some(
+        (step) => step.waiting && step.name.toLowerCase() === name,
+      )
+    )
+      return `${column.name} (workflow step)`;
+    return statusFilterLabel(column);
+  };
   const statusCount = (column: BoardColumnSpec) =>
     (p.status && !p.statusMissing) || !p.counts
       ? undefined
@@ -229,7 +245,7 @@ export function TicketFiltersMenuContent(
             <StatusIcon status={chosen?.kind ?? "Todo"} decorative />
             Status
             {valueMeta(
-              chosen ? statusFilterLabel(chosen) : p.statusMissing?.reason,
+              chosen ? labelForStatus(chosen) : p.statusMissing?.reason,
             )}
           </DropdownMenuSubTrigger>
           <DropdownMenuSubContent
@@ -247,7 +263,7 @@ export function TicketFiltersMenuContent(
                     color={column.color}
                     decorative
                   />
-                  {statusFilterLabel(column)}
+                  {labelForStatus(column)}
                   <MenuCount value={statusCount(column)} />
                 </DropdownMenuRadioItem>
               ))}
