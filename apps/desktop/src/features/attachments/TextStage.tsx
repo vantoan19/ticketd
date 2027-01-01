@@ -135,13 +135,14 @@ export function TextStage({
   showEarlier?: ReactNode;
 }) {
   const key = `${workspace}/${file.id}/${attempt}`;
+  const { total_bytes, shown_bytes, partial, logStart } = scope;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   useEffect(() => {
     let active = true;
     // A log's end keeps the file's own numbers: core says how many lines it cut.
     Promise.all([
       content === undefined ? attachments.text(workspace, file.id) : content,
-      scope.partial && workspace !== undefined
+      partial && workspace !== undefined
         ? attachments.textFirstLine(workspace, file.id)
         : 1,
     ]).then(
@@ -153,7 +154,12 @@ export function TextStage({
           index: searchIndex(shown, parseLines(shown)),
           dropped,
           firstLine,
-          scope,
+          scope: {
+            total_bytes,
+            shown_bytes,
+            partial,
+            ...(logStart !== undefined && { logStart }),
+          },
         });
       },
       (reason: unknown) => {
@@ -164,7 +170,16 @@ export function TextStage({
     return () => {
       active = false;
     };
-  }, [key, workspace, content, file.id, scope]);
+  }, [
+    key,
+    workspace,
+    content,
+    file.id,
+    total_bytes,
+    shown_bytes,
+    partial,
+    logStart,
+  ]);
   const current = loaded?.key === key ? loaded : null;
   if (!current)
     return (
@@ -399,6 +414,7 @@ function TextLines({
     : -1;
   const reveal = useRef<Match | null>(null);
   const keep = useRef<Match | null>(null);
+  const searchedLogStart = useRef(scope.logStart);
 
   function step(direction: 1 | -1) {
     if (!matches.length) return;
@@ -444,11 +460,13 @@ function TextLines({
   }
   // A new query scrolls to its first match.
   useEffect(() => {
+    const prepended = searchedLogStart.current !== scope.logStart;
+    searchedLogStart.current = scope.logStart;
     const first = found.matches[0];
-    if (first) showMatch(first);
+    if (first && !prepended) showMatch(first);
     // Only a new set of matches moves the view.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [found]);
+  }, [found, scope.logStart]);
 
   function openFind() {
     if (finding) {
@@ -548,6 +566,9 @@ function TextLines({
     appliedLayout.current = layoutKey;
     const previous = appliedLog.current;
     appliedLog.current = { start: scope.logStart, lines: lines.length };
+    const prepended =
+      scope.logStart !== undefined && previous.start !== scope.logStart;
+    if (prepended) reveal.current = null;
     // The first width measurement replaces the initial wrap estimate. A link
     // takes precedence over restoring the top line of that provisional layout.
     if (
@@ -566,10 +587,7 @@ function TextLines({
     } else {
       const anchor = layoutAnchor.current;
       if (!resized || !anchor || reveal.current) return;
-      const added =
-        scope.logStart !== undefined && previous.start !== scope.logStart
-          ? lines.length - previous.lines
-          : 0;
+      const added = prepended ? lines.length - previous.lines : 0;
       stage.scrollTop = Math.max(
         0,
         offsetOfLine(anchor.line + added) - anchor.offset,

@@ -87,6 +87,57 @@ test("a large Chat log keeps the tail visible while earlier lines are loaded", a
   );
 });
 
+test("a Chat recording uses a tab-owned player and offers to open it externally when playback fails", async () => {
+  const tab: OwnerTab = {
+    kind: "file",
+    key: "checkout.mov",
+    title: "checkout.mov",
+    path: "checkout.mov",
+    preview: true,
+  };
+  const recordingId = "f".repeat(32);
+  const url = `http://127.0.0.1:43210/recording/${"a".repeat(32)}`;
+  const openRecording = vi
+    .fn<ChatClient["openRecording"]>()
+    .mockResolvedValue(url);
+  const closeRecording = vi
+    .fn<ChatClient["closeRecording"]>()
+    .mockResolvedValue(undefined);
+  const openFile = vi.fn<ChatClient["openFile"]>().mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  show(tab, {
+    previewLocalFile: async () => ({
+      kind: "recording",
+      recording_id: recordingId,
+      media_type: "video/mp4",
+      total_bytes: 1_073_741_824,
+    }),
+    openRecording,
+    closeRecording,
+    openFile,
+  });
+  const player = await screen.findByLabelText<HTMLVideoElement>(
+    "checkout.mov",
+    { selector: "video" },
+  );
+  expect(player.controls).toBe(true);
+  expect(player.crossOrigin).toBe("anonymous");
+  expect(player.src).toBe(url);
+  expect(openRecording).toHaveBeenCalledExactlyOnceWith(
+    "current-chat",
+    recordingId,
+  );
+  fireEvent.error(player);
+  expect(screen.getByText("Couldn’t play the recording")).toBeTruthy();
+  expect(closeRecording).toHaveBeenCalledExactlyOnceWith(recordingId);
+  fireEvent.click(screen.getByRole("button", { name: "Open externally" }));
+  expect(openFile).toHaveBeenCalledExactlyOnceWith(
+    "current-chat",
+    "checkout.mov",
+  );
+});
+
 test("Turn Changes focuses the requested file and unfolds captured context", async () => {
   const turnChanges = vi.fn<ChatClient["turnChanges"]>().mockResolvedValue({
     files: [
