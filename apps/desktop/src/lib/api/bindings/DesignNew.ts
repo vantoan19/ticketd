@@ -5,6 +5,10 @@
  */
 export type DesignNew = {
 /**
+ * The person's message asking for it was sent.
+ */
+asked: boolean,
+/**
  * The name the Agent gave it; none before it did.
  */
 title: string | null,

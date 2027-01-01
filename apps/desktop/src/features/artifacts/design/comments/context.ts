@@ -2,6 +2,7 @@
 import { createContext } from "react";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import type { DesignWaiting } from "@/lib/api/design-waiting";
+import type { DesignQuestion } from "@/lib/api/design-questions";
 import type { Destination } from "../design-model";
 import type { DraftStart } from "./use-draft";
 import type { DesignPlace } from "../design-comments";
@@ -19,6 +20,8 @@ export type OpenBox = {
   start: DraftStart;
   /** Why a change is asked for here and cannot be written in place. */
   why?: string;
+  /** Opened from elsewhere, so the canvas goes to its screen. */
+  travel?: boolean;
 };
 
 export type CanvasComments = {
@@ -30,11 +33,15 @@ export type CanvasComments = {
   waiting: DesignWaiting[];
   open: OpenBox | null;
   send: Send;
+  /** What Agents ask about this Design, answered or not. */
+  questions: DesignQuestion[];
+  /** Answers one; true once the words are away. */
+  answer: (question: DesignQuestion, words: string) => Promise<boolean>;
   removed: DesignWaiting | null;
   /** Reads what waits again. */
   reload: () => void;
   /** Opens what a pin stands for: a comment that waits, or what was said. */
-  openPin: (discussionId: string) => void;
+  openPin: (discussionId: string, travel?: boolean) => void;
   /** The comments behind one pin, while their list is open. */
   listing: { items: PinItem[]; name: string | null } | null;
   list: (items: PinItem[]) => void;

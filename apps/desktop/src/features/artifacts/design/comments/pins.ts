@@ -57,13 +57,16 @@ export function clusterPins(pins: PlaceMark[], screen: Size, zoom: number) {
       waits,
       fresh: marks.some((mark) => mark.fresh),
       current: marks.some((mark) => mark.current),
+      asker: marks.length === 1 ? first.asker : undefined,
       text: count > 1 ? count : first.number,
       label:
-        (marks.length > 1
-          ? `${count} comments here`
-          : `Comment ${first.number} on ${words || "a region"}${
-              count > 1 ? `, ${count} open` : ""
-            }`) + (waits ? ". Waits for Send" : ""),
+        marks.length === 1 && first.asker
+          ? `${first.asker} asks${words ? ` about ${words}` : ""}`
+          : (marks.length > 1
+              ? `${count} comments here`
+              : `Comment ${first.number} on ${words || "a region"}${
+                  count > 1 ? `, ${count} open` : ""
+                }`) + (waits ? ". Waits for Send" : ""),
     };
   });
 }

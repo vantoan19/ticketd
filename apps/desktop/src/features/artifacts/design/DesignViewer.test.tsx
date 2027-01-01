@@ -293,6 +293,24 @@ describe("a Design on its canvas", () => {
     expect(openScreens()).toEqual(["declined"]);
   });
 
+  it.each([
+    ["unavailable", "No picture of this screen."],
+    ["stuck", "This page stopped responding. Play still runs it."],
+  ])(
+    "says of a screen that is %s so, and starts no page by itself",
+    async (status, sentence) => {
+      backend(design, { status });
+      render(viewer());
+
+      await waitFor(() =>
+        expect(screen.getAllByText(sentence).length).toBeGreaterThan(0),
+      );
+      // Time for a page to be started, were one to be.
+      await act(() => new Promise((done) => setTimeout(done, 50)));
+      expect(pages()).toEqual([]);
+    },
+  );
+
   it("runs at most four pages where there are no pictures", async () => {
     const many = {
       screens: Array.from({ length: 6 }, (_, at) => ({
@@ -305,7 +323,7 @@ describe("a Design on its canvas", () => {
       states: [],
       flows: [],
     };
-    backend(many, { status: "unavailable" });
+    backend(many, { status: "unsupported" });
     render(viewer());
     await waitFor(() => expect(pages()).toHaveLength(4));
     // A scroll bar would take room that the picture does not.

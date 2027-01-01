@@ -53,3 +53,25 @@ The drawn page is also asked what is wrong with it: blank, a script error, a fil
 did not get, text or width cut off. That answer comes from a page nobody trusts, so it
 has a fixed shape, is cut to length and is passed on as plain text. The preview server
 of this window adds the files it was asked for and does not have.
+
+## Amendment, 1 January 2027: what a page may do, and when a picture is kept
+
+The unseen window refuses every permission a page asks for, on every system, and its
+top document goes nowhere but to its own origin and `about:blank`. Its pages have no
+WebRTC, which the network rule of the preview does not cover.
+
+Each picture starts with no cookie and nothing stored: the preview server says so with
+`Clear-Site-Data` when it answers the first document of a drawing, which WebKit honors.
+Only a document answered with 200 is pictured, and one that lacked a File not yet
+arrived on this computer is not kept. A window that missed a picture is closed, and a
+page that gave no answer twice is not drawn again until its version changes or ticketd
+restarts. The canvas does not run such a page by itself either.
+
+On macOS closing the window does not stop such a page: WebKit keeps its process running
+while a question to it is unanswered. The window of a silent page therefore ends the
+process with a private WebKit call, made only if the view answers to it; there is no
+public one.
+
+A File removed from a Design clears the pictures of the versions that held it, and the
+rest of the Design is drawn again. The name of a kept picture also carries which Files
+were removed, so one taken before a removal nobody announced here is never served.

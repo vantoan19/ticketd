@@ -116,7 +116,7 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
     item.id,
     data.width,
   );
-  const { unavailable } = picture;
+  const { unavailable, why } = picture;
   // A picture holds the version's words, so it is not shown over changed ones.
   const outdated = data.texts.length > 0;
   const url = outdated ? null : picture.url;
@@ -164,8 +164,21 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
     .filter(Boolean)
     .join(", ");
   useEffect(() => {
-    report(item.id, unavailable ? "unavailable" : pictured ? "ready" : "none");
-  }, [report, item.id, unavailable, pictured]);
+    if (why === "unsupported") report(item.id, why);
+    else
+      report(
+        item.id,
+        unavailable ? "unavailable" : pictured ? "ready" : "none",
+      );
+  }, [report, item.id, unavailable, why, pictured]);
+  // A page that hangs would stop all of ticketd, so only the person runs it.
+  const stuck = why === "stuck";
+  const none =
+    stuck || (unavailable && why === null)
+      ? stuck
+        ? "This page stopped responding. Play still runs it."
+        : "No picture of this screen."
+      : null;
   const body = (
     <div
       className="design-screen"
@@ -230,6 +243,20 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
               <span className="design-screen-words" data-keep-size="">
                 Text changed
               </span>
+            ) : ready && none ? (
+              <>
+                <DesktopIcon name="Frame" />
+                <span
+                  className="design-screen-words"
+                  data-keep-size=""
+                  // A sentence wraps inside its screen, however far away.
+                  style={{
+                    maxWidth: `calc(${item.screen.width}px / var(--k))`,
+                  }}
+                >
+                  {none}
+                </span>
+              </>
             ) : state === "ready" || state === "loading" ? (
               <>
                 <i />
@@ -250,7 +277,7 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
             )}
           </span>
         )}
-        {data.live && ready && session && (
+        {data.live && ready && !stuck && session && (
           <LivePage
             key={data.liveKey}
             session={session}

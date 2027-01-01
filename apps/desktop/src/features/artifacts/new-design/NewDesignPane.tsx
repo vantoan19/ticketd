@@ -25,7 +25,7 @@ export function NewDesignPane({ onClose }: { onClose: () => void }) {
           </IconButton>
         </span>
       </div>
-      <NewDesignEmpty />
+      <NewDesignEmpty asked={false} />
     </aside>
   );
 }

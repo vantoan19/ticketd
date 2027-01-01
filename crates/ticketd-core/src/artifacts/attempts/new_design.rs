@@ -18,6 +18,8 @@ use crate::{ArtifactOwner, ArtifactPin, ChatLink, ChatLinkKind};
 /// Where the New Design of a Chat stands, for its tab.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DesignNew {
+    /// The person's message asking for it was sent.
+    pub asked: bool,
     /// The name the Agent gave it; none before it did.
     pub title: Option<String>,
     /// The unfinished version, once a screen was handed over.
@@ -51,6 +53,7 @@ impl Workspace {
             return Ok(None);
         };
         let mut found = DesignNew {
+            asked: design_messages::new_was_said(&self.connection, chat_id)?,
             title: None,
             attempt_id: None,
             artifact_id: None,
@@ -211,6 +214,7 @@ impl Workspace {
                 })
                 .collect(),
             asked: Vec::new(),
+            answer_note: None,
             missing: Vec::new(),
             folder_note: Some(copy.note).filter(|note| !note.is_empty()),
             may_save: true,

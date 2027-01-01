@@ -180,7 +180,13 @@ fn draw(folder: &Path, page: &str) {
 #[test]
 fn the_first_save_makes_the_design_with_the_records_of_the_chat() {
     let mut start = start();
+    let asked = |start: &Start| {
+        let found = start.workspace.design_new(&start.chat).unwrap();
+        found.unwrap().asked
+    };
+    assert!(!asked(&start));
     let turn = start.says("Let people send a gift card");
+    assert!(asked(&start));
 
     let opened = start.open_new(&turn).unwrap();
     assert!(opened.may_save, "{:?}", opened.why_not);

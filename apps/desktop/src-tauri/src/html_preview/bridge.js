@@ -5,6 +5,12 @@ function startHtmlPreviewBridge({
   scope,
   destinations,
 }) {
+  // A Design reaches no network, and WebRTC does not ask the content policy (ADR 0066).
+  if (destinations) {
+    delete window.RTCPeerConnection;
+    delete window.webkitRTCPeerConnection;
+  }
+
   // A nested document belongs to the report, not to the surrounding viewer.
   if (window.parent === window || window.parent !== window.top) return;
 

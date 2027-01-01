@@ -23,6 +23,7 @@ afterEach(() => {
 });
 
 const started = {
+  asked: false,
   title: null,
   attempt_id: null,
   artifact_id: null,
@@ -43,6 +44,25 @@ test("A New Design is an empty canvas until a screen is handed over", async () =
     </TestReads>,
   );
   expect(await screen.findByText("Your screens will appear here")).toBeTruthy();
+});
+
+test("After the request, the empty canvas says the tab can be closed", async () => {
+  mockIPC((command) =>
+    command === "design_new" ? { ...started, asked: true } : null,
+  );
+  render(
+    <TestReads>
+      <NewDesignStage
+        chatId="chat-1"
+        onTitle={() => {}}
+        onSaved={() => {}}
+        onDiscarded={() => {}}
+      />
+    </TestReads>,
+  );
+  expect(
+    await screen.findByText("You can close this tab before work starts."),
+  ).toBeTruthy();
 });
 
 test("The saved Design takes the tab over with the name the Agent gave it", async () => {
@@ -69,26 +89,58 @@ test("The saved Design takes the tab over with the name the Agent gave it", asyn
   expect(named).toHaveBeenCalledWith("Gift cards");
 });
 
+/** A Chat client whose one Chat has this activity. */
+function chatClient(activity: string, send: () => Promise<void>) {
+  const opened = { cursor: 0, chat: { id: "chat-1", activity }, items: [] };
+  return {
+    send,
+    openChat: vi.fn(async () => opened),
+    subscribe: () => () => {},
+  };
+}
+
+const stopped = {
+  ...started,
+  asked: true,
+  attempt_id: "try-1",
+  screens: 2,
+  stopped: true,
+};
+
 test("A New Design stopped after its first screens goes on with Continue", async () => {
-  mockIPC((command) =>
-    command === "design_new"
-      ? { ...started, attempt_id: "try-1", screens: 2, stopped: true }
-      : null,
-  );
+  mockIPC((command) => (command === "design_new" ? stopped : null));
   const send = vi.fn(async () => {});
   render(
     <TestReads>
-      <ChatClientContext value={{ send } as unknown as ChatClient}>
+      <ChatClientContext
+        value={chatClient("idle", send) as unknown as ChatClient}
+      >
         <NewDesignHold chatId="chat-1" />
       </ChatClientContext>
     </TestReads>,
   );
-  expect(await screen.findByText("Stopped after 2 screens")).toBeTruthy();
-  await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Continue" }),
+  );
+  expect(screen.getByText("Stopped after 2 screens")).toBeTruthy();
   expect(send).toHaveBeenCalledWith(
     "chat-1",
     "Continue with the remaining screens.",
   );
+});
+
+test("Continue waits until the Chat's turn has ended", async () => {
+  mockIPC((command) => (command === "design_new" ? stopped : null));
+  const client = chatClient("working", async () => {});
+  render(
+    <TestReads>
+      <ChatClientContext value={client as unknown as ChatClient}>
+        <NewDesignHold chatId="chat-1" />
+      </ChatClientContext>
+    </TestReads>,
+  );
+  await waitFor(() => expect(client.openChat).toHaveBeenCalled());
+  expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
 });
 
 test.each([

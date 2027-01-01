@@ -7,6 +7,7 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { ArrowUp } from "@/lib/icons";
 import { destinationsOf } from "../design-model";
+import { questionOfChosen } from "../questions/use-questions";
 import { useActions } from "../work/actions";
 import { WorkContext } from "../work/context";
 import type { CanvasComments } from "./context";
@@ -63,12 +64,18 @@ export function CommentField({
   const at = design && here ? destinationsOf(design).get(here)?.title : null;
   const count = toSend(waiting).length;
   const said = words.trim();
+  // Words with no place, while the one you write to asks, are its answer.
+  const asked = count
+    ? null
+    : questionOfChosen(comments.questions, send.chosen);
   const ready = !!(count || said) && !!send.chosen && !send.busy;
   const go = async (viewer: Element | null) => {
     if (!ready) return;
     const sent = count
       ? await comments.sendAll(said || undefined)
-      : await send.send([], said, lookingAt(viewer, design));
+      : asked
+        ? await comments.answer(asked, said)
+        : await send.send([], said, lookingAt(viewer, design));
     // What was typed while it went stays.
     if (sent && typed.get(artifactId)?.trim() === said) write("");
   };
@@ -134,9 +141,11 @@ export function CommentField({
               ? "Queue a change…"
               : waiting.length
                 ? "Add anything else…"
-                : at
-                  ? `Click a part to comment, or ask about ${at}…`
-                  : "Ask for a change or a new screen…"
+                : asked
+                  ? `Answer ${asked.asked_by}, or ask for something else…`
+                  : at
+                    ? `Click a part to comment, or ask about ${at}…`
+                    : "Ask for a change or a new screen…"
           }
           value={words}
           onChange={(event) => write(event.target.value)}

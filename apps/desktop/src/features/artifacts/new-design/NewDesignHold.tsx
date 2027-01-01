@@ -2,6 +2,7 @@ import { useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { useChatClient } from "@/features/chats/client-core";
+import { useChat } from "@/features/chats/use-chats";
 import { useOptionalMainObjectTabs } from "@/features/tabs/main-object-tabs-context";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { designNewRead } from "@/lib/api/design-new";
@@ -35,17 +36,24 @@ export function NewDesignHoldForTab({ chatId }: { chatId: string }) {
  */
 export function NewDesignHold({ chatId }: { chatId: string | null }) {
   const found = useRead(designNewRead, chatId ?? skip).value;
+  if (!chatId || !found?.stopped || !found.attempt_id || found.artifact_id)
+    return null;
+  return <Hold chatId={chatId} screens={found.screens} />;
+}
+
+function Hold({ chatId, screens }: { chatId: string; screens: number }) {
+  const activity = useChat(chatId).snapshot?.chat.activity;
   const chats = useChatClient();
   const statusLine = useStatusLine();
   const [sending, setSending] = useState(false);
-  if (!chatId || !found?.stopped || !found.attempt_id || found.artifact_id)
+  // Continue starts a new turn, so the one that wrote has to have ended.
+  if (!activity || activity === "working" || activity === "waiting")
     return null;
-  const { screens } = found;
 
   async function goOn() {
     setSending(true);
     try {
-      await chats.send(chatId!, GO_ON);
+      await chats.send(chatId, GO_ON);
     } catch (reason) {
       statusLine.show({
         tone: "error",

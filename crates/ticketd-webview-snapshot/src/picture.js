@@ -1,5 +1,8 @@
 // Runs before the page's own scripts in the window that takes pictures of Designs.
 (() => {
+  // A Design reaches no network, and WebRTC does not ask the content policy.
+  delete window.RTCPeerConnection;
+  delete window.webkitRTCPeerConnection;
   // A window nobody sees must not be heard either, and must not wait for an answer.
   window.alert = () => {};
   window.confirm = () => false;

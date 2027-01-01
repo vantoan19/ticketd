@@ -72,6 +72,7 @@ export function NewDesignStage({
           <CanvasHeaderContext.Provider value={canvas.header}>
             <AttemptStage
               attempt={shown}
+              besideChat
               view={null}
               onOpenCurrent={() => {}}
               onKeep={() => {}}
@@ -82,7 +83,7 @@ export function NewDesignStage({
           </CanvasHeaderContext.Provider>
         </>
       ) : (
-        <NewDesignEmpty />
+        <NewDesignEmpty asked={found?.asked} />
       )}
     </div>
   );

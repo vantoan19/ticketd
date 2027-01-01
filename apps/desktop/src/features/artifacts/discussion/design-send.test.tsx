@@ -190,6 +190,26 @@ describe("sending a Design's comments", () => {
     );
   });
 
+  test("an answered comment is sent again only when the person ticks it", async () => {
+    stands({
+      requests: [
+        request({
+          state: "answered",
+          result: { version_id: "version-2", number: 2 },
+        }),
+      ],
+      maker: null,
+    });
+    const user = await opened();
+
+    await screen.findByText("Answered in v2");
+    screen.getByRole("button", { name: "Send 2" });
+    await user.click(
+      screen.getByRole("checkbox", { name: "Send: Make the total bigger" }),
+    );
+    screen.getByRole("button", { name: "Send 3" });
+  });
+
   test("a comment in work says so and is not chosen again", async () => {
     stands({
       requests: [
@@ -212,6 +232,7 @@ describe("sending a Design's comments", () => {
     expect(
       screen.queryByRole("checkbox", { name: "Send: Make the total bigger" }),
     ).toBeNull();
-    screen.getByRole("button", { name: "Send 2" });
+    // Nor is the answered one ticked by itself.
+    screen.getByRole("button", { name: "Send 1" });
   });
 });

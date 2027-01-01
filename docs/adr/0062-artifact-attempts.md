@@ -63,3 +63,11 @@ as any new Artifact's, and may declare its Design as it goes. The record names t
 Chat, then the attempt, then the Artifact the first save makes, with the links of
 the Chat. Until a screen was handed over the attempt is listed nowhere; closing the
 tab, or a turn that ends with nothing handed over, discards it.
+
+## Amendment, 1 January 2027: whose folder it is
+
+A folder filled from one unfinished version is not saved or looked at as another one:
+`design open` switches, saving the other's changes first. A file ticketd saw before but
+this unfinished version does not hold counts as new when a screen or page names it. An
+unfinished version that waits for the person's decision is theirs: an Agent is neither
+reminded to continue it nor able to.

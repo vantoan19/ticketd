@@ -1978,12 +1978,18 @@ impl Workspace {
     pub fn continue_artifact_attempt(&mut self, id: &str) -> Result<ArtifactAttempt, Error> {
         write_scope::run(&self.connection, |tx| {
             require_open(&read_record(tx, id)?.attempt)?;
+            let writer = crate::chats::writer_chat(tx)?;
+            if writer.is_some() && crate::discussions::revisions::waits_on(tx, id)? {
+                return Err(invalid(
+                    "this unfinished version waits for the person's decision; leave it to them",
+                ));
+            }
             tx.execute(
                 "UPDATE artifact_attempts SET state = 'writing', reason = NULL, error = NULL, error_code = NULL,
                      pending = NULL, stopped_turn = NULL, chat_id = COALESCE(?2, chat_id),
                      last_activity_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                  WHERE id = ?1",
-                params![id, crate::chats::writer_chat(tx)?],
+                params![id, writer],
             )?;
             Ok(read_record(tx, id)?.attempt)
         })

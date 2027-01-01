@@ -247,6 +247,22 @@ impl Workspace {
         Ok((pages, session))
     }
 
+    /// Whether a Design's version can never be pictured: it was released, or no page of
+    /// it is left. Anything else that stops a picture can pass.
+    pub fn design_never_pictured(&self, id: &str, version_id: &str) -> Result<bool, Error> {
+        let version = self.artifact(id, Some(version_id))?.version;
+        if artifacts::release::is_released(&self.connection, &version.id)? {
+            return Ok(true);
+        }
+        Ok(match primary_archive(&version) {
+            Some(archive) => self.file_removed(&archive.file_id),
+            None => !version
+                .members
+                .iter()
+                .any(|member| is_html_name(&member.name) && !self.file_removed(&member.file_id)),
+        })
+    }
+
     /// Where a member's bytes are, once they are seen to be complete.
     fn checked_member(&self, member: &ArtifactMember) -> Result<(PathBuf, FileStamp), Error> {
         self.member_target(member)?;
@@ -381,6 +397,15 @@ impl Workspace {
 }
 
 impl ArtifactAttemptHtmlSession {
+    /// As [`ArtifactHtmlSession::awaits`].
+    pub fn awaits(&self, workspace: &Workspace, path: &str) -> bool {
+        self.members.iter().any(|member| {
+            member.name == path
+                && !workspace.file_removed(&member.file_id)
+                && workspace.checked_member(member).is_err()
+        })
+    }
+
     /// Read one page or asset of the delivered screens.
     pub fn read(&self, workspace: &Workspace, path: &str) -> Result<AttachmentHtmlEntry, Error> {
         let member = self.check(workspace, path)?;
@@ -539,6 +564,17 @@ impl ArtifactHtmlSession {
         let written = write_ready();
         drop(gate);
         Ok(written)
+    }
+
+    /// Whether `path` names a File of this version that is held here.
+    pub fn holds(&self, path: &str) -> bool {
+        self.held(path).is_ok()
+    }
+
+    /// Whether `path` names a File of this version whose bytes have not arrived on this
+    /// computer yet. A removed File is not waited for.
+    pub fn awaits(&self, path: &str) -> bool {
+        self.held(path).is_ok_and(|held| held.checked.is_none())
     }
 
     pub(super) fn version_id(&self) -> &str {

@@ -699,6 +699,19 @@ pub(crate) fn pending_new(conn: &Connection, chat_id: &str) -> Result<Option<Sen
     Ok(read_sent(conn, PENDING_NEW, &[&chat_id])?.pop())
 }
 
+/// Whether the words that ask for the latest New Design of a Chat were sent.
+pub(crate) fn new_was_said(conn: &Connection, chat_id: &str) -> Result<bool, Error> {
+    let said = conn
+        .query_row(
+            "SELECT message_id IS NOT NULL FROM design_messages
+             WHERE purpose = 'new' AND chat_id = ?1 ORDER BY rowid DESC LIMIT 1",
+            [chat_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(said.unwrap_or(false))
+}
+
 /// The unfinished version, or else the Artifact, of the latest New Design of a Chat;
 /// empty before there is either.
 pub(crate) fn latest_new(conn: &Connection, chat_id: &str) -> Result<Option<String>, Error> {

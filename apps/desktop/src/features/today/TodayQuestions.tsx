@@ -22,13 +22,16 @@ export function TodayQuestions({
       openArtifact?.({
         id: question.artifact_id,
         version: null,
-        ...(locator?.kind === "design" && {
-          entry: {
-            kind: "screen",
-            id: locator.state ?? locator.screen,
-            focus: true,
-          },
-        }),
+        expanded: true,
+        // At its screen; a question about the whole Design opens all of it.
+        entry:
+          locator?.kind === "design"
+            ? {
+                kind: "screen",
+                id: locator.state ?? locator.screen,
+                focus: true,
+              }
+            : { kind: "all" },
       });
     return (
       <li

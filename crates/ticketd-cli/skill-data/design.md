@@ -15,13 +15,12 @@ first: every screen, state and flow a person should be able to open.
    and components, and reuse it exactly, wording too. Without one, choose a
    simple look: neutral surfaces, one accent, system fonts, one spacing scale.
 
-Work in your scratchpad folder, not in the Project.
+Work in your scratchpad folder, not in the Project. Delete a file there with
+`rm FILE` alone.
 
 ## New Design
 
-For New Design, `ticketd design open --new "Name"` gives an ID and folder. Run
-`ticketd design look ID` after the first screen so it shows early, and
-`ticketd design save ID` when all are drawn.
+`ticketd design open --new "Name"` starts one.
 
 ## The list of screens
 

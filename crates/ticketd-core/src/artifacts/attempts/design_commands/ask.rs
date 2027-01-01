@@ -188,7 +188,8 @@ impl Workspace {
 
         let artifact = self.artifact(&artifact_id, None)?;
         let version = artifact.current_version_id.clone();
-        let mut member = artifact.version.primary.clone();
+        // Comments on a Design are read on its first File, whichever page draws the screen.
+        let member = artifact.version.primary.clone();
         let mut locator = FileLocator::Whole;
         let mut note = String::new();
         if let Some(screen) = &screen {
@@ -204,7 +205,6 @@ impl Workspace {
                         .join(", ")
                 )));
             };
-            member = found.destination.file.clone();
             let part = part.filter(|_| named.is_some());
             if named.is_some() && part.is_none() {
                 note = "The part was not found just once on that screen, so the question \

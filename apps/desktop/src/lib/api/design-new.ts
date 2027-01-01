@@ -8,6 +8,7 @@ import type { ValidatedWire } from "./validated-wire";
 
 const designNewSchema = lazySchema(() =>
   z.object({
+    asked: z.boolean(),
     title: z.string().nullable(),
     attempt_id: z.string().nullable(),
     artifact_id: z.string().nullable(),
