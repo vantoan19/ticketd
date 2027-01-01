@@ -710,3 +710,43 @@ fn a_section_written_down_with_a_move_gives_way_to_the_newer_versions_own() {
         list.replace("{ \"x\": 470, \"y\": 0 }", "{ \"x\": 900, \"y\": 0 }")
     );
 }
+
+#[test]
+fn words_follow_a_screen_that_a_newer_version_moved_to_another_file() {
+    let mut desk = desk();
+    let edit = text_edit(&desk, "pay", "Pay now", "Place order");
+    desk.keep(vec![edit]);
+    let next = PAY.replace("<button>", "<button class=\"big\">");
+    let members = vec![
+        page(desk.dir.path(), "shop.html", "<p>shop</p>"),
+        page(desk.dir.path(), "pay.html", PAY),
+        page(desk.dir.path(), "pay-v2.html", &next),
+        page(
+            desk.dir.path(),
+            "ticketd-design.json",
+            &LIST.replace("\"pay.html\"", "\"pay-v2.html\""),
+        ),
+    ];
+    let expected = desk.current().version.id;
+    desk.workspace
+        .revise_artifact(
+            "one",
+            &desk.design.id,
+            ArtifactRevision {
+                expected_version_id: expected,
+                members,
+                primary: None,
+                agent: None,
+                note: None,
+            },
+        )
+        .unwrap();
+
+    assert!(hand(&desk).choices.is_empty(), "{:?}", hand(&desk).choices);
+    let saved = save(&mut desk);
+    assert_eq!(
+        desk.contents(&saved, "pay-v2.html"),
+        next.replace("Pay now", "Place order")
+    );
+    assert_eq!(desk.contents(&saved, "pay.html"), PAY);
+}
