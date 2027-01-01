@@ -346,8 +346,12 @@ impl Workspace {
                     sentence
                 ],
             )?;
+            let returned = read_one(connection, "id = ?1", [handover_id])?.ok_or_else(missing)?;
+            if let Some(why) = returned.waits {
+                self.note_approval_change(&returned, why, returned.refusal.as_deref())?;
+            }
             trim(connection, chat_id)?;
-            read_one(connection, "id = ?1", [handover_id])?.ok_or_else(missing)
+            Ok(returned)
         })
     }
 

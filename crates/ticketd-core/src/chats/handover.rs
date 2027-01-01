@@ -196,6 +196,19 @@ pub(crate) const STORAGE: Storage = Storage {
             },
             tables: &[],
         },
+        Migration {
+            id: "chats.handover-approval-notice",
+            requires: &["chats.handover"],
+            apply: |tx| {
+                crate::format::add_column_if_missing(
+                    tx,
+                    "chat_handovers",
+                    "noticed_agreement",
+                    "TEXT",
+                )
+            },
+            tables: &[],
+        },
     ],
 };
 

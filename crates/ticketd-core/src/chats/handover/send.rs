@@ -364,9 +364,8 @@ impl Workspace {
         })
     }
 
-    /// The person's click on a waiting message: it agrees to everything as it is now,
-    /// and an end that is already known never makes it wait again. Repeating it, or
-    /// asking after the message went on, returns the row.
+    /// The person's click on a waiting message confirms its known wait. A newly
+    /// changed approval is shown first and needs its own Start.
     pub fn start_chat_handover(&mut self, id: &str) -> Result<ChatHandover, Error> {
         self.start_chat_handover_with_access(id, HandoverDesktopAccess::default())
     }
@@ -386,14 +385,39 @@ impl Workspace {
                 _ => return Ok(handover),
             }
             let chat_id = handover.chat_id.as_str();
-            workspace.connection.execute(
-                "UPDATE chat_handovers SET waits = NULL, refusal = NULL, since_turn = ?2
-                 WHERE id = ?1",
-                params![id, ended_turn(&workspace.connection, chat_id)?],
+            let connection = &workspace.connection;
+            workspace.destination_agent(&handover)?;
+            let current = workspace.agreed_parts(&handover)?;
+            if let Some(mut agreed) = read_agreement(connection, id)? {
+                // Choosing another folder is the remedy already offered for this wait.
+                if handover.waits == Some(HandoverWait::Folder) {
+                    agreed.retain(|part| part.id != "folder");
+                }
+                if let Some((why, message)) = difference(&agreed, &current) {
+                    let version = fingerprint(&current)?;
+                    let noticed: Option<String> = connection.query_row(
+                        "SELECT noticed_agreement FROM chat_handovers WHERE id = ?1",
+                        [id],
+                        |row| row.get(0),
+                    )?;
+                    if handover.waits != Some(why) || noticed.as_deref() != Some(version.as_str()) {
+                        connection.execute(
+                            "UPDATE chat_handovers SET waits = ?2, refusal = ?3,
+                                 noticed_agreement = ?4 WHERE id = ?1",
+                            params![id, name(why)?, message, version],
+                        )?;
+                        log(connection, chat_id, "chat", chat_id)?;
+                        trim(connection, chat_id)?;
+                        return pending(workspace, id);
+                    }
+                }
+            }
+            connection.execute(
+                "UPDATE chat_handovers SET waits = NULL, refusal = NULL, noticed_agreement = NULL,
+                     since_turn = ?2 WHERE id = ?1",
+                params![id, ended_turn(connection, chat_id)?],
             )?;
-            let handover = pending(workspace, id)?;
-            // Gone work or a deleted Agent says so here, and the row keeps waiting.
-            workspace.agree(&handover)?;
+            save_agreement(connection, id, &current)?;
             workspace.save_handover_access(&handover, desktop_access)?;
             log(&workspace.connection, chat_id, "chat", chat_id)?;
             trim(&workspace.connection, chat_id)?;
@@ -445,6 +469,7 @@ impl Workspace {
                 super::drop_restart(connection, &handover.chat_id)?;
             }
             if hold(connection, id, why, sentence)? {
+                self.note_approval_change(&handover, why, sentence)?;
                 log(connection, &handover.chat_id, "chat", &handover.chat_id)?;
                 trim(connection, &handover.chat_id)?;
             }
@@ -616,6 +641,33 @@ impl Workspace {
         self.destination_agent(handover)?;
         let agreed = self.agreed_parts(handover)?;
         save_agreement(&self.connection, &handover.id, &agreed)
+    }
+
+    /// Record the revision that actually accompanies a specific waiting reason.
+    /// An unrelated refusal never agrees to the current context.
+    pub(super) fn note_approval_change(
+        &self,
+        handover: &ChatHandover,
+        why: HandoverWait,
+        sentence: Option<&str>,
+    ) -> Result<(), Error> {
+        let mut noticed = None;
+        if why == HandoverWait::Changed
+            && let Some(sentence) = sentence
+            && let Some(agreed) = read_agreement(&self.connection, &handover.id)?
+        {
+            let current = self.agreed_parts(handover)?;
+            if difference(&agreed, &current)
+                .is_some_and(|(changed, message)| changed == why && message == sentence)
+            {
+                noticed = Some(fingerprint(&current)?);
+            }
+        }
+        self.connection.execute(
+            "UPDATE chat_handovers SET noticed_agreement = ?2 WHERE id = ?1",
+            params![handover.id, noticed],
+        )?;
+        Ok(())
     }
 
     /// The parts of what would be sent and opened that a click agrees to.
