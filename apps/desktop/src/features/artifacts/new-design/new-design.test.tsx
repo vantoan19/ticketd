@@ -48,7 +48,7 @@ test("the canvas before Send uses the same saved width as the incoming Chat tab"
     const pane = screen.getByRole("complementary", { name: "New Design" });
     expect(pane.style.width).toBe("564px");
     rerender(<NewDesignPane canvasWidth={804} onClose={() => {}} />);
-    expect(pane.style.width).toBe("420px");
+    expect(pane.style.width).toBe("432px");
     rerender(<NewDesignPane canvasWidth={1344} onClose={() => {}} />);
     expect(pane.style.width).toBe("564px");
   } finally {

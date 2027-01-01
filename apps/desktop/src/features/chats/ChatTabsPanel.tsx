@@ -172,6 +172,7 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
   width,
   canvasWidth,
   minMainWidth,
+  onDesignSaved,
   expanded,
   returnTo,
   onWidthChange,
@@ -196,6 +197,7 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
   width: number;
   canvasWidth: number;
   minMainWidth?: number | undefined;
+  onDesignSaved?: (id: string) => void;
   expanded: boolean;
   returnTo?: string | undefined;
   onWidthChange: (width: number) => void;
@@ -646,14 +648,15 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
                         onTitle={(title) =>
                           store.update(tab.key, retitled(title))
                         }
-                        onSaved={(id, title) =>
+                        onSaved={(id, title) => {
+                          onDesignSaved?.(id);
                           store.replace(tab.key, {
                             kind: "record",
                             recordKind: "artifact",
                             id,
                             title,
-                          })
-                        }
+                          });
+                        }}
                         onDiscarded={() => store.close(tab.key)}
                       />
                     ) : tab.kind === "record" ? (

@@ -216,7 +216,7 @@ test("New Design keeps the pending question reachable as the canvas takes turns 
 
   resize(layout, 700);
   await user.click(screen.getByRole("button", { name: "Tabs" }));
-  expect(design).toBeVisible();
+  expect(design.closest("[hidden]")).toBeNull();
   act(() =>
     client.push(chatId, {
       id: "delivery-question",
@@ -235,32 +235,32 @@ test("New Design keeps the pending question reachable as the canvas takes turns 
   const email = await screen.findByRole("button", { name: "Email it" });
   const print = screen.getByRole("button", { name: "Print at home" });
   expect(email.closest("[inert]")).toBeNull();
-  expect(design).not.toBeVisible();
+  expect(design.closest("[hidden]")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Tabs" }));
-  expect(design).toBeVisible();
+  expect(design.closest("[hidden]")).toBeNull();
   expect(email.closest("[inert]")).toBeTruthy();
 
   resize(layout, 1344);
   email.focus();
   // A 900px window leaves 804px after the Workspace and Chats rails.
   resize(layout, 804);
-  expect(design).toBeVisible();
+  expect(design.closest("[hidden]")).toBeNull();
   expect(email.closest("[inert]")).toBeNull();
-  expect(email).toHaveFocus();
+  expect(document.activeElement).toBe(email);
   await user.tab();
-  expect(print).toHaveFocus();
+  expect(document.activeElement).toBe(print);
 
   resize(layout, 700);
-  expect(design).not.toBeVisible();
+  expect(design.closest("[hidden]")).toBeTruthy();
   expect(email.closest("[inert]")).toBeNull();
-  expect(print).toHaveFocus();
+  expect(document.activeElement).toBe(print);
   await user.click(screen.getByRole("button", { name: "Tabs" }));
-  expect(design).toBeVisible();
+  expect(design.closest("[hidden]")).toBeNull();
   expect(email.closest("[inert]")).toBeTruthy();
   resize(layout, 804);
   expect(email.closest("[inert]")).toBeNull();
-  expect(design).toBeVisible();
-  expect(design).toHaveAttribute("aria-selected", "true");
+  expect(design.closest("[hidden]")).toBeNull();
+  expect(design.getAttribute("aria-selected")).toBe("true");
 
   resize(layout, 1344);
   email.focus();

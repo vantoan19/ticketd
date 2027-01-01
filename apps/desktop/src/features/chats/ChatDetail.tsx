@@ -3489,9 +3489,14 @@ export const ChatDetail = memo(function ChatDetail({
   );
   const previewActive = tabsSnapshot.active !== null;
   const newDesignSelected = selectedTab?.kind === "new-design";
-  const minMainWidth = newDesignSelected
-    ? MIN_NEW_DESIGN_CHAT_WIDTH
-    : MIN_MAIN_WIDTH;
+  // The saved Artifact replaces the waiting tab without moving the divider.
+  const [savedDesign, setSavedDesign] = useState<string>();
+  const justSaved =
+    selectedTab?.kind === "record" &&
+    selectedTab.recordKind === "artifact" &&
+    selectedTab.id === savedDesign;
+  const minMainWidth =
+    newDesignSelected || justSaved ? MIN_NEW_DESIGN_CHAT_WIDTH : MIN_MAIN_WIDTH;
   const [layoutWidth, setLayoutWidth] = useState(0);
   const [localPanelWidth, setLocalPanelWidth] =
     useState<number>(readTabsPanelWidth);
@@ -5053,6 +5058,7 @@ export const ChatDetail = memo(function ChatDetail({
           width={panelWidth}
           canvasWidth={layoutWidth}
           minMainWidth={minMainWidth}
+          onDesignSaved={setSavedDesign}
           expanded={maximized}
           returnTo={singlePaneTabs ? snapshot.chat.title : undefined}
           onWidthChange={setPreferredPanelWidth}
