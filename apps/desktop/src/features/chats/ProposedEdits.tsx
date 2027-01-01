@@ -96,7 +96,7 @@ export function ProposedEditPreview({
         )}
       </div>
       <div
-        className="diff-review-scroller q-scroll max-h-40 overflow-auto"
+        className="diff-review-scroller q-scroll overflow-x-auto [&_code]:whitespace-pre"
         data-variant="chat"
         role="region"
         aria-label="Proposed edit preview"
@@ -104,7 +104,7 @@ export function ProposedEditPreview({
       >
         {files.map(({ edit, hunks }, index) => (
           <div key={index}>
-            <div className="px-2 py-1 font-mono wrap-anywhere">
+            <div className="truncate px-2 py-1 font-mono">
               <PathText path={edit.path} />
             </div>
             {edit.baseline_missing && (
