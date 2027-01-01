@@ -428,7 +428,7 @@ async fn a_chat_started_for_an_agent_can_be_handed_over_but_not_only_switched() 
 async fn an_active_planning_chat_can_hand_off_after_its_planning_result_settles() {
     const PRIVATE: &str = "SYNTHETIC-HELPER-PREFERENCES";
     const REQUEST: &str = "Plan my week.";
-    let mut h = Three::new("codex");
+    let h = Three::new("codex");
     let helper = h.agent("Planner", "codex", PRIVATE);
     let reviewer = h.agent("Reviewer", "claude-code", "REVIEWER");
     let helper_json = serde_json::json!({ "kind": "agent", "id": helper });
