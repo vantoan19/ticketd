@@ -770,7 +770,8 @@ impl Chat {
         self.f
             .database()
             .execute(
-                "UPDATE connector_calls SET state = 'sending' WHERE id = ?1",
+                "UPDATE connector_calls SET state = 'sending', sent_at = '2027-01-01T00:00:00Z'
+                 WHERE id = ?1",
                 params![change.id.to_string()],
             )
             .unwrap();
