@@ -7,6 +7,7 @@ import { WhoAnswers } from "./WhoAnswers";
 export function BoxFoot({
   send,
   note,
+  old,
   empty,
   count,
   addLabel,
@@ -16,6 +17,8 @@ export function BoxFoot({
 }: {
   send: Send;
   note: boolean;
+  /** An earlier version: words can still be kept, never sent. */
+  old: boolean;
   /** Nothing is written yet. */
   empty: boolean;
   /** How many comments a Send would take. */
@@ -44,7 +47,7 @@ export function BoxFoot({
         >
           {addLabel} <kbd aria-hidden="true">↵</kbd>
         </Button>
-        {!note && (
+        {!note && !old && (
           <Button
             type="button"
             size="compact"

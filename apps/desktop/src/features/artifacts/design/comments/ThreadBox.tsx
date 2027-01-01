@@ -202,6 +202,7 @@ export function ThreadBox({
       () => setFailed(true),
     );
   const empty = !draft.words.trim();
+  const [begunNewest] = useState(() => !old);
   const asking = !old && !resolved && question?.open ? question : null;
   const status = sending
     ? sendingWords(sending)
@@ -278,7 +279,8 @@ export function ThreadBox({
                 : "Not sent. Your comments still wait."}
         </p>
       )}
-      {old ? (
+      {/* A reply begun before a newer version arrived stays writable. */}
+      {old && (empty || !begunNewest) ? (
         moveTo &&
         read &&
         !resolved && (
@@ -341,7 +343,8 @@ export function ThreadBox({
                   if (event.key !== "Enter" || event.shiftKey || empty) return;
                   event.preventDefault();
                   event.stopPropagation();
-                  if ((event.metaKey || event.ctrlKey) && !draft.note) onSend();
+                  if ((event.metaKey || event.ctrlKey) && !draft.note && !old)
+                    onSend();
                   else onAdd();
                 }}
               />
@@ -360,6 +363,7 @@ export function ThreadBox({
               <BoxFoot
                 send={send}
                 note={draft.note}
+                old={old}
                 empty={empty}
                 count={waiting + 1}
                 addLabel={replying ? "Done" : "Add"}

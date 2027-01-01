@@ -1,5 +1,6 @@
 /** The field's place: at the bottom of the canvas, or at the end of the conversation. */
 import {
+  isValidElement,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -15,6 +16,7 @@ import { BesideChatContext } from "./beside";
 import { CommentField } from "./CommentField";
 import { CommentsContext } from "./context";
 import { useWorkLine } from "../work/use-work-line";
+import { NeedsYou } from "./FieldLine";
 import { useHandLine } from "../hand/HandLine";
 import { useQuestionLine } from "../questions/use-question-line";
 import {
@@ -96,34 +98,52 @@ export function FieldSlot() {
     const keys = (event: KeyboardEvent) => {
       if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
       const from = event.target instanceof Element ? event.target : null;
-      if (event.defaultPrevented || !from?.closest(".design-viewer")) return;
+      if (event.defaultPrevented || !viewer || !from) return;
+      // Another Design's canvas may be mounted beside this one, or behind it.
+      if (from.closest(".design-viewer") !== viewer) return;
+      if (viewer.closest("[inert], [hidden]")) return;
       if (from.closest("textarea, input, [data-box-part]")) return;
       event.preventDefault();
       void sendAll();
     };
     document.addEventListener("keydown", keys);
     return () => document.removeEventListener("keydown", keys);
-  }, [sendAll]);
-  const changes = useChangesLine();
-  // One line says what happened: the first of these with something to say. A ticket writes its line as a hook in its own folder and adds it
-  // at its place; every hook runs each time.
-  const lines = [
-    // a Send that failed
-    useFailedLine(),
+  }, [sendAll, viewer]);
+  const changes = useChangesLine(viewer);
+  // One line says what happened: the first with something to say, and what needs the
+  // person before what can wait. A ticket writes its line as a hook in its own folder
+  // and adds it at its place; every hook runs each time.
+  const failed = useFailedLine();
+  const cannot = useCannotAnswerLine();
+  const hand = useHandLine();
+  const removed = useRemovedLine();
+  const working = useWorkLine();
+  const onTheWay = useOnTheWayLine();
+  const answered = useAskedLine();
+  const needs = [working, answered].filter(
+    (line) =>
+      isValidElement<{ first?: boolean }>(line) && line.type === NeedsYou,
+  );
+  const line = [
+    // an Agent asks
+    needs.find(
+      (each) => isValidElement<{ first?: boolean }>(each) && each.props.first,
+    ),
+    failed,
     // who was chosen cannot answer
-    useCannotAnswerLine(),
+    cannot,
+    // failed, stopped, at a limit
+    ...needs,
     // your own unsaved edits
-    useHandLine(),
-    // a deleted comment or note, with Undo: never over what needs the person
-    useRemovedLine(),
-    // an Agent works, asks or was stopped
-    useWorkLine(),
-    useOnTheWayLine(),
+    hand,
+    // a deleted comment or note, with Undo
+    removed,
+    working,
+    onTheWay,
     // what the last request brought
-    useAskedLine(),
+    answered,
     changes,
-  ];
-  const line = lines.find(Boolean);
+  ].find(Boolean);
   // Before and now are about the canvas, so they stay on it.
   const below = place && line === changes ? changes : null;
   // An Agent's question stands over it; in the conversation it is asked there.

@@ -346,9 +346,6 @@ function Viewed({
       over,
     ],
   );
-  // A box opened on one version does not follow to another.
-  const { close } = comments.context;
-  useEffect(() => close, [close, drawn]);
   // The conversation leads to a comment once its pin is on the canvas.
   const onCurrent = discussion?.onCurrent;
   const answered = useRef(0);
