@@ -2082,7 +2082,15 @@ fn valid_types(
     let mut wanted = Vec::new();
     for given in types {
         let name = given.trim().to_lowercase();
-        if known.contains(&name) || kept.contains(&name) {
+        if kept.contains(&name) {
+            wanted.push(name);
+            continue;
+        }
+        if let Some(id) = crate::workflows::tag_conversion::alias(connection, &name)? {
+            wanted.push(id);
+            continue;
+        }
+        if known.contains(&name) {
             wanted.push(name);
             continue;
         }
@@ -2609,13 +2617,45 @@ fn removal(
     })
 }
 
+fn project_type_placements<'a>(
+    connection: &Connection,
+    placements: impl IntoIterator<Item = &'a mut Vec<String>>,
+) -> Result<(), Error> {
+    let mut aliases = None;
+    for placement in placements {
+        if placement.is_empty() {
+            continue;
+        }
+        let names = match &aliases {
+            Some(aliases) => aliases,
+            None => aliases.insert(crate::workflows::tag_conversion::aliases(connection)?),
+        };
+        if names.is_empty() {
+            break;
+        }
+        for name in placement.iter_mut() {
+            if let Some(type_id) = names.get(name) {
+                name.clone_from(type_id);
+            }
+        }
+        placement.sort_unstable();
+        placement.dedup();
+    }
+    Ok(())
+}
+
 impl Workspace {
     /// The fields of every Project that has any, for screens that show many tickets.
     pub fn project_field_columns(
         &self,
     ) -> Result<BTreeMap<String, Vec<ProjectFieldColumn>>, Error> {
         crate::read_scope::run(&self.connection, |connection| {
-            Ok(columns(connection, false)?
+            let mut catalog = columns(connection, false)?;
+            project_type_placements(
+                connection,
+                catalog.values_mut().flatten().map(|field| &mut field.types),
+            )?;
+            Ok(catalog
                 .into_iter()
                 .filter_map(|(owner, fields)| owner.map(|project| (project, fields)))
                 .collect())
@@ -2625,21 +2665,27 @@ impl Workspace {
     /// The Workspace's shared fields without their ticket counts.
     pub fn workspace_field_columns(&self) -> Result<Vec<ProjectFieldColumn>, Error> {
         crate::read_scope::run(&self.connection, |connection| {
-            Ok(columns(connection, true)?.remove(&None).unwrap_or_default())
+            let mut fields = columns(connection, true)?.remove(&None).unwrap_or_default();
+            project_type_placements(connection, fields.iter_mut().map(|field| &mut field.types))?;
+            Ok(fields)
         })
     }
 
     /// The fields of a Project, in order.
     pub fn project_fields(&self, project_id: &str) -> Result<Vec<ProjectField>, Error> {
         crate::read_scope::run(&self.connection, |connection| {
-            effective(connection, Some(project_id))
+            let mut fields = effective(connection, Some(project_id))?;
+            project_type_placements(connection, fields.iter_mut().map(|field| &mut field.types))?;
+            Ok(fields)
         })
     }
 
     /// Shared fields the Project has left out, showing the settings Restore returns to.
     pub fn excluded_project_fields(&self, project_id: &str) -> Result<Vec<ProjectField>, Error> {
         crate::read_scope::run(&self.connection, |connection| {
-            excluded_fields(connection, project_id)
+            let mut fields = excluded_fields(connection, project_id)?;
+            project_type_placements(connection, fields.iter_mut().map(|field| &mut field.types))?;
+            Ok(fields)
         })
     }
 
@@ -2647,12 +2693,26 @@ impl Workspace {
     pub fn project_field_overrides(
         &self,
     ) -> Result<BTreeMap<String, Vec<ProjectFieldOverride>>, Error> {
-        crate::read_scope::run(&self.connection, placement_overrides)
+        crate::read_scope::run(&self.connection, |connection| {
+            let mut overrides = placement_overrides(connection)?;
+            project_type_placements(
+                connection,
+                overrides
+                    .values_mut()
+                    .flatten()
+                    .filter_map(|field| field.types.as_mut()),
+            )?;
+            Ok(overrides)
+        })
     }
 
     /// The Workspace's shared fields in order, with usage across all tickets.
     pub fn workspace_fields(&self) -> Result<Vec<ProjectField>, Error> {
-        crate::read_scope::run(&self.connection, |connection| list(connection, None, false))
+        crate::read_scope::run(&self.connection, |connection| {
+            let mut fields = list(connection, None, false)?;
+            project_type_placements(connection, fields.iter_mut().map(|field| &mut field.types))?;
+            Ok(fields)
+        })
     }
 
     /// Give the Workspace an existing Project field with the same definition and values.

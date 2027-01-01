@@ -5,6 +5,7 @@
 //! everything still marked for the next one.
 
 use crate::format::{ChangeToken::Unchanged, Storage, Table};
+use crate::workflows::tag_conversion::merge as classification;
 
 pub(crate) const STORAGE: Storage = Storage::baseline(&[
     Table::omitted(
@@ -1447,8 +1448,8 @@ pub(crate) fn migrate_source_state_conflicts(connection: &Connection) -> Result<
             .collect::<Result<Vec<_>, _>>()?;
         let mut matches_remote = true;
         for (field, value) in reviews {
-            matches_remote &=
-                conflict_value(&remote, &field).as_deref() == from_json(value)?.as_ref();
+            matches_remote &= conflict_value(connection, &remote, &field)?.as_deref()
+                == from_json(value)?.as_ref();
         }
         if !matches_remote {
             continue;
@@ -1801,6 +1802,55 @@ fn merge_status_pairs(base: Option<&Fields>, local: &Fields, remote: &Fields, me
     }
 }
 
+/// Compare status spellings in the workflow where the resulting classification lives.
+fn normalize_classification_status_review(
+    connection: &Connection,
+    base: &Fields,
+    local: &Fields,
+    remote: &Fields,
+    merged: &mut Merged,
+) -> Result<(), Error> {
+    if !merged
+        .conflicts
+        .iter()
+        .any(|conflict| conflict.field == "status")
+    {
+        return Ok(());
+    }
+    use crate::sync_files::text;
+    let kind = |fields: &Fields| {
+        text(fields, "status").and_then(|kind| kind.parse::<crate::Status>().ok())
+    };
+    let (before, local_kind, remote_kind) = (kind(base), kind(local), kind(remote));
+    match (local_kind, remote_kind) {
+        (Some(ours), Some(theirs)) if ours == theirs => {
+            let project = text(&merged.fields, "project");
+            let type_id = crate::sync_files::effective_file_type(connection, &merged.fields)?;
+            let carried = |fields: &Fields| {
+                let step = text(fields, PROJECT_STATUS);
+                crate::statuses::carried_for_type(
+                    connection,
+                    step,
+                    project,
+                    type_id.as_deref(),
+                    ours,
+                )
+            };
+            if carried(local)? == carried(remote)? {
+                take_pair(merged, remote, STATUS_PAIR);
+            }
+        }
+        (Some(ours), Some(theirs)) if Some(ours) == before && Some(theirs) != before => {
+            take_pair(merged, remote, STATUS_PAIR);
+        }
+        (Some(ours), Some(theirs)) if Some(theirs) == before && Some(ours) != before => {
+            take_pair(merged, local, STATUS_PAIR);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 fn topic_role(fields: &Fields) -> bool {
     matches!(
         fields.get("role"),
@@ -1983,6 +2033,7 @@ fn hold_legacy_changes_to_a_promoted_field(
 }
 
 fn merge_records(
+    connection: Option<&Connection>,
     base: Option<&SyncRecord>,
     local: &SyncRecord,
     remote: &SyncRecord,
@@ -2078,12 +2129,31 @@ fn merge_records(
         settle_discussion(&mut top);
     }
     if local.kind == SyncKind::Ticket {
+        let vocabulary = connection
+            .map(classification::Vocabulary::load)
+            .transpose()?;
+        if let Some(vocabulary) = &vocabulary {
+            vocabulary.reconcile(base_fields, &local.fields, &remote.fields, &mut top)?;
+        }
         merge_status_pairs(
             base.map(|base| &base.fields),
             &local.fields,
             &remote.fields,
             &mut top,
         );
+        if let (Some(connection), Some(vocabulary)) = (connection, vocabulary)
+            && [base_fields, &local.fields, &remote.fields]
+                .into_iter()
+                .any(|fields| vocabulary.has_alias(fields))
+        {
+            normalize_classification_status_review(
+                connection,
+                base_fields,
+                &local.fields,
+                &remote.fields,
+                &mut top,
+            )?;
+        }
     }
     settle_source(base, local, remote, &mut top);
     // The status a Duplicate returns to is bookkeeping, not a decision. Two
@@ -2295,6 +2365,21 @@ fn keep_type_status_choices(
     Ok(())
 }
 
+/// Keep the file's status while a tag's meaning changes the step shown here.
+pub(crate) fn preserve_status_during_type_projection(
+    connection: &Connection,
+    id: &str,
+    project: impl FnOnce(Option<&str>) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let saved = stored(connection, SyncKind::Ticket, id)?;
+    if let Some(intended) = local_view(connection, SyncKind::Ticket, id, &saved, None)? {
+        project(crate::sync_files::text(&intended.fields, PROJECT_STATUS))?;
+        keep_type_status_choices(connection, vec![(id.to_owned(), intended, saved)])
+    } else {
+        project(None)
+    }
+}
+
 /// A status that arrived can leave a ticket here naming one it can no longer show. The
 /// ticket takes the one it would take on a move, and the status it named waits, as one
 /// that has not arrived does. Nothing is uploaded: every desktop does the same.
@@ -2455,7 +2540,7 @@ fn local_view(
                 &wanted,
                 vocab,
             )?;
-            merge_records(Some(&applied), &local, &wanted, true)?.0
+            merge_records(Some(connection), Some(&applied), &local, &wanted, true)?.0
         }
         (Some(applied), Some(wanted)) if kind == SyncKind::Project => {
             let mut applied = Cow::Borrowed(applied);
@@ -2472,9 +2557,11 @@ fn local_view(
                     .fields
                     .insert(PROJECT_GUIDE_FIELD.into(), SyncValue::Text("none".into()));
             }
-            merge_records(Some(&applied), &local, wanted, true)?.0
+            merge_records(Some(connection), Some(&applied), &local, wanted, true)?.0
         }
-        (Some(applied), Some(wanted)) => merge_records(Some(applied), &local, wanted, true)?.0,
+        (Some(applied), Some(wanted)) => {
+            merge_records(Some(connection), Some(applied), &local, wanted, true)?.0
+        }
         _ => local,
     }))
 }
@@ -2497,23 +2584,31 @@ pub(crate) fn cancel_waiting_project_guide(
     Ok(())
 }
 
-fn conflict_value<'a>(record: &'a SyncRecord, field: &str) -> Option<Cow<'a, SyncValue>> {
+fn conflict_value<'a>(
+    connection: &Connection,
+    record: &'a SyncRecord,
+    field: &str,
+) -> Result<Option<Cow<'a, SyncValue>>, Error> {
+    if record.kind == SyncKind::Ticket && field == classification::CLASSIFICATION {
+        return Ok(classification::Vocabulary::load(connection)?
+            .conflict_value(&record.fields)?
+            .map(Cow::Owned));
+    }
     if record.kind == SyncKind::AutomationAgent && field == COMMAND_POLICY {
-        return command_policy_value(&record.fields).map(Cow::Owned);
+        return Ok(command_policy_value(&record.fields).map(Cow::Owned));
     }
     if record.kind == SyncKind::Ticket && field == "status" {
-        return status_value(&record.fields).map(Cow::Owned);
+        return Ok(status_value(&record.fields).map(Cow::Owned));
     }
-    match field.split_once(':') {
+    Ok(match field.split_once(':') {
         Some((part, field)) => record
             .parts
             .iter()
-            .find(|candidate| candidate.id == part)?
-            .fields
-            .get(field),
+            .find(|candidate| candidate.id == part)
+            .and_then(|part| part.fields.get(field)),
         None => record.fields.get(field),
     }
-    .map(Cow::Borrowed)
+    .map(Cow::Borrowed))
 }
 
 fn set_at(record: &mut SyncRecord, field: &str, value: Option<SyncValue>) {
@@ -3912,7 +4007,9 @@ impl Workspace {
                 copy_ticket_entries(&view, &mut record);
             }
             for (field, remote) in fields {
-                if conflict_value(&record, &field).as_deref() == from_json(remote)?.as_ref() {
+                if conflict_value(&self.connection, &record, &field)?.as_deref()
+                    == from_json(remote)?.as_ref()
+                {
                     delete.execute(params![name(kind), &id, field])?;
                     withdrawn = true;
                 }
@@ -4276,6 +4373,7 @@ impl Workspace {
                     let assume_neutral =
                         synced_before || local.fields.get("color") == Some(&neutral);
                     merge_records(
+                        Some(&workspace.connection),
                         compatible_base.as_ref().or(base).or(first.as_ref()),
                         &local,
                         incoming,
@@ -4486,12 +4584,14 @@ impl Workspace {
                     && conflicts
                         .iter()
                         .any(|conflict| conflict.field == COMMAND_POLICY);
-                let moved = base.is_some_and(|base| {
-                    conflict_value(base, &field) != conflict_value(incoming, &field)
-                });
+                let moved = match base {
+                    Some(base) => conflict_value(connection, base, &field)?
+                        != conflict_value(connection, incoming, &field)?,
+                    None => false,
+                };
                 if replaced_by_policy
                     || moved
-                    || conflict_value(&merged, &field).as_deref() == from_json(other)?.as_ref()
+                    || conflict_value(connection, &merged, &field)?.as_deref() == from_json(other)?.as_ref()
                 {
                     connection
                         .prepare_cached(
@@ -4612,8 +4712,13 @@ impl Workspace {
                                 find_record(connection, kind, &id)?,
                             )
                         {
-                            let (_, conflicts) =
-                                merge_records(Some(applied), &local, wanted, true)?;
+                            let (_, conflicts) = merge_records(
+                                Some(connection),
+                                Some(applied),
+                                &local,
+                                wanted,
+                                true,
+                            )?;
                             record_conflicts(connection, kind, &id, None, &conflicts)?;
                         }
                         // An Artifact whose Files had not arrived is not here at all yet.
@@ -4632,6 +4737,7 @@ impl Workspace {
                         {
                             let waiting = projected_copy(connection, waiting, Some(&vocab))?;
                             let (merged, conflicts) = merge_records(
+                                Some(connection),
                                 Some(&ticket_tags::empty_attachment(&id)),
                                 &wanted,
                                 &waiting,
@@ -4746,8 +4852,13 @@ impl Workspace {
                         &incoming,
                         Some(&vocab),
                     )?;
-                    let (merged, conflicts) =
-                        merge_records(Some(&base), &choices, &incoming, true)?;
+                    let (merged, conflicts) = merge_records(
+                        Some(&workspace.connection),
+                        Some(&base),
+                        &choices,
+                        &incoming,
+                        true,
+                    )?;
                     ticket_tags::copy_assignments(&mut local, &merged);
                     let missing = workspace.apply_sync_record_with_context(
                         &local,
@@ -5880,7 +5991,7 @@ impl Workspace {
                 )?
                 .map(SyncValue::Text)
             } else {
-                conflict_value(&record, &field).map(Cow::into_owned)
+                conflict_value(&self.connection, &record, &field)?.map(Cow::into_owned)
             };
             fields.push(SyncConflictField {
                 local,
@@ -6019,6 +6130,13 @@ impl Workspace {
                     apply_command_policy(&mut record.fields, field.remote.as_ref())?;
                     remote_grant = unrestricted_harness(&record.fields).map(str::to_owned);
                 }
+                SyncChoice::Remote
+                    if kind == SyncKind::Ticket
+                        && field.field == classification::CLASSIFICATION =>
+                {
+                    classification::Vocabulary::load(&self.connection)?
+                        .apply_resolution(&mut record.fields, field.remote.as_ref())?;
+                }
                 SyncChoice::Remote if kind == SyncKind::Ticket && field.field == "status" => {
                     apply_status(&mut record.fields, field.remote.as_ref())?;
                     chosen_status_origin.clone_from(&stored.status_origin);
@@ -6033,6 +6151,7 @@ impl Workspace {
                                 field.field.as_str(),
                                 "anchor" | "pinned" | "original_pin" | "resolved_at"
                             ))
+                        || field.field == classification::CLASSIFICATION
                         || field.ticket_tag_group_id().is_some()
                         || ticket_tags::is_vocabulary(kind)
                         || matches!(
@@ -6304,7 +6423,7 @@ mod tests {
             ("field_20000000-0000-4000-8000-000000000002", number("12.5")),
         ]);
 
-        let (merged, conflicts) = merge_records(Some(&base), &local, &remote, true).unwrap();
+        let (merged, conflicts) = merge_records(None, Some(&base), &local, &remote, true).unwrap();
 
         assert_eq!(merged.fields[TEXT], text("Mine"));
         assert_eq!(merged.fields[CHOICES], set(&["a", "b", "c"]));
@@ -6341,7 +6460,7 @@ mod tests {
 
         // Every desktop keeps the same one of the two, without review.
         for (ours, theirs) in [(&local, &remote), (&remote, &local)] {
-            let (merged, conflicts) = merge_records(None, ours, theirs, true).unwrap();
+            let (merged, conflicts) = merge_records(None, None, ours, theirs, true).unwrap();
             assert_eq!(merged.fields, local.fields);
             assert_eq!(conflicts, []);
         }

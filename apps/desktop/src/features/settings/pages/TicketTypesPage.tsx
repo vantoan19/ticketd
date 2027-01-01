@@ -1,5 +1,4 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -24,6 +23,7 @@ import {
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
 import { sectionMeta } from "@/features/settings/settings-sections";
 import { TicketTypeDetails } from "@/features/ticket-types/TicketTypeDetails";
+import { CompatibilityWarning, TagConversionOffer } from "./TagConversionOffer";
 import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
 import { StatusMappingRows } from "@/features/workflow/StatusMappingRows";
 import { selectedStatusMoves } from "@/features/workflow/status-moves";
@@ -57,33 +57,10 @@ import {
 
 type Review =
   | { kind: "create"; preview?: SetupPreview }
-  | { kind: "delete"; type: TicketType; preview?: SetupPreview };
+  | { kind: "delete" | "turn_back"; type: TicketType; preview?: SetupPreview };
 
 function countLabel(count: number) {
   return `${count} ${count === 1 ? "ticket" : "tickets"}`;
-}
-
-function CompatibilityWarning({ preview }: { preview: SetupPreview }) {
-  const { older_devices: older, inactive_devices: inactive } = preview;
-  if (!older.length && !inactive.length) return null;
-  return (
-    <Alert tone="attention">
-      <AlertDescription>
-        {older.map((device) => (
-          <p key={device.id}>
-            {device.name} runs an older ticketd. It can’t read tickets whose
-            type somebody chose until you update it.
-          </p>
-        ))}
-        {inactive.map((device) => (
-          <p key={device.id}>
-            {device.name} hasn’t synced for at least 30 days. Update it before
-            using ticket types there.
-          </p>
-        ))}
-      </AlertDescription>
-    </Alert>
-  );
 }
 
 export function TicketTypesPage({
@@ -116,6 +93,7 @@ export function TicketTypesPage({
   const pending = useRef(false);
   const requestIds = useRef(new Map<string, string>());
   const newButton = useRef<HTMLButtonElement>(null);
+  const moreButton = useRef<HTMLButtonElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   const rowOpener = useRef<HTMLButtonElement | null>(null);
   const type = types.value?.ticket_types.find(({ id }) => id === selected);
@@ -175,14 +153,14 @@ export function TicketTypesPage({
     setFailure(null);
     try {
       const needsPreview =
-        review.kind === "delete" ||
+        review.kind !== "create" ||
         types.value?.ticket_types.length === 0 ||
         workflowChoice === "new";
       let preview = review.preview;
       if (!preview && needsPreview) {
         preview = await ticketTypesClient.preview({ changes });
         if (
-          review.kind === "delete" ||
+          review.kind !== "create" ||
           preview.requires_review ||
           preview.older_devices.length ||
           preview.inactive_devices.length
@@ -215,7 +193,9 @@ export function TicketTypesPage({
       report(
         review.kind === "create"
           ? `Created ${name.trim()}`
-          : `Deleted ${review.type.name}`,
+          : review.kind === "turn_back"
+            ? `Turned ${review.type.name} back into a tag`
+            : `Deleted ${review.type.name}`,
         answer.change,
       );
     } catch (reason) {
@@ -224,7 +204,9 @@ export function TicketTypesPage({
           reason,
           review.kind === "create"
             ? "create the ticket type"
-            : "delete the ticket type",
+            : review.kind === "turn_back"
+              ? "turn the ticket type back into a tag"
+              : "delete the ticket type",
         ),
       );
     } finally {
@@ -245,14 +227,27 @@ export function TicketTypesPage({
   }
 
   const meta = sectionMeta("ticket-types");
-  const deleting = review?.kind === "delete";
+  const removing = !!review && review.kind !== "create";
+  const turningBack = review?.kind === "turn_back";
   const hasPreview = review?.preview !== undefined;
   const pausedAutomations = review?.preview?.affected_automations ?? 0;
-  const title = deleting ? `Delete ${review.type.name}?` : "New ticket type";
+  const title = removing
+    ? turningBack
+      ? `Turn ${review.type.name} back into a tag?`
+      : `Delete ${review.type.name}?`
+    : "New ticket type";
   const submit = () => {
     if (!review) return;
-    if (review.kind === "delete") {
-      void apply(review, [{ kind: "delete_type", id: review.type.id }]);
+    if (review.kind !== "create") {
+      void apply(review, [
+        {
+          kind:
+            review.kind === "turn_back"
+              ? "turn_type_back_into_tag"
+              : "delete_type",
+          id: review.type.id,
+        },
+      ]);
       return;
     }
     const typeName = name.trim();
@@ -316,6 +311,14 @@ export function TicketTypesPage({
             openReview(next);
             void apply(next, [{ kind: "delete_type", id: type.id }]);
           }}
+          moreButton={moreButton}
+          onTurnBack={() => {
+            const next = { kind: "turn_back", type } as const;
+            openReview(next);
+            void apply(next, [
+              { kind: "turn_type_back_into_tag", id: type.id },
+            ]);
+          }}
           workflows={workflows}
           onFollow={(workflow, workflowName) =>
             void follow.apply({
@@ -357,6 +360,24 @@ export function TicketTypesPage({
           <FailureAlert
             failure={counts.failure}
             onRetry={() => void counts.retry()}
+          />
+        )}
+        {types.value && (
+          <TagConversionOffer
+            offer={counts.value?.tag_conversion_offer}
+            types={types.value.ticket_types}
+            workflows={workflows}
+            changeSetup={changeSetup}
+            fallbackFocus={() => newButton.current}
+            onApplied={(answer, count) => {
+              void refresh(answer.setup);
+              report(
+                count === 1
+                  ? "Turned 1 tag into a ticket type"
+                  : `Turned ${count} tags into ticket types`,
+                answer.change,
+              );
+            }}
           />
         )}
         {types.value &&
@@ -450,17 +471,21 @@ export function TicketTypesPage({
           title={title}
           size="sm"
           primaryLabel={
-            deleting
+            removing
               ? failure && !hasPreview
                 ? "Review tickets"
-                : "Delete type"
+                : turningBack
+                  ? "Turn back into a tag"
+                  : "Delete type"
               : "Create type"
           }
-          primaryVariant={deleting ? "destructive" : "default"}
-          {...(!deleting && { initialFocus: nameInput })}
-          resolveReturnFocus={() => newButton.current}
+          primaryVariant={removing ? "destructive" : "default"}
+          {...(!removing && { initialFocus: nameInput })}
+          resolveReturnFocus={() =>
+            (removing ? moreButton.current : null) ?? newButton.current
+          }
           blockedReason={
-            deleting
+            removing
               ? hasPreview || failure
                 ? null
                 : "Review the affected tickets first."
@@ -475,7 +500,15 @@ export function TicketTypesPage({
           onSubmit={submit}
           error={failure && <FailureAlert failure={failure} size="compact" />}
         >
-          {deleting ? (
+          {turningBack ? (
+            <p className="text-sm">
+              {!review.preview
+                ? "Checking which tickets use this type…"
+                : review.preview.affected_tickets
+                  ? `${countLabel(review.preview.affected_tickets)} will use their original tags where available. Their other details stay.`
+                  : "This type will be removed from the Workspace. Its original tags will be available on tickets again."}
+            </p>
+          ) : removing ? (
             <p className="text-sm">
               {!review.preview
                 ? "Checking which tickets use this type…"
@@ -545,7 +578,7 @@ export function TicketTypesPage({
           )}
           {review.preview && (
             <>
-              {!deleting && workflowChoice === "new" ? (
+              {!removing && workflowChoice === "new" ? (
                 <WorkflowDeviceWarnings preview={review.preview} />
               ) : (
                 <CompatibilityWarning preview={review.preview} />
@@ -562,7 +595,7 @@ export function TicketTypesPage({
               />
             </>
           )}
-          {deleting && pausedAutomations > 0 && (
+          {removing && pausedAutomations > 0 && (
             <p className="text-sm">
               {pausedAutomations === 1
                 ? "1 Automation that uses this type will switch off."

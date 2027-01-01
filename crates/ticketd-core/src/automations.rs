@@ -1009,6 +1009,41 @@ pub(crate) fn load_definitions(
         .collect()
 }
 
+pub(crate) fn count_using_ticket_tag(connection: &Connection, wanted: &str) -> Result<u32, Error> {
+    fn steps_use_tag(steps: &[Step], wanted: &str) -> bool {
+        steps.iter().any(|step| {
+            let action_uses = match &step.action {
+                StepAction::ChangeTicket {
+                    change: Some(StepChange::AddTag { tag } | StepChange::RemoveTag { tag }),
+                    ..
+                } => tag == wanted,
+                StepAction::If { checks, .. } => checks
+                    .iter()
+                    .any(|check| matches!(check, Check::Tag { tag, .. } if tag == wanted)),
+                _ => false,
+            };
+            action_uses
+                || step
+                    .action
+                    .paths()
+                    .into_iter()
+                    .any(|path| steps_use_tag(path, wanted))
+        })
+    }
+    let count = load_definitions(connection, false, None)?
+        .into_iter()
+        .filter(|(_, definition)| {
+            matches!(&definition.trigger,
+                Some(Trigger::TagAdded { tag } | Trigger::TagRemoved { tag }) if tag == wanted)
+                || definition.conditions.iter().any(
+                    |condition| matches!(condition, Condition::Tag { tag, .. } if tag == wanted),
+                )
+                || steps_use_tag(&definition.steps, wanted)
+        })
+        .count();
+    Ok(u32::try_from(count).unwrap_or(u32::MAX))
+}
+
 /// The Automations that are not deleted, newest first, or only the one with `id`.
 pub(crate) fn load(connection: &Connection, id: Option<&str>) -> Result<Vec<Automation>, Error> {
     let existing = existing(connection)?;

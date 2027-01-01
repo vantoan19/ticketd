@@ -372,6 +372,10 @@ pub(crate) fn migrate_workflow_capture(connection: &Connection) -> Result<(), Er
         super::engine::adopt_workflow_type_choices(connection)?;
     }
     migrate_unchanged_tickets(connection)?;
+    capture_ticket_types(connection)
+}
+
+pub(crate) fn capture_ticket_types(connection: &Connection) -> Result<(), Error> {
     let mut sql = String::new();
     append_capture_table_sql(&mut sql, "ticket_types", RecordKind::TicketType, "id");
     if crate::format::defer_fresh_triggers_active_on(connection)? {
