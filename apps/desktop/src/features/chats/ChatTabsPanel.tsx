@@ -361,7 +361,9 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
       : undefined;
 
   const showGitInspector =
-    open && activeKey !== TICKET_TAB_KEY && activeFileTab?.kind === "diff";
+    open &&
+    activeKey !== TICKET_TAB_KEY &&
+    (activeFileTab?.kind === "diff" || activeFileTab?.kind === "turn-changes");
 
   const gitRefreshToken = useMemo(() => {
     if (!showGitInspector) return "";

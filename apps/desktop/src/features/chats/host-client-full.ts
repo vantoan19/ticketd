@@ -13,6 +13,7 @@ import {
   chatAttachmentPreviewSchema,
   chatChangeSchema,
   chatFileDiffSchema,
+  turnChangesSchema,
   localFilePreviewSchema,
   chatGitCommitResultSchema,
   chatGitStatusSchema,
@@ -711,6 +712,11 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
         path,
         ...(reveal && { reveal }),
       }),
+    readStepPicture: async (chatId, id, original) =>
+      rawBytes(
+        await call("chat_read_step_picture", { chatId, id, original }),
+        "Step picture",
+      ),
     readLocalImage: async (id, path) =>
       chatImageSource.parse(
         await call("chat_read_local_image", { chatId: id, path }),
@@ -730,6 +736,10 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
           path,
           ...(toolId !== undefined && { toolId }),
         }),
+      ),
+    turnChanges: async (id, toolId) =>
+      turnChangesSchema.parse(
+        await call("chat_turn_changes", { chatId: id, toolId }),
       ),
     stepOutput: async (id, toolId) =>
       z

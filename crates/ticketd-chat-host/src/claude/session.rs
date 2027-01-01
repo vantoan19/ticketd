@@ -44,6 +44,7 @@ pub(super) struct Session {
     runtime: RuntimeState<Request>,
     turn_error: Option<String>,
     native_session: Option<String>,
+    pictures: Option<super::pictures::SessionPictures>,
     /// The settings last reported in effect. The Chat keeps them: a resumed session
     /// is opened with them, as Claude Code's own resume does not keep them (#408).
     reported_settings: Option<Value>,
@@ -309,8 +310,13 @@ impl Session {
         self.reports.unattended();
     }
 
+    pub(super) fn set_pictures(&mut self, pictures: super::pictures::SessionPictures) {
+        self.pictures = Some(pictures);
+    }
+
     /// The runtime is gone: nothing is live any more.
     pub fn clear_live(&mut self) {
+        self.pictures = None;
         self.runtime.disconnected();
         self.pending_inputs.clear();
         self.pending_input_uuids.clear();
@@ -374,6 +380,11 @@ impl Session {
             return;
         };
         if self.native_session.as_deref() != Some(native_session) {
+            if self.native_session.is_some()
+                && let Some(pictures) = &self.pictures
+            {
+                pictures.clear();
+            }
             self.native_session = Some(native_session.to_owned());
             events.push(EventKind::SessionIdentified {
                 native_session: NativeSessionId::new(native_session),
@@ -1173,7 +1184,12 @@ impl Session {
                 }
                 Value::Object(kept)
             });
-        let detail = tool_detail(title, "tool_use", merged.as_ref().unwrap_or(input));
+        let mut input = merged.unwrap_or_else(|| input.clone());
+        if let Some(input) = input.as_object_mut() {
+            input.remove(super::pictures::DETAIL_FIELD);
+            input.remove("ticketd_patch");
+        }
+        let detail = tool_detail(title, "tool_use", &input);
         if previous.is_some_and(|(name, kept)| name == title && kept.payload() == detail.payload())
         {
             return;
@@ -1235,7 +1251,27 @@ impl Session {
             text(event, "text").unwrap_or_default(),
             event["truncated"] == true,
         );
-        let detail = with_line_counts(title, detail, &event["outcome"]);
+        let mut detail = with_line_counts(title, detail, &event["outcome"]);
+        if !failed
+            && !declined
+            && self
+                .native_session
+                .as_ref()
+                .is_some_and(|id| event["picture_session"] == id.as_str())
+            && text(event, "parent_tool_use_id")
+                .and_then(|parent| self.sub_agents.by_tool_use.get(parent))
+                .map(|launch| launch.task.as_str())
+                == owner.as_deref()
+            && let Some(inputs) = event["pictures"].as_array()
+            && let Some(pictures) = &self.pictures
+            && let Ok(Value::Object(mut input)) = serde_json::from_str(detail.payload())
+        {
+            let previews = pictures.record(inputs, title);
+            if !previews.is_empty() {
+                input.insert(super::pictures::DETAIL_FIELD.to_owned(), json!(previews));
+                detail = tool_detail(title, detail.kind(), &Value::Object(input));
+            }
+        }
         // Claude Code answers the tool a Stop cuts off with an error result. That the
         // interrupt was written is reported; what it means for the tool is not decided
         // here (#387 3B3).
@@ -1745,7 +1781,22 @@ fn with_line_counts(title: &str, detail: &ProviderDetail, outcome: &Value) -> Pr
             json!({"path": path, "diff": patch}),
         );
     }
-    tool_detail(title, detail.kind(), &Value::Object(input))
+    let patch = input.remove("ticketd_patch");
+    let detail = tool_detail(title, detail.kind(), &Value::Object(input));
+    if let Some(patch) = patch
+        && let Ok(Value::Object(mut compact)) = serde_json::from_str(detail.payload())
+    {
+        compact.insert("ticketd_patch".to_owned(), patch);
+        let payload = Value::Object(compact).to_string();
+        if payload.len() <= crate::contract::MAX_APPLIED_EDIT_BYTES {
+            return ProviderDetail::from_compacted_tool_input(
+                detail.kind(),
+                payload,
+                detail.original_bytes(),
+            );
+        }
+    }
+    detail
 }
 
 /// Keep the fields a reader needs when an input includes a large body or diff.
@@ -1776,7 +1827,10 @@ fn tool_detail(title: &str, kind: &str, input: &Value) -> ProviderDetail {
         _ => &[],
     };
     let mut compact = Map::new();
-    let mut bytes = 2;
+    if let Some(pictures) = input.get(super::pictures::DETAIL_FIELD) {
+        compact.insert(super::pictures::DETAIL_FIELD.to_owned(), pictures.clone());
+    }
+    let mut bytes = Value::Object(compact.clone()).to_string().len();
     for &field in fields {
         let Some(value) = input.get(field) else {
             continue;

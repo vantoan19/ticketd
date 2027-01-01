@@ -1306,6 +1306,13 @@
     > [data-step-row][data-running] {
     margin-block-start: 10px;
   }
+  .chat-stretch
+    > .chat-turn-rows:not([data-step-group], .chat-current-steps):has(
+      [data-step-row]:not([data-running])
+    )
+    > [data-step-row][data-running]:nth-child(n + 3 of [data-step-row]) {
+    margin-block-start: 16px;
+  }
   [data-step-account][aria-expanded="false"] .chat-step-words {
     display: flex;
     white-space: nowrap;
@@ -1320,7 +1327,60 @@
   }
 }
 .chat-current-steps {
-  margin-block-start: 10px;
+  margin-block-start: 16px;
+}
+
+.chat-step-pictures {
+  display: flex;
+  min-width: 0;
+  gap: 8px;
+  margin-block: 8px 4px;
+}
+
+.chat-step-picture,
+.chat-step-picture-more {
+  overflow: hidden;
+  min-width: 0;
+  padding: 0;
+}
+
+.chat-step-picture-more {
+  flex: 0 0 44px;
+}
+
+.chat-step-picture > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top left;
+}
+
+.chat-picture-dialog {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+}
+
+.chat-picture-header {
+  display: grid;
+  gap: 8px;
+  padding: 16px 48px 8px 16px;
+}
+
+.chat-picture-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chat-picture-original {
+  position: relative;
+  overflow: auto;
+}
+
+.chat-picture-original > [data-slot="empty-state"] {
+  padding-inline: 16px;
 }
 .chat-stretch-steps {
   padding-left: 16px;

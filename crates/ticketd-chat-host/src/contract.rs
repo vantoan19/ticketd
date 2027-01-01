@@ -14,6 +14,8 @@ pub const EVENT_BUFFER: usize = 1028;
 
 /// Upper bound for one [`ProviderDetail`] payload.
 pub const MAX_PROVIDER_DETAIL_BYTES: usize = 16 * 1024;
+/// Complete applied edits have a separate budget from ordinary Step details.
+pub(crate) const MAX_APPLIED_EDIT_BYTES: usize = 256 * 1024;
 
 macro_rules! string_id {
     ($(#[$doc:meta])* $name:ident) => {
@@ -1623,6 +1625,11 @@ impl ProviderDetail {
 #[async_trait]
 pub trait HarnessAdapter: Send + Sync {
     fn harness(&self) -> Harness;
+
+    /// Reads verified in-memory preview bytes scoped to the Chat they came from.
+    fn read_step_picture(&self, _chat_id: &str, _id: &str, _original: bool) -> Option<Vec<u8>> {
+        None
+    }
 
     /// Static attachment constraints. The live runtime rechecks the current model and
     /// permissions when it prepares the saved input for delivery.

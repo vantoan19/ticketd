@@ -656,7 +656,7 @@ const branchedChat: MockChat = {
       turn_id: "bc-t1",
       at: iso(-260),
       kind: "response",
-      text: "Applied full jitter capped at 30s and added deterministic seed tests.",
+      text: "Applied full jitter capped at 30s in src/stall.ts:50 and added deterministic seed tests.",
       state: "complete",
     },
   ],
@@ -682,6 +682,18 @@ const baseClient = createMockChatClient({
 });
 export const chatClient: ChatClient = {
   ...baseClient,
+  async hasLocalFile(_, path) {
+    return path === "src/stall.ts";
+  },
+  async previewLocalFile(_, path) {
+    if (path !== "src/stall.ts") throw new ChatError("gone", "File missing");
+    const lines = Array.from({ length: 60 }, (_, index) =>
+      index === 49
+        ? "export const checkoutDeadline = 30000;"
+        : `export const delay${index + 1} = ${100 * (index + 1)};`,
+    );
+    return { kind: "text", text: lines.join("\n") };
+  },
   async branchFromMessage(...args) {
     if (window.clearerChats.failNextBranch) {
       window.clearerChats.failNextBranch = false;

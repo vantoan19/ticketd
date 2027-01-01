@@ -56,6 +56,7 @@ import { BackgroundTaskStage } from "./BackgroundTaskStage";
 import { useChatGitCommitVersion } from "./chat-git";
 import { InlineDiffView } from "./InlineDiffView";
 import { languageOf } from "@/features/markdown/code-language";
+import { TurnChangesStage } from "./TurnChangesStage";
 import { ExternalLink } from "@/features/markdown/MarkdownDocument";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -667,6 +668,36 @@ function DiffStage({
   );
 }
 
+function RecordedTurnStage({
+  chatId,
+  tab,
+}: {
+  chatId: string;
+  tab: Extract<OwnerTab, { kind: "turn-changes" }>;
+}) {
+  const client = useChatClient();
+  const read = useCallback(
+    () => client.turnChanges(chatId, tab.toolId),
+    [client, chatId, tab.toolId],
+  );
+  const { result, retry } = useStageRead(read, "show Turn Changes");
+  return (
+    <InsetStage>
+      {!result ? (
+        <PreviewLoading />
+      ) : "failure" in result ? (
+        <FailureState failure={result.failure} onRetry={retry} />
+      ) : (
+        <TurnChangesStage
+          changes={result.value}
+          path={tab.path}
+          jumpId={tab.jumpId}
+        />
+      )}
+    </InsetStage>
+  );
+}
+
 function LocalImageStage({
   chatId,
   tab,
@@ -911,6 +942,8 @@ export const ChatFileStage = memo(function ChatFileStage({
           readingPosition={readingPosition}
         />
       );
+    case "turn-changes":
+      return <RecordedTurnStage key={tab.key} chatId={chatId} tab={tab} />;
     case "diff":
       return (
         <DiffStage

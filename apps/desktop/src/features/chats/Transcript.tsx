@@ -124,6 +124,7 @@ import {
   ChatWorkspaceImages,
 } from "./ChatTranscriptMedia";
 import { ChatGitCommitCards } from "./ChatGitCommitCard";
+import { StepPictures } from "./StepPictures";
 import "./chat-results.css";
 import { draftOf } from "./drafts";
 import { openFileLineTarget, type OpenChatFile } from "./chat-file-tabs";
@@ -1224,6 +1225,8 @@ function StepDetail({
                       onFailed={setFailure}
                       diff={diff}
                       toolId={step.toolId}
+                      turnId={step.turnId}
+                      owner={step.owner}
                     />
                   ) : (
                     <PathCode path={target.text} nameOnly />
@@ -1261,6 +1264,8 @@ function StepDetail({
                         onFailed={setFailure}
                         diff={diff}
                         toolId={step.toolId}
+                        turnId={step.turnId}
+                        owner={step.owner}
                       />
                     ) : pathKind ? (
                       <PathCode
@@ -1482,8 +1487,14 @@ export const StepRow = memo(function StepRow({
               <FileName
                 path={part.text}
                 onFailed={setFailure}
-                diff={step.kind === "edit" || step.kind === "create"}
+                diff={
+                  step.kind === "edit" ||
+                  step.kind === "create" ||
+                  step.kind === "delete"
+                }
                 toolId={step.toolId}
+                turnId={step.turnId}
+                owner={step.owner}
               />
             ) : part.path ? (
               <PathCode path={part.text} />
@@ -1606,6 +1617,7 @@ export const StepRow = memo(function StepRow({
       <Tooltip content={decision} side="right">
         {row}
       </Tooltip>
+      {!!step.pictures?.length && <StepPictures pictures={step.pictures} />}
       {failure && (
         <p className="chat-fine chat-step-alert" role="alert">
           {failure}
@@ -2103,6 +2115,13 @@ const StretchView = memo(function StretchView({
             )}
           </div>
         ))}
+      {!open && !resultsOnly && (
+        <StepPictures
+          pictures={previous.flatMap((row) =>
+            row.kind === "step" ? (row.step.pictures ?? []) : [],
+          )}
+        />
+      )}
       {partitioned && !resultsOnly && (
         <div className="chat-turn-rows chat-current-steps">
           <ReadingContext value={currentReading}>

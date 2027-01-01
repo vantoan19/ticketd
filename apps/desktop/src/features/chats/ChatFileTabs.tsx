@@ -33,6 +33,7 @@ const icons = {
   attachment: File,
   sent: File,
   diff: FileDiff,
+  "turn-changes": FileDiff,
   image: Image,
   output: Terminal,
   "background-task": Terminal,

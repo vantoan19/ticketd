@@ -28,7 +28,7 @@ use crate::{
     SteeringBehavior, UsageState,
 };
 
-pub(crate) use steps::read_steps;
+pub(crate) use steps::{read_patches, read_steps};
 
 pub(crate) const MINIMUM_VERSION: (u64, u64, u64) = (1, 5, 2);
 pub(super) const DISABLE_AUTO_UPDATE: (&str, &str) = ("AGY_CLI_DISABLE_AUTO_UPDATE", "true");

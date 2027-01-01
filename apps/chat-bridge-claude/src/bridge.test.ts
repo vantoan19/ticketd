@@ -2018,6 +2018,57 @@ describe("process loss and unknown frames", () => {
     expect(h.named("session_ended")).toHaveLength(0);
   });
 
+  it("forwards only typed inline pictures from a live tool result", async () => {
+    const h = harness();
+    const fake = await h.open();
+    const source = {
+      type: "base64",
+      media_type: "image/png",
+      data: "aGVsbG8=",
+    };
+    for (const replay of [false, true]) {
+      fake.push({
+        type: "user",
+        session_id: "native-session",
+        isReplay: replay,
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu_picture",
+              content: [
+                { type: "image", source, text: "private image property" },
+                { type: "text", text: "Screenshot captured" },
+                {
+                  type: "image",
+                  source: { type: "url", url: "file:///private.png" },
+                },
+              ],
+            },
+          ],
+        },
+      });
+    }
+    fake.push({
+      type: "an_unknown_result",
+      result: { content: [{ type: "image", source }] },
+    });
+    await settle();
+    expect(h.named("tool_result")).toMatchObject([
+      {
+        tool_use_id: "toolu_picture",
+        text: "[image]\nScreenshot captured\n[image]",
+        picture_session: "native-session",
+        pictures: [{ media_type: "image/png", data: "aGVsbG8=" }, null],
+      },
+      { text: "[image]\nScreenshot captured\n[image]" },
+    ]);
+    expect(h.named("tool_result")[1]).not.toHaveProperty("pictures");
+    expect(h.named("sdk_message_unmapped")[0]?.json).toContain("[image]");
+    expect(h.named("sdk_message_unmapped")[0]?.json).not.toContain(source.data);
+  });
+
   it("marks a tool result it had to shorten", async () => {
     const h = harness();
     const fake = await h.open();

@@ -34,6 +34,66 @@ function show(tab: OwnerTab, overrides: Partial<ChatClient>) {
   );
 }
 
+test("Turn Changes focuses the requested file and unfolds captured context", async () => {
+  const turnChanges = vi.fn<ChatClient["turnChanges"]>().mockResolvedValue({
+    files: [
+      {
+        path: "src/edited.ts",
+        paths: ["src/edited.ts", "/work/src/edited.ts"],
+        from: null,
+        incomplete: false,
+        diffs: [
+          {
+            path: "src/edited.ts",
+            binary: false,
+            hunks: [
+              {
+                old_start: 1,
+                old_count: 2,
+                new_start: 1,
+                new_count: 2,
+                lines: [
+                  { kind: "context", text: "context before the edit" },
+                  { kind: "remove", text: "return before();" },
+                  { kind: "add", text: "return after();" },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    commands: ["npm test", "npm run typecheck", "npm run lint", "cargo build"],
+    incomplete: false,
+  });
+  show(
+    {
+      kind: "turn-changes",
+      title: "Turn Changes",
+      key: "changes",
+      scope: "turn",
+      toolId: "edit",
+      path: "/work/src/edited.ts",
+      jumpId: 1,
+      preview: false,
+    },
+    { turnChanges },
+  );
+  const heading = await screen.findByRole("heading", { name: "src/edited.ts" });
+  expect(document.activeElement).toBe(heading);
+  expect(
+    screen.queryByText("A command may have changed more files."),
+  ).toBeNull();
+  expect(screen.getByText("before();").tagName).toBe("MARK");
+  expect(screen.getByText("after();").tagName).toBe("MARK");
+  const toggle = screen.getByText("1 unchanged line");
+  const disclosure = toggle.closest("details");
+  expect(disclosure?.open).toBe(false);
+  fireEvent.click(toggle);
+  expect(disclosure?.open).toBe(true);
+  expect(screen.getByText("context before the edit")).toBeTruthy();
+});
+
 test("a working file's missing state stays in its preview", async () => {
   show(
     {

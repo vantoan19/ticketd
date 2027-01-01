@@ -585,6 +585,13 @@ function checkCommandLabel(command: string): string | null {
   return action && CHECK_NAME.test(action) ? `${tool} ${action}` : null;
 }
 
+export function commandMayHaveChangedFiles(command: string | null): boolean {
+  return (
+    command === null ||
+    (!READ_ONLY_GIT_QUERY.test(command) && !checkCommandLabel(command))
+  );
+}
+
 function checkForCommit(rows: Turn["rows"], folder: string | null | undefined) {
   const checks = new Map<string, TurnGitCommitCheck>();
   for (const row of rows) {

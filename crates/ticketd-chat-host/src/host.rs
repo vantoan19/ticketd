@@ -1004,6 +1004,14 @@ impl ChatHost {
         self.inner.board.snapshot()
     }
 
+    /// Reads an inline Step picture while the Claude Code session retains it in memory.
+    pub fn read_step_picture(&self, chat_id: &str, id: &str, original: bool) -> Option<Vec<u8>> {
+        self.inner
+            .adapters
+            .get(ticketd_core::harnesses::CLAUDE_CODE.key.as_str())?
+            .read_step_picture(chat_id, id, original)
+    }
+
     /// Live state of one Chat, without cloning the rest of the board.
     pub fn live_for(&self, chat_id: &str) -> ChatLive {
         self.inner
