@@ -361,7 +361,9 @@ export function DesignBoard({
   useBackLayer(!!play, leavePlay);
   useBackLayer(picking, leaveComment);
 
+  // New for each version: a picture that stays up is then reported anew.
   const reportPicture = useCallback((id: string, picture: PictureReport) => {
+    void version;
     setArrived((now) =>
       // A picture let go off screen has still arrived once.
       now[id] === picture ||
@@ -369,7 +371,7 @@ export function DesignBoard({
         ? now
         : { ...now, [id]: picture },
     );
-  }, []);
+  }, [version]);
   const unpictured =
     !pictures || Object.values(arrived).includes("unavailable");
 

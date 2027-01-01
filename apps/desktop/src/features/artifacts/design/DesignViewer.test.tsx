@@ -314,6 +314,22 @@ describe("a Design on its canvas", () => {
     ).toBe("no");
   });
 
+  it("stops counting pictures when another version shows the same ones", async () => {
+    backend();
+    const { rerender } = render(viewer());
+    await waitFor(() =>
+      expect(document.querySelectorAll("[data-screen] img")).toHaveLength(3),
+    );
+    rerender(
+      <TestReads>
+        <DesignViewer artifactId="a" versionId="v2" />
+      </TestReads>,
+    );
+    // Longer than it takes the count to be worth a word.
+    await act(() => new Promise((done) => setTimeout(done, 2_200)));
+    expect(screen.queryByText(/pictures ready/)).toBeNull();
+  });
+
   it("searches a large Design and opens what was found", async () => {
     const many = {
       screens: Array.from({ length: 40 }, (_, at) => ({
