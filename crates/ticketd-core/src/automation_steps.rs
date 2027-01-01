@@ -224,20 +224,19 @@ impl Workspace {
         let Some(ticket) = &run.ticket else {
             return Err(Error::AutomationRun("the run has no ticket".into()));
         };
-        let row: Option<(
-            String,
-            String,
-            Option<String>,
-            Option<crate::ProjectStatusRef>,
-            Option<String>,
-        )> = self
+        let row = self
             .connection
             .prepare_cached(&format!(
                 "SELECT t.id, t.status, t.project_id, {}, t.type_id FROM tickets t WHERE t.reference = ?1",
                 statuses::ref_sql("t")
             ))?
             .query_row([&ticket.reference], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
+                let id: String = row.get(0)?;
+                let status: String = row.get(1)?;
+                let project: Option<String> = row.get(2)?;
+                let project_status: Option<crate::ProjectStatusRef> = row.get(3)?;
+                let ticket_type: Option<String> = row.get(4)?;
+                Ok((id, status, project, project_status, ticket_type))
             })
             .optional()?;
         let (ticket_id, status_text, project_id, project_status, ticket_type) =
