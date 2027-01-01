@@ -12,6 +12,8 @@ export type Size = {
   besideChat?: boolean;
   /** With the conversation open the field stands at its end. */
   talking?: boolean;
+  /** A notice stands at the top, which a page's title keeps clear of. */
+  noticed?: boolean;
 };
 type Point = { x: number; y: number };
 
@@ -28,6 +30,9 @@ const PEEK = 24;
 export const PANEL_ROOM = 310;
 /** A title's room above the first row. */
 const TITLE = { width: 200, height: 120 };
+
+/** Where everything starts under a notice: its 74px, and a title's reach. */
+const NOTICED_TOP = 112;
 
 /** The margin around a Design shown as a picture, such as beside the list. */
 const PICTURE = { x: 40, top: 40, bottom: 40 };
@@ -143,7 +148,10 @@ export function fitAll(
   ];
   if (!rects.length)
     return showRect({ x: 0, y: 0, width: 1200, height: 800 }, size);
-  const pad = still ? PICTURE : undefined;
+  const pad = (room: Size) =>
+    still
+      ? PICTURE
+      : { ...padding(room), ...(room.noticed && { top: NOTICED_TOP }) };
   const left = Math.min(...rects.map((r) => r.x));
   const top = Math.min(...rects.map((r) => r.y));
   const all = {
@@ -154,12 +162,13 @@ export function fitAll(
   };
   // Seeing everything never counts as being at one screen.
   const max = openZoom(screens, size) - 0.01;
-  const view = showRect(all, size, max, {}, pad);
+  const view = showRect(all, size, max, {}, pad(size));
   const covered = screens.some(
     (s) => view.x + (s.x + s.width) * view.z > size.width - panel,
   );
+  const besidePanel = { ...size, width: size.width - panel };
   return panel && covered
-    ? showRect(all, { ...size, width: size.width - panel }, max, {}, pad)
+    ? showRect(all, besidePanel, max, {}, pad(besidePanel))
     : view;
 }
 
