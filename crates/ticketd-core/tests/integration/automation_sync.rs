@@ -1498,23 +1498,19 @@ fn check_second_racing_revision(interruption: RecoveryInterruption) {
 
 fn save_bug_type(workspace: &mut Workspace) -> String {
     use ticketd_core::{SetupAnswer, SetupChange, SetupRequest, TypeEntries};
-    let SetupAnswer::Applied(made) = workspace
-        .change_setup(
-            "bug",
-            &SetupRequest {
-                changes: vec![SetupChange::SaveType {
-                    id: None,
-                    entries: TypeEntries {
-                        name: Some("Bug".into()),
-                        ..TypeEntries::default()
-                    },
-                }],
-                basis: None,
+    let mut request = SetupRequest {
+        changes: vec![SetupChange::SaveType {
+            id: None,
+            entries: TypeEntries {
+                name: Some("Bug".into()),
+                ..TypeEntries::default()
             },
-        )
-        .unwrap()
-    else {
-        panic!("type creation requested review")
+        }],
+        basis: None,
+    };
+    request.basis = Some(workspace.preview_setup(&request).unwrap().basis);
+    let SetupAnswer::Applied(made) = workspace.change_setup("bug", &request).unwrap() else {
+        panic!("type creation requested another review")
     };
     made.setup.ticket_types[0].id.clone()
 }
