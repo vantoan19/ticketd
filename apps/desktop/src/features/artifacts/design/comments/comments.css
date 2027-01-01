@@ -464,7 +464,6 @@
       var(--design-dock-end, var(--design-field-edge)),
       1fr
     );
-  gap: 8px 0;
   pointer-events: none;
 }
 .design-foot > * {

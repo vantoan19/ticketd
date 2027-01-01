@@ -263,7 +263,7 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
                 <DesktopIcon name="MoreHorizontal" />
               </IconButton>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            <DropdownMenuContent align="start">
               <ScreenMenuRows item={item} here={here} />
             </DropdownMenuContent>
           </DropdownMenu>

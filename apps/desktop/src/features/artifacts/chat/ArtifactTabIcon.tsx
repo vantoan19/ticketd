@@ -8,6 +8,8 @@ import { typeIcons } from "../artifact-words";
 function TypeIcon({ id }: { id: string }) {
   const view = useRead(artifactRead, { id, version: null });
   const type = view.value?.artifact_type;
+  if (type === "design")
+    return <DesktopIcon name={typeIcons.design} className="design-tab-icon" />;
   return <DesktopIcon name={type ? typeIcons[type] : "Box"} size={15} />;
 }
 

@@ -37,7 +37,7 @@
   overflow: hidden;
   border-radius: var(--radius-tray);
   background: var(--screen-paper);
-  box-shadow: var(--shadow-screen-open);
+  box-shadow: var(--shadow-screen);
 }
 .design-play-stage .design-page {
   pointer-events: auto;

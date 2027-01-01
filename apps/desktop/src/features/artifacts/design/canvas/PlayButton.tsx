@@ -37,7 +37,7 @@ export function PlayButton({
   };
   const button = (
     <Button
-      variant="outline"
+      variant="edge"
       size="compact"
       data-play-button=""
       aria-label="Play"

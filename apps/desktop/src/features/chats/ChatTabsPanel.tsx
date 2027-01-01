@@ -102,7 +102,9 @@ function tabIcon(
     case "diff":
       return <DesktopIcon name="FileDiff" size={15} />;
     case "new-design":
-      return <DesktopIcon name={typeIcons.design} size={15} />;
+      return (
+        <DesktopIcon name={typeIcons.design} className="design-tab-icon" />
+      );
     case "image":
       return <DesktopIcon name="Image" size={15} />;
     case "output":

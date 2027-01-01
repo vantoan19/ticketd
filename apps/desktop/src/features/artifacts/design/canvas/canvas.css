@@ -354,6 +354,7 @@
 .design-screen-actions {
   display: flex;
   flex: none;
+  gap: 2px;
 }
 .design-screen-actions .ui-button {
   width: 24px;
@@ -488,7 +489,7 @@
 :is(.design-section-title, .design-note) {
   /*
    * In canvas units, as plain numbers. A title stands 32px over its place and is
-   * 32px high at a scale of 1. Where its room is less it comes closer and gets
+   * 32.4px high at a scale of 1. Where its room is less it comes closer and gets
    * smaller, down to an 18px line on the glass.
    */
   --title-off: max(
@@ -498,18 +499,18 @@
   --title-scale: max(
     var(--k) * 0.5625,
     min(
-      max(1.834, var(--k) * 0.75),
-      (var(--title-above) - var(--title-off)) / 32
+      max(44 / 24, var(--k) * 0.75),
+      (var(--title-above) - var(--title-off)) / 32.4
     )
   );
   /* From a title's place up to its top. */
-  --title-need: calc(1px * (var(--title-off) + 32 * var(--title-scale)));
+  --title-need: calc(1px * (var(--title-off) + 32.4 * var(--title-scale)));
 }
 .design-canvas[data-small] :is(.design-section-title, .design-note) {
-  --title-off: calc(var(--k) * 21);
+  --title-off: calc(var(--k) * 19);
   --title-scale: var(--k);
-  /* An 18px line, drawn at the screen's size. */
-  --title-need: calc(39px * var(--k));
+  /* A 16px line and 19px of clearance above the screen. */
+  --title-need: calc(35px * var(--k));
 }
 .design-screen-name,
 .design-screen-end {
@@ -542,7 +543,7 @@
   color: var(--foreground);
   font-size: var(--text-title);
   font-weight: 500;
-  line-height: var(--text-title-line);
+  line-height: 1.35;
   letter-spacing: -0.02em;
   white-space: nowrap;
 }
@@ -564,7 +565,7 @@
 .design-canvas[data-small] .design-section-title {
   box-shadow: none;
   font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  line-height: var(--text-caption-line);
   letter-spacing: 0;
 }
 .design-canvas[data-small] .design-screen-name {
@@ -764,6 +765,14 @@
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
   white-space: nowrap;
+}
+/* Keep the canvas tab at the same scale as the New Design placeholder. */
+.tabs-panel[data-presentation="chat"] .tabs-tab:has(.design-tab-icon) {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.tabs-tab.on .design-tab-icon {
+  color: var(--foreground);
 }
 .artifact-tab .design-header-state {
   margin-inline-end: 12px;
@@ -998,8 +1007,11 @@
   min-width: 28px;
   margin-right: 0;
   padding: 0;
+  gap: 8px;
   border: 0;
   color: var(--icon-foreground);
+  background: transparent;
+  box-shadow: none;
 }
 .artifact-tab [data-play-button] .design-word,
 .artifact-tab [data-tweaks-button] .design-word {
@@ -1017,15 +1029,6 @@
 .artifact-tab :is([data-play-button], [data-tweaks-button]) > svg {
   width: calc(var(--spacing) * 4);
   height: calc(var(--spacing) * 4);
-}
-/* Beside a Chat, Play is a plain icon among the others. */
-.artifact-tab [data-play-button] {
-  width: 28px;
-  min-width: 28px;
-  padding: 0;
-  color: var(--icon-foreground);
-  background: transparent;
-  box-shadow: none;
 }
 .artifact-tab [data-play-button]:hover {
   color: var(--foreground);
