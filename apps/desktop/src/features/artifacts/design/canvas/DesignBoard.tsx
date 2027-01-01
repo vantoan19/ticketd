@@ -491,6 +491,7 @@ export function DesignBoard({
       // What the work changed has no picture yet, so its page draws.
       width: made ? null : widthOf(id, item.screen.width),
       live: made ? !!near?.has(id) : live.has(id),
+      handed: !!made,
       liveKey: made
         ? handed!.keyOf(id)
         : (frameKeyOf?.(id) ?? session?.token ?? ""),

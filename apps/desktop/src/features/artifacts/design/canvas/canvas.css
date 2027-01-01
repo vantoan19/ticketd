@@ -134,6 +134,43 @@
   object-fit: cover;
   object-position: top;
 }
+/* A screen an Agent is changing. */
+.design-screen-page > :is(img, .design-page) {
+  transition: opacity var(--dur-4) var(--ease-out);
+}
+.design-screen[data-busy] .design-screen-page > :is(img, .design-page) {
+  opacity: 0.5;
+}
+.design-screen[data-busy] .design-screen-page::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  background: linear-gradient(
+      100deg,
+      transparent 34%,
+      color-mix(in srgb, var(--screen-paper) 85%, transparent) 50%,
+      transparent 66%
+    )
+    0 0 / 260% 100% no-repeat;
+  pointer-events: none;
+  animation: design-screen-sheen var(--dur-shimmer) linear infinite;
+}
+.design-canvas[data-moving] .design-screen[data-busy] .design-screen-page::after {
+  animation-play-state: paused;
+}
+@keyframes design-screen-sheen {
+  from {
+    background-position: 130% 0;
+  }
+  to {
+    background-position: -30% 0;
+  }
+}
+.design-screen[data-busy] .design-screen-name {
+  color: var(--foreground);
+}
 /*
  * WebKit resamples every picture anew at each scale of a zoom. Doing that well
  * holds frames for over 50 ms with a hundred screens, so while the view moves

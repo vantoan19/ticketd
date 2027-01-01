@@ -33,6 +33,8 @@ import {
 import { ScreenMissing } from "./Missing";
 import { ScreenWords } from "../hand/ScreenWords";
 import { ScreenValues } from "../tweaks/ScreenValues";
+import { WorkContext } from "../work/context";
+import { busy, phaseOf } from "../work/phase";
 import { CanvasContext } from "./canvas-context";
 import { PicturePaneContext } from "./picture-pane";
 import { ScreenMenuRows } from "./screen-menu";
@@ -48,6 +50,8 @@ export type ScreenData = {
   /** The width of the picture to hold, or none. */
   width: number | null;
   live: boolean;
+  /** An Agent's new page for it is here, before the version is. */
+  handed: boolean;
   /** Names what a live page draws; it stays loaded while this holds. */
   liveKey: string;
   session: HtmlPreviewSession | null;
@@ -113,6 +117,11 @@ function LivePage({
 
 function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
   const { item, here, state, session, comments, marks } = data;
+  // Dimmed while an Agent changes it, until its new page is handed over.
+  const changing =
+    !!useContext(WorkContext)?.jobs.some(
+      (job) => busy(phaseOf(job)) && job.screens.includes(item.id),
+    ) && !data.handed;
   const canvas = useContext(CanvasContext)!;
   const inPane = !!useContext(PicturePaneContext);
   const ready = state === "ready";
@@ -190,6 +199,7 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
       className="design-screen"
       data-screen={item.id}
       data-here={here || undefined}
+      data-busy={changing || undefined}
       onContextMenuCapture={point}
       onKeyDownCapture={() => setPointed(null)}
     >
