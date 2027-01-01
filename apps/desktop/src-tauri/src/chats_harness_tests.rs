@@ -35,14 +35,20 @@ impl Fixture {
             )
             .await
             .unwrap();
-        wait_until("the message is sent", || {
+        wait_until("the message is on its way", || {
             !self
                 .core()
                 .open_chat_handover(chat)
                 .unwrap()
-                .is_some_and(|open| open.phase != HandoverPhase::Accepted)
+                .is_some_and(|open| {
+                    matches!(
+                        open.phase,
+                        HandoverPhase::Waiting | HandoverPhase::Review | HandoverPhase::Starting
+                    )
+                })
         })
         .await;
+        settle().await;
         settle().await;
     }
 }

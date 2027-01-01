@@ -322,9 +322,12 @@ impl Workspace {
                      phase = ?2, message_id = NULL, attempt_id = NULL, sections = NULL,
                      sessions_through = NULL, listed = NULL,
                      released_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
-                     waits = COALESCE(waits,
-                         CASE WHEN refusal IS NULL THEN ?3 ELSE 'refused' END),
-                     refusal = COALESCE(refusal, ?4), told_links = NULL, told_links_seq = NULL,
+                     -- A Stop says more than what the program answered because of it.
+                     waits = CASE WHEN ?3 = 'stopped' THEN ?3 ELSE COALESCE(waits,
+                         CASE WHEN refusal IS NULL THEN ?3 ELSE 'refused' END) END,
+                     refusal = CASE WHEN ?3 = 'stopped' THEN NULL
+                         ELSE COALESCE(refusal, ?4) END,
+                     told_links = NULL, told_links_seq = NULL,
                      planning_claim = NULL
                  WHERE id = ?1",
                 params![

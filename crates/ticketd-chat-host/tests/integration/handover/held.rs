@@ -18,7 +18,10 @@ impl Handoff {
     async fn holding() -> (Self, String) {
         let h = Self::new().await;
         h.f.send("Build the refund page.").await;
-        h.f.send(MARKER).await;
+        h.f.host
+            .send(&h.f.chat, None, MARKER, SendMode::Queue)
+            .await
+            .unwrap();
         let id = h.begin_when("handover", HandoverTiming::AfterTurn).await;
         h.f.end_turn().await;
         h.continue_with(&id, "Check duplicate charges.").await;

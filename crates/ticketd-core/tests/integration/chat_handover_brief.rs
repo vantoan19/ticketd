@@ -38,7 +38,7 @@ fn fixture() -> Fixture {
             NewChat {
                 title: None,
                 harness: "claude-code".into(),
-                execution_folder: "/work/app".into(),
+                execution_folder: std::env::temp_dir().to_string_lossy().into_owned(),
                 folder_managed: false,
                 links: Vec::new(),
             },

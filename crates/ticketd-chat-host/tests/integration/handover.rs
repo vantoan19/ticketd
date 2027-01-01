@@ -174,6 +174,15 @@ impl Fixture {
             .collect()
     }
 
+    fn held_texts(&self) -> Vec<String> {
+        self.core()
+            .chat_held_messages(&self.chat)
+            .unwrap()
+            .into_iter()
+            .map(|held| held.message.text)
+            .collect()
+    }
+
     fn queued(&self) -> Vec<String> {
         self.core()
             .chat_queue(&self.chat)
@@ -278,9 +287,10 @@ async fn a_held_chat_saves_what_the_person_sends_and_gives_the_harness_nothing()
 
     f.cancel(&handover).await;
     assert!(!f.live().await.held);
-    assert_eq!(f.sent(), ["first"], "the Queue waits for the person");
     f.resume_queue().await;
-    assert_eq!(f.sent(), ["first", "new"]);
+    // Written for whoever would have taken over, so only the person sends them now.
+    assert_eq!(f.sent(), ["first"]);
+    assert_eq!(f.held_texts(), ["new", "waiting"]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -293,7 +303,8 @@ async fn a_held_chat_opens_no_program_for_a_new_message() {
     assert_eq!(f.fake.opens().len(), 0);
     f.cancel(&handover).await;
     f.resume_queue().await;
-    assert_eq!(f.sent(), ["hello"]);
+    assert!(f.sent().is_empty());
+    assert_eq!(f.held_texts(), ["hello"]);
 }
 
 #[tokio::test(start_paused = true)]

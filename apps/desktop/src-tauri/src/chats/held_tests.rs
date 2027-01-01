@@ -6,7 +6,8 @@ use serde_json::json;
 use ticketd_chat_host::ChatLive;
 use ticketd_core::{
     AgentChanges, AgentHarness, BeginHandover, ChatDispatch, ChatObservation, ChatSessionOrigin,
-    ChatSubmissionIntent, HandoverTiming, HandoverTo, NewChat, RunsWith, SendHandover,
+    ChatSubmissionIntent, ContinueHandover, HandoverTiming, HandoverTo, NewChat, RunsWith,
+    SendHandover,
 };
 
 use super::*;
@@ -27,7 +28,7 @@ fn handed_over(waiting: &str) -> (Fixture, String) {
             NewChat {
                 title: None,
                 harness: "claude-code".into(),
-                execution_folder: "/work".into(),
+                execution_folder: std::env::temp_dir().to_string_lossy().into_owned(),
                 folder_managed: false,
                 links: Vec::new(),
             },
@@ -69,10 +70,13 @@ fn handed_over(waiting: &str) -> (Fixture, String) {
         .unwrap()
         .id;
     workspace.record_chat_release(&handover).unwrap();
-    let claim = workspace
-        .chat_handover_to_claim(&handover)
-        .unwrap()
-        .unwrap();
+    let claim = ContinueHandover {
+        request_id: "claim".into(),
+        ..workspace
+            .chat_handover_to_claim(&handover)
+            .unwrap()
+            .unwrap()
+    };
     let opening = workspace
         .claim_chat_handover(&claim)
         .unwrap()

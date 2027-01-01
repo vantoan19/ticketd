@@ -644,7 +644,7 @@ fn a_planning_chat_is_not_handed_to_a_helper_who_has_one_or_with_other_permissio
             NewChat {
                 title: None,
                 harness: "claude-code".into(),
-                execution_folder: "/work".into(),
+                execution_folder: std::env::temp_dir().to_string_lossy().into_owned(),
                 folder_managed: false,
                 links: Vec::new(),
             },

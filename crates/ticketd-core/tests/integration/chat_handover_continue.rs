@@ -46,7 +46,7 @@ pub(crate) fn fixture() -> Fixture {
             NewChat {
                 title: None,
                 harness: "claude-code".into(),
-                execution_folder: "/work/app".into(),
+                execution_folder: std::env::temp_dir().to_string_lossy().into_owned(),
                 folder_managed: false,
                 links: Vec::new(),
             },
@@ -354,7 +354,7 @@ fn the_message_that_opened_a_handoff_cannot_be_edited_into_a_new_chat() {
                 chat: NewChat {
                     title: None,
                     harness: "claude-code".into(),
-                    execution_folder: "/work/app".into(),
+                    execution_folder: std::env::temp_dir().to_string_lossy().into_owned(),
                     folder_managed: false,
                     links: Vec::new(),
                 },

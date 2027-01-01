@@ -689,6 +689,7 @@ async fn a_switch_waits_through_a_restart_and_is_sent_once() {
     let id = h.f.host.send_handover(handoff).await.unwrap().id;
 
     h.restart();
+    h.f.host.check_handover(&h.f.chat).await.unwrap();
     settle(&h.f.host).await;
 
     assert_eq!(h.phase(&id), HandoverPhase::Review);
