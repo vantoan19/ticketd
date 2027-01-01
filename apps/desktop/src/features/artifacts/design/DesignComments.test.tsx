@@ -1812,6 +1812,32 @@ describe("a design question", () => {
     });
   });
 
+  it("puts the keys in the Design field after answering from a pin", async () => {
+    const at = asking();
+    open(marks({ pins: [sentPin("q1", question.question)] }));
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Codex asks about Pay $54.00 button",
+      }),
+    );
+    const box = await screen.findByRole("dialog", {
+      name: "Comment on Pay $54.00 button",
+    });
+    const answer = await within(box).findByRole("textbox", {
+      name: "Your answer",
+    });
+    expect(answer).toHaveFocus();
+    fireEvent.change(answer, { target: { value: "Only on a phone" } });
+    fireEvent.keyDown(answer, { key: "Enter" });
+
+    await waitFor(() =>
+      expect(screen.getByRole("textbox", { name: "Ask" })).toHaveFocus(),
+    );
+    expect(at.sent("design_send")[0]).toMatchObject({
+      send: { answers: "q1", words: "Only on a phone" },
+    });
+  });
+
   it("marks its spot with the asker's mark, not a number", async () => {
     asking();
     open(marks({ pins: [sentPin("q1", question.question)] }));
