@@ -172,6 +172,66 @@ function renderChats(
   return { client, ...result };
 }
 
+test("opens a Step screenshot in the Chat tabs and returns keyboard focus to its Step", async () => {
+  const user = userEvent.setup();
+  const pictureId = "00000000-0000-4000-8000-000000000007";
+  const { client } = renderChats([
+    {
+      chat: chatState({
+        id: "c-pictures",
+        title: "Screenshot review",
+        activity: "working",
+      }),
+      items: [
+        {
+          kind: "user",
+          id: "ask",
+          at: "2027-01-01T10:00:00Z",
+          text: "Check the page",
+          delivery: "delivered",
+        },
+        {
+          kind: "steps",
+          id: "capture",
+          at: "2027-01-01T10:00:05Z",
+          steps: [
+            {
+              kind: "other",
+              target: "Check the print panel",
+              state: "done",
+              pictures: [
+                { kind: "screenshot", id: pictureId, width: 1280, height: 720 },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  ]);
+  vi.spyOn(client, "readStepPicture").mockResolvedValue(
+    Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10),
+  );
+  await user.click(
+    await screen.findByRole("button", { name: /^Screenshot review/ }),
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Open screenshot 1" }),
+  );
+  const gallery = await screen.findByRole("region", { name: "Screenshots" });
+  expect(within(gallery).getByText("1 of 1")).toBeTruthy();
+  for (const key of Object.keys(localStorage)) {
+    expect(localStorage.getItem(key)).not.toContain(pictureId);
+  }
+  await user.click(
+    within(gallery).getByRole("button", { name: "Show in Chat" }),
+  );
+  await waitFor(() =>
+    expect(document.activeElement?.getAttribute("data-chat-search")).toBe(
+      "capture:0",
+    ),
+  );
+});
+
 describe("Chat header v4, Details > Context branch telemetry, and ⋯ menu", () => {
   test("header omits Working status, drops branch chip into Details > Context, and ends with ⋯, Details, Tabs", async () => {
     const user = userEvent.setup();

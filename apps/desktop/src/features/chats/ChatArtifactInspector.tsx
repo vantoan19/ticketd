@@ -678,6 +678,11 @@ export function ChatArtifactInspector({
         return stageTab.kind === "sent" && target.file.id === stageTab.file.id;
       case "image":
         return stageTab.kind === "image" && target.path === stageTab.path;
+      case "pictures":
+        return (
+          stageTab.kind === "pictures" &&
+          target.pictureId === stageTab.pictureId
+        );
       case "background-task":
         return (
           stageTab.kind === "background-task" &&

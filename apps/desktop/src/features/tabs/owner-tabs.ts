@@ -49,6 +49,7 @@ export type TabTarget = { title: string } & (
   | { kind: "attachment"; target: PreviewTarget }
   | { kind: "sent"; file: ChatAttachment }
   | { kind: "image"; path: string; src?: string }
+  | { kind: "pictures"; pictureId: string; jumpId?: number }
   | {
       kind: "diff";
       path: string;
@@ -144,6 +145,8 @@ function targetIdentity(target: TabTarget): string {
       return JSON.stringify([target.kind, target.path, target.toolId]);
     case "turn-changes":
       return JSON.stringify([target.kind, target.scope]);
+    case "pictures":
+      return JSON.stringify([target.kind]);
     case "output":
     case "document":
       return JSON.stringify([target.kind, target.id]);
@@ -447,6 +450,7 @@ function createOwnerTabs(
     );
 
   function persist(next: OwnerTabsSnapshot) {
+    const tabs = next.open.filter((tab) => tab.kind !== "pictures");
     writeMainObjectTabs(
       objectKey,
       {
@@ -455,8 +459,10 @@ function createOwnerTabs(
           owner.kind === "chat" || owner.kind === "board"
             ? next.panelOpen
             : next.open.length > 0,
-        active: next.active,
-        tabs: next.open.map((tab) => ({
+        active: tabs.some((tab) => tab.key === next.active)
+          ? next.active
+          : null,
+        tabs: tabs.map((tab) => ({
           key: tab.key,
           preview: tab.preview,
           target: savedTarget(tab),
@@ -543,7 +549,8 @@ function createOwnerTabs(
       const nextTarget: TabTarget =
         ((target.kind === "diff" || target.kind === "file") &&
           target.line !== undefined) ||
-        (target.kind === "turn-changes" && target.path !== undefined)
+        (target.kind === "turn-changes" && target.path !== undefined) ||
+        target.kind === "pictures"
           ? { ...target, jumpId: ++nextJump }
           : target;
       const existingIndex = state.open.findIndex((tab) => tab.key === key);

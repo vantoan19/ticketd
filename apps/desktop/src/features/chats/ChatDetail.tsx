@@ -951,6 +951,7 @@ function Conversation({
   focusRequest,
   requestTarget,
   messageTarget,
+  pictureStep,
   onRequestsAnswered,
   notice,
   openSubAgent,
@@ -988,6 +989,7 @@ function Conversation({
   focusRequest: boolean;
   requestTarget?: { id: string; n: number } | undefined;
   messageTarget?: { id: string; n: number } | undefined;
+  pictureStep?: { step: string; owner: string | null } | undefined;
   onRequestsAnswered?: () => void;
   notice?: ReactNode;
   openSubAgent: (item: ItemOf<"sub_agent">, origin: HTMLElement) => void;
@@ -2896,6 +2898,7 @@ function Conversation({
                       parts={parts}
                       actions={actions}
                       arrival={unread.arrival}
+                      revealStep={pictureStep}
                       markerRef={marker}
                       contentRef={content}
                       lead={transcriptLead}
@@ -4285,6 +4288,18 @@ export const ChatDetail = memo(function ChatDetail({
     besideTicket?.onClose("dismiss");
   }
   const [selected, setSelected] = useState<string | null>(null);
+  const [pictureStep, setPictureStep] = useState<{
+    step: string;
+    owner: string | null;
+  }>();
+  const showPictureStep = useSteady((step: string, owner: string | null) => {
+    if (maximized) {
+      setInspectorMaximized(false);
+      if (singlePaneTabs) setTabsPanelOpen(false);
+    }
+    setSelected(owner);
+    setPictureStep({ step, owner });
+  });
   const [requestTarget, setRequestTarget] = useState<{
     id: string;
     n: number;
@@ -4921,6 +4936,9 @@ export const ChatDetail = memo(function ChatDetail({
               actions={actionsOf}
               historyControl={historyControl}
               historyStart={snapshot.history_start ?? null}
+              revealStep={
+                pictureStep?.owner === selected ? pictureStep : undefined
+              }
               tray={{
                 items: snapshot.items,
                 target: requestTarget,
@@ -4949,6 +4967,9 @@ export const ChatDetail = memo(function ChatDetail({
               focusRequest={focusRequest}
               requestTarget={requestTarget}
               messageTarget={messageTarget}
+              pictureStep={
+                pictureStep?.owner === selected ? pictureStep : undefined
+              }
               {...(onRequestsAnswered && { onRequestsAnswered })}
               notice={chatNotice}
               openSubAgent={openSubAgent}
@@ -5106,6 +5127,9 @@ export const ChatDetail = memo(function ChatDetail({
           onToggleExpand={toggleTabsLayout}
           onCloseTab={closeTab}
           onShowReviewDraft={singlePaneTabs ? showReviewDraft : undefined}
+          onShowPictureStep={showPictureStep}
+          onLoadEarlier={loadEarlier}
+          loadingEarlier={history?.loading}
           besideTicket={besideTicket}
           allowFloatingComposer={
             !singlePaneTabs &&

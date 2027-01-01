@@ -1,4 +1,5 @@
-import type { ChatClient } from "./client";
+import { useEffect, useState } from "react";
+import { useChatClient, type ChatClient, type StepPicture } from "./client";
 
 type Reader = (ids: ReadonlySet<string> | null) => void;
 type Watch = { readers: Set<Reader>; timer?: number };
@@ -40,5 +41,66 @@ export function watchStepPictures(
     if (!watch.readers.delete(reader) || watch.readers.size) return;
     window.clearTimeout(watch.timer);
     chats.delete(chatId);
+  };
+}
+
+export function usePictureSource(
+  chatId: string,
+  picture: StepPicture,
+  original: boolean,
+) {
+  const client = useChatClient();
+  const [source, setSource] = useState<string>();
+  const [problem, setProblem] = useState<string>();
+  useEffect(() => {
+    if (!picture.width || !picture.height) return;
+    let current = true;
+    const unavailable = (problem: string) => {
+      if (!current) return;
+      current = false;
+      stop();
+      setSource(undefined);
+      setProblem(problem);
+    };
+    const stop = watchStepPictures(client, chatId, (ids) => {
+      if (!ids) unavailable("Preview unavailable");
+      else if (!ids.has(picture.id)) unavailable("Preview expired");
+    });
+    void client.readStepPicture(chatId, picture.id, original).then(
+      (bytes) => {
+        if (!current) return;
+        if (!bytes.length) {
+          unavailable("Preview expired");
+          return;
+        }
+        // Data URLs keep previews in the document without a browser Blob backing file.
+        let binary = "";
+        for (let offset = 0; offset < bytes.length; offset += 8192)
+          binary += String.fromCharCode(
+            ...bytes.subarray(offset, offset + 8192),
+          );
+        setSource(`data:image/png;base64,${btoa(binary)}`);
+      },
+      () => {
+        unavailable("Preview unavailable");
+      },
+    );
+    return () => {
+      current = false;
+      stop();
+    };
+  }, [client, chatId, picture.id, picture.width, picture.height, original]);
+  return {
+    source,
+    problem:
+      picture.source === "unverified_file"
+        ? "Original file could not be verified"
+        : picture.width && picture.height
+          ? problem
+          : "Preview unavailable",
+    failed: (reason = "Preview unavailable") => {
+      setSource(undefined);
+      setProblem(reason);
+    },
   };
 }

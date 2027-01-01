@@ -67,6 +67,7 @@ import {
   useOwnerTabsRuntime,
   type OwnerTabsRuntimeOptions,
 } from "@/features/tabs/owner-tabs-runtime";
+import { ChatPictureGallery } from "./ChatPictureGallery";
 
 const TICKET_TAB_KEY = "__ticket__";
 
@@ -92,6 +93,7 @@ function tabIcon(
     case "diff":
       return <DesktopIcon name="FileDiff" size={15} />;
     case "image":
+    case "pictures":
       return <DesktopIcon name="Image" size={15} />;
     case "output":
     case "background-task":
@@ -161,6 +163,9 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
   onToggleExpand,
   onCloseTab = store.close,
   onShowReviewDraft,
+  onShowPictureStep,
+  onLoadEarlier,
+  loadingEarlier,
   besideTicket,
   allowFloatingComposer = false,
   canReview: canReviewProp,
@@ -183,7 +188,11 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
   onToggleExpand: () => void;
   onCloseTab?: (key: string) => void;
   onShowReviewDraft?: (() => void) | undefined;
+  onShowPictureStep?:
+    ((step: string, owner: string | null) => void) | undefined;
   besideTicket?: BesideTicketProps | undefined;
+  onLoadEarlier?: (() => void) | undefined;
+  loadingEarlier?: boolean | undefined;
   allowFloatingComposer?: boolean | undefined;
   canReview?: boolean | undefined;
   composerBridge?: InspectorComposerBridgeStore | undefined;
@@ -580,6 +589,7 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
                   inert={!isTabActive || undefined}
                   {...(tab.kind !== "sent" &&
                     tab.kind !== "image" &&
+                    tab.kind !== "pictures" &&
                     tab.kind !== "file" && {
                       role: "region",
                       "aria-label": tab.title,
@@ -638,6 +648,20 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
                         }
                       />
                     </Suspense>
+                  ) : tab.kind === "pictures" ? (
+                    <ChatPictureGallery
+                      chatId={chat.id}
+                      items={snapshot.items}
+                      requested={tab.pictureId}
+                      request={tab.jumpId}
+                      active={isTabActive}
+                      links={chat.links}
+                      onLoadEarlier={
+                        snapshot.earlier ? onLoadEarlier : undefined
+                      }
+                      loadingEarlier={loadingEarlier}
+                      onShowInChat={onShowPictureStep}
+                    />
                   ) : (
                     <ChatFileStage
                       chatId={chat.id}

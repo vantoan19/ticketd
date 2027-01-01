@@ -1019,6 +1019,7 @@ export const ChatFileStage = memo(function ChatFileStage({
         <LocalImageStage key={tab.key} chatId={chatId} tab={tab} />
       );
     case "document":
+    case "pictures":
     case "record":
     case "terminal":
     case "browser":
