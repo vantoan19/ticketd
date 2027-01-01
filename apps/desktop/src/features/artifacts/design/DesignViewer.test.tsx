@@ -696,6 +696,45 @@ describe("the canvas whatever the app does", () => {
     expect(glass("Payment")).toEqual(before);
   });
 
+  it("returns to the screen left behind a competing save preview", async () => {
+    backend();
+    const proposed = {
+      design: {
+        ...design,
+        screens: design.screens.map((each) => ({
+          ...each,
+          page: "",
+          position: null,
+        })),
+        states: [],
+        pages: [],
+        sections: [],
+        notes: [],
+        controls: [],
+        omitted: [],
+      },
+      session,
+      screen: "Bag",
+    };
+    const checkout = (preview: boolean) => (
+      <ProposalContext.Provider
+        value={preview ? { over: null, shown: proposed } : null}
+      >
+        {viewer()}
+      </ProposalContext.Provider>
+    );
+    const { rerender } = render(checkout(false));
+    fireEvent.click(await screen.findByRole("button", { name: "Payment" }));
+    await waitFor(() => expect(openScreens()).toEqual(["Payment"]));
+    const before = glass("Payment");
+
+    rerender(checkout(true));
+    await waitFor(() => expect(openScreens()).toEqual(["Bag"]));
+    rerender(checkout(false));
+    await waitFor(() => expect(openScreens()).toEqual(["Payment"]));
+    expect(glass("Payment")).toEqual(before);
+  });
+
   it("keeps a screen in sight when a smaller room leaves it behind", async () => {
     const resized = new Set<() => void>();
     window.ResizeObserver = class {

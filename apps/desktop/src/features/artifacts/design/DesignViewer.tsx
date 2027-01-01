@@ -168,6 +168,10 @@ function Viewed({
   const timeLineOpen = !!useContext(TimeLineContext)?.open;
   const proposal = useContext(ProposalContext);
   const over = proposal?.over;
+  // The proposed board replaces the saved board for the duration of review.
+  // Its camera must not replace the place we return to, even on a new version.
+  const [left, setLeft] = useState<DesignLastPlace>();
+  const back = left ?? resume;
   const alone = standsAlone(solo, preview);
   const {
     design: soloDesign,
@@ -447,16 +451,14 @@ function Viewed({
       pictures={listed ? pictures : null}
       incomplete={incomplete}
       playHint={playHint}
-      screen={screen}
+      screen={left ? undefined : screen}
       // One screen without a list is what it opens at.
-      resume={listed ? resume : (resume ?? SOLO_PLACE)}
-      onStay={(place) =>
-        keepDesignPlace(artifactId, {
-          version: drawn,
-          latest: !old,
-          ...place,
-        })
-      }
+      resume={listed ? back : (back ?? SOLO_PLACE)}
+      onStay={(place) => {
+        const saved = { version: drawn, latest: !old, ...place };
+        setLeft(saved);
+        keepDesignPlace(artifactId, saved);
+      }}
       flow={flow}
       onScreen={onScreen}
       page={page}
