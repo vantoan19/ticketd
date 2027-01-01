@@ -145,3 +145,60 @@ async fn system_codex_non_subscription_login_needs_no_subscription_identity() {
     assert_eq!(h.phase(&row.id), HandoverPhase::Accepted);
     assert_eq!(submissions(&h.codex).len(), 1);
 }
+
+#[tokio::test(start_paused = true)]
+async fn returning_to_system_codex_under_another_login_starts_a_fresh_guest() {
+    use ticketd_chat_host::{SendMode, SessionStart};
+
+    let h = Three::new("codex");
+    h.codex.set_usage_identity(Some("subscription-a"));
+    let guest = h.agent("Reviewer", "codex", "REVIEWER");
+    let invite = |request: &str| {
+        h.f.core()
+            .address_chat_agent(request, &h.f.chat, &guest)
+            .unwrap();
+    };
+    invite("first-guest");
+    h.f.host
+        .send(
+            &h.f.chat,
+            Some("first-guest"),
+            "Check the change.",
+            SendMode::Auto,
+        )
+        .await
+        .unwrap();
+    settle(&h.f.host).await;
+    let turn = h.takes("codex").await;
+    h.ends("codex", turn).await;
+    h.says("codex", "Thanks.").await;
+
+    let out = h.begin("leave-codex", "claude-code").await;
+    h.go_on(&out, "continue").await;
+    h.works("claude-code", "Done.").await;
+
+    h.codex.set_usage_identity(Some("subscription-b"));
+    let back = h.f.host.send_handover(codex_switch(&h)).await.unwrap();
+    h.f.host.check_handover(&h.f.chat).await.unwrap();
+    settle(&h.f.host).await;
+    let turn = h.takes("codex").await;
+    h.ends("codex", turn).await;
+    assert_eq!(h.phase(&back.id), HandoverPhase::Accepted);
+
+    invite("returning-guest");
+    h.f.host
+        .send(
+            &h.f.chat,
+            Some("returning-guest"),
+            "Check the follow-up.",
+            SendMode::Auto,
+        )
+        .await
+        .unwrap();
+    settle(&h.f.host).await;
+    assert_eq!(
+        submissions(&h.codex).last().unwrap().text,
+        "Check the follow-up."
+    );
+    assert_eq!(h.codex.opens().last().unwrap().session, SessionStart::New);
+}
