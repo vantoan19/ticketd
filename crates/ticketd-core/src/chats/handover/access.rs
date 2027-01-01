@@ -183,7 +183,11 @@ impl Workspace {
             });
             PartVersion::of(TERMINALS_PART, &ids)
         };
-        Ok(Some((version(approved)?, version(observed)?)))
+        let approved = version(approved)?;
+        let observed = version(observed)?;
+        // An unchanged terminal set adds nothing to the wait's revision. A notice
+        // about another part can be acknowledged using the revision it showed.
+        Ok((approved != observed).then_some((approved, observed)))
     }
 
     pub(super) fn access_of(&self, chat: &Chat) -> Result<HandoverAccess, Error> {
