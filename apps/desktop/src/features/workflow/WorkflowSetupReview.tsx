@@ -6,7 +6,8 @@ import type { FailureDescription } from "@/lib/api/describe-failure";
 import type { SetupPreview } from "@/lib/api/ticket-types";
 import type { StatusMoves } from "@/lib/api/workflow-contract";
 import { plural } from "@/lib/format";
-import { selectedStatusMoves, StatusMappingRows } from "./StatusMappingRows";
+import { StatusMappingRows } from "./StatusMappingRows";
+import { selectedStatusMoves } from "./status-moves";
 import type { WorkflowReview } from "./use-workflow-change";
 
 export function WorkflowDeviceWarnings({ preview }: { preview: SetupPreview }) {
