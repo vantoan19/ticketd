@@ -265,8 +265,8 @@ impl Error {
     /// The stable failure code sent to the desktop interface.
     pub fn bridge_code(&self) -> &'static str {
         match self {
-            Self::TicketField(_) => "invalid_ticket_field",
             Self::TicketType(_) => "ticket_type",
+            Self::TicketField(_) => "invalid_ticket_field",
             Self::BatchOperation { .. } => "batch_operation",
             Self::DependencyReviewChanged
             | Self::SyncReviewChanged
