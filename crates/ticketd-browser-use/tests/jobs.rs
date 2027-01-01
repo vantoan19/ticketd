@@ -1407,30 +1407,38 @@ async fn always_needs_the_site_among_the_allowed_and_off_closes_one_task() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
-async fn a_page_on_its_way_does_not_land_under_a_person() {
+async fn a_page_on_its_way_lands_under_a_person_only_if_there_was_none() {
     let programs = programs();
-    for (path, then) in [
-        ("/slow", "/touch"),
-        // This one comes from an empty page, and the person would be left with that.
-        ("/slow#part", "/slow#part"),
+    for (before, path, lands) in [
+        (Some("/touch"), "/slow", false),
+        // These come from an empty page, and the person would be left with that.
+        (Some("/touch"), "/slow#part", true),
+        (None, "/slow", true),
     ] {
         let desk = Desk::new(Some(programs.clone())).await;
         let agent = Agent::new("chat", 1);
-        desk.ask(&agent, desk.open("/touch")).await;
-        let id = desk.see(|view| view.title == "Touch").await.id;
+        if let Some(before) = before {
+            desk.ask(&agent, desk.open(before)).await;
+        }
         let take_over = async {
             while !(desk.site.asked.lock().unwrap().iter()).any(|line| line.contains("/slow")) {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
+            let id = desk.views().pop().unwrap().id;
             desk.jobs.control(id, Control::TakeOver).await.unwrap();
+            id
         };
-        let (answer, ()) = tokio::join!(desk.ask(&agent, desk.open(path)), take_over);
+        let (answer, id) = tokio::join!(desk.ask(&agent, desk.open(path)), take_over);
         assert_eq!(answer.code, Some("taken_over"));
         // Longer than the server takes.
         tokio::time::sleep(Duration::from_secs(4)).await;
         let view = desk.views().pop().unwrap();
-        assert!(view.address.ends_with(then), "{}", view.address);
+        assert_eq!(view.address.ends_with("/touch"), !lands, "{}", view.address);
+        // In a fresh browser Chromium names the address also when nothing came.
+        desk.jobs.control(id, Control::GiveBack).await.unwrap();
+        let look = desk.ask(&agent, snapshot(None)).await.text;
+        assert_eq!(look.contains("Too late"), lands, "{look}");
         desk.jobs.end(Which::All, Ended::Quitting).await;
     }
 }

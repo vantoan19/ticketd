@@ -1391,6 +1391,9 @@ impl Room {
             let gate = Gate::new(self.browser.line())
                 .await
                 .map_err(|error| failed(&error))?;
+            if self.page.is_empty() {
+                gate.starts_empty();
+            }
             let page = Arc::clone(&self.page);
             gate.on_load(move |answer| page.comes(answer));
             let gate = Arc::new(gate);

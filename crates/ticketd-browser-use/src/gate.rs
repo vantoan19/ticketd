@@ -99,7 +99,7 @@ struct State {
     navigations: u64,
     /// The latest page load since the gate opened brought its page.
     arrived: bool,
-    /// It brought the empty page, which is only on the way to the address that was asked for.
+    /// Only an empty page is there: in a fresh browser, and on the way to an address with a part after #.
     empty: bool,
     /// See [`Gate::on_load`].
     hears: Option<Hears>,
@@ -193,6 +193,11 @@ impl Gate {
     /// What became of the latest page load since the gate opened, whether or not the driver heard it.
     pub(crate) fn arrived(&self) -> bool {
         self.shared.state().arrived
+    }
+
+    /// The browser shows no page yet.
+    pub(crate) fn starts_empty(&self) {
+        self.shared.state().empty = true;
     }
 
     /// `hears` gets Chromium's answer to the driver's latest page load. It comes before anything of that page.

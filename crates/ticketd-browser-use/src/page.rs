@@ -258,6 +258,10 @@ impl Page {
         self.shared.seen.subscribe()
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        !self.shared.seen.borrow().address.starts_with("http")
+    }
+
     /// The driver names the page it works on.
     pub(crate) fn follow(&self, target: &str) {
         let mut state = self.shared.state();
