@@ -67,6 +67,14 @@ impl Pages {
         }
     }
 
+    /// Whether the Design holds `path` but its bytes are not on this computer yet.
+    fn awaits(&self, workspace: &Workspace, path: &str) -> bool {
+        match self {
+            Self::Version(session) => session.awaits(path),
+            Self::Attempt(session) => session.awaits(workspace, path),
+        }
+    }
+
     fn hand_over(
         &self,
         workspace: &Workspace,
@@ -219,7 +227,17 @@ impl Looker {
             let readable = {
                 let (pages, open) = (pages.clone(), open_workspace.clone());
                 let file = screen.destination.file.clone();
-                off_the_runtime(move || pages.readable(&*open()?, &file)).await
+                off_the_runtime(move || {
+                    let workspace = open()?;
+                    Ok(match pages.readable(&workspace, &file) {
+                        Err(_) if pages.awaits(&workspace, &file) => {
+                            Err("the page has not arrived on this computer yet")
+                        }
+                        Err(error) => Err(unreadable(&error)),
+                        Ok(()) => Ok(()),
+                    })
+                })
+                .await?
             };
             let looked = match (readable, address(preview, &screen.destination)) {
                 (Ok(()), Some(url)) => {
@@ -241,13 +259,25 @@ impl Looker {
                         }
                     }
                 }
-                (Err(error), _) => Err(Missed::NotDrawn(unreadable(&error))),
+                (Err(why), _) => Err(Missed::NotDrawn(why)),
                 (_, None) => Err(Missed::NotDrawn("the page has no address")),
             };
             let not_found = self.previews.take_missing(&preview.token);
             let one = match looked {
                 Ok(looked) => {
                     drawn += 1;
+                    let awaited = {
+                        let (pages, open) = (pages.clone(), open_workspace.clone());
+                        let asked = not_found.clone();
+                        off_the_runtime(move || {
+                            let workspace = open()?;
+                            Ok(asked
+                                .into_iter()
+                                .filter(|path| pages.awaits(&workspace, path))
+                                .collect::<Vec<_>>())
+                        })
+                        .await?
+                    };
                     let faults = design_faults(DrawnPage {
                         page: &screen.destination.file,
                         width: screen.width,
@@ -255,6 +285,7 @@ impl Looker {
                         report: &looked.report,
                         one_color: looked.one_color,
                         not_found: &not_found,
+                        awaited: &awaited,
                     });
                     let written = {
                         let (pages, open) = (pages.clone(), open_workspace.clone());

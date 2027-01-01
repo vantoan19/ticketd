@@ -208,6 +208,7 @@ async fn check(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
             report: &looked.report,
             one_color: looked.one_color,
             not_found: &[],
+            awaited: &[],
         });
         let kinds: Vec<_> = faults.iter().map(|fault| fault.kind).collect();
         if kinds != expected {
