@@ -680,6 +680,7 @@ pub(crate) struct Supervisor {
     monitor: Arc<crate::HarnessMonitor>,
     context: Option<ContextSource>,
     addressing: Option<AddressSource>,
+    find_cli: crate::host::FindCli,
     chat_admission: Option<Arc<crate::advice::ChatPromptAdmission>>,
     /// The section versions the running turn was started with.
     turn_context: Vec<(String, String)>,
@@ -810,6 +811,7 @@ fn prompt_admission_refused(refusal: &Refusal) -> bool {
 pub(crate) struct Sources {
     pub(crate) context: Option<ContextSource>,
     pub(crate) addressing: Option<AddressSource>,
+    pub(crate) find_cli: crate::host::FindCli,
 }
 
 impl Supervisor {
@@ -836,6 +838,7 @@ impl Supervisor {
             lifecycle,
         );
         supervisor.addressing = sources.addressing;
+        supervisor.find_cli = sources.find_cli;
         let span = supervisor.span.clone();
         tokio::spawn(supervisor.run().instrument(span));
         sender
@@ -885,6 +888,7 @@ impl Supervisor {
             monitor,
             context,
             addressing: None,
+            find_cli: crate::cli::executable,
             chat_admission: None,
             turn_context: Vec::new(),
             unattended,
@@ -3073,6 +3077,7 @@ impl Supervisor {
             return;
         };
         let source = self.context.clone();
+        let find_cli = self.find_cli;
         let generation = RuntimeGeneration(NEXT_RUNTIME_GENERATION.fetch_add(1, Ordering::Relaxed));
         let native_session = match &session {
             SessionStart::Resume(id) => Some(id.clone()),
@@ -3183,7 +3188,7 @@ impl Supervisor {
                         design_tool,
                     ))
                 });
-                let cli_fut = tokio::task::spawn_blocking(crate::cli::executable);
+                let cli_fut = tokio::task::spawn_blocking(find_cli);
                 let (admission, ticketd_cli) = tokio::join!(admission_fut, cli_fut);
                 let admission = admission
                     .map_err(|error| error.to_string())
