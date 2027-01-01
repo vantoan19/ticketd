@@ -3,10 +3,17 @@ import { useNearViewport } from "@/features/attachments/use-near-viewport";
 import { diffWords } from "@/features/sync-review/text-diff";
 import { plural } from "@/lib/format";
 import type { ChatFileDiff } from "./client";
+import type { useLineCommentRows } from "./line-comment-rows";
 
 type Hunk = ChatFileDiff["hunks"][number];
 type DiffLine = Hunk["lines"][number];
-type NumberedLine = { line: DiffLine; number: number; peer?: DiffLine };
+type NumberedLine = {
+  line: DiffLine;
+  number: number;
+  side: "old" | "new";
+  peer?: DiffLine;
+};
+type Comments = ReturnType<typeof useLineCommentRows>;
 type Row = { left: NumberedLine | undefined; right?: NumberedLine | undefined };
 
 function changeGroups(hunk: Hunk, columns: boolean) {
@@ -50,11 +57,13 @@ function changeGroups(hunk: Hunk, columns: boolean) {
   for (const line of hunk.lines) {
     if (line.kind === "context" || (line.kind === "remove" && added.length))
       finishChange();
-    if (line.kind === "remove") removed.push({ line, number: oldLine++ });
-    else if (line.kind === "add") added.push({ line, number: newLine++ });
+    if (line.kind === "remove")
+      removed.push({ line, number: oldLine++, side: "old" });
+    else if (line.kind === "add")
+      added.push({ line, number: newLine++, side: "new" });
     else {
-      const left = { line, number: oldLine++ };
-      const right = { line, number: newLine++ };
+      const left = { line, number: oldLine++, side: "old" as const };
+      const right = { line, number: newLine++, side: "new" as const };
       addRow(true, columns ? { left, right } : { left: right });
     }
   }
@@ -62,47 +71,62 @@ function changeGroups(hunk: Hunk, columns: boolean) {
   return groups;
 }
 
-function LineCell({ row }: { row: NumberedLine | undefined }) {
+function LineCell({
+  row,
+  path,
+  patch,
+  comments,
+}: {
+  row: NumberedLine | undefined;
+  path: string;
+  patch: string;
+  comments: Comments;
+}) {
   if (!row) return <div aria-hidden />;
-  const { line, number, peer } = row;
+  const { line, number, peer, side } = row;
+  const anchor = { path, patch, line: number, text: line.text, side };
   const parts = !peer
     ? undefined
     : line.kind === "remove"
       ? diffWords(line.text, peer.text).before
       : diffWords(peer.text, line.text).after;
   return (
-    <div className="diff-line-row" data-kind={line.kind}>
-      <span
-        className="diff-line-number self-start whitespace-nowrap"
-        style={{ flexBasis: "var(--turn-change-gutter)" }}
-      >
-        {number}
-      </span>
-      <code
-        className="min-w-0 flex-1 font-mono wrap-anywhere whitespace-pre-wrap data-[kind=add]:text-icon-positive data-[kind=remove]:text-(--error-foreground)"
-        data-kind={line.kind}
-      >
-        {line.kind === "add" ? "+" : line.kind === "remove" ? "−" : " "}
-        {parts
-          ? parts.map((part, index) =>
-              part.changed ? (
-                <mark
-                  key={index}
-                  className="bg-accent font-semibold text-current"
-                >
-                  {part.text}
-                </mark>
-              ) : (
-                part.text
-              ),
-            )
-          : line.text}
-        {line.no_newline && (
-          <span className="block text-muted-foreground">
-            No newline at end of file
-          </span>
-        )}
-      </code>
+    <div className="min-w-0">
+      <div className="diff-line-row" data-kind={line.kind}>
+        {comments?.action(anchor)}
+        <span
+          className="diff-line-number self-start whitespace-nowrap"
+          style={{ flexBasis: "var(--turn-change-gutter)" }}
+        >
+          {number}
+        </span>
+        <code
+          className="min-w-0 flex-1 font-mono wrap-anywhere whitespace-pre-wrap data-[kind=add]:text-icon-positive data-[kind=remove]:text-(--error-foreground)"
+          data-kind={line.kind}
+        >
+          {line.kind === "add" ? "+" : line.kind === "remove" ? "−" : " "}
+          {parts
+            ? parts.map((part, index) =>
+                part.changed ? (
+                  <mark
+                    key={index}
+                    className="bg-accent font-semibold text-current"
+                  >
+                    {part.text}
+                  </mark>
+                ) : (
+                  part.text
+                ),
+              )
+            : line.text}
+          {line.no_newline && (
+            <span className="block text-muted-foreground">
+              No newline at end of file
+            </span>
+          )}
+        </code>
+      </div>
+      {comments?.editor(anchor)}
     </div>
   );
 }
@@ -111,7 +135,19 @@ const ROWS_PER_CHUNK = 32;
 // Match the minimum row height in diff-review.css until wrapped lines are measured.
 const ESTIMATED_ROW_HEIGHT = 20;
 
-function ChangeChunk({ rows, columns }: { rows: Row[]; columns: boolean }) {
+function ChangeChunk({
+  rows,
+  columns,
+  path,
+  patch,
+  comments,
+}: {
+  rows: Row[];
+  columns: boolean;
+  path: string;
+  patch: string;
+  comments: Comments;
+}) {
   const [ref, near] = useNearViewport<HTMLDivElement>("pane");
   useLayoutEffect(() => {
     const node = ref.current;
@@ -141,11 +177,27 @@ function ChangeChunk({ rows, columns }: { rows: Row[]; columns: boolean }) {
         rows.map(({ left, right }, index) =>
           columns ? (
             <div key={index} className="grid grid-cols-2 divide-x">
-              <LineCell row={left} />
-              <LineCell row={right} />
+              <LineCell
+                row={left}
+                path={path}
+                patch={patch}
+                comments={comments}
+              />
+              <LineCell
+                row={right}
+                path={path}
+                patch={patch}
+                comments={comments}
+              />
             </div>
           ) : (
-            <LineCell key={index} row={left} />
+            <LineCell
+              key={index}
+              row={left}
+              path={path}
+              patch={patch}
+              comments={comments}
+            />
           ),
         )}
     </div>
@@ -155,9 +207,15 @@ function ChangeChunk({ rows, columns }: { rows: Row[]; columns: boolean }) {
 export function TurnChangeLines({
   hunk,
   columns,
+  path,
+  patch,
+  comments,
 }: {
   hunk: Hunk;
   columns: boolean;
+  path: string;
+  patch: string;
+  comments: Comments;
 }) {
   const lastNumber = Math.max(
     hunk.old_start + hunk.old_count,
@@ -176,6 +234,9 @@ export function TurnChangeLines({
                 key={`${columns}-${chunk}`}
                 rows={group.rows.slice(start, start + ROWS_PER_CHUNK)}
                 columns={columns}
+                path={path}
+                patch={patch}
+                comments={comments}
               />
             );
           },

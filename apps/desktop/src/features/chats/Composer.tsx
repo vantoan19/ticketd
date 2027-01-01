@@ -125,6 +125,7 @@ export function Composer({
   autoFocus = false,
   framed = true,
   allowEmptySubmit = false,
+  hasLineComments = false,
   retryRef,
   attachments: initialAttachments = NO_ATTACHMENTS,
   draft: sharedDraft,
@@ -136,6 +137,7 @@ export function Composer({
   framed?: boolean;
   /** Allows submitting when external kept attachments satisfy the message even if text is empty. */
   allowEmptySubmit?: boolean;
+  hasLineComments?: boolean;
   /** Repeats the refused action with the current draft, including Queue. */
   retryRef?: Ref<() => void>;
   placeholder: string;
@@ -283,10 +285,13 @@ export function Composer({
     item.state === "ready" ? [item.content] : [],
   );
   const waiting = receivingClipboardFiles || items.length !== files.length;
-  const own = controls(text, items.length > 0);
+  const hasContent =
+    items.length > 0 || (hasLineComments && !answeringQuestion);
+  const hasInput = text.trim() !== "" || hasContent;
+  const own = controls(text, hasContent);
   // A new Chat does not wait for this one's turn: Send only, never Queue or Steer.
   const available: ComposerControls = continuing
-    ? { send: "send", enabled: text.trim() !== "" || items.length > 0 }
+    ? { send: "send", enabled: hasInput }
     : addressedControls(
         own,
         recipient?.id ?? null,
@@ -319,7 +324,10 @@ export function Composer({
       receivingClipboardFiles ||
       current.items.length !== selected.length ||
       (answeringQuestion && (action !== onSend || current.items.length > 0)) ||
-      (!allowEmptySubmit && !message && !selected.length)
+      (!allowEmptySubmit &&
+        !message &&
+        !selected.length &&
+        (!hasLineComments || Boolean(answeringQuestion)))
     )
       return;
     const links = linksOf(
@@ -362,7 +370,6 @@ export function Composer({
     )
       submit(onSend);
   });
-  const hasInput = text.trim() !== "" || items.length > 0;
   const replaceQueueWithStop =
     Boolean(onStop) && state.send === "queue" && !hasInput;
   const primary = state.send === "queue" ? onQueue : onSend;
@@ -558,8 +565,7 @@ export function Composer({
             if (steerShortcut && state.steers !== undefined) {
               if (!state.steers) return;
               if (state.enabled) submit(onSend);
-              else if (text.trim() === "" && items.length === 0)
-                onSteerHead?.();
+              else if (!hasInput) onSteerHead?.();
             } else if (steerShortcut && state.queues !== undefined)
               submitQueue();
             else if (state.enabled) submit(primary);

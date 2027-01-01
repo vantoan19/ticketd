@@ -55,7 +55,11 @@ import { useHistoricalPreview } from "@/features/attachments/use-historical-prev
 import { PreviewStage } from "@/features/attachments/PreviewStage";
 import { StaticHtmlStage } from "@/features/attachments/StaticHtmlStage";
 import { SvgStage } from "@/features/attachments/SvgStage";
-import { TextStage } from "@/features/attachments/TextStage";
+import {
+  TextStage,
+  type TextLineActions,
+} from "@/features/attachments/TextStage";
+import { useLineCommentRows } from "./line-comment-rows";
 import { formatSize } from "@/features/attachments/format-size";
 import { ViewBar, ViewBarGroup } from "@/features/attachments/ViewBar";
 import {
@@ -440,6 +444,7 @@ function SnapshotStage({
   views,
   workingFile,
   editedLines,
+  lineActions,
 }: {
   title: string;
   preview: ChatAttachmentPreview;
@@ -452,6 +457,7 @@ function SnapshotStage({
   views?: ReactNode;
   workingFile?: boolean | undefined;
   editedLines?: ReadonlySet<number> | undefined;
+  lineActions?: TextLineActions | undefined;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const capturePaneSize = useRef<() => void>(null);
@@ -526,6 +532,7 @@ function SnapshotStage({
             language={language}
             views={views}
             editedLines={editedLines}
+            lineActions={lineActions}
           />
         );
       }
@@ -642,10 +649,12 @@ function DiffStage({
   chatId,
   tab,
   canReview,
+  onShowDraft,
 }: {
   chatId: string;
   tab: Extract<OwnerTab, { kind: "diff" }>;
   canReview: boolean;
+  onShowDraft?: (() => void) | undefined;
 }) {
   const client = useChatClient();
   const commitVersion = useChatGitCommitVersion(chatId);
@@ -709,6 +718,7 @@ function DiffStage({
           variant="chat"
           chatId={chatId}
           canReview={canReview}
+          onShowDraft={onShowDraft}
           targetLine={tab.line}
           jumpId={tab.jumpId}
         />
@@ -721,10 +731,14 @@ function RecordedTurnStage({
   chatId,
   tab,
   live,
+  canReview,
+  onShowDraft,
 }: {
   chatId: string;
   tab: Extract<OwnerTab, { kind: "turn-changes" }>;
   live: boolean;
+  canReview: boolean;
+  onShowDraft?: (() => void) | undefined;
 }) {
   const client = useChatClient();
   const [choice, setChoice] = useState<{
@@ -790,6 +804,8 @@ function RecordedTurnStage({
       ) : (
         <TurnChangesStage
           changes={result.value}
+          commentChatId={canReview ? chatId : undefined}
+          onShowDraft={onShowDraft}
           comparisonControls={comparisonControls}
           path={scope === undefined ? tab.path : undefined}
           jumpId={scope === undefined ? tab.jumpId : undefined}
@@ -875,15 +891,27 @@ function WorkingFileStage({
   active,
   items,
   onShowDraft,
+  canReview,
 }: {
   chatId: string;
   tab: WorkingFile;
   active: boolean;
   items: readonly TranscriptItem[];
   onShowDraft?: (() => void) | undefined;
+  canReview: boolean;
 }) {
   const client = useChatClient();
   const { path, title, line, jumpId } = tab;
+  const comments = useLineCommentRows(
+    canReview ? chatId : undefined,
+    onShowDraft,
+  );
+  const lineActions = comments && {
+    action: (line: number, text: string) =>
+      comments.action({ path, line, text }),
+    editor: (line: number, text: string) =>
+      comments.editor({ path, line, text }),
+  };
   const clicked = tab[clickedPreview];
   const current =
     clicked?.chatId === chatId && clicked.path === path ? clicked : undefined;
@@ -1191,6 +1219,7 @@ function WorkingFileStage({
           attempt={attempt}
           retry={retry}
           lineJump={lineJump}
+          lineActions={lineActions}
           language={languageOf(path)}
           views={views}
           workingFile
@@ -1269,6 +1298,7 @@ export const ChatFileStage = memo(function ChatFileStage({
           chatId={chatId}
           tab={tab}
           active={active}
+          canReview={canReview}
           onShowDraft={canReview ? onShowDraft : undefined}
           items={items ?? []}
         />
@@ -1299,6 +1329,8 @@ export const ChatFileStage = memo(function ChatFileStage({
           chatId={chatId}
           tab={tab}
           live={active && working}
+          canReview={canReview}
+          onShowDraft={onShowDraft}
         />
       );
     case "diff":
@@ -1308,6 +1340,7 @@ export const ChatFileStage = memo(function ChatFileStage({
           chatId={chatId}
           tab={tab}
           canReview={canReview}
+          onShowDraft={onShowDraft}
         />
       );
     case "output":

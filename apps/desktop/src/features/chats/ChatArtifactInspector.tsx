@@ -21,7 +21,6 @@ import {
   X,
 } from "@/lib/icons";
 import { Tabs } from "radix-ui";
-import { Button } from "@/components/ui/button";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
@@ -43,12 +42,6 @@ import {
   FloatingComposerPill,
   type InspectorComposerBridgeStore,
 } from "@/features/chats/ChatFloatingComposer";
-import {
-  clearReviewComments,
-  formatDiffReviewMessage,
-  useDiffReviewComments,
-} from "@/features/chats/diff-review-drafts";
-import { draftOf } from "@/features/chats/drafts";
 import { conversationFiles, filterLinkedFiles } from "@/features/chats/files";
 import {
   focusChatFilePreview,
@@ -61,7 +54,7 @@ import {
   type OwnerTabs,
   type TabTarget,
 } from "@/features/tabs/owner-tabs";
-import { useChatClient, type ChatSnapshot } from "@/features/chats/client";
+import { type ChatSnapshot } from "@/features/chats/client";
 import { InspectingChatId } from "@/features/tickets/navigation";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { useBackLayer } from "@/lib/back-layers";
@@ -180,46 +173,6 @@ function InspectorSwitcher({
   );
 }
 
-export function ReviewBatchBar({
-  count,
-  onClear,
-  onSend,
-}: {
-  count: number;
-  onClear: () => void;
-  onSend: () => void;
-}) {
-  return (
-    <div
-      className="review-batch-bar"
-      role="region"
-      aria-label="Pending review comments"
-    >
-      <span className="review-batch-count">
-        <span className="review-batch-count-full">
-          {count} review {count === 1 ? "comment" : "comments"}
-        </span>
-        <span className="review-batch-count-compact">
-          {count} {count === 1 ? "comment" : "comments"}
-        </span>
-      </span>
-      <div className="review-batch-actions">
-        <Button
-          type="button"
-          variant="secondary"
-          size="control"
-          onClick={onClear}
-        >
-          Clear
-        </Button>
-        <Button type="button" variant="default" size="control" onClick={onSend}>
-          Send review
-        </Button>
-      </div>
-    </div>
-  );
-}
-
 export function ChatArtifactInspector({
   snapshot,
   conversation,
@@ -263,11 +216,9 @@ export function ChatArtifactInspector({
   onClose: () => void;
   onSendReviewClose?: (() => void) | undefined;
 }) {
-  const client = useChatClient();
   const { chat, items } = snapshot;
   const canReview =
     canReviewProp ?? (chat.has_composer && chat.retention !== "trashed");
-  const reviewComments = useDiffReviewComments(canReview ? chat.id : undefined);
   const {
     open: openTabs,
     active,
@@ -723,13 +674,6 @@ export function ChatArtifactInspector({
     }
   };
 
-  const handleSendReview = () => {
-    const formatted = formatDiffReviewMessage(reviewComments);
-    if (!formatted || !draftOf(client, chat.id).appendText(formatted)) return;
-    clearReviewComments(chat.id);
-    showDraft();
-  };
-
   const showDraft = () => {
     if (compact && !showFloatingComposer && onSendReviewClose) {
       onSendReviewClose();
@@ -753,7 +697,6 @@ export function ChatArtifactInspector({
       });
     }
   };
-  const hasReviewBar = canReview && reviewComments.length > 0;
 
   function escapeInspector() {
     const escape = new CustomEvent("ticketd:inspector-escape", {
@@ -1046,18 +989,7 @@ export function ChatArtifactInspector({
           </OverlayBoundary>
         </div>
       )}
-      {!quickLook && (hasReviewBar || footer) && (
-        <div className="inspect-footer">
-          {hasReviewBar && (
-            <ReviewBatchBar
-              count={reviewComments.length}
-              onClear={() => clearReviewComments(chat.id)}
-              onSend={handleSendReview}
-            />
-          )}
-          {footer}
-        </div>
-      )}
+      {!quickLook && footer && <div className="inspect-footer">{footer}</div>}
     </dialog>
   );
   return (
