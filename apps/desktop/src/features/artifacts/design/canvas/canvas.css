@@ -871,14 +871,28 @@
 .artifact-tab-bar > .design-path {
   flex: 0 1 auto;
 }
-/* Beside a Chat the path is quieter than the tab over it (canvas v9). */
+/*
+ * The path beside a Chat (canvas v9): the Design's name is strong while all its
+ * screens are in view, and steps back once one of them is open.
+ */
 .artifact-tab-bar:has(> .design-path) > .artifact-tab-title {
   height: 28px;
   padding-inline: 6px;
-  color: var(--muted-foreground);
+  color: var(--foreground);
   font-size: var(--text-row);
   line-height: var(--text-row-line);
+  font-weight: 500;
+}
+.artifact-tab:has(.design-canvas[data-open])
+  .artifact-tab-bar
+  > .artifact-tab-title {
+  color: var(--muted-foreground);
   font-weight: 400;
+}
+.artifact-tab:has(.design-canvas[data-open])
+  .artifact-tab-bar
+  > button.artifact-tab-title:hover {
+  color: var(--foreground);
 }
 .artifact-tab-bar [data-path-list] {
   height: 28px;
