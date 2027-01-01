@@ -22,7 +22,7 @@ const MAX_SECTIONS: usize = 100;
 const MAX_NOTES: usize = 200;
 const NOTE_LIMIT: usize = 2_000;
 const ID_LIMIT: usize = 64;
-const TITLE_LIMIT: usize = 120;
+pub(super) const TITLE_LIMIT: usize = 120;
 const LOCATION_LIMIT: usize = 512;
 const SIZES: std::ops::RangeInclusive<u32> = 100..=4000;
 const NOTE_WIDTHS: std::ops::RangeInclusive<u32> = 160..=800;

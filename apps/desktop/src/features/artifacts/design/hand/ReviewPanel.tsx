@@ -1,15 +1,21 @@
 /** What you and a newer version both changed, one at a time. */
 import { useContext } from "react";
 import { Button } from "@/components/ui/button";
-import type { DesignChoice } from "@/lib/api/design-hand";
+import type { DesignChoice, DesignHand } from "@/lib/api/design-hand";
+import { useHarnessNamed } from "../changes/use-harness-named";
 import { CanvasPanel } from "../canvas/floats";
 import { HandContext } from "./context";
 
-function says(choice: DesignChoice, number: number) {
-  const what = choice.yours === "Moved" ? "the screen" : "this";
-  if (!choice.can_yours && !choice.theirs)
-    return `“${choice.title}” lost ${what} you changed in v${number}. Your other edits still fit.`;
-  return `“${choice.title}” was changed in v${number} too. Your other edits still fit.`;
+/** Who did what to the very words, or else to the screen. */
+function says(hand: DesignHand, choice: DesignChoice, by: string) {
+  const was = hand.was[choice.id];
+  const did =
+    !choice.can_yours && !choice.theirs
+      ? `removed “${choice.title}”`
+      : was
+        ? `replaced “${was}”`
+        : `changed “${choice.title}”`;
+  return `${by} ${did} in v${hand.version_number}. Your other edits still fit.`;
 }
 
 const CURRENT: Record<string, string> = {
@@ -27,8 +33,10 @@ export function ReviewPanel({
 }) {
   const hand = useContext(HandContext);
   const choice = hand?.choices[0];
-  if (!hand || !choice || !hand.reviewing) return null;
-  const number = hand.number!;
+  const draft = hand?.draft;
+  const maker = useHarnessNamed(draft?.by);
+  if (!hand || !draft || !choice || !hand.reviewing) return null;
+  const by = maker?.name ?? draft.by ?? "You";
   const count = hand.choices.length;
   return (
     <CanvasPanel
@@ -37,13 +45,17 @@ export function ReviewPanel({
       }
       onClose={() => hand.review(false)}
     >
-      <p className="design-review-words">{says(choice, number)}</p>
+      <p className="design-review-words">{says(draft, choice, by)}</p>
       <dl className="design-diff">
         <dt>Your draft</dt>
         <dd>{choice.yours || "Removed"}</dd>
         {choice.theirs && (
           <>
-            <dt>{CURRENT[choice.subject] ?? "Current"}</dt>
+            <dt>
+              {draft.buttons.includes(choice.id)
+                ? "Current button"
+                : (CURRENT[choice.subject] ?? "Current")}
+            </dt>
             <dd>{choice.theirs}</dd>
           </>
         )}

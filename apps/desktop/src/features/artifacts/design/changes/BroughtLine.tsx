@@ -13,6 +13,7 @@ export function BroughtLine({
   links,
   actions,
   onPoint,
+  short,
 }: {
   /** The harness that did it, by name or id. */
   by: string;
@@ -24,6 +25,7 @@ export function BroughtLine({
   actions?: ReactNode;
   /** The pointer rests on the words, or has left them. */
   onPoint?: (resting: boolean) => void;
+  short?: boolean;
 }) {
   const harness = useHarnessNamed(by);
   const agent = useAgentNamed(by);
@@ -42,6 +44,7 @@ export function BroughtLine({
         ))
       }
       actions={actions}
+      {...(short && { short })}
     >
       <span
         className="design-brought-words"

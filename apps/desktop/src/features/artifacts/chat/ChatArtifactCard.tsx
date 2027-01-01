@@ -6,11 +6,15 @@ import { artifactVersionsRead } from "../artifact-reads";
 import { kindLabel, typeIcons } from "../artifact-words";
 import { DesignCard } from "../design-picture/DesignCard";
 import { tellApart } from "../history/history-words";
+import { followNewest } from "../last-place";
 import { useOpenArtifact } from "./artifact-open";
 import "../artifacts.css";
 import "./chat-artifacts.css";
 
-/** One saved version in the conversation. It stays on that version. */
+/**
+ * One saved version in the conversation. It stays on that version, and the
+ * newest one follows whatever is saved after it.
+ */
 export function ChatArtifactCard({
   card,
   showCover = true,
@@ -35,13 +39,18 @@ export function ChatArtifactCard({
       : `Open ${card.title}`,
     ...facts,
   ].join(", ");
-  const show = () =>
+  const show = () => {
+    // Removed contents have nothing to show; current does.
+    const current =
+      card.released || card.version_id === card.current_version_id;
+    // Asked for by name, so an older version left open gives way.
+    if (current) followNewest(card.artifact_id);
     open({
       id: card.artifact_id,
-      // Removed contents have nothing to show; current does.
-      version: card.released ? null : card.version_id,
+      version: current ? null : card.version_id,
       title: card.title,
     });
+  };
   if (card.artifact_type === "design" && showCover && !card.released)
     return (
       <DesignCard

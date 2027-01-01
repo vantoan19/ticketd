@@ -20,6 +20,9 @@ canvas{position:fixed;left:100px;top:100px}</style><canvas width=200 height=100>
 c.fillStyle='#f00';c.fillRect(0,0,200,100)})</script>";
 const UNFINISHED: &str = "<!doctype html><p>Waiting</p><img src=/never>";
 const TIMED: u32 = 20;
+const RELOADS: &str = "<!doctype html><p>Again</p><script>location.reload()</script>";
+const LEAVES: &str =
+    "<!doctype html><p>Away</p><script>location.href='https://example.com/'</script>";
 const HUNG: &str = "<!doctype html><p>Busy</p><script>onload=()=>{for(;;){}}</script>";
 
 /// Pages of a Design with one thing wrong each, and what a look says about them.
@@ -192,6 +195,20 @@ async fn check(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
         other => return Err(format!("a hung page gave {:?}", other.map(|png| png.len()))),
     }
     drop(hung);
+    // A page that leaves by itself is told apart, and the window opened after it
+    // draws the next page.
+    for (number, page) in ["reloads", "leaves"].into_iter().enumerate() {
+        let leaving = PictureWindow::open(app, &format!("design-pictures-{number}"))?;
+        match leaving.picture(&shot(page, false)?).await {
+            Err(Missed::NotDrawn("left")) => {}
+            other => return Err(format!("{page} gave {:?}", other.map(|png| png.len()))),
+        }
+        drop(leaving);
+        PictureWindow::open(app, &format!("design-pictures-after-{number}"))?
+            .picture(&shot("page", false)?)
+            .await
+            .map_err(|missed| format!("after {page}: {missed}"))?;
+    }
     let good = GOOD.map(|(name, _)| (name, &[] as &[DesignFaultKind]));
     for (name, expected) in BROKEN
         .map(|(name, _, kinds)| (name, kinds))
@@ -275,6 +292,8 @@ fn serve() -> String {
                 Some("/page") => PAGE,
                 Some("/unfinished") => UNFINISHED,
                 Some("/hung") => HUNG,
+                Some("/reloads") => RELOADS,
+                Some("/leaves") => LEAVES,
                 Some("/never") => {
                     held.push(stream);
                     continue;

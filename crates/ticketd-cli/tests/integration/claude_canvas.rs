@@ -147,6 +147,21 @@ fn a_canvas_zip_names_what_it_lacks_and_becomes_an_ordinary_design_with_its_firs
     let ours = fs::read_to_string(folder.join("support.js")).unwrap();
     assert!(ours.starts_with("// ticketd dc-runtime"), "{ours}");
 
+    // Work in progress still says what its screens lack.
+    let writing = run(
+        dir,
+        &[
+            "artifact",
+            "attempt",
+            "status",
+            attempt["id"].as_str().unwrap(),
+        ],
+    );
+    assert_eq!(
+        writing["design"]["missing"],
+        json!([{ "screen": "Home", "files": ["ds/shop/tokens.css"], "components": ["Shop.Icon"] }])
+    );
+
     let attempt_id = attempt["id"].as_str().unwrap();
     for screen in ["Home", "Pay-now", "Gone"] {
         run(

@@ -220,8 +220,16 @@ original filename. The names are worked out from the version and are not stored.
 The other screens open. A path that leads out of the ZIP, or is absolute or a
 link, is refused.
 
-The first change converts the ZIP: an attempt on such a version starts with one
-page per screen, their files, our script and `ticketd-design.json`, all beside each
-other under plain names. It becomes a version only when saved or finished, and the
+The first change converts the ZIP, whether an Agent makes it or a person by hand: it
+starts with one page per screen, every file under the canvas folder and what the
+screens name outside it, our script and `ticketd-design.json`, all beside each other
+under plain names. Paths written in scripts and in `srcset` are rewritten with them. It becomes a version only when saved or finished, and the
 ZIP stays in the earlier version. What `canvas.json` holds that the list has no
 place for, such as links between screens, is not carried over.
+
+## Amendment, 2027-01-01: one page without a list
+
+A Design with one HTML page and no `ticketd-design.json` is shown as one screen with
+the ID `page`. It is changed like any other: the first change, by an Agent or by hand,
+writes that list (the Design's title, the page, 1280 by 800) and leaves the page as it
+is. Several pages without a list keep the plain preview until somebody gives a list.

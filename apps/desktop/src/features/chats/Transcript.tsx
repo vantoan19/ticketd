@@ -3060,6 +3060,7 @@ function StartedLine({
   by,
   finished,
   continued,
+  afterLimit,
   agent,
   opener,
   onOpen,
@@ -3067,6 +3068,7 @@ function StartedLine({
   by: string;
   finished: boolean;
   continued: boolean;
+  afterLimit: boolean;
   agent: SubAgent | undefined;
   opener: string;
   onOpen: ShowSubAgent | undefined;
@@ -3084,7 +3086,7 @@ function StartedLine({
         </span>
         <span>
           {continued
-            ? "Continued by ticketd after your usage limit reset"
+            ? `Continued by ticketd${afterLimit ? " after your usage limit reset" : ""}`
             : finished
               ? `Started by ${by}: sub-agent finished`
               : `Started by ${by}`}
@@ -3751,6 +3753,7 @@ export const Transcript = memo(function Transcript({
                                   : harness
                               }
                               continued={part.by === "ticketd_continue"}
+                              afterLimit={part.afterLimit}
                               finished={
                                 part.by === "ticketd" ||
                                 part.subAgent !== undefined
