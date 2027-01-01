@@ -205,7 +205,7 @@ export function NewerDesign({
           label: "Make a separate alternative",
           node: (
             <Button
-              variant="outline"
+              variant="edge"
               size="compact"
               busy={busy}
               onClick={() =>

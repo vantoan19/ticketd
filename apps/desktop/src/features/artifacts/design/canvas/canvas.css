@@ -640,6 +640,13 @@
   width: min(200px, calc(100vw - 32px));
 }
 
+/* The close control has the same weight on each floating surface. */
+:is(.canvas-notice, .design-line, .design-time-actions, .canvas-panel)
+  .ui-button[data-size="icon-compact"] {
+  gap: 6px;
+  color: var(--icon-foreground);
+}
+
 /* The notice at the top center. */
 .canvas-notice {
   position: absolute;

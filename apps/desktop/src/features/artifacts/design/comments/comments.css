@@ -671,8 +671,18 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The Design picker has two-line rows. Fit the list within the pane and
+   preserve the full row width when a longer list needs to scroll. */
 [data-who-list] {
   width: 296px;
+  max-height: min(480px, var(--radix-dropdown-menu-content-available-height));
+  scrollbar-width: none;
+}
+[data-who-list] [data-slot="dropdown-menu-label"]:first-child {
+  padding-top: 4px;
+}
+[data-who-list] [data-slot="dropdown-menu-separator"] {
+  margin: 5px -5px;
 }
 [data-who-list] [role="menuitem"]:has(.design-who-row) {
   min-height: 50px;

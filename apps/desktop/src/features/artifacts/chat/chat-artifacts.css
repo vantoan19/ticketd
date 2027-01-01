@@ -158,6 +158,7 @@
 }
 
 .artifact-tab [data-artifact-discussion] {
+  gap: 0;
   color: var(--icon-foreground);
 }
 

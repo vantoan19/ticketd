@@ -171,7 +171,7 @@ export function ArtifactViewer({
             {design && canvas.actions}
             {picture && (
               <Button
-                variant="outline"
+                variant="edge"
                 size="compact"
                 className="mr-1.5"
                 onClick={() => onOpenDesign(null)}
