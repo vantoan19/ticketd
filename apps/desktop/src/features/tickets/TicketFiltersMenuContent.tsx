@@ -165,7 +165,7 @@ export function TicketFiltersMenuContent(
   }, [menu.open, applied.tagVocabulary?.tags.length]);
   const ordinary = applied.tagVocabulary?.tags.length
     ? applied.tagVocabulary.tags
-        .filter((tag) => tag.group_id === null)
+        .filter((tag) => tag.group_id === null && !tag.converted_to_type)
         .map((tag) => tag.name)
     : fallbackTags;
   // A flat filter stays independently editable after the tag joins a group.
@@ -381,12 +381,15 @@ export function TicketFiltersMenuContent(
           group.name === "Type" && (p.types?.length || p.typeFilter)
             ? "Type tags"
             : group.name;
-        const tags =
-          p.tagVocabulary?.tags.filter((tag) => tag.group_id === group.id) ??
-          [];
         const selected = p.tagGroups.find(
           ({ group_id }) => group_id === group.id,
         );
+        const tags =
+          p.tagVocabulary?.tags.filter(
+            (tag) =>
+              tag.group_id === group.id &&
+              (!tag.converted_to_type || selected?.tag_ids.includes(tag.id)),
+          ) ?? [];
         const count =
           (selected?.tag_ids.length ?? 0) +
           Number(selected?.include_empty ?? false);

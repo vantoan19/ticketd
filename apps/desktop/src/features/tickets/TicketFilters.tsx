@@ -64,7 +64,7 @@ export type TicketFiltersProps = {
         groups: Pick<TicketTagVocabulary["groups"][number], "id" | "name">[];
         tags: Pick<
           TicketTagVocabulary["tags"][number],
-          "id" | "name" | "group_id"
+          "id" | "name" | "group_id" | "converted_to_type"
         >[];
       }
     | undefined;

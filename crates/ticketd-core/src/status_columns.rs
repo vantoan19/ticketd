@@ -175,6 +175,7 @@ fn selected_types(
 
 /// Resolve the Project/type pairs of the view before applying its row filters.
 fn pair_owners(
+    workspace: &Workspace,
     connection: &Connection,
     filter: &TicketFilter,
     types: &[String],
@@ -196,6 +197,11 @@ fn pair_owners(
         values.push(plan.clone().into());
     }
     crate::search::push_type_condition(&mut conditions, &mut values, types, include_empty)?;
+    if let Some(alias_filter) = converted_type_tag_filter(connection, filter)? {
+        let (sql, typed_tags) = workspace.filter_conditions(&alias_filter)?;
+        conditions.push_str(&sql);
+        values.extend(typed_tags);
+    }
     let owner = owner_sql_for_type("pairs.project_id", "pairs.type_id");
     let mut statement = connection.prepare_cached(&format!(
         "WITH pairs AS MATERIALIZED (
@@ -209,6 +215,62 @@ fn pair_owners(
             Ok(((row.get(0)?, row.get(1)?), row.get(2)?))
         })?
         .collect::<Result<_, _>>()?)
+}
+
+/// Only saved tags that now represent a type participate in defining columns.
+fn converted_type_tag_filter(
+    connection: &Connection,
+    filter: &TicketFilter,
+) -> Result<Option<TicketFilter>, Error> {
+    if filter.tags.is_empty() && filter.tag_ids.is_empty() && filter.tag_groups.is_empty() {
+        return Ok(None);
+    }
+    let aliases = crate::workflows::tag_conversion::aliases(connection)?;
+    if aliases.is_empty() {
+        return Ok(None);
+    }
+
+    let mut tags: BTreeSet<_> = filter
+        .tags
+        .iter()
+        .map(|name| name.trim().to_lowercase())
+        .filter(|name| aliases.contains_key(name))
+        .collect();
+    if !filter.tag_ids.is_empty() {
+        let mut query = connection.prepare_cached(
+            "SELECT tag_name FROM ticket_tag_definitions
+              WHERE id IN (SELECT value FROM json_each(?1))",
+        )?;
+        let rows = query.query_map([serde_json::to_string(&filter.tag_ids)?], |row| {
+            row.get::<_, String>(0)
+        })?;
+        for row in rows {
+            let name = row?;
+            if aliases.contains_key(&name) {
+                tags.insert(name);
+            }
+        }
+    }
+    let mut tag_groups = Vec::new();
+    if !filter.tag_groups.is_empty() {
+        let mut query = connection
+            .prepare_cached("SELECT tag_name FROM ticket_tag_definitions WHERE group_id = ?1")?;
+        for group in &filter.tag_groups {
+            let names = query
+                .query_map([&group.group_id], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            if names.iter().any(|name| aliases.contains_key(name)) {
+                tag_groups.push(group.clone());
+            }
+        }
+    }
+    Ok(
+        (!tags.is_empty() || !tag_groups.is_empty()).then(|| TicketFilter {
+            tags: tags.into_iter().collect(),
+            tag_groups,
+            ..Default::default()
+        }),
+    )
 }
 
 fn typed_board_scope(
@@ -280,7 +342,7 @@ impl BoardView {
     ) -> Result<Self, Error> {
         let (scope, owner, pairs) = if typed && !filter.workspace_status_scope {
             let (types, include_empty) = selected_types(connection, filter)?;
-            let pairs = pair_owners(connection, filter, &types, include_empty)?;
+            let pairs = pair_owners(workspace, connection, filter, &types, include_empty)?;
             let (scope, owner) =
                 typed_board_scope(connection, filter, &pairs, &types, include_empty)?;
             (scope, owner, Some(pairs))
@@ -607,7 +669,7 @@ pub(crate) fn condition(
     if !defaults.is_empty() {
         if has_types(connection)? {
             let (types, include_empty) = selected_types(connection, filter)?;
-            let pairs = pair_owners(connection, filter, &types, include_empty)?;
+            let pairs = pair_owners(workspace, connection, filter, &types, include_empty)?;
             for (kind, owners) in defaults {
                 let matching: Vec<_> = pairs
                     .iter()

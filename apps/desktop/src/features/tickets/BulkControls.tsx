@@ -527,7 +527,8 @@ export function BulkControls({
                   )}
                   {vocabulary?.groups.map((group) => {
                     const groupTags = vocabulary.tags.filter(
-                      (tag) => tag.group_id === group.id,
+                      (tag) =>
+                        tag.group_id === group.id && !tag.converted_to_type,
                     );
                     return (
                       <DropdownMenuSub key={group.id}>

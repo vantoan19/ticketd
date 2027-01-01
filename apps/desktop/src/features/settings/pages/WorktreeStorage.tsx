@@ -28,6 +28,7 @@ import {
   type StorageSnapshot,
 } from "@/lib/api/worktree-storage";
 import { SettingsSection } from "../layout/SettingsSection";
+import { WORKTREES_CAPTION } from "../settings-sections";
 import { formatBytes } from "../settings-format";
 import { WorktreeRemovalDialog } from "./WorktreeRemovalDialog";
 import "./worktree-storage.css";
@@ -225,6 +226,7 @@ export function WorktreeStorage() {
   return (
     <SettingsSection
       title="Worktrees"
+      caption={WORKTREES_CAPTION}
       className="worktree-section"
       headingRef={heading}
       focusTarget

@@ -29,6 +29,8 @@ import type {
   SettingsSectionId,
 } from "@/features/settings/settings-routes";
 
+export const WORKTREES_CAPTION = "Sizes are from the last measurement.";
+
 export {
   SEARCH_INPUT_ID,
   agentPageId,

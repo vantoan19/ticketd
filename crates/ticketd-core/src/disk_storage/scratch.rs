@@ -126,7 +126,7 @@ impl Workspace {
     pub fn managed_chat_folders(&self) -> Result<PathBuf, Error> {
         let mut root = self.file_path()?.into_os_string();
         root.push(".chats");
-        Ok(PathBuf::from(root))
+        Ok(crate::projects::simplify_path_for_storage(PathBuf::from(root)))
     }
 
     fn chat_storage_folder(
@@ -168,9 +168,13 @@ impl Workspace {
     }
 
     pub(crate) fn is_managed_scratch_folder(&self, path: &Path) -> Result<bool, Error> {
+        let Some(path) = path.to_str() else {
+            return Ok(false);
+        };
+        let aliases = crate::projects::stored_path_variants(path);
         Ok(self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM chats WHERE execution_folder = ?1 AND folder_managed != 0)",
-            [path.to_str()],
+            "SELECT EXISTS(SELECT 1 FROM chats WHERE execution_folder IN (?1, ?2) AND folder_managed != 0)",
+            params![&aliases[0], aliases.get(1)],
             |row| row.get(0),
         )?)
     }

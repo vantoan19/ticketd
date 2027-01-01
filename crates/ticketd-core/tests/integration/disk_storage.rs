@@ -168,6 +168,19 @@ fn scratch_storage_lists_only_managed_chats_and_keeps_folders_in_use() {
             )
             .unwrap();
     }
+    #[cfg(windows)]
+    workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: Some("Local planning notes".into()),
+                harness: "claude-code".into(),
+                execution_folder: scratch.canonicalize().unwrap().to_str().unwrap().to_owned(),
+                folder_managed: true,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
     let item = StorageItem::ChatFolder(id);
     workspace.measure_storage(&[item]).unwrap();
     drop(workspace);
