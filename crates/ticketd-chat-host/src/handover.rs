@@ -233,7 +233,7 @@ impl ChatHost {
     /// stop is what the handover then waits for.
     async fn stop_to_hand_over(&self, chat_id: &str) {
         let stop = self.ask(chat_id, Command::StopForHandover);
-        if self.stop_with_advisers(chat_id, stop).await.is_err() {
+        if self.stop_marked(chat_id, stop, true).await.is_err() {
             tracing::warn!("a handoff could not stop everything it asked to");
         }
     }

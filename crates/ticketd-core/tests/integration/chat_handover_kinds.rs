@@ -167,10 +167,10 @@ fn each_kind_of_chat_is_refused_or_may_change_hands() {
         (
             "a Discussion's",
             Some(
-                "INSERT INTO discussion_chats (discussion_id, harness, chat_id)
-                 VALUES ('d', 'claude-code', '{chat}')",
+                "INSERT INTO discussion_chats (discussion_id, chat_id)
+                 VALUES ('d', '{chat}')",
             ),
-            Some((Code::Discussion, "Discussion")),
+            None,
         ),
         (
             "an adviser's",
@@ -178,7 +178,7 @@ fn each_kind_of_chat_is_refused_or_may_change_hands() {
                 "INSERT INTO advice_attempts (request_id, number, chat_id, command_id, deadline_ms)
                  VALUES ('r', 1, '{chat}', 'c', 0)",
             ),
-            Some((Code::Advice, "advice")),
+            None,
         ),
     ];
     for (kind, sql, refusal) in kinds {

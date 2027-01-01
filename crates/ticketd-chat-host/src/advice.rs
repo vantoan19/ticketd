@@ -2,9 +2,9 @@
 //! adviser's own Chat, records what came of it, and stops what the lead no longer waits
 //! for. The rules live in the core; this only connects them to the host.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 
 use ticketd_core::{ADVICE_TIMEOUT_MS, Addressing, Workspace};
 
@@ -46,6 +46,9 @@ struct ChatStop {
 #[derive(Default)]
 pub(crate) struct AdviceStops {
     pending: HashMap<String, u64>,
+    /// Pending Stops that are a handover's own: the Chat's discussion requests wait
+    /// for the handover's end to decide what becomes of them.
+    for_handover: HashSet<String>,
     chats: HashMap<String, ChatStop>,
     pub(crate) changed: Arc<tokio::sync::Notify>,
 }
@@ -96,12 +99,17 @@ impl AdviceStops {
         }
     }
 
-    fn mark(&mut self, lead: &str, persist: bool) -> (u64, Vec<String>) {
+    fn mark(&mut self, lead: &str, persist: bool, for_handover: bool) -> (u64, Vec<String>) {
         let state = self.chats.entry(lead.to_owned()).or_default();
         state.epoch += 1;
         state.stopped = true;
         self.changed.notify_waiters();
         if persist {
+            if !for_handover {
+                self.for_handover.remove(lead);
+            } else if !self.pending.contains_key(lead) {
+                self.for_handover.insert(lead.to_owned());
+            }
             self.pending.insert(lead.to_owned(), state.epoch);
         }
         let chats = state
@@ -147,7 +155,7 @@ pub struct ChatPromptAdmission {
     session: Option<ticketd_core::app_channel::SessionSecret>,
     start_pending: AtomicBool,
     /// The handover whose own message this is, so its first write passes the hold.
-    handover: Option<String>,
+    handover: OnceLock<String>,
 }
 
 impl ChatPromptAdmission {
@@ -178,7 +186,7 @@ impl ChatPromptAdmission {
             },
             session,
             start_pending: AtomicBool::new(starts_turn),
-            handover: None,
+            handover: OnceLock::new(),
         });
         if let Some((lead, _)) = &input.marks.lead {
             let advisers = &mut stops.chats.entry(lead.clone()).or_default().advisers;
@@ -188,11 +196,10 @@ impl ChatPromptAdmission {
         Some(input)
     }
 
-    /// Call it on an admission just registered and not yet shared.
-    pub(crate) fn for_handover(mut self: Arc<Self>, handover: &str) -> Arc<Self> {
-        if let Some(input) = Arc::get_mut(&mut self) {
-            input.handover = Some(handover.to_owned());
-        }
+    /// Call it on an admission just registered. A lead's Stop may already watch it,
+    /// as it does an adviser's.
+    pub(crate) fn for_handover(self: Arc<Self>, handover: &str) -> Arc<Self> {
+        let _ = self.handover.set(handover.to_owned());
         self
     }
 
@@ -216,7 +223,7 @@ impl ChatPromptAdmission {
         match stops.held(&self.chat) {
             // Only until its own first write: a later Steer in the same Turn is held.
             Some(id)
-                if self.handover.as_deref() == Some(id)
+                if self.handover.get().is_some_and(|own| own == id)
                     && self.start_pending.load(Ordering::Relaxed) =>
             {
                 Ok(())
@@ -422,16 +429,25 @@ impl ChatHost {
         stopped
     }
 
-    /// Mark every question before routing any Stop. A busy or unresponsive Chat
-    /// cannot hold up its siblings. Persist only after all interrupts are underway.
     pub(crate) async fn stop_with_advisers(
         &self,
         lead: &str,
         stop_lead: impl Future<Output = Result<(), HostError>>,
     ) -> Result<(), HostError> {
+        self.stop_marked(lead, stop_lead, false).await
+    }
+
+    /// Mark every question before routing any Stop. A busy or unresponsive Chat
+    /// cannot hold up its siblings. Persist only after all interrupts are underway.
+    pub(crate) async fn stop_marked(
+        &self,
+        lead: &str,
+        stop_lead: impl Future<Output = Result<(), HostError>>,
+        for_handover: bool,
+    ) -> Result<(), HostError> {
         self.serving()?;
         let persist = self.has_addressing();
-        let (generation, advisers) = self.advice_stops().mark(lead, persist);
+        let (generation, advisers) = self.advice_stops().mark(lead, persist, for_handover);
         let mut pending = tokio::task::JoinSet::new();
         for chat in advisers {
             let host = self.clone();
@@ -457,11 +473,14 @@ impl ChatHost {
             if host.advice_stops().pending.get(&lead) != Some(&generation) {
                 return Ok(());
             }
-            core.stop_chat_agent_requests(&lead)?;
+            if !host.advice_stops().for_handover.contains(&lead) {
+                core.stop_chat_agent_requests(&lead)?;
+            }
             core.cancel_advice(&lead)?;
             let mut stops = host.advice_stops();
             if stops.pending.get(&lead) == Some(&generation) {
                 stops.pending.remove(&lead);
+                stops.for_handover.remove(&lead);
             }
             Ok(())
         })
@@ -492,7 +511,7 @@ async fn a_stop_while_the_first_byte_waits_for_capacity_keeps_the_question_unsen
         _ = &mut write => panic!("input pipe was full"),
         () = tokio::task::yield_now() => {}
     }
-    lifecycle.advice_stops().mark("lead", true);
+    lifecycle.advice_stops().mark("lead", true, false);
     assert_eq!(peer.written().await, 0);
     let outcome = write.await;
     assert_eq!(peer.try_written().await.unwrap(), None);
@@ -572,6 +591,13 @@ fn only_a_handover_s_own_first_write_passes_the_hold() {
 
     let other = admission("an-earlier-handover");
     assert!(matches!(other.check(), Err(crate::Refusal::Held)));
+
+    // An adviser's message is watched by its lead before it is marked.
+    let advisers =
+        ChatPromptAdmission::register(&lifecycle, "chat", Some("lead".into()), true, None, None)
+            .unwrap()
+            .for_handover("handover");
+    assert!(advisers.before_prepare().is_ok());
 
     let opening = admission("handover");
     assert!(opening.before_prepare().is_ok());

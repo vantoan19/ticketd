@@ -768,22 +768,6 @@ fn a_restart_is_kept_while_the_message_is_on_its_way_and_dropped_by_acceptance()
 #[test]
 fn a_chat_that_cannot_change_hands_says_why() {
     use HandoverBlockerCode as Code;
-    let kinds = [
-        (
-            Code::Discussion,
-            "INSERT INTO discussion_chats (discussion_id, harness, chat_id)
-             VALUES ('d', 'claude-code', '{chat}')",
-        ),
-        (
-            Code::Advice,
-            "INSERT INTO advice_attempts (request_id, number, chat_id, command_id, deadline_ms)
-             VALUES ('r', 1, '{chat}', 'c', 0)",
-        ),
-        (
-            Code::Automation,
-            "UPDATE chats SET automation_run_id = 'run' WHERE id = '{chat}'",
-        ),
-    ];
     let refusal = |f: &Fixture| {
         let to = HandoverTo {
             agent_id: Some(f.reviewer.clone()),
@@ -792,16 +776,14 @@ fn a_chat_that_cannot_change_hands_says_why() {
         let blocker = f.workspace.chat_handover_blocker(&f.chat, &to).unwrap();
         blocker.map(|blocker| (blocker.code, blocker.message.is_empty()))
     };
-    for (code, sql) in kinds {
-        let f = fixture();
-        f.database()
-            .execute_batch(&format!(
-                "PRAGMA foreign_keys = OFF; {}",
-                sql.replace("{chat}", &f.chat)
-            ))
-            .unwrap();
-        assert_eq!(refusal(&f), Some((code, false)));
-    }
+    let f = fixture();
+    f.database()
+        .execute(
+            "UPDATE chats SET automation_run_id = 'run' WHERE id = ?1",
+            [&f.chat],
+        )
+        .unwrap();
+    assert_eq!(refusal(&f), Some((Code::Automation, false)));
 
     // A scheduled restart is a question the choice asks, not a reason against it.
     let mut f = fixture();

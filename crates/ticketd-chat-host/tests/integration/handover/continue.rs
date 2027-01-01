@@ -317,6 +317,10 @@ async fn later_messages_go_to_the_destination_also_after_a_restart() {
 
     h.restart();
     h.f.send("Once more.").await;
+    // A restarted host opens the program first, so the message can arrive later.
+    tokio::time::timeout(Duration::from_secs(10), h.to.wait_for_submissions(3))
+        .await
+        .expect("the message reaches the destination");
 
     assert_eq!(h.received_text().last().unwrap(), "Once more.");
     assert_eq!(h.f.sent(), ["Build the refund page."]);

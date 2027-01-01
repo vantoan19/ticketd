@@ -194,6 +194,9 @@ impl Workspace {
 
     /// Who a Chat that was never handed over belongs to.
     pub(super) fn first_owner(&self, chat_id: &str) -> Result<Option<String>, Error> {
+        if let Some((adviser, _)) = self.advice_chat(chat_id)? {
+            return Ok(Some(adviser));
+        }
         if self.chat_discussion(chat_id)?.is_some() {
             return Ok(self
                 .connection

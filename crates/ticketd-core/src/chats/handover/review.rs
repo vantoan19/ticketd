@@ -5,10 +5,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
-    ChatHandover, HandoverBlocker, HandoverPhase, HandoverTarget, kinds, read_one, record_section,
+    ChatHandover, HandoverBlocker, HandoverPhase, HandoverTarget, kinds, not_passed_on, read_one,
+    record_section,
 };
 use crate::chats::{addressing::quoted, journal::workspace_generation, read_chat, workflow_guide};
-use crate::participation::{kind_word, profile_section, record_line};
+use crate::participation::{handover::CarriedWork, kind_word, profile_section, record_line};
 use crate::today::planning_section;
 use crate::{Agent, ContextSection, ContextSectionKind, Error, Workspace};
 
@@ -187,6 +188,20 @@ impl Workspace {
         if let Some(section) = planning_section(&self.connection, chat_id)? {
             sections.push(HandoverSection::new(section, "How to plan this day", false));
         }
+        let live = kinds::live_at_begin(&self.connection, &handover.id)?;
+        // Work that goes on with the same Agent goes along in the handover's message.
+        let mut carried = match &agent {
+            Some(agent) if handover.from.agent_id.as_ref() == Some(&agent.id) => {
+                self.discussion_carried(chat_id, &agent.id, &live)?
+            }
+            _ => CarriedWork::default(),
+        };
+        // An adviser's question goes along to whoever answers it now.
+        if agent.is_some() {
+            carried
+                .sections
+                .extend(self.advice_carried(chat_id, &live)?.sections);
+        }
         if let (Some(agent), Some((_, project))) = (&agent, &scope) {
             let mut opening = format!("You are {}.", agent.name);
             if !agent.description.trim().is_empty() {
@@ -203,7 +218,7 @@ impl Workspace {
                 project.as_deref(),
                 &handover.to.harness,
                 instruction,
-                &[],
+                &carried.left_out,
             )? {
                 // A Harness that cannot keep memory apart is given none, and says so.
                 let kept = !memory.body.is_empty();
@@ -216,6 +231,16 @@ impl Workspace {
                     },
                     kept,
                 ));
+            }
+        }
+        let not_passed_on = not_passed_on(
+            &self.connection,
+            chat_id,
+            agent.as_ref().map(|agent| agent.id.as_str()),
+        )?;
+        for (section, title) in carried.sections {
+            if !not_passed_on.contains(&section.id) {
+                sections.push(HandoverSection::new(section, title, false));
             }
         }
         // The excerpts the person reads, edits and removes in the brief.
@@ -269,7 +294,6 @@ impl Workspace {
                 ),
             )?,
         ];
-        let live = kinds::live_at_begin(&self.connection, &handover.id)?;
         let taker = kinds::Taker {
             agent_id: handover.to.agent_id.as_deref(),
             agent_name: handover.to.agent_name.as_deref(),

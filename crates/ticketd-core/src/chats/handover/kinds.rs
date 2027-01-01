@@ -7,8 +7,10 @@ use rusqlite::Connection;
 use serde::Serialize;
 
 use super::{ChatHandover, HandoverBlocker, HandoverBlockerCode, open, owner};
+use crate::advice::handover as advice;
 use crate::chats::{Chat, owns_running_chat, read_chat};
 use crate::harnesses::{HarnessDescriptor, descriptor};
+use crate::participation::handover::{self, KindPart, Owed, Successor};
 use crate::today::{
     TodayWork, planning_chat, planning_day_passed, planning_handed_over, planning_helper_taken,
     working_planning_turn,
@@ -65,6 +67,27 @@ pub(super) struct KindRule {
 }
 
 impl KindRule {
+    /// What one kind says; the first refusal stands.
+    fn add(&mut self, code: HandoverBlockerCode, part: Option<KindPart>) {
+        let Some(part) = part else {
+            return;
+        };
+        if self.refusal.is_none() {
+            self.refusal = part
+                .refusal
+                .map(|message| HandoverBlocker { code, message });
+        }
+        self.notes.extend(part.notes);
+        if let Some((key, owed)) = part.work {
+            let state = match owed {
+                Owed::Open => AssignmentState::Open,
+                Owed::Answered => AssignmentState::Answered,
+                Owed::Over(reason) => AssignmentState::Over { reason },
+            };
+            self.assignments.push(Assignment { key, state });
+        }
+    }
+
     /// Why Continue would be refused as things stand. Work that was live when the
     /// handover began and is over now cannot be given to anyone.
     pub(super) fn blocker(&self, live: &[String]) -> Option<HandoverBlocker> {
@@ -110,6 +133,8 @@ pub(super) fn live_at_begin(
 /// outgoing Turn returns a to-do to Today. Cancelling starts no work.
 pub(super) fn cancelled(workspace: &mut Workspace, chat_id: &str) -> Result<(), Error> {
     workspace.settle_stopped_today_delegation(chat_id)?;
+    handover::cancelled(&workspace.connection, chat_id)?;
+    advice::cancelled(&workspace.connection, chat_id)?;
     Ok(())
 }
 
@@ -121,7 +146,10 @@ pub(super) fn accepted(connection: &Connection, handover: &ChatHandover) -> Resu
         &handover.chat_id,
         handover.to.agent_id.as_deref(),
         &handover.to.harness,
-    )
+    )?;
+    let live = live_at_begin(connection, &handover.id)?;
+    handover::accepted(connection, &handover.id, &live)?;
+    advice::accepted(connection, &handover.id, &live)
 }
 
 impl Workspace {
@@ -140,6 +168,7 @@ impl Workspace {
             notes: Vec::new(),
             assignments: Vec::new(),
         };
+        use HandoverBlockerCode as Code;
         let taker_name = taker.map_or("The next one", Taker::name);
         if planning_chat(connection, chat_id)? {
             if rule.refusal.is_none()
@@ -176,6 +205,18 @@ impl Workspace {
                     .then(|| format!("{reason} This is an ordinary Chat now.")),
             });
             rule.assignments.push(Assignment { key, state });
+        }
+        if let Some(taker) = taker {
+            let to = Successor {
+                agent_id: taker.agent_id,
+                name: taker.name(),
+                harness: taker.harness,
+            };
+            rule.add(
+                Code::Discussion,
+                self.discussion_handover(chat_id, &to, live)?,
+            );
+            rule.add(Code::Advice, self.advice_handover(chat_id, &to, live)?);
         }
         // Work that was live and left no trace is over too.
         for key in live.unwrap_or_default() {
@@ -323,22 +364,6 @@ fn kind_refusal(connection: &Connection, chat: &Chat) -> Result<Option<HandoverB
         && let Some(message) = planning_refusal(connection, chat)?
     {
         return blocked(Code::Planning, message);
-    }
-    for (code, sql, message) in [
-        (
-            Code::Discussion,
-            "SELECT 1 FROM discussion_chats WHERE chat_id = ?1",
-            "A Discussion's Chat cannot be handed off yet.",
-        ),
-        (
-            Code::Advice,
-            "SELECT 1 FROM advice_attempts WHERE chat_id = ?1",
-            "A Chat that gives advice cannot be handed off yet.",
-        ),
-    ] {
-        if owner::exists(connection, sql, chat_id)? {
-            return blocked(code, message);
-        }
     }
     Ok(None)
 }

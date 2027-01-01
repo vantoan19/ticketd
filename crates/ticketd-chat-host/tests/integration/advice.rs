@@ -2,6 +2,8 @@
 //! each side: the lead on Claude Code, the adviser on Codex.
 #![allow(clippy::unwrap_used, clippy::panic)] // test setup and assertions
 
+mod handover;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::Duration;
@@ -812,7 +814,8 @@ async fn advice_sent_into_a_held_chat_waits_in_its_queue() {
             request_id: "handover".into(),
             chat_id: adviser_chat.clone(),
             to: ticketd_core::HandoverTo {
-                harness: Some("antigravity".into()),
+                agent_id: Some(f.payments.clone()),
+                harness: Some("claude-code".into()),
                 ..ticketd_core::HandoverTo::default()
             },
             timing: ticketd_core::HandoverTiming::AfterTurn,

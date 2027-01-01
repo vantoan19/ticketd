@@ -7,6 +7,7 @@
 //! what came of it ([`Workspace::settle_advice`]). Times are passed in, so the caller
 //! owns the clock.
 
+pub(crate) mod handover;
 mod replies;
 
 use std::collections::{HashMap, HashSet};
@@ -263,6 +264,13 @@ fn person_driven(harness: &AgentHarness) -> bool {
     })
 }
 
+/// [`person_driven`] for a Harness by its key.
+fn direct_question_harness(harness: &str) -> Result<bool, Error> {
+    AgentHarness::try_from(harness.to_owned())
+        .map(|harness| person_driven(&harness))
+        .map_err(|_| refused(format!("unknown Harness {harness:?}")))
+}
+
 fn direct_question(adviser: &Agent) -> String {
     format!(
         "{} runs with a Chat app that only takes messages you send. Nothing was sent: offer the \
@@ -281,6 +289,31 @@ impl Workspace {
             ));
         }
         self.home_chat_agent(chat_id)
+    }
+
+    /// Who was asked for advice in this Chat, and the Chat that asked.
+    pub(crate) fn advice_chat(&self, chat_id: &str) -> Result<Option<(String, String)>, Error> {
+        Ok(self
+            .advice_of_chat(chat_id)?
+            .map(|request| (request.advice.adviser_id, request.advice.lead_chat_id)))
+    }
+
+    /// The Project of the work that asks, whose facts an adviser recalls.
+    pub(crate) fn advice_project(&self, lead_chat_id: &str) -> Result<Option<String>, Error> {
+        Ok(match self.chat_discussion(lead_chat_id)? {
+            Some(discussion) => self.discussion_project(&discussion)?,
+            None => self
+                .resolve_chat_project(lead_chat_id)?
+                .map(|project| project.id),
+        })
+    }
+
+    fn advice_excerpts(&self, request_id: &str) -> Result<Vec<ContextSection>, Error> {
+        let excerpts: String = self
+            .connection
+            .prepare_cached("SELECT excerpts FROM advice_requests WHERE id = ?1")?
+            .query_row([request_id], |row| row.get(0))?;
+        Ok(serde_json::from_str(&excerpts)?)
     }
 
     /// The advice whose adviser answers in this Chat, if it is an advice Chat.
@@ -317,8 +350,13 @@ impl Workspace {
             if let Some(known) =
                 stored(&workspace.connection, "r.id = ?1", &request.request_id)?.pop()
             {
+                // Who answers may have changed since, by a handover of the adviser's Chat.
+                let handed_over = match &known.advice.chat_id {
+                    Some(chat) => workspace.chat_handed_to(chat)?.is_some(),
+                    None => false,
+                };
                 if known.advice.lead_chat_id != request.lead_chat_id
-                    || known.advice.adviser_id != adviser.id
+                    || (known.advice.adviser_id != adviser.id && !handed_over)
                     || known.advice.question != question
                 {
                     return Err(Error::RequestConflict(request.request_id.clone()));
@@ -796,6 +834,12 @@ impl Workspace {
             }
             let mut stop = Vec::new();
             for (row, status) in rows.into_iter().zip(statuses) {
+                // While the adviser's Chat changes hands, the end of the outgoing Turn
+                // says nothing yet. The deadline runs on.
+                let waits = match &row.chat_id {
+                    Some(chat_id) => workspace.chat_work_waits(chat_id)?,
+                    None => false,
+                };
                 if row.lead_stopped && row.attempt == 1 {
                     workspace.set_advice_state(&row.id, AdviceState::Cancelled)?;
                     stop.extend(row.chat_id);
@@ -832,10 +876,10 @@ impl Workspace {
                         SettledStatus::Unanswered { .. }
                         | SettledStatus::SetAside
                         | SettledStatus::Missing,
-                    ) => {
+                    ) if !waits => {
                         workspace.set_advice_state(&row.id, AdviceState::Failed)?;
                     }
-                    Some(SettledStatus::Waiting { .. } | SettledStatus::Unconfirmed) | None => {
+                    Some(_) | None => {
                         if row.chat_id.is_some() && now_ms >= row.deadline_ms {
                             workspace.set_advice_state(&row.id, AdviceState::TimedOut)?;
                             stop.extend(row.chat_id);
@@ -1102,8 +1146,13 @@ impl Workspace {
             .query_row(
                 "SELECT q.lead_chat_id FROM advice_attempts a
              JOIN advice_requests q ON q.id = a.request_id
-             JOIN request_outcomes r ON a.command_id = r.id
-             WHERE a.chat_id = ?1 AND r.outcome = json_quote(?2)",
+             WHERE a.chat_id = ?1 AND (
+                 EXISTS (SELECT 1 FROM request_outcomes r
+                     WHERE r.id = a.command_id AND r.outcome = json_quote(?2))
+                 OR (q.state = 'open' AND a.number = q.attempt AND EXISTS (
+                     SELECT 1 FROM chat_handovers h
+                     WHERE h.chat_id = a.chat_id AND h.message_id = ?2
+                       AND h.settled_at IS NULL)))",
                 [chat_id, message_id],
                 |row| row.get(0),
             )
@@ -1121,6 +1170,10 @@ impl Workspace {
             let Some(request) = workspace.advice_of_chat(chat_id)? else {
                 return Ok(None);
             };
+            // A handover's message goes with exactly what was reviewed for it.
+            if let Some(addressing) = workspace.handover_addressing(chat_id, message_id)? {
+                return Ok(Some(addressing));
+            }
             let current = request.advice.chat_id.as_deref() == Some(chat_id);
             let own = workspace.advice_lead_of(chat_id, message_id)?.is_some();
             if own && (!current || request.state != "open") {
@@ -1128,7 +1181,15 @@ impl Workspace {
                     reason: "this request for advice is no longer waiting".into(),
                 }));
             }
-            let adviser = match workspace.agent(&request.advice.adviser_id) {
+            // After a handover, whoever is responsible answers here, on the Harness
+            // the Chat runs.
+            let handed = workspace
+                .chat_handed_to(chat_id)?
+                .and_then(|owner| owner.agent);
+            let adviser_id = handed
+                .as_ref()
+                .map_or(&request.advice.adviser_id, |agent| &agent.id);
+            let adviser = match workspace.agent(adviser_id) {
                 Ok(adviser) => adviser,
                 Err(Error::AutomationAgentNotFound(_)) => {
                     return Ok(Some(Addressing::Held {
@@ -1137,7 +1198,29 @@ impl Workspace {
                 }
                 Err(error) => return Err(error),
             };
-            if own && person_driven(&adviser.runs_with.harness) {
+            let (harness, model) = match &handed {
+                Some(_) => {
+                    let harness = AgentHarness::try_from(workspace.chat(chat_id)?.harness)
+                        .map_err(|_| refused("unknown Harness"))?;
+                    let model = adviser.model_on(harness.as_str());
+                    (harness, model)
+                }
+                None => (
+                    adviser.runs_with.harness.clone(),
+                    adviser.runs_with.model.clone(),
+                ),
+            };
+            // What was approved goes only to somebody the asking Agent may ask. Anyone
+            // else who took the Chat over gets an ordinary message.
+            if handed.is_some() {
+                let lead = workspace.known_agent(&request.advice.lead_agent_id)?;
+                if person_driven(&harness)
+                    || !lead.is_some_and(|lead| lead.advisers.contains(&adviser.id))
+                {
+                    return Ok(None);
+                }
+            }
+            if own && person_driven(&harness) {
                 return Ok(Some(Addressing::Held {
                     reason: direct_question(&adviser),
                 }));
@@ -1150,24 +1233,15 @@ impl Workspace {
             let mut sections = vec![profile_section(&adviser, opening)];
             // The adviser recalls its own memories, in the scope of the lead's work.
             let lead_chat = &request.advice.lead_chat_id;
-            let project = match workspace.chat_discussion(lead_chat)? {
-                Some(discussion) => workspace.discussion_project(&discussion)?,
-                None => workspace
-                    .resolve_chat_project(lead_chat)?
-                    .map(|project| project.id),
-            };
+            let project = workspace.advice_project(lead_chat)?;
             sections.extend(workspace.memory_sections(
                 &adviser.id,
                 project.as_deref(),
-                adviser.runs_with.harness.as_str(),
+                harness.as_str(),
                 &request.advice.question,
                 None,
             )?);
-            let excerpts: String = workspace
-                .connection
-                .prepare_cached("SELECT excerpts FROM advice_requests WHERE id = ?1")?
-                .query_row([&request.advice.id], |row| row.get(0))?;
-            sections.extend(serde_json::from_str::<Vec<ContextSection>>(&excerpts)?);
+            sections.extend(workspace.advice_excerpts(&request.advice.id)?);
             let retire_session = workspace.session_holds_withdrawn_memory(
                 chat_id,
                 &adviser.id,
@@ -1178,7 +1252,7 @@ impl Workspace {
                 participant: Some(adviser.id),
                 sections,
                 retire_session,
-                model: SessionModel::Own(adviser.runs_with.model),
+                model: SessionModel::Own(model),
             })))
         })
     }
@@ -1283,7 +1357,11 @@ impl Workspace {
                 .sections
                 .iter()
                 .any(|section| section.kind == ContextSectionKind::AgentDefaults);
-            if carries_defaults && let Some(guide) = workspace.adviser_guide(&lead)? {
+            // One level deep: an adviser's Chat asks nobody, whoever answers there.
+            if carries_defaults
+                && workspace.advice_of_chat(chat_id)?.is_none()
+                && let Some(guide) = workspace.adviser_guide(&lead)?
+            {
                 address.sections.push(ContextSection::new(
                     format!("agent:{}:advisers", lead.id),
                     ContextSectionKind::AgentDefaults,

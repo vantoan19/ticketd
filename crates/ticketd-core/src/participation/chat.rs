@@ -640,6 +640,9 @@ impl Workspace {
         agent: &Agent,
         adding: &[ChatLink],
     ) -> Result<(String, Option<String>), Error> {
+        if let Some((_, lead_chat)) = self.advice_chat(chat_id)? {
+            return Ok((agent.id.clone(), self.advice_project(&lead_chat)?));
+        }
         Ok(match self.chat_discussion(chat_id)? {
             Some(discussion) => (
                 agent.id.clone(),

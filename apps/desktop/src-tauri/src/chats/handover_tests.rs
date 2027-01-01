@@ -409,3 +409,133 @@ fn a_scheduled_restart_is_asked_about_with_its_time_and_quota_never_refuses() {
         f.workspace.cancel_chat_handover(&handover.id).unwrap();
     }
 }
+
+#[test]
+fn a_discussions_chat_is_offered_and_says_where_answers_go() {
+    let mut f = fixture();
+    let document = f
+        .workspace
+        .create_document(Some("Spec"), "Payments retry.")
+        .unwrap()
+        .id;
+    let discussion = f
+        .workspace
+        .start_discussion(
+            &ticketd_core::DiscussionSource::document(&document),
+            None,
+            "Is this safe?",
+            None,
+        )
+        .unwrap()
+        .id;
+    f.chat = f
+        .workspace
+        .request_agent(ticketd_core::NewAgentRequest {
+            request_id: "question".into(),
+            discussion_id: discussion,
+            agent_id: f.reviewer.clone(),
+            question: "Can it charge twice?".into(),
+            excluded: Vec::new(),
+            chat: NewChat {
+                title: None,
+                harness: "claude-code".into(),
+                execution_folder: "/work".into(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        })
+        .unwrap()
+        .chat_id;
+
+    let offered = f.choices();
+
+    let elsewhere = &offered.agents[0];
+    assert!(elsewhere.blocker.is_none());
+    assert_eq!(
+        elsewhere.notes,
+        [
+            "Elsewhere's answers stay in this Chat. To have one in the Discussion, ask \
+             Elsewhere there."
+        ]
+    );
+}
+
+#[test]
+fn an_advisers_chat_says_where_the_answer_goes_and_who_may_give_it() {
+    let mut f = fixture();
+    let lead = f
+        .workspace
+        .create_agent(AgentChanges {
+            name: Some("Lead".into()),
+            advisers: Some(vec![f.reviewer.clone()]),
+            ..AgentChanges::default()
+        })
+        .unwrap()
+        .agent
+        .id;
+    let asking = f.chat.clone();
+    f.workspace
+        .set_chat_participant(&asking, Some(&lead))
+        .unwrap();
+    let message = f
+        .workspace
+        .save_chat_input(Some("work"), &asking, "Check retries.")
+        .unwrap()
+        .id;
+    f.workspace
+        .record_chat_submission(
+            &asking,
+            &message,
+            "leading",
+            ticketd_core::ChatSubmissionIntent::NewTurn,
+        )
+        .unwrap();
+    f.workspace
+        .record_chat_observations(
+            &asking,
+            vec![ticketd_core::ChatObservation::TurnStarted {
+                turn_id: "turn".into(),
+                native_turn_id: None,
+                origin: None,
+                harness: None,
+                native_session_id: None,
+            }],
+        )
+        .unwrap();
+    f.workspace
+        .request_advice(ticketd_core::NewAdvice {
+            request_id: "advice".into(),
+            lead_chat_id: asking,
+            adviser: f.reviewer.clone(),
+            question: "Is it safe?".into(),
+        })
+        .unwrap();
+    f.chat = f
+        .workspace
+        .dispatch_advice(0, 600_000, |_| false)
+        .unwrap()
+        .remove(0)
+        .chat_id;
+
+    let offered = f.choices();
+
+    let elsewhere = offered
+        .agents
+        .iter()
+        .find(|choice| {
+            choice
+                .to
+                .agent
+                .as_ref()
+                .is_some_and(|agent| agent.name == "Elsewhere")
+        })
+        .unwrap();
+    assert!(
+        serde_json::to_string(&elsewhere.blocker)
+            .unwrap()
+            .contains("may not ask Elsewhere"),
+        "{:?}",
+        elsewhere.notes
+    );
+    assert_eq!(elsewhere.notes, ["The answer still goes back to Lead."]);
+}
