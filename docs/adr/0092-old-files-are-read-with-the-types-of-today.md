@@ -1,5 +1,7 @@
 # 0092. Old files are read with the types of today
 
+**Status**: Accepted.
+
 ## Context
 
 A Workspace may classify tickets with a tag group named Type. The same tags can classify Documents and Files. Other computers may still write the older ticket format after a person chooses to convert these tags to ticket types.
