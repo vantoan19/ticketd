@@ -909,6 +909,7 @@ impl Workspace {
 
     /// Save the folder into the unfinished version whole, or say why not.
     fn take_over_whole(&mut self, attempt_id: &str, scratchpad: &Path) -> Result<(), Error> {
+        self.require_own_copy(attempt_id, scratchpad)?;
         let screens = |workspace: &Self| -> Result<Vec<String>, Error> {
             Ok(read_record(&workspace.connection, attempt_id)?
                 .design

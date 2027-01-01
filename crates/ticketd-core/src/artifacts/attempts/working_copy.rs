@@ -514,6 +514,26 @@ impl Workspace {
         Ok(copy)
     }
 
+    /// Refuse where the folder is filled from another unfinished version: nothing reads it
+    /// for this one, so going on would leave what the Agent changed out, unsaid.
+    pub(super) fn require_own_copy(
+        &self,
+        attempt_id: &str,
+        scratchpad: &Path,
+    ) -> Result<(), Error> {
+        let record = read_record(&self.connection, attempt_id)?;
+        let key = key(&record.attempt);
+        let another = read_copy_record(scratchpad, key)
+            .is_some_and(|kept| !kept.attempt.is_empty() && kept.attempt != attempt_id);
+        if another && copy_folder(scratchpad, key).is_dir() {
+            return Err(invalid(format!(
+                "the folder holds another unfinished version; run `ticketd design open {key}`. \
+                 What you changed stays with that one"
+            )));
+        }
+        Ok(())
+    }
+
     /// Save what changed in the working copy into the unfinished version, and also hand
     /// over the screens in `hand_over` as they are. The attempt keeps its state: a
     /// stopped one stays stopped. Every caller that saves a folder comes here.
