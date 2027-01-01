@@ -517,7 +517,7 @@ fn an_advisers_chat_says_where_the_answer_goes_and_who_may_give_it() {
         .unwrap();
     f.chat = f
         .workspace
-        .dispatch_advice(0, 600_000, |_| false)
+        .dispatch_advice(chrono::Utc::now().timestamp_millis(), 600_000, |_| false)
         .unwrap()
         .remove(0)
         .chat_id;
