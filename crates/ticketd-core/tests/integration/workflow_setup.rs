@@ -1321,10 +1321,12 @@ fn a_failure_during_projection_rolls_back_definitions_and_every_ticket() {
     .unwrap();
     let dirty = workspace.dirty_records().unwrap();
     let head = workspace.workspace_event_head().unwrap();
+    let error = workspace
+        .change_setup("interrupted-conversion", &request)
+        .unwrap_err();
     assert!(
-        workspace
-            .change_setup("interrupted-conversion", &request)
-            .is_err()
+        error.to_string().contains("interrupted conversion"),
+        "{error}"
     );
     assert!(workspace.workflow_setup().unwrap().ticket_types.is_empty());
     for ticket in [first, second] {

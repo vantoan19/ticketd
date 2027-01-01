@@ -94,8 +94,29 @@ fn an_offline_tag_writer_keeps_its_edits_and_conversion_leaves_ticket_bytes_alon
     assert_eq!(devices.desks.file(&old_key), after);
 }
 
+#[derive(Clone, Copy)]
+enum Story {
+    Mixed,
+    TypeTags,
+    Steps,
+}
+
 #[test]
-fn seeded_type_tag_story_has_one_visible_choice_and_keeps_each_clean_file() {
+fn seeded_mixed_story_keeps_one_type_and_each_clean_file() {
+    seeded_story(Story::Mixed, 1981);
+}
+
+#[test]
+fn seeded_type_tag_story_keeps_one_type_and_each_clean_file() {
+    seeded_story(Story::TypeTags, 5099);
+}
+
+#[test]
+fn seeded_step_story_keeps_one_type_and_each_clean_file() {
+    seeded_story(Story::Steps, 34071);
+}
+
+fn seeded_story(story: Story, mut random: u64) {
     let mut devices = Devices::new(&["Studio", "Laptop", "Receives"]);
     let studio = &mut devices.workspaces[0];
     studio
@@ -117,14 +138,18 @@ fn seeded_type_tag_story_has_one_visible_choice_and_keeps_each_clean_file() {
         devices.sync(device);
     }
     let mut model = [true; 4];
-    let mut random = 1981_u64;
+    let mut steps = [ticketd_core::Status::Todo; 4];
     for day in 0..200 {
         // The model keeps just one effective Boolean per ticket. Every action uses
         // an old or a new public entry point selected independently of the next sync.
         random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
         let writer = (random >> 32) as usize % 3;
         let index = (random >> 37) as usize % tickets.len();
-        let action = (random >> 40) % 4;
+        let action = match story {
+            Story::Mixed => (random >> 40) % 6,
+            Story::TypeTags => (random >> 40) % 4,
+            Story::Steps => 4 + (random >> 40) % 2,
+        };
         let ticket = &tickets[index];
         let workspace = &mut devices.workspaces[writer];
         model[index] = match action {
@@ -148,7 +173,7 @@ fn seeded_type_tag_story_has_one_visible_choice_and_keeps_each_clean_file() {
                     .unwrap();
                 true
             }
-            _ => {
+            3 => {
                 workspace
                     .change_ticket(
                         &ticket.reference,
@@ -158,6 +183,25 @@ fn seeded_type_tag_story_has_one_visible_choice_and_keeps_each_clean_file() {
                         },
                     )
                     .unwrap();
+                model[index]
+            }
+            _ => {
+                use ticketd_core::Status;
+                let next = if action == 4 {
+                    Status::InProgress
+                } else {
+                    Status::Done
+                };
+                workspace
+                    .change_ticket(
+                        &ticket.reference,
+                        TicketPatch {
+                            status: Some(next),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                steps[index] = next;
                 model[index]
             }
         };
@@ -180,6 +224,10 @@ fn seeded_type_tag_story_has_one_visible_choice_and_keeps_each_clean_file() {
                 assert_eq!(
                     current.ticket_type.as_ref().map(|kind| &kind.id),
                     model[ticket_index].then_some(&bug),
+                    "day {day}, ticket {ticket_index}"
+                );
+                assert_eq!(
+                    current.status, steps[ticket_index],
                     "day {day}, ticket {ticket_index}"
                 );
                 assert!(!current.tags.iter().any(|tag| tag == "bug"));
