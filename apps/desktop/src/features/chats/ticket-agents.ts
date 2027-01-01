@@ -20,6 +20,8 @@ export const ticketAgentSchema = g.object({
   /** The Agent this Chat was started for on this ticket, on its main agent's row. */
   started_agent_id: g.string().nullish(),
   /** The Agent a handed over Chat belongs to, while they are the one at work. */
+  agent_id: g.string().nullish(),
+  /** Their name. */
   agent_name: g.string().nullish(),
   /** They are on another Harness than their profile names, in this Chat only. */
   for_this_chat_only: g.boolean().optional(),

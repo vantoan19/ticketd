@@ -8,9 +8,14 @@ import {
   handoverStopFactsSchema,
   type HandoverState,
 } from "@/features/chats/handover/state";
+import { formatTime } from "@/lib/format";
 import type { BriefEdit } from "@/lib/api/bindings/BriefEdit";
 import type { HandoverCheck as WireCheck } from "@/lib/api/bindings/HandoverCheck";
+import type { HandoverChoices as WireChoices } from "@/lib/api/bindings/HandoverChoices";
+import type { HandoverPreviewView as WirePreview } from "@/lib/api/bindings/HandoverPreviewView";
+import type { HandoverSent as WireSent } from "@/lib/api/bindings/HandoverSent";
 import type { HandoverSetAside as WireSetAside } from "@/lib/api/bindings/HandoverSetAside";
+import type { HandoverTakenBack as WireTakenBack } from "@/lib/api/bindings/HandoverTakenBack";
 import type { HandoverToInput } from "@/lib/api/bindings/HandoverToInput";
 import type { ValidatedWire } from "@/lib/api/validated-wire";
 
@@ -70,7 +75,11 @@ export const handoverChoicesSchema = z.object({
   would_stop: handoverStopFactsSchema.optional(),
 });
 
-export type HandoverChoices = z.infer<typeof handoverChoicesSchema>;
+export type HandoverChoices = ValidatedWire<
+  typeof handoverChoicesSchema,
+  Omit<WireChoices, "timings"> &
+    Pick<z.infer<typeof handoverChoicesSchema>, "timings">
+>;
 export type HandoverChoice = HandoverChoices["agents"][number];
 export type HandoverHarnessChoice = HandoverChoices["harnesses"][number];
 
@@ -131,11 +140,14 @@ export const handoverPreviewSchema = z.object({
   /** What keeps the destination's Harness from being used on this computer. */
   needs: problemSchema.optional(),
   /** What the destination can still open, sent or not. */
-  access: handoverAccessSchema.omit({ parts: true }),
+  access: handoverAccessSchema,
 });
 
 export type HandoverPreviewSection = z.infer<typeof previewSectionSchema>;
-export type HandoverPreview = z.infer<typeof handoverPreviewSchema>;
+export type HandoverPreview = ValidatedWire<
+  typeof handoverPreviewSchema,
+  WirePreview
+>;
 
 export interface PreviewHandover {
   chat_id: string;
@@ -190,20 +202,38 @@ export const takenBackSchema = z.object({
   ),
 });
 
-export type TakenBack = z.infer<typeof takenBackSchema>;
+export type TakenBack = ValidatedWire<typeof takenBackSchema, WireTakenBack>;
 
-/** One thing that went with the first message of a handoff, as it was sent. */
-export const handoverSentSchema = z.array(
-  z.object({
+const sentPartSchema = z
+  .object({
     id: z.string(),
     label: z.string(),
     text: z.string(),
-    /** Who said it and when, or what recorded it. */
-    source: z.string().optional(),
-  }),
-);
+    author: z.string().nullish(),
+    /** RFC 3339. */
+    at: z.string().nullish(),
+    source: z
+      .union([
+        z.object({ message: z.string() }),
+        z.object({ turn: z.string() }),
+      ])
+      .nullish(),
+  })
+  .transform(({ id, label, text, author, at, source }) => {
+    const time = at ? formatTime(new Date(at)) : "";
+    // Nobody's name on it: the person's own message, or ticketd's record of a run.
+    const who =
+      author ?? (source && "message" in source ? "You" : time && "Recorded");
+    const words = [who, time]
+      .filter(Boolean)
+      .join(who === "Recorded" ? " " : ", ");
+    return { id, label, text, ...(words && { source: words }) };
+  });
 
-export type HandoverSent = z.infer<typeof handoverSentSchema>;
+/** One thing that went with the first message of a handoff, as it was sent. */
+export const handoverSentSchema = z.array(sentPartSchema);
+
+export type HandoverSent = ValidatedWire<typeof handoverSentSchema, WireSent[]>;
 
 /** `accepted`: a receipt was saved first, and the handoff stands. */
 export const handoverSetAsideSchema = z.object({

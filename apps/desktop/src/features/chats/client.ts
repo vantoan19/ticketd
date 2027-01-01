@@ -1562,6 +1562,8 @@ export const chatStateSchema = z.object({
   waiting_replies: z.array(waitingReplySchema).optional(),
   agent_name: z.string().optional(),
   for_this_chat_only: z.boolean().optional(),
+  /** In a Chat that was handed over: the messages since, all a fresh session gets by itself. */
+  messages_since_handover: z.number().int().nonnegative().optional(),
   /** Source Chat and message when this Chat branched from an earlier message. */
   continued_from: z
     .object({
