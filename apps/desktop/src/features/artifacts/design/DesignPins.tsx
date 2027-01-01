@@ -8,6 +8,8 @@ import { CommentsContext } from "./comments/context";
 import { clusterPins, PIN, restZoom } from "./comments/pins";
 import { useRestView } from "./comments/use-seat";
 import { placeDestination } from "./design-comments";
+import { AskerMark } from "./questions/AskerMark";
+import "./questions/questions.css";
 import type { Destination } from "./design-model";
 
 /** The gap between the corner of a part and the pin, on the glass. */
@@ -40,6 +42,7 @@ export function DesignPins({
       data-keep-size=""
       data-many={pin.items.length > 1 || undefined}
       data-waits={pin.waits || undefined}
+      data-asks={pin.asker ? true : undefined}
       data-fresh={pin.fresh || undefined}
       aria-current={pin.current || undefined}
       aria-label={pin.label}
@@ -53,7 +56,7 @@ export function DesignPins({
         pin.items.length > 1 && list ? list(pin.items) : onOpen(pin.id)
       }
     >
-      {pin.text}
+      {pin.asker ? <AskerMark name={pin.asker} /> : pin.text}
     </button>
   ));
 }
