@@ -223,7 +223,11 @@ fn add_normalized_by_id_with_group(
     agent: Option<&str>,
     group_id: Option<&str>,
 ) -> Result<(), Error> {
+    if crate::workflows::change_assignment_by_tag(scope, ticket_id, name, true, agent)? {
+        return Ok(());
+    }
     if let Some(group_id) = group_id {
+        crate::workflows::preserve_type_before_group_tag(scope, ticket_id, group_id, agent)?;
         let previous = ticket_tag_groups::selected(scope, ticket_id, group_id)?;
         crate::sync::ticket_tags::supersede_waiting_choice(
             scope,
@@ -325,6 +329,9 @@ fn remove_normalized_by_id_with_group(
     agent: Option<&str>,
     group_id: Option<&str>,
 ) -> Result<(), Error> {
+    if crate::workflows::change_assignment_by_tag(scope, ticket_id, name, false, agent)? {
+        return Ok(());
+    }
     if let Some(group_id) = group_id {
         let selected = ticket_tag_groups::selected(scope, ticket_id, group_id)?;
         let previous = selected.as_ref().map(|tag| tag.name.as_str());

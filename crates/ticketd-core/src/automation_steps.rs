@@ -249,9 +249,16 @@ impl Workspace {
             let mut stmt = self
                 .connection
                 .prepare_cached("SELECT tag_name FROM ticket_tags WHERE ticket_id = ?1")?;
-            let found = stmt
+            let mut found = stmt
                 .query_map([&ticket_id], |row| row.get(0))?
-                .collect::<Result<_, _>>()?;
+                .collect::<Result<std::collections::HashSet<String>, _>>()?;
+            if let Some(id) = ticket_type.as_ref() {
+                found.extend(
+                    crate::workflows::tag_conversion::aliases(&self.connection)?
+                        .into_iter()
+                        .filter_map(|(name, target)| (&target == id).then_some(name)),
+                );
+            }
             Some(found)
         } else {
             None
