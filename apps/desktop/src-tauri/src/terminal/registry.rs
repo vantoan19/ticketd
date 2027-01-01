@@ -10,7 +10,7 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use ticketd_core::{
     ManagedWorktreeChild, ManagedWorktreeUse, MetadataSelection, Project, TicketFilter, Workspace,
-    WorkspaceGuard,
+    WorkspaceGuard, WorktreeOwner,
 };
 use ticketd_process::{OwnedPty, PtyCommand, PtySize, PtySpawnOptions};
 use tokio::sync::{Notify, watch};
@@ -759,6 +759,26 @@ impl TerminalRegistry {
             let owner_for_resolve = owner.clone();
             tokio::task::spawn_blocking(move || {
                 let workspace = open_workspace().map_err(BridgeFailure::from)?;
+                match &owner_for_resolve {
+                    MainObjectOwner::Chat { id } => {
+                        if let Ok(chat) = workspace.chat(id) {
+                            workspace
+                                .prepare_chat_execution_folder(&chat)
+                                .map_err(BridgeFailure::from)?;
+                        }
+                    }
+                    MainObjectOwner::Ticket { id } => {
+                        workspace
+                            .restore_owned_worktree(&WorktreeOwner::Ticket(id.clone()))
+                            .map_err(BridgeFailure::from)?;
+                    }
+                    MainObjectOwner::Plan { id } => {
+                        workspace
+                            .restore_owned_worktree(&WorktreeOwner::Plan(id.clone()))
+                            .map_err(BridgeFailure::from)?;
+                    }
+                    MainObjectOwner::Board { .. } => {}
+                }
                 let resolved = resolve_terminal_folder(
                     &workspace,
                     &owner_for_resolve,
@@ -1944,17 +1964,27 @@ pub fn resolve_terminal_folder(
         MainObjectOwner::Chat { id } => {
             if let Ok(chat) = workspace.chat(id)
                 && workspace
-                    .chat_execution_folder_available(&chat)
-                    .unwrap_or(false)
-                && let Some(canonical) = canonical_existing_dir(Path::new(&chat.execution_folder))
+                    .chat_can_request_execution_folder(&chat)
+                    .map_err(BridgeFailure::from)?
             {
+                let path = Path::new(&chat.execution_folder);
+                let folder = canonical_existing_dir(path).unwrap_or_else(|| path.to_owned());
                 return Ok(ResolvedTerminalFolder {
-                    folder: canonical.to_string_lossy().into_owned(),
+                    folder: folder.to_string_lossy().into_owned(),
                     source: TerminalFolderSource::Chat,
                 });
             }
         }
         MainObjectOwner::Ticket { id } => {
+            if let Some(path) = workspace
+                .owned_worktree_path(&WorktreeOwner::Ticket(id.clone()))
+                .map_err(BridgeFailure::from)?
+            {
+                return Ok(ResolvedTerminalFolder {
+                    folder: path.to_string_lossy().into_owned(),
+                    source: TerminalFolderSource::TicketProject,
+                });
+            }
             if let Some(project_id) =
                 ticket_project_id(workspace, id).map_err(BridgeFailure::from)?
                 && let Ok(project) = workspace.show_project(&project_id)
@@ -1967,6 +1997,15 @@ pub fn resolve_terminal_folder(
             }
         }
         MainObjectOwner::Plan { id } => {
+            if let Some(path) = workspace
+                .owned_worktree_path(&WorktreeOwner::Plan(id.clone()))
+                .map_err(BridgeFailure::from)?
+            {
+                return Ok(ResolvedTerminalFolder {
+                    folder: path.to_string_lossy().into_owned(),
+                    source: TerminalFolderSource::PlanProject,
+                });
+            }
             if let Some(canonical) =
                 plan_winning_project_folder(workspace, id).map_err(BridgeFailure::from)?
             {
