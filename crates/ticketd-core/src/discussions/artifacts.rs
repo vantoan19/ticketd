@@ -184,7 +184,8 @@ pub(crate) fn pin(
         FileLocator::Whole => None,
         _ => snapshot(conn, &member)?,
     };
-    check_place(conn, locator, &member.filename, held)?;
+    let design_list = member.name == crate::ARTIFACT_DESIGN_MEMBER;
+    check_place(conn, locator, &member.filename, design_list, held)?;
     Ok(FileRevisionRef {
         revision_id: Some(member.revision_id),
         payload_id: Some(member.payload_id),

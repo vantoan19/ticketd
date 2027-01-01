@@ -380,7 +380,7 @@ pub(crate) fn pin(
         } else {
             (None, None, file.original_filename.clone(), None)
         };
-    check_place(conn, locator, &filename, snapshot)?;
+    check_place(conn, locator, &filename, false, snapshot)?;
     Ok(FileRevisionRef {
         revision_id,
         payload_id,
@@ -395,6 +395,8 @@ pub(super) fn check_place(
     conn: &Connection,
     locator: &FileLocator,
     filename: &str,
+    // A Design whose first File is its list opens as a canvas, and is commented on there.
+    design_list: bool,
     snapshot: Option<Attachment>,
 ) -> Result<(), Error> {
     let readable = || {
@@ -442,7 +444,7 @@ pub(super) fn check_place(
             }
             within(selector.as_deref().unwrap_or_default(), PATH_LIMIT)?;
             within(words, QUOTE_LIMIT)?;
-            if !is(&["html", "htm", "zip"]) {
+            if !design_list && !is(&["html", "htm", "zip"]) {
                 return Err(Error::FileLocation("only a Design has screens"));
             }
             if !readable() {

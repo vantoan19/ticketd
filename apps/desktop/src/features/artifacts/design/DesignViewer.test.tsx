@@ -121,6 +121,34 @@ describe("a Design on its canvas", () => {
     await waitFor(() => expect(openScreens()).toEqual(["Bag"]));
   });
 
+  it("keeps each picture while a version that arrived has no new one yet", async () => {
+    const asked: string[] = [];
+    mockIPC((command, args) => {
+      if (command === "artifact_design") return { status: "ready", design };
+      if (command === "open_artifact_preview") return session;
+      if (command !== "design_picture") return null;
+      const next = JSON.stringify(args).includes('"w"');
+      if (next) asked.push(command);
+      return next
+        ? { status: "later" }
+        : { status: "ready", url: "data:image/png;base64,AAAA" };
+    });
+    const at = (versionId: string) => (
+      <TestReads>
+        <DesignViewer artifactId="a" versionId={versionId} />
+      </TestReads>
+    );
+    const shown = () => document.querySelectorAll("[data-screen] img");
+    const { rerender } = render(at("v"));
+    await waitFor(() => expect(shown()).toHaveLength(3));
+
+    rerender(at("w"));
+    await waitFor(() => expect(asked).not.toHaveLength(0));
+    // Past the rest the time line waits for, with every answer in.
+    await act(() => new Promise((done) => setTimeout(done, 500)));
+    expect(shown()).toHaveLength(3);
+  });
+
   it("shows the ordinary preview and opens nothing without a usable list", async () => {
     const asked: string[] = [];
     mockIPC((command) => {
