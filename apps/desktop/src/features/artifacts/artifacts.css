@@ -170,12 +170,18 @@
 }
 
 @container artifact-library (width <= 220px) {
-  /* Keep the full heading when the navigation button shares this row. */
-  .ui-pane-header[data-leading] .artifacts-count {
+  /* The navigation button uses the space normally reserved for a notice. */
+  .ui-pane-header[data-leading] .ui-shell-notice-slot:empty,
+  .ui-pane-header[data-leading]:has(.ui-shell-notice-slot:not(:empty))
+    .artifacts-count {
     display: none;
   }
-  .ui-pane-header-actions {
+  .ui-pane-header[data-leading] .ui-pane-header-title {
+    gap: 4px;
+  }
+  .ui-pane-header[data-leading]:has(.ui-shell-notice-slot:not(:empty)) {
     gap: 0;
+    padding-inline-end: 8px;
   }
   .artifacts-search {
     gap: 4px;
