@@ -959,9 +959,17 @@ test("Workspace Workflow shortcuts open their named tab and go back to All ticke
     await screen.findByRole("button", { name: "Workspace fields…" }),
   );
   await screen.findByText("No Workspace fields are set up.");
+  expect(
+    screen.getByRole("radio", { name: "Fields", checked: true }),
+  ).toBeTruthy();
   await user.click(
     await screen.findByRole("button", { name: "Back to All tickets" }),
   );
+  expect(
+    (await screen.findByRole("button", { name: "All tickets" })).getAttribute(
+      "aria-current",
+    ),
+  ).toBe("page");
   await user.click(await screen.findByRole("button", { name: "No project" }));
   await user.click(
     await screen.findByRole("button", { name: /Display: (List|Board)/ }),
@@ -969,7 +977,13 @@ test("Workspace Workflow shortcuts open their named tab and go back to All ticke
   await user.click(
     await screen.findByRole("button", { name: "Workspace workflow…" }),
   );
+  const everyday = await screen.findByRole("button", { name: "Open Everyday" });
+  expect(
+    screen.getByRole("radio", { name: "Workflows", checked: true }),
+  ).toBeTruthy();
+  await user.click(everyday);
   await screen.findByText("The Workspace uses the built-in statuses.");
+  await user.click(screen.getByRole("button", { name: "Back to Workflow" }));
   await user.click(
     await screen.findByRole("button", { name: "Back to No project" }),
   );
