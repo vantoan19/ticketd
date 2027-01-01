@@ -11,6 +11,7 @@ use std::{
 };
 
 mod arrivals;
+pub use arrivals::DESIGN_ARRIVALS;
 pub(crate) mod attempts;
 pub(crate) mod grouping;
 pub(crate) mod older;

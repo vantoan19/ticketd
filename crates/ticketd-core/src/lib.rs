@@ -27,6 +27,7 @@ pub use artifact_links::{
     ArtifactCandidate, ArtifactOwner, ArtifactPin, ArtifactPlace, ArtifactReference,
     ArtifactReferenceOwner, ArtifactResolution, ArtifactTarget, LinkedArtifact,
 };
+pub use artifacts::DESIGN_ARRIVALS;
 pub use artifacts::grouping::{
     ArtifactGrouping, ArtifactGroupingMember, ArtifactGroupingPlan, ArtifactGroupingResult,
     ArtifactGroupingUndo, ArtifactProposal, ArtifactProposalInput, ArtifactProposalOwner,

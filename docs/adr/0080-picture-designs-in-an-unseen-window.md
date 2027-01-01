@@ -78,3 +78,14 @@ public one.
 A File removed from a Design clears the pictures of the versions that held it, and the
 rest of the Design is drawn again. The name of a kept picture also carries which Files
 were removed, so one taken before a removal nobody announced here is never served.
+
+## Amendment, 1 January 2027: pictures ahead, and of work not saved
+
+While ticketd runs, the screens of a Design's new current version are drawn ahead: at
+the smallest width, in the theme shown, behind everything else, in one window, for the
+three Designs that changed last at most.
+
+A screen an Agent wrote and has not saved is drawn from what it handed over, read
+through the same check `design look` makes. That picture is held in memory only and is
+drawn again when the screen's own Files change. At most four pages run in the overview;
+the other screens show pictures.

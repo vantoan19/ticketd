@@ -32,6 +32,7 @@ mod cli_status;
 mod codex_install_commands;
 mod codex_sign_in_commands;
 mod connector_ipc;
+mod design_ahead;
 mod design_commands;
 mod design_draft_pictures;
 mod design_hand_commands;
@@ -1067,6 +1068,7 @@ pub fn run() -> Result<(), tauri::Error> {
             publish_source_shutdown_notices(app.handle().clone(), setup_sources.clone());
             start_periodic_refresh(coordinator, setup_sources, startup_gate.clone());
             pull_request_refresh::start(app.handle().clone(), startup_gate.clone());
+            design_ahead::start(app.handle().clone(), startup_gate.clone());
             start_reminder_timer_after(
                 open_workspace,
                 startup_gate.clone(),
