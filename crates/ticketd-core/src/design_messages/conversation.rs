@@ -479,7 +479,9 @@ impl Workspace {
                 .iter()
                 .filter(|item| match item.what {
                     What::Message(index) => item.open && loose.contains(&index),
-                    _ => false,
+                    What::Chapter | What::Comment(_) | What::Approved(_) | What::Restored(..) => {
+                        false
+                    }
                 })
                 .count();
         items.retain(|item| match query.filter {

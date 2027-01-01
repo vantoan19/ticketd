@@ -909,7 +909,7 @@ function QueueCard({
           <QueuedRows
             canSendNow={canSendNow}
             sendLabel={steerEffect === undefined ? "Send now" : "Steer now"}
-            canEdit={!adopted}
+            canEdit={!adopted && !queued.from_design}
             canRemove={canRemove}
             move={move && { up: move.up, down: move.down, run: reorder }}
             onSendNow={sendNow}
@@ -1011,7 +1011,7 @@ function QueueCard({
                   <CornerUpRight aria-hidden />
                 </IconButton>
               )}
-              {!adopted && (
+              {!adopted && !queued.from_design && (
                 <IconButton
                   type="button"
                   label="Edit in the message box"

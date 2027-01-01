@@ -1443,6 +1443,7 @@ export const chatStateSchema = z.object({
       editing: z.boolean().optional(),
       /** Sent to steer, and the harness did not take it: the host's reason. */
       refused_steer: z.string().nullish(),
+      from_design: z.boolean().optional(),
     }),
   ),
   queue_paused: z.boolean(),

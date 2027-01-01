@@ -13,7 +13,6 @@ import { AgentFace } from "@/features/agents/AgentFace";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useSend } from "../comments/use-send";
 import type { Work, WorkJob } from "./context";
-import { useFieldChooser } from "./use-field-chooser";
 
 /** The Chat's own card, loaded when something asks. */
 export const RequestCard = lazy(() => import("./RequestCard"));
@@ -40,31 +39,25 @@ export function ChooseAnother({
   work,
   job,
   onChoose,
-  moves,
+  variant = "edge",
 }: {
   work: Work;
   job: WorkJob;
   onChoose: (to: string, continues: string | null) => void;
-  /** Choosing moves what waits, so the field's own list is not enough. */
-  moves?: boolean;
+  /** A notice's buttons are outlined. */
+  variant?: "edge" | "outline";
 }) {
   const send = useSend(work.artifactId, work.versionId);
-  const choose = useFieldChooser();
   const others = (send.found?.list ?? []).filter(
     (each) => !each.off && each.value !== `chat:${job.chat_id}`,
   );
   const continues = send.found?.continues?.chat_id ?? null;
-  if (choose && !moves)
-    return (
-      <Button variant="edge" size="compact" onClick={choose}>
-        Choose another
-      </Button>
-    );
-  if (!job.comments.length || !others.length) return null;
+  // What was asked goes to whoever is chosen here, as it was.
+  if (!job.again || !others.length) return null;
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
-        <Button variant="edge" size="compact">
+        <Button variant={variant} size="compact">
           Choose another
         </Button>
       </DropdownMenuTrigger>

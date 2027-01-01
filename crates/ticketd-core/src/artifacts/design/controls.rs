@@ -257,7 +257,9 @@ pub(super) fn read(
                         };
                         let fits = match kind {
                             DesignControlKind::Color => value.len() <= 64 && color(value),
-                            _ => plain(value),
+                            DesignControlKind::Length
+                            | DesignControlKind::Number
+                            | DesignControlKind::Choice => plain(value),
                         };
                         fits.then(|| DesignControlChoice {
                             value: value.to_owned(),

@@ -30,3 +30,11 @@ Designs move to this record for requests from comments; other Artifact types, Do
 Words typed on the canvas with nothing waiting are one Discussion, on the selection or the whole Design, and one message of purpose `ask`, saved together or not at all. The record also holds what was in front of the person (`looking`). Its answer is the turn's last words, written into the Discussion, which is then resolved. With comments waiting, typed words are the text of that Send and have no Discussion of their own.
 
 The Chat asked by default is the one that made the newest version an Agent made. A choice the person makes holds until that default changes. When none can answer, the person chooses a Chat about the Design, a harness or a Personal Agent; someone new starts a new Chat that [follows](0056-optional-agent-participation.md) the last one. The core lists them, the desktop adds what each harness can do now, and no code reads a harness's name to decide.
+
+## Amendment, 2027-01-01: sent as written, once
+
+A queued message that a Design sent is not edited in its Chat: core refuses to hold it for editing or to replace it, because the record beside it would still say what it said. Take it back and change it on the Design. This replaces the sentence above about moving a record to an edited message; a message that only mentions a Design is edited as before.
+
+"Try again" and "Choose another" send a request again from what is stored: its message and files, its answer, what was in sight and its comments, under a new request ID, to the same or another Agent. Comments closed since stay out. A message that still waits in a held queue leaves it in the write that saves the new one, so it is neither lost nor delivered twice. A comment that goes with a fresh Send and has nothing waiting takes the words of its latest request that got no answer, else the newest the person wrote there.
+
+Taking back the words of a New Design leaves it started and not yet said: the next words carry it.

@@ -141,7 +141,7 @@ impl Workspace {
         }
         Ok(match self.design_or_page(version) {
             ArtifactDesignStatus::Ready { design } => Some(design),
-            _ => None,
+            ArtifactDesignStatus::None | ArtifactDesignStatus::Invalid { .. } => None,
         })
     }
 }

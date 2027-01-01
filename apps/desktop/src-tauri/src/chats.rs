@@ -1391,7 +1391,11 @@ fn list_surroundings(
     )?;
     let links = ticket_links(workspace, &chat.id, inputs.tickets)?;
     let queue = if matches!(live.problem, Some(ChatProblem::DispatchRefused { .. })) {
-        visible_queue(workspace.chat_queue(&chat.id)?, live)
+        visible_queue(
+            workspace.chat_queue(&chat.id)?,
+            live,
+            &workspace.design_sent_messages(&chat.id)?,
+        )
     } else {
         Vec::new()
     };
@@ -1627,7 +1631,11 @@ impl Chats {
                     .collect();
                 editable_message_ids.sort();
                 let frozen_workflow_guide = workspace.chat_workflow_guide_view(&chat.id)?;
-                let queue = visible_queue(workspace.chat_queue(&chat.id)?, live);
+                let queue = visible_queue(
+                    workspace.chat_queue(&chat.id)?,
+                    live,
+                    &workspace.design_sent_messages(&chat.id)?,
+                );
                 (
                     first_line,
                     background_restart_notice,
@@ -1706,6 +1714,7 @@ fn recorded_start_settings(recorded: Option<&str>) -> StartSettings {
 fn visible_queue(
     messages: impl IntoIterator<Item = ticketd_core::ChatMessage>,
     live: &ChatLive,
+    from_design: &HashSet<String>,
 ) -> Vec<Queued> {
     messages
         .into_iter()
@@ -1732,6 +1741,7 @@ fn visible_queue(
                         .clone()
                         .unwrap_or("the harness did not take it".to_owned())
                 }),
+            from_design: from_design.contains(&message.id),
             id: message.id,
             text: message.text,
             editing: message.editing,
@@ -5283,7 +5293,9 @@ impl Chats {
                 });
                 (
                     Surroundings {
-                        queue: visible_queue(messages, &attached.live),
+                        // The Workspace is locked, so nothing says which came from a
+                        // Design; an edit of one is refused anyway.
+                        queue: visible_queue(messages, &attached.live, &HashSet::new()),
                         ..chats.live_surroundings(&chat)
                     },
                     None,

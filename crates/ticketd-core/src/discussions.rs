@@ -1025,6 +1025,18 @@ pub(crate) fn add_answer(conn: &Connection, id: &str, body: &str) -> Result<(), 
     Ok(())
 }
 
+/// The newest entry the person wrote, not an Agent.
+pub(crate) fn newest_by_person(conn: &Connection, id: &str) -> Result<Option<String>, Error> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT body FROM discussion_entries
+             WHERE discussion_id = ?1 AND editing_agent IS NULL
+             ORDER BY created_at DESC, rowid DESC LIMIT 1",
+        )?
+        .query_row([id], |row| row.get(0))
+        .optional()?)
+}
+
 pub(crate) fn set_resolved(conn: &Connection, id: &str, resolved: bool) -> Result<(), Error> {
     conn.execute(
         "UPDATE discussions SET

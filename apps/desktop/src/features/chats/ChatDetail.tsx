@@ -1080,7 +1080,11 @@ function Conversation({
   const unconfirmedStart = chat !== reported;
   const plan = runningPlan(items);
   const turnStartedAt = lastAsk(items);
-  const recalledMessage = lastUserMessageText(items);
+  // What a Design sent is taken back and changed there, so ArrowUp passes over it.
+  const recalledMessage = lastUserMessageText(
+    items,
+    chat.queue.filter((each) => each.from_design),
+  );
   const messageBox = useRef<HTMLTextAreaElement>(null);
   const activeAccount =
     chat.harness.id === "codex" ? chat.codex_account : undefined;

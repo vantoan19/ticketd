@@ -105,7 +105,7 @@ function backend(
     if (command === "design_waiting") return [];
     if (command === "design_requests") {
       asked();
-      return { requests, maker: null, held: [] };
+      return { at_work: false, requests, maker: null, held: [] };
     }
     if (command === "agent_list") return [];
     return null;
@@ -391,15 +391,15 @@ describe("what a new version changed", () => {
                 },
               ],
               ask: false,
+              again: true,
               answered_by: "codex",
               harness: "codex",
               agent_id: null,
-              note: null,
               answer: null,
-              changed: [],
             } satisfies DesignRequest,
           ],
           maker: null,
+          at_work: false,
           held: [],
         };
       if (command === "design_waiting") return [];
@@ -466,15 +466,15 @@ describe("what a new version changed", () => {
                 general: false,
               })),
               ask: false,
+              again: true,
               answered_by: "codex",
               harness: "codex",
               agent_id: null,
-              note: null,
               answer: null,
-              changed: [],
             } satisfies DesignRequest,
           ],
           maker: null,
+          at_work: false,
           held: [],
         };
       if (command === "design_waiting") return [];
@@ -553,12 +553,11 @@ describe("what a new version changed", () => {
       waiting_version: null,
       comments: [],
       ask: false,
+      again: true,
       answered_by: "Codex",
       harness: "codex",
       agent_id: null,
-      note: null,
       answer: null,
-      changed: [],
     });
     const { asked } = backend({}, undefined, [
       request("r1", "answered", 2),
@@ -593,12 +592,11 @@ describe("what a new version changed", () => {
       waiting_version: null,
       comments: [],
       ask: false,
+      again: true,
       answered_by: "Codex",
       harness: "codex",
       agent_id: null,
-      note: null,
       answer: null,
-      changed: [],
     } satisfies DesignRequest);
     act(() => signal.change());
 
@@ -638,12 +636,11 @@ describe("what a new version changed", () => {
           { discussion_id: "moved", reply_entry_id: "e", general: true },
         ],
         ask: false,
+        again: true,
         answered_by: "Codex",
         harness: "codex",
         agent_id: null,
-        note: null,
         answer: null,
-        changed: [],
       } satisfies DesignRequest,
     ]);
     const pinned = (id: string, number: number, words: string) => ({

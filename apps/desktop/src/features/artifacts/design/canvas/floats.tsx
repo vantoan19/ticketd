@@ -1,15 +1,18 @@
 /** The two parts that float over the canvas, shared by everything that needs one. */
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 
-export type NoticeAction = {
-  label: string;
-  run: () => void;
-  /** The one the notice is mostly for. */
-  primary?: boolean;
-};
+export type NoticeAction =
+  | {
+      label: string;
+      run: () => void;
+      /** The one the notice is mostly for. */
+      primary?: boolean;
+    }
+  /** A control of its own, such as a menu; `label` names it. */
+  | { label: string; node: ReactNode };
 
 /** A notice at the top center: what is happening and what to do about it. */
 export function CanvasNotice({
@@ -38,16 +41,20 @@ export function CanvasNotice({
         <p>{sentence}</p>
       </div>
       <span>
-        {actions.map((action) => (
-          <Button
-            key={action.label}
-            variant={action.primary ? "default" : "outline"}
-            size="compact"
-            onClick={action.run}
-          >
-            {action.label}
-          </Button>
-        ))}
+        {actions.map((action) =>
+          "node" in action ? (
+            <Fragment key={action.label}>{action.node}</Fragment>
+          ) : (
+            <Button
+              key={action.label}
+              variant={action.primary ? "default" : "outline"}
+              size="compact"
+              onClick={action.run}
+            >
+              {action.label}
+            </Button>
+          ),
+        )}
         <IconButton label="Dismiss" onClick={onClose}>
           <DesktopIcon name="X" />
         </IconButton>

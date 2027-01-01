@@ -2,24 +2,17 @@
 import { useContext } from "react";
 import { CanvasNotice, type NoticeAction } from "../canvas/floats";
 import { CommentsContext } from "../comments/context";
-import { useSend } from "../comments/use-send";
 import { useActions, useDismiss } from "./actions";
-import { useFieldChooser } from "./use-field-chooser";
+import { ChooseAnother } from "./parts";
 import { WorkContext, type Work, type WorkJob } from "./context";
 import { about, phaseOf, shownJob } from "./phase";
 
 function Failed({ work, job }: { work: Work; job: WorkJob }) {
   const actions = useActions(work);
   const { gone, dismiss } = useDismiss();
-  const send = useSend(work.artifactId, work.versionId);
-  const choose = useFieldChooser();
   if (gone(job)) return null;
   const lost = phaseOf(job) === "lost";
   const what = about(job, work.titles);
-  const others = (send.found?.list ?? []).filter(
-    (each) => !each.off && each.value !== `chat:${job.chat_id}`,
-  );
-  const continues = send.found?.continues?.chat_id ?? null;
   const offered: NoticeAction[] = [];
   if (lost)
     offered.push({
@@ -27,19 +20,26 @@ function Failed({ work, job }: { work: Work; job: WorkJob }) {
       primary: true,
       run: () => void actions.goOn(job),
     });
-  else if (job.comments.length)
+  else if (job.again)
     offered.push({
       label: "Try again",
       primary: true,
-      run: () => void actions.sendAgain(job),
+      run: () => void actions.sendAgain([job]),
     });
-  if (choose) offered.push({ label: "Choose another", run: choose });
-  else if (job.comments.length)
-    for (const each of others.slice(0, 1))
-      offered.push({
-        label: `Ask ${each.name}`,
-        run: () => void actions.sendAgain(job, each.value, continues),
-      });
+  if (job.again)
+    offered.push({
+      label: "Choose another",
+      node: (
+        <ChooseAnother
+          work={work}
+          job={job}
+          variant="outline"
+          onChoose={(to, continues) =>
+            void actions.sendAgain([job], to, continues)
+          }
+        />
+      ),
+    });
   const why = lost
     ? `${job.name} lost its connection.`
     : `${job.name} stopped with an error.`;

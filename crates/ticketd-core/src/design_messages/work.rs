@@ -35,6 +35,8 @@ pub struct DesignWorkJob {
     pub comments: Vec<String>,
     /// The words of the comments it carries.
     pub words: Vec<String>,
+    /// Something of it can be sent again.
+    pub again: bool,
     /// The screens and states it is about. Empty where that cannot be known.
     pub screens: Vec<String>,
     /// The new and changed screens of its unfinished version.
@@ -67,7 +69,14 @@ fn screen_of(locator: &FileLocator) -> Option<String> {
         FileLocator::Design { screen, state, .. } => {
             Some(state.clone().unwrap_or_else(|| screen.clone()))
         }
-        _ => None,
+        FileLocator::Whole
+        | FileLocator::ImageRegion { .. }
+        | FileLocator::PdfRegion { .. }
+        | FileLocator::HtmlPassage { .. }
+        | FileLocator::Time { .. }
+        | FileLocator::Slide { .. }
+        | FileLocator::Cells { .. }
+        | FileLocator::Unread { .. } => None,
     }
 }
 
@@ -217,9 +226,13 @@ impl Workspace {
             } else {
                 match self.chat_settled_result(&sent.chat_id, &sent.message_id)? {
                     ChatSettledResult::Answered { text, .. } => Some(text),
-                    _ => None,
+                    ChatSettledResult::Waiting
+                    | ChatSettledResult::Unconfirmed
+                    | ChatSettledResult::SetAside
+                    | ChatSettledResult::Unanswered { .. } => None,
                 }
             };
+            let again = !self.comments_left(&sent)?.is_empty();
             asked.insert(sent.chat_id.clone());
             jobs.push(DesignWorkJob {
                 chat_id: sent.chat_id,
@@ -232,6 +245,7 @@ impl Workspace {
                 since: turn.map(|(_, since, _)| since),
                 comments,
                 words,
+                again,
                 screens,
                 handed,
                 attempt_id: attempt.map(str::to_owned),
@@ -259,6 +273,7 @@ impl Workspace {
                 since: Some(attempt.started_at.clone()),
                 comments: Vec::new(),
                 words: Vec::new(),
+                again: false,
                 screens: own,
                 handed,
                 attempt_id: Some(attempt.id.clone()),

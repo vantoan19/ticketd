@@ -594,7 +594,7 @@ fn missing_parts(
     Ok(
         match workspace.artifact_design_check(&workspace.artifact(id, version)?) {
             ArtifactDesignStatus::Ready { design } => design.missing,
-            _ => None,
+            ArtifactDesignStatus::None | ArtifactDesignStatus::Invalid { .. } => None,
         },
     )
 }

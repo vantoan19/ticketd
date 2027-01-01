@@ -35,6 +35,10 @@ comments: Array<string>,
  */
 words: Array<string>, 
 /**
+ * Something of it can be sent again.
+ */
+again: boolean, 
+/**
  * The screens and states it is about. Empty where that cannot be known.
  */
 screens: Array<string>, 

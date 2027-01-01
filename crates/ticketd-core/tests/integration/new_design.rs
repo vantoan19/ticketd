@@ -347,3 +347,44 @@ fn pages_written_before_a_turn_ends_are_there_for_the_next_one() {
         "<p>half</p>"
     );
 }
+
+#[test]
+fn words_taken_back_before_they_were_sent_leave_the_new_design_to_the_next_ones() {
+    let mut start = start();
+    let queued = start
+        .workspace
+        .save_chat_input(Some("first"), &start.chat, "A gift card")
+        .unwrap();
+    assert!(
+        start
+            .workspace
+            .design_new(&start.chat)
+            .unwrap()
+            .unwrap()
+            .asked
+    );
+
+    start
+        .workspace
+        .withdraw_chat_input(&start.chat, &queued.id)
+        .unwrap();
+
+    assert!(
+        !start
+            .workspace
+            .design_new(&start.chat)
+            .unwrap()
+            .unwrap()
+            .asked
+    );
+    let turn = start.says("A gift card, in green");
+    assert!(
+        start
+            .workspace
+            .design_new(&start.chat)
+            .unwrap()
+            .unwrap()
+            .asked
+    );
+    start.open_new(&turn).unwrap();
+}

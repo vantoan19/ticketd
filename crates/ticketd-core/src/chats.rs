@@ -2130,6 +2130,60 @@ fn read_chat_linked_records(
     Ok(records)
 }
 
+fn queued_message(
+    connection: &Connection,
+    chat_id: &str,
+    message_id: &str,
+) -> Result<Option<ChatMessage>, Error> {
+    let message = if owned(connection, "chat_messages", chat_id, message_id)? {
+        read_message(connection, message_id)?
+    } else {
+        None
+    };
+    Ok(message.filter(|message| message.queued))
+}
+
+/// Whether the message still waits in its Chat's queue.
+pub(crate) fn is_queued(
+    connection: &Connection,
+    chat_id: &str,
+    message_id: &str,
+) -> Result<bool, Error> {
+    Ok(queued_message(connection, chat_id, message_id)?.is_some())
+}
+
+/// Remove a queued message, in the caller's write. False where it is not in the queue.
+pub(crate) fn withdraw_queued(
+    connection: &Connection,
+    chat_id: &str,
+    message_id: &str,
+) -> Result<bool, Error> {
+    let Some(message) = queued_message(connection, chat_id, message_id)? else {
+        return Ok(false);
+    };
+    crate::design_messages::taken_back(connection, message_id)?;
+    delete_user_input(connection, message_id)?;
+    let position = log(connection, chat_id, "chat", chat_id)?;
+    if message.editing {
+        advance_change_floor(connection, chat_id, position)?;
+    }
+    trim(connection, chat_id)?;
+    Ok(true)
+}
+
+/// The text and files of a saved message, as they are.
+pub(crate) fn saved_message(
+    connection: &Connection,
+    message_id: &str,
+) -> Result<Option<(String, Vec<ChatAttachmentContent>)>, Error> {
+    let text: Option<String> = connection
+        .prepare_cached("SELECT text FROM chat_messages WHERE id = ?1")?
+        .query_row([message_id], |row| row.get(0))
+        .optional()?;
+    text.map(|text| Ok((text, attachments::contents(connection, message_id)?)))
+        .transpose()
+}
+
 fn read_message(connection: &Connection, id: &str) -> Result<Option<ChatMessage>, Error> {
     let message = connection
         .prepare_cached(
@@ -6269,21 +6323,9 @@ impl Workspace {
     pub fn withdraw_chat_input(&mut self, chat_id: &str, message_id: &str) -> Result<Chat, Error> {
         self.chat_write(|connection| {
             read_chat(connection, chat_id)?;
-            let message = if owned(connection, "chat_messages", chat_id, message_id)? {
-                read_message(connection, message_id)?
-            } else {
-                None
-            };
-            let Some(message) = message.filter(|message| message.queued) else {
+            if !withdraw_queued(connection, chat_id, message_id)? {
                 return Err(invalid("this input is not in the queue"));
-            };
-            crate::design_messages::taken_back(connection, message_id)?;
-            delete_user_input(connection, message_id)?;
-            let position = log(connection, chat_id, "chat", chat_id)?;
-            if message.editing {
-                advance_change_floor(connection, chat_id, position)?;
             }
-            trim(connection, chat_id)?;
             read_chat(connection, chat_id)
         })
     }
@@ -6303,11 +6345,10 @@ impl Workspace {
                 "message_id": message_id,
             });
             let outcome = once(connection, Some(transfer_id), request, || {
-                let queued = owned(connection, "chat_messages", chat_id, message_id)?
-                    && read_message(connection, message_id)?.is_some_and(|message| message.queued);
-                if !queued {
+                if !is_queued(connection, chat_id, message_id)? {
                     return Ok(String::new());
                 }
+                crate::design_messages::refuse_edit(connection, message_id)?;
                 connection.execute(
                     "UPDATE chat_messages SET editing = 1 WHERE id = ?1",
                     [message_id],

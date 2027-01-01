@@ -315,6 +315,65 @@ fn an_answer_closes_the_question_and_its_turn_may_save() {
 }
 
 #[test]
+fn a_failed_answer_goes_again_and_is_said_once() {
+    let mut sent = sent();
+    let question = sent.asked();
+    let chat = sent.desk.chat.clone();
+    let message = sent.answer(&question, "answer", "Keep it").unwrap();
+    sent.desk
+        .workspace
+        .record_chat_submission(&chat, &message, "answered", ChatSubmissionIntent::NewTurn)
+        .unwrap();
+    sent.observe(vec![
+        ChatObservation::SubmissionAcknowledged {
+            attempt_id: "answered".into(),
+        },
+        ChatObservation::TurnStarted {
+            turn_id: "2".into(),
+            native_turn_id: None,
+            origin: None,
+        },
+        ChatObservation::SubmissionProcessing {
+            attempt_id: "answered".into(),
+            turn_id: "2".into(),
+        },
+    ]);
+    sent.say_and_end("2", "I hit a limit", ChatTurnState::Failed);
+
+    let changes = DesignChanges {
+        artifact_id: sent.design.id.clone(),
+        version_id: sent.design.version.id.clone(),
+        again: Some("answer".into()),
+        ..DesignChanges::default()
+    };
+    sent.desk
+        .workspace
+        .prepare_design_changes("again", &chat, &changes)
+        .unwrap();
+    let text = sent
+        .desk
+        .workspace
+        .design_changes_message("again", &changes)
+        .unwrap();
+    let again = sent
+        .desk
+        .workspace
+        .save_chat_input(Some("again"), &chat, &text)
+        .unwrap()
+        .id;
+
+    assert!(text.contains("Keep it"), "{text}");
+    assert_eq!(sent.entries(&question).len(), 2);
+    let told = sent
+        .desk
+        .workspace
+        .design_message_context(&chat, &again)
+        .unwrap()
+        .unwrap();
+    assert!(told.contains("The answer: Keep it"), "{told}");
+}
+
+#[test]
 fn taking_a_queued_answer_back_opens_the_question_again() {
     let mut sent = sent();
     let question = sent.asked();

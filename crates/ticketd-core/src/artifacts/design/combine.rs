@@ -140,7 +140,7 @@ fn text_of<'a>(file: Option<&&CombineFile<'a>>) -> Option<&'a str> {
         CombineContent::Bytes(bytes) => std::str::from_utf8(bytes)
             .ok()
             .filter(|text| !text.contains('\0')),
-        _ => None,
+        CombineContent::Unread | CombineContent::Removed => None,
     }
 }
 

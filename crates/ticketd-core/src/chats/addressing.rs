@@ -570,8 +570,9 @@ pub(crate) fn continued_turns(
              JOIN chat_turns n ON n.chat_id = t.chat_id AND n.position =
                  (SELECT MIN(position) FROM chat_turns
                   WHERE chat_id = t.chat_id AND position > t.position)
-             WHERE n.origin_by = 'ticketd_continue' AND NOT EXISTS
-                 (SELECT 1 FROM chat_submission_attempts a WHERE a.turn_id = n.id)
+             -- As `goes_on_with` has it: the turn's start says it, and a message that
+             -- joins the turn later changes nothing.
+             WHERE n.origin_by = 'ticketd_continue'
          )
          SELECT start, id FROM later WHERE start <> id ORDER BY position",
     )?;
