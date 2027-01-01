@@ -384,9 +384,9 @@ async fn a_switch_to_an_antigravity_without_an_asking_mode_gives_the_chat_back()
         ..ContinueHandover::default()
     };
     h.host().continue_handover(request).await.unwrap();
-    for _ in 0..3 {
-        h.settle().await;
-    }
+    // A scripted process does not exit when its input closes, so closing it takes as
+    // long as it may.
+    h.pass(crate::host::CLOSE_TIMEOUT).await;
 
     assert_eq!(h.opened_by(), [Harness::Antigravity]);
     let row = h.core().chat_handover(&handover.id).unwrap();

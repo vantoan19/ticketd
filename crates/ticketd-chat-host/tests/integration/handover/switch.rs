@@ -138,8 +138,8 @@ impl Three {
         .await;
     }
 
-    /// A whole Turn. Every Harness here names its session, Turn, Step, Sub-agent, run
-    /// and Background task alike.
+    /// A whole Turn. Every Harness here names its session, Turns, Steps, answers,
+    /// Sub-agent, runs and Background task as the others do.
     async fn works(&self, harness: &str, answer: &str) {
         let number = self.takes(harness).await;
         let native = turn(&format!("turn-{number}"));
@@ -150,7 +150,7 @@ impl Three {
         for kind in [
             EventKind::ToolUpdated {
                 turn: native.clone(),
-                item: NativeItemId::new("step"),
+                item: NativeItemId::new(format!("step-{number}")),
                 title: "Run".to_owned(),
                 status: ToolStatus::Succeeded,
                 output: Some(said.clone()),
@@ -197,7 +197,7 @@ impl Three {
             }),
             EventKind::MessageCompleted {
                 turn: native,
-                item: NativeItemId::new("answer"),
+                item: NativeItemId::new(format!("answer-{number}")),
                 text: answer.to_owned(),
             },
         ] {
