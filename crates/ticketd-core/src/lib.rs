@@ -61,8 +61,9 @@ pub use artifacts::{
 pub use artifacts::{
     DESIGN_TOOL, DesignAnswer, DesignAsked, DesignCommand, DesignComment, DesignFault,
     DesignFaultKind, DesignLook, DesignLookPages, DesignLookScreen, DesignLooked, DesignNew,
-    DesignOpened, DesignOutcome, DesignPartFound, DesignPartPage, DesignReplied, DesignSaved,
-    DesignScreenFile, DesignSeen, DesignVersion, DrawnPage, design_faults, design_part,
+    DesignOpened, DesignOutcome, DesignPartFound, DesignPartPage, DesignQuestionExchange,
+    DesignReplied, DesignSaved, DesignScreenFile, DesignSeen, DesignVersion, DrawnPage,
+    design_faults, design_part,
 };
 pub use artifacts::{DesignCopy, DesignCopySkip, has_design_copy};
 pub use office::{

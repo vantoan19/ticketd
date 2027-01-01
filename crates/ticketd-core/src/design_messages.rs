@@ -1183,8 +1183,11 @@ pub(crate) fn area(
     screens: &[DesignScreen],
     screen: &str,
     [x, y, width, height]: [u32; 4],
-) -> String {
-    match screens.iter().find(|each| each.id == screen) {
+) -> Option<String> {
+    if width == 0 && height == 0 {
+        return None;
+    }
+    Some(match screens.iter().find(|each| each.id == screen) {
         Some(screen) => {
             let across = |at: u32| (at * screen.width + 5_000) / 10_000;
             let down = |at: u32| (at * screen.height + 5_000) / 10_000;
@@ -1206,11 +1209,11 @@ pub(crate) fn area(
                 share(height)
             )
         }
-    }
+    })
 }
 
 /// Where on the Design a comment sits, in words.
-fn place(screens: &[DesignScreen], pinned: &FileRevisionRef) -> Option<String> {
+pub(crate) fn place(screens: &[DesignScreen], pinned: &FileRevisionRef) -> Option<String> {
     Some(match &pinned.locator {
         FileLocator::Design {
             screen,
@@ -1230,8 +1233,10 @@ fn place(screens: &[DesignScreen], pinned: &FileRevisionRef) -> Option<String> {
             if !words.is_empty() {
                 place.push_str(&format!(", part {words:?}"));
             }
-            let area = area(screens, screen, [*x, *y, *width, *height]);
-            format!("{place}, {area}")
+            if let Some(area) = area(screens, screen, [*x, *y, *width, *height]) {
+                place.push_str(&format!(", {area}"));
+            }
+            place
         }
         FileLocator::HtmlPassage { page, quote, .. } => {
             format!("page {page:?}, part {quote:?}")

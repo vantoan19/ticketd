@@ -315,6 +315,78 @@ fn an_answer_closes_the_question_and_its_turn_may_save() {
 }
 
 #[test]
+fn opening_a_design_after_an_answer_lists_the_exchange_apart_from_replyable_comments() {
+    for (screen, part, location) in [
+        (None, None, None),
+        (Some("bag"), None, Some("screen \"Bag\" (ID \"bag\")")),
+        (
+            Some("bag"),
+            Some("one"),
+            Some("screen \"Bag\" (ID \"bag\"), part \"one\", at 4,17 px, size 12 × 34 px"),
+        ),
+    ] {
+        let mut sent = sent();
+        sent.change_and_save("1");
+        let command = sent.question(screen, part, "ask");
+        let caller = ticketd_core::app_channel::AppCaller {
+            chat_id: sent.desk.chat.clone(),
+            turn_id: Some("1".into()),
+            ..Default::default()
+        };
+        let asked = sent
+            .desk
+            .workspace
+            .design_ask(
+                command,
+                part.map(|words| DesignPartFound {
+                    selector: "p".into(),
+                    words: words.into(),
+                    control: false,
+                    place: [100, 200, 300, 400],
+                }),
+                &caller,
+                &sent.scratchpad,
+                &|| Ok(()),
+            )
+            .unwrap();
+        sent.say_and_end("1", "Asked you one thing.", ChatTurnState::Completed);
+        let message = sent.answer(&asked.comment, "answer", "Keep it").unwrap();
+        sent.desk
+            .workspace
+            .record_chat_submission(
+                &sent.desk.chat,
+                &message,
+                "answered",
+                ChatSubmissionIntent::NewTurn,
+            )
+            .unwrap();
+        sent.observe(vec![
+            ChatObservation::SubmissionAcknowledged {
+                attempt_id: "answered".into(),
+            },
+            ChatObservation::TurnStarted {
+                turn_id: "2".into(),
+                native_turn_id: None,
+                origin: None,
+            },
+            ChatObservation::SubmissionProcessing {
+                attempt_id: "answered".into(),
+                turn_id: "2".into(),
+            },
+        ]);
+        let opened = sent.open("2");
+        assert!(opened.may_save, "{:?}", opened.why_not);
+        assert!(opened.asked.is_empty(), "{:?}", opened.asked);
+        let [exchange] = opened.answered_questions.as_slice() else {
+            panic!("expected one question and answer");
+        };
+        assert_eq!(exchange.question, QUESTION);
+        assert_eq!(exchange.answer, "Keep it");
+        assert_eq!(exchange.location.as_deref(), location);
+    }
+}
+
+#[test]
 fn a_failed_answer_goes_again_and_is_said_once() {
     let mut sent = sent();
     let question = sent.asked();
