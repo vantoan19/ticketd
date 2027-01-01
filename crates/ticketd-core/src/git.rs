@@ -16,7 +16,16 @@ pub enum Hooks {
 
 /// Build a quiet, noninteractive Git command in the selected checkout.
 pub fn command(folder: &Path, hooks: Hooks) -> io::Result<Command> {
+    command_with_environment(folder, hooks, |_| {})
+}
+
+fn command_with_environment(
+    folder: &Path,
+    hooks: Hooks,
+    configure: impl Fn(&mut Command),
+) -> io::Result<Command> {
     let mut command = base_command(folder);
+    configure(&mut command);
     if matches!(hooks, Hooks::Off) {
         let null = if cfg!(windows) {
             "//./NUL"
@@ -34,7 +43,7 @@ pub fn command(folder: &Path, hooks: Hooks) -> io::Result<Command> {
         }
         // Git 2.54 supports hooks defined in configuration but predates the
         // event-wide switch. Clear their event lists at command scope as well.
-        for key in configured_hook_events(folder)? {
+        for key in configured_hook_events(folder, &configure)? {
             // A Git configuration subsection may contain equals signs.
             command
                 .arg(format!("--config-env={key}=TICKETD_EMPTY_HOOK_EVENT"))
@@ -118,8 +127,13 @@ const HOOK_EVENTS: &[&str] = &[
     "post-index-change",
 ];
 
-fn configured_hook_events(folder: &Path) -> io::Result<BTreeSet<String>> {
-    let output = base_command(folder)
+fn configured_hook_events(
+    folder: &Path,
+    configure: impl Fn(&mut Command),
+) -> io::Result<BTreeSet<String>> {
+    let mut command = base_command(folder);
+    configure(&mut command);
+    let output = command
         .args([
             "config",
             "--includes",
@@ -149,8 +163,17 @@ mod tests {
     use super::*;
     use std::fs;
 
+    fn isolated_command(folder: &Path, hooks: Hooks) -> Command {
+        command_with_environment(folder, hooks, |command| {
+            command
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", folder.join(".test-global-git-config"));
+        })
+        .unwrap()
+    }
+
     fn git(folder: &Path, hooks: Hooks, args: &[&str]) {
-        let output = command(folder, hooks).unwrap().args(args).output().unwrap();
+        let output = isolated_command(folder, hooks).args(args).output().unwrap();
         assert!(
             output.status.success(),
             "git {args:?}: {}",
@@ -222,8 +245,7 @@ mod tests {
         let repo = tempfile::tempdir().unwrap();
         let repo = repo.path();
         git(repo, Hooks::On, &["init", "--template="]);
-        let supports_configured_hooks = command(repo, Hooks::On)
-            .unwrap()
+        let supports_configured_hooks = isolated_command(repo, Hooks::On)
             .args(["hook", "list", "pre-commit"])
             .output()
             .unwrap();
@@ -293,8 +315,7 @@ mod tests {
         git(repo, Hooks::On, &["init", "--template="]);
         hook(&repo.join("askpass"), "askpass-ran");
 
-        let mut attempt = command(repo, Hooks::On)
-            .unwrap()
+        let mut attempt = isolated_command(repo, Hooks::On)
             .args([
                 "-c",
                 "core.askPass=./askpass",

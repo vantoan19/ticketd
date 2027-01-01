@@ -119,13 +119,13 @@ A file that disappears from the folder is not a deletion. The next sync run of a
 
 The format-25 reader release preserves the following entries in the last-synced copy until the Workspace can store them. Changes to ordinary fields write the entries back. Format 25 stays on a paged Ticket's root as well as its record.
 
-| File | Format-25 entries |
-| --- | --- |
-| Ticket | `type` for a chosen Ticket Type GUID. A type inferred from a tag adds no entry. |
-| Project | `typed_tickets: types` limits Project statuses to tickets without a type. |
-| Status | `workflow` names the owning Workflow by GUID. `start`, `about`, `says`, `only_outcomes` and `always_asks` are individual values. `who` keeps the Agent, start and access together. Each `outcome_<GUID>` keeps one outcome together. |
+| File          | Format-25 entries                                                                                                                                                                                                                         |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ticket        | `type` for a chosen Ticket Type GUID. A type inferred from a tag adds no entry.                                                                                                                                                           |
+| Project       | `typed_tickets: types` limits Project statuses to tickets without a type.                                                                                                                                                                 |
+| Status        | `workflow` names the owning Workflow by GUID. `start`, `about`, `says`, `only_outcomes` and `always_asks` are individual values. `who` keeps the Agent, start and access together. Each `outcome_<GUID>` keeps one outcome together.      |
 | Record origin | `outcome` keeps the ID and name together. `agent` is a saved Agent GUID, `revision` is text, `looked_at` records what the Agent reviewed, and `waited_for` lists blocking ticket GUIDs. An Activity origin can carry `work_action: stop`. |
-| Automation | Definition schema 3 requires format 25. A reader checks the schema version before trying to interpret the definition. |
+| Automation    | Definition schema 3 requires format 25. A reader checks the schema version before trying to interpret the definition.                                                                                                                     |
 
 Structured values in `who`, `outcome_<GUID>`, `outcome` and `looked_at` use YAML values representable in JSON. A reader that cannot display a Workflow-owned status leaves the entire file in place. New Workflow, Ticket Type and Plan review records use format 25 in their own folders (`workflows/`, `ticket_types/` and `plan_reviews/`), which the reader release leaves in place.
 

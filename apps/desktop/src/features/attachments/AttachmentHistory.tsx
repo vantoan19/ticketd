@@ -272,6 +272,7 @@ type Result =
 export function AttachmentHistory({
   id,
   attempt,
+  locator,
   selected,
   onSelect,
   onDetails,
@@ -283,6 +284,7 @@ export function AttachmentHistory({
 }: {
   id: string;
   attempt: number;
+  locator?: string;
   selected: string | undefined;
   onSelect: SelectVersion;
   onDetails?: () => void;
@@ -303,6 +305,7 @@ export function AttachmentHistory({
   const [result, setResult] = useState<{
     id: string;
     attempt: number;
+    locator: string | undefined;
     retry: number;
     outcome: Result;
     saved?: AttachmentRevision[] | undefined;
@@ -312,7 +315,14 @@ export function AttachmentHistory({
     void attachments.history(id).then(
       (items) => {
         if (!ignore) {
-          setResult({ id, attempt, retry, outcome: { items }, saved: items });
+          setResult({
+            id,
+            attempt,
+            locator,
+            retry,
+            outcome: { items },
+            saved: items,
+          });
         }
       },
       (error: unknown) => {
@@ -321,6 +331,7 @@ export function AttachmentHistory({
           setResult((prev) => ({
             id,
             attempt,
+            locator,
             retry,
             outcome: { failure },
             saved: prev?.id === id ? prev.saved : undefined,
@@ -331,10 +342,13 @@ export function AttachmentHistory({
     return () => {
       ignore = true;
     };
-  }, [id, attempt, retry]);
+  }, [id, attempt, locator, retry]);
 
   const latest =
-    result?.id === id && result.attempt === attempt && result.retry === retry
+    result?.id === id &&
+    result.attempt === attempt &&
+    result.locator === locator &&
+    result.retry === retry
       ? result.outcome
       : undefined;
   const saved = result?.id === id ? result.saved : undefined;
@@ -351,7 +365,10 @@ export function AttachmentHistory({
   const items = saved ?? [];
   const rows = timeline(items, yesterday);
   const picked = items.find((item) => item.id === selected);
-  const current = items.find((item) => item.current && !item.expired_at);
+  const current =
+    latest && "items" in latest
+      ? latest.items.find((item) => item.current && !item.expired_at)
+      : undefined;
   const pair =
     picked && current && !picked.expired_at && picked.id !== current.id
       ? { before: picked, now: current }

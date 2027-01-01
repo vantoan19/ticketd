@@ -1255,6 +1255,49 @@ fn an_upload_that_replaced_an_unseen_change_from_another_device_merges_it_back()
 }
 
 #[test]
+fn renaming_a_ticket_keeps_a_concurrent_type_assignment_or_removal() {
+    for initially_typed in [false, true] {
+        let mut devices = Devices::with_rollback_journal(&NAMES);
+        let reference = devices.shared_ticket("Login");
+        let id = devices.workspaces[0].show_ticket(&reference).unwrap().id;
+        let (_, saved) = devices.remote_text(RemoteKind::Ticket, &id);
+        let chosen = "00000000-0000-4000-8000-000000000001";
+        let typed = saved.replacen("format: 1\n", "format: 25\n", 1).replacen(
+            "trashed: false\n",
+            &format!("type: \"{chosen}\"\ntrashed: false\n"),
+            1,
+        );
+        let concurrent = if initially_typed {
+            devices.hand_edit(RemoteKind::Ticket, &id, &typed);
+            devices.sync(0);
+            &saved
+        } else {
+            &typed
+        };
+        devices.remote.write_unseen_before_next_update(
+            &RemoteKey::new(RemoteKind::Ticket, &id),
+            concurrent.as_bytes(),
+        );
+        devices.workspaces[0]
+            .change_ticket(&reference, title("Sign in"))
+            .unwrap();
+
+        devices.sync(0);
+        devices.workspaces[0] = devices.desks.launched_again(NAMES[0]);
+        devices.sync(0);
+
+        let (_, synced) = devices.remote_text(RemoteKind::Ticket, &id);
+        assert_eq!(
+            synced.contains(&format!("type: \"{chosen}\"\n")),
+            !initially_typed,
+            "{synced}"
+        );
+        assert!(synced.contains("Sign in"), "{synced}");
+        assert_eq!(devices.sync(0).uploaded, 0);
+    }
+}
+
+#[test]
 fn a_replaced_change_is_merged_by_the_next_run_when_the_storage_could_not_be_asked_for_it() {
     let mut devices = devices();
     let reference = retitled_while_a_tag_slips_in(&mut devices);
@@ -1435,6 +1478,72 @@ fn a_displaced_paged_ticket_waits_for_its_missing_page_across_launches() {
         );
     }
     assert_eq!(devices.sync(0).uploaded, 0);
+}
+
+#[test]
+fn a_paged_ticket_with_a_workspace_status_keeps_its_format_25_type() {
+    let mut devices = devices();
+    let writer = &mut devices.workspaces[0];
+    writer
+        .add_workspace_status(
+            "Checking",
+            Status::InProgress,
+            ticketd_core::TicketTagColor::Teal,
+            None,
+        )
+        .unwrap();
+    let ticket = writer.create_ticket("Check the report").unwrap();
+    writer
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                project_status: Some("Checking".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let input = |value| EvidenceInput {
+        kind: EvidenceKind::Verification,
+        name: "Verification".into(),
+        value,
+        editing_agent: None,
+    };
+    let evidence = writer
+        .add_evidence(&ticket.reference, input("A".repeat(4_300_000)))
+        .unwrap();
+    devices.sync(0);
+    let (_, plain) = devices.remote_text(RemoteKind::Ticket, &ticket.id);
+    assert!(plain.contains("format: 21\n"));
+    let typed = plain.replacen("format: 21\n", "format: 25\n", 1).replacen(
+        "trashed: false\n",
+        "type: \"00000000-0000-4000-8000-000000000001\"\ntrashed: false\n",
+        1,
+    );
+    devices.hand_edit(RemoteKind::Ticket, &ticket.id, &typed);
+    devices.sync(0);
+    devices.workspaces[0]
+        .edit_evidence(
+            &ticket.reference,
+            &evidence.id,
+            input("B".repeat(4_300_000)),
+        )
+        .unwrap();
+    devices.sync(0);
+
+    let (_, paged) = devices.remote_text(RemoteKind::Ticket, &ticket.id);
+    assert!(paged.starts_with("---\nkind: ticket\nformat: 25\n---\n"));
+    devices.sync(1);
+    devices.workspaces[1]
+        .change_ticket(&ticket.reference, title("The report is checked"))
+        .unwrap();
+    devices.sync(1);
+    let (_, rewritten) = devices.remote_text(RemoteKind::Ticket, &ticket.id);
+    assert!(rewritten.starts_with("---\nkind: ticket\nformat: 25\n---\n"));
+    let read_back = devices.workspaces[1]
+        .show_ticket(&ticket.reference)
+        .unwrap();
+    assert_eq!(read_back.project_status.unwrap().name, "Checking");
+    assert_eq!(devices.sync(1).uploaded, 0);
 }
 
 #[test]

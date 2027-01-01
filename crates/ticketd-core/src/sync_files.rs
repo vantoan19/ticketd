@@ -1395,8 +1395,8 @@ fn expected(kind: Type) -> String {
         Type::FieldValues => {
             "fields by id or name with values: text in quotes, a number of at most 15 significant digits, true, or a list of options".into()
         }
-        Type::Guide => "a workflow guide GUID or \"trashed <GUID>\"".into(),
-        Type::ProjectGuide => "a workflow guide GUID, \"none\" or \"trashed <GUID>\"".into(),
+        Type::Guide => "an Agent guide GUID or \"trashed <GUID>\"".into(),
+        Type::ProjectGuide => "an Agent guide GUID, \"none\" or \"trashed <GUID>\"".into(),
         Type::DocumentRole => "workflow_guide, tickets, updates, documents, files, evidence, plans, whiteboards or today".into(),
         Type::AutomationHarness => {
             let options: Vec<_> = HARNESS_DESCRIPTORS
@@ -2385,6 +2385,15 @@ impl SyncRecord {
                 .filter(|(name, value)| unprojected_workflow_field(block, name, value))
                 .map(|(name, value)| (name.clone(), value.clone())),
         );
+    }
+
+    pub(crate) fn has_different_unstored_workflow_entries(&self, other: &Self) -> bool {
+        fn entries(record: &SyncRecord) -> impl Iterator<Item = (&String, &SyncValue)> {
+            record.fields.iter().filter(|(name, value)| {
+                unprojected_workflow_field(Block::Record(record.kind), name, value)
+            })
+        }
+        entries(self).ne(entries(other))
     }
 
     pub(crate) fn without_unstored_workflow_entries(&self) -> std::borrow::Cow<'_, Self> {

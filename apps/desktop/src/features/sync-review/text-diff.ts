@@ -199,25 +199,41 @@ export function diffLines(
     before: [],
     after: [],
   };
+  const addLine = (side: DiffLine[], parts: DiffPart[]) =>
+    side.push({ kind: "line", parts: parts.filter((part) => part.text) });
+  const wholeLine = (text: string): DiffPart[] => [{ text, changed: true }];
   const append = (side: DiffLine[], changed: string[], others: string[]) =>
     changed.forEach((line, index) => {
       const other = others[index];
-      const plain = literal ? line : plainLine(line);
-      const against = other === undefined || literal ? other : plainLine(other);
+      const plain = plainLine(line);
+      const against = other === undefined ? other : plainLine(other);
       // A line whose only change is its Markdown is marked whole, or nothing
       // on it would be.
       const parts =
         against === undefined || (against === plain && other !== line)
-          ? [{ text: plain, changed: true }]
-          : literal
-            ? diffWords(plain, against).before
-            : passage(plain, against);
-      side.push({ kind: "line", parts: parts.filter((part) => part.text) });
+          ? wholeLine(plain)
+          : passage(plain, against);
+      addLine(side, parts);
     });
   for (const run of alignLines(lines(before), lines(after))) {
     if (run.kind === "same") {
       sides.before.push(run);
       sides.after.push(run);
+    } else if (literal) {
+      const length = Math.max(run.before.length, run.after.length);
+      for (let index = 0; index < length; index++) {
+        const oldLine = run.before[index];
+        const newLine = run.after[index];
+        if (oldLine !== undefined && newLine !== undefined) {
+          const aligned = diffWords(oldLine, newLine);
+          addLine(sides.before, aligned.before);
+          addLine(sides.after, aligned.after);
+        } else if (oldLine !== undefined) {
+          addLine(sides.before, wholeLine(oldLine));
+        } else if (newLine !== undefined) {
+          addLine(sides.after, wholeLine(newLine));
+        }
+      }
     } else {
       append(sides.before, run.before, run.after);
       append(sides.after, run.after, run.before);

@@ -19,7 +19,6 @@ import { alignLines, diffLines } from "@/features/sync-review/text-diff";
 import { PreviewLoading } from "./PreviewState";
 import { PreviewStage } from "./PreviewStage";
 import { parseCsv, type CsvTable } from "./csv-table";
-import { useHistoricalPreview } from "./use-historical-preview";
 import type { Preview } from "./use-attachment-preview";
 import "./compare-file-versions.css";
 
@@ -39,20 +38,22 @@ function limitText(text: string) {
 }
 
 export function CompareFileVersions({
-  preview,
+  before,
+  now,
   pair,
   active = true,
   stageRef,
   toolbar,
+  onClose,
 }: {
-  preview: Preview;
+  before: Preview;
+  now: Preview;
   pair: FileVersionPair;
   active?: boolean;
   stageRef: RefObject<HTMLDivElement | null>;
   toolbar?: ReactNode;
+  onClose: () => void;
 }) {
-  const before = useHistoricalPreview(preview, pair.before, active);
-  const now = useHistoricalPreview(preview, pair.now, active);
   const failure = (!before.info && before.error) || (!now.info && now.error);
   return (
     <div
@@ -63,6 +64,7 @@ export function CompareFileVersions({
       tabIndex={0}
     >
       {toolbar && <div className="file-comparison-toolbar">{toolbar}</div>}
+      {now.info && now.error && <FailureState failure={now.error} />}
       {failure ? (
         <FailureState
           failure={failure}
@@ -98,12 +100,14 @@ export function CompareFileVersions({
             name={pair.before.label ?? pair.before.filename}
             preview={before}
             active={active}
+            onClose={onClose}
           />
           <PreviewSide
             label="Now"
             name={pair.now.filename}
             preview={now}
             active={active}
+            onClose={onClose}
           />
         </div>
       )}
@@ -116,11 +120,13 @@ function PreviewSide({
   name,
   preview,
   active,
+  onClose,
 }: {
   label: VersionSide;
   name: string;
   preview: Preview;
   active: boolean;
+  onClose: () => void;
 }) {
   const stage = useRef<HTMLDivElement>(null);
   return (
@@ -131,6 +137,7 @@ function PreviewSide({
         stageRef={stage}
         stageTabIndex={0}
         htmlPreviewActive={active}
+        onHtmlEscape={onClose}
         renaming={false}
         onReplace={undefined}
         onRestoreBackup={undefined}

@@ -51,6 +51,11 @@ export function AttachmentTabStage({
   const preview = useHistoricalPreview(current, historical, active);
   const comparing =
     comparison?.id === current.file?.id ? comparison : undefined;
+  const comparedBefore = useHistoricalPreview(
+    current,
+    comparing?.pair.before,
+    active,
+  );
   const comparedNow = useHistoricalPreview(
     current,
     comparing?.pair.now,
@@ -58,6 +63,10 @@ export function AttachmentTabStage({
   );
   const actionPreview = comparing ? comparedNow : preview;
   const { file, busy } = actionPreview;
+  const waitingForNow =
+    comparing !== undefined &&
+    (!actionPreview.info ||
+      file?.id !== `${comparing.id}~${comparing.pair.now.id}`);
   const managed =
     current.file?.kind === "local_snapshot" && !current.file.uploaded_copy;
   const root = useRef<HTMLDivElement>(null);
@@ -175,7 +184,9 @@ export function AttachmentTabStage({
               type="button"
               variant="ghost"
               size="compact"
-              disabled={busy || openBlocked(actionPreview) !== null}
+              disabled={
+                waitingForNow || busy || openBlocked(actionPreview) !== null
+              }
               onClick={() =>
                 void actionPreview.action("open the file", () =>
                   attachments.open(file.id),
@@ -188,7 +199,9 @@ export function AttachmentTabStage({
               type="button"
               variant="ghost"
               size="compact"
-              disabled={busy || storedBlocked(actionPreview) !== null}
+              disabled={
+                waitingForNow || busy || storedBlocked(actionPreview) !== null
+              }
               onClick={() => exportFile(actionPreview, file)}
             >
               Export…
@@ -226,9 +239,11 @@ export function AttachmentTabStage({
         {comparing && (
           <CompareFileVersions
             active={active}
-            preview={current}
+            before={comparedBefore}
+            now={comparedNow}
             pair={comparing.pair}
             stageRef={compareStage}
+            onClose={closeComparison}
           />
         )}
         {managed && current.file && history && (
@@ -237,6 +252,7 @@ export function AttachmentTabStage({
               key={current.file.id}
               id={current.file.id}
               attempt={current.attempt}
+              locator={current.file.locator}
               selected={historical?.id}
               onSelect={(revision) => {
                 if (current.file)
