@@ -5,23 +5,23 @@ import type { FileRevisionRef } from "./FileRevisionRef";
 /**
  * A comment as a message or a chapter holds it.
  */
-export type DesignTalkPin = { discussion_id: string, 
+export type DesignTalkPin = { discussion_id: string,
 /**
  * As they were sent.
  */
-words: string, 
+words: string,
 /**
  * Where it sits; none while only its words are here.
  */
-pinned: FileRevisionRef | null, resolved: boolean, 
+pinned: FileRevisionRef | null, resolved: boolean,
 /**
  * Its Discussion exists, so it can be opened and resolved.
  */
-shared: boolean, 
+shared: boolean,
 /**
  * The Agent's answer to this comment.
  */
-reply: string | null, 
+reply: string | null,
 /**
  * Said under it apart from that.
  */

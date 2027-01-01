@@ -4,7 +4,7 @@ import type { DesignWorkJob } from "./DesignWorkJob";
 /**
  * Every request that still runs or waits, and the latest one however it ended.
  */
-export type DesignWork = { 
+export type DesignWork = {
 /**
  * Oldest first.
  */

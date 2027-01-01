@@ -2,11 +2,11 @@
 import type { Answerer } from "./Answerer";
 import type { Continued } from "./Continued";
 
-export type DesignAnswerersView = { list: Array<Answerer>, default: string | null, 
+export type DesignAnswerersView = { list: Array<Answerer>, default: string | null,
 /**
  * The Chat that a new one continues.
  */
-continues: Continued | null, 
+continues: Continued | null,
 /**
  * Why the Chat that made the Design is not asked: the person chooses.
  */

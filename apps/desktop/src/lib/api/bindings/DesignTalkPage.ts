@@ -2,19 +2,19 @@
 import type { DesignTalkChapter } from "./DesignTalkChapter";
 import type { DesignTalkEntry } from "./DesignTalkEntry";
 
-export type DesignTalkPage = { 
+export type DesignTalkPage = {
 /**
  * Oldest first.
  */
-entries: Array<DesignTalkEntry>, 
+entries: Array<DesignTalkEntry>,
 /**
  * Where older entries begin; none where this page reaches the start.
  */
-before: string | null, 
+before: string | null,
 /**
  * Every version, oldest first.
  */
-chapters: Array<DesignTalkChapter>, 
+chapters: Array<DesignTalkChapter>,
 /**
  * How many comments and requests still wait for someone.
  */

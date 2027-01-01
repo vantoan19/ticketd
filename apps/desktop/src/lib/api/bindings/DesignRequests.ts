@@ -6,16 +6,16 @@ import type { DesignRequest } from "./DesignRequest";
 /**
  * The Sends of one Design, oldest first.
  */
-export type DesignRequests = { requests: Array<DesignRequest>, 
+export type DesignRequests = { requests: Array<DesignRequest>,
 /**
  * An Agent has a request under way or is writing a version: a Send leaves the
  * person's edits by hand in their draft.
  */
-at_work: boolean, 
+at_work: boolean,
 /**
  * The Chat that made the current version, while it is on this computer.
  */
-maker: ArtifactOriginChat | null, 
+maker: ArtifactOriginChat | null,
 /**
  * Oldest first.
  */

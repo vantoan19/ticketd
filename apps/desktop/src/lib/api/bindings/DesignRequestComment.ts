@@ -3,7 +3,7 @@
 /**
  * One comment of a request, and the reply it has.
  */
-export type DesignRequestComment = { discussion_id: string, reply_entry_id: string | null, 
+export type DesignRequestComment = { discussion_id: string, reply_entry_id: string | null,
 /**
  * The reply is the turn's general answer: this comment got none of its own.
  */

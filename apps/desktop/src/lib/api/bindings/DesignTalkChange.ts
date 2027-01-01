@@ -4,11 +4,11 @@ import type { DesignTalkScreen } from "./DesignTalkScreen";
 /**
  * The version an answer led to.
  */
-export type DesignTalkChange = { version_id: string, number: number, before_version_id: string | null, 
+export type DesignTalkChange = { version_id: string, number: number, before_version_id: string | null,
 /**
  * The first screens it changed or added.
  */
-screens: Array<DesignTalkScreen>, 
+screens: Array<DesignTalkScreen>,
 /**
  * How many more there are.
  */

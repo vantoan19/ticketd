@@ -6,27 +6,27 @@ import type { CombineSide } from "./CombineSide";
 /**
  * What unfinished work and the version that is current make together.
  */
-export type ArtifactCombined = { current_version_id: string, current_number: number, 
+export type ArtifactCombined = { current_version_id: string, current_number: number,
 /**
  * Who saved current; absent when the person did.
  */
-current_agent: string | null, starting_number: number, 
+current_agent: string | null, starting_number: number,
 /**
  * Names these exact contents. A save says which candidate it saw.
  */
-candidate: string, 
+candidate: string,
 /**
  * What both changed, decided or not.
  */
-choices: Array<CombineChoice>, 
+choices: Array<CombineChoice>,
 /**
  * The names of the files whose File was removed.
  */
-removed: Array<string>, 
+removed: Array<string>,
 /**
  * The list of screens of the candidate.
  */
-design: ArtifactDesign, 
+design: ArtifactDesign,
 /**
  * The screens and states that are exactly one side's.
  */

@@ -4,27 +4,27 @@ import type { FileRevisionRef } from "./FileRevisionRef";
 /**
  * One design question, as its Discussion holds it.
  */
-export type DesignQuestion = { discussion_id: string, artifact_id: string, 
+export type DesignQuestion = { discussion_id: string, artifact_id: string,
 /**
  * The Design's title.
  */
-title: string, question: string, answers: Array<string>, 
+title: string, question: string, answers: Array<string>,
 /**
  * The Agent's name.
  */
-asked_by: string, asked_at: string, 
+asked_by: string, asked_at: string,
 /**
  * Not yet answered or closed.
  */
-open: boolean, 
+open: boolean,
 /**
  * Where it sits.
  */
-pinned: FileRevisionRef | null, 
+pinned: FileRevisionRef | null,
 /**
  * The Chat that asked, where it is on this computer and can still be answered.
  */
-chat_id: string | null, 
+chat_id: string | null,
 /**
  * The saved Agent that asked; none for the Chat's own Harness or an unknown Chat.
  */

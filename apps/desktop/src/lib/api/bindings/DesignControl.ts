@@ -2,23 +2,23 @@
 import type { DesignControlChoice } from "./DesignControlChoice";
 import type { DesignControlKind } from "./DesignControlKind";
 
-export type DesignControl = { id: string, title: string, 
+export type DesignControl = { id: string, title: string,
 /**
  * The screen or state it belongs to.
  */
-screen: string, 
+screen: string,
 /**
  * What a person calls the part it changes, such as "Pay button".
  */
-part: string, 
+part: string,
 /**
  * The custom property of the screen's page, such as `--pay-height`.
  */
-variable: string, kind: DesignControlKind, 
+variable: string, kind: DesignControlKind,
 /**
  * The limits of a length or a number.
  */
-min: number | null, max: number | null, step: number | null, 
+min: number | null, max: number | null, step: number | null,
 /**
  * The colors or words to choose from.
  */

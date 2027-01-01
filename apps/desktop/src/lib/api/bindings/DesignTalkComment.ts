@@ -2,7 +2,7 @@
 import type { DesignQuestion } from "./DesignQuestion";
 import type { DesignTalkPin } from "./DesignTalkPin";
 
-export type DesignTalkComment = { pin: DesignTalkPin, 
+export type DesignTalkComment = { pin: DesignTalkPin,
 /**
  * The Agent that wrote it; none for the person.
  */

@@ -4,27 +4,27 @@ import type { CombineSide } from "./CombineSide";
 /**
  * Something both sides changed differently.
  */
-export type CombineChoice = { 
+export type CombineChoice = {
 /**
  * The same while both sides say the same, so that a decision outlives a newer save.
  */
-id: string, 
+id: string,
 /**
  * The screens it shows on; empty when it is not about one screen.
  */
-screens: Array<string>, 
+screens: Array<string>,
 /**
  * What a person calls them, or the entry or file in question.
  */
-title: string, 
+title: string,
 /**
  * Such as `text`, `picture`, `screen` or a field of the list.
  */
-subject: string, 
+subject: string,
 /**
  * The words in question.
  */
-yours: string, theirs: string, 
+yours: string, theirs: string,
 /**
  * False where that side's File was removed.
  */

@@ -3,7 +3,7 @@
 /**
  * What a request led to.
  */
-export type DesignRequestResult = { 
+export type DesignRequestResult = {
 /**
  * None where nothing changed.
  */

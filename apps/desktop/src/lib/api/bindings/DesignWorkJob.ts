@@ -5,47 +5,47 @@ import type { ChatTurnState } from "./ChatTurnState";
 /**
  * One request from a Design, or writing that no request started.
  */
-export type DesignWorkJob = { chat_id: string, 
+export type DesignWorkJob = { chat_id: string,
 /**
  * Absent where a Chat writes a version that nobody asked for on the Design.
  */
-request_id: string | null, message_id: string | null, 
+request_id: string | null, message_id: string | null,
 /**
  * The saved Agent asked; absent for the Chat's own harness.
  */
-agent_id: string | null, state: AgentRequestState, 
+agent_id: string | null, state: AgentRequestState,
 /**
  * The turn that answers it now: after Continue, the later one.
  */
-turn_id: string | null, 
+turn_id: string | null,
 /**
  * When that turn started.
  */
-since: string | null, 
+since: string | null,
 /**
  * How that turn stands: failed, cut off, or contact with it lost.
  */
-turn_state: ChatTurnState | null, 
+turn_state: ChatTurnState | null,
 /**
  * The comments it carries, by Discussion.
  */
-comments: Array<string>, 
+comments: Array<string>,
 /**
  * The words of the comments it carries.
  */
-words: Array<string>, 
+words: Array<string>,
 /**
  * Something of it can be sent again.
  */
-again: boolean, 
+again: boolean,
 /**
  * The screens and states it is about. Empty where that cannot be known.
  */
-screens: Array<string>, 
+screens: Array<string>,
 /**
  * The new and changed screens of its unfinished version.
  */
-handed: Array<string>, attempt_id: string | null, 
+handed: Array<string>, attempt_id: string | null,
 /**
  * The stopped turn left work behind.
  */
@@ -53,7 +53,7 @@ kept: boolean,
 /**
  * It ended with its result, and no version was added.
  */
-unchanged: boolean, 
+unchanged: boolean,
 /**
  * The last words of the turn that ended without a new version.
  */

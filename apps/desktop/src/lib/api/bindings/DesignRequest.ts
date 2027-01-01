@@ -6,31 +6,31 @@ import type { DesignRequestResult } from "./DesignRequestResult";
 /**
  * One Send from a Design as it stands.
  */
-export type DesignRequest = { request_id: string, chat_id: string, message_id: string, version_id: string, state: AgentRequestState, 
+export type DesignRequest = { request_id: string, chat_id: string, message_id: string, version_id: string, state: AgentRequestState,
 /**
  * It waits in a paused queue.
  */
-paused: boolean, result: DesignRequestResult | null, 
+paused: boolean, result: DesignRequestResult | null,
 /**
  * The number of the unfinished version that waits for the person to decide.
  */
-waiting_version: number | null, comments: Array<DesignRequestComment>, 
+waiting_version: number | null, comments: Array<DesignRequestComment>,
 /**
  * Something of it can be sent again.
  */
-again: boolean, 
+again: boolean,
 /**
  * Typed on the canvas, without comments.
  */
-ask: boolean, 
+ask: boolean,
 /**
  * The saved Agent's or the harness's name.
  */
-answered_by: string, 
+answered_by: string,
 /**
  * The harness that answers, for its mark.
  */
-harness: string, agent_id: string | null, 
+harness: string, agent_id: string | null,
 /**
  * What was said to typed words that led to no version.
  */

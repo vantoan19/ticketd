@@ -2,23 +2,23 @@
 import type { DesignQuestion } from "./DesignQuestion";
 import type { DesignTalkChange } from "./DesignTalkChange";
 
-export type DesignTalkAnswer = { by: string, 
+export type DesignTalkAnswer = { by: string,
 /**
  * When its turn ended, the time the Chat shows for it.
  */
-at: string | null, 
+at: string | null,
 /**
  * The saved Agent that answers; none for the Chat's own harness.
  */
-agent_id: string | null, 
+agent_id: string | null,
 /**
  * The harness that answers, for its mark.
  */
-harness: string, 
+harness: string,
 /**
  * The last words of the turn.
  */
-text: string | null, change: DesignTalkChange | null, 
+text: string | null, change: DesignTalkChange | null,
 /**
  * The stopped turn left unfinished work behind.
  */

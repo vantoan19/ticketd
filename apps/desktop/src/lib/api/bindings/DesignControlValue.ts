@@ -3,15 +3,15 @@
 /**
  * What one control finds in its screen's page.
  */
-export type DesignControlValue = { id: string, 
+export type DesignControlValue = { id: string,
 /**
  * The page of the screen.
  */
-file: string, 
+file: string,
 /**
  * Of that page as the version has it.
  */
-digest: string, 
+digest: string,
 /**
  * As the file writes it; absent when the property is not there to change.
  */
