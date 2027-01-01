@@ -1261,7 +1261,12 @@ fn renaming_a_ticket_keeps_a_concurrent_type_assignment_or_removal() {
         let reference = devices.shared_ticket("Login");
         let id = devices.workspaces[0].show_ticket(&reference).unwrap().id;
         let (_, saved) = devices.remote_text(RemoteKind::Ticket, &id);
-        let chosen = "00000000-0000-4000-8000-000000000001";
+        let chosen = super::ticket_type_sync::create_type(
+            &mut devices.workspaces[0],
+            "Bug",
+            ticketd_core::TypeEntries::default(),
+        );
+        devices.sync(0);
         let typed = saved.replacen("format: 1\n", "format: 25\n", 1).replacen(
             "trashed: false\n",
             &format!("type: \"{chosen}\"\ntrashed: false\n"),
@@ -1511,12 +1516,17 @@ fn a_paged_ticket_with_a_workspace_status_keeps_its_format_25_type() {
     let evidence = writer
         .add_evidence(&ticket.reference, input("A".repeat(4_300_000)))
         .unwrap();
+    let chosen = super::ticket_type_sync::create_type(
+        &mut devices.workspaces[0],
+        "Bug",
+        ticketd_core::TypeEntries::default(),
+    );
     devices.sync(0);
     let (_, plain) = devices.remote_text(RemoteKind::Ticket, &ticket.id);
     assert!(plain.contains("format: 21\n"));
     let typed = plain.replacen("format: 21\n", "format: 25\n", 1).replacen(
         "trashed: false\n",
-        "type: \"00000000-0000-4000-8000-000000000001\"\ntrashed: false\n",
+        &format!("type: \"{chosen}\"\ntrashed: false\n"),
         1,
     );
     devices.hand_edit(RemoteKind::Ticket, &ticket.id, &typed);
