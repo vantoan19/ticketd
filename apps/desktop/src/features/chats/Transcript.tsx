@@ -2565,19 +2565,6 @@ const TurnView = memo(function TurnView({
       />
     </Fragment>
   );
-  const openCommitDiff = useCallback(
-    (target: { path: string; title: string; toolId?: string }) => {
-      if (!actions.openPreview) return;
-      const title = target.title.split(/[/\\]/).at(-1) || target.title;
-      actions.openPreview({
-        kind: "diff",
-        path: target.path,
-        title,
-        ...(target.toolId !== undefined ? { toolId: target.toolId } : {}),
-      });
-    },
-    [actions],
-  );
   const artifactCards = (
     <TurnArtifactCards
       chatId={chatId}
@@ -2650,7 +2637,16 @@ const TurnView = memo(function TurnView({
       chat={chat}
       turn={turn}
       {...(actions.openPreview !== undefined && {
-        onOpenDiff: openCommitDiff,
+        onOpenCommit: (commit, opener) =>
+          actions.openPreview?.(
+            {
+              kind: "turn-changes",
+              title: `Commit ${commit.shortSha}`,
+              scope: `commit:${commit.sha}`,
+              comparison: `commit:${commit.sha}`,
+            },
+            opener,
+          ),
       })}
       {...(resultsStretch !== undefined && {
         onDisclosureChange: (key, expanded) => {

@@ -1,11 +1,19 @@
-import { useContext, useLayoutEffect, useRef, type ReactNode } from "react";
-import { IconButton } from "@/components/ui/icon-button";
-import { File } from "@/lib/icons";
-import { CurrentFileOpener, openFileLineTarget } from "./chat-file-tabs";
+import {
+  useContext,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { plural } from "@/lib/format";
+import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
+import { ChevronDown, ChevronRight, File } from "@/lib/icons";
 import { diffWords, type DiffPart } from "@/features/sync-review/text-diff";
 import { commandMayHaveChangedFiles } from "./chat-git";
 import { PathText } from "./FileName";
+import { CurrentFileOpener, openFileLineTarget } from "./chat-file-tabs";
 import type { ChatFileDiff, TurnChanges } from "./client";
 
 type Hunk = ChatFileDiff["hunks"][number];
@@ -102,22 +110,36 @@ export function TurnChangesStage({
   changes,
   path,
   jumpId,
+  onShowUncommitted,
+  allowCurrentFile = true,
 }: {
   changes: TurnChanges;
   path: string | undefined;
   jumpId: number | undefined;
+  onShowUncommitted?: (() => void) | undefined;
+  allowCurrentFile?: boolean;
 }) {
   const target = useRef<HTMLHeadingElement>(null);
   const open = useContext(CurrentFileOpener);
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
+  const stageId = useId();
+  const repositoryComparison =
+    changes.selected &&
+    !changes.selected.startsWith("turn:") &&
+    changes.selected !== "chat";
+  const hasTarget =
+    path !== undefined &&
+    changes.files.some((file) => file.paths.includes(path));
   useLayoutEffect(() => {
-    if (path === undefined || jumpId === undefined) return;
+    if (!hasTarget || jumpId === undefined) return;
     target.current?.scrollIntoView?.({ block: "start" });
     target.current?.focus({ preventScroll: true });
-  }, [changes, path, jumpId]);
+  }, [hasTarget, path, jumpId]);
 
   return (
     <div
-      className="attachment-preview-stage q-scroll min-h-0 min-w-0 flex-1 overflow-auto bg-(--surface)"
+      className="attachment-preview-stage diff-review-scroller q-scroll min-h-0 min-w-0 flex-1 overflow-auto"
+      data-variant="chat"
       role="region"
       aria-label="Recorded file changes"
       tabIndex={0}
@@ -125,84 +147,131 @@ export function TurnChangesStage({
       {changes.commands.some(commandMayHaveChangedFiles) && (
         <p className="border-b px-3 py-2 text-muted-foreground">
           A command may have changed more files.
+          {onShowUncommitted && (
+            <Button
+              type="button"
+              variant="link"
+              size="inline"
+              onClick={onShowUncommitted}
+            >
+              See everything not committed
+            </Button>
+          )}
         </p>
       )}
       {changes.incomplete && (
         <p className="border-b px-3 py-2 text-muted-foreground">
-          Some file paths were not recorded.
+          {repositoryComparison
+            ? "Some changes could not be shown."
+            : "Some file paths were not recorded."}
         </p>
       )}
-      {changes.files.length === 0 && (
+      {!changes.incomplete && changes.files.length === 0 && (
         <p className="p-4 text-muted-foreground">
-          No file changes were recorded.
+          No file changes in this comparison.
         </p>
       )}
-      {changes.files.map((file, index) => (
-        <section key={index} className="border-b">
-          <div className="sticky top-0 z-10 flex items-center gap-2 border-y bg-(--surface) px-3 py-2">
-            <h3
-              ref={
-                path !== undefined && file.paths.includes(path)
-                  ? target
-                  : undefined
-              }
-              tabIndex={-1}
-              className="min-w-0 flex-1 font-mono wrap-anywhere focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              <PathText path={file.path} />
-            </h3>
-            {open && file.diffs.at(-1)?.change !== "deleted" && (
+      {changes.files.map((file, index) => {
+        const key = file.anchor ?? file.path;
+        const collapsed = folded.has(key);
+        const bodyId = `${stageId}-${index}`;
+        return (
+          <section key={key} className="border-b">
+            <div className="sticky top-0 z-10 flex items-center gap-1 border-y bg-(--recessed) px-3 py-2">
               <IconButton
+                type="button"
+                variant="ghost"
                 size="icon-compact"
-                label={`Open current file ${file.path}`}
-                onClick={(event) =>
-                  openFileLineTarget(
-                    file.path,
-                    undefined,
-                    open,
-                    event.currentTarget,
-                    event.nativeEvent,
-                  )
+                label={`${collapsed ? "Unfold" : "Fold"} ${file.path}`}
+                aria-expanded={!collapsed}
+                aria-controls={bodyId}
+                onClick={() =>
+                  setFolded((previous) => {
+                    const next = new Set(previous);
+                    if (next.has(key)) next.delete(key);
+                    else next.add(key);
+                    return next;
+                  })
                 }
               >
-                <File aria-hidden />
+                {collapsed ? <ChevronRight /> : <ChevronDown />}
               </IconButton>
-            )}
-          </div>
-          {file.from && (
-            <p className="px-3 py-1 text-muted-foreground">
-              Moved from {file.from}
-            </p>
-          )}
-          {file.incomplete && (
-            <p className="px-3 py-1 text-muted-foreground">
-              {file.diffs.length
-                ? "Some edits could not be joined. Recorded changes are shown separately."
-                : "The edit contents were not recorded."}
-            </p>
-          )}
-          {file.diffs.map((diff, patchIndex) => (
-            <div
-              key={patchIndex}
-              className="wrap-anywhere font-mono text-(length:--text-code) leading-(--text-ui-line)"
-            >
-              {diff.binary ? (
-                <p className="px-3 py-1 text-muted-foreground">
-                  Binary file changed.
-                </p>
-              ) : !diff.hunks.length ? (
-                <p className="px-3 py-1 text-muted-foreground">
-                  No textual changes.
-                </p>
-              ) : (
-                diff.hunks.map((hunk, hunkIndex) => (
-                  <HunkLines key={hunkIndex} hunk={hunk} />
-                ))
-              )}
+              <h3
+                ref={
+                  path !== undefined && file.paths.includes(path)
+                    ? target
+                    : undefined
+                }
+                tabIndex={-1}
+                className="min-w-0 flex-1 font-mono wrap-anywhere focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <PathText path={file.path} />
+              </h3>
+              {allowCurrentFile &&
+                open &&
+                file.diffs.at(-1)?.change !== "deleted" && (
+                  <IconButton
+                    size="icon-compact"
+                    label={`Open current file ${file.path}`}
+                    onClick={(event) =>
+                      openFileLineTarget(
+                        file.path,
+                        undefined,
+                        open,
+                        event.currentTarget,
+                        event.nativeEvent,
+                      )
+                    }
+                  >
+                    <File aria-hidden />
+                  </IconButton>
+                )}
             </div>
-          ))}
-        </section>
-      ))}
+            {file.changed_again && (
+              <p className="px-3 py-1 text-muted-foreground">
+                Changed again in a later Turn
+              </p>
+            )}
+            {file.from && (
+              <p className="px-3 py-1 text-muted-foreground">
+                Moved from {file.from}
+              </p>
+            )}
+            {file.incomplete && (
+              <p className="px-3 py-1 text-muted-foreground">
+                {repositoryComparison
+                  ? "File contents are unavailable for this comparison."
+                  : file.diffs.length
+                    ? "Some edits could not be joined. Recorded changes are shown separately."
+                    : "The edit contents were not recorded."}
+              </p>
+            )}
+            <div id={bodyId} hidden={collapsed}>
+              {!collapsed &&
+                file.diffs.map((diff, patchIndex) => (
+                  <div
+                    key={patchIndex}
+                    className="wrap-anywhere font-mono text-(length:--text-code) leading-(--text-ui-line)"
+                  >
+                    {diff.binary ? (
+                      <p className="px-3 py-1 text-muted-foreground">
+                        Binary file changed.
+                      </p>
+                    ) : !diff.hunks.length ? (
+                      <p className="px-3 py-1 text-muted-foreground">
+                        No textual changes.
+                      </p>
+                    ) : (
+                      diff.hunks.map((hunk, hunkIndex) => (
+                        <HunkLines key={hunkIndex} hunk={hunk} />
+                      ))
+                    )}
+                  </div>
+                ))}
+            </div>
+          </section>
+        );
+      })}
     </div>
   );
 }

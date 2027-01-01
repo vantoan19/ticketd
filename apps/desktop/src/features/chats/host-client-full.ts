@@ -746,9 +746,13 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
           ...(toolId !== undefined && { toolId }),
         }),
       ),
-    turnChanges: async (id, toolId) =>
+    turnChanges: async (id, toolId, scope) =>
       turnChangesSchema.parse(
-        await call("chat_turn_changes", { chatId: id, toolId }),
+        await call("chat_turn_changes", { chatId: id, toolId, scope }),
+      ),
+    ticketCommitChanges: async (ticketId, evidenceId) =>
+      turnChangesSchema.parse(
+        await call("ticket_commit_changes", { ticketId, evidenceId }),
       ),
     stepOutput: async (id, toolId) =>
       z

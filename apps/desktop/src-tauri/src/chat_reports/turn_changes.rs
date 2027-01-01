@@ -1,13 +1,16 @@
 //! Projects Turn evidence already admitted to the Chat. Recorded paths are labels.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use serde::Serialize;
 use ticketd_chat_host::{
     FileTargets, RunAction, StepAction, StepOutcomeOverride, ToolEvidence, read_tool_patches,
     read_tool_steps,
 };
-use ticketd_core::{Chat, ChatFileDiff, ChatPatch, ChatTool, ChatToolState, recorded_diffs};
+use ticketd_core::{
+    Chat, ChatFileDiff, ChatGitComparison, ChatPatch, ChatTool, ChatToolState, Error, GitChanges,
+    GitComparisonScope, recorded_diffs,
+};
 
 use super::{FILES_RECORD_NAME, FilesRecord, absolute, records};
 
@@ -16,15 +19,27 @@ pub struct TurnChangesView {
     files: Vec<TurnChangeFile>,
     commands: Vec<Option<String>>,
     incomplete: bool,
+    choices: Vec<ComparisonChoice>,
+    selected: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ComparisonChoice {
+    pub id: String,
+    pub label: String,
 }
 
 #[derive(Debug, Default, Serialize)]
 struct TurnChangeFile {
     path: String,
     paths: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    anchor: Option<String>,
     from: Option<String>,
     incomplete: bool,
     diffs: Vec<ChatFileDiff>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    changed_again: bool,
 }
 
 #[derive(Default)]
@@ -59,6 +74,7 @@ fn file_index(
     by_path: &mut BTreeMap<String, usize>,
     folder: &str,
     path: &str,
+    step: &str,
 ) -> usize {
     let key = path_key(folder, path);
     let index = *by_path.entry(key).or_insert_with(|| {
@@ -66,6 +82,7 @@ fn file_index(
         files.push(FileHistory {
             file: TurnChangeFile {
                 path: path.to_owned(),
+                anchor: Some(format!("{step}:{path}")),
                 ..Default::default()
             },
             ..Default::default()
@@ -83,23 +100,27 @@ fn file_index(
     index
 }
 
-pub fn turn_changes(chat: &Chat, steps: &[ChatTool]) -> TurnChangesView {
+fn turn_changes(chat: &Chat, steps: &[&ChatTool]) -> TurnChangesView {
     let folder = &chat.execution_folder;
     let mut files = Vec::new();
     let mut by_path = BTreeMap::new();
     let mut commands = BTreeSet::new();
     let mut incomplete = false;
-    let mut report = None;
     for tool in steps {
-        if let Some(files) =
+        if let Some(report) =
             records::read::<FilesRecord>(&tool.name, FILES_RECORD_NAME, &tool.input)
         {
-            report = Some(files);
+            for file in report.files {
+                let index = file_index(&mut files, &mut by_path, folder, &file.path, &tool.id);
+                if !file.confirmed {
+                    files[index].edits.push(None);
+                }
+            }
             continue;
         }
         let mut patched = BTreeSet::new();
         for patch in read_tool_patches(&chat.harness, tool) {
-            let index = file_index(&mut files, &mut by_path, folder, &patch.path);
+            let index = file_index(&mut files, &mut by_path, folder, &patch.path, &tool.id);
             if let ChatPatch::Renamed { to, .. } = &patch.change {
                 let old_key = path_key(folder, &patch.path);
                 let new_key = path_key(folder, to);
@@ -110,7 +131,7 @@ pub fn turn_changes(chat: &Chat, steps: &[ChatTool]) -> TurnChangesView {
                     }
                     by_path.remove(&old_key);
                     by_path.insert(new_key, index);
-                    file_index(&mut files, &mut by_path, folder, to);
+                    file_index(&mut files, &mut by_path, folder, to, &tool.id);
                     let file = &mut files[index].file;
                     file.from.get_or_insert_with(|| file.path.clone());
                     file.path.clone_from(to);
@@ -166,21 +187,12 @@ pub fn turn_changes(chat: &Chat, steps: &[ChatTool]) -> TurnChangesView {
             };
             for path in targets {
                 if !patched.contains(&path_key(folder, &path)) {
-                    let index = file_index(&mut files, &mut by_path, folder, &path);
+                    let index = file_index(&mut files, &mut by_path, folder, &path, &tool.id);
                     files[index].edits.push(None);
                 }
             }
         }
     }
-    if let Some(report) = report {
-        for file in report.files {
-            let index = file_index(&mut files, &mut by_path, folder, &file.path);
-            if !file.confirmed {
-                files[index].edits.push(None);
-            }
-        }
-    }
-
     TurnChangesView {
         files: files
             .into_iter()
@@ -205,5 +217,175 @@ pub fn turn_changes(chat: &Chat, steps: &[ChatTool]) -> TurnChangesView {
             .collect(),
         commands: commands.into_iter().collect(),
         incomplete,
+        choices: Vec::new(),
+        selected: String::new(),
+    }
+}
+
+fn same_turn(left: &ChatTool, right: &ChatTool) -> bool {
+    left.id == right.id || (left.turn_id.is_some() && left.turn_id == right.turn_id)
+}
+
+pub fn comparison(
+    chat: &Chat,
+    steps: &[ChatTool],
+    tool_id: Option<&str>,
+    scope: Option<&str>,
+) -> Result<TurnChangesView, Error> {
+    let source = tool_id
+        .map(|id| {
+            steps
+                .iter()
+                .find(|step| step.id == id)
+                .ok_or_else(|| Error::Chat("This Step could not be found in the Chat.".into()))
+        })
+        .transpose()?;
+    let mut turns: Vec<&ChatTool> = Vec::new();
+    let mut seen = HashSet::new();
+    for step in steps {
+        if seen.insert((step.turn_id.as_deref().unwrap_or(&step.id), &step.owner)) {
+            turns.push(step);
+        }
+    }
+    let latest = turns.last().copied();
+    let selected_turn = source
+        .and_then(|step| {
+            turns
+                .iter()
+                .copied()
+                .find(|turn| same_turn(turn, step) && turn.owner == step.owner)
+        })
+        .or(latest);
+    let default =
+        selected_turn.map_or_else(|| "chat".to_owned(), |step| format!("turn:{}", step.id));
+    let selected = scope.unwrap_or(&default);
+    let mut choices: Vec<ComparisonChoice> = turns
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(index, step)| {
+            let label = if chat
+                .active_turn
+                .as_ref()
+                .is_some_and(|active| step.turn_id.as_deref() == Some(&active.id))
+            {
+                "This Turn".to_owned()
+            } else if latest.is_some_and(|last| last.id == step.id) {
+                "Last Turn".to_owned()
+            } else {
+                format!("Turn {}", index + 1)
+            };
+            ComparisonChoice {
+                id: format!("turn:{}", step.id),
+                label,
+            }
+        })
+        .collect();
+    choices.push(ComparisonChoice {
+        id: "chat".into(),
+        label: "Whole Chat".into(),
+    });
+    let git = ChatGitComparison::open(std::path::Path::new(&chat.execution_folder));
+    if let Ok(Some(git)) = &git {
+        choices.push(ComparisonChoice {
+            id: "uncommitted".into(),
+            label: "Not committed".into(),
+        });
+        if let Ok(Some(base)) = git.branch_base() {
+            choices.push(ComparisonChoice {
+                id: "branch".into(),
+                label: format!("Branch · {}", base.label),
+            });
+        }
+        for commit in git.commits().unwrap_or_default() {
+            choices.push(ComparisonChoice {
+                label: format!("{} · {}", &commit.id[..7], commit.subject),
+                id: format!("commit:{}", commit.id),
+            });
+        }
+    }
+
+    let mut changes = if selected == "chat" {
+        turn_changes(chat, &steps.iter().collect::<Vec<_>>())
+    } else if let Some(id) = selected.strip_prefix("turn:") {
+        let step = turns
+            .iter()
+            .copied()
+            .find(|turn| turn.id == id)
+            .ok_or_else(|| Error::Chat("This Turn is no longer available.".into()))?;
+        let selected_steps = steps
+            .iter()
+            .filter(|other| same_turn(step, other) && step.owner == other.owner)
+            .collect::<Vec<_>>();
+        let mut changes = turn_changes(chat, &selected_steps);
+        let later_steps = steps
+            .iter()
+            .filter(|other| other.position > step.position && !same_turn(step, other))
+            .collect::<Vec<_>>();
+        if !changes.files.is_empty() && !later_steps.is_empty() {
+            let later = turn_changes(chat, &later_steps);
+            let paths = later
+                .files
+                .iter()
+                .flat_map(|file| &file.paths)
+                .map(|path| path_key(&chat.execution_folder, path))
+                .collect::<BTreeSet<_>>();
+            for file in &mut changes.files {
+                file.changed_again = file
+                    .paths
+                    .iter()
+                    .any(|path| paths.contains(&path_key(&chat.execution_folder, path)));
+            }
+        }
+        changes
+    } else {
+        let git =
+            git?.ok_or_else(|| Error::Chat("The Chat's Git repository is unavailable.".into()))?;
+        let scope = match selected {
+            "uncommitted" => GitComparisonScope::Uncommitted,
+            "branch" => GitComparisonScope::Branch,
+            _ => GitComparisonScope::Commit(
+                selected
+                    .strip_prefix("commit:")
+                    .ok_or_else(|| Error::Chat("Unknown comparison.".into()))?,
+            ),
+        };
+        from_git(git.read(scope)?, &chat.execution_folder)
+    };
+    if !choices.iter().any(|choice| choice.id == selected)
+        && let Some(id) = selected.strip_prefix("commit:")
+    {
+        choices.push(ComparisonChoice {
+            id: selected.to_owned(),
+            label: format!("Commit {id}"),
+        });
+    }
+    changes.choices = choices;
+    changes.selected = selected.to_owned();
+    Ok(changes)
+}
+
+pub fn from_git(changes: GitChanges, folder: &str) -> TurnChangesView {
+    TurnChangesView {
+        files: changes
+            .files
+            .into_iter()
+            .map(|file| {
+                let path = file.path;
+                TurnChangeFile {
+                    paths: vec![path.clone(), absolute(&path, folder)],
+                    path,
+                    anchor: None,
+                    incomplete: file.diff.is_none(),
+                    diffs: file.diff.into_iter().collect(),
+                    from: file.from,
+                    changed_again: false,
+                }
+            })
+            .collect(),
+        commands: Vec::new(),
+        incomplete: changes.incomplete,
+        choices: Vec::new(),
+        selected: "commit".to_owned(),
     }
 }

@@ -12,6 +12,11 @@
   font-variant-numeric: tabular-nums;
 }
 
+.attachment-preview-stage.diff-review-scroller[data-variant="chat"] {
+  gap: 0;
+  background: var(--surface);
+}
+
 .diff-review-scroller[data-variant="chat"] .diff-hunk-header {
   background: transparent;
   color: var(--muted-foreground);

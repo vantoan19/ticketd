@@ -1229,9 +1229,21 @@ pub fn chat_read_step_picture(
 pub fn chat_turn_changes(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
-    tool_id: String,
+    tool_id: Option<String>,
+    scope: Option<String>,
 ) -> Outcome<crate::chat_reports::TurnChangesView> {
-    bridge.chats.turn_changes(&chat_id, &tool_id)
+    bridge
+        .chats
+        .turn_changes(&chat_id, tool_id.as_deref(), scope.as_deref())
+}
+
+#[tauri::command]
+pub fn ticket_commit_changes(
+    bridge: State<'_, ChatBridge>,
+    ticket_id: String,
+    evidence_id: String,
+) -> Outcome<crate::chat_reports::TurnChangesView> {
+    bridge.chats.ticket_commit_changes(&ticket_id, &evidence_id)
 }
 
 #[tauri::command]
@@ -2199,6 +2211,7 @@ command_family![
     chat_preview_clicked_file: blocking,
     chat_file_diff: blocking,
     chat_turn_changes: blocking,
+    ticket_commit_changes: blocking,
     chat_open_folder: blocking,
     chat_git_status: blocking,
     chat_git_commit: blocking,

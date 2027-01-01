@@ -234,8 +234,8 @@ mod files;
 mod receipt;
 pub use files::{
     ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind, ChatFilePatch,
-    ChatLocalFilePreview, ChatPatch, CheckedChatFile, ClickedChatFileConsent, checked_chat_file,
-    preview_clicked_chat_file, recorded_diffs,
+    ChatGitComparison, ChatLocalFilePreview, ChatPatch, CheckedChatFile, ClickedChatFileConsent,
+    GitChanges, GitComparisonScope, checked_chat_file, preview_clicked_chat_file, recorded_diffs,
 };
 pub(crate) use receipt::{record_note_write, register_receipt_timestamp, writer};
 
@@ -7536,6 +7536,19 @@ impl Workspace {
                 params![chat_id, turn_id, source.owner.column()],
                 tool_from_row,
             )?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// The Chat's ordered Step evidence, without the potentially large command output.
+    pub fn chat_comparison_steps(&self, chat_id: &str) -> Result<Vec<ChatTool>, Error> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT id, position, turn_id, name, input, state, NULL, 0, started_at, sub_agent_id
+             FROM chat_tools WHERE chat_id = ?1
+               AND position >= COALESCE((SELECT position FROM chat_turns WHERE id = turn_id), 0)
+             ORDER BY position",
+        )?;
+        Ok(statement
+            .query_map([chat_id], tool_from_row)?
             .collect::<Result<_, _>>()?)
     }
 

@@ -452,6 +452,51 @@ async function runViewport(page, capture, width) {
   assert(visible, `${prefix}: the linked line should be in view`);
   await assertNoOverflow(page, `${prefix} file preview`);
   await capture(`${prefix}-06-file-preview`);
+  await page.keyboard.press("Escape");
+  await page.locator(".chat-files-summary").click();
+  const comparison = page.getByRole("region", {
+    name: "Recorded file changes",
+  });
+  await comparison.waitFor();
+  await assertBackground(comparison, "--surface", `${prefix} changes canvas`);
+  for (const kind of ["remove", "add"]) {
+    const row = comparison.locator(`.diff-line-row[data-kind="${kind}"]`);
+    const geometry = await row.evaluate((line) => ({
+      width: line.getBoundingClientRect().width,
+      viewport: line.closest(".diff-review-scroller").clientWidth,
+      color: getComputedStyle(line).backgroundColor,
+      surface: getComputedStyle(line.closest(".diff-review-scroller"))
+        .backgroundColor,
+    }));
+    assert(
+      geometry.width >= geometry.viewport,
+      `${prefix}: ${kind} row spans the canvas`,
+    );
+    assert.notEqual(geometry.color, geometry.surface);
+    assert.notEqual(geometry.color, "rgba(0, 0, 0, 0)");
+  }
+  await capture(`${prefix}-06b-changes-canvas`);
+  await page.getByRole("button", { name: "Last Turn", exact: true }).click();
+  const earlier = page.getByRole("menuitemradio", {
+    name: "Turn 1",
+    exact: true,
+  });
+  await earlier.waitFor();
+  await assertNoOverflow(page, `${prefix} comparison choices`);
+  await capture(`${prefix}-07-comparison-choices`);
+  await earlier.click();
+  await page.getByText("Changed again in a later Turn").waitFor();
+  const file = page.getByRole("button", {
+    name: "Fold src/stall.ts",
+    exact: true,
+  });
+  await file.focus();
+  await page.keyboard.press("Enter");
+  await page
+    .getByRole("button", { name: "Unfold src/stall.ts", exact: true })
+    .waitFor();
+  await assertNoOverflow(page, `${prefix} earlier Turn comparison`);
+  await capture(`${prefix}-08-comparison-earlier-turn`);
 }
 
 await mkdir(target, { recursive: true });

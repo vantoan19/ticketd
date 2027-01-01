@@ -347,6 +347,7 @@ const LAZY_ASYNC_METHODS = [
   "previewClickedFile",
   "fileDiff",
   "turnChanges",
+  "ticketCommitChanges",
   "stepOutput",
   "openFolder",
   "gitStatus",

@@ -7843,18 +7843,64 @@ impl Chats {
     pub fn turn_changes(
         &self,
         chat_id: &str,
-        tool_id: &str,
+        tool_id: Option<&str>,
+        scope: Option<&str>,
     ) -> Outcome<crate::chat_reports::TurnChangesView> {
         let workspace = self.workspace()?;
         let chat = workspace.chat(chat_id)?;
-        let Some(ChatItem::Tool(source)) = workspace.chat_history_item(chat_id, tool_id)? else {
-            return Err(ticketd_core::Error::Chat(
-                "This Step could not be found in the Chat.".into(),
-            )
-            .into());
-        };
-        let steps = workspace.chat_turn_steps(chat_id, &source)?;
-        Ok(crate::chat_reports::turn_changes(&chat, &steps))
+        let steps = workspace.chat_comparison_steps(chat_id)?;
+        drop(workspace);
+        Ok(crate::chat_reports::comparison(
+            &chat, &steps, tool_id, scope,
+        )?)
+    }
+
+    pub fn ticket_commit_changes(
+        &self,
+        ticket_id: &str,
+        evidence_id: &str,
+    ) -> Outcome<crate::chat_reports::TurnChangesView> {
+        use ticketd_core::{ChatGitComparison, GitComparisonScope};
+        let workspace = self.workspace()?;
+        let ticket = workspace.show_ticket(ticket_id)?;
+        let evidence = workspace
+            .ticket_evidence(&ticket.id, evidence_id)?
+            .filter(|item| item.kind == ticketd_core::EvidenceKind::Commit)
+            .ok_or_else(|| {
+                ticketd_core::Error::Chat("This commit is no longer on the ticket.".into())
+            })?;
+        let mut folders = workspace
+            .chats_linked_to(&ticketd_core::ChatLink {
+                kind: ticketd_core::ChatLinkKind::Ticket,
+                id: ticket.id,
+            })?
+            .into_iter()
+            .filter(|chat| !chat.trashed)
+            .map(|chat| chat.execution_folder)
+            .collect::<Vec<_>>();
+        if let Some(id) = &ticket.project_id {
+            let project = workspace.show_project(id)?;
+            folders.extend(project.paths);
+        }
+        drop(workspace);
+        let mut seen = std::collections::HashSet::new();
+        for folder in folders {
+            if !seen.insert(folder.clone()) {
+                continue;
+            }
+            if let Some(git) = ChatGitComparison::open(Path::new(&folder))?
+                && let Some(oid) = git.resolve_commit(evidence.value.trim())?
+            {
+                return Ok(crate::chat_reports::from_git(
+                    git.read(GitComparisonScope::Commit(&oid))?,
+                    &folder,
+                ));
+            }
+        }
+        Err(ticketd_core::Error::Chat(
+            "This commit is unavailable in the ticket's local checkouts.".into(),
+        )
+        .into())
     }
 
     pub fn read_local_image(&self, chat_id: &str, path: &str) -> Outcome<String> {

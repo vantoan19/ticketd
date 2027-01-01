@@ -7332,6 +7332,109 @@ fn a_chat_diff_reports_changes_in_non_utf8_text_as_binary() {
 }
 
 #[test]
+fn a_git_comparison_keeps_committed_lines_separate_from_the_scoped_worktree() {
+    use std::{fs, process::Command};
+    use ticketd_core::{ChatGitComparison, GitComparisonScope};
+
+    let dir = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(dir.path())
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgSign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    git(&["init", "-b", "main"]);
+    let scoped = dir.path().join("scoped");
+    fs::create_dir(&scoped).unwrap();
+    fs::write(scoped.join("edit.txt"), "original\n").unwrap();
+    fs::write(scoped.join("same.txt"), "same\n").unwrap();
+    fs::write(dir.path().join("outside.txt"), "outside\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-m", "Base"]);
+    git(&["switch", "-c", "work"]);
+    fs::write(scoped.join("edit.txt"), "in commit\n").unwrap();
+    fs::write(dir.path().join("outside.txt"), "outside commit\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-m", "Change both"]);
+    let oid = git(&["rev-parse", "HEAD"]);
+    fs::write(scoped.join("edit.txt"), "current disk\n").unwrap();
+    fs::write(scoped.join("same.txt"), "same\r\n").unwrap();
+    fs::write(scoped.join("added.txt"), "untracked\n").unwrap();
+    fs::write(dir.path().join("outside.txt"), "outside disk\n").unwrap();
+    // Any filter invocation should fail the comparison. It must use its local-file reader.
+    git(&["config", "filter.block.clean", "exit 13"]);
+    git(&["config", "filter.block.required", "true"]);
+    fs::write(dir.path().join(".gitattributes"), "*.txt filter=block\n").unwrap();
+
+    let repo = ChatGitComparison::open(&scoped).unwrap().unwrap();
+    let lines = |file: &ticketd_core::ChatFileDiff| {
+        file.hunks[0]
+            .lines
+            .iter()
+            .map(|line| line.text.clone())
+            .collect::<Vec<_>>()
+    };
+    let commit = repo.read(GitComparisonScope::Commit(oid.trim())).unwrap();
+    assert_eq!(commit.files.len(), 1);
+    assert_eq!(commit.files[0].path, "edit.txt");
+    assert_eq!(
+        lines(commit.files[0].diff.as_ref().unwrap()),
+        ["original", "in commit"]
+    );
+    let branch = repo.read(GitComparisonScope::Branch).unwrap();
+    assert_eq!(branch.files.len(), 1);
+    assert_eq!(
+        lines(branch.files[0].diff.as_ref().unwrap()),
+        ["original", "in commit"]
+    );
+    let work = repo.read(GitComparisonScope::Uncommitted).unwrap();
+    assert_eq!(
+        work.files
+            .iter()
+            .map(|file| file.path.as_str())
+            .collect::<Vec<_>>(),
+        ["added.txt", "edit.txt"]
+    );
+    assert_eq!(lines(work.files[0].diff.as_ref().unwrap()), ["untracked"]);
+    assert_eq!(
+        lines(work.files[1].diff.as_ref().unwrap()),
+        ["in commit", "current disk"]
+    );
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(dir.path().join("outside.txt"), scoped.join("link.txt"))
+            .unwrap();
+        let repo = ChatGitComparison::open(&scoped).unwrap().unwrap();
+        let work = repo.read(GitComparisonScope::Uncommitted).unwrap();
+        let link = work
+            .files
+            .iter()
+            .find(|file| file.path == "link.txt")
+            .unwrap();
+        assert!(link.diff.is_none());
+    }
+    assert!(
+        repo.read(GitComparisonScope::Commit("--output=outside.txt"))
+            .is_err()
+    );
+}
+
+#[test]
 fn unkeyed_auto_link_guards_pre_window_sub_agent_writes_unrelated_sub_agent_targets_and_noop_edits()
 {
     use ticketd_core::{ActivityPatch, ChatPlannedWrite, ChatPlannedWriteKind, ChatSubAgentState};

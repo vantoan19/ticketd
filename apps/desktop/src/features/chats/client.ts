@@ -965,13 +965,17 @@ export const turnChangesSchema = z.object({
     z.object({
       path: z.string(),
       paths: z.array(z.string()),
+      anchor: z.string().optional(),
       from: z.string().nullable(),
       incomplete: z.boolean(),
+      changed_again: z.boolean().optional(),
       diffs: z.array(chatFileDiffSchema),
     }),
   ),
   commands: z.array(z.string().nullable()),
   incomplete: z.boolean(),
+  choices: z.array(z.object({ id: z.string(), label: z.string() })).optional(),
+  selected: z.string().optional(),
 });
 export type TurnChanges = z.infer<typeof turnChangesSchema>;
 
@@ -2098,7 +2102,15 @@ export interface ChatClient {
   ): Promise<LocalFilePreview | null>;
   /** One bounded unified diff, preferring the captured patch of a Step or files report. */
   fileDiff(id: string, path: string, toolId?: string): Promise<ChatFileDiff>;
-  turnChanges(id: string, toolId: string): Promise<TurnChanges>;
+  turnChanges(
+    id: string,
+    toolId: string | null,
+    scope?: string,
+  ): Promise<TurnChanges>;
+  ticketCommitChanges(
+    ticketId: string,
+    evidenceId: string,
+  ): Promise<TurnChanges>;
   /** A step's whole output, which views carry only the last lines of; null when there is none. */
   stepOutput(id: string, toolId: string): Promise<string | null>;
   /** Save a response or checklist when its contents are committed. */

@@ -26,11 +26,13 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
-import { ArrowUpRight, Package } from "@/lib/icons";
+import { ArrowUpRight, ChevronDown, Package } from "@/lib/icons";
 import { withoutVerbatim } from "@/lib/paths";
 import type { HtmlStageCommands } from "@/features/attachments/HtmlStage";
 import { openHtmlFindShortcut } from "@/features/attachments/html-preview-keys";
@@ -82,30 +84,47 @@ export type QuickLookReadingPosition = {
 };
 
 /** Read the selected file only, and never apply a result after its tab leaves. */
-function useStageRead<T>(read: () => Promise<T>, action: string) {
+function useStageRead<T>(read: () => Promise<T>, action: string, live = false) {
   const [result, setResult] = useState<Result<T>>();
   const [attempt, setAttempt] = useState(0);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   useEffect(() => {
     let shown = true;
-    read().then(
-      (value) => {
-        if (shown) setResult({ value });
-      },
-      (error: unknown) => {
-        if (shown)
-          setResult({
-            failure: describeFailure(error, action),
-            missing: error instanceof ChatError && error.code === "gone",
-          });
-      },
-    );
+    let refresh: ReturnType<typeof setTimeout> | undefined;
+    const load = (refreshing = false) =>
+      read()
+        .then(
+          (value) => {
+            if (shown) {
+              setResult({ value });
+              setRefreshFailed(false);
+            }
+          },
+          (error: unknown) => {
+            if (!shown) return;
+            if (refreshing) {
+              setRefreshFailed(true);
+            } else {
+              setResult({
+                failure: describeFailure(error, action),
+                missing: error instanceof ChatError && error.code === "gone",
+              });
+            }
+          },
+        )
+        .finally(() => {
+          if (shown && live) refresh = setTimeout(() => void load(true), 1500);
+        });
+    void load();
     return () => {
       shown = false;
+      clearTimeout(refresh);
     };
-  }, [read, action, attempt]);
+  }, [read, action, attempt, live]);
   return {
     result,
     attempt,
+    refreshFailed,
     retry: () => {
       setResult(undefined);
       setAttempt((a) => a + 1);
@@ -676,16 +695,105 @@ function DiffStage({
 function RecordedTurnStage({
   chatId,
   tab,
+  live,
 }: {
   chatId: string;
   tab: Extract<OwnerTab, { kind: "turn-changes" }>;
+  live: boolean;
+}) {
+  const client = useChatClient();
+  const [choice, setChoice] = useState<{
+    jumpId: number | undefined;
+    scope: string;
+  }>();
+  const scope = choice?.jumpId === tab.jumpId ? choice?.scope : undefined;
+  const setScope = (scope: string) => setChoice({ jumpId: tab.jumpId, scope });
+  const read = useCallback(
+    () =>
+      client.turnChanges(chatId, tab.toolId ?? null, scope ?? tab.comparison),
+    [client, chatId, tab.toolId, scope, tab.comparison],
+  );
+  const { result, retry, refreshFailed } = useStageRead(
+    read,
+    "read the changes",
+    live,
+  );
+  const changes = result && "value" in result ? result.value : undefined;
+  const current = changes?.choices?.find(
+    (choice) => choice.id === changes.selected,
+  );
+  return (
+    <InsetStage
+      header={
+        current && (
+          <div className="file-stage-toolbar">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="compact"
+                  className="min-w-0 max-w-full"
+                >
+                  <span className="truncate">{current.label}</span>
+                  <ChevronDown aria-hidden />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                <DropdownMenuRadioGroup
+                  value={scope ?? current.id}
+                  onValueChange={setScope}
+                >
+                  {changes?.choices?.map((choice) => (
+                    <DropdownMenuRadioItem key={choice.id} value={choice.id}>
+                      <span className="wrap-anywhere">{choice.label}</span>
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            {refreshFailed && (
+              <span role="status" className="text-muted-foreground">
+                Waiting to refresh changes
+              </span>
+            )}
+          </div>
+        )
+      }
+    >
+      {!result ? (
+        <PreviewLoading />
+      ) : "failure" in result ? (
+        <FailureState failure={result.failure} onRetry={retry} />
+      ) : (
+        <TurnChangesStage
+          changes={result.value}
+          path={scope === undefined ? tab.path : undefined}
+          jumpId={scope === undefined ? tab.jumpId : undefined}
+          onShowUncommitted={
+            changes?.choices?.some((choice) => choice.id === "uncommitted")
+              ? () => setScope("uncommitted")
+              : undefined
+          }
+        />
+      )}
+    </InsetStage>
+  );
+}
+
+export function TicketCommitStage({
+  ticketId,
+  evidenceId,
+}: {
+  ticketId: string;
+  evidenceId: string;
 }) {
   const client = useChatClient();
   const read = useCallback(
-    () => client.turnChanges(chatId, tab.toolId),
-    [client, chatId, tab.toolId],
+    () => client.ticketCommitChanges(ticketId, evidenceId),
+    [client, ticketId, evidenceId],
   );
-  const { result, retry } = useStageRead(read, "show Turn Changes");
+  const { result, retry } = useStageRead(read, "read the commit");
   return (
     <InsetStage>
       {!result ? (
@@ -695,8 +803,9 @@ function RecordedTurnStage({
       ) : (
         <TurnChangesStage
           changes={result.value}
-          path={tab.path}
-          jumpId={tab.jumpId}
+          path={undefined}
+          jumpId={undefined}
+          allowCurrentFile={false}
         />
       )}
     </InsetStage>
@@ -944,6 +1053,7 @@ export const ChatFileStage = memo(function ChatFileStage({
   chatId,
   tab,
   active = true,
+  working = false,
   canReview = true,
   quickLook,
   readingPosition,
@@ -951,6 +1061,7 @@ export const ChatFileStage = memo(function ChatFileStage({
   chatId: string;
   tab: OwnerTab;
   active?: boolean;
+  working?: boolean;
   canReview?: boolean;
   quickLook?: boolean | undefined;
   readingPosition?: Ref<QuickLookReadingPosition> | undefined;
@@ -984,7 +1095,14 @@ export const ChatFileStage = memo(function ChatFileStage({
         />
       );
     case "turn-changes":
-      return <RecordedTurnStage key={tab.key} chatId={chatId} tab={tab} />;
+      return (
+        <RecordedTurnStage
+          key={tab.key}
+          chatId={chatId}
+          tab={tab}
+          live={active && working}
+        />
+      );
     case "diff":
       return (
         <DiffStage
