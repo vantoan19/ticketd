@@ -3,7 +3,7 @@
 
 use ticketd_core::{TicketTagColor, TicketTagGlyph, TicketTagIcon, TicketTagLook, Workspace};
 
-use crate::support::sync_desks::Devices;
+use crate::{support::sync_desks::Devices, ticket_type_sync::create_type};
 
 #[test]
 fn a_delayed_historical_choice_waits_for_its_layout_without_holding_the_title() {
@@ -19,7 +19,7 @@ fn reconcile_historical_choice(displaced: bool) {
     use std::io::Cursor;
     use ticketd_core::{
         SyncKind, SyncRecord, SyncValue, TicketPatch, TicketTagMove, TicketTagMoveDestination,
-        TicketTagMoveTag, WriteRequest,
+        TicketTagMoveTag, TypeEntries, WriteRequest,
         sync::{
             SyncChoice, SyncResolution,
             remote::{RemoteKey, RemoteKind, RemoteStorage},
@@ -34,6 +34,8 @@ fn reconcile_historical_choice(displaced: bool) {
             .unwrap();
         let ticket = studio.create_ticket("Classified").unwrap();
         studio.add_tag(&ticket.reference, "bug").unwrap();
+        let incoming_type =
+            (displaced && !reenter).then(|| create_type(studio, "Design", TypeEntries::default()));
         devices.sync(0);
         devices.sync(1);
         devices.sync(2);
@@ -114,6 +116,15 @@ fn reconcile_historical_choice(displaced: bool) {
             // Both Layout Editor and Laptop miss that choice in their listing.
             select_design(&mut devices.workspaces[0]);
             if displaced {
+                devices.workspaces[0]
+                    .change_ticket(
+                        &ticket.reference,
+                        TicketPatch {
+                            ticket_type: Some(Some("Design".into())),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
                 delayed_ticket = Some(export(&devices.workspaces[0], SyncKind::Ticket, &ticket.id));
             } else {
                 devices.sync(0);
@@ -156,15 +167,7 @@ fn reconcile_historical_choice(displaced: bool) {
         );
         assert!(!encoded.fields.contains_key("tags"));
 
-        let ticket_type = SyncValue::Text("00000000-0000-4000-8000-000000000001".into());
         if let Some(displaced_ticket) = delayed_ticket {
-            let displaced_ticket = if reenter {
-                displaced_ticket
-            } else {
-                let mut typed = SyncRecord::parse(&displaced_ticket).unwrap();
-                typed.fields.insert("type".into(), ticket_type.clone());
-                typed.to_markdown()
-            };
             let (layout_version, _) = devices.desks.file(&layout);
             let status = devices.workspaces[1]
                 .sync_now_with_upload_progress(&devices.remote, &mut |progress| {
@@ -257,8 +260,8 @@ fn reconcile_historical_choice(displaced: bool) {
                 stored.fields["tags"],
                 SyncValue::Set(["design".into()].into())
             );
-            if displaced {
-                assert_eq!(stored.fields.get("type"), Some(&ticket_type));
+            if let Some(type_id) = incoming_type {
+                assert_eq!(stored.fields.get("type"), Some(&SyncValue::Text(type_id)));
             }
         }
         assert_eq!(
