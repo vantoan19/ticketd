@@ -157,6 +157,17 @@ fn copy_keys(scratchpad: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Whether the Agent left anything of its own in a copy.
+fn holds_files(folder: &Path) -> bool {
+    fs::read_dir(folder).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            !name.starts_with('.') && !name.ends_with(SAVED)
+        })
+    })
+}
+
 /// Put `bytes` at `folder/name`, replacing a link itself and never writing through one.
 pub(super) fn put(folder: &Path, name: &str, bytes: &mut impl Read) -> io::Result<()> {
     let mut file = tempfile::Builder::new()
@@ -455,10 +466,13 @@ impl Workspace {
         {
             return Ok(());
         }
-        // A new Design with no screen handed over leaves no trace; any other attempt
-        // that creates an Artifact is the Agent's to keep.
+        // A new Design with no screen handed over leaves no trace, unless its folder
+        // holds a list or pages: the next `open --new` goes on with those. Any other
+        // attempt that creates an Artifact is the Agent's to keep.
         if record.attempt.artifact_id.is_none() {
-            if !crate::design_messages::is_new_attempt(&self.connection, &copy.attempt_id)? {
+            if holds_files(&copy.folder)
+                || !crate::design_messages::is_new_attempt(&self.connection, &copy.attempt_id)?
+            {
                 return Ok(());
             }
         } else {
@@ -1047,6 +1061,12 @@ impl Workspace {
             // A record that cannot be read vouches for no file.
             let record = read_copy_record(scratchpad, key).unwrap_or_default();
             let current = self.current_digests(key);
+            // Before a New Design has a screen, what ticketd does not know is its work.
+            let unmade = read_record(&self.connection, &record.attempt).is_ok_and(|found| {
+                found.attempt.artifact_id.is_none()
+                    && found.attempt.state != ArtifactAttemptState::Finished
+                    && found.attempt.done == 0
+            });
             let Ok(entries) = fs::read_dir(copy_folder(scratchpad, key)) else {
                 // Cleared already, or unreadable: then removing it could lose work.
                 return copy_folder(scratchpad, key).exists();
@@ -1066,7 +1086,7 @@ impl Workspace {
                 found.is_none()
                     || record.disputed.contains_key(name)
                     || found.as_ref() != record.files.get(name)
-                        && found.as_ref() != record.ignored.get(name)
+                        && (unmade || found.as_ref() != record.ignored.get(name))
                         && found.as_ref() != current.get(name)
             })
         })

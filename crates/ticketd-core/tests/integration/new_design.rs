@@ -298,3 +298,28 @@ fn only_a_chat_that_started_new_design_can_make_one() {
     assert!(refused.contains("New Design"), "{refused}");
     assert_eq!(start.library(), (0, 0));
 }
+
+#[test]
+fn pages_written_before_a_turn_ends_are_there_for_the_next_one() {
+    let mut start = start();
+    let turn = start.says("A gift card");
+    let opened = start.open_new(&turn).unwrap();
+    // The page is not listed yet.
+    fs::write(opened.folder.join("card.html"), "<p>half</p>").unwrap();
+
+    start.ends(&turn);
+
+    assert_eq!(start.library(), (0, 0));
+    assert!(
+        start
+            .workspace
+            .design_copies_hold_unsaved_work(&start.scratchpad)
+    );
+    let turn = start.says("Go on");
+    let again = start.open_new(&turn).unwrap();
+    assert_eq!(again.artifact_id, opened.artifact_id);
+    assert_eq!(
+        fs::read_to_string(again.folder.join("card.html")).unwrap(),
+        "<p>half</p>"
+    );
+}
