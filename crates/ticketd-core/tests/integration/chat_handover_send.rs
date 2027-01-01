@@ -1273,3 +1273,102 @@ fn start_after_stop_or_reopen_surfaces_each_new_link_change_first() {
         );
     }
 }
+
+#[test]
+fn a_same_agent_switch_keeps_memory_left_out_of_its_previous_opening_private() {
+    use ticketd_core::{Addressing, MemoryScope, NewAgentMemory};
+
+    const PRIVATE: &str = "OMITTED-RETRY-DETAIL";
+    const SHARED: &str = "SHARED-RETRY-DETAIL";
+
+    for matches_immediately in [true, false] {
+        let mut f = fixture();
+        let mut save = |marker| {
+            f.workspace
+                .save_agent_memory(
+                    &f.reviewer,
+                    NewAgentMemory {
+                        text: format!("{marker} about duplicate charges"),
+                        scope: MemoryScope::AllProjects,
+                        source: None,
+                    },
+                )
+                .unwrap()
+        };
+        let omitted = save(PRIVATE);
+        save(SHARED);
+        let mut first = message(&f, "first");
+        first.left_out = vec![format!("memory:{}", omitted.id)];
+        let id = f.workspace.send_chat_handover(&first).unwrap().id;
+        f.workspace.record_chat_release(&id).unwrap();
+        let opening = claim(&mut f, &id, "first-claim");
+        f.workspace
+            .record_chat_dispatch(
+                &f.chat,
+                &opening,
+                "first-opening",
+                ChatDispatch::Direct(ChatSubmissionIntent::NewTurn),
+                None,
+            )
+            .unwrap();
+        f.observe(vec![acknowledged("first-opening")]);
+
+        let mut switch = message(&f, "switch");
+        switch.begin.to.harness = Some("codex".into());
+        if !matches_immediately {
+            switch.text = "Review the new layout.".into();
+        }
+        let preview = f
+            .workspace
+            .preview_chat_handover(&f.chat, &switch.begin.to, &[], &switch.text, &[])
+            .unwrap();
+        let id = f.workspace.send_chat_handover(&switch).unwrap().id;
+        f.workspace.record_chat_release(&id).unwrap();
+        let opening = claim(&mut f, &id, "switch-claim");
+        let Addressing::Addressed(input) =
+            f.workspace.address_chat_input(&f.chat, &opening).unwrap()
+        else {
+            panic!("the switch is addressed to Reviewer");
+        };
+        f.workspace
+            .record_chat_dispatch(
+                &f.chat,
+                &opening,
+                "switch-opening",
+                ChatDispatch::Direct(ChatSubmissionIntent::NewTurn),
+                None,
+            )
+            .unwrap();
+        f.observe(vec![acknowledged("switch-opening")]);
+
+        let follow_up = queued(&mut f, "follow-up", WORDS);
+        let Addressing::Addressed(follow_up) =
+            f.workspace.address_chat_input(&f.chat, &follow_up).unwrap()
+        else {
+            panic!("the ordinary follow-up is addressed to Reviewer");
+        };
+        let has = |sections: &[ticketd_core::ContextSection], marker| {
+            sections.iter().any(|section| section.body.contains(marker))
+        };
+        assert!(
+            preview
+                .review
+                .sections
+                .iter()
+                .all(|section| !section.body.contains(PRIVATE)),
+            "the switch preview must omit the previously excluded memory"
+        );
+        assert_eq!(
+            preview
+                .review
+                .sections
+                .iter()
+                .any(|section| section.body.contains(SHARED)),
+            matches_immediately
+        );
+        assert!(!has(&input.sections, PRIVATE));
+        assert_eq!(has(&input.sections, SHARED), matches_immediately);
+        assert!(!has(&follow_up.sections, PRIVATE));
+        assert!(has(&follow_up.sections, SHARED));
+    }
+}
