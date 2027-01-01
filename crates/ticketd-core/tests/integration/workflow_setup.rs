@@ -250,7 +250,10 @@ fn delete_rechecks_impact_and_undo_preserves_intervening_type_changes() {
         .unwrap();
     let undone = workspace.undo_setup("undo", &removed.change).unwrap();
     assert_eq!(undone.restored_tickets, 2);
-    assert_eq!(undone.skipped_tickets, [second.reference.clone()]);
+    assert_eq!(
+        undone.skipped_tickets,
+        std::slice::from_ref(&second.reference)
+    );
     assert_eq!(
         workspace.undo_setup("undo", &removed.change).unwrap(),
         undone
