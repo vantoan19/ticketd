@@ -11,6 +11,7 @@ export const SETTINGS_SECTION_IDS = [
   "files",
   "backups-export",
   "tags",
+  "ticket-types",
   "workflow",
   "command-line",
   "agent-skills",

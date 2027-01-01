@@ -311,6 +311,8 @@ pub fn persist_capture(
                     follow: input.follow,
                     blockers: Vec::new(),
                     project_status: None,
+                    ticket_type: None,
+                    fields: Default::default(),
                 },
             )? {
                 WriteResult::Ticket(ticket) => ticket,

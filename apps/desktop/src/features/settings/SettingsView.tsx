@@ -14,6 +14,7 @@ import {
   sourcePageId,
   sourceProviderPageId,
 } from "@/features/settings/sources/source-rows";
+import { TicketTypesPage } from "@/features/settings/pages/TicketTypesPage";
 import { TagsPage } from "@/features/settings/pages/TagsPage";
 import type { SourceEntry } from "@/lib/api/sources";
 import type { SyncProvider } from "@/lib/sync-api";
@@ -272,6 +273,12 @@ export function SettingsView({
       {selected === "quick-capture" && <QuickCapturePage />}
       {selected === "files" && <FilesPage key={restores} />}
       {selected === "tags" && <TagsPage key={restores} />}
+      {selected === "ticket-types" && (
+        <TicketTypesPage
+          key={restores}
+          onOpenWorkflow={() => onSelect?.("workflow")}
+        />
+      )}
       {selected === "workflow" && (
         <SettingsWorkflow
           key={`${recoveryGeneration}:${workflowTab ?? ""}:${workflowField ?? ""}:${workflowStatusVisit ?? 0}`}
