@@ -6,6 +6,10 @@ import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { connectorToolName } from "@/features/settings/plugins/connector-tools";
 import { ConnectorMark } from "@/features/settings/plugins/PluginsPicture";
+import {
+  ConnectorLogosContext,
+  useInstalledConnectorLogos,
+} from "@/features/settings/plugins/connector-logos";
 import { connectorName } from "@/lib/api/connector-call";
 import { workspaceClient } from "@/lib/api/workspace";
 import {
@@ -74,88 +78,94 @@ export function RunAgainReview({
     .filter(Boolean)
     .join(" · ");
 
+  const logos = useInstalledConnectorLogos(
+    !!effects?.some(({ connector }) => connector.startsWith("plugin:")),
+  );
+
   return (
-    <DialogShell
-      open={effects !== null}
-      onOpenChange={(open) => {
-        if (!open) {
-          onClose();
-          setLinkFailure(null);
-        }
-      }}
-      returnFocus={returnFocus}
-      size="sm"
-      title={automationName ? `Run “${automationName}” again?` : "Run again?"}
-      description="The new run may do these a second time. Check what isn’t confirmed first."
-      primaryLabel="Run again"
-      blockedReason={null}
-      primaryIcon={<DesktopIcon name="RotateCcw" />}
-      onSubmit={onRunAgain}
-      busy={busy}
-      preventDismiss={busy}
-    >
-      {failure && <FailureAlert failure={failure} size="compact" />}
-      {linkFailure && <FailureAlert failure={linkFailure} size="compact" />}
-      <Card asChild>
-        <section className="run-again-receipt" aria-labelledby={headingId}>
-          <header className="run-again-receipt-head">
-            <DesktopIcon name="ArrowUpRight" />
-            <h3 id={headingId} className="flex-1 font-medium">
-              The earlier run
-            </h3>
-            <span className="text-muted-foreground">{summary}</span>
-          </header>
-          <ul role="list">
-            {effects?.map((effect) => {
-              const { id, connector, link, confirmed } = effect;
-              const { change, service } = said(effect);
-              return (
-                <li
-                  key={id}
-                  className="run-again-receipt-row"
-                  data-unconfirmed={confirmed ? undefined : ""}
-                >
-                  <ConnectorMark id={connector} />
-                  <span className="min-w-0 flex-1 wrap-anywhere">
-                    <span className="me-2">{change}</span>
-                    <span className="inline-block text-muted-foreground">
-                      {service}
+    <ConnectorLogosContext value={logos}>
+      <DialogShell
+        open={effects !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            onClose();
+            setLinkFailure(null);
+          }
+        }}
+        returnFocus={returnFocus}
+        size="sm"
+        title={automationName ? `Run “${automationName}” again?` : "Run again?"}
+        description="The new run may do these a second time. Check what isn’t confirmed first."
+        primaryLabel="Run again"
+        blockedReason={null}
+        primaryIcon={<DesktopIcon name="RotateCcw" />}
+        onSubmit={onRunAgain}
+        busy={busy}
+        preventDismiss={busy}
+      >
+        {failure && <FailureAlert failure={failure} size="compact" />}
+        {linkFailure && <FailureAlert failure={linkFailure} size="compact" />}
+        <Card asChild>
+          <section className="run-again-receipt" aria-labelledby={headingId}>
+            <header className="run-again-receipt-head">
+              <DesktopIcon name="ArrowUpRight" />
+              <h3 id={headingId} className="flex-1 font-medium">
+                The earlier run
+              </h3>
+              <span className="text-muted-foreground">{summary}</span>
+            </header>
+            <ul role="list">
+              {effects?.map((effect) => {
+                const { id, connector, link, confirmed } = effect;
+                const { change, service } = said(effect);
+                return (
+                  <li
+                    key={id}
+                    className="run-again-receipt-row"
+                    data-unconfirmed={confirmed ? undefined : ""}
+                  >
+                    <ConnectorMark id={connector} />
+                    <span className="min-w-0 flex-1 wrap-anywhere">
+                      <span className="me-2">{change}</span>
+                      <span className="inline-block text-muted-foreground">
+                        {service}
+                      </span>
                     </span>
-                  </span>
-                  <span className={confirmed ? "sr-only" : "shrink-0"}>
-                    {confirmed ? "Made" : "Not confirmed"}
-                  </span>
-                  {link?.startsWith("https://") && (
-                    <Button
-                      type="button"
-                      size="inline"
-                      variant="link"
-                      aria-label={`Open ${change}`}
-                      onClick={() => {
-                        setLinkFailure(null);
-                        void workspaceClient
-                          .openLink(link)
-                          .catch((reason: unknown) => {
-                            setLinkFailure(
-                              describeFailure(reason, "open the item"),
-                            );
-                          });
-                      }}
-                    >
-                      Open
-                      <DesktopIcon
-                        name="ExternalLink"
-                        size={14}
-                        data-icon="inline-end"
-                      />
-                    </Button>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      </Card>
-    </DialogShell>
+                    <span className={confirmed ? "sr-only" : "shrink-0"}>
+                      {confirmed ? "Made" : "Not confirmed"}
+                    </span>
+                    {link?.startsWith("https://") && (
+                      <Button
+                        type="button"
+                        size="inline"
+                        variant="link"
+                        aria-label={`Open ${change}`}
+                        onClick={() => {
+                          setLinkFailure(null);
+                          void workspaceClient
+                            .openLink(link)
+                            .catch((reason: unknown) => {
+                              setLinkFailure(
+                                describeFailure(reason, "open the item"),
+                              );
+                            });
+                        }}
+                      >
+                        Open
+                        <DesktopIcon
+                          name="ExternalLink"
+                          size={14}
+                          data-icon="inline-end"
+                        />
+                      </Button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        </Card>
+      </DialogShell>
+    </ConnectorLogosContext>
   );
 }

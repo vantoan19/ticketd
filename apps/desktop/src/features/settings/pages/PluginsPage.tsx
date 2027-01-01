@@ -6,6 +6,7 @@ import {
   useState,
   type ReactElement,
   type ReactNode,
+  useMemo,
   type RefObject,
 } from "react";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -62,12 +63,21 @@ import { ShareLinearSignInDialog } from "@/features/settings/plugins/ShareLinear
 import { ConnectorDialog } from "@/features/settings/plugins/ConnectorDialog";
 import {
   ConnectorMark,
+  LogoMark,
   PluginsPicture,
 } from "@/features/settings/plugins/PluginsPicture";
 import {
   sectionMeta,
   type SettingsPageId,
 } from "@/features/settings/settings-sections";
+import {
+  ConnectorLogosContext,
+  connectorLogos,
+} from "@/features/settings/plugins/connector-logos";
+import {
+  itemNames,
+  sourceTitle,
+} from "@/features/settings/plugins/plugin-folder-words";
 import { sourceRows } from "@/features/settings/sources/source-rows";
 import { useSourceActivity } from "@/features/tickets/source-activity";
 import {
@@ -255,7 +265,9 @@ export function PluginsPage({
           )
         : undefined;
   const ticketNoun =
-    detail?.id === "linear" ? "Linear issues" : connectorServer?.tickets?.place;
+    detail?.id === "linear"
+      ? "Linear issues"
+      : connectorServer?.tickets && sourceTitle(connectorServer.tickets);
   const showFilters = (connectors?.length ?? 0) + (folders?.length ?? 0) > 8;
   const needle = showFilters ? query.trim().toLowerCase() : "";
   const mode = showFilters ? filter : "all";
@@ -285,7 +297,7 @@ export function PluginsPage({
             ...folder.servers.flatMap(({ name, tickets }) => [
               name,
               connectors?.[name]?.name,
-              tickets?.place,
+              tickets && itemNames(tickets).many,
             ]),
           ].some((value) => value?.toLowerCase().includes(needle)),
         );
@@ -519,6 +531,8 @@ export function PluginsPage({
     void wrote({ fills: [updateConnectorDirectory(updated)] });
   }
 
+  const logos = useMemo(() => connectorLogos(folders ?? []), [folders]);
+
   function renderConnectorDialog(current: Dialog) {
     const props = {
       connector: current.connector,
@@ -540,7 +554,7 @@ export function PluginsPage({
   }
 
   return (
-    <>
+    <ConnectorLogosContext value={logos}>
       <SettingsPage
         {...sectionMeta("plugins")}
         hidden={Boolean(detail || pluginDetail)}
@@ -809,7 +823,7 @@ export function PluginsPage({
         />
       )}
       {dialog && renderConnectorDialog(dialog)}
-    </>
+    </ConnectorLogosContext>
   );
 }
 
@@ -1247,7 +1261,12 @@ function InstalledPluginRow({
           buttonRef={button}
           label={folder.display_name}
           actionLabel={`Open ${folder.display_name}`}
-          icon={<DesktopIcon name="Package" size={18} />}
+          icon={
+            <LogoMark
+              logo={plugin.logos?.plugin}
+              fallback={<DesktopIcon name="Package" size={18} />}
+            />
+          }
           onOpen={() => onOpen(button.current)}
         >
           {plugin.removal_pending ? (
@@ -1272,13 +1291,17 @@ function InstalledPluginRow({
               return (
                 <Fragment key={name}>
                   <span>
-                    <DesktopIcon name="Plug" />
+                    <LogoMark
+                      logo={plugin.connectors?.[name]?.logo}
+                      size={16}
+                      fallback={<DesktopIcon name="Plug" />}
+                    />
                     {plugin.connectors?.[name]?.name ?? name}
                   </span>
                   {tickets && (
                     <span>
                       <DesktopIcon name="CircleDot" />
-                      {tickets.place}
+                      {sourceTitle(tickets)}
                     </span>
                   )}
                 </Fragment>

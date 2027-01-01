@@ -358,6 +358,7 @@ export function PluginFolderDialog({
       {preview ? (
         <PluginFolderReview
           folder={preview.folder}
+          logos={preview.logos}
           origin={preview.origin}
           bundle={preview.bundle}
           changes={update}

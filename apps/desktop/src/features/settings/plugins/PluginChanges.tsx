@@ -2,9 +2,11 @@ import type { ReactNode } from "react";
 import type { DesktopIconName } from "@/components/ui/desktop-icon";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import { formatDay, plural } from "@/lib/format";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import type {
   PluginFolder,
   PluginFolderServer,
+  PluginLogos,
   PluginProgram,
   PluginUpdateReview,
 } from "@/lib/api/plugin-folders";
@@ -19,8 +21,11 @@ import {
   capitalize,
   destinations,
   serviceName,
+  sourceTitle,
   toolWords,
 } from "./plugin-folder-words";
+import { connectorLogo } from "./connector-logos";
+import { LogoMark } from "./PluginsPicture";
 import { programCommand } from "./plugin-program-command";
 
 export type PluginChangeSet = PluginUpdateReview["changes"] & {
@@ -39,8 +44,14 @@ export function PluginChanges({
   installed,
   changedAt,
   changed_files: files,
+  logo_changed: logoChanged,
   servers,
-}: PluginChangeSet & { folder: PluginFolder }) {
+  logos,
+}: PluginChangeSet & {
+  folder: PluginFolder;
+  /** The new files' images. */
+  logos?: PluginLogos | undefined;
+}) {
   const programs = folder.servers.flatMap(({ name, program }) =>
     program && !servers.find((change) => change.name === name)?.command
       ? [program]
@@ -85,12 +96,27 @@ export function PluginChanges({
             </PluginPartLine>
           </PluginPart>
         )}
+        {logoChanged && (
+          <LogoChange
+            mark={
+              logos?.plugin && (
+                <LogoMark
+                  logo={logos.plugin}
+                  fallback={<DesktopIcon name="Package" size={14} />}
+                />
+              )
+            }
+            gone={!logos?.plugin}
+            kind="Plugin"
+          />
+        )}
         {servers.map((change) => (
           <ServerChanges
             key={change.name}
             change={change}
             folder={folder}
             installed={installed}
+            logos={logos}
           />
         ))}
         {files > 0 && (
@@ -115,10 +141,12 @@ function ServerChanges({
   change,
   folder,
   installed,
+  logos,
 }: {
   change: ServerChange;
   folder: PluginFolder;
   installed: PluginFolder | undefined;
+  logos: PluginLogos | undefined;
 }) {
   const server = folder.servers.find(({ name }) => name === change.name);
   const before = installed?.servers.find(({ name }) => name === change.name);
@@ -160,6 +188,35 @@ function ServerChanges({
                   )
                   .join(", ")}`
               : "No sign-in fields"}
+          </PluginPartLine>
+        </PluginPart>
+      )}
+      {change.logo_changed && (
+        <LogoChange
+          mark={
+            connectorLogo(logos, change.name) && (
+              <LogoMark
+                logo={connectorLogo(logos, change.name)}
+                fallback={<DesktopIcon name="Plug" size={14} />}
+              />
+            )
+          }
+          gone={!logos?.servers[change.name]}
+          kind={kind("Connector")}
+        />
+      )}
+      {change.items && (
+        <PluginPart
+          icon="CircleDot"
+          name={sourceTitle({ items: change.items.after ?? undefined })}
+          badge="Changed"
+          kind={kind("Ticket source")}
+        >
+          <PluginPartLine icon="ArrowRight">
+            Now brings in {change.items.after?.many ?? "issues"}
+          </PluginPartLine>
+          <PluginPartLine icon="Undo2">
+            It was {change.items.before?.many ?? "issues"}
           </PluginPartLine>
         </PluginPart>
       )}
@@ -215,6 +272,31 @@ function ServerChanges({
         <ProgramChange kind={kind("Program")} {...change.command} />
       )}
     </>
+  );
+}
+
+/** A new logo shows the new mark. A plugin that drops its logo goes back to its icon. */
+function LogoChange({
+  mark,
+  gone,
+  kind,
+}: {
+  mark: ReactNode;
+  gone: boolean;
+  kind: string;
+}) {
+  return (
+    <PluginPart
+      icon="Image"
+      mark={mark || undefined}
+      name="Logo"
+      badge="Changed"
+      kind={kind}
+    >
+      <PluginPartLine icon={gone ? "Ban" : "ArrowRight"}>
+        {gone ? "Logo removed" : "New logo"}
+      </PluginPartLine>
+    </PluginPart>
   );
 }
 

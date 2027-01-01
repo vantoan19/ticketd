@@ -130,6 +130,8 @@ fn url(root: &Path, path: &str) -> Result<String, &'static str> {
 }
 
 fn read(root: &Path, path: &str) -> Result<Vec<u8>, &'static str> {
+    // `./logo.svg` is `logo.svg`, as in the paths around it.
+    let path = path.strip_prefix("./").unwrap_or(path);
     let mut parts = path.split('/');
     if path.is_empty() || !paths::relative(path) || parts.clone().any(|part| part.starts_with('.'))
     {
@@ -191,7 +193,24 @@ fn svg(bytes: &[u8]) -> bool {
     {
         return false;
     }
-    crate::chats::attachments::is_svg(text)
+    crate::chats::attachments::is_svg(text) && names_the_svg_namespace(text)
+}
+
+/// An image element draws an SVG only when its root says which language it is.
+fn names_the_svg_namespace(text: &str) -> bool {
+    let mut reader = quick_xml::Reader::from_str(text);
+    loop {
+        match reader.read_event() {
+            Ok(quick_xml::events::Event::Start(root) | quick_xml::events::Event::Empty(root)) => {
+                return root.attributes().flatten().any(|attribute| {
+                    attribute.key.as_ref() == "xmlns"
+                        && attribute.value.as_ref() == "http://www.w3.org/2000/svg"
+                });
+            }
+            Ok(quick_xml::events::Event::Eof) | Err(_) => return false,
+            Ok(_) => {}
+        }
+    }
 }
 
 #[cfg(test)]
@@ -263,6 +282,35 @@ mod tests {
         assert_eq!(
             warnings,
             [r#"Skipped logo "assets/c.png". Use a PNG or SVG image."#]
+        );
+    }
+
+    #[test]
+    fn a_leading_dot_slash_is_the_same_path() {
+        let folder = folder();
+        put(&folder, "assets/logo.svg", SVG);
+        let (files, warnings) = check(&folder, json!({ "logo": "./assets/logo.svg" }));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(files.unwrap().light, "./assets/logo.svg");
+        let (files, warnings) = check(&folder, json!({ "logo": "./../logo.svg" }));
+        assert!(files.is_none());
+        assert_eq!(
+            warnings,
+            [r#"Skipped logo "./../logo.svg". Use a path inside the plugin."#]
+        );
+        let (files, _) = check(&folder, json!({ "logo": "././assets/logo.svg" }));
+        assert!(files.is_none());
+    }
+
+    #[test]
+    fn an_svg_without_its_namespace_is_not_an_image() {
+        let folder = folder();
+        put(&folder, "assets/bare.svg", r#"<svg viewBox="0 0 8 8"/>"#);
+        let (files, warnings) = check(&folder, json!({ "logo": "assets/bare.svg" }));
+        assert!(files.is_none());
+        assert_eq!(
+            warnings,
+            [r#"Skipped logo "assets/bare.svg". Use a PNG or SVG image."#]
         );
     }
 
