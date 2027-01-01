@@ -128,7 +128,11 @@ function TicketListBody({
   /** Plan-scoped empty board state, supplied lazily by PlanWorkspaceShell. */
   planBoardEmpty?: ReactNode | undefined;
   onOpen: (reference: string, options?: RecordClickOptions) => void;
-  onCreate: (trigger: HTMLButtonElement, status?: string) => void;
+  onCreate: (
+    trigger: HTMLButtonElement,
+    status?: string,
+    type?: string | null,
+  ) => void;
   /** The Plan header's Filters menu, which the chip row shares. */
   filtersMenu?: FiltersMenuState;
   /** The Plan's header, when it sits over this pane beside an open ticket. */
@@ -211,12 +215,14 @@ function TicketListBody({
   // there (list B-08). Showing more keeps it.
   const viewKey = JSON.stringify([
     workspace.layout,
+    workspace.groupedByType,
     filter,
     query,
     plan,
     status,
     tags,
     workspace.tagGroups,
+    workspace.typeFilter,
     workspace.fieldChoices,
     availability,
     family,
@@ -225,11 +231,13 @@ function TicketListBody({
     navigation,
   ]);
   const listScopeKey = JSON.stringify([
+    workspace.groupedByType,
     filter,
     plan,
     status,
     tags,
     workspace.tagGroups,
+    workspace.typeFilter,
     workspace.fieldChoices,
     availability,
     family,
@@ -270,6 +278,7 @@ function TicketListBody({
   const [settledList, setSettledList] = useState({
     scopeKey: listScopeKey,
     grouped,
+    groupedByType: workspace.groupedByType,
     counts,
     columns: workspace.columnSource,
     trash,
@@ -282,6 +291,7 @@ function TicketListBody({
     !waiting &&
     (settledList.scopeKey !== listScopeKey ||
       settledList.grouped !== grouped ||
+      settledList.groupedByType !== workspace.groupedByType ||
       settledList.counts !== counts ||
       settledList.columns !== workspace.columnSource ||
       settledList.trash !== trash ||
@@ -294,6 +304,7 @@ function TicketListBody({
     setSettledList({
       scopeKey: listScopeKey,
       grouped,
+      groupedByType: workspace.groupedByType,
       counts,
       columns: workspace.columnSource,
       trash,
@@ -431,6 +442,7 @@ function TicketListBody({
     status !== (navigation.kind === "progress" ? "In progress" : "") ||
     availability !== (navigation.kind === "ready" ? "Ready" : "") ||
     Boolean(query || tags || family || workspace.tagGroups.length) ||
+    workspace.typeFilterActive ||
     (workspace.fieldChoices?.length ?? 0) > 0 ||
     source !== "all";
   const filterCount =
@@ -442,6 +454,7 @@ function TicketListBody({
       tags,
     ].filter(Boolean).length +
     workspace.tagGroups.length +
+    Number(Boolean(workspace.typeFilter)) +
     (workspace.fieldChoices?.length ?? 0);
   // Empty unfiltered scopes share one rule; filtered empty scopes keep a way back.
   const bare =
@@ -838,6 +851,7 @@ function TicketListBody({
                   onError={workspace.setError}
                   project={scopedProject?.id}
                   fields={cardFields}
+                  grouping={displayGrouping(workspace)}
                   rowsOnly={trash || Boolean(navigation.plan)}
                   sorting={{
                     sort: workspace.sort,
@@ -1015,7 +1029,20 @@ function TicketListBody({
                       // A status filter keeps its group header (board C); only the
                       // dedicated Ready and In progress views drop it.
                       singleStatus={settledList.singleStatus}
-                      {...(settledList.grouped &&
+                      {...(settledList.groupedByType &&
+                        settledList.counts?.ticket_types && {
+                          typeGrouping: {
+                            counts: settledList.counts.ticket_types,
+                            ...(!addDisabled && {
+                              onAdd: (
+                                type: string | null,
+                                trigger: HTMLButtonElement,
+                              ) => onCreate(trigger, undefined, type),
+                            }),
+                          },
+                        })}
+                      {...(!settledList.groupedByType &&
+                        settledList.grouped &&
                         settledList.counts && {
                           grouping: {
                             counts: settledList.counts,
@@ -1249,6 +1276,9 @@ function filterPropsOf(w: TicketWorkspace) {
     setStatus: w.setStatus,
     tags: w.tags,
     setTags: w.setTags,
+    types: w.types,
+    typeFilter: w.typeFilter,
+    setTypeFilter: w.setTypeFilter,
     tagGroups: w.tagGroupSelections,
     setTagGroups: w.setTagGroups,
     fields: w.fields,
@@ -1277,6 +1307,17 @@ function filterPropsOf(w: TicketWorkspace) {
  * Filters and Display for a Plan's list and board, reached through the
  * Plan header's More menu instead of a second list header.
  */
+function displayGrouping(workspace: TicketWorkspace) {
+  return workspace.canGroupByType
+    ? {
+        value: workspace.groupedByType
+          ? ("type" as const)
+          : ("status" as const),
+        onChange: workspace.setGrouping,
+      }
+    : undefined;
+}
+
 export function PlanListControls({
   workspace,
   filtersMenu,
@@ -1297,7 +1338,11 @@ export function PlanListControls({
       {workspace.layout === "board" && (
         <BoardUnlocks columns={workspace.board.columns} onOpen={onOpen} />
       )}
-      <DisplayMenu onError={workspace.setError} rowsOnly />
+      <DisplayMenu
+        onError={workspace.setError}
+        rowsOnly
+        grouping={displayGrouping(workspace)}
+      />
     </>
   );
 }

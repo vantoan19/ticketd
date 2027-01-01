@@ -36,12 +36,16 @@ export function DisplayMenuContent({
   project,
   sorting,
   fields,
+  grouping,
 }: {
   onError: (message: string) => void;
   rowsOnly: boolean;
   project?: string | undefined;
   sorting?: DisplaySortChoice | undefined;
   fields?: readonly ProjectField[] | undefined;
+  grouping?:
+    | { value: "status" | "type"; onChange: (value: "status" | "type") => void }
+    | undefined;
 }) {
   const { ticketLayout, ticketRows } = usePreferences();
   const openWorkflow = useContext(WorkflowNavigation);
@@ -76,6 +80,21 @@ export function DisplayMenuContent({
           !!fields?.length && (
             <LazyOnCards project={project} fields={fields} onError={onError} />
           )}
+        {grouping && (
+          <>
+            <span id="display-groups">Group by</span>
+            <SegmentedControl
+              compact
+              aria-labelledby="display-groups"
+              value={grouping.value}
+              onValueChange={grouping.onChange}
+              options={[
+                { value: "status", label: "Status" },
+                { value: "type", label: "Type" },
+              ]}
+            />
+          </>
+        )}
         {!rowsOnly && sorting && <SortBy {...sorting} />}
         <span id="display-rows">Rows</span>
         <SegmentedControl

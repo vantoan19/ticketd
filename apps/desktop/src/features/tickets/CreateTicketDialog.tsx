@@ -95,6 +95,7 @@ type CreateTicketDialogProps = {
   open: boolean;
   /** The status a status group's Add action starts the ticket with. */
   initialStatus?: string;
+  initialType?: string | null | undefined;
   /**
    * A passage to start the description with (Create ticket from selection).
    * The title stays empty and nothing saves until Create; a new `key` seeds
@@ -137,6 +138,7 @@ function RecoveredCreateTicketDialog({
   triggerRef,
   navigation,
   initialStatus,
+  initialType,
   seed,
   projects,
   plans,
@@ -235,9 +237,12 @@ function RecoveredCreateTicketDialog({
     if (open && savedDraft && initialStatus && !savedDraft.requestId)
       setDraft({ ...savedDraft, ...startingIn(initialStatus) });
   }
+  const startingType = types.find((type) => type.id === initialType);
   const blankDraft = (): Draft => ({
     title: "",
-    body: "",
+    body: startingType?.description ?? "",
+    ticketType: startingType?.id,
+    bodyFromType: startingType?.description ? startingType.id : undefined,
     ...startingIn(initialStatus ?? "Todo"),
     project:
       projects.find(

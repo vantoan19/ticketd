@@ -23,6 +23,7 @@ export function DisplayMenu({
   project,
   sorting,
   fields,
+  grouping,
 }: {
   onError: (message: string) => void;
   /** Plans and Trash take their layout elsewhere; only Rows applies there. */
@@ -33,6 +34,9 @@ export function DisplayMenu({
   sorting?: DisplaySortChoice | undefined;
   /** Its fields, for the Board's cards to choose from. */
   fields?: readonly ProjectField[] | undefined;
+  grouping?:
+    | { value: "status" | "type"; onChange: (value: "status" | "type") => void }
+    | undefined;
 }) {
   const { ticketLayout } = usePreferences();
   const [open, setOpen] = useState(false);
@@ -84,6 +88,7 @@ export function DisplayMenu({
           project={project}
           sorting={sorting}
           fields={fields}
+          grouping={grouping}
         />
       )}
     </Popover>

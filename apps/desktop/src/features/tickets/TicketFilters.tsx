@@ -16,7 +16,9 @@ import type {
   StatusCounts,
   ProjectField,
   TicketTagGroupFilter,
+  TicketTypeFilter,
 } from "@/lib/api/client";
+import type { TicketTypeRef } from "@/lib/api/ticket-type-ref";
 import { AGENT, conditionLabel, type FieldChoice } from "./field-views";
 import type { TicketTagVocabulary } from "@/lib/api/ticket-tag-groups";
 import { spring } from "@/lib/motion-tokens";
@@ -51,6 +53,9 @@ export type TicketFiltersProps = {
   setStatus: (value: string) => void;
   tags: string;
   setTags: (value: string) => void;
+  types?: readonly TicketTypeRef[] | undefined;
+  typeFilter?: TicketTypeFilter | undefined;
+  setTypeFilter?: (value: TicketTypeFilter | undefined) => void;
   tagGroups: TicketTagGroupFilter[];
   setTagGroups: (value: TicketTagGroupFilter[]) => void;
   tagVocabulary:
@@ -130,6 +135,7 @@ function dimensions(
     Status: p.navigation.kind !== "progress",
     Availability: p.navigation.kind !== "ready",
     Plan: !p.navigation.plan,
+    Type: Boolean(p.types?.length || p.typeFilter),
     Tags: true,
     Parent: true,
   } satisfies Record<BuiltInDimension, boolean>;
@@ -164,6 +170,23 @@ function dimensions(
       value: planName(p.plan),
       clear: () => update(p.setPlan, ""),
     });
+  if (p.typeFilter) {
+    const labels = p.typeFilter.ids.map(
+      (id) =>
+        p.types?.find((type) => type.id === id)?.name ??
+        (p.types ? "Deleted" : "Saved type"),
+    );
+    if (p.typeFilter.include_empty)
+      labels.push(labels.length ? "no type" : "No type");
+    chips.push({
+      dimension: "Type",
+      value: formatTagFilterValues([...new Set(labels)], "or"),
+      clear: () => {
+        p.setTypeFilter?.(undefined);
+        p.resetPaging();
+      },
+    });
+  }
   for (const selected of p.tagGroups) {
     const group = p.tagVocabulary?.groups.find(
       ({ id }) => id === selected.group_id,
@@ -178,7 +201,10 @@ function dimensions(
       labels.push(`no ${group.name.toLowerCase()}`);
     chips.push({
       dimension: groupDimension(selected.group_id),
-      label: group?.name ?? "Tags",
+      label:
+        group?.name === "Type" && shown.Type
+          ? "Type tags"
+          : (group?.name ?? "Tags"),
       value: formatTagFilterValues([...new Set(labels)], "or") || "Deleted",
       clear: () => {
         p.setTagGroups(
