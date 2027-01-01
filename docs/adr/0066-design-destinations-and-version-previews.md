@@ -164,3 +164,27 @@ An older ticketd ignores the fields it does not know and arranges the screens
 itself. Whoever writes a list later changes the text that is there and never writes
 it from ticketd's own types, so fields and entries it does not know stay in their
 order. IDs of pages, sections and notes each have their own set.
+
+## Amendment, 2027-01-01: an exported canvas ZIP is a Design
+
+A Design whose primary File is a ZIP with a `canvas.json` and its `.dc.html`
+boards, the export of Claude Design, is read by core as the same list of screens,
+with IDs made from the filenames. Nothing is written when it is opened.
+
+The export does not run without a script that belongs to Claude Design. ticketd
+neither includes nor downloads it. The preview serves our own small script at the
+same name: it fills holes, repeats and hides parts, runs event handlers and draws
+again after `setState`. What it does not know stays empty, a component without its
+code is a box with its name, and nothing is sent back.
+
+A file or component the ZIP lacks is found by reading the pages and their
+stylesheets. The canvas and the CLI name it for the screen that uses it, with the
+original filename. The names are worked out from the version and are not stored.
+The other screens open. A path that leads out of the ZIP, or is absolute or a
+link, is refused.
+
+The first change converts the ZIP: an attempt on such a version starts with one
+page per screen, their files, our script and `ticketd-design.json`, all beside each
+other under plain names. It becomes a version only when saved or finished, and the
+ZIP stays in the earlier version. What `canvas.json` holds that the list has no
+place for, such as links between screens, is not carried over.

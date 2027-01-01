@@ -29,7 +29,7 @@ notes?: Array<string>,
 /**
  * New Design: the first message is its request.
  */
-new_design?: boolean | null,
+new_design?: boolean,
 /**
  * The Whiteboard board the Chat is started beside.
  */

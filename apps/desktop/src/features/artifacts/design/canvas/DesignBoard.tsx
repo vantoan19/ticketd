@@ -44,6 +44,7 @@ import {
 } from "./canvas-context";
 import { CanvasSurface } from "./CanvasSurface";
 import { LeftOut } from "./LeftOut";
+import { MissingParts } from "./Missing";
 import { PageMenu } from "./PageMenu";
 import { CommentsContext } from "../comments/context";
 import { CanvasNotice } from "./floats";
@@ -62,6 +63,7 @@ import { PicturePaneContext } from "./picture-pane";
 import { useCamera } from "./use-camera";
 import { useCanvasKeys } from "./use-canvas-keys";
 import type { PictureSource } from "./use-screen-picture";
+import type { Unfinished } from "../work/use-unfinished";
 import "./canvas.css";
 
 /** Narrower than this on the glass, a screen's number would run into the next. */
@@ -94,6 +96,8 @@ export type DesignBoardProps = {
   /** Names the contents a live page draws; it stays loaded while this holds. */
   frameKeyOf?: ((id: string) => string) | undefined;
   incomplete: boolean;
+  /** The version is still the ZIP it came in. */
+  zip?: boolean | undefined;
   /** Why Play is off, when the reason is not a missing File. */
   playHint?: string | undefined;
   /** What is said about this version, over the canvas. */
@@ -120,6 +124,8 @@ export type DesignBoardProps = {
   /** Comments on this version; absent where none are read. */
   marks?: PlaceMarks | undefined;
   slots?: CanvasSlots | undefined;
+  /** Screens an Agent has written since this version, drawn live over it. */
+  handed?: Unfinished | undefined;
   /** Arranging by hand; absent where nothing may be arranged. */
   hand?: HandBoard | undefined;
 };
@@ -144,6 +150,7 @@ export function DesignBoard({
   frameStateOf = allReady,
   frameKeyOf,
   incomplete,
+  zip = false,
   playHint,
   strip,
   reserve,
@@ -157,6 +164,7 @@ export function DesignBoard({
   marks: allMarks,
   slots: allSlots = NO_SLOTS,
   hand: allHand,
+  handed,
 }: DesignBoardProps) {
   // Beside the list it is only a picture: no tools, and nothing to do but open it.
   const picture = useContext(PicturePaneContext);
@@ -212,6 +220,13 @@ export function DesignBoard({
   // Said once per opening; closing it leaves the rest of the notices.
   const [leftOut, setLeftOut] = useState(design.omitted.length > 0 && !picture);
   const [entries, setEntries] = useState(false);
+  // An imported canvas's missing files are said once the entries are.
+  const [missingSaid, setMissingSaid] = useState(!design.missing?.length);
+  const lacking = !leftOut && !missingSaid;
+  const missing = useMemo(
+    () => new Map(design.missing?.map((each) => [each.screen, each])),
+    [design],
+  );
   // Which pictures have arrived, for the notice about those that have not.
   const [arrived, setArrived] = useState<Record<string, PictureReport>>({});
   // What was said about one version is not carried to the next.
@@ -221,9 +236,10 @@ export function DesignBoard({
     setLeftOut(design.omitted.length > 0);
     setEntries(false);
     setArrived({});
+    setMissingSaid(!design.missing?.length);
     dispatch({ type: "stop" });
   }
-  const entriesOpen = leftOut && entries && !play;
+  const entriesOpen = (leftOut || lacking) && entries && !play;
   // A large Design opens with its search where there is room for both.
   const panel =
     !picture &&
@@ -440,6 +456,7 @@ export function DesignBoard({
   const numberOf = (id: string) => String(order.get(id)! + 1).padStart(3, "0");
   const dataOf = (id: string): ScreenData => {
     const item = destinations.get(id)!;
+    const made = handed?.stateOf(id);
     return {
       item,
       tab: id === keys.tabStop && !picture,
@@ -448,11 +465,14 @@ export function DesignBoard({
         large && item.screen.width * (rest?.z ?? 1) >= NUMBERED
           ? numberOf(id)
           : null,
-      width: widthOf(id, item.screen.width),
-      live: live.has(id),
-      liveKey: frameKeyOf?.(id) ?? session?.token ?? "",
-      session,
-      state: frameStateOf(id),
+      // What the work changed has no picture yet, so its page draws.
+      width: made ? null : widthOf(id, item.screen.width),
+      live: made ? !!near?.has(id) : live.has(id),
+      liveKey: made
+        ? handed!.keyOf(id)
+        : (frameKeyOf?.(id) ?? session?.token ?? ""),
+      session: made ? handed!.session : session,
+      state: made ?? frameStateOf(id),
       comments: commentsOn(marks?.pins, id),
       commenting,
       marks,
@@ -512,6 +532,7 @@ export function DesignBoard({
     () => ({
       pictures,
       slots,
+      missing,
       report: reportPicture,
       words,
       open: (id) => latest.current.open(id),
@@ -525,7 +546,16 @@ export function DesignBoard({
           }
         : undefined,
     }),
-    [pictures, slots, reportPicture, can.play, can.comment, can.move, words],
+    [
+      pictures,
+      slots,
+      missing,
+      reportPicture,
+      can.play,
+      can.comment,
+      can.move,
+      words,
+    ],
   );
 
   // By page, then section.
@@ -735,20 +765,44 @@ export function DesignBoard({
               if (shown) closeSearch();
               setEntries(shown);
             }}
-            onClose={() => setLeftOut(false)}
+            onClose={() => {
+              setEntries(false);
+              setLeftOut(false);
+            }}
           />
         )}
-        {!leftOut && !picture && slow && waiting && !quiet && !play && (
-          <CanvasNotice
-            sentence={`${pictured} of ${counted.length} pictures ready`}
-            actions={
-              shown!.size < laid.screens.length
-                ? [{ label: "Show all", run: () => camera.fit() }]
-                : []
+        {lacking && !play && (
+          <MissingParts
+            missing={design.missing!}
+            screens={
+              new Map(design.screens.map(({ id, title }) => [id, title]))
             }
-            onClose={() => setQuiet(true)}
+            zip={zip}
+            shown={entries}
+            onShown={(shown) => {
+              if (shown) closeSearch();
+              setEntries(shown);
+            }}
+            onClose={() => setMissingSaid(true)}
           />
         )}
+        {!leftOut &&
+          !lacking &&
+          !picture &&
+          slow &&
+          waiting &&
+          !quiet &&
+          !play && (
+            <CanvasNotice
+              sentence={`${pictured} of ${counted.length} pictures ready`}
+              actions={
+                shown!.size < laid.screens.length
+                  ? [{ label: "Show all", run: () => camera.fit() }]
+                  : []
+              }
+              onClose={() => setQuiet(true)}
+            />
+          )}
       </div>
       {picking && (
         <p className="design-hint" role="status">

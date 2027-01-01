@@ -503,6 +503,7 @@ async fn take(
             viewport: job.key.viewport,
             width: job.key.width,
             dark: job.key.dark,
+            read: None,
         })
         .await
     {
@@ -691,6 +692,7 @@ mod tests {
             viewport: (390, 844),
             width: 390,
             dark: false,
+            read: None,
         };
         let mut queue = Queue::default();
         let (answer, _first) = oneshot::channel();

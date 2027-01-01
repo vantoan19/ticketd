@@ -663,6 +663,49 @@ async fn looking_does_not_wake_stopped_work() {
 }
 
 #[tokio::test]
+async fn a_stop_of_the_unfinished_version_alone_holds_for_the_turn_that_writes_it() {
+    let desk = Desk::new().await;
+    let opened = desk.open().await;
+    fs::write(opened.folder.join("bag.html"), "<p>half</p>").unwrap();
+
+    desk.workspace()
+        .stop_artifact_attempt(&opened.attempt_id.unwrap())
+        .unwrap();
+
+    assert!(desk.save("s1").await.is_err());
+    assert!(!desk.open().await.may_save);
+    assert!(desk.save("s2").await.is_err());
+    assert_eq!(desk.versions(), 1);
+}
+
+#[tokio::test]
+async fn continue_after_the_persons_stop_goes_on_with_the_request_and_may_save() {
+    let desk = Desk::sending(Sends::Comments).await;
+    let opened = desk.open().await;
+    fs::write(opened.folder.join("bag.html"), "<p>half</p>").unwrap();
+    let turn = desk
+        .workspace()
+        .chat(&desk.chat)
+        .unwrap()
+        .active_turn
+        .unwrap()
+        .id;
+
+    desk.host.stop(&desk.chat).await.unwrap();
+    desk.end_turn("turn-1").await;
+    desk.host
+        .continue_interrupted(&desk.chat, &turn)
+        .await
+        .unwrap();
+    desk.running().await;
+
+    let again = desk.open().await;
+    assert!(again.may_save, "{:?}", again.why_not);
+    fs::write(again.folder.join("bag.html"), "<p>whole</p>").unwrap();
+    assert_eq!(desk.save("s1").await.unwrap().outcome, DesignOutcome::Saved);
+}
+
+#[tokio::test]
 async fn stop_and_trash_end_the_permission() {
     let desk = Desk::new().await;
     desk.open().await;
@@ -983,6 +1026,28 @@ async fn a_comment_on_its_way_is_not_sent_twice_and_a_send_taken_back_is_gone() 
 }
 
 #[tokio::test]
+async fn a_request_made_during_the_work_waits_in_the_queue() {
+    let desk = Desk::sending(Sends::Comments).await;
+    desk.running().await;
+
+    let later = desk
+        .host
+        .send_identified(
+            &desk.chat,
+            "later",
+            "Let people pay later",
+            SendMode::AfterTurn,
+            Vec::new(),
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+
+    let queue = desk.workspace().chat_queue(&desk.chat).unwrap();
+    assert!(queue.iter().any(|input| input.id == later.id));
+}
+
+#[tokio::test]
 async fn a_send_into_a_saved_agents_chat_is_that_agents_to_save() {
     let desk = Desk::new().await;
     desk.say_and_end("turn-1", "I would rather not.").await;
@@ -1269,5 +1334,34 @@ async fn a_window_that_draws_nothing_is_said_once_and_is_no_failure() {
             .as_ref()
             .unwrap()
             .contains("loading")
+    );
+}
+
+#[tokio::test]
+async fn a_question_about_a_part_stands_where_the_drawn_page_has_it() {
+    let (camera, pages) = pretend(
+        r##"[{"selector":"#pay","words":"Pay","name":"Pay button","control":true,
+             "x":39,"y":0,"width":39,"height":0}]"##,
+        || {},
+    );
+    let desk = Desk::with(Looker::new(Some(camera))).await;
+    let question = DesignCommand::Ask {
+        design: desk.artifact.clone(),
+        question: "Keep the address?".into(),
+        screen: Some("bag".into()),
+        part: Some("Pay button".into()),
+        answers: Vec::new(),
+        request_id: "ask".into(),
+    };
+
+    let answered = desk.answer(question).await;
+
+    assert!(matches!(answered, Ok(DesignAnswer::Ask(_))), "{answered:?}");
+    assert_eq!(pages.lock().unwrap().len(), 1);
+    let questions = desk.workspace().design_questions(&desk.artifact).unwrap();
+    let locator = questions[0].pinned.as_ref().unwrap().locator.clone();
+    assert!(
+        matches!(&locator, FileLocator::Design { selector: Some(selector), .. } if selector == "#pay"),
+        "{locator:?}"
     );
 }

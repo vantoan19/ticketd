@@ -575,6 +575,48 @@ function previewBackend(shown: typeof design = design) {
 const wait = (minutes: number) =>
   act(() => vi.advanceTimersByTimeAsync(minutes * MINUTE));
 
+describe("an imported canvas", () => {
+  beforeEach(room);
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("names what each screen lacks, on the screen and above the canvas", async () => {
+    backend({
+      ...design,
+      missing: [
+        {
+          screen: "Payment",
+          files: ["ds/shop/tokens.css", "fonts/a.woff2"],
+          components: ["Shop.Icon"],
+        },
+      ],
+    });
+    render(
+      <TestReads>
+        <DesignViewer artifactId="a" versionId="v" member="shop.zip" />
+      </TestReads>,
+    );
+    await screen.findByText("Two files are missing from this ZIP");
+    screen.getByText("Bag is ready.");
+    // Once on the screen, and once on its state.
+    expect(
+      screen.getAllByText("Missing ds/shop/tokens.css, fonts/a.woff2 +1"),
+    ).toHaveLength(2);
+    expect(
+      document.querySelector('[data-screen="Bag"] .design-screen-missing'),
+    ).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show files" }));
+    screen.getByRole("region", { name: "Missing" });
+    screen.getByText("ds/shop/tokens.css");
+    screen.getByText("Shop.Icon");
+    fireEvent.click(screen.getByRole("button", { name: "Close Missing" }));
+    screen.getByText("Two files are missing from this ZIP");
+  });
+});
+
 describe("an open DesignViewer", () => {
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true });

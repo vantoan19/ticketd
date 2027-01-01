@@ -33,20 +33,23 @@ pub(crate) mod release;
 mod review;
 pub(crate) mod view;
 mod view_history;
+pub(crate) use attempts::DESIGN_TOOL_HINT;
+pub(crate) use attempts::replaced_zip;
 pub use attempts::{
     ArtifactAttempt, ArtifactAttemptAdd, ArtifactAttemptDetail, ArtifactAttemptFinish,
     ArtifactAttemptPart, ArtifactAttemptReason, ArtifactAttemptState, ArtifactAttemptTarget,
-    ArtifactCombined, ArtifactCombinedSave, DesignAnswer, DesignCommand, DesignComment, DesignCopy,
-    DesignCopySkip, DesignFault, DesignFaultKind, DesignLook, DesignLookPages, DesignLookScreen,
-    DesignLooked, DesignNew, DesignOpened, DesignOutcome, DesignReplied, DesignSaved,
-    DesignScreenFile, DesignSeen, DesignVersion, DrawnPage, NewArtifactAttempt, design_faults,
-    has_design_copy,
+    ArtifactCombined, ArtifactCombinedSave, DESIGN_TOOL, DesignAnswer, DesignAsked, DesignCommand,
+    DesignComment, DesignCopy, DesignCopySkip, DesignFault, DesignFaultKind, DesignLook,
+    DesignLookPages, DesignLookScreen, DesignLooked, DesignNew, DesignOpened, DesignOutcome,
+    DesignPartFound, DesignPartPage, DesignReplied, DesignSaved, DesignScreenFile, DesignSeen,
+    DesignVersion, DrawnPage, NewArtifactAttempt, design_faults, design_part, has_design_copy,
 };
 pub use design::{
     ARTIFACT_DESIGN_MEMBER, ArtifactDesign, ArtifactDesignStatus, CombineChoice, CombineSide,
     DesignDestination, DesignEdit, DesignFlow, DesignGoneScreen, DesignHand, DesignHandSave,
-    DesignList, DesignNote, DesignOmission, DesignPage, DesignPosition, DesignScreen,
-    DesignSection, DesignState, DesignThing, DesignVersionChanges, DesignWords, WordsRefused,
+    DesignList, DesignMissing, DesignNote, DesignOmission, DesignPage, DesignPosition,
+    DesignScreen, DesignSection, DesignState, DesignThing, DesignVersionChanges, DesignWords,
+    WordsRefused,
 };
 pub use release::{
     ArtifactCleanup, ArtifactCleanupStatus, ArtifactKeptMember, ArtifactProtection,
@@ -154,6 +157,7 @@ pub(crate) const STORAGE: Storage = Storage {
         review::ACCEPTANCES,
         release::RELEASES,
         attempts::ATTEMPTS,
+        attempts::ATTEMPT_STOPS,
     ],
 };
 

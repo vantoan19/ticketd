@@ -10,7 +10,7 @@ import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
 import { keepDesignPlace, type DesignLastPlace } from "../last-place";
 import { PreviewDiscussionContext } from "../preview-discussion";
-import { DesignBoard } from "./canvas/DesignBoard";
+import { DesignBoard, type DesignBoardProps } from "./canvas/DesignBoard";
 import { PicturePaneContext } from "./canvas/picture-pane";
 import { CommentsContext } from "./comments/context";
 import { HandContext } from "./hand/context";
@@ -26,6 +26,8 @@ import { useCanvasComments } from "./comments/use-canvas-comments";
 import { SOLO_SCREEN, useSoloDesign } from "./SoloDesign";
 import { useDesignPreview } from "./use-design";
 import { DESIGN_SLOTS } from "./versions/slots";
+import { DesignWorkProvider } from "./work/use-design-work";
+import { useUnfinished } from "./work/use-unfinished";
 import "./canvas/canvas.css";
 import "./comments/comments.css";
 import "./changes/changes.css";
@@ -77,7 +79,42 @@ function useSettled<T>(value: T, after: number) {
 }
 
 /** A Design's screens, states and flows over the preview of one version. */
-export function DesignViewer({
+export function DesignViewer(props: DesignViewerProps) {
+  const { artifactId, versionId, solo } = props;
+  // Walking the versions passes many of them; only where you stop is loaded.
+  const settled = useSettled(versionId, REST_MS);
+  const read = useDesignPreview(
+    artifactId,
+    versionId,
+    settled,
+    solo !== undefined,
+  );
+  const { preview } = read;
+  const found =
+    preview.state === "open" && preview.status.status === "ready"
+      ? preview.status.design
+      : null;
+  const titles = useMemo(() => titlesOf(found), [found]);
+  // Around the whole viewer: what is typed goes to whoever is at work.
+  return (
+    <DesignWorkProvider
+      artifactId={found?.screens.length ? artifactId : null}
+      versionId={preview.state === "open" ? preview.versionId : versionId}
+      titles={titles}
+    >
+      <Viewed {...props} {...read} settled={settled} />
+    </DesignWorkProvider>
+  );
+}
+
+const titlesOf = (design: ArtifactDesign | null) =>
+  new Map(
+    [...(design?.screens ?? []), ...(design?.states ?? [])].map(
+      ({ id, title }) => [id, title],
+    ),
+  );
+
+function Viewed({
   artifactId,
   versionId,
   fallback,
@@ -92,17 +129,13 @@ export function DesignViewer({
   old = false,
   resume,
   solo,
-}: DesignViewerProps) {
+  preview,
+  retry,
+  settled,
+}: DesignViewerProps &
+  ReturnType<typeof useDesignPreview> & { settled: string }) {
   const discussion = useContext(PreviewDiscussionContext);
   const picture = useContext(PicturePaneContext);
-  // Walking the versions passes many of them; only where you stop is loaded.
-  const settled = useSettled(versionId, REST_MS);
-  const { preview, retry } = useDesignPreview(
-    artifactId,
-    versionId,
-    settled,
-    solo !== undefined,
-  );
   const alone =
     solo !== undefined &&
     preview.state === "open" &&
@@ -238,7 +271,10 @@ export function DesignViewer({
       </div>
     );
   const canvas = (
-    <DesignBoard
+    <WorkBoard
+      // An earlier version shows what it had, not what is being written.
+      current={!old && listed}
+      zip={!!member?.toLowerCase().endsWith(".zip")}
       // The canvas keeps its place from one version to the next.
       key={`${artifactId}/${picture ? "picture" : ""}`}
       version={drawn}
@@ -287,5 +323,22 @@ export function DesignViewer({
         </ChangesContext.Provider>
       </HandContext.Provider>
     </CommentsContext.Provider>
+  );
+}
+
+/** The board of a version, with what an Agent has made of it so far on top. */
+function WorkBoard({
+  current,
+  design,
+  ...board
+}: DesignBoardProps & { current: boolean }) {
+  const unfinished = useUnfinished(design);
+  const shown = current ? unfinished : null;
+  return (
+    <DesignBoard
+      {...board}
+      design={shown?.design ?? design}
+      handed={shown ?? undefined}
+    />
   );
 }

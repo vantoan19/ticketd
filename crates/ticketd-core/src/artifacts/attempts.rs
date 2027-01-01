@@ -24,13 +24,16 @@ mod design_look;
 mod new_design;
 mod working_copy;
 pub use combine::{ArtifactCombined, ArtifactCombinedSave};
+pub(crate) use design_commands::DESIGN_TOOL_HINT;
 pub use design_commands::{
-    DesignAnswer, DesignCommand, DesignComment, DesignOpened, DesignOutcome, DesignReplied,
-    DesignSaved, DesignScreenFile, DesignVersion,
+    DESIGN_TOOL, DesignAnswer, DesignAsked, DesignCommand, DesignComment, DesignOpened,
+    DesignOutcome, DesignPartFound, DesignPartPage, DesignReplied, DesignSaved, DesignScreenFile,
+    DesignVersion, design_part,
 };
 pub use design_faults::{DesignFault, DesignFaultKind, DrawnPage, design_faults};
 pub use design_look::{DesignLook, DesignLookPages, DesignLookScreen, DesignLooked, DesignSeen};
 pub use new_design::DesignNew;
+pub(crate) use working_copy::replaced_zip;
 pub use working_copy::{DesignCopy, DesignCopySkip, has_design_copy};
 
 type VerifiedAttemptMembers = (Vec<Result<(), Error>>, HashMap<String, Attachment>);
@@ -56,6 +59,18 @@ const DESIGN_ROLE: &str = "design";
 const UNIT_LIMIT: usize = 40;
 /// The part of a type that is counted rather than named.
 const COUNTED_PART: &str = "";
+/// The part that holds what an imported canvas became, until screens are handed over.
+/// No screen's ID holds a '*'.
+const CONVERTED_PART: &str = "*canvas";
+
+/// The turn that was writing when the person stopped an unfinished version, so that the
+/// same turn cannot take it up again.
+pub(super) const ATTEMPT_STOPS: Migration = Migration {
+    id: "artifacts.attempt_stops",
+    requires: &["artifacts.attempts"],
+    apply: |tx| Ok(tx.execute_batch("ALTER TABLE artifact_attempts ADD COLUMN stopped_turn TEXT")?),
+    tables: &[],
+};
 
 pub(super) const ATTEMPTS: Migration = Migration {
     id: "artifacts.attempts",
@@ -673,6 +688,23 @@ pub(super) fn is_being_written(connection: &Connection, artifact_id: &str) -> Re
 }
 
 /// A Chat ended: what it was writing is unfinished. Runs inside the caller's write.
+/// Whether the person stopped, in one of these turns, the unfinished version that this
+/// Chat writes of an Artifact.
+pub(crate) fn stopped_in(
+    connection: &Connection,
+    artifact_id: &str,
+    chat_id: &str,
+    turn_id: &str,
+) -> Result<bool, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM artifact_attempts
+             WHERE artifact_id = ?1 AND chat_id = ?2 AND reason = 'stopped'
+               AND stopped_turn = ?3)",
+        )?
+        .query_row(params![artifact_id, chat_id, turn_id], |row| row.get(0))?)
+}
+
 pub(crate) fn end_for_chat(connection: &Connection, chat_id: &str) -> Result<usize, Error> {
     if !backup::table_exists(connection, "artifact_attempts")? {
         return Ok(0);
@@ -1145,6 +1177,11 @@ impl Workspace {
             .as_deref()
             .map(|unit| one_line(unit, "the unit", UNIT_LIMIT))
             .transpose()?;
+        // A Claude Design ZIP becomes an ordinary Design with its first change.
+        let converted = match &base {
+            Some(base) if artifact_type == ArtifactType::Design => self.converted_canvas(base)?,
+            _ => None,
+        };
         let design = match (&new.design, artifact_type) {
             (Some(path), ArtifactType::Design) => {
                 if unit.is_some() || new.total.is_some() {
@@ -1165,10 +1202,15 @@ impl Workspace {
                 Some(design::parse(&bytes, None, &Default::default())?)
             }
             // New Design: the Agent writes the first list into its folder.
-            (None, ArtifactType::Design) if base.is_none() && session.is_some() => {
+            (None, ArtifactType::Design)
+                if converted.is_none() && base.is_none() && session.is_some() =>
+            {
                 Some(ArtifactDesign::default())
             }
-            (None, ArtifactType::Design) => Some(self.base_design(base.as_ref())?),
+            (None, ArtifactType::Design) => Some(match &converted {
+                Some(converted) => design::parse(&converted.list, None, &Default::default())?,
+                None => self.base_design(base.as_ref())?,
+            }),
             (Some(_), _) => return Err(invalid("only a Design declares screens")),
             (None, _) => {
                 if new.total == Some(0) {
@@ -1204,9 +1246,37 @@ impl Workspace {
                 Ok::<_, Error>(incoming)
             })
             .transpose()?;
+        // The files of a converted canvas are the attempt's own from the start.
+        let staging = TempDir::new()?;
+        let held = converted
+            .map(|converted| {
+                let list = (
+                    ARTIFACT_DESIGN_MEMBER.to_owned(),
+                    DESIGN_ROLE,
+                    converted.list,
+                );
+                let list = manifest.is_none().then_some(list);
+                let members = converted
+                    .files
+                    .into_iter()
+                    .chain(list)
+                    .map(|(name, role, bytes)| {
+                        let path = staging.path().join(&name);
+                        fs::write(&path, bytes)?;
+                        Ok(NewArtifactMember {
+                            name: Some(name),
+                            role: role.to_owned(),
+                            source: ArtifactSource::Path(path),
+                        })
+                    })
+                    .collect::<Result<Vec<_>, Error>>()?;
+                self.hold_all(&root, &members, &[], None)
+            })
+            .transpose()?
+            .unwrap_or_default();
         // Without a list of its own an attempt keeps the starting version's.
         let manifest = match manifest {
-            None if design.is_some() && base.is_some() => {
+            None if design.is_some() && base.is_some() && held.is_empty() => {
                 let member = NewArtifactMember {
                     name: Some(ARTIFACT_DESIGN_MEMBER.into()),
                     role: list_role.clone(),
@@ -1249,9 +1319,20 @@ impl Workspace {
                     time
                 ],
             )?;
-            if let Some(manifest) = &manifest
-                && Self::keep(tx, &root, &id, manifest, published)?
-            {
+            let mut moved = false;
+            for next in manifest.iter().chain(&held) {
+                moved |= Self::keep(tx, &root, &id, next, published)?;
+                if held.iter().any(|held| held.member.name == next.member.name)
+                    && next.member.name != ARTIFACT_DESIGN_MEMBER
+                {
+                    tx.execute(
+                        "INSERT INTO artifact_attempt_parts(attempt_id, part, name)
+                         VALUES (?1, ?2, ?3)",
+                        params![id, CONVERTED_PART, next.member.name],
+                    )?;
+                }
+            }
+            if moved {
                 attachments::sync_directory(&root)?;
             }
             Ok(read_record(tx, &id)?.attempt)
@@ -1260,6 +1341,11 @@ impl Workspace {
 
     /// The list of screens of the version an attempt starts from.
     fn base_design(&self, base: Option<&ArtifactVersion>) -> Result<ArtifactDesign, Error> {
+        if let Some(base) = base
+            && let Some(converted) = self.converted_canvas(base)?
+        {
+            return design::parse(&converted.list, None, &Default::default());
+        }
         let member = base
             .and_then(|version| {
                 version
@@ -1859,13 +1945,32 @@ impl Workspace {
             let record = read_record(tx, id)?;
             require_open(&record.attempt)?;
             if record.attempt.state == ArtifactAttemptState::Writing {
+                // A Chat that stops its own writing may take it up again at once.
+                let by_the_person = crate::chats::writer_chat(tx)?.is_none();
                 tx.execute(
-                    "UPDATE artifact_attempts SET state = 'unfinished', reason = 'stopped'
+                    "UPDATE artifact_attempts SET state = 'unfinished', reason = 'stopped',
+                         stopped_turn = CASE WHEN ?2 THEN (SELECT id FROM chat_turns
+                             WHERE chat_turns.chat_id = artifact_attempts.chat_id
+                               AND chat_turns.state = 'active') END
                      WHERE id = ?1",
-                    [id],
+                    params![id, by_the_person],
                 )?;
             }
             Ok(read_record(tx, id)?.attempt)
+        })
+    }
+
+    /// The person stopped this turn in its Chat: what the Chat was writing is unfinished,
+    /// as after Stop on the version itself, so nothing reads as still being written.
+    pub fn stop_chat_attempts(&mut self, chat_id: &str, turn_id: &str) -> Result<(), Error> {
+        write_scope::run(&self.connection, |tx| {
+            tx.execute(
+                "UPDATE artifact_attempts SET state = 'unfinished', reason = 'stopped',
+                     stopped_turn = ?2
+                 WHERE chat_id = ?1 AND state = 'writing'",
+                params![chat_id, turn_id],
+            )?;
+            Ok(())
         })
     }
 
@@ -1875,7 +1980,7 @@ impl Workspace {
             require_open(&read_record(tx, id)?.attempt)?;
             tx.execute(
                 "UPDATE artifact_attempts SET state = 'writing', reason = NULL, error = NULL, error_code = NULL,
-                     pending = NULL, chat_id = COALESCE(?2, chat_id),
+                     pending = NULL, stopped_turn = NULL, chat_id = COALESCE(?2, chat_id),
                      last_activity_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                  WHERE id = ?1",
                 params![id, crate::chats::writer_chat(tx)?],

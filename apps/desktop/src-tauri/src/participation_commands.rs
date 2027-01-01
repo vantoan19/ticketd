@@ -7,9 +7,9 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter as _, State};
 use ticketd_core::{
     AgentRequest, AgentWork, ChangeRequest, ChangeTarget, ChatAgents, ChatLink, ContextSection,
-    DesignDraft, DesignNew, DesignRequests, DesignSentLine, DesignWaiting, Discussion,
-    DiscussionHistory, DiscussionOutcome, DiscussionSource, MessageReferences, NewSelection,
-    Ticket,
+    DesignDraft, DesignNew, DesignQuestion, DesignRequests, DesignSentLine, DesignWaiting,
+    DesignWork, Discussion, DiscussionHistory, DiscussionOutcome, DiscussionSource,
+    MessageReferences, NewSelection, Ticket,
 };
 
 use super::{BridgeFailure, open_workspace};
@@ -232,11 +232,35 @@ fn design_sent_lines(chat_id: String) -> Result<Vec<DesignSentLine>, BridgeFailu
         .map_err(BridgeFailure::from)
 }
 
+/// The questions Agents asked about a Design.
+#[tauri::command]
+fn design_questions(artifact_id: String) -> Result<Vec<DesignQuestion>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.design_questions(&artifact_id))
+        .map_err(BridgeFailure::from)
+}
+
+/// The design questions that wait for the person, for Today.
+#[tauri::command]
+fn design_questions_open() -> Result<Vec<DesignQuestion>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.open_design_questions())
+        .map_err(BridgeFailure::from)
+}
+
 /// The Sends of a Design and where each stands.
 #[tauri::command]
 fn design_requests(artifact_id: String) -> Result<DesignRequests, BridgeFailure> {
     open_workspace()
         .and_then(|workspace| workspace.design_requests(&artifact_id))
+        .map_err(BridgeFailure::from)
+}
+
+/// Who works on a Design, what waits after that and how the last request ended.
+#[tauri::command]
+fn design_work(artifact_id: String) -> Result<DesignWork, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.design_work(&artifact_id))
         .map_err(BridgeFailure::from)
 }
 
@@ -392,12 +416,15 @@ command_family![
     chat_message_references: blocking,
     chat_assign_to_start: blocking,
     discussion_change_requests: blocking,
+    design_questions: blocking,
+    design_questions_open: blocking,
     design_requests: blocking,
     design_send,
     design_answerers,
     design_sent_lines: blocking,
     design_waiting: blocking,
     design_waiting_keep: blocking,
+    design_work: blocking,
     design_waiting_delete: blocking,
     design_note_keep: blocking,
     design_new: blocking,

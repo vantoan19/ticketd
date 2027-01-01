@@ -4,6 +4,7 @@ import { useChangesLine } from "../changes/use-changes-line";
 import { BesideChatContext } from "./beside";
 import { CommentField } from "./CommentField";
 import { CommentsContext } from "./context";
+import { useWorkLine } from "../work/use-work-line";
 import { useHandLine } from "../hand/HandLine";
 import {
   useAskedLine,
@@ -66,6 +67,7 @@ export function FieldSlot() {
     // your own unsaved edits (T-AX750)
     useHandLine(),
     // an Agent works, asks or was stopped (T-UB1206, T-AX747)
+    useWorkLine(),
     useOnTheWayLine(),
     // what the last request brought (T-UB1201, T-UB1205)
     useAskedLine(),
@@ -78,7 +80,7 @@ export function FieldSlot() {
   if (!comments)
     return line ? (
       <div className="design-foot">
-        <div className="design-field" data-float="">
+        <div className="design-field" data-float="" data-box-part="">
           {line}
         </div>
       </div>

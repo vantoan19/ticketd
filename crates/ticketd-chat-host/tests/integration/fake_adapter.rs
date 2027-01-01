@@ -30,6 +30,7 @@ async fn open(fake: &FakeAdapter, generation: RuntimeGeneration) -> OpenedRuntim
         scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
+        design_tool: false,
     })
     .await
     .unwrap()

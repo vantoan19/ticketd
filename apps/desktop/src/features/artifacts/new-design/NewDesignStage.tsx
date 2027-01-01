@@ -2,9 +2,12 @@ import { useEffect, useEffectEvent } from "react";
 import { FailureState } from "@/components/ui/failure-alert";
 import { designNewRead } from "@/lib/api/design-new";
 import { skip, useRead } from "@/lib/workspace-reads";
+import { CanvasHeaderContext } from "../design/canvas/header";
+import { useCanvasHeader } from "../design/canvas/use-header";
 import { AttemptStage } from "../writing/AttemptStage";
 import { artifactAttemptRead } from "../writing/writing-reads";
 import { NewDesignEmpty } from "./NewDesignEmpty";
+import "../chat/chat-artifacts.css";
 import "./new-design.css";
 
 /**
@@ -39,20 +42,46 @@ export function NewDesignStage({
     if (artifactId) saved(artifactId);
   }, [artifactId]);
 
+  const canvas = useCanvasHeader();
+
   if (!found && state.failure)
     return <FailureState failure={state.failure} onRetry={state.retry} />;
+  const shown = attempt && attempt.id === found?.attempt_id ? attempt : null;
   return (
-    <div className="new-design-stage">
-      {attempt && attempt.id === found?.attempt_id ? (
-        <AttemptStage
-          attempt={attempt}
-          view={null}
-          onOpenCurrent={() => {}}
-          onKeep={() => {}}
-          onSaved={(id) => onSaved(id, title ?? "New Design")}
-          onDiscarded={onDiscarded}
-          onOpenChat={() => {}}
-        />
+    <div className="new-design-stage artifact-tab">
+      {shown ? (
+        <>
+          <div className="artifact-tab-bar">
+            {canvas.all ? (
+              <button
+                type="button"
+                className="artifact-tab-title design-title truncate"
+                onClick={canvas.all}
+              >
+                {shown.title}
+              </button>
+            ) : (
+              <span className="artifact-tab-title truncate">{shown.title}</span>
+            )}
+            {canvas.path}
+            <span className="artifact-tab-space" />
+            <span className="new-design-state">
+              {shown.state === "writing" ? "In progress" : "Unfinished"}
+            </span>
+            {canvas.actions}
+          </div>
+          <CanvasHeaderContext.Provider value={canvas.header}>
+            <AttemptStage
+              attempt={shown}
+              view={null}
+              onOpenCurrent={() => {}}
+              onKeep={() => {}}
+              onSaved={(id) => onSaved(id, title ?? "New Design")}
+              onDiscarded={onDiscarded}
+              onOpenChat={() => {}}
+            />
+          </CanvasHeaderContext.Provider>
+        </>
       ) : (
         <NewDesignEmpty />
       )}

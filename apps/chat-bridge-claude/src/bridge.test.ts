@@ -1798,6 +1798,162 @@ describe("permissions and questions", () => {
   });
 });
 
+describe("the Design tool", () => {
+  const design = {
+    cli: process.execPath,
+    verbs: ["open", "save", "reply"],
+    description: "Run one of ticketd's Design commands.",
+  };
+  const NAME = "mcp__ticketd_design__ticketd_design";
+
+  /** Talks to the tool the session was given, as Claude Code does: over MCP. */
+  async function connect(options: Options) {
+    const server = options.mcpServers?.ticketd_design;
+    if (server?.type !== "sdk") throw new Error("no Design tool");
+    const replies = new Map<number, (result: unknown) => void>();
+    const transport: Parameters<typeof server.instance.connect>[0] = {
+      start: async () => {},
+      close: async () => {},
+      send: async (message) => {
+        if ("id" in message && "result" in message) {
+          replies.get(Number(message.id))?.(message.result);
+        }
+      },
+    };
+    // A server takes one connection for as long as it lives.
+    await server.instance.connect(transport);
+    let id = 0;
+    const ask = (method: string, params: object) =>
+      new Promise<unknown>((resolve) => {
+        replies.set(++id, resolve);
+        transport.onmessage?.({
+          jsonrpc: "2.0",
+          id,
+          method,
+          params: { ...params },
+        });
+      });
+    return {
+      tools: async () =>
+        (await ask("tools/list", {})) as {
+          tools: Array<{ name: string; _meta?: Record<string, unknown> }>;
+        },
+      call: async (input: Record<string, unknown>) => {
+        const result = (await ask("tools/call", {
+          name: "ticketd_design",
+          arguments: input,
+        })) as { isError?: boolean; content: Array<{ text: string }> };
+        return { ...result, text: result.content[0]?.text ?? "" };
+      },
+    };
+  }
+
+  /** A folder where `node design …` runs a stand-in for `ticketd design …`. */
+  function standIn() {
+    const folder = mkdtempSync(join(tmpdir(), "ticketd-design-tool-"));
+    writeFileSync(
+      join(folder, "design"),
+      `let input = "";
+process.stdin.on("data", (chunk) => (input += chunk));
+process.stdin.on("end", () => {
+  const words = process.argv.slice(2);
+  process.stdout.write(JSON.stringify({ words, input }));
+  if (words[0] === "save") {
+    process.stderr.write("no message of this turn was sent from this Design.");
+    process.exitCode = 1;
+  }
+});
+`,
+    );
+    return folder;
+  }
+
+  it("runs the named program with the Design command's words, without a shell", async () => {
+    const folder = standIn();
+    try {
+      const fake = await harness().open(1, {
+        cwd: folder,
+        design_tool: design,
+      });
+      const tool = await connect(fake.options);
+      const opened = await tool.call({
+        arguments: ["open", "a b; echo $HOME"],
+        stdin: "from the Agent",
+      });
+      expect(opened.isError).toBeUndefined();
+      expect(JSON.parse(opened.text)).toEqual({
+        words: ["open", "a b; echo $HOME"],
+        input: "from the Agent",
+      });
+      // Claude Code keeps it loaded instead of waiting for a search.
+      expect((await tool.tools()).tools).toMatchObject([
+        { name: "ticketd_design", _meta: { "anthropic/alwaysLoad": true } },
+      ]);
+
+      // What the command says when it refuses reaches the Agent word for word.
+      const refused = await tool.call({ arguments: ["save", "a"] });
+      expect(refused.isError).toBe(true);
+      expect(refused.text).toContain(
+        "no message of this turn was sent from this Design.",
+      );
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  it("runs nothing but the Design commands", async () => {
+    const fake = await harness().open(1, { design_tool: design });
+    const tool = await connect(fake.options);
+    for (const words of [
+      ["show", "T-1"],
+      ["design", "open", "a"],
+      ["open", "a", "--workspace=/elsewhere"],
+    ]) {
+      const refused = await tool.call({ arguments: words });
+      expect(refused.isError).toBe(true);
+      expect(refused.text).toContain("ticketd_design tool:");
+    }
+  });
+
+  it("asks nothing for its own tool and asks as before for everything else", async () => {
+    const h = harness();
+    const fake = await h.open(1, { design_tool: design });
+    const own = fake.askPermission(
+      NAME,
+      { arguments: ["save", "a"] },
+      { mcpServer: { name: "ticketd_design", source: "sdk" } },
+    );
+    expect(await own.result).toEqual({
+      behavior: "allow",
+      updatedInput: { arguments: ["save", "a"] },
+    });
+    expect(h.named("permission_request")).toHaveLength(0);
+
+    // A person's own server of the same name, a Claude Code that does not say where
+    // a server is from, and every other tool.
+    fake.askPermission(
+      NAME,
+      {},
+      { mcpServer: { name: "ticketd_design", source: "user" } },
+    );
+    fake.askPermission(NAME, {});
+    fake.askPermission("Bash", { command: "ticketd design save a" });
+    await settle();
+    expect(h.named("permission_request")).toHaveLength(3);
+  });
+
+  it("is given to no session the host did not name it for", async () => {
+    const plain = await harness().open(1);
+    expect(plain.options).not.toHaveProperty("mcpServers");
+
+    const unattended = await harness().open(1, {
+      design_tool: design,
+      unattended: { allowed_tools: [], disallowed_tools: [], max_turns: 1 },
+    });
+    expect(unattended.options.mcpServers).toEqual({});
+  });
+});
+
 describe("stop_task", () => {
   it("asks the SDK to stop one task and says it asked, leaving the session and its requests alone", async () => {
     const h = harness();

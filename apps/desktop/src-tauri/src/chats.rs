@@ -368,7 +368,7 @@ pub struct NewChatInput {
     pub notes: Vec<String>,
     /// New Design: the first message is its request.
     #[serde(default)]
-    #[cfg_attr(test, ts(optional = nullable))]
+    #[cfg_attr(test, ts(optional, as = "Option<_>"))]
     pub new_design: bool,
     /// The Whiteboard board the Chat is started beside.
     #[serde(default)]

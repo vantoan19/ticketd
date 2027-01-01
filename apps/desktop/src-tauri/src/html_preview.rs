@@ -28,6 +28,7 @@ use crate::{
 };
 
 mod html_response;
+pub(crate) use html_response::ANCHOR;
 mod link;
 use html_response::HtmlResponse;
 use link::preview_link;

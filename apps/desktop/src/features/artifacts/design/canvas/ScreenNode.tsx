@@ -30,6 +30,7 @@ import {
   type Destination,
   type FrameState,
 } from "../design-model";
+import { ScreenMissing } from "./Missing";
 import { ScreenWords } from "../hand/ScreenWords";
 import { CanvasContext } from "./canvas-context";
 import { PicturePaneContext } from "./picture-pane";
@@ -300,6 +301,9 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
           />
         )}
         {canvas.slots.marks?.(item, { here, frame })}
+        {canvas.missing?.has(item.screen.id) && (
+          <ScreenMissing missing={canvas.missing.get(item.screen.id)!} />
+        )}
       </div>
     </div>
   );

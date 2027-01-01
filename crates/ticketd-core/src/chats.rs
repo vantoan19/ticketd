@@ -1122,6 +1122,7 @@ impl ChatMessage {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChatTurnState {
@@ -1767,7 +1768,7 @@ fn name<T: Serialize>(value: T) -> Result<String, Error> {
     })
 }
 
-fn named<T: DeserializeOwned>(row: &Row<'_>, index: usize) -> rusqlite::Result<T> {
+pub(crate) fn named<T: DeserializeOwned>(row: &Row<'_>, index: usize) -> rusqlite::Result<T> {
     serde_json::from_value(Value::String(row.get(index)?)).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(index, Type::Text, Box::new(error))
     })
@@ -6229,6 +6230,7 @@ impl Workspace {
             let Some(message) = message.filter(|message| message.queued) else {
                 return Err(invalid("this input is not in the queue"));
             };
+            crate::design_messages::taken_back(connection, message_id)?;
             delete_user_input(connection, message_id)?;
             let position = log(connection, chat_id, "chat", chat_id)?;
             if message.editing {

@@ -28,3 +28,5 @@ A caller without permission may look. It gets the files to read, and nothing is 
 The amendment above says a Personal Agent is not needed, and the decision above it authorizes "one linked outcome from the designated Agent". A request from a Design needs neither a saved Agent nor a designated one: whoever answers in the Chat that got it, a harness with or without a Personal Agent, may save. What the person sends from the canvas is the permission for that turn. That covers the words typed there and the answers to its questions, as well as comments. Words typed in a Chat that no Design sent still carry none.
 
 A turn that answers words typed on the canvas may save more than once; each save after the first starts from the version this answer saved. A version someone else saved still leads to the person's choice.
+
+**Amendment (1 January 2027).** In Codex and Claude Code the Design commands now run through a tool that asks nothing ([ADR 0081](0081-run-design-commands-through-a-tool-that-asks-nothing.md)). Who may save is unchanged, and everything else still follows the Harness permissions.

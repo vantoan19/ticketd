@@ -211,6 +211,7 @@ impl Workspace {
                 })
                 .collect(),
             asked: Vec::new(),
+            missing: Vec::new(),
             folder_note: Some(copy.note).filter(|note| !note.is_empty()),
             may_save: true,
             why_not: None,
