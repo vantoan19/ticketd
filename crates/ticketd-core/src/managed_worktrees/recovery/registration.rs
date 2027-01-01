@@ -45,9 +45,13 @@ pub(super) fn restore_missing_gitfile(stored: &StoredWorktree) -> Result<bool, E
     let original_folder = || {
         creation.folder_identity.matches(path) && path.canonicalize().as_ref().ok() == Some(path)
     };
+    let original_admin = || {
+        admin.identity.matches(&admin.path)
+            && admin.path.canonicalize().as_ref().ok() == Some(&admin.path)
+    };
     if !original_folder()
         || !is_absent(&gitfile)?
-        || !admin.identity.matches(&admin.path)
+        || !original_admin()
         || !original_target_matches(admin, path)?
     {
         return Ok(false);
@@ -68,15 +72,14 @@ pub(super) fn restore_missing_gitfile(stored: &StoredWorktree) -> Result<bool, E
     }
     pending::check_git_activity(checkout, creation, admin)?;
 
+    let root = path.parent().ok_or_else(pending::incomplete)?;
     let mut link = tempfile::Builder::new()
         .prefix(".git-restore-")
-        .tempfile_in(path)?;
+        .tempfile_in(root)?;
     let git_dir = crate::restore::reported_path(admin.path.clone());
     writeln!(link, "gitdir: {}", path_text(&git_dir)?)?;
-    if !original_folder()
-        || !admin.identity.matches(&admin.path)
-        || !original_target_matches(admin, path)?
-    {
+    link.as_file().sync_all()?;
+    if !original_folder() || !original_admin() || !original_target_matches(admin, path)? {
         return Err(pending::incomplete());
     }
     link.persist_noclobber(&gitfile)

@@ -31,6 +31,7 @@ impl Fixture {
         git(&source, &["config", "user.name", "Fixture"]);
         git(&source, &["config", "user.email", "fixture@example.test"]);
         git(&source, &["config", "commit.gpgSign", "false"]);
+        git(&source, &["config", "core.autocrlf", "false"]);
         git(&source, &["config", "core.hooksPath", ".git/fixture-hooks"]);
         for path in ["staged.txt", "unstaged.txt", "stash.txt", "conflict.txt"] {
             fs::write(source.join(path), "before\n").unwrap();
