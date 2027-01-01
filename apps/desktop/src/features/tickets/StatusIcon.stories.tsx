@@ -54,7 +54,9 @@ export const Comparison: Story = {
     </ul>
   ),
 };
-export const Standalone: Story = {
+export const Standalone: Story = {};
+
+export const NamedStatus: Story = {
   args: {
     status: "In progress",
     own: { name: "Fixing", color: "teal" },
