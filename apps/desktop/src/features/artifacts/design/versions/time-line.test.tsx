@@ -14,6 +14,7 @@ import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { ArtifactsPage } from "../../ArtifactsPage";
 import { freshArtifactsPlace } from "../../artifacts-place";
+import { lastDesignPlace } from "../../last-place";
 import { ArtifactTabStage } from "../../chat/ArtifactTabStage";
 import { artifactView } from "../../organize/test-fixtures";
 
@@ -270,6 +271,64 @@ describe("the time line of a Design", () => {
     await waitFor(() =>
       expect(screen.queryByText("You are looking at v2.")).toBeNull(),
     );
+  });
+
+  /** The version the stored place names, which a Design opens on again. */
+  const left = () => lastDesignPlace(artifactView.id)?.version;
+  /** Long enough for the place to be read again, were it read again. */
+  const settle = () => new Promise((done) => setTimeout(done, 300));
+
+  it.each([
+    ["End", () => press("End")],
+    ["Escape", () => press("Escape")],
+    [
+      "Back to v3",
+      async () => {
+        fireEvent.click(screen.getByRole("button", { name: /^Discussion/ }));
+        fireEvent.click(
+          await screen.findByRole("button", { name: "Back to v3" }),
+        );
+      },
+    ],
+  ])("stays on the newest version chosen by %s", async (_, choose) => {
+    backend();
+    page();
+    await openLine();
+    press("ArrowLeft");
+    await arrived("Restore v2");
+    fireEvent.click(screen.getByRole("button", { name: "Bag" }));
+    await waitFor(() => expect(left()).toBe("v2"));
+
+    await choose();
+
+    await waitFor(() => expect(left()).toBe("v3"));
+    await settle();
+    expect(left()).toBe("v3");
+    expect(screen.queryByRole("button", { name: "Restore v2" })).toBeNull();
+  });
+
+  it("opens again on the version it was left on", async () => {
+    backend();
+    page();
+    await openLine();
+    press("ArrowLeft");
+    await arrived("Restore v2");
+    await waitFor(() => expect(left()).toBe("v2"));
+
+    cleanup();
+    page();
+
+    await screen.findByRole("button", { name: "Version 2" });
+    // Back on the newest one, and left there without a move.
+    await openLine(2);
+    press("End");
+    await arrived("Approve v3");
+    await waitFor(() => expect(left()).toBe("v3"));
+    cleanup();
+    page();
+    await screen.findByRole("button", { name: "Version 3" });
+    await settle();
+    screen.getByRole("button", { name: "Version 3" });
   });
 
   it("shows all screens where a version lacks the open one, and opens it again", async () => {
