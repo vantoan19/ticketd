@@ -2686,7 +2686,7 @@ enum IncomingRevision<'a> {
 enum UnreadableRecord {
     Invalid,
     Newer,
-    WaitingForPages,
+    WaitingForDependency,
 }
 
 /// Raw choices and their ancestor from a revision this upload displaced.
@@ -3603,10 +3603,9 @@ impl Workspace {
                                         kind,
                                         &file,
                                         &Error::SyncFile(
-                                            "Waiting for the record's evidence history pages."
-                                                .into(),
+                                            "Waiting for the ticket's type definition.".into(),
                                         ),
-                                        UnreadableRecord::WaitingForPages,
+                                        UnreadableRecord::WaitingForDependency,
                                         None,
                                     )?;
                                     known_local.mark_sync_file(kind, &file.key.id);
@@ -3641,7 +3640,7 @@ impl Workspace {
                                 &Error::SyncFile(
                                     "Waiting for the record's evidence history pages.".into(),
                                 ),
-                                UnreadableRecord::WaitingForPages,
+                                UnreadableRecord::WaitingForDependency,
                                 None,
                             )?;
                             known_local.mark_sync_file(kind, &file.key.id);
@@ -3839,7 +3838,7 @@ impl Workspace {
     /// A file only a newer ticketd reads is different: it is never replaced
     /// from here, and it is read again after each launch of the app (see
     /// `begin_session`), so this desktop takes it once it is updated.
-    /// A record waiting for pages is held from upload and retried every run.
+    /// A record waiting for another file is held from upload and retried every run.
     fn skip(
         &mut self,
         kind: SyncKind,
@@ -3854,7 +3853,7 @@ impl Workspace {
         seen.newer = state != UnreadableRecord::Invalid;
         // Which file was last synced stays as it was: nothing of this one
         // was merged, so once corrected it is still compared with that one.
-        if state != UnreadableRecord::WaitingForPages {
+        if state != UnreadableRecord::WaitingForDependency {
             seen.version = Some(file.version.clone());
         }
         store(&transaction, kind, id, &seen)?;
@@ -3956,6 +3955,9 @@ impl Workspace {
                 status_origin,
                 merge_ctx.field_defs.as_deref_mut(),
             )?;
+            if crate::sync_files::missing_ticket_type(&workspace.connection, &remote)?.is_some() {
+                return Err(RemoteError::NotFound.into());
+            }
             let waiting_for_attachment = kind == SyncKind::AttachmentTags
                 && stored.wanted.is_some()
                 && stored.applied.is_none();
@@ -4149,6 +4151,9 @@ impl Workspace {
                     demoted = Some(other);
                 }
             }
+            if crate::sync_files::missing_ticket_type(&workspace.connection, &merged)?.is_some() {
+                return Err(RemoteError::NotFound.into());
+            }
             let accepted_origin = status_origin.filter(|_| {
                 kind == SyncKind::Ticket
                     && merged.fields.get("status") == remote.fields.get("status")
@@ -4160,7 +4165,6 @@ impl Workspace {
                 && stored.status_origin.as_deref() != Some(origin)
                 && let Some(kind @ ("In review" | "Done")) =
                     crate::sync_files::text(&merged.fields, "status")
-                && crate::sync_files::missing_ticket_type(&workspace.connection, &merged)?.is_none()
             {
                 crate::history::observe_synced_status(&workspace.connection, id, kind, origin)?;
             }
@@ -4375,41 +4379,13 @@ impl Workspace {
                                 merge_records(Some(applied), &local, wanted, true)?;
                             record_conflicts(connection, kind, &id, None, &conflicts)?;
                         }
-                        let resumed_type = if kind == SyncKind::Ticket
-                            && let Some(wanted) = &stored.wanted
-                            && let Some(choice) = wanted.fields.get(crate::sync_files::TICKET_TYPE)
-                            && stored
-                                .applied
-                                .as_ref()
-                                .and_then(|r| r.fields.get(crate::sync_files::TICKET_TYPE))
-                                != Some(choice)
-                        {
-                            if crate::sync_files::missing_ticket_type(connection, wanted)?.is_some()
-                            {
-                                return Ok(());
-                            }
-                            if let (Some(applied), Some(local)) =
-                                (&stored.applied, find_record(connection, kind, &id)?)
-                            {
-                                let (_, mut conflicts) =
-                                    merge_records(Some(applied), &local, wanted, true)?;
-                                conflicts.retain(|conflict| {
-                                    conflict.field == crate::sync_files::TICKET_TYPE
-                                });
-                                record_conflicts(connection, kind, &id, None, &conflicts)?;
-                            }
-                            true
-                        } else {
-                            false
-                        };
-                        // An Artifact without its Files, or a Ticket without its chosen
-                        // type definition, may have no applied record yet.
-                        let unapplied = (matches!(kind, SyncKind::Artifact | SyncKind::Ticket)
-                            && stored.applied.is_none())
-                        .then(|| stored.wanted.clone())
-                        .flatten();
+                        // An Artifact whose Files had not arrived is not here at all yet.
+                        let new_artifact = (kind == SyncKind::Artifact && stored.applied.is_none())
+                            .then(|| stored.wanted.clone())
+                            .flatten();
                         let Some(mut wanted) =
-                            local_view(connection, kind, &id, &stored, Some(&vocab))?.or(unapplied)
+                            local_view(connection, kind, &id, &stored, Some(&vocab))?
+                                .or(new_artifact)
                         else {
                             return Ok(());
                         };
@@ -4440,14 +4416,6 @@ impl Workspace {
                         let missing = workspace.apply_sync_record_with_context(
                             &wanted,
                             ApplyContext {
-                                status_origin: if resumed_type
-                                    && stored.base.as_ref().is_some_and(|base| {
-                                        base.fields.get("status") == wanted.fields.get("status")
-                                    }) {
-                                    stored.status_origin.as_deref()
-                                } else {
-                                    None
-                                },
                                 vocab: Some(&vocab),
                                 ..ApplyContext::default()
                             },
@@ -5506,7 +5474,7 @@ impl Workspace {
                                 store_displaced_record(&workspace.connection, &record)
                             })?;
                             return match error {
-                                // Pages of the displaced file have not arrived yet.
+                                // Another file needed by the displaced record has not arrived.
                                 Error::Remote(RemoteError::NotFound) => Ok(RecordUpload::Written),
                                 error => Err(error),
                             };
