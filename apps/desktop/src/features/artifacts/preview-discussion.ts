@@ -79,6 +79,8 @@ export type PreviewDiscussion = {
   fieldPlace?: HTMLElement | null;
   /** A comment the conversation asks the canvas to open; `n` tells asks apart. */
   ask?: { id: string; n: number } | null;
+  /** Told that it is open. */
+  onAsked?: () => void;
   /** Told which comment the canvas has open. */
   onCurrent?: (discussionId: string | null) => void;
   onFacts: (facts: PreviewFacts) => void;

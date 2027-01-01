@@ -656,6 +656,9 @@ export function useArtifactDiscussions({
   const { requestChat } = useContext(ChatFeatureContext);
   const [fieldPlace, setFieldPlace] = useState<HTMLElement | null>(null);
   const [ask, setAsk] = useState<{ id: string; n: number } | null>(null);
+  const askCount = useRef(0);
+  // Once opened it is forgotten: a canvas drawn again does not open it twice.
+  const asked = useCallback(() => setAsk(null), []);
   const [onCanvas, setOnCanvas] = useState<string | null>(null);
   const [atWork, setAtWork] = useState<AtWork>(NOBODY);
   const answerer = useRef<Answerer>(null);
@@ -678,7 +681,7 @@ export function useArtifactDiscussions({
     // A comment that found its part on the version on screen is there.
     const here = placeOn(versionId, pin.discussion_id);
     showAt(here ? versionId : spot.version_id, viewerPlaceOf(here ?? locator));
-    setAsk((now) => ({ id: pin.discussion_id, n: (now?.n ?? 0) + 1 }));
+    setAsk({ id: pin.discussion_id, n: ++askCount.current });
   };
   const talk = view && (
     <DesignTalk
@@ -815,6 +818,7 @@ export function useArtifactDiscussions({
       onFacts: setFacts,
       fieldPlace,
       ask,
+      onAsked: asked,
       onCurrent: setOnCanvas,
       onDoing: setAtWork,
       setAnswerer,

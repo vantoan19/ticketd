@@ -253,7 +253,9 @@ function Viewed({
   useEffect(() => {
     if (!asked || answered.current === asked.n || drawn !== versionId) return;
     // Not yet while the Design or its pins are still being read.
-    if (comments.context.openPin(asked.id)) answered.current = asked.n;
+    if (!comments.context.openPin(asked.id)) return;
+    answered.current = asked.n;
+    discussion?.onAsked?.();
   });
   // The conversation answers by the same way as the field and the box.
   const setAnswerer = discussion?.setAnswerer;
