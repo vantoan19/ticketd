@@ -164,3 +164,8 @@ An older ticketd ignores the fields it does not know and arranges the screens
 itself. Whoever writes a list later changes the text that is there and never writes
 it from ticketd's own types, so fields and entries it does not know stay in their
 order. IDs of pages, sections and notes each have their own set.
+
+## Amendment, 1 January 2027: no WebRTC
+
+The bridge takes `RTCPeerConnection` from a Design's frames before their first script,
+since the preview's network rule does not cover it.
