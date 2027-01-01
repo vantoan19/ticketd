@@ -39,14 +39,13 @@ export function AnswererMark({
 export function WhoAnswers({
   send,
   note,
-  side = "top",
 }: {
   send: Send;
   /** In a comment's box it can also be nobody. */
   note?: { checked: boolean; choose: (note: boolean) => void };
-  side?: "top" | "bottom";
 }) {
-  const { row, found, choose, menu, setMenu } = send;
+  const { row, found, choose } = send;
+  const inBox = !!note;
   const list = found?.list ?? [];
   const groups: [string, Answerer[]][] = [
     ["Chats about this Design", list.filter((each) => each.kind === "chat")],
@@ -54,7 +53,10 @@ export function WhoAnswers({
   ];
   const name = note?.checked ? "Only a note" : (row?.name ?? "Who answers");
   return (
-    <DropdownMenu open={menu} onOpenChange={setMenu}>
+    <DropdownMenu
+      open={inBox ? send.boxMenu : send.menu}
+      onOpenChange={inBox ? send.setBoxMenu : send.setMenu}
+    >
       <DropdownMenuTrigger asChild>
         <Button
           type="button"
@@ -84,7 +86,8 @@ export function WhoAnswers({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent
-        side={side}
+        // Under the box, so that its words stay readable.
+        side={inBox ? "bottom" : "top"}
         align="start"
         data-who-list=""
         data-box-part=""

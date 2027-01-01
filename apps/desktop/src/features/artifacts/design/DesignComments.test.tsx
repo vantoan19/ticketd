@@ -699,6 +699,23 @@ describe("comments on a Design", () => {
     expect(at.sent("design_waiting_keep")).toHaveLength(2);
   });
 
+  it("opens one list of who answers, the box's or the field's", async () => {
+    backend();
+    mocked = true;
+    open(marks());
+    const { box, words } = await boxOnPay();
+    fireEvent.change(words, { target: { value: "Make it wider" } });
+
+    fireEvent.keyDown(
+      await within(box).findByRole("button", { name: /Choose who answers$/ }),
+      { key: "Enter" },
+    );
+
+    await waitFor(() =>
+      expect(document.querySelectorAll('[role="menu"]')).toHaveLength(1),
+    );
+  });
+
   it("sends every waiting comment together, but no note", async () => {
     const at = backend([
       waits({ discussion_id: "w1" }),
