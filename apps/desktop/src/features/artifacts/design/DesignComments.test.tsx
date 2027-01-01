@@ -1892,3 +1892,77 @@ describe("a version that arrives while you write", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
+
+describe("the Chat's box beside a Design, holding more than words", () => {
+  const recipient = {
+    id: "agent",
+    name: "Mara",
+    handle: "mara",
+    avatar: "",
+  };
+  /** The box with one comment waiting, and what its ordinary Send reaches. */
+  async function beside(queues = false) {
+    const at = backend([waits({})]);
+    mocked = true;
+    const box = new ComposerDraft(NO_ATTACHMENTS);
+    const onSend = vi.fn(async () => {});
+    const stops = showBeside(box, {
+      chatId: "beside",
+      artifactId: "a",
+      versionId: "v",
+      title: "Checkout",
+    });
+    render(
+      <TestReads>
+        <Composer
+          draft={box}
+          placeholder="Message"
+          controls={(text, hasAttachments) => ({
+            send: queues ? "queue" : "send",
+            enabled: text.trim() !== "" || hasAttachments,
+            ...(queues && { queues: true, steers: true }),
+          })}
+          onSend={onSend}
+          onQueue={async () => {}}
+        />
+      </TestReads>,
+    );
+    await screen.findByRole("group", { name: "Comments on Checkout" });
+    // The comments take the Send once who answers has been read.
+    await waitFor(() =>
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", {
+          name: queues ? "Queue" : "Send",
+        }).disabled,
+      ).toBe(queues),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const type = (words: string) => act(() => void box.setText(words, []));
+    const press = (init: Record<string, unknown> = {}) =>
+      fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter", ...init });
+    return { at, box, onSend, type, press, stops };
+  }
+
+  it("goes to the chosen Agent as it would without comments", async () => {
+    const { at, box, onSend, type, press, stops } = await beside();
+    act(() => box.setRecipient(recipient));
+    type("Ask Mara first");
+    press();
+
+    await waitFor(() => expect(onSend).toHaveBeenCalled());
+    expect(at.sent("design_send")).toEqual([]);
+    // The comment still waits above the box.
+    screen.getByRole("group", { name: "Comments on Checkout" });
+    stops();
+  });
+
+  it("steers with its words, and leaves the comments", async () => {
+    const { at, onSend, type, press, stops } = await beside(true);
+    type("Stop at the total");
+    press({ ctrlKey: true });
+
+    await waitFor(() => expect(onSend).toHaveBeenCalled());
+    expect(at.sent("design_send")).toEqual([]);
+    stops();
+  });
+});
