@@ -28,6 +28,7 @@ const CREATE_ACTION: &str = "create a page";
 const UPDATE_ACTION: &str = "change a page";
 const COMMENT_ACTION: &str = "comment on a page";
 const MAX_PASSAGES: usize = 32;
+const SAMPLE_PAGE: &str = "c3667537-ef48-490f-9e0a-2765ccd6f796";
 
 impl RemoteConnector for Notion {
     fn id(&self) -> ConnectorId {
@@ -92,6 +93,51 @@ impl RemoteConnector for Notion {
 
     fn required_comparison_read(&self, tool: &str) -> Option<&str> {
         comparison_tool(tool)
+    }
+
+    fn sent_requests(&self, wire_tool: &str, input_schema: &Value) -> Option<Vec<Input>> {
+        let page = SAMPLE_PAGE;
+        let source = format!("collection://{page}");
+        let reads = |inputs: Vec<Value>| {
+            inputs
+                .into_iter()
+                .map(|input| {
+                    let call = self.prepare_read(wire_tool, object(input))?;
+                    self.read_arguments(wire_tool, input_schema, call.input)
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .ok()
+        };
+        let changes = |inputs: Vec<Value>| {
+            inputs
+                .into_iter()
+                .map(|input| Ok(self.prepare_change(wire_tool, object(input))?.input))
+                .collect::<Result<Vec<_>, ReadError>>()
+                .ok()
+        };
+        match wire_tool {
+            SEARCH => reads(vec![json!({"query": "Quarterly plan"})]),
+            FETCH => reads(vec![json!({"id": page})]),
+            COMMENTS => reads(vec![json!({"page_id": page})]),
+            // The request takes the shape its schema asks for, so samples are
+            // written for the schema they come with.
+            DATABASE => reads(vec![
+                json!({"data_source": source}),
+                json!({"view": format!("view://{page}")}),
+            ]),
+            // A change's status check carries only the task the change returned.
+            Self::ASYNC_TASK_TOOL => Some(vec![object(json!({"task_id": "synthetic-task"}))]),
+            CREATE => changes(vec![
+                json!({"title": "Quarterly plan", "markdown": "Planning notes"}),
+                json!({"title": "Quarterly plan", "markdown": "Planning notes", "parent_page": page}),
+                json!({"title": "Quarterly plan", "markdown": "Planning notes", "data_source": source, "title_property": "Name"}),
+            ]),
+            UPDATE => changes(vec![json!({"page_id": page, "passages": [
+                {"old": "Previous plan", "new": "Updated plan"}
+            ]})]),
+            COMMENT => changes(vec![json!({"page_id": page, "markdown": "Planning notes"})]),
+            _ => None,
+        }
     }
 
     fn no_public_tools_message(&self) -> Option<&'static str> {
@@ -448,7 +494,7 @@ impl Notion {
         };
         // Use the same builders that normalize actual calls. Validating a whole
         // request catches constraints on the combination of fields, too.
-        const PAGE: &str = "c3667537-ef48-490f-9e0a-2765ccd6f796";
+        const PAGE: &str = SAMPLE_PAGE;
         let collection = format!("collection://{PAGE}");
         let read = |input| {
             self.prepare_read(tool, object(input))
