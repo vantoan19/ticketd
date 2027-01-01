@@ -33,7 +33,8 @@ use crate::harnesses::{HARNESS_DESCRIPTORS, find_descriptor};
 use crate::participation::answered_by;
 use crate::{
     AgentRequestState, ArtifactDesignStatus, ArtifactOriginChat, ArtifactType, ChatSettledResult,
-    ChatTurnState, DiscussionEntry, DiscussionThread, Error, FileLocator, FileRevisionRef,
+    ChatTurnState, DesignScreen, DiscussionEntry, DiscussionThread, Error, FileLocator,
+    FileRevisionRef,
     Workspace, artifact_links, write_scope,
 };
 
@@ -954,8 +955,36 @@ fn by(entry: &DiscussionEntry) -> &str {
     entry.editing_agent.as_deref().unwrap_or("The person")
 }
 
+/// A place of a Design in words an Agent can use: pixels of the screen where the list
+/// says its size, else the share of it. A locator counts in ten-thousandths.
+pub(crate) fn area(screens: &[DesignScreen], screen: &str, [x, y, width, height]: [u32; 4]) -> String {
+    match screens.iter().find(|each| each.id == screen) {
+        Some(screen) => {
+            let across = |at: u32| (at * screen.width + 5_000) / 10_000;
+            let down = |at: u32| (at * screen.height + 5_000) / 10_000;
+            format!(
+                "at {},{} px, size {} × {} px",
+                across(x),
+                down(y),
+                across(width),
+                down(height)
+            )
+        }
+        None => {
+            let share = |at: u32| (at + 50) / 100;
+            format!(
+                "at {}%,{}% of the screen, size {}% × {}% of it",
+                share(x),
+                share(y),
+                share(width),
+                share(height)
+            )
+        }
+    }
+}
+
 /// Where on the Design a comment sits, in words.
-fn place(pinned: &FileRevisionRef) -> Option<String> {
+fn place(screens: &[DesignScreen], pinned: &FileRevisionRef) -> Option<String> {
     Some(match &pinned.locator {
         FileLocator::Design {
             screen,
@@ -975,7 +1004,8 @@ fn place(pinned: &FileRevisionRef) -> Option<String> {
             if !words.is_empty() {
                 place.push_str(&format!(", part {words:?}"));
             }
-            format!("{place}, at {x},{y}, size {width} × {height}")
+            let area = area(screens, screen, [*x, *y, *width, *height]);
+            format!("{place}, {area}")
         }
         FileLocator::HtmlPassage { page, quote, .. } => {
             format!("page {page:?}, part {quote:?}")
@@ -1574,13 +1604,14 @@ impl Workspace {
                 told.push(text);
                 continue;
             }
+            let screens = self.listed_screens(id, &sent.version_id)?;
             text.push_str("\nThey ask for these changes:");
             for (comment, words) in sent.comments(&self.connection)? {
                 let discussion = &comment.discussion_id;
                 let (pinned, thread) = self.carried_comment(&sent.request_id, discussion)?;
                 let Some(pinned) = pinned else { continue };
                 text.push_str(&format!("\n\nComment {discussion}"));
-                if let Some(place) = place(&pinned) {
+                if let Some(place) = place(&screens, &pinned) {
                     text.push_str(&format!(" on {place}"));
                 }
                 text.push_str(&format!(":\n{words}"));
@@ -1601,6 +1632,20 @@ impl Workspace {
         Ok((!told.is_empty()).then(|| told.join("\n\n")))
     }
 
+    /// The screens the version's list names, with their sizes. Empty without a list.
+    fn listed_screens(
+        &self,
+        artifact_id: &str,
+        version_id: &str,
+    ) -> Result<Vec<DesignScreen>, Error> {
+        Ok(
+            match self.artifact_design(artifact_id, Some(version_id))? {
+                ArtifactDesignStatus::Ready { design } => design.screens,
+                _ => Vec::new(),
+            },
+        )
+    }
+
     /// What an Ask says about what the person had in front of them, and how to answer.
     fn ask_context(&self, sent: &Sent) -> Result<String, Error> {
         let looking: String = self.connection.query_row(
@@ -1612,7 +1657,10 @@ impl Workspace {
         let id = &sent.artifact_id;
         let mut text = format!("\nIn sight: {}.", looked.line());
         if matches!(looked.pinned.locator, FileLocator::Design { .. })
-            && let Some(place) = place(&looked.pinned)
+            && let Some(place) = place(
+                &self.listed_screens(&sent.artifact_id, &sent.version_id)?,
+                &looked.pinned,
+            )
         {
             text.push_str(&format!("\n\"This\" is {place}."));
         }
@@ -1645,7 +1693,8 @@ impl Workspace {
                     question.answers.join("; ")
                 ));
             }
-            if let Some(place) = question.pinned.as_ref().and_then(place) {
+            let screens = self.listed_screens(&sent.artifact_id, &sent.version_id)?;
+            if let Some(place) = question.pinned.as_ref().and_then(|at| place(&screens, at)) {
                 text.push_str(&format!("\nIt is about {place}."));
             }
             text.push_str(&format!("\nThe answer: {words}"));

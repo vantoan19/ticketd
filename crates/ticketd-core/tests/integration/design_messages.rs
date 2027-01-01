@@ -286,6 +286,7 @@ const SCREENS: &str = r#"{"screens":[
 
 /// One Send with one comment, delivered in turn "1" of the Chat.
 pub(crate) struct Sent {
+    message: String,
     pub(crate) desk: Desk,
     pub(crate) design: Artifact,
     pub(crate) comment: String,
@@ -300,6 +301,10 @@ pub(crate) fn sent() -> Sent {
 
 /// One message from the Design: a comment sent, or words typed with nothing waiting.
 fn delivered(typed: Option<&str>, home: bool) -> Sent {
+    delivered_at(typed, home, &FileLocator::Whole)
+}
+
+fn delivered_at(typed: Option<&str>, home: bool, at: &FileLocator) -> Sent {
     let mut desk = desk();
     let participant = home.then(|| {
         let agent = desk
@@ -361,7 +366,7 @@ fn delivered(typed: Option<&str>, home: bool) -> Sent {
                         &design.id,
                         &design.version.id,
                         "bag.html",
-                        &FileLocator::Whole,
+                        at,
                         "Make the total bigger",
                         None,
                     )
@@ -413,6 +418,7 @@ fn delivered(typed: Option<&str>, home: bool) -> Sent {
         comment,
         scratchpad,
         participant,
+        message: message.id.clone(),
     };
     sent.observe(vec![
         ChatObservation::SubmissionAcknowledged {
@@ -623,6 +629,44 @@ fn a_woken_turn_saves_and_gives_the_comment_its_own_reply() {
         ["My helpers are on it.", "The total is bigger"]
     );
     assert!(!sent.request().comments[0].general);
+}
+
+fn on_a_part(screen: &str) -> FileLocator {
+    FileLocator::Design {
+        screen: screen.into(),
+        state: None,
+        flow: None,
+        step: None,
+        title: "Bag".into(),
+        words: "Pay".into(),
+        selector: None,
+        control: true,
+        x: 1_000,
+        y: 5_000,
+        width: 5_000,
+        height: 500,
+        wish: None,
+    }
+}
+
+#[test]
+fn an_agent_is_told_places_in_pixels_or_as_a_share_of_the_screen() {
+    // The list says Bag is 390 by 844 pixels, and nothing about a screen it no longer has.
+    for (screen, place) in [
+        ("bag", "at 39,422 px, size 195 × 42 px"),
+        ("gone", "at 10%,50% of the screen, size 50% × 5% of it"),
+    ] {
+        let mut sent = delivered_at(None, false, &on_a_part(screen));
+        let told = sent
+            .desk
+            .workspace
+            .design_message_context(&sent.desk.chat, &sent.message)
+            .unwrap()
+            .unwrap();
+        assert!(told.contains(place), "{told}");
+        let opened = sent.open("1");
+        assert_eq!(opened.asked[0].place.as_deref(), Some(place));
+    }
 }
 
 #[test]
