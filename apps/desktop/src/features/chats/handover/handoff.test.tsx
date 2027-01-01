@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChatsView } from "@/features/chats/ChatsView";
@@ -79,25 +85,25 @@ async function open({
   await user.click(await screen.findByRole("button", { name: /^Retry/ }));
   await screen.findByRole("heading", { name: "Retry" });
   const box = () => screen.getByRole<HTMLTextAreaElement>("textbox");
-  /** Through the recipient menu, as a person would. */
+  /** Through the recipient menu, as a person using the keyboard would. */
   const pickReviewer = async () => {
     await screen.findByRole("button", { name: /Choose an Agent/ });
     // A Chat that is still arriving takes the cursor, which closes a menu.
-    await waitFor(async () => {
+    await waitFor(() => {
       if (!screen.queryByRole("menu"))
-        await user.click(
+        fireEvent.keyDown(
           screen.getByRole("button", { name: /Choose an Agent/ }),
+          { key: "Enter" },
         );
       expect(screen.getByRole("menu").textContent).toContain(
         "Hand off to Agent",
       );
     });
-    await user.click(
+    fireEvent.keyDown(
       screen.getByRole("menuitem", { name: /Hand off to Agent/ }),
+      { key: "ArrowRight" },
     );
-    await user.click(
-      await screen.findByRole("menuitem", { name: /^Reviewer/ }),
-    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Reviewer/ }));
   };
   return { user, box, pickReviewer, sendHandover, ordinary };
 }
