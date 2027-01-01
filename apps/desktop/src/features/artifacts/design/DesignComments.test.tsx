@@ -1009,6 +1009,30 @@ describe("comments on a Design", () => {
     ).toBe("Say the total");
   });
 
+  it("counts two comments on one part in one pin, beside a new one's number", async () => {
+    mocked = true;
+    // The second thread is an earlier version's, moved onto the same part.
+    backend([
+      waits({ discussion_id: "w1", locator: { ...place, selector: "h1" } }),
+    ]);
+    open(
+      marks({
+        pins: [
+          sentPin("d1", "Make it wider"),
+          { ...sentPin("d2", "Say the total"), number: 2 },
+        ],
+        places: 3,
+      }),
+    );
+    await screen.findByRole("button", {
+      name: "Comment 1 on Pay $54.00 button, 2 open",
+    });
+    // Resolved and earlier places keep their numbers, so a new one counts on.
+    await screen.findByRole("button", {
+      name: "Comment 4 on Pay $54.00 button. Waits for Send",
+    });
+  });
+
   it("shows no waiting pin on an earlier version", async () => {
     mocked = true;
     const at = backend([waits({})]);

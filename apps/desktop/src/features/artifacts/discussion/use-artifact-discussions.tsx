@@ -340,6 +340,7 @@ export function useArtifactDiscussions({
       current: open && listed && group.key === current,
     })),
     older,
+    places: groups.length,
     open: (id) => {
       const moved = older.find((each) => each.id === id);
       if (moved) {

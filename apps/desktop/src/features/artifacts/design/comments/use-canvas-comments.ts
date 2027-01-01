@@ -26,16 +26,28 @@ function pinsWith(
   shared: PlaceMark[],
   waiting: DesignWaiting[],
   current: string | null,
+  /** The places that have a number already. */
+  places: number,
 ): PlaceMark[] {
   const pins = new Map<string, PlaceMark>();
   for (const pin of shared) {
     const key = isDesignPlace(pin.locator) ? partKey(pin.locator) : pin.id;
-    pins.set(key, {
-      ...pin,
-      current: pin.current || !!pin.items?.some((item) => item.id === current),
-    });
+    // Threads of two versions can stand on one part: one pin that counts both.
+    const there = pins.get(key);
+    const also = pin.current || !!pin.items?.some((item) => item.id === current);
+    pins.set(
+      key,
+      there
+        ? {
+            ...there,
+            count: there.count + pin.count,
+            items: [...(there.items ?? []), ...(pin.items ?? [])],
+            current: there.current || also,
+          }
+        : { ...pin, current: also },
+    );
   }
-  let number = Math.max(0, ...shared.map((pin) => pin.number));
+  let number = Math.max(places, ...shared.map((pin) => pin.number));
   for (const each of waiting) {
     if (!isDesignPlace(each.locator) || each.gone) continue;
     // A reply belongs to the pin of its thread, which now waits.
@@ -321,7 +333,7 @@ export function useCanvasComments({
     ...marks,
     // An earlier version takes no words, so nothing waits on it.
     pins: askedPins(
-      pinsWith(marks.pins, old ? [] : waiting, current),
+      pinsWith(marks.pins, old ? [] : waiting, current, marks.places ?? 0),
       questions,
     ).map((pin) => {
       const working = !!pin.items?.some(

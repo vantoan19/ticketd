@@ -43,6 +43,8 @@ export type PlaceMarks = {
   pins: PlaceMark[];
   /** Comments of earlier versions, which may be at home on this one too. */
   older?: OlderPin[] | undefined;
+  /** How many places already have a number, also those with no pin here. */
+  places?: number;
   /** Reads the comments at a pin. */
   open: (id: string) => void;
   /** Comments on a picked place, or moves the waiting comment there. */
