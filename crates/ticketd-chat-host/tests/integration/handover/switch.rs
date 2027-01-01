@@ -727,3 +727,79 @@ async fn a_switch_waits_through_a_restart_and_is_sent_once() {
     let held: Vec<_> = held.iter().map(|held| held.message.text.as_str()).collect();
     assert_eq!(held, ["publish the branch"]);
 }
+
+#[tokio::test(start_paused = true)]
+async fn system_codex_switch_waits_if_the_approved_login_changes() {
+    use ticketd_chat_host::{HarnessAdapter, Inspection, LoginState};
+
+    for (next, signed_out) in [
+        (Some("account-a"), false),
+        (Some("account-b"), false),
+        (None, true),
+        (None, false),
+    ] {
+        let mut h = Three::new("claude-code");
+        h.codex.set_usage_identity(Some("account-a"));
+        h.f.send("Finish the current task.").await;
+        let running = h.takes("claude-code").await;
+        let sent = sent_with(
+            BeginHandover {
+                cancel_restart: None,
+                request_id: "system-account-switch".into(),
+                chat_id: h.f.chat.clone(),
+                to: HandoverTo {
+                    harness: Some("codex".into()),
+                    ..HandoverTo::default()
+                },
+                timing: HandoverTiming::AfterTurn,
+            },
+            "Continue under the approved login.",
+        );
+        let id = h.f.host.send_handover(sent.clone()).await.unwrap().id;
+        assert_eq!(h.phase(&id), HandoverPhase::Waiting);
+
+        h.codex.set_usage_identity(next);
+        if signed_out {
+            let mut inspection = h.codex.inspect().await;
+            if let Inspection::Installed { ref mut login, .. } = inspection {
+                *login = LoginState::SignedOut;
+            }
+            h.codex.set_inspection(inspection);
+        }
+        // Retrying Send cannot authorize the new account.
+        assert_eq!(h.f.host.send_handover(sent).await.unwrap().id, id);
+        h.ends("claude-code", running).await;
+        h.f.host.check_handover(&h.f.chat).await.unwrap();
+        settle(&h.f.host).await;
+
+        if next == Some("account-a") {
+            assert_eq!(submissions(&h.codex).len(), 1);
+            continue;
+        }
+        assert!(
+            submissions(&h.codex).is_empty(),
+            "dispatched after sign-in changed"
+        );
+        assert_eq!(h.harness(), "claude-code");
+        let waiting = h.f.core().chat_handover(&id).unwrap();
+        assert_eq!(
+            waiting.waits,
+            Some(if signed_out {
+                HandoverWait::SignIn
+            } else {
+                HandoverWait::Changed
+            })
+        );
+        assert_eq!(waiting.draft, "Continue under the approved login.");
+
+        if next == Some("account-b") {
+            h.f.host.quit().await;
+            h.restart();
+            h.f.host.check_handover(&h.f.chat).await.unwrap();
+            assert!(submissions(&h.codex).is_empty());
+            h.f.host.start_handover(&id).await.unwrap();
+            settle(&h.f.host).await;
+            assert_eq!(submissions(&h.codex).len(), 1);
+        }
+    }
+}

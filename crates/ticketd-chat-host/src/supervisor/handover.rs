@@ -34,6 +34,7 @@ pub(crate) struct OpeningRequest {
     pub(crate) to: HandoverTarget,
     /// The Chat's Stops when the person continued. A later one keeps it unsent.
     pub(crate) stop_epoch: u64,
+    pub(crate) approved_codex_account: Option<String>,
 }
 
 /// The destination's message, from the request until the write of its attempt has been
@@ -47,6 +48,7 @@ pub(super) struct HandoverOpening {
     pub(super) attempt: Option<String>,
     /// The Chat's Stops when the person continued.
     pub(super) stop_epoch: u64,
+    pub(super) approved_codex_account: Option<String>,
     reason: Option<(HandoverWait, Option<String>)>,
     chat_id: String,
     lifecycle: Arc<HostLifecycle>,
@@ -129,6 +131,7 @@ impl Supervisor {
                 message_id: request.message_id,
                 attempt: None,
                 stop_epoch: request.stop_epoch,
+                approved_codex_account: request.approved_codex_account,
                 reason: None,
                 chat_id: self.chat_id.clone(),
                 lifecycle: Arc::clone(&self.lifecycle),
