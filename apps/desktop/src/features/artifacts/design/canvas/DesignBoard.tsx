@@ -71,7 +71,7 @@ import type {
   ScreenPicture,
   ScreenSource,
 } from "./use-screen-picture";
-import type { Unfinished } from "../work/use-unfinished";
+import { useUnfinishedPlay, type Unfinished } from "../work/use-unfinished";
 import "./canvas.css";
 
 /** Narrower than this on the glass, a screen's number would run into the next. */
@@ -787,6 +787,11 @@ export function DesignBoard({
   const playing = play && destinations.get(play.id);
   const playingPicture = playing && standsFor(playing.id);
   const playingWork = playing && handed?.stateOf(playing.id);
+  const playedWorkSession = useUnfinishedPlay(play ? handed : undefined);
+  const playSession =
+    playingWork === "planned"
+      ? null
+      : (playedWorkSession ?? (playingWork ? null : session));
   return (
     <div
       ref={setRoot}
@@ -870,12 +875,12 @@ export function DesignBoard({
         </CanvasContext.Provider>
         {play && playing && session && (
           <PlayStage
-            session={playingWork ? handed!.session : session}
+            session={playSession}
             picture={playingPicture?.source ?? null}
             earlier={
               playingWork ? (earlier ?? undefined) : playingPicture?.earlier
             }
-            unfinished={!!playingWork || !!pictureOf}
+            unfinished={!!playedWorkSession || !!playingWork || !!pictureOf}
             destination={playing}
             step={play.at}
             steps={stepsOf(design, play.flow, reading).length}

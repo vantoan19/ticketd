@@ -76,6 +76,7 @@ afterEach(() => {
 
 const secret = "a".repeat(64);
 const workToken = "b".repeat(64);
+const playToken = "c".repeat(64);
 const design = {
   screens: [
     {
@@ -211,15 +212,19 @@ function backend(
     if (command === "design_work") return { jobs };
     if (command === "design_picture" || command === "design_draft_picture")
       return picture(command, (payload as { screen: string }).screen);
-    if (command === "open_artifact_attempt_preview")
+    if (command === "open_artifact_attempt_preview") {
+      const token = (payload as { forPlay?: boolean }).forPlay
+        ? playToken
+        : workToken;
       return {
-        url: `http://127.0.0.1:4000/p/${workToken}/index.html`,
+        url: `http://127.0.0.1:4000/p/${token}/index.html`,
         origin: "http://127.0.0.1:4000",
-        token: workToken,
-        nonce: workToken,
-        linkNonce: workToken,
+        token,
+        nonce: token,
+        linkNonce: token,
         pages: ["index.html"],
       };
+    }
     if (command === "artifact_attempt" && attempt) return attempt;
     if (command === "design_waiting") return [];
     if (command === "design_answerers")
@@ -451,7 +456,7 @@ describe("following an Agent on the canvas", () => {
         const player = await screen.findByRole("dialog", { name: "Play" });
         await waitFor(() =>
           expect(player.querySelector("iframe")?.src).toContain(
-            `/p/${workToken}/index.html`,
+            `/p/${playToken}/index.html`,
           ),
         );
       }

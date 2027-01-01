@@ -4,7 +4,11 @@
  */
 import { useContext, useMemo } from "react";
 import { artifactAttemptRead } from "../../writing/writing-reads";
-import { useAttemptPreview } from "../../writing/use-attempt-preview";
+import {
+  useAttemptPreview,
+  type DeliveredScreens,
+} from "../../writing/use-attempt-preview";
+import { artifactAttempts } from "@/lib/api/artifact-attempts";
 import { skip, useRead } from "@/lib/workspace-reads";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
@@ -15,6 +19,8 @@ import type { ScreenSource } from "../canvas/use-screen-picture";
 export type Unfinished = {
   /** The list of screens with those the work adds. */
   design: ArtifactDesign;
+  id: string;
+  delivered: DeliveredScreens;
   session: HtmlPreviewSession | null;
   /** How a screen or state stands, where the work changed it or plans it. */
   stateOf: (id: string) => FrameState | undefined;
@@ -24,6 +30,14 @@ export type Unfinished = {
 };
 
 const NONE: ReadonlyMap<string, string> = new Map();
+
+export function useUnfinishedPlay(work: Unfinished | undefined) {
+  return useAttemptPreview(
+    work?.id ?? "",
+    work?.delivered ?? NONE,
+    artifactAttempts.openPlayPreview,
+  ).session;
+}
 
 export function useUnfinished(base: ArtifactDesign): Unfinished | null {
   const work = useContext(WorkContext);
@@ -57,6 +71,8 @@ export function useUnfinished(base: ArtifactDesign): Unfinished | null {
     const listed = new Set(base.screens.map((screen) => screen.id));
     return {
       design,
+      id: current.id,
+      delivered,
       session,
       stateOf: (id) => {
         const screen = screenOf(id);

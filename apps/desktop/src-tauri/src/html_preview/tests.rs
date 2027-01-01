@@ -1539,6 +1539,122 @@ async fn a_removal_stops_a_design_page_in_the_middle_of_its_request() {
 }
 
 #[tokio::test]
+async fn playing_a_changed_screen_can_follow_a_link_to_an_unchanged_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&db).unwrap();
+    let write = |name: &str, contents: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, contents).unwrap();
+        path
+    };
+    let member = |name: &str, contents: &str| NewArtifactMember {
+        name: Some(name.into()),
+        role: if name == "ticketd-design.json" {
+            "design"
+        } else {
+            "page"
+        }
+        .into(),
+        source: ArtifactSource::Path(write(name, contents)),
+    };
+    let list = r#"{"screens":[
+        {"id":"payment","title":"Payment","file":"payment.html","size":{"width":390,"height":844}},
+        {"id":"done","title":"Order placed","file":"done.html","size":{"width":390,"height":844}}
+    ]}"#;
+    let design = write("ticketd-design.json", list);
+    let saved = workspace
+        .save_artifact(
+            "save",
+            NewArtifact {
+                title: "Checkout".into(),
+                summary: None,
+                artifact_type: ArtifactType::Design,
+                members: vec![
+                    member("ticketd-design.json", list),
+                    member("payment.html", "<p>Old payment</p>"),
+                    member("done.html", "<main>Order placed</main>"),
+                ],
+                primary: Some("payment.html".into()),
+                agent: None,
+                alternative_of: None,
+                note: None,
+            },
+        )
+        .unwrap();
+    let attempt = workspace
+        .start_artifact_attempt(
+            "begin",
+            ticketd_core::NewArtifactAttempt {
+                target: ticketd_core::ArtifactAttemptTarget::Artifact {
+                    artifact_id: saved.id.clone(),
+                    expected_version_id: Some(saved.version.id.clone()),
+                },
+                design: Some(design),
+                unit: None,
+                total: None,
+                primary: None,
+                note: None,
+                agent: None,
+            },
+        )
+        .unwrap();
+    workspace
+        .add_artifact_attempt_part(
+            &attempt.id,
+            ticketd_core::ArtifactAttemptAdd {
+                screen: Some("payment".into()),
+                members: vec![member(
+                    "payment.html",
+                    r#"<a href="done.html">Complete order</a>"#,
+                )],
+                done: None,
+            },
+        )
+        .unwrap();
+    let id = attempt.id.clone();
+    let host = PreviewHost::default();
+    let preview = host
+        .open_with_network(
+            move || super::authorize_play_attempt(move || Workspace::open(&db).map(Box::new), &id),
+            "tauri://localhost".into(),
+            Network::None,
+        )
+        .await
+        .map(expect_session)
+        .unwrap();
+    let address = |file: &str| format!("/p/{}/{file}", preview.token);
+    let (headers, body) = fetch(&preview, "GET", &address("payment.html"), IFRAME_NAVIGATION).await;
+    assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"));
+    assert!(String::from_utf8(body).unwrap().contains("Complete order"));
+    let (headers, body) = fetch(&preview, "GET", &address("done.html"), IFRAME_NAVIGATION).await;
+    assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"));
+    assert!(String::from_utf8(body).unwrap().contains("Order placed"));
+    assert!(preview.pages.iter().any(|page| page == "done.html"));
+
+    workspace
+        .revise_artifact(
+            "revise",
+            &saved.id,
+            ArtifactRevision {
+                expected_version_id: saved.version.id.clone(),
+                members: vec![member("payment.html", "<p>Another version</p>")],
+                primary: Some("payment.html".into()),
+                agent: None,
+                note: None,
+            },
+        )
+        .unwrap();
+    let released = workspace
+        .release_artifact_versions("release", &saved.id, &[saved.version.id], None)
+        .unwrap();
+    assert_eq!(released.released.len(), 1);
+    let (_, body) = fetch(&preview, "GET", &address("done.html"), IFRAME_NAVIGATION).await;
+    assert!(!String::from_utf8(body).unwrap().contains("Order placed"));
+    assert!(!host.renew(&preview.token).await);
+}
+
+#[tokio::test]
 async fn only_the_window_that_takes_pictures_may_load_a_design_as_its_document() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("workspace.sqlite3");

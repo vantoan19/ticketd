@@ -298,8 +298,8 @@ pub struct ArtifactAttemptHtmlSession {
     /// Whether it shows the combined candidate rather than the work itself.
     candidate: bool,
     members: Vec<ArtifactMember>,
-    /// Members of the starting version that fill in what the attempt does not hold.
-    base: Vec<ArtifactMember>,
+    /// The Artifact and starting version that fill in what the attempt does not hold.
+    base: Option<(String, ArtifactVersion)>,
 }
 
 impl Workspace {
@@ -344,7 +344,7 @@ impl Workspace {
             attempt_id: attempt_id.to_owned(),
             candidate,
             members,
-            base: Vec::new(),
+            base: None,
         };
         Ok((
             AttachmentHtmlBundle {
@@ -355,39 +355,36 @@ impl Workspace {
         ))
     }
 
-    /// Authorize a preview of an unfinished Design as it would be saved now: what the
-    /// attempt holds, over the version it started from. Only to take pictures of.
+    /// Authorize an unfinished Design over its starting version, for Play and pictures.
     pub fn open_design_look_preview(
         &self,
         attempt_id: &str,
     ) -> Result<(AttachmentHtmlBundle, ArtifactAttemptHtmlSession), Error> {
         let detail = self.artifact_attempt(attempt_id)?.attempt;
         let (_, held) = self.attempt_files(attempt_id, false)?;
-        let base: Vec<ArtifactMember> = detail
+        let base = detail
             .artifact_id
             .as_deref()
             .zip(detail.starting_version_id.as_deref())
             .map(|(artifact, version)| {
-                Ok::<_, Error>(self.artifact(artifact, Some(version))?.version)
+                artifacts::release::ensure_retained(&self.connection, version)?;
+                Ok::<_, Error>((
+                    artifact.to_owned(),
+                    self.artifact(artifact, Some(version))?.version,
+                ))
             })
-            .transpose()?
-            .into_iter()
-            .flat_map(|version| {
-                let kept: Vec<_> = version
-                    .members
-                    .iter()
-                    .filter(|member| {
-                        !artifacts::replaced_zip(&version, member, &held)
-                            && !held.iter().any(|new| new.name == member.name)
-                            && !self.file_removed(&member.file_id)
-                    })
-                    .cloned()
-                    .collect();
-                kept
+            .transpose()?;
+        let inherited = base.iter().flat_map(|(_, version)| {
+            let held = &held;
+            version.members.iter().filter(move |member| {
+                !artifacts::replaced_zip(version, member, held)
+                    && !held.iter().any(|new| new.name == member.name)
+                    && !self.file_removed(&member.file_id)
             })
-            .collect();
+        });
+        let inherited: Vec<_> = inherited.cloned().collect();
         let mut members = held;
-        members.extend(base.iter().cloned());
+        members.extend(inherited);
         let pages: Vec<String> = members
             .iter()
             .filter(|member| is_html_name(&member.name))
@@ -455,6 +452,12 @@ impl ArtifactAttemptHtmlSession {
         {
             return Err(Error::Attachment(CHANGED_VERSION.into()));
         }
+        if let Some((_, base)) = &self.base {
+            artifacts::release::ensure_retained(&workspace.connection, &base.id)?;
+            if self.lost_a_file(workspace) {
+                return Err(Error::Attachment(CHANGED_VERSION.into()));
+            }
+        }
         workspace
             .attempt_files(&self.attempt_id, self.candidate)
             .map(|_| ())
@@ -506,7 +509,21 @@ impl ArtifactAttemptHtmlSession {
         let (_, now) = workspace
             .attempt_files(&self.attempt_id, self.candidate)
             .map_err(|_| changed())?;
-        if !now.contains(member) && !self.base.contains(member) {
+        if workspace.file_removed(&member.file_id) {
+            return Err(changed());
+        }
+        if now.contains(member) {
+            return Ok(member);
+        }
+        let Some((artifact, base)) = &self.base else {
+            return Err(changed());
+        };
+        if now.iter().any(|own| own.name == member.name)
+            || artifacts::replaced_zip(base, member, &now)
+            || artifacts::release::ensure_retained(&workspace.connection, &base.id).is_err()
+            || !artifacts::read_version(&workspace.connection, artifact, &base.id)
+                .is_ok_and(|version| version.members.contains(member))
+        {
             return Err(changed());
         }
         Ok(member)

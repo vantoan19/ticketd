@@ -1401,6 +1401,14 @@ fn authorize_artifact_attempt<W: std::ops::Deref<Target = Workspace>>(
     Ok(attempt_source(pages, Arc::new(session), open))
 }
 
+fn authorize_play_attempt<W: std::ops::Deref<Target = Workspace>>(
+    open: impl Fn() -> Result<W, Error> + Send + Sync + 'static,
+    attempt: &str,
+) -> Result<PreviewAuthorization, Error> {
+    let (pages, session) = open()?.open_design_look_preview(attempt)?;
+    Ok(attempt_source(pages, Arc::new(session), open))
+}
+
 fn attempt_source<W: std::ops::Deref<Target = Workspace>>(
     pages: AttachmentHtmlBundle,
     session: Arc<ArtifactAttemptHtmlSession>,
@@ -1497,16 +1505,23 @@ pub(crate) async fn open_artifact_preview(
     }
 }
 
-/// A live preview of the screens an attempt has delivered, with no network.
+/// A live preview with no network. Play can also follow links to starting-version pages.
 #[tauri::command]
 pub(crate) async fn open_artifact_attempt_preview(
     webview: tauri::WebviewWindow,
     host: tauri::State<'_, PreviewHost>,
     attempt_id: String,
+    for_play: Option<bool>,
 ) -> Result<PreviewSession, BridgeFailure> {
     let preview = host
         .open_with_network(
-            move || authorize_artifact_attempt(open_workspace, &attempt_id, false),
+            move || {
+                if for_play == Some(true) {
+                    authorize_play_attempt(open_workspace, &attempt_id)
+                } else {
+                    authorize_artifact_attempt(open_workspace, &attempt_id, false)
+                }
+            },
             parent_origin(&webview)?,
             Network::None,
         )

@@ -168,6 +168,14 @@ export const artifactAttempts = {
       await invoke("open_artifact_attempt_preview", { attemptId }),
     );
   },
+  async openPlayPreview(attemptId: string) {
+    return htmlPreviewSessionSchema.parse(
+      await invoke("open_artifact_attempt_preview", {
+        attemptId,
+        forPlay: true,
+      }),
+    );
+  },
   /** Write what the work and current make together, and say what is left to choose. */
   async combine(
     id: string,
