@@ -620,7 +620,8 @@ fn a_backup_from_before_held_messages_restores_with_its_queue_paused() {
              DROP TABLE chat_handover_briefs;
              DROP TABLE chat_handover_files;
              ALTER TABLE chats DROP COLUMN binding;
-             DELETE FROM workspace_migrations WHERE id = 'chats.handover';",
+             DELETE FROM workspace_migrations
+             WHERE id IN ('chats.handover', 'chats.handover-access-history');",
         )
         .unwrap();
     let target = f.dir.path().join("restored.sqlite3");

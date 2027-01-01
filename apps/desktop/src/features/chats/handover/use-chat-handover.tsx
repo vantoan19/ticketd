@@ -123,7 +123,10 @@ export function useChatHandover({
       if (
         (owner.kind === "chat" && owner.id === id) ||
         chat.links.some(
-          (link) => link.kind === owner.kind && link.id === owner.id,
+          (link) =>
+            link.kind === owner.kind &&
+            (link.id === owner.id ||
+              (link.kind === "ticket" && link.reference === owner.id)),
         )
       )
         setTerminalRevision((revision) => revision + 1);
