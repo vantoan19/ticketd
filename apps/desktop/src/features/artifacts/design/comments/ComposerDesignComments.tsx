@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
+import { Tooltip } from "@/components/ui/tooltip";
 import type { ComposerDraft } from "@/features/chats/drafts";
 import { designHand } from "@/lib/api/design-hand";
 import { designWaiting, type DesignWaiting } from "@/lib/api/design-waiting";
@@ -120,60 +121,61 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
   return (
     <>
       {card}
-      <div
-        className="chat-notes-tray"
-        role="group"
-        aria-label={`Comments on ${design.title}`}
-        title={savesFirst(unsaved, send.requests)}
-      >
-        {waiting.map((each) => (
-          <div key={each.discussion_id} className="chat-notes-row">
-            <span className="chat-note-pin" data-color="purple">
-              <DesktopIcon name="MessageSquare" size={14} />
-            </span>
-            <span className="chat-notes-text">
-              {each.words}{" "}
-              <span className="design-tray-part">
-                {each.locator.kind === "design" && each.locator.words}
-                {each.note && " · note"}
+      <Tooltip content={savesFirst(unsaved, send.requests)}>
+        <div
+          className="chat-notes-tray"
+          role="group"
+          aria-label={`Comments on ${design.title}`}
+        >
+          {waiting.map((each) => (
+            <div key={each.discussion_id} className="chat-notes-row">
+              <span className="chat-note-pin" data-color="purple">
+                <DesktopIcon name="MessageSquare" size={14} />
               </span>
-            </span>
-            {!each.sending && (
-              <IconButton
+              <span className="chat-notes-text">
+                {each.words}{" "}
+                <span className="design-tray-part">
+                  {each.locator.kind === "design" && each.locator.words}
+                  {each.note && " · note"}
+                </span>
+              </span>
+              {!each.sending && (
+                <IconButton
+                  type="button"
+                  size="icon-row-action"
+                  label="Delete comment"
+                  onClick={() => void remove(each.discussion_id)}
+                >
+                  <DesktopIcon name="X" />
+                </IconButton>
+              )}
+            </div>
+          ))}
+          {removed && (
+            <p role="status" className="chat-notes-row">
+              Deleted a comment.
+              <Button
                 type="button"
-                size="icon-row-action"
-                label="Delete comment"
-                onClick={() => void remove(each.discussion_id)}
+                variant="ghost"
+                size="control"
+                onClick={() => void undo()}
               >
-                <DesktopIcon name="X" />
-              </IconButton>
-            )}
-          </div>
-        ))}
-        {removed && (
-          <p role="status" className="chat-notes-row">
-            Deleted a comment.
-            <Button
-              type="button"
-              variant="ghost"
-              size="control"
-              onClick={() => void undo()}
-            >
-              Undo
-            </Button>
-          </p>
-        )}
-        {waiting.some((each) => each.sending) && (
-          <p role="status" className="chat-notes-row">
-            {sendingWords(waiting.find((each) => each.sending)!.sending!)}
-          </p>
-        )}
-        {send.failed && (
-          <p role="alert" className="chat-notes-row">
-            Not sent. {send.why} Your comments still wait.
-          </p>
-        )}
-      </div>
+                Undo
+              </Button>
+            </p>
+          )}
+          {waiting.some((each) => each.sending) && (
+            <p role="status" className="chat-notes-row">
+              {sendingWords(waiting.find((each) => each.sending)!.sending!)}
+            </p>
+          )}
+          {send.failed && (
+            <p role="alert" className="chat-notes-row">
+              Not sent. {send.why} Your comments still wait.
+            </p>
+          )}
+        </div>
+      </Tooltip>
     </>
   );
 }

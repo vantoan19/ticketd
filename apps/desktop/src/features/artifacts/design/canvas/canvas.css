@@ -111,6 +111,8 @@
   position: relative;
   width: 100%;
   height: 100%;
+  /* The focus ring over the page follows its corners. */
+  border-radius: var(--radius-tray);
 }
 .design-screen-page {
   position: relative;
@@ -133,6 +135,45 @@
 .design-screen-page > img {
   object-fit: cover;
   object-position: top;
+}
+/* A screen an Agent is changing. */
+.design-screen-page > :is(img, .design-page) {
+  transition: opacity var(--dur-4) var(--ease-out);
+}
+.design-screen[data-busy] .design-screen-page > :is(img, .design-page) {
+  opacity: 0.5;
+}
+.design-screen[data-busy] .design-screen-page::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  background: linear-gradient(
+      100deg,
+      transparent 34%,
+      color-mix(in srgb, var(--screen-paper) 85%, transparent) 50%,
+      transparent 66%
+    )
+    0 0 / 260% 100% no-repeat;
+  pointer-events: none;
+  animation: design-screen-sheen var(--dur-shimmer) linear infinite;
+}
+.design-canvas[data-moving]
+  .design-screen[data-busy]
+  .design-screen-page::after {
+  animation-play-state: paused;
+}
+@keyframes design-screen-sheen {
+  from {
+    background-position: 130% 0;
+  }
+  to {
+    background-position: -30% 0;
+  }
+}
+.design-screen[data-busy] .design-screen-name {
+  color: var(--foreground);
 }
 /*
  * WebKit resamples every picture anew at each scale of a zoom. Doing that well
@@ -243,10 +284,20 @@
 .design-screen-name {
   left: 0;
   width: calc(100% / var(--k));
-  padding: 0 32px 0 2px;
+  padding: 0 2px;
   transform-origin: 0 100%;
 }
+/* The name has the whole width until something stands beside it: the count, or
+   the menu of the screen you point at or are at. */
 .design-screen-name[data-counted] {
+  padding-right: 40px;
+}
+.design-screen:is([data-here], [data-hover], :focus-within)
+  .design-screen-name {
+  padding-right: 32px;
+}
+.design-screen:is([data-here], [data-hover], :focus-within)
+  .design-screen-name[data-counted] {
   padding-right: 72px;
 }
 .design-screen-end {
@@ -304,13 +355,22 @@
  * step of the type scale and scaled, as titles are. Its width is in canvas units.
  */
 .design-note {
-  --note-scale: var(--k);
+  /* Never larger than the words fit into the note's box at (arrange.ts). */
+  --note-scale: min(var(--k), var(--note-fit));
   width: calc(100% / var(--note-scale));
+  max-height: calc(var(--note-room, 100000px) / var(--note-scale));
+  overflow: hidden;
   padding: 12px 14px;
   border-radius: var(--radius);
   background: var(--face-yellow);
   box-shadow: var(--shadow-screen);
-  color: var(--paper-ink);
+  /* Under 5px nobody reads them: only the colored area stays. */
+  color: color-mix(
+    in srgb,
+    var(--paper-ink)
+      calc(clamp(0, (var(--note-fit) - 0.38 * var(--k)) * 1000, 1) * 100%),
+    transparent
+  );
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   white-space: pre-wrap;
@@ -329,7 +389,7 @@
 }
 /* From far away a note is a small picture, like the screens. */
 .design-canvas[data-small] .design-note {
-  --note-scale: 2.77;
+  --note-scale: min(2.77, var(--note-fit));
 }
 .design-left-out {
   min-height: 0;
@@ -430,11 +490,8 @@
   height: 13px;
 }
 /* Its menu is hidden here, so a name has that room. */
-.design-canvas[data-small] .design-screen-name {
+.design-canvas[data-small] .design-screen .design-screen-name {
   padding-right: 2px;
-}
-.design-canvas[data-small] .design-screen-name[data-counted] {
-  padding-right: 40px;
 }
 /* The menu that is not shown there leaves the count at the corner. */
 .design-canvas[data-small]
@@ -442,14 +499,17 @@
   position: absolute;
   right: 0;
 }
-/* The name is cut before the count; with no room for both, the count stays. */
-.design-screen-name[data-counted] {
-  container: screen-name / inline-size;
-}
-@container screen-name (width < 22px) {
-  .design-screen-name > :not(.design-screen-number) {
-    visibility: hidden;
-  }
+/* Where a screen is small the name stays and the number of comments goes. A
+   screen known by its number alone has room for both. */
+.design-canvas[data-small]
+  .design-screen-name:not([data-numbered])
+  + .design-screen-end
+  .design-screen-count,
+.design-canvas[data-small][data-open]
+  .design-screen-name
+  + .design-screen-end
+  .design-screen-count {
+  display: none;
 }
 /* What shows nothing is not drawn at all. */
 .design-canvas[data-cramped] .design-screen-end,
@@ -814,15 +874,10 @@
     display: none;
   }
 }
-/* A small window keeps the zoom out of the way. */
-.design-body {
-  container: design-body / inline-size;
-}
-@container design-body (width < 520px) {
-  .design-zoom.wb-zoom {
-    bottom: 12px;
-    left: 12px;
-  }
+/* Beside a Chat the zoom keeps out of the way. */
+.artifact-tab .design-zoom.wb-zoom {
+  bottom: 12px;
+  left: 12px;
 }
 
 /* Beside the list it is only a picture: one click opens it. */
@@ -832,4 +887,43 @@
 }
 .design-canvas[data-picture] .design-screen-end {
   display: none;
+}
+.design-canvas[data-picture] .design-screen .design-screen-name {
+  padding-right: 2px;
+}
+
+/* The count of pictures never lies over a notice that says something. */
+.design-viewer:has(.canvas-notice:not([data-count]))
+  .canvas-notice[data-count] {
+  display: none;
+}
+
+.design-screen-new {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--status-unread);
+}
+
+/* At one screen the Design's name is the way back, so it steps back (canvas v9). */
+.artifacts-viewer:has(.design-canvas[data-open])
+  > .ui-pane-header
+  .design-title {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.artifacts-viewer:has(.design-canvas[data-open])
+  > .ui-pane-header
+  .design-title:hover {
+  color: var(--foreground);
+}
+/* In a narrow window the slash keeps its room before the title. */
+@container artifact-main (width < 600px) {
+  .artifacts-viewer
+    > .ui-pane-header:has(.design-path)
+    > .ui-pane-header-title
+    > [data-control] {
+    margin-inline-start: 0;
+  }
 }

@@ -222,7 +222,13 @@ describe("what a new version changed", () => {
     expect(before.hasAttribute("data-shown")).toBe(false);
     fireEvent.click(screen.getByRole("radio", { name: "Before" }));
     expect(before.hasAttribute("data-shown")).toBe(true);
+    // The version shown stands beside the screen's name.
+    const name = document.querySelector<HTMLElement>(
+      '[data-screen="payment"] .design-screen-name',
+    )!;
+    within(name).getByText(`v${changes.base_number}`);
     fireEvent.click(screen.getByRole("radio", { name: "Now" }));
+    expect(within(name).queryByText(`v${changes.base_number}`)).toBeNull();
     expect(screen.getByLabelText("Payment, before")).toBe(before);
     expect(before.hasAttribute("data-shown")).toBe(false);
   });
@@ -239,7 +245,7 @@ describe("what a new version changed", () => {
     );
     expect(said.hasAttribute("data-short")).toBe(true);
     expect(screen.queryByRole("button", { name: /^Resolve/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Show|screens$/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Show |^\d+ screens$/ })).toBeNull();
   });
 
   it("outlines the new parts of the open screen until something is done", async () => {

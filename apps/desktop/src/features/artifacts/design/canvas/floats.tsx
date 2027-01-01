@@ -17,14 +17,22 @@ export function CanvasNotice({
   sentence,
   actions = [],
   onClose,
+  count = false,
 }: {
   title?: string | undefined;
   sentence: string;
+  /** Only a count of what is on its way: any other notice stands in its place. */
+  count?: boolean;
   actions?: NoticeAction[];
   onClose: () => void;
 }) {
   return (
-    <div className="canvas-notice" role="status" data-float="">
+    <div
+      className="canvas-notice"
+      role="status"
+      data-float=""
+      data-count={count || undefined}
+    >
       <div>
         {title && <strong>{title}</strong>}
         <p>{sentence}</p>
