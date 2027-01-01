@@ -19,8 +19,9 @@ A Chat keeps three facts apart:
 - **What the Chat opens now:** its Harness, account and settings. Everything
   that acts from now on reads these.
 - **Who is responsible:** who answers a message that names no recipient.
-- **What ran each part of the history:** every Turn records its Harness and,
-  once known, its native session. Every session records its Harness and account.
+- **What ran each part of the history:** every Turn records its Harness and, once
+  known, its native session and the model that answered. Every session records
+  its Harness and account.
 
 History never reads the Chat's current Harness. Something outside a Turn takes
 the Harness of the last Turn that began before it. An observation carries the
