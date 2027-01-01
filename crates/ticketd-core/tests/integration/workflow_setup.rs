@@ -1197,11 +1197,14 @@ fn project_override_previews_trashed_tickets_and_undo_skips_a_later_move() {
     assert_eq!(preview.affected_tickets, 3);
     request.basis = Some(preview.basis);
     let written = applied(
+        workspace
+            .change_setup("confirm-override", &request)
+            .unwrap(),
+    );
     let export = workspace.export().unwrap();
     assert_eq!(export["format_version"], 3);
-    let overrides: serde_json::Value = serde_json::from_str(
-        export["ticket_types"][0]["projects"].as_str().unwrap(),
-    ).unwrap();
+    let overrides: serde_json::Value =
+        serde_json::from_str(export["ticket_types"][0]["projects"].as_str().unwrap()).unwrap();
     assert_eq!(overrides[&studio.id], everyday);
     assert!(export.get("project_workflow_copy_bases").is_none());
     let backup = dir.path().join("with-project-override.zip");
@@ -1209,11 +1212,16 @@ fn project_override_previews_trashed_tickets_and_undo_skips_a_later_move() {
     let restored = dir.path().join("override-restored.sqlite3");
     Workspace::restore(&restored, &backup).unwrap();
     let restored = Workspace::open(restored).unwrap();
-    assert!(restored.show_ticket(&first.reference).unwrap().place.is_none());
-    assert_eq!(restored.workflow_setup().unwrap().follows, written.setup.follows);
-        workspace
-            .change_setup("confirm-override", &request)
-            .unwrap(),
+    assert!(
+        restored
+            .show_ticket(&first.reference)
+            .unwrap()
+            .place
+            .is_none()
+    );
+    assert_eq!(
+        restored.workflow_setup().unwrap().follows,
+        written.setup.follows
     );
     assert!(
         workspace
