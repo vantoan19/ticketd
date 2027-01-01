@@ -181,6 +181,7 @@ macro_rules! fixture {
 pub(crate) use fixture;
 
 type OpenFuture = Pin<Box<dyn Future<Output = Result<OpenedRuntime, Problem>> + Send>>;
+type OpenScripted = Box<dyn Fn(Io, OpenRequest) -> OpenFuture + Send + Sync>;
 
 /// What each adapter provides for a scripted process (`claude::scripted()`...): the
 /// real adapter, for everything but starting a process, and the real runtime opened
@@ -188,7 +189,7 @@ type OpenFuture = Pin<Box<dyn Future<Output = Result<OpenedRuntime, Problem>> + 
 pub(crate) struct Runtime {
     pub real: Arc<dyn HarnessAdapter>,
     pub capabilities: Capabilities,
-    pub open: fn(Io, OpenRequest) -> OpenFuture,
+    pub open: OpenScripted,
 }
 
 /// The harness a script stands in for.
@@ -317,6 +318,14 @@ struct ScriptedAdapter {
 impl HarnessAdapter for ScriptedAdapter {
     fn harness(&self) -> crate::Harness {
         self.runtime.real.harness()
+    }
+
+    fn read_step_picture(&self, chat_id: &str, id: &str, original: bool) -> Option<Vec<u8>> {
+        self.runtime.real.read_step_picture(chat_id, id, original)
+    }
+
+    fn list_step_pictures(&self, chat_id: &str) -> Vec<String> {
+        self.runtime.real.list_step_pictures(chat_id)
     }
 
     fn attachment_refusal(

@@ -1500,7 +1500,7 @@ pub(crate) fn scripted() -> crate::host_script::Runtime {
     crate::host_script::Runtime {
         real: std::sync::Arc::new(CodexAdapter::new()),
         capabilities: discovery::capabilities(None),
-        open: |io, request| Box::pin(open_scripted(io, request, false)),
+        open: Box::new(|io, request| Box::pin(open_scripted(io, request, false))),
     }
 }
 
@@ -1511,7 +1511,7 @@ pub(crate) fn scripted_reconciling() -> crate::host_script::Runtime {
     crate::host_script::Runtime {
         real: std::sync::Arc::new(CodexAdapter::new()),
         capabilities: discovery::capabilities(None),
-        open: |io, request| Box::pin(open_scripted(io, request, true)),
+        open: Box::new(|io, request| Box::pin(open_scripted(io, request, true))),
     }
 }
 

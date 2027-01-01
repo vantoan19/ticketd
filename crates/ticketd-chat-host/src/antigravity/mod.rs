@@ -523,12 +523,12 @@ pub(crate) fn scripted() -> crate::host_script::Runtime {
     crate::host_script::Runtime {
         real: Arc::new(Antigravity::default()),
         capabilities: capabilities(),
-        open: |io, request| {
+        open: Box::new(|io, request| {
             Box::pin(async move {
                 let permission = opening_permission(&request);
                 runtime::open(io, request, permission).await
             })
-        },
+        }),
     }
 }
 
