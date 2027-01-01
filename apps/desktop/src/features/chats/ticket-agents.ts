@@ -60,9 +60,15 @@ export type TicketAgent = Infer<typeof ticketAgentSchema>;
 export type TicketAgentInput = Input<typeof ticketAgentSchema>;
 export const ticketAgentsSchema = g.array(ticketAgentSchema);
 
-/** What the agent is called on the ticket: its model, else the harness. */
-export const agentName = (agent: Pick<TicketAgent, "model" | "harness_name">) =>
-  agent.model?.trim() || agent.harness_name;
+/** A saved Agent's name, with the model and Harness as fallbacks. */
+export const agentName = (
+  agent: Pick<TicketAgent, "agent_name" | "model" | "harness_name"> & {
+    started_agent_name?: string | null | undefined;
+  },
+) =>
+  agent.agent_name ??
+  agent.started_agent_name ??
+  (agent.model?.trim() || agent.harness_name);
 
 const EMPTY_LIVE_AGENTS: TicketAgent[] = [];
 export const EMPTY_AGENTS: readonly TicketAgent[] = EMPTY_LIVE_AGENTS;

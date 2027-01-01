@@ -126,6 +126,41 @@ function sendWords(text: string) {
   fireEvent.keyDown(box, { key: "Enter" });
 }
 
+test("the Chat list says who is responsible after a handoff", async () => {
+  await open({
+    chat: chatState({
+      id: "c1",
+      title: "Checkout",
+      agent_name: "Reviewer",
+      harness: { id: "claude-code", name: "Claude Code" },
+    }),
+  });
+
+  expect(
+    screen.getByRole("button", { name: /^Checkout\s*, Reviewer,/ }),
+  ).toBeTruthy();
+});
+
+test.each([true, false])(
+  "the model picker shows the Chat-only scope only for an override (%s)",
+  async (override) => {
+    await open({
+      chat: chatState({
+        id: "c1",
+        title: "Checkout",
+        agent_name: "Builder",
+        for_this_chat_only: override,
+        harness: { id: "claude-code", name: "Claude Code" },
+      }),
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));
+    expect(
+      Boolean(screen.queryByText("Builder · Claude Code for this Chat only")),
+    ).toBe(override);
+  },
+);
+
 test("sends to the Agent chosen in the composer", async () => {
   const { send } = await open({
     chat: chatState({ id: "c1", title: "Checkout" }),
