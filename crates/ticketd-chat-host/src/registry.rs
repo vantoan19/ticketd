@@ -44,8 +44,7 @@ pub static REGISTRATIONS: &[Registration] = &[
         descriptor: &ANTIGRAVITY,
         make_adapter: crate::antigravity::make_adapter,
         read_steps: crate::antigravity::read_steps,
-        // Antigravity stores the paths and counts, without the edit contents.
-        read_patches: None,
+        read_patches: Some(crate::antigravity::read_patches),
         minimum_version: Some(crate::antigravity::MINIMUM_VERSION),
     },
 ];

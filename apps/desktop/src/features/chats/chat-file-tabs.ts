@@ -31,12 +31,36 @@ export function openFileLineTarget(
   );
 }
 
+export function turnChangesScope(
+  turn: string | null | undefined,
+  owner: string | null | undefined,
+  fallback: string,
+) {
+  return JSON.stringify([owner ?? null, turn ?? fallback]);
+}
+
+export function turnChangesTarget(
+  toolId: string,
+  scope: string,
+  path?: string,
+): TabTarget {
+  return {
+    kind: "turn-changes",
+    title: "Turn Changes",
+    toolId,
+    scope,
+    ...(path !== undefined && { path }),
+  };
+}
+
 export type InspectMode = "changes" | "preview" | "ticket" | "tasklog";
 
 export function modeOfTab(tab: TabTarget | undefined): InspectMode {
   if (!tab) return "changes";
   if (tab.kind === "background-task") return "tasklog";
-  return tab.kind === "diff" ? "changes" : "preview";
+  return tab.kind === "diff" || tab.kind === "turn-changes"
+    ? "changes"
+    : "preview";
 }
 
 /** Focuses a file preview region when present, or falls back to the panel itself. */

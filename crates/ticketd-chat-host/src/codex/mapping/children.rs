@@ -974,7 +974,7 @@ impl Session {
             && (child.stopping.as_deref() == turn || child.stopped.as_deref() == turn);
         let status = item_status(item, completed, cut_off);
         let output = item_output(item);
-        let detail = item_detail(kind, item);
+        let detail = item_detail(kind, item, status == ToolStatus::Succeeded);
         if completed {
             child.tools.remove(id);
         } else {

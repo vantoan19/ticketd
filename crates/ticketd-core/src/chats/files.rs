@@ -248,6 +248,8 @@ pub struct ChatFilePatch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatPatch {
     Unified(String),
+    Renamed { to: String, diff: String },
+    Snapshot { before: String, after: String },
     Added(String),
     Deleted(String),
 }
@@ -331,11 +333,14 @@ impl Workspace {
             && matching.all(|other| other.change == patch.change)
         {
             match &patch.change {
-                ChatPatch::Unified(patch) => {
+                ChatPatch::Unified(patch) | ChatPatch::Renamed { diff: patch, .. } => {
                     let diff = read_patch(&name, patch)?;
                     if diff.binary || !diff.hunks.is_empty() {
                         return Ok(diff);
                     }
+                }
+                ChatPatch::Snapshot { before, after } => {
+                    return diff_bytes(&name, Some(before.as_bytes()), Some(after.as_bytes()));
                 }
                 ChatPatch::Added(after) => {
                     return diff_bytes(&name, None, Some(after.as_bytes()));
@@ -669,7 +674,7 @@ fn diff_text_in_process(
         ops.push(DiffOp::Equal(old_suffix_start + offset));
     }
 
-    let hunks = build_unified_hunks(&ops, &before_lines, &after_lines)?;
+    let hunks = build_unified_hunks(&ops, &before_lines, &after_lines, DIFF_CONTEXT_LINES)?;
     Ok(Some(ChatFileDiff {
         path: name.to_owned(),
         binary: false,
@@ -801,6 +806,7 @@ fn build_unified_hunks(
     ops: &[DiffOp],
     before_lines: &[&str],
     after_lines: &[&str],
+    context_lines: usize,
 ) -> Result<Vec<ChatDiffHunk>, Error> {
     let mut change_runs: Vec<(usize, usize)> = Vec::new();
     let mut i = 0;
@@ -820,16 +826,16 @@ fn build_unified_hunks(
     }
 
     let mut hunk_ranges: Vec<(usize, usize)> = Vec::new();
-    let mut group_start = change_runs[0].0.saturating_sub(DIFF_CONTEXT_LINES);
-    let mut group_end = (change_runs[0].1 + DIFF_CONTEXT_LINES).min(ops.len());
+    let mut group_start = change_runs[0].0.saturating_sub(context_lines);
+    let mut group_end = (change_runs[0].1 + context_lines).min(ops.len());
     for &(run_start, run_end) in &change_runs[1..] {
-        let candidate_start = run_start.saturating_sub(DIFF_CONTEXT_LINES);
+        let candidate_start = run_start.saturating_sub(context_lines);
         if candidate_start <= group_end {
-            group_end = (run_end + DIFF_CONTEXT_LINES).min(ops.len());
+            group_end = (run_end + context_lines).min(ops.len());
         } else {
             hunk_ranges.push((group_start, group_end));
             group_start = candidate_start;
-            group_end = (run_end + DIFF_CONTEXT_LINES).min(ops.len());
+            group_end = (run_end + context_lines).min(ops.len());
         }
     }
     hunk_ranges.push((group_start, group_end));
@@ -1048,3 +1054,7 @@ mod tests {
         assert!(bound.verify(&folder).is_err());
     }
 }
+
+#[path = "recorded_diffs.rs"]
+mod recorded_diffs;
+pub use recorded_diffs::recorded_diffs;

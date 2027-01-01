@@ -1745,7 +1745,22 @@ fn with_line_counts(title: &str, detail: &ProviderDetail, outcome: &Value) -> Pr
             json!({"path": path, "diff": patch}),
         );
     }
-    tool_detail(title, detail.kind(), &Value::Object(input))
+    let patch = input.remove("ticketd_patch");
+    let detail = tool_detail(title, detail.kind(), &Value::Object(input));
+    if let Some(patch) = patch
+        && let Ok(Value::Object(mut compact)) = serde_json::from_str(detail.payload())
+    {
+        compact.insert("ticketd_patch".to_owned(), patch);
+        let payload = Value::Object(compact).to_string();
+        if payload.len() <= crate::contract::MAX_APPLIED_EDIT_BYTES {
+            return ProviderDetail::from_compacted_tool_input(
+                detail.kind(),
+                payload,
+                detail.original_bytes(),
+            );
+        }
+    }
+    detail
 }
 
 /// Keep the fields a reader needs when an input includes a large body or diff.

@@ -7840,6 +7840,23 @@ impl Chats {
         Ok(workspace.chat_file_diff(chat_id, Path::new(path), &patches)?)
     }
 
+    pub fn turn_changes(
+        &self,
+        chat_id: &str,
+        tool_id: &str,
+    ) -> Outcome<crate::chat_reports::TurnChangesView> {
+        let workspace = self.workspace()?;
+        let chat = workspace.chat(chat_id)?;
+        let Some(ChatItem::Tool(source)) = workspace.chat_history_item(chat_id, tool_id)? else {
+            return Err(ticketd_core::Error::Chat(
+                "This Step could not be found in the Chat.".into(),
+            )
+            .into());
+        };
+        let steps = workspace.chat_turn_steps(chat_id, &source)?;
+        Ok(crate::chat_reports::turn_changes(&chat, &steps))
+    }
+
     pub fn read_local_image(&self, chat_id: &str, path: &str) -> Outcome<String> {
         Ok(self
             .workspace()?

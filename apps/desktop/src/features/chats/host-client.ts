@@ -341,6 +341,7 @@ const LAZY_ASYNC_METHODS = [
   "openFile",
   "readLocalImage",
   "fileDiff",
+  "turnChanges",
   "stepOutput",
   "openFolder",
   "gitStatus",

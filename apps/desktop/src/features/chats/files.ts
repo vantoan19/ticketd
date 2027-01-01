@@ -137,11 +137,16 @@ export function linkedMessageFiles(
   return links;
 }
 
+import { turnChangesScope } from "./chat-file-tabs";
+
 export function conversationFiles(
   items: readonly TranscriptItem[],
   includeMarkdown = true,
 ) {
-  const files = new Map<string, { file: ChangedFile; reportId: string }>();
+  const files = new Map<
+    string,
+    { file: ChangedFile; reportId: string; scope: string }
+  >();
   const attachments = new Map<string, ChatAttachment>();
   const images = new Map<string, Attachment>();
   const links = new Map<string, TabTarget>();
@@ -149,7 +154,11 @@ export function conversationFiles(
   for (const item of items) {
     if (item.kind === "files")
       for (const file of item.files)
-        files.set(file.open_path, { file, reportId: item.id });
+        files.set(file.open_path, {
+          file,
+          reportId: item.id,
+          scope: turnChangesScope(item.turn_id, item.owner, item.id),
+        });
     if (item.kind === "user") {
       for (const file of item.attachments ?? []) attachments.set(file.id, file);
       for (const image of item.images ?? []) images.set(image.id, image);

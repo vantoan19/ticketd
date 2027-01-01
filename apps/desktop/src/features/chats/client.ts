@@ -921,6 +921,21 @@ export const chatFileDiffSchema = z.object({
 });
 export type ChatFileDiff = z.infer<typeof chatFileDiffSchema>;
 
+export const turnChangesSchema = z.object({
+  files: z.array(
+    z.object({
+      path: z.string(),
+      paths: z.array(z.string()),
+      from: z.string().nullable(),
+      incomplete: z.boolean(),
+      diffs: z.array(chatFileDiffSchema),
+    }),
+  ),
+  commands: z.array(z.string().nullable()),
+  incomplete: z.boolean(),
+});
+export type TurnChanges = z.infer<typeof turnChangesSchema>;
+
 export const chatGitStatusSchema = z.object({
   is_git_repo: z.boolean(),
   branch: z.string().nullable(),
@@ -2032,6 +2047,7 @@ export interface ChatClient {
   readLocalImage(id: string, path: string): Promise<string>;
   /** One bounded unified diff, preferring the captured patch of a Step or files report. */
   fileDiff(id: string, path: string, toolId?: string): Promise<ChatFileDiff>;
+  turnChanges(id: string, toolId: string): Promise<TurnChanges>;
   /** A step's whole output, which views carry only the last lines of; null when there is none. */
   stepOutput(id: string, toolId: string): Promise<string | null>;
   /** Save a response or checklist when its contents are committed. */

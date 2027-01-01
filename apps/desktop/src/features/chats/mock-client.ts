@@ -1759,6 +1759,7 @@ export function createMockChatClient(
       throw new ChatError("gone", "The image could not be found.");
     },
     fileDiff: async (_id, path) => ({ path, binary: false, hunks: [] }),
+    turnChanges: async () => ({ files: [], commands: [], incomplete: false }),
     async exportAttachment() {},
     queue: (id, text, links = [], files, edit) =>
       saveDraft(queue, id, text, links, files, edit),

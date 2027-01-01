@@ -845,7 +845,7 @@ impl Session {
         let cut_off = self.runtime.interrupted(&turn);
         let status = item_status(item, completed, cut_off);
         let output = item_output(item);
-        let detail = item_detail(kind, item);
+        let detail = item_detail(kind, item, status == ToolStatus::Succeeded);
         if completed {
             self.tools.remove(id);
         } else {
@@ -1147,12 +1147,12 @@ fn item_output(item: &Value) -> Option<String> {
 }
 
 /// What an item did, as stored for its Step. The output travels apart from it.
-fn item_detail(kind: &str, item: &Value) -> ProviderDetail {
+fn item_detail(kind: &str, item: &Value, applied: bool) -> ProviderDetail {
     let mut rest = item.clone();
     if let Some(fields) = rest.as_object_mut() {
         fields.remove("aggregatedOutput");
     }
-    tool_detail(kind, &rest)
+    tool_detail(kind, &rest, applied)
 }
 
 /// Adds the live output of a command to what is kept of it, bounded, and says what the

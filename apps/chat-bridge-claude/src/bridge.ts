@@ -339,13 +339,16 @@ function patchCounts(hunks: unknown) {
   return { added, removed };
 }
 
-/** Keep a complete small patch. Larger edits can use the worktree diff. */
+/** Keep complete reported edits within the host's separate applied-edit budget. */
 function filePatch(hunks: unknown, created: string | null): string | undefined {
-  const maxBytes = 10 * 1024;
+  const maxBytes = 255 * 1024;
   if (created !== null) {
     if (created.length === 0 || created.length > maxBytes) return undefined;
     const lines = created.replace(/\n$/, "").split("\n");
-    const patch = `@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}\n`).join("")}`;
+    const finalNewline = created.endsWith("\n")
+      ? ""
+      : "\\ No newline at end of file\n";
+    const patch = `@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}\n`).join("")}${finalNewline}`;
     return Buffer.byteLength(JSON.stringify(patch)) <= maxBytes
       ? patch
       : undefined;

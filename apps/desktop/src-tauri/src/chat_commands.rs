@@ -1198,6 +1198,15 @@ pub fn chat_file_diff(
 }
 
 #[tauri::command]
+pub fn chat_turn_changes(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    tool_id: String,
+) -> Outcome<crate::chat_reports::TurnChangesView> {
+    bridge.chats.turn_changes(&chat_id, &tool_id)
+}
+
+#[tauri::command]
 pub fn chat_read_local_image(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -2103,6 +2112,7 @@ command_family![
     chat_open_file: blocking,
     chat_read_local_image: blocking,
     chat_file_diff: blocking,
+    chat_turn_changes: blocking,
     chat_open_folder: blocking,
     chat_git_status: blocking,
     chat_git_commit: blocking,

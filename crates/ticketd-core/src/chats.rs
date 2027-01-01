@@ -234,7 +234,7 @@ mod files;
 mod receipt;
 pub use files::{
     ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind, ChatFilePatch,
-    ChatPatch,
+    ChatPatch, recorded_diffs,
 };
 pub(crate) use receipt::{record_note_write, register_receipt_timestamp, writer};
 
@@ -7510,6 +7510,29 @@ impl Workspace {
         Ok(statement
             .query_map(
                 params![chat_id, turn_id, report.owner.column(), report.id],
+                tool_from_row,
+            )?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// Recorded Steps from the same participant and Turn, in application order.
+    pub fn chat_turn_steps(
+        &self,
+        chat_id: &str,
+        source: &ChatTool,
+    ) -> Result<Vec<ChatTool>, Error> {
+        let Some(turn_id) = &source.turn_id else {
+            return Ok(vec![source.clone()]);
+        };
+        let mut statement = self.connection.prepare_cached(
+            "SELECT id, position, turn_id, name, input, state, NULL, 0, started_at, sub_agent_id
+             FROM chat_tools WHERE chat_id = ?1 AND turn_id = ?2 AND sub_agent_id IS ?3
+               AND position >= COALESCE((SELECT position FROM chat_turns WHERE id = ?2), 0)
+             ORDER BY position",
+        )?;
+        Ok(statement
+            .query_map(
+                params![chat_id, turn_id, source.owner.column()],
                 tool_from_row,
             )?
             .collect::<Result<_, _>>()?)

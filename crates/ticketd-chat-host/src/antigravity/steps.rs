@@ -287,6 +287,7 @@ pub(super) struct Tool {
     raw_output: Option<String>,
     content_output: Option<String>,
     files: Vec<FileChange>,
+    applied_diffs: Vec<acp::ToolCallContent>,
     last_emitted: Option<std::time::Instant>,
     coalesced_output: bool,
 }
@@ -298,6 +299,7 @@ impl Tool {
             raw_output: None,
             content_output: None,
             files: Vec::new(),
+            applied_diffs: Vec::new(),
             last_emitted: None,
             coalesced_output: false,
         }
@@ -412,6 +414,20 @@ impl Tool {
             }
             self.files = next_files;
             self.content_output = content_text(&content).map(|text| output_tail(&text));
+            let reported: Vec<_> = content
+                .into_iter()
+                .filter(|part| matches!(part, acp::ToolCallContent::Diff(_)))
+                .collect();
+            // Content updates may carry only output. Keep the latest bounded diff evidence.
+            if !reported.is_empty() {
+                self.applied_diffs = if serde_json::to_vec(&reported)
+                    .is_ok_and(|bytes| bytes.len() <= crate::contract::MAX_APPLIED_EDIT_BYTES)
+                {
+                    reported
+                } else {
+                    Vec::new()
+                };
+            }
         }
         self.native.update(update);
         !non_output_changed && self.native.status == acp::ToolCallStatus::InProgress
@@ -489,6 +505,7 @@ impl Tool {
             raw_output: None,
             content_output: None,
             files,
+            applied_diffs: Vec::new(),
             last_emitted: None,
             coalesced_output: false,
         };
@@ -602,7 +619,7 @@ impl Tool {
             acp::ToolCallStatus::Failed => ToolStatus::Failed,
             _ => ToolStatus::Running,
         };
-        let (detail, command_unavailable) = self.detail();
+        let (detail, command_unavailable) = self.detail(status == ToolStatus::Succeeded);
         (
             EventKind::ToolUpdated {
                 turn,
@@ -620,7 +637,7 @@ impl Tool {
         )
     }
 
-    fn detail(&self) -> (ProviderDetail, bool) {
+    fn detail(&self, applied: bool) -> (ProviderDetail, bool) {
         let mut native = self.native.clone();
         native.content = self
             .files
@@ -702,11 +719,51 @@ impl Tool {
         if detail.len() > MAX_PROVIDER_DETAIL_BYTES {
             detail.clear();
         }
+        if applied
+            && !self.applied_diffs.is_empty()
+            && let Ok(Value::Object(mut object)) = serde_json::from_str(&detail)
+        {
+            object.insert(
+                "ticketd_applied_diffs".to_owned(),
+                json!(self.applied_diffs),
+            );
+            let with_diffs = Value::Object(object).to_string();
+            if with_diffs.len() <= crate::contract::MAX_APPLIED_EDIT_BYTES {
+                detail = with_diffs;
+            }
+        }
         (
             ProviderDetail::from_compacted_tool_input("tool_call", detail, size),
             command_unavailable,
         )
     }
+}
+
+pub(crate) fn read_patches(input: &str) -> Vec<ticketd_core::ChatFilePatch> {
+    use ticketd_core::{ChatFilePatch, ChatPatch};
+    let Ok(mut detail) = serde_json::from_str::<Value>(input) else {
+        return Vec::new();
+    };
+    let evidence: Vec<acp::ToolCallContent> =
+        serde_json::from_value(detail["ticketd_applied_diffs"].take()).unwrap_or_default();
+    evidence
+        .into_iter()
+        .filter_map(|part| {
+            let acp::ToolCallContent::Diff(diff) = part else {
+                return None;
+            };
+            Some(ChatFilePatch {
+                path: diff.path.to_string_lossy().into_owned(),
+                change: match diff.old_text {
+                    Some(before) => ChatPatch::Snapshot {
+                        before,
+                        after: diff.new_text,
+                    },
+                    None => ChatPatch::Added(diff.new_text),
+                },
+            })
+        })
+        .collect()
 }
 
 fn diffs(tool: &acp::ToolCall) -> impl Iterator<Item = &acp::Diff> {

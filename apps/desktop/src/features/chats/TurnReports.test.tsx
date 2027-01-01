@@ -212,6 +212,32 @@ test("a finished plan is one row in its turn", async () => {
   expect(screen.queryByRole("region", { name: /^Plan/ })).toBeNull();
 });
 
+test("the files changed button opens a single Turn Changes tab", async () => {
+  await open({
+    chat: chatState({ id: "c1", title: "Limiter" }),
+    items: [
+      you,
+      {
+        id: "files-1",
+        at,
+        kind: "files",
+        turn_id: "turn-1",
+        state: "ended",
+        files: ["src/limiter.ts", "src/handler.ts"].map((path) => ({
+          path,
+          open_path: `/work/${path}`,
+          kind: "modified",
+          confirmed: true,
+        })),
+      },
+      reply,
+    ],
+  });
+  const row = screen.getByRole("button", { name: /2 files changed/ });
+  fireEvent.click(row);
+  expect(await screen.findByRole("tab", { name: "Turn Changes" })).toBeTruthy();
+});
+
 test("changed files below the response open their report's diff and can open externally", async () => {
   const files: TranscriptItem = {
     id: "files-1",

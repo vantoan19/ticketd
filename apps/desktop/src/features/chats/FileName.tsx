@@ -7,6 +7,7 @@ import {
   splitStepPath,
   tailLength,
 } from "@/features/chats/files";
+import { turnChangesScope, turnChangesTarget } from "./chat-file-tabs";
 import { Tooltip } from "@/components/ui/tooltip";
 
 /** A path as its muted folder, cut from the start, then its name in ink. */
@@ -50,12 +51,16 @@ export function FileName({
   onFailed,
   diff,
   toolId,
+  turnId,
+  owner,
 }: {
   /** Relative to the Chat's folder. */
   path: string;
   onFailed: (message: string) => void;
   diff?: boolean;
   toolId?: string | undefined;
+  turnId?: string | null | undefined;
+  owner?: string | null | undefined;
 }) {
   const { open, preview } = useContext(ChatFilesContext);
   const openDiff = diff ? preview : undefined;
@@ -92,12 +97,13 @@ export function FileName({
         onClick={(event) => {
           if (openDiff) {
             openDiff(
-              {
-                kind: "diff",
-                title: name,
-                path,
-                ...(toolId !== undefined && { toolId }),
-              },
+              toolId !== undefined
+                ? turnChangesTarget(
+                    toolId,
+                    turnChangesScope(turnId, owner, toolId),
+                    path,
+                  )
+                : { kind: "diff", title: name, path },
               event.currentTarget,
             );
             return;

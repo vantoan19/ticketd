@@ -123,6 +123,8 @@ import {
   fileTabTitle,
   focusChatFilePreview,
   modeOfTab,
+  turnChangesScope,
+  turnChangesTarget,
   type InspectMode,
   type OpenChatFile,
 } from "./chat-file-tabs";
@@ -143,7 +145,11 @@ const EMPTY_CONVERSATION: ReturnType<typeof conversationFiles> = {
   images: [],
   links: [],
 };
-const EMPTY_SUB_AGENT_FILES: { file: ChangedFile; reportId: string }[] = [];
+const EMPTY_SUB_AGENT_FILES: {
+  file: ChangedFile;
+  reportId: string;
+  scope?: string;
+}[] = [];
 const EMPTY_LINKED_FILES: ReadonlyMap<string, TabTarget> = new Map();
 const STREAMING_LINKS_CACHE_LIMIT = 32;
 const streamingLinksCache = new Map<string, ReadonlyMap<string, TabTarget>>();
@@ -250,8 +256,11 @@ function selectedBranch(
 function subAgentFileEntries(
   agent: AgentBranch["agent"],
   items: readonly TranscriptItem[],
-): { file: ChangedFile; reportId: string }[] {
-  const byPath = new Map<string, { file: ChangedFile; reportId: string }>();
+): { file: ChangedFile; reportId: string; scope?: string }[] {
+  const byPath = new Map<
+    string,
+    { file: ChangedFile; reportId: string; scope?: string }
+  >();
   for (const file of agent.files ?? []) {
     byPath.set(file.open_path, { file, reportId: "" });
   }
@@ -262,6 +271,7 @@ function subAgentFileEntries(
         byPath.set(file.open_path, {
           file: existing?.file ?? file,
           reportId: item.id,
+          scope: turnChangesScope(item.turn_id, item.owner, item.id),
         });
       }
     }
@@ -1239,13 +1249,15 @@ export const RightChatSidebar = memo(function RightChatSidebar({
                 <ul id={filesListId} className="rail-list">
                   {firstRows(
                     [
-                      ...shownFiles.map(({ file, reportId }) => {
-                        const diffTarget: TabTarget = {
-                          kind: "diff",
-                          path: file.open_path,
-                          title: fileTabTitle(file.path),
-                          ...(reportId && { toolId: reportId }),
-                        };
+                      ...shownFiles.map(({ file, reportId, scope }) => {
+                        const diffTarget: TabTarget =
+                          reportId && scope
+                            ? turnChangesTarget(reportId, scope, file.open_path)
+                            : {
+                                kind: "diff",
+                                path: file.open_path,
+                                title: fileTabTitle(file.path),
+                              };
                         const isActiveRow =
                           highlightedTabKey === tabKey(diffTarget);
                         const counts =
