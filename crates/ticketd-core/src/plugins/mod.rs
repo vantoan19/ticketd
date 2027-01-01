@@ -6,6 +6,7 @@ mod approved_files;
 pub mod bundle;
 mod check;
 mod folder;
+mod logo;
 mod paths;
 mod program_launch;
 mod program_wire;
@@ -20,6 +21,7 @@ pub use check::{CHECK_PART, CheckFinding, CheckReport, CheckState, CheckTarget};
 pub use folder::{
     Folder, FolderError, ProgramPreview, ServerEntry, Tickets, Tool, Transport, read,
 };
+pub use logo::{Logo, LogoFiles, PluginLogos};
 pub use programs::{
     Answer, Fault, Given, Program, ProgramRetirement, ProgramTrial, Purpose, StartError,
 };

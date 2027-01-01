@@ -4,5 +4,11 @@
   "displayName": "Sample Board",
   "version": "1.0.0",
   "description": "A local demo Connector and ticket source.",
-  "author": { "name": "ticketd" }
+  "author": { "name": "ticketd" },
+  "extensions": {
+    "dev.ticketd": {
+      "logo": "assets/logo.svg",
+      "logoDark": "assets/logo-dark.svg"
+    }
+  }
 }

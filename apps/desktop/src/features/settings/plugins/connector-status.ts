@@ -37,12 +37,24 @@ export function connectorAccount({
   return account.name === (host ?? server_name) ? null : account.name;
 }
 
+/** "Atlassian" for Jira and Confluence, or the connector's own name. */
+export function serviceName({ id, name }: PluginConnector) {
+  return id === "atlassian" ? "Atlassian" : name;
+}
+
 /** "Atlassian ended this sign-in on Dec 25", when the service said so. */
-export function signInEnded({ id, name, sign_in_ended_at }: PluginConnector) {
-  const service = id === "atlassian" ? "Atlassian" : name;
+export function signInEnded(connector: PluginConnector) {
+  const { sign_in_ended_at } = connector;
   return sign_in_ended_at
-    ? `${service} ended this sign-in on ${formatDay(sign_in_ended_at)}.`
+    ? `${serviceName(connector)} ended this sign-in on ${formatDay(sign_in_ended_at)}.`
     : null;
+}
+
+/** "Atlassian changed 2 tools. Agents can’t use them until you connect again." */
+export function serviceChangedTools(connector: PluginConnector, count: number) {
+  const [tools, them] =
+    count === 1 ? ["1 tool", "it"] : [`${count} tools`, "them"];
+  return `${serviceName(connector)} changed ${tools}. Agents can’t use ${them} until you connect again.`;
 }
 
 /** The one secret a plugin asks for, inside a sentence: "token", "API key". */

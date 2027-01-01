@@ -102,7 +102,7 @@ fn unused(root: &Path, relative: &Path, warnings: &mut Vec<String>) -> bool {
     true
 }
 
-fn relative(path: &str) -> bool {
+pub(super) fn relative(path: &str) -> bool {
     !path.starts_with('/')
         && !path.contains(['\\', ':', '\0'])
         && !path.split('/').any(|part| part == "..")

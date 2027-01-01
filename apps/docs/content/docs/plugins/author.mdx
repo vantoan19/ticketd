@@ -7,17 +7,21 @@ Build a Plugin in an empty folder, pack it into one file you can share, then run
 
 ## 1. Create the folder
 
-Create a folder named `sample-board`. Put these three files directly inside it:
+Create a folder named `sample-board`. Put these files inside it:
 
-- [plugin.json](/examples/plugins/sample-board/plugin.json) identifies the Plugin. Use a different permanent name when you make your own.
-- [mcp.json](/examples/plugins/sample-board/mcp.json) runs `node server.mjs` from the folder. It declares one read tool and names the kind of place the Ticket source imports from.
+- [plugin.json](/examples/plugins/sample-board/plugin.json) identifies the Plugin and names its logo. Use a different permanent name when you make your own.
+- [mcp.json](/examples/plugins/sample-board/mcp.json) runs `node server.mjs` from the folder. It declares one read tool, names the kind of place the Ticket source imports from and what it calls its items.
 - [server.mjs](/examples/plugins/sample-board/server.mjs) implements that tool and four read tools for the Ticket source.
+- [assets/logo.svg](/examples/plugins/sample-board/assets/logo.svg) and [assets/logo-dark.svg](/examples/plugins/sample-board/assets/logo-dark.svg) are the Plugin's logo in the light and dark themes. They are optional.
 
 ```text
 sample-board/
   plugin.json
   mcp.json
   server.mjs
+  assets/
+    logo.svg
+    logo-dark.svg
 ```
 
 ### Minimal plugin.json
@@ -57,6 +61,55 @@ so the review can identify the Plugin and its publisher.
 `"type": "stdio"` tells ticketd to start the program and speak MCP through its
 standard input and output. The schema and server map are required. An Agent
 Plugins client can use the transport without the ticketd-specific extension.
+
+### A logo and a name for its items
+
+Both are optional, and both go in the `dev.ticketd` extension, where ticketd already reads its other settings. A logo is a PNG or SVG file inside the folder. ticketd shows it wherever it names your Plugin, in place of the plain icon. Name what the Ticket source brings in, and its page reads "Cards come in as tickets" instead of "Issues come in as tickets". See [the format reference](/docs/plugins/format#a-logo-and-a-name-for-its-items) for the limits.
+
+The downloadable `plugin.json` names both logos:
+
+```json
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "sample-board",
+  "displayName": "Sample Board",
+  "version": "1.0.0",
+  "description": "A local demo Connector and ticket source.",
+  "author": { "name": "ticketd" },
+  "extensions": {
+    "dev.ticketd": {
+      "logo": "assets/logo.svg",
+      "logoDark": "assets/logo-dark.svg"
+    }
+  }
+}
+```
+
+In `mcp.json`, the server's `tickets` setting gains the item names:
+
+```json
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "board": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["server.mjs"],
+      "extensions": {
+        "dev.ticketd": {
+          "tools": { "sample_board_summary": { "kind": "read" } },
+          "tickets": {
+            "place": "Board",
+            "items": { "one": "card", "many": "cards" }
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+A ticketd older than this one skips a server that has `tickets.items` or its own `logo` in `mcp.json`, because it does not know those fields. It ignores the `logo` in `plugin.json`.
 
 To point ticketd at a service's hosted MCP endpoint instead, use HTTPS and the `streamable-http` transport. See the two-file [Sentry example](/docs/plugins/sentry). Use `stdio` if you need your own program or a Ticket source. An existing Contract 2 extension uses the [ticket source extension format](https://github.com/vantoan19/ticketd/blob/main/docs/contracts/ticket-source-extensions.md).
 

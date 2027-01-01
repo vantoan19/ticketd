@@ -20,6 +20,7 @@ import {
   plural,
   signsInWith,
   withArticle,
+  sourceItems,
 } from "@/features/settings/sources/source-rows";
 import { useSourceActivity } from "@/features/tickets/source-activity";
 import { recoverRegistrationChange } from "./registration-recovery";
@@ -249,7 +250,7 @@ export function CustomSourceEmpty({
       icon={CircleDot}
       iconContent={<SourceIcon svg={source.presentation?.icon_svg} size={20} />}
       titleAccessory={<CustomTag />}
-      lede={`Your ${source.name} issues arrive as tickets. Edit them in ${source.name}.`}
+      lede={`Your ${source.name} ${sourceItems(source).many} arrive as tickets. Edit them in ${source.name}.`}
     >
       <SettingsSection title="Connections">
         <SettingsList>

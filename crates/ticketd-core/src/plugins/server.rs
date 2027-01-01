@@ -1,5 +1,6 @@
 use super::folder::{ProgramPreview, ServerEntry, Tickets, Tool, Transport, extensions};
 use std::{collections::BTreeMap, fmt};
+use ticketd_source_sdk::ItemName;
 
 use serde_json::{Map, Value};
 use ureq::http::header::{HeaderMap, HeaderName, HeaderValue};
@@ -273,6 +274,7 @@ pub(super) fn entry(
     name: &str,
     server: &Value,
     id: &str,
+    warnings: &mut Vec<String>,
 ) -> Result<ServerEntry, String> {
     if name.trim().is_empty() || name.trim() != name || name.chars().any(char::is_control) {
         return Err("Use a nonempty server name without control characters".into());
@@ -323,9 +325,16 @@ pub(super) fn entry(
         descriptor: Some(descriptor),
         tools: Default::default(),
         tickets: None,
+        logo: None,
     };
+    // Left out of the plugin's warnings if the server is refused.
+    let mut notes = Vec::new();
     if let Some(own) = server["extensions"].get("dev.ticketd") {
-        only(own, "dev.ticketd", &["signIn", "hosts", "tools", "tickets"])?;
+        only(
+            own,
+            "dev.ticketd",
+            &["signIn", "hosts", "tools", "tickets", "logo", "logoDark"],
+        )?;
         if let Some(hosts) = own.get("hosts") {
             for host in hosts.as_array().ok_or("hosts must be a list")? {
                 let host = host.as_str().ok_or("hosts must contain strings")?;
@@ -389,18 +398,59 @@ pub(super) fn entry(
             }
         }
         if let Some(tickets) = own.get("tickets") {
-            only(tickets, "tickets", &["place"])?;
+            only(tickets, "tickets", &["place", "items"])?;
             let place = tickets["place"]
                 .as_str()
                 .filter(|s| label(s))
                 .ok_or("Provide a tickets.place word")?;
+            let items = tickets.get("items").and_then(|items| {
+                item_name(items)
+                    .map_err(|reason| {
+                        notes.push(format!("Skipped item name for {name:?}. {reason}."));
+                    })
+                    .ok()
+            });
             entry.tickets = Some(Tickets {
                 id: id.into(),
                 place: place.into(),
+                items,
             });
         }
+        entry.logo = super::logo::declared(root, own, &mut notes);
     }
+    warnings.append(&mut notes);
     Ok(entry)
+}
+
+const ITEM_NAME_LENGTH: usize = 40;
+
+/// Both words, as plain text, so "{many} come in as tickets" reads well.
+fn item_name(items: &Value) -> Result<ItemName, String> {
+    only(items, "items", &["one", "many"])?;
+    let word = |key: &str| -> Result<String, String> {
+        let text = items[key]
+            .as_str()
+            .ok_or_else(|| "Give both items.one and items.many as text".to_owned())?
+            .trim();
+        if text.is_empty() || text.chars().any(char::is_control) {
+            return Err(format!("Use plain text for items.{key}"));
+        }
+        if text.chars().count() > ITEM_NAME_LENGTH {
+            return Err(format!(
+                "Use at most {ITEM_NAME_LENGTH} characters for items.{key}"
+            ));
+        }
+        if super::folder::builtin(&text.to_lowercase()) {
+            return Err(format!(
+                "Use a name for items.{key} that no built-in service has"
+            ));
+        }
+        Ok(text.to_owned())
+    };
+    Ok(ItemName {
+        one: word("one")?,
+        many: word("many")?,
+    })
 }
 
 fn label(text: &str) -> bool {

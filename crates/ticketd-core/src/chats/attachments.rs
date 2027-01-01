@@ -308,7 +308,7 @@ fn looks_like_pdf(file: &mut (impl Read + Seek), size: usize) -> io::Result<bool
         .any(|window| window == b"%%EOF"))
 }
 
-fn is_svg(text: &str) -> bool {
+pub(crate) fn is_svg(text: &str) -> bool {
     let mut reader = NsReader::from_str(text);
     reader.config_mut().trim_text(true);
     let mut seen = false;

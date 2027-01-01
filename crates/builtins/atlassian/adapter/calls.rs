@@ -75,6 +75,15 @@ impl RemoteConnector for Atlassian {
         tool == RESOURCES || supports(tool, input_schema)
     }
 
+    fn sent_requests(&self, wire_tool: &str, _: &Value) -> Option<Vec<Input>> {
+        // The session probe always goes out with nothing in it.
+        if wire_tool == RESOURCES {
+            return Some(vec![Input::new()]);
+        }
+        atlassian_tool(wire_tool)?;
+        sample_requests(wire_tool).ok()
+    }
+
     fn session_probe(&self) -> Option<&'static str> {
         Some(RESOURCES)
     }
@@ -414,6 +423,28 @@ pub(super) fn supports(tool: &str, schema: &Value) -> bool {
 
 /// A request with every field ticketd can fill in for this tool.
 fn sample_request(tool: &str) -> Result<Input, ReadError> {
+    prepared(tool, sample_fields(tool)?)
+}
+
+/// What an agent gives ticketd for one of each tool, with every optional input
+/// that changes the request left out.
+fn bare_fields(tool: &str) -> Result<Value, ReadError> {
+    let mut fields = sample_fields(tool)?;
+    match tool {
+        JIRA_CREATE => {
+            fields
+                .as_object_mut()
+                .ok_or_else(invalid)?
+                .remove("description");
+        }
+        JIRA_EDIT => fields["fields"] = json!({"summary": "Title"}),
+        _ => {}
+    }
+    Ok(fields)
+}
+
+/// What an agent gives ticketd to fill in every input of this tool.
+fn sample_fields(tool: &str) -> Result<Value, ReadError> {
     let mut input = match tool {
         JIRA_SEARCH => json!({"jql": "project = TEAM"}),
         CONFLUENCE_SEARCH => json!({"cql": "type = page"}),
@@ -437,7 +468,12 @@ fn sample_request(tool: &str) -> Result<Input, ReadError> {
         _ => return Err(invalid()),
     };
     input["cloudId"] = json!("https://sample.atlassian.net");
-    let Value::Object(input) = input else {
+    Ok(input)
+}
+
+/// What ticketd sends for these fields, as the service sees it.
+fn prepared(tool: &str, fields: Value) -> Result<Input, ReadError> {
+    let Value::Object(input) = fields else {
         return Err(invalid());
     };
     if Atlassian.kind(tool) == ToolKind::Read {
@@ -448,6 +484,15 @@ fn sample_request(tool: &str) -> Result<Input, ReadError> {
             .prepare_change(tool, input)
             .map(|change| change.input)
     }
+}
+
+/// Requests that together show every input ticketd sends, and which of them
+/// it sends every time.
+fn sample_requests(tool: &str) -> Result<Vec<Input>, ReadError> {
+    Ok(vec![
+        prepared(tool, sample_fields(tool)?)?,
+        prepared(tool, bare_fields(tool)?)?,
+    ])
 }
 
 fn validate(tool: &str, input: &Input) -> Result<(), ReadError> {
