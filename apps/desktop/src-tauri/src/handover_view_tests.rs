@@ -172,6 +172,7 @@ fn an_open_handoff_says_who_has_the_chat_and_who_gets_it() {
     assert_eq!(pending(&workspace, &chat, &|_| None).unwrap(), None);
     workspace
         .begin_chat_handover(&BeginHandover {
+            cancel_restart: None,
             request_id: "handoff".into(),
             chat_id: chat.id.clone(),
             to: HandoverTo {

@@ -130,6 +130,10 @@ pub struct ChatFailure {
     /// The saved checkout when preparing or sending the first turn failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prepared_worktree: Option<PreparedWorktree>,
+    /// With `restart_scheduled`: the time to ask about, and to send back as agreed.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restart_at: Option<String>,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -154,6 +158,7 @@ fn failed(message: impl Into<String>) -> ChatFailure {
         code: "failed",
         message: message.into(),
         prepared_worktree: None,
+        restart_at: None,
     }
 }
 
@@ -162,11 +167,21 @@ fn stale(message: impl Into<String>) -> ChatFailure {
         code: "stale",
         message: message.into(),
         prepared_worktree: None,
+        restart_at: None,
     }
 }
 
 impl From<ticketd_core::Error> for ChatFailure {
     fn from(error: ticketd_core::Error) -> Self {
+        // A question, not a failure: the window asks, then sends the time back.
+        if let ticketd_core::Error::RestartScheduled { restart_at } = &error {
+            return Self {
+                code: "restart_scheduled",
+                message: error.to_string(),
+                prepared_worktree: None,
+                restart_at: Some(restart_at.clone()),
+            };
+        }
         if matches!(
             error,
             ticketd_core::Error::ProjectArchived(_)
@@ -177,6 +192,7 @@ impl From<ticketd_core::Error> for ChatFailure {
                 code: error.kind().code(),
                 message: error.to_string(),
                 prepared_worktree: None,
+                restart_at: None,
             };
         }
         failed(error.to_string())
@@ -193,11 +209,13 @@ impl From<HostError> for ChatFailure {
                 code: "unconfirmed",
                 message: error.to_string(),
                 prepared_worktree: None,
+                restart_at: None,
             },
             HostError::ContactLost => Self {
                 code: "contact_lost",
                 message: error.to_string(),
                 prepared_worktree: None,
+                restart_at: None,
             },
             HostError::Core(error) => error.into(),
             other => failed(other.to_string()),
@@ -6385,11 +6403,14 @@ impl Chats {
         let (text, attachments) = {
             let workspace = self.workspace()?;
             let chat = workspace.chat(chat_id)?;
+            let since = workspace.chat_program_position(chat_id)?;
             if chat.archived
                 || chat.trashed
-                || workspace
-                    .chat_latest_turn(chat_id)?
-                    .is_none_or(|turn| turn.id != turn_id || turn.state != ChatTurnState::Failed)
+                || workspace.chat_latest_turn(chat_id)?.is_none_or(|turn| {
+                    turn.id != turn_id
+                        || turn.state != ChatTurnState::Failed
+                        || turn.position < since
+                })
             {
                 return Err(stale(
                     "The Chat moved on. Open the Chat to see its latest turn.",
@@ -6413,6 +6434,7 @@ impl Chats {
                 code: "gone",
                 message: "An original attachment is unavailable. Open Chat and attach the file before sending again.".into(),
                 prepared_worktree: None,
+                restart_at: None,
             }
             };
             if message
@@ -6664,6 +6686,7 @@ impl Chats {
                 code: "invalid_attachment",
                 message: error.to_string(),
                 prepared_worktree: None,
+                restart_at: None,
             })?;
         Ok(content.media_type().to_owned())
     }
@@ -7752,6 +7775,7 @@ impl Chats {
                 "Wait for Chat history to save, then try again. If the {what} changed, reopen Save as Document."
             ),
             prepared_worktree: None,
+            restart_at: None,
         };
         let text = match selection {
             DocumentSelection::Response { text, source_ids } => {
@@ -7982,6 +8006,7 @@ fn file_in(folder: &Path, path: &str) -> Outcome<PathBuf> {
         code: "gone",
         message: format!("{name} is no longer in this folder."),
         prepared_worktree: None,
+        restart_at: None,
     };
     if let (Ok(root), Ok(file)) = (folder.canonicalize(), candidate.canonicalize()) {
         if !file.starts_with(&root) {

@@ -81,6 +81,7 @@ pub(crate) const STORAGE: Storage = Storage {
                     to_effort TEXT,
                     to_permission TEXT,
                     continue_at TEXT,
+                    cancel_restart TEXT,
                     released_at TEXT,
                     draft TEXT NOT NULL DEFAULT '',
                     message_id TEXT,
@@ -202,6 +203,9 @@ pub struct BeginHandover {
     pub chat_id: String,
     pub to: HandoverTo,
     pub timing: HandoverTiming,
+    /// The scheduled restart the person saw and agreed to cancel. One that is saved
+    /// and not exactly this refuses the request.
+    pub cancel_restart: Option<String>,
 }
 
 /// The Chat as it was when the handover began.
@@ -482,6 +486,13 @@ fn read_one(
         .optional()?)
 }
 
+/// What the request that began this handover agreed to cancel.
+fn agreed_restart(connection: &Connection, id: &str) -> Result<Option<String>, Error> {
+    Ok(connection
+        .prepare_cached("SELECT cancel_restart FROM chat_handovers WHERE id = ?1")?
+        .query_row([id], |row| row.get(0))?)
+}
+
 /// The Chat's pending handover. One from before a restore has no authority.
 fn open(connection: &Connection, chat_id: &str) -> Result<Option<ChatHandover>, Error> {
     read_one(
@@ -708,7 +719,8 @@ impl Workspace {
                     && saved.to.account_id == to.account_id
                     && saved.to.model == to.model
                     && saved.to.effort == to.effort
-                    && saved.to.permission == to.permission;
+                    && saved.to.permission == to.permission
+                    && agreed_restart(connection, &saved.id)? == request.cancel_restart;
                 return if same {
                     Ok(saved)
                 } else {
@@ -732,6 +744,14 @@ impl Workspace {
                 }));
             }
             require_unheld(connection, chat_id)?;
+            // One that ran or was cancelled meanwhile needs no agreement any more.
+            if let Some(restart_at) = &chat.continue_at
+                && request.cancel_restart.as_ref() != Some(restart_at)
+            {
+                return Err(Error::RestartScheduled {
+                    restart_at: restart_at.clone(),
+                });
+            }
             match request.timing {
                 HandoverTiming::Now if owner::running(connection, chat_id)? => {
                     return Err(invalid(
@@ -772,9 +792,9 @@ impl Workspace {
                     id, chat_id, request_id, generation, phase, timing,
                     from_agent_id, from_agent_name, from_participant, from_harness, from_account,
                     from_settings, to_agent_id, to_agent_name, to_harness, to_account, to_model,
-                    to_effort, to_permission, continue_at, to_harness_picked)
+                    to_effort, to_permission, continue_at, to_harness_picked, cancel_restart)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                    ?17, ?18, ?19, ?20, ?21)",
+                    ?17, ?18, ?19, ?20, ?21, ?22)",
                 params![
                     id,
                     chat_id,
@@ -797,6 +817,7 @@ impl Workspace {
                     to.permission,
                     continue_at,
                     to.harness.is_some(),
+                    request.cancel_restart,
                 ],
             )?;
             draft::carry(connection, chat_id, &id)?;
@@ -804,6 +825,14 @@ impl Workspace {
             trim(connection, chat_id)?;
             read_one(connection, "id = ?1", [&id])?
                 .ok_or_else(|| invalid("the handoff was not saved"))
+        })
+    }
+
+    /// Where the program the Chat has now began in its history. A Turn before this
+    /// belongs to one the Chat no longer has: nothing of it is continued or resent.
+    pub fn chat_program_position(&self, chat_id: &str) -> Result<i64, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            program_position(connection, chat_id)
         })
     }
 

@@ -191,6 +191,7 @@ fn begin_again(f: &mut Fixture) -> String {
     let id = f
         .workspace
         .begin_chat_handover(&BeginHandover {
+            cancel_restart: None,
             request_id: "second".into(),
             chat_id: f.chat.clone(),
             to: HandoverTo {
@@ -244,6 +245,7 @@ fn a_restored_backup_of_any_phase_carries_no_handoff_on() {
             "waiting" => {
                 f.workspace
                     .begin_chat_handover(&BeginHandover {
+                        cancel_restart: None,
                         request_id: "waiting".into(),
                         chat_id: f.chat.clone(),
                         to: HandoverTo {

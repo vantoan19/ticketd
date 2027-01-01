@@ -119,6 +119,7 @@ export const chatFailureCodes = [
   "document_source_not_saved",
   "contact_lost",
   "unconfirmed",
+  "restart_scheduled",
 ] as const;
 export type ChatFailureCode =
   (typeof chatFailureCodes)[number] | "unrecognized";

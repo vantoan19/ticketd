@@ -19,6 +19,7 @@ use super::r#continue::{antigravity, problem};
 use super::{Fixture, host_with, recorded, settings, settle, turn};
 
 mod agents;
+mod limit;
 
 /// A Chat on the first Harness, with the two others installed beside it.
 struct Three {
@@ -216,6 +217,7 @@ impl Three {
             .f
             .host
             .begin_handover(BeginHandover {
+                cancel_restart: None,
                 request_id: request.to_owned(),
                 chat_id: self.f.chat.clone(),
                 to,

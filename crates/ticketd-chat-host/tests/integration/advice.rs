@@ -808,6 +808,7 @@ async fn advice_sent_into_a_held_chat_waits_in_its_queue() {
         .chat_id;
     f.host
         .begin_handover(ticketd_core::BeginHandover {
+            cancel_restart: None,
             request_id: "handover".into(),
             chat_id: adviser_chat.clone(),
             to: ticketd_core::HandoverTo {

@@ -5,4 +5,8 @@ export type BeginHandoverInput = { request_id: string, chat_id: string, to: Hand
 /**
  * `now`, `after_turn` or `stop`.
  */
-timing: string, };
+timing: string, 
+/**
+ * The scheduled restart the person agreed to cancel: the time they were shown.
+ */
+cancel_restart?: string, };

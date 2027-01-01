@@ -43,7 +43,6 @@ pub enum HandoverBlockerCode {
     AgentUnavailable,
     SameAgent,
     OtherHarness,
-    RestartScheduled,
 }
 
 /// Why a handoff cannot be started here and now, in words a person can act on.
@@ -354,12 +353,6 @@ impl Workspace {
                 && let Some(message) = workspace.switch_would_drop(chat_id)?
             {
                 return blocked(Code::OtherHarness, &message);
-            }
-            if chat.continue_at.is_some() {
-                return blocked(
-                    Code::RestartScheduled,
-                    "A restart is scheduled. Cancel it first.",
-                );
             }
             Ok(None)
         })

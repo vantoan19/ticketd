@@ -9,4 +9,8 @@ export type ChatFailure = { code: string, message: string,
 /**
  * The saved checkout when preparing or sending the first turn failed.
  */
-prepared_worktree?: PreparedWorktree, };
+prepared_worktree?: PreparedWorktree, 
+/**
+ * With `restart_scheduled`: the time to ask about, and to send back as agreed.
+ */
+restart_at?: string, };

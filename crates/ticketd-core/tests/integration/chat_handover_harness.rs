@@ -71,6 +71,7 @@ impl Team {
     fn begin(&mut self, to: HandoverTo) -> Result<ChatHandover, Error> {
         self.moves += 1;
         let pending = self.f.workspace.begin_chat_handover(&BeginHandover {
+            cancel_restart: None,
             request_id: format!("move-{}", self.moves),
             chat_id: self.f.chat.clone(),
             to,

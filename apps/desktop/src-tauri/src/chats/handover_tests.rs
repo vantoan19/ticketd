@@ -67,6 +67,7 @@ impl Fixture {
                 ..HandoverToInput::default()
             },
             timing: HandoverTiming::Now,
+            cancel_restart: None,
         }
     }
 
@@ -324,6 +325,7 @@ fn beginning_a_switch_asks_again_and_never_widens_the_permission() {
             ..HandoverToInput::default()
         },
         timing: HandoverTiming::Now,
+        cancel_restart: None,
     };
     let signed_out = [known("codex", signed(LoginState::SignedOut), None)];
     let refused = begin_request(&f.workspace, switch("codex", None), &signed_out).unwrap_err();
@@ -340,4 +342,54 @@ fn beginning_a_switch_asks_again_and_never_widens_the_permission() {
     )
     .unwrap();
     assert_eq!(chosen.to.permission.as_deref(), Some("full-access"));
+}
+
+/// A Chat that stopped at a usage limit, with a restart scheduled, offers the switch
+/// like any other; beginning asks about the time first, and neither a reached limit
+/// nor an unknown quota on the target is a reason against it.
+#[test]
+fn a_scheduled_restart_is_asked_about_with_its_time_and_quota_never_refuses() {
+    let mut f = fixture();
+    let restart = f
+        .workspace
+        .set_chat_continue_at(&f.chat, Some("2099-01-01T00:00:00Z"))
+        .unwrap()
+        .continue_at
+        .unwrap();
+    let limited = [
+        known("codex", signed(LoginState::SignedIn), used(100.0, LATER)),
+        known("antigravity", signed(LoginState::SignedIn), None),
+    ];
+    let offered = choices(
+        &f.workspace,
+        &f.chat,
+        &ChatLive::idle(),
+        &|_| None,
+        &limited,
+    )
+    .unwrap();
+    assert_eq!(offered.restart_at.as_deref(), Some(restart.as_str()));
+    assert!(offered.harnesses.iter().all(|to| to.blocker.is_none()));
+
+    for (request, harness) in [("one", "codex"), ("two", "antigravity")] {
+        let switch = |cancel_restart: Option<String>| BeginHandoverInput {
+            request_id: request.into(),
+            chat_id: f.chat.clone(),
+            to: HandoverToInput {
+                harness: Some(harness.into()),
+                ..HandoverToInput::default()
+            },
+            timing: HandoverTiming::Now,
+            cancel_restart,
+        };
+        let asked = begin_request(&f.workspace, switch(None), &limited).unwrap();
+        let refused = ChatFailure::from(HostError::Core(
+            f.workspace.begin_chat_handover(&asked).unwrap_err(),
+        ));
+        assert_eq!(refused.code, "restart_scheduled");
+        assert_eq!(refused.restart_at.as_deref(), Some(restart.as_str()));
+        let agreed = begin_request(&f.workspace, switch(Some(restart.clone())), &limited).unwrap();
+        let handover = f.workspace.begin_chat_handover(&agreed).unwrap();
+        f.workspace.cancel_chat_handover(&handover.id).unwrap();
+    }
 }

@@ -120,6 +120,7 @@ impl Error {
             Self::ChatTrashed(_) => "chat_trashed",
             Self::ChatHandoverPending(_) => "chat_handover_pending",
             Self::HandoverChanged { .. } => "handover_changed",
+            Self::RestartScheduled { .. } => "restart_scheduled",
             Self::CheckoutNotRegistered(_) => "checkout_not_registered",
             Self::CheckoutTaken(_) => "checkout_taken",
             Self::ConflictingActivitySupport => "conflicting_activity_support",
@@ -367,6 +368,7 @@ impl Error {
             | Self::RequestConflict(_)
             | Self::ChatHandoverPending(_)
             | Self::HandoverChanged { .. }
+            | Self::RestartScheduled { .. }
             | Self::ConnectSourceChanged
             | Self::ProjectAlreadyHasRemote(_)
             | Self::ProjectCheckoutRequired(_)

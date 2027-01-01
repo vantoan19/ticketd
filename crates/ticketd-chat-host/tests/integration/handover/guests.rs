@@ -142,6 +142,7 @@ async fn an_automations_chat_is_refused_however_the_handoff_is_asked_for() {
                     ..HandoverTo::default()
                 },
                 timing: HandoverTiming::Now,
+                cancel_restart: None,
             })
             .await
             .unwrap_err()

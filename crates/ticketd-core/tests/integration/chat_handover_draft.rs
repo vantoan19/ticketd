@@ -23,6 +23,7 @@ fn to_agent(agent: &str) -> HandoverTo {
 
 fn request(f: &Fixture, id: &str, timing: HandoverTiming) -> BeginHandover {
     BeginHandover {
+        cancel_restart: None,
         request_id: id.to_owned(),
         chat_id: f.chat.clone(),
         to: to_agent(&f.reviewer),
@@ -197,6 +198,7 @@ fn cancel_keeps_the_draft_for_the_next_handoff_and_acceptance_does_not() {
     let after = f
         .workspace
         .begin_chat_handover(&BeginHandover {
+            cancel_restart: None,
             request_id: "three".to_owned(),
             chat_id: f.chat.clone(),
             to: to_agent(&f.security),
@@ -293,6 +295,7 @@ fn where_an_agent_works_another_destination_cannot_be_a_harness_alone() {
     let id = f
         .workspace
         .begin_chat_handover(&BeginHandover {
+            cancel_restart: None,
             request_id: "to security".to_owned(),
             chat_id: f.chat.clone(),
             to: security,
@@ -327,6 +330,7 @@ fn a_changed_destination_keeps_track_of_who_chose_the_harness() {
         let id = f
             .workspace
             .begin_chat_handover(&BeginHandover {
+                cancel_restart: None,
                 request_id: "one".to_owned(),
                 chat_id: f.chat.clone(),
                 to: choose(&f.security, pick_first),

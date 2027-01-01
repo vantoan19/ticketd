@@ -62,3 +62,12 @@ What the person writes for the destination, with its files, is saved on this
 computer beside the handover. Only Continue sends it. Cancel keeps it for the
 next handover of the Chat, and so does a restored backup, unless it may have been
 sent. Acceptance and setting a delivery aside end it.
+
+## Amendment, 2027-01-01: A scheduled restart is agreed to
+
+A handoff or switch never cancels a usage-limit restart by itself. While one is
+saved, beginning is refused with its time, and the same request with that exact
+time goes on. A time that ran or was cancelled meanwhile needs no agreement.
+
+A restart prompt already being written when the hold begins is not given up: its
+Turn is waited for like any other.

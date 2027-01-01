@@ -154,6 +154,10 @@ pub struct BeginHandoverInput {
     /// `now`, `after_turn` or `stop`.
     #[cfg_attr(test, ts(type = "string"))]
     pub timing: HandoverTiming,
+    /// The scheduled restart the person agreed to cancel: the time they were shown.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(default)]
+    pub cancel_restart: Option<String>,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -508,6 +512,7 @@ fn begin_request(
         chat_id,
         to,
         timing,
+        cancel_restart,
     } = input;
     let mut to = HandoverTo::from(to);
     // Asking again for the handoff that is already open must answer with it.
@@ -526,6 +531,7 @@ fn begin_request(
         chat_id,
         to,
         timing,
+        cancel_restart,
     })
 }
 

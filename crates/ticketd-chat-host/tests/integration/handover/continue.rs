@@ -164,6 +164,7 @@ impl Handoff {
             .f
             .host
             .begin_handover(BeginHandover {
+                cancel_restart: None,
                 request_id: request.to_owned(),
                 chat_id: self.f.chat.clone(),
                 to: HandoverTo {

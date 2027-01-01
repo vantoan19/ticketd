@@ -37,6 +37,7 @@ impl Fixture {
         let handover = self
             .chats
             .begin_handover(BeginHandoverInput {
+                cancel_restart: None,
                 request_id: "begin".into(),
                 chat_id: id.clone(),
                 to: HandoverToInput {

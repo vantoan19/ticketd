@@ -152,6 +152,7 @@ impl Fixture {
         self.handovers += 1;
         self.workspace
             .begin_chat_handover(&BeginHandover {
+                cancel_restart: None,
                 request_id: format!("handover-{}", self.handovers),
                 chat_id: self.chat.clone(),
                 to: HandoverTo {
@@ -217,6 +218,7 @@ impl Fixture {
         self.handovers += 1;
         self.workspace
             .begin_chat_handover(&BeginHandover {
+                cancel_restart: None,
                 request_id: format!("to-{}", self.handovers),
                 chat_id: self.chat.clone(),
                 to: HandoverTo {

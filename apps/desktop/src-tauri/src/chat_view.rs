@@ -21,7 +21,7 @@ use ticketd_core::{
     ChatInteractionState, ChatItem, ChatMessage, ChatMessageNote, ChatOwner, ChatRole,
     ChatSessionOrigin, ChatSubAgent, ChatSubAgentRun, ChatSubAgentState, ChatSubAgentStopper,
     ChatSubmissionIntent, ChatSuggestion, ChatTool, ChatToolState, ChatTurn, ChatTurnStarter,
-    ChatTurnState, SuggestedTicket, TurnHarnesses,
+    ChatTurnState, HandoverOutcome, SuggestedTicket, TurnHarnesses,
 };
 
 use crate::background_task_output;
@@ -1261,6 +1261,9 @@ pub struct Uncertain {
 #[derive(Debug, Clone, Default)]
 pub struct Tracker {
     last_turn: Option<ChatTurn>,
+    /// Where the Chat last changed hands: a Turn before this says nothing about it now,
+    /// neither that it stopped at a limit nor that it can be continued.
+    handed_over_at: i64,
     /// Which Harness ran each Turn, to read and name what it did.
     harnesses: TurnHarnesses,
     /// The latest note that the person stopped sub-agents with no turn running: where it
@@ -2280,10 +2283,11 @@ impl Tracker {
         match item {
             ChatItem::Turn(turn) => {
                 self.harnesses.note(turn);
-                if self
-                    .last_turn
-                    .as_ref()
-                    .is_none_or(|last| last.position <= turn.position)
+                if turn.position > self.handed_over_at
+                    && self
+                        .last_turn
+                        .as_ref()
+                        .is_none_or(|last| last.position <= turn.position)
                 {
                     self.last_turn = Some(turn.clone());
                 }
@@ -2294,6 +2298,15 @@ impl Tracker {
                 if message.role == ChatRole::User && message.owner == ChatOwner::Main =>
             {
                 self.uncertain.retain(|waiting| waiting.id != message.id);
+                if message
+                    .handover
+                    .as_ref()
+                    .is_some_and(|divider| divider.outcome == HandoverOutcome::Accepted)
+                {
+                    self.handed_over_at = self.handed_over_at.max(message.position);
+                    self.last_turn
+                        .take_if(|turn| turn.position < message.position);
+                }
                 if message.awaits_decision() {
                     self.uncertain.push(Uncertain {
                         id: message.id.clone(),
@@ -5348,7 +5361,7 @@ mod tests {
         ApprovalDecision, ProblemKind, STOPPED_BY_TICKETD, StopReason, TurnEnding,
     };
     use ticketd_core::{BackgroundTaskKind, ChatSessionOrigin, TurnHarnesses};
-    use ticketd_core::{ChatItem, ChatOwner, ChatTurnStarter};
+    use ticketd_core::{ChatItem, ChatMessage, ChatOwner, ChatRole, ChatTurnStarter};
 
     #[test]
     fn delete_approval_exports_its_warning_alongside_the_comparison() {
@@ -5501,6 +5514,86 @@ mod tests {
         assert!(super::quota_ready(&chat, &tracker, Some(&problem), 99));
         chat.continue_at = Some("2099-01-01T00:00:00Z".to_owned());
         assert!(!super::quota_ready(&chat, &tracker, Some(&problem), 100));
+    }
+
+    #[test]
+    fn nothing_of_a_usage_limit_stays_once_the_chat_changed_hands() {
+        let mut chat = chat(None);
+        chat.harness = "claude-code".to_owned();
+        let limited = ChatItem::Turn(ChatTurn {
+            harness: "codex".to_owned(),
+            id: "old".to_owned(),
+            position: 1,
+            native_turn_id: None,
+            state: ChatTurnState::Failed,
+            detail: None,
+            problem: Some("quota_exhausted".to_owned()),
+            problem_resets_at: Some(100),
+            ending: Some(
+                TurnEnding::Failed {
+                    kind: ProblemKind::QuotaExhausted,
+                    message: None,
+                    resets_at: Some(100),
+                }
+                .key(),
+            ),
+            started_at: "2026-11-10T10:00:00Z".to_owned(),
+            ended_at: Some("2026-11-10T10:00:40Z".to_owned()),
+            origin: None,
+            branch_point_id: None,
+        });
+        // Accepted by an acknowledgement alone: the message is there, its Turn is not.
+        let side = |harness: &str| ticketd_core::HandoverSide {
+            agent_id: None,
+            agent_name: None,
+            harness: harness.to_owned(),
+        };
+        let accepted = ChatItem::Message(ChatMessage {
+            id: "m".to_owned(),
+            position: 2,
+            role: ChatRole::User,
+            text: "Carry on.".to_owned(),
+            attachments: Vec::new(),
+            complete: true,
+            turn_id: None,
+            native_sub_agent_run_id: None,
+            owner: ChatOwner::Main,
+            queued: false,
+            held: false,
+            editing: false,
+            requires_link_context: false,
+            handover: Some(Box::new(ticketd_core::HandoverDivider {
+                handover_id: "h".to_owned(),
+                outcome: ticketd_core::HandoverOutcome::Accepted,
+                at: "2026-11-10T10:05:00Z".to_owned(),
+                from: side("codex"),
+                to: side("claude-code"),
+                sections: 0,
+            })),
+            note: None,
+            attempts: Vec::new(),
+            created_at: "2026-11-10T10:05:00Z".to_owned(),
+        });
+        let read = |tracker: &Tracker| {
+            let around = Surroundings::default();
+            let state = chat_state(&chat, &ChatLive::idle(), tracker, &around);
+            let row = super::summary(&chat, &ChatLive::idle(), tracker, &around);
+            (
+                state.activity,
+                state.problem.is_some(),
+                row.problem.is_some(),
+                row.limit_resets_at,
+                row.needs_you,
+            )
+        };
+
+        let mut tracker = Tracker::from_items(std::slice::from_ref(&limited));
+        assert_eq!(read(&tracker), ("failed", true, true, Some(100), true));
+        tracker.note(&accepted);
+        assert_eq!(read(&tracker), ("idle", false, false, None, false));
+        // A row reads the newest Turn by itself, after the history.
+        tracker.note(&limited);
+        assert_eq!(read(&tracker), ("idle", false, false, None, false));
     }
 
     fn chat(active_turn: Option<&str>) -> Chat {

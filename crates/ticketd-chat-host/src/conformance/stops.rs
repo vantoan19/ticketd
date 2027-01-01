@@ -500,6 +500,7 @@ async fn hold(h: &HostScript, request: &str) {
     };
     h.host()
         .begin_handover(BeginHandover {
+            cancel_restart: None,
             request_id: request.to_owned(),
             chat_id: h.chat_id().to_owned(),
             to: HandoverTo {

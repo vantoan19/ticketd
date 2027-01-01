@@ -1053,6 +1053,7 @@ pub async fn chat_attachment_pdf(
         code: "failed",
         message: error.to_string(),
         prepared_worktree: None,
+        restart_at: None,
     })?
 }
 
@@ -1243,6 +1244,7 @@ pub fn chat_open_folder(
             code: "failed",
             message: format!("Couldn't open the folder: {error}"),
             prepared_worktree: None,
+            restart_at: None,
         })
 }
 
@@ -1316,6 +1318,7 @@ fn open_failure(path: &std::path::Path, error: &str) -> ChatFailure {
         code: "failed",
         message: format!("Couldn't open {name}. {reason}"),
         prepared_worktree: None,
+        restart_at: None,
     }
 }
 

@@ -19,6 +19,7 @@ impl Fixture {
         let handover = self
             .chats
             .begin_handover(BeginHandoverInput {
+                cancel_restart: None,
                 request_id: request.into(),
                 chat_id: chat.into(),
                 to: HandoverToInput {

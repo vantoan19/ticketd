@@ -65,6 +65,7 @@ fn fixture() -> Fixture {
         .unwrap();
     let handover = workspace
         .begin_chat_handover(&BeginHandover {
+            cancel_restart: None,
             request_id: "begin".into(),
             chat_id: chat.clone(),
             to: HandoverTo {

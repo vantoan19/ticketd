@@ -411,6 +411,14 @@ struct ContinueState {
 }
 
 impl ContinueState {
+    /// Gives up a prompt that has not gone out. One being written still starts a
+    /// Turn, which is waited for like any other.
+    fn cancel_unsent(&mut self) {
+        if !self.sent {
+            self.cancel();
+        }
+    }
+
     fn cancel(&mut self) {
         self.prompt_epoch = None;
         self.origin_pending = false;
@@ -2173,7 +2181,11 @@ impl Supervisor {
         if linked {
             self.refresh_context(ContextRefreshScope::LinkedInput);
         }
-        self.continue_state.cancel();
+        if held || self.held() {
+            self.continue_state.cancel_unsent();
+        } else {
+            self.continue_state.cancel();
+        }
         if auto
             && !held
             && !self.held()
@@ -2494,11 +2506,12 @@ impl Supervisor {
             .read_workspace_command(move |core| {
                 let chat = core.chat(&chat_id)?;
                 let current = core.chat_latest_turn(&chat_id)?;
+                let since = core.chat_program_position(&chat_id)?;
                 Ok(!chat.archived
                     && !chat.trashed
                     && current.is_some_and(|turn| {
                         turn.id == turn_id
-                            && turn.position > chat.attention_dismissed_through
+                            && turn.position > chat.attention_dismissed_through.max(since)
                             && TurnEnding::of(&turn).is_some_and(|ending| ending.can_continue())
                     }))
             })

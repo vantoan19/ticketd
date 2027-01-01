@@ -289,6 +289,7 @@ async fn what_is_listed_is_what_the_calls_answer_and_the_agent_before_gets_nothi
                 ..HandoverTo::default()
             },
             timing: HandoverTiming::Now,
+            cancel_restart: None,
         })
         .await
         .unwrap()

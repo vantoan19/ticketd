@@ -24,7 +24,7 @@ fn runs(harness: &str) -> AgentChanges {
     }
 }
 
-fn to(agent: &str, harness: Option<&str>) -> HandoverTo {
+pub(super) fn to(agent: &str, harness: Option<&str>) -> HandoverTo {
     HandoverTo {
         agent_id: Some(agent.to_owned()),
         harness: harness.map(str::to_owned),
@@ -33,7 +33,7 @@ fn to(agent: &str, harness: Option<&str>) -> HandoverTo {
 }
 
 impl Three {
-    fn agent(&self, name: &str, harness: &str, own_words: &str) -> String {
+    pub(super) fn agent(&self, name: &str, harness: &str, own_words: &str) -> String {
         self.f
             .core()
             .create_agent(AgentChanges {
@@ -62,7 +62,7 @@ impl Three {
     }
 
     /// Hands the Chat over and lets the destination answer.
-    async fn hands(&self, request: &str, to: HandoverTo, harness: &str) -> String {
+    pub(super) async fn hands(&self, request: &str, to: HandoverTo, harness: &str) -> String {
         let id = self.begin_to(request, to).await;
         self.go_on(&id, &format!("continue-{request}")).await;
         self.works(harness, "Done.").await;
@@ -70,7 +70,7 @@ impl Three {
         id
     }
 
-    async fn says(&self, harness: &str, text: &str) {
+    pub(super) async fn says(&self, harness: &str, text: &str) {
         self.f.send(text).await;
         self.works(harness, "Done.").await;
     }

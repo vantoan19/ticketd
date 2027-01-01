@@ -362,6 +362,7 @@ async fn a_switch_to_an_antigravity_without_an_asking_mode_gives_the_chat_back()
     let handover = h
         .host()
         .begin_handover(BeginHandover {
+            cancel_restart: None,
             request_id: "switch".into(),
             chat_id: chat.clone(),
             to: HandoverTo {

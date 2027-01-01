@@ -130,6 +130,7 @@ const failureSchema = z.object({
   prepared_worktree: worktreeFolderSchema
     .pick({ id: true, path: true })
     .optional(),
+  restart_at: z.string().optional(),
 });
 const invalidAttachment = z.object({
   code: z.literal("invalid_attachment"),
@@ -176,6 +177,7 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
             failure.data.code,
             failure.data.message,
             failure.data.prepared_worktree,
+            failure.data.restart_at,
           )
         : new ChatError(
             "failed",

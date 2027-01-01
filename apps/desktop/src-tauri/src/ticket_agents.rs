@@ -316,6 +316,7 @@ fn in_read_scope<T>(workspace: &Workspace, read: impl FnOnce() -> Outcome<T>) ->
             code: "failed",
             message: "read scope did not run".to_owned(),
             prepared_worktree: None,
+            restart_at: None,
         })
     })
 }

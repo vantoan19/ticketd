@@ -48,4 +48,31 @@ describe("a handoff through the mock client", () => {
     expect(after.chat.held).toBeUndefined();
     expect(after.items.at(-1)).toMatchObject({ text: waiting!.text });
   });
+
+  it("asks before it cancels a scheduled restart, and cancel puts it back", async () => {
+    const client = createMockChatClient({
+      chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+    });
+    await client.scheduleContinue!("c1", "2099-01-01T00:00:00Z");
+    const { restart_at } = await client.handoverChoices!("c1");
+    const ask = {
+      request_id: "r1",
+      chat_id: "c1",
+      to: { agent_id: "mock-reviewer" },
+      timing: "now" as const,
+    };
+
+    await expect(client.beginHandover!(ask)).rejects.toMatchObject({
+      code: "restart_scheduled",
+      restartAt: restart_at,
+    });
+    const id = await client.beginHandover!({
+      ...ask,
+      cancel_restart: restart_at!,
+    });
+    expect((await client.openChat("c1")).chat.continue_at).toBeNull();
+    await client.cancelHandover!(id);
+
+    expect((await client.openChat("c1")).chat.continue_at).toBe(restart_at);
+  });
 });

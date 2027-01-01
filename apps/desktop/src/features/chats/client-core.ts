@@ -43,6 +43,8 @@ export class ChatError extends Error {
     readonly code: ChatFailureCode,
     message: string,
     readonly preparedWorktree?: PreparedWorktree,
+    /** With `restart_scheduled`: ask with it, and send it as `cancel_restart`. */
+    readonly restartAt?: string,
   ) {
     super(message);
   }

@@ -50,6 +50,7 @@ fn handed_over(waiting: &str) -> (Fixture, String) {
     let message = workspace.save_chat_input(None, &chat, waiting).unwrap().id;
     let handover = workspace
         .begin_chat_handover(&BeginHandover {
+            cancel_restart: None,
             request_id: "begin".into(),
             chat_id: chat.clone(),
             to: HandoverTo {

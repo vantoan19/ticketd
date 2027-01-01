@@ -44,6 +44,7 @@ fn to(harness: &str) -> HandoverTo {
 
 fn begin(f: &mut Fixture, request: &str, harness: &str) -> Result<ChatHandover, Error> {
     f.workspace.begin_chat_handover(&BeginHandover {
+        cancel_restart: None,
         request_id: request.into(),
         chat_id: f.chat.clone(),
         to: to(harness),
@@ -539,6 +540,7 @@ fn a_destination_that_worked_here_before_is_returning() {
         let id = f
             .workspace
             .begin_chat_handover(&BeginHandover {
+                cancel_restart: None,
                 request_id: request.into(),
                 chat_id: f.chat.clone(),
                 to: HandoverTo {

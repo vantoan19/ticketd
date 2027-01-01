@@ -33,6 +33,7 @@ fn claim_to(f: &mut Fixture, agent: &str, attempt: &str) -> (String, String) {
     let id = f
         .workspace
         .begin_chat_handover(&BeginHandover {
+            cancel_restart: None,
             request_id: format!("begin-{attempt}"),
             chat_id: f.chat.clone(),
             to: HandoverTo {
@@ -196,6 +197,7 @@ fn a_held_message_is_not_part_of_the_conversation_anywhere() {
     let next = f
         .workspace
         .begin_chat_handover(&BeginHandover {
+            cancel_restart: None,
             request_id: "next".into(),
             chat_id: chat,
             to: HandoverTo {
@@ -330,6 +332,7 @@ fn a_send_that_is_refused_writes_nothing() {
     let pending = f
         .workspace
         .begin_chat_handover(&BeginHandover {
+            cancel_restart: None,
             request_id: "pending".into(),
             chat_id: chat.clone(),
             to: HandoverTo {

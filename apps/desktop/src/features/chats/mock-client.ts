@@ -1691,6 +1691,8 @@ export function createMockChatClient(
       chat: (id) => get(id).chat,
       turnRuns,
       set: (id, handover) => commit(get(id), () => patch(id, { handover })),
+      restartAt: (id, at) =>
+        commit(get(id), () => patch(id, { continue_at: at ?? null })),
       push: (id, item) => commit(get(id), () => push(id, item)),
       hold: (id, held) => commit(get(id), () => patch(id, { held })),
       send: (id, text) => commit(get(id), () => send(id, text)),

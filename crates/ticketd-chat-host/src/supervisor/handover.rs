@@ -258,7 +258,7 @@ impl Supervisor {
             self.clear_direct();
             self.resend = None;
             self.queue_start = None;
-            self.continue_state.cancel();
+            self.continue_state.cancel_unsent();
             self.queue_paused = true;
         }
         self.views.invalidate_live();

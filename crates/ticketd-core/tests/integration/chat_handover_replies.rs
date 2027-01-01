@@ -77,6 +77,7 @@ impl Chat {
             .f
             .workspace
             .begin_chat_handover(&BeginHandover {
+                cancel_restart: None,
                 request_id,
                 chat_id: self.f.chat.clone(),
                 to: HandoverTo {

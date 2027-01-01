@@ -555,6 +555,9 @@ pub enum Error {
     /// `changed` names the parts of the review that differ from what was read.
     #[error("What would be sent has changed. Review the handoff again.")]
     HandoverChanged { changed: Vec<String> },
+    /// A question, not a failure: ask, then send `restart_at` back as agreed.
+    #[error("A restart is scheduled for this Chat. Confirm that it is cancelled first.")]
+    RestartScheduled { restart_at: String },
     #[error(
         "input '{0}' already has a submission that may have been delivered; it is not submitted again"
     )]

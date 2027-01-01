@@ -21,6 +21,7 @@ export interface HandoverHost {
   chat(chatId: string): ChatState;
   turnRuns(chat: ChatState): boolean;
   set(chatId: string, handover: HandoverState | undefined): void;
+  restartAt(chatId: string, at: string | undefined): void;
   hold(chatId: string, held: HeldMessage[] | undefined): void;
   send(chatId: string, text: string): void;
   push(chatId: string, item: TranscriptItem): void;
@@ -39,6 +40,9 @@ const PERMISSION = { id: "default", label: "Ask first" };
 export function mockHandovers(host: HandoverHost) {
   interface Saved {
     requestId: string;
+    cancelRestart?: string | undefined;
+    /** The restart the hold keeps. */
+    restartAt?: string | undefined;
     chatId: string;
     draft: string;
     files: { id: string; name: string; media_type: string }[];
@@ -146,12 +150,17 @@ export function mockHandovers(host: HandoverHost) {
         queued: chat.queue.length,
         running: host.turnRuns(chat),
         timings: host.turnRuns(chat) ? ["after_turn", "stop"] : ["now"],
+        restart_at: chat.continue_at ?? undefined,
       });
     },
     async beginHandover(input: BeginHandover) {
       const chat = host.chat(input.chat_id);
       if (chat.handover) {
-        if (open.get(chat.handover.id)?.requestId === input.request_id)
+        const saved = open.get(chat.handover.id);
+        if (
+          saved?.requestId === input.request_id &&
+          saved.cancelRestart === input.cancel_restart
+        )
           return chat.handover.id;
         throw new ChatError(
           "failed",
@@ -160,17 +169,29 @@ export function mockHandovers(host: HandoverHost) {
       }
       if (input.to.agent_id !== REVIEWER.id)
         throw new ChatError("failed", "This one cannot take over the Chat.");
+      const restartAt = chat.continue_at ?? undefined;
+      if (restartAt && input.cancel_restart !== restartAt)
+        throw new ChatError(
+          "restart_scheduled",
+          "A restart is scheduled for this Chat. Confirm that it is cancelled first.",
+          undefined,
+          restartAt,
+        );
       const running = host.turnRuns(chat);
       const { from, reviewer } = sides(chat);
       const id = `handover-${input.request_id}`;
       open.set(id, {
         requestId: input.request_id,
+        cancelRestart: input.cancel_restart,
+        restartAt,
         chatId: chat.id,
         draft: "",
         files: [],
         revision: 0,
       });
+      host.restartAt(chat.id, undefined);
       host.set(chat.id, {
+        restart_at: restartAt,
         id,
         phase: running ? "waiting" : "review",
         timing: input.timing,
@@ -241,6 +262,9 @@ export function mockHandovers(host: HandoverHost) {
       const { saved } = found(handoverId);
       open.delete(handoverId);
       host.set(saved.chatId, undefined);
+      // Cancelling never starts work: a time that has passed stays gone.
+      if (saved.restartAt && Date.parse(saved.restartAt) > Date.now())
+        host.restartAt(saved.chatId, saved.restartAt);
     },
     /** Only a handoff nobody can confirm: the message stays, with that said of it. */
     async setAsideHandover(handoverId: string) {

@@ -708,6 +708,7 @@ fn autonomous_linking_migration_and_retention_cleanup_cover_all_new_tables() {
     for c in [&chat, &retained] {
         workspace
             .begin_chat_handover(&BeginHandover {
+                cancel_restart: None,
                 request_id: format!("handover-{}", c.id),
                 chat_id: c.id.clone(),
                 to: HandoverTo {

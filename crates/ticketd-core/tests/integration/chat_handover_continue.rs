@@ -123,6 +123,7 @@ impl Fixture {
         let id = self
             .workspace
             .begin_chat_handover(&BeginHandover {
+                cancel_restart: self.workspace.chat(&self.chat).unwrap().continue_at,
                 request_id: format!("handover-{}-{agent}", self.turns),
                 chat_id: self.chat.clone(),
                 to: HandoverTo {
@@ -417,6 +418,7 @@ fn continue_is_refused_with_nothing_written() {
     let id = f
         .workspace
         .begin_chat_handover(&BeginHandover {
+            cancel_restart: None,
             request_id: "begin".into(),
             chat_id: f.chat.clone(),
             to: HandoverTo {
@@ -815,11 +817,12 @@ fn a_chat_that_cannot_change_hands_says_why() {
         assert_eq!(refusal(&f), Some((code, false)));
     }
 
+    // A scheduled restart is a question the choice asks, not a reason against it.
     let mut f = fixture();
     f.workspace
         .set_chat_continue_at(&f.chat, Some("2099-01-01T00:00:00Z"))
         .unwrap();
-    assert_eq!(refusal(&f), Some((Code::RestartScheduled, false)));
+    assert_eq!(refusal(&f), None);
 }
 
 #[test]

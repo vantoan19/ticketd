@@ -65,6 +65,7 @@ fn address_as_the_desktop_does(host: &ChatHost) {
 
 fn request(id: &str, chat: &str) -> BeginHandover {
     BeginHandover {
+        cancel_restart: None,
         request_id: id.to_owned(),
         chat_id: chat.to_owned(),
         to: HandoverTo {

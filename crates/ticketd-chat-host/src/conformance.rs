@@ -14,6 +14,7 @@
 //!
 //! The adapters' own tests keep what is specific to their protocol.
 
+mod limit;
 mod stops;
 
 use std::path::PathBuf;
