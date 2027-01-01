@@ -411,21 +411,66 @@ pub(crate) fn sends_of_turn(
 }
 
 impl Sent {
-    /// The version a turn answering this message works on: the one the person looked
-    /// at. What an Ask leads to is not linked, so its turn goes on from the version it
-    /// has saved itself. Somebody else's newer version still leaves the choice to the
-    /// person.
+    /// The version a turn answering this message works on. That is the one the person
+    /// looked at, or the newest one where every version since is this Chat's own answer
+    /// to their requests (ADR 0064): a request queued behind another goes on from what
+    /// the other saved. Anything saved by somebody else, or by the person's own hands,
+    /// leaves the choice to the person. An Ask also goes on from what its turn has saved
+    /// itself.
     pub(crate) fn base(&self, conn: &Connection, turn_id: Option<&str>) -> Result<String, Error> {
-        let saved = match turn_id.filter(|_| self.ask) {
-            Some(turn) => saved_in_turns(
-                conn,
-                &self.artifact_id,
-                &self.chat_id,
-                &turns_answering(conn, &self.chat_id, turn)?,
-            )?,
-            None => None,
+        let Some(turn) = turn_id else {
+            return Ok(self.version_id.clone());
         };
-        Ok(saved.unwrap_or_else(|| self.version_id.clone()))
+        let turns = turns_answering(conn, &self.chat_id, turn)?;
+        let saved = if self.ask {
+            saved_in_turns(conn, &self.artifact_id, &self.chat_id, &turns)?
+        } else {
+            None
+        };
+        Ok(match saved {
+            Some(saved) => saved,
+            None => self.followed(conn, &turns)?,
+        })
+    }
+
+    /// The last of the Chat's own answers that follow the version looked at, as they
+    /// stood when the turn began (now, before there is one); the version looked at where another one is among them.
+    /// What others save while the turn runs does not move it: the save meets that.
+    fn followed(&self, conn: &Connection, turns: &[String]) -> Result<String, Error> {
+        let began: Option<String> = conn
+            .prepare_cached(
+                "SELECT min(started_at) FROM chat_turns
+                 WHERE id IN (SELECT value FROM json_each(?1))",
+            )?
+            .query_row([serde_json::to_string(turns)?], |row| row.get(0))?;
+        let later: Vec<(String, Option<String>, bool)> = conn
+            .prepare_cached(
+                "SELECT v.id, c.turn_id,
+                        ?3 IS NULL OR json_extract(v.origin, '$.created_at') <= ?3
+                 FROM artifact_versions v
+                 LEFT JOIN chat_artifact_versions c ON c.version_id = v.id AND c.chat_id = ?4
+                 WHERE v.artifact_id = ?1 AND v.number >
+                     (SELECT number FROM artifact_versions WHERE id = ?2)
+                 ORDER BY v.number",
+            )?
+            .query_map(
+                params![self.artifact_id, self.version_id, began, self.chat_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?
+            .collect::<Result<_, _>>()?;
+        let mut newest = self.version_id.clone();
+        for (version, turn, was_there) in later {
+            let own = match turn {
+                Some(turn) => answers_a_request(conn, &self.chat_id, &turn, &self.artifact_id)?,
+                None => false,
+            };
+            if own {
+                newest = version;
+            } else if was_there {
+                return Ok(self.version_id.clone());
+            }
+        }
+        Ok(newest)
     }
 
     /// It came back from a backup, so it gives no right any more.
@@ -513,6 +558,19 @@ impl Sent {
         }
         Ok(())
     }
+}
+
+/// Whether this turn of the Chat answers a request of the person about the Design.
+fn answers_a_request(
+    conn: &Connection,
+    chat_id: &str,
+    turn_id: &str,
+    artifact_id: &str,
+) -> Result<bool, Error> {
+    Ok(
+        !sends_of_turn(conn, chat_id, turn_id, artifact_id)?.is_empty()
+            || !revisions::requests_of_turn(conn, chat_id, turn_id, artifact_id)?.is_empty(),
+    )
 }
 
 /// The newest version of the Design that one of these turns of the Chat saved.
@@ -1557,6 +1615,14 @@ impl Workspace {
                  {} ({}).",
                 version.title, version.version.number, sent.version_id
             );
+            // Queued behind another request of this Chat, it goes on from that answer.
+            let from = sent.followed(&self.connection, &[])?;
+            if from != sent.version_id {
+                text.push_str(&format!(
+                    " You have saved version {} since, and this goes on from it.",
+                    self.artifact(id, Some(&from))?.version.number
+                ));
+            }
             if sent.answer {
                 text.push_str(&self.answer_context(&sent)?);
                 told.push(text);

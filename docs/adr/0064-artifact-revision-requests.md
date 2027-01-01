@@ -30,3 +30,10 @@ The amendment above says a Personal Agent is not needed, and the decision above 
 A turn that answers words typed on the canvas may save more than once; each save after the first starts from the version this answer saved. A version someone else saved still leads to the person's choice.
 
 **Amendment (1 January 2027).** In Codex and Claude Code the Design commands now run through a tool that asks nothing ([ADR 0081](0081-run-design-commands-through-a-tool-that-asks-nothing.md)). Who may save is unchanged, and everything else still follows the Harness permissions.
+
+## Amendment, 1 January 2027: which version a request starts from
+
+The decision above binds a request to the version the person looked at. A request queued behind another one from the same Chat then always met the version that other one had saved, and asked the person to decide about their own Agent's work.
+
+A turn for a request from a Design now starts from the newest version when every version after the one the person looked at, as the Workspace held them when the turn began, was saved by this same Chat in answer to requests of this person. Anything else among them, a save by the person's own hands, a restored version, another Chat, a command-line save or a version from another computer, leaves the turn on the version looked at, and its save meets the person's choice as before. What somebody else saves while the turn runs does not move the start either. The record keeps the version looked at; only the work moves. The older one-comment request (`agent_requests`) keeps its starting version.
+
