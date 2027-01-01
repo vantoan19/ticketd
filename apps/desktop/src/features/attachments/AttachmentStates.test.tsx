@@ -935,3 +935,94 @@ function keptReport() {
     },
   };
 }
+
+test("a keyboard comparison opens exact CSV versions and Escape returns to History", async () => {
+  const user = userEvent.setup();
+  const onClose = vi.fn();
+  const csv = {
+    ...notes,
+    display_name: "release.csv",
+    original_filename: "release.csv",
+  };
+  const before =
+    'Reference,Title,Status\nT-AA1,"Folded card\nFirst edition",Todo\nT-AA2,Removed,Done\nT-AA3,Label,Done\nT-AA4,Envelope,Done';
+  const now =
+    'Reference,Title,Status\nT-AA1,"Folded card\nSecond edition",Done\nT-AA3,Label,Done\nT-AA4,Envelope,Done';
+  const revision = {
+    filename: csv.original_filename,
+    size_bytes: csv.size_bytes,
+    first_saved_at: "2026-12-29T12:00:00Z",
+    saved_at: "2026-12-29T12:00:00Z",
+    author: null,
+  };
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const id = (args as { id?: string } | undefined)?.id;
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_availability")
+      return [{ id: csv.id, state: "downloaded", progress: null }];
+    if (command === "attachment_history" && id === csv.id)
+      return [
+        { ...revision, id: "saved-now", label: null, current: true },
+        {
+          ...revision,
+          id: "saved-before",
+          label: "Before edits",
+          current: false,
+        },
+      ];
+    if (command === "attachment_preview")
+      return preview("available", {
+        attachment: csv,
+        text: { total_bytes: 200, shown_bytes: 200, partial: false },
+      });
+    if (command === "attachment_text") {
+      // The mutable file target has advanced since the History read.
+      const source =
+        id === csv.id + "~saved-before"
+          ? before
+          : id === csv.id + "~saved-now"
+            ? now
+            : "This is a different version";
+      return new TextEncoder().encode(source);
+    }
+    return null;
+  });
+  render(<AttachmentPreview target={{ id: csv.id }} onClose={onClose} />);
+  const history = await screen.findByRole("button", { name: "History" });
+  history.focus();
+  await user.keyboard("{Enter}");
+  const older = await screen.findByRole("button", { name: /Before edits/ });
+  older.focus();
+  await user.keyboard("{Enter}");
+  const compare = await screen.findByRole<HTMLButtonElement>("button", {
+    name: "Compare",
+  });
+  await waitFor(() => expect(compare.disabled).toBe(false));
+  compare.focus();
+  await user.keyboard("{Enter}");
+
+  const comparison = await screen.findByRole("group", {
+    name: "File comparison",
+  });
+  const beforeTable = await within(comparison).findByRole("table", {
+    name: "Before",
+  });
+  const nowTable = within(comparison).getByRole("table", { name: "Now" });
+  expect(
+    within(nowTable).getByRole("columnheader", { name: "Status" }),
+  ).toBeTruthy();
+  expect(beforeTable.querySelector("del")?.textContent).toBe(
+    "Folded card\nFirst edition",
+  );
+  expect(nowTable.querySelector("ins")?.textContent).toBe(
+    "Folded card\nSecond edition",
+  );
+  expect(within(nowTable).getByText("Rows 3 to 4 are the same")).toBeTruthy();
+  expect(nowTable.textContent).not.toContain("This is a different version");
+  expect(document.activeElement).toBe(comparison);
+
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("group", { name: "File comparison" })).toBeNull();
+  expect(document.activeElement).toBe(compare);
+  expect(onClose).not.toHaveBeenCalled();
+});

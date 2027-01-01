@@ -1,0 +1,124 @@
+.file-comparison {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.file-comparison-toolbar {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  padding: 4px 8px;
+  border-block-end: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.file-comparison-sides {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+.file-comparison-side {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.file-comparison-side + .file-comparison-side {
+  border-inline-start: 1px solid var(--border);
+}
+
+.file-comparison-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 8px 12px;
+  border-block-end: 1px solid var(--border);
+  margin: 0;
+  overflow-wrap: anywhere;
+  background: var(--surface);
+}
+
+.file-comparison-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.file-comparison-table {
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.file-comparison-table :is(th, td) {
+  padding: 6px 12px;
+  border-block-end: 1px solid var(--border);
+  vertical-align: top;
+  text-align: start;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.file-comparison-table thead {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+}
+
+.file-comparison-notice,
+.file-comparison-same,
+.file-comparison-line {
+  padding: 4px 12px;
+}
+
+.file-comparison-line,
+.file-comparison-scroll > .file-comparison-same {
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.file-comparison :is(ins, del) {
+  background: var(--accent);
+}
+
+.file-comparison ins {
+  text-underline-offset: 2px;
+}
+
+@container (max-width: 590px) {
+  .file-comparison-sides {
+    flex-direction: column;
+  }
+
+  .file-comparison-sides[data-text-comparison] {
+    overflow: auto;
+  }
+
+  .file-comparison-sides[data-text-comparison] > .file-comparison-side {
+    flex: none;
+  }
+
+  .file-comparison-side + .file-comparison-side {
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--border);
+  }
+}
+
+.attachment-preview[data-overlay-details]
+  .attachment-preview-body:has(.file-comparison)
+  .attachment-history {
+  display: none;
+}

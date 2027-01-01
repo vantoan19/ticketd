@@ -58,6 +58,11 @@ import { useFileDiscussions } from "@/features/discussions/use-file-discussions"
 import { previewPlaces, showsPicture } from "./preview-places";
 import { AttachmentContactSheet } from "./AttachmentContactSheet";
 import { AttachmentHistory, HistoryTabs } from "./AttachmentHistory";
+import {
+  CompareFileVersions,
+  FileCompareButton,
+  type FileVersionPair,
+} from "./CompareFileVersions";
 import { AttachmentPicker } from "./AttachmentPicker";
 import { MergeAttachmentDialog } from "./MergeAttachmentDialog";
 import { FileSetStrip } from "./FileSetStrip";
@@ -612,6 +617,13 @@ export function AttachmentPreview({
     anchor: HTMLButtonElement;
   }>();
   const [compare, setCompare] = useState(false);
+  const [fileComparison, setFileComparison] = useState<{
+    id: string;
+    target: string;
+    pair: FileVersionPair;
+    anchor: HTMLButtonElement;
+  }>();
+  const focusComparison = useRef<"stage" | HTMLElement | null>(null);
   const [mergePrompt, setMergePrompt] = useState<string>();
   const [replacement, setReplacement] = useState<{
     fileId: string;
@@ -654,6 +666,24 @@ export function AttachmentPreview({
     shownPreview.info.media_type?.startsWith("image/"),
   );
   const comparing = canCompare && compare;
+  const comparison =
+    fileComparison?.target === viewerTarget && fileComparison.id === file?.id
+      ? fileComparison
+      : undefined;
+  function closeComparison() {
+    focusComparison.current = comparison?.anchor ?? "stage";
+    setFileComparison(undefined);
+    setCompare(false);
+  }
+  function compareVersions(pair: FileVersionPair, anchor: HTMLButtonElement) {
+    if (comparison) {
+      closeComparison();
+    } else if (file) {
+      setCompare(false);
+      focusComparison.current = "stage";
+      setFileComparison({ id: file.id, target: viewerTarget, pair, anchor });
+    }
+  }
   const comments = useFileDiscussions({
     fileId: file && !preview.gone ? file.id : null,
     revisionId: historical?.id,
@@ -668,17 +698,29 @@ export function AttachmentPreview({
         if (revision) chooseRevision(revision);
       }),
   });
-  const compareButton = managed && (
-    <Button
-      variant="ghost"
-      size="compact"
-      aria-pressed={comparing}
-      disabled={!canCompare}
-      onClick={() => setCompare(!comparing)}
-    >
-      <DesktopIcon name="Columns2" size={14} data-icon="inline-start" /> Compare
-    </Button>
-  );
+  const pictureCompareBesideHistory = canCompare && !compact;
+  const compareButton = managed &&
+    (!historyShown ||
+      !historical ||
+      pictureCompareBesideHistory ||
+      comparing) && (
+      <Button
+        variant="ghost"
+        size="compact"
+        aria-pressed={comparing}
+        disabled={!canCompare}
+        onClick={() => {
+          if (comparing) closeComparison();
+          else {
+            focusComparison.current = "stage";
+            setCompare(true);
+          }
+        }}
+      >
+        <DesktopIcon name="Columns2" size={14} data-icon="inline-start" />{" "}
+        Compare
+      </Button>
+    );
   function chooseRevision(revision: AttachmentRevision) {
     if (!file || revision.expired_at) return;
     if (revision.current) preview.viewCurrent();
@@ -687,19 +729,23 @@ export function AttachmentPreview({
       target: viewerTarget,
       revision: revision.current ? undefined : revision,
     });
-    setCompare(false);
+    setComparisonOff();
   }
   function backToCurrent() {
     if (!file) return;
     preview.viewCurrent();
     setViewed({ file: file.id, target: viewerTarget, revision: undefined });
-    setCompare(false);
+    setComparisonOff();
   }
   function refreshCurrent(id: string) {
     warm.delete(id);
     setViewed({ file: id, target: viewerTarget, revision: undefined });
-    setCompare(false);
+    setComparisonOff();
     preview.retryIfShown(id);
+  }
+  function setComparisonOff() {
+    setCompare(false);
+    setFileComparison(undefined);
   }
   function undoAction(id: string, token: string | null | undefined) {
     return token
@@ -826,6 +872,14 @@ export function AttachmentPreview({
     });
   }
   const stage = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const focus = focusComparison.current;
+    focusComparison.current = null;
+    if (!focus) return;
+    const next =
+      focus === "stage" || !focus.isConnected ? stage.current : focus;
+    next?.focus({ preventScroll: true });
+  }, [comparing, comparison]);
   const htmlStageCommands = useRef<HtmlStageCommands>(null);
   const homeCrumb = useRef<HTMLButtonElement>(null);
   const capturePdfPosition = useRef<(() => PdfReadingPosition) | null>(null);
@@ -862,7 +916,10 @@ export function AttachmentPreview({
       selected: file,
       referenceId: homeWalk?.referenceId ?? sheet.anchor,
     });
-    if (file.id !== sheet.anchor) setSavedPdfPosition(null);
+    if (file.id !== sheet.anchor) {
+      setSavedPdfPosition(null);
+      setComparisonOff();
+    }
     setFading(true);
     setAnnouncement("");
     returningFromSheet.current = "stage";
@@ -872,6 +929,7 @@ export function AttachmentPreview({
     const next = browse?.files[at + delta];
     if (!browse || !walking || !next) return;
     setSavedPdfPosition(null);
+    setComparisonOff();
     setFading(true);
     setRenaming(false);
     setAnnouncement(
@@ -1033,6 +1091,18 @@ export function AttachmentPreview({
           if (sheet) {
             event.preventDefault();
             returnToFile();
+            return;
+          }
+          if (
+            comparison ||
+            (comparing &&
+              !(
+                event.target instanceof HTMLElement &&
+                event.target.closest(".attachment-history")
+              ))
+          ) {
+            event.preventDefault();
+            closeComparison();
             return;
           }
           if (historyShown) {
@@ -1281,6 +1351,12 @@ export function AttachmentPreview({
                         attempt={preview.attempt}
                         selected={historical?.id}
                         onSelect={chooseRevision}
+                        onCompare={
+                          pictureCompareBesideHistory
+                            ? undefined
+                            : compareVersions
+                        }
+                        comparing={Boolean(comparison)}
                         onDetails={() => {
                           movePanelFocus.current = true;
                           showDetails();
@@ -1348,7 +1424,19 @@ export function AttachmentPreview({
                     )
                   }
                   alternateStage={
-                    comparing ? (
+                    comparison ? (
+                      <CompareFileVersions
+                        preview={preview}
+                        pair={comparison.pair}
+                        stageRef={stage}
+                        toolbar={
+                          <FileCompareButton
+                            pressed
+                            onClick={closeComparison}
+                          />
+                        }
+                      />
+                    ) : comparing ? (
                       <CompareRevisions
                         current={preview}
                         earlier={shownPreview}

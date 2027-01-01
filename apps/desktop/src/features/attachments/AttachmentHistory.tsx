@@ -6,6 +6,7 @@ import { WaitingGate } from "@/components/ui/waiting";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { attachments, type AttachmentRevision } from "@/lib/api/attachments";
 import { useWaitingDelay } from "@/lib/waiting";
+import { FileCompareButton, type FileVersionPair } from "./CompareFileVersions";
 
 export function HistoryTabs({
   showingHistory,
@@ -277,12 +278,14 @@ export function AttachmentHistory({
   focusSelected,
   keep,
   restore,
+  onCompare,
+  comparing,
 }: {
   id: string;
   attempt: number;
   selected: string | undefined;
   onSelect: SelectVersion;
-  onDetails: () => void;
+  onDetails?: () => void;
   focusSelected?: ((tab: HTMLButtonElement | null) => void) | undefined;
   keep?:
     | {
@@ -291,6 +294,9 @@ export function AttachmentHistory({
         expanded: boolean;
       }
     | undefined;
+  onCompare?:
+    ((pair: FileVersionPair, anchor: HTMLButtonElement) => void) | undefined;
+  comparing?: boolean | undefined;
   restore?: { onRestore: () => void; pending: boolean } | undefined;
 }) {
   const [retry, setRetry] = useState(0);
@@ -345,6 +351,11 @@ export function AttachmentHistory({
   const items = saved ?? [];
   const rows = timeline(items, yesterday);
   const picked = items.find((item) => item.id === selected);
+  const current = items.find((item) => item.current && !item.expired_at);
+  const pair =
+    picked && current && !picked.expired_at && picked.id !== current.id
+      ? { before: picked, now: current }
+      : undefined;
   const replaced = picked?.replaced_at && Date.parse(picked.replaced_at);
   const expiry =
     replaced && Number.isFinite(replaced)
@@ -358,13 +369,17 @@ export function AttachmentHistory({
       aria-label="File history"
     >
       <div className="attachment-history-heading">
-        <HistoryTabs
-          showingHistory
-          focusSelected={focusSelected}
-          onChange={(show) => {
-            if (!show) onDetails();
-          }}
-        />
+        {onDetails ? (
+          <HistoryTabs
+            showingHistory
+            focusSelected={focusSelected}
+            onChange={(show) => {
+              if (!show) onDetails();
+            }}
+          />
+        ) : (
+          <h3 className="text-sm font-medium">History</h3>
+        )}
       </div>
       <nav
         className="attachment-history-scroll q-scroll"
@@ -470,8 +485,14 @@ export function AttachmentHistory({
                   .join(" ")
               : "Unmarked revisions expire 30 days after replacement."}
           </p>
-          {(keep || restore) && (
+          {(keep || restore || (pair && onCompare)) && (
             <div>
+              {pair && onCompare && (
+                <FileCompareButton
+                  pressed={comparing}
+                  onClick={(event) => onCompare(pair, event.currentTarget)}
+                />
+              )}
               {keep && (
                 <Button
                   variant="ghost"
