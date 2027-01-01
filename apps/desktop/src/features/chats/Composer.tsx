@@ -36,6 +36,7 @@ import "@/features/discussions/discussions.css";
 import { SendButton } from "@/features/chats/SendButton";
 import {
   NO_ATTACHMENTS,
+  pastedFiles,
   type ChatAttachmentInput,
   type ComposerAttachments,
 } from "@/features/chats/composer-attachments";
@@ -374,18 +375,10 @@ export function Composer({
           }
           if (attachments === NO_ATTACHMENTS) return;
           const clipboard = event.clipboardData;
-          // The file list and file items can describe the same clipboard data.
-          const pastedFiles = Array.from(clipboard.files);
-          if (!pastedFiles.length) {
-            for (const item of Array.from(clipboard.items ?? [])) {
-              if (item.kind !== "file") continue;
-              const file = item.getAsFile();
-              if (file) pastedFiles.push(file);
-            }
-          }
-          if (pastedFiles.length) {
+          const files = pastedFiles(clipboard);
+          if (files.length) {
             event.preventDefault();
-            attachments.add(pastedFiles);
+            attachments.add(files);
             return;
           }
           if (

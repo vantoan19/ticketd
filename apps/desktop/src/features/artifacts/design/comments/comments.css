@@ -504,7 +504,8 @@
   font-size: var(--text-row);
   line-height: var(--text-row-line);
 }
-.design-field:has(textarea:focus) {
+.design-field:has(textarea:focus),
+.design-field:has([data-over]) {
   outline: 1px solid var(--control-boundary);
   outline-offset: -1px;
 }

@@ -1,7 +1,13 @@
 /**
  * The field at the bottom of the canvas: who answers, what waits, your words and Send.
  */
-import { useCallback, useContext, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useContext,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
@@ -51,17 +57,17 @@ export function CommentField({
   );
   const [listed, setListed] = useState(false);
   const [viewer, setViewer] = useState<Element | null>(null);
-  const attach = useCallback(
-    (form: HTMLFormElement | null) =>
-      setViewer(form?.closest(".design-viewer") ?? null),
-    [],
-  );
+  const row = useRef<HTMLFormElement | null>(null);
+  const attach = useCallback((form: HTMLFormElement | null) => {
+    row.current = form;
+    setViewer(form?.closest(".design-viewer") ?? null);
+  }, []);
   const here = useHere(viewer);
   const unsaved = useContext(HandContext)?.unsaved ?? 0;
   const { waiting, send, design, artifactId } = comments;
   const actions = useActions(useContext(WorkContext));
   const { working } = send;
-  const pictures = useFieldPictures(artifactId);
+  const pictures = useFieldPictures(artifactId, row);
   const write = (value: string) => {
     typed.set(artifactId, value);
     setWords(value);
@@ -131,13 +137,16 @@ export function CommentField({
       <form
         ref={attach}
         className="design-field-row"
+        {...pictures.field}
         onSubmit={(event) => {
           event.preventDefault();
           void go(event.currentTarget.closest(".design-viewer"));
         }}
       >
         <WhoAnswers send={send} />
-        {actions.failure && <span role="alert">{actions.failure}</span>}
+        {(actions.failure || pictures.failure) && (
+          <span role="alert">{actions.failure || pictures.failure}</span>
+        )}
         {waiting.length > 0 && (
           <Button
             type="button"

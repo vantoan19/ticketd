@@ -25,7 +25,7 @@ export function FieldPictures({
 }
 
 export function PictureClip({
-  pictures: { attachments },
+  pictures: { attachments, linuxPicker },
   busy,
 }: {
   pictures: Pictures;
@@ -34,6 +34,7 @@ export function PictureClip({
   const chooser = useRef<HTMLInputElement>(null);
   return (
     <>
+      <input ref={linuxPicker} type="file" multiple hidden />
       <input
         ref={chooser}
         type="file"

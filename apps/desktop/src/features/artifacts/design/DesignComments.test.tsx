@@ -455,6 +455,72 @@ describe("asking in the field on a Design", () => {
     expect(sent).toEqual(refused);
   });
 
+  it("keeps a pasted and a dropped picture while you are away", async () => {
+    const at = backend([waits({})]);
+    mocked = true;
+    open(marks());
+    const words = await field();
+    const file = (name: string) => new File(["notes"], name);
+
+    fireEvent.paste(words, {
+      clipboardData: { files: [file("pasted.txt")], items: [] },
+    });
+    fireEvent.drop(words, {
+      dataTransfer: { files: [file("dropped.txt")], types: ["Files"] },
+    });
+    await screen.findByRole("button", { name: "Remove pasted.txt" });
+    await screen.findByRole("button", { name: "Remove dropped.txt" });
+    cleanup();
+    open(marks());
+
+    await screen.findByRole("button", { name: "Remove pasted.txt" });
+    // Ctrl and Enter on the canvas send what waits, with the field's pictures.
+    await screen.findByRole("button", { name: "1 comment" });
+    await screen.findByRole("button", { name: /^Sending to Bag page/ });
+    fireEvent.keyDown(document.querySelector(".design-viewer")!, {
+      key: "Enter",
+      ctrlKey: true,
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("list", { name: "Message attachments" }),
+      ).toBeNull(),
+    );
+    expect(at.sent("design_send")).toEqual([
+      {
+        send: expect.objectContaining({
+          discussion_ids: ["w1"],
+          attachments: [
+            expect.objectContaining({ name: "pasted.txt" }),
+            expect.objectContaining({ name: "dropped.txt" }),
+          ],
+        }),
+      },
+    ]);
+  });
+
+  it("says when a picture is over the limit, and does not send without it", async () => {
+    const at = backend();
+    mocked = true;
+    open(marks());
+    const words = await field();
+    await screen.findByRole("button", { name: /^Sending to Bag page/ });
+
+    fireEvent.change(words, { target: { value: "Make it like this" } });
+    fireEvent.paste(words, {
+      clipboardData: {
+        files: [new File(["x".repeat(65)], "big.txt")],
+        items: [],
+      },
+    });
+
+    await screen.findByText("Over the 64 B limit");
+    enter(words);
+    expect(at.sent("design_send")).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Remove big.txt" }));
+  });
+
   it("sends typed words along with what waits", async () => {
     const at = backend([waits({})]);
     mocked = true;

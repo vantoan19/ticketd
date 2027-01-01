@@ -6,14 +6,13 @@ use std::sync::Arc;
 use ticketd_chat_host::{Activity, ChatHost, HostError, SendMode, StartSettings};
 use ticketd_core::{
     AgentRequest, AgentRequestState, ChangeTarget, ChatAttachmentContent, DesignChanges,
-    DesignLooking, DiscussionSource,
-    DiscussionSourceKind, FileLocator, FirstMessage, NewAgentRequest, NewChat, NewSelection,
-    TicketStart, Workspace,
+    DesignLooking, DiscussionSource, DiscussionSourceKind, FileLocator, FirstMessage,
+    NewAgentRequest, NewChat, NewSelection, TicketStart, Workspace,
 };
 
 use super::{
-    AttachmentInput, ChatFailure, Chats, Created, LinkKind, LinkRef, NewChatInput, Outcome,
-    MAX_BACKUP_FILE_BYTES, RESTORING_WORKSPACE, blocking, failed, lock, managed_chat_folders,
+    AttachmentInput, ChatFailure, Chats, Created, LinkKind, LinkRef, MAX_BACKUP_FILE_BYTES,
+    NewChatInput, Outcome, RESTORING_WORKSPACE, blocking, failed, lock, managed_chat_folders,
 };
 use crate::chat_view::WORK_ON_LEAD;
 

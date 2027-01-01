@@ -12565,5 +12565,11 @@ async fn a_harness_that_takes_no_pictures_refuses_a_send_from_a_design() {
     }
 
     assert_eq!(messages(&f.core(), &chat).unwrap().len(), 1);
-    assert!(f.core().design_requests(&design.id).unwrap().requests.is_empty());
+    assert!(
+        f.core()
+            .design_requests(&design.id)
+            .unwrap()
+            .requests
+            .is_empty()
+    );
 }
