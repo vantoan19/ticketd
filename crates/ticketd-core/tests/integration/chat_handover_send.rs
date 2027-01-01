@@ -1086,3 +1086,127 @@ fn the_opening_waits_if_memory_or_agent_is_revoked_during_harness_start() {
         }
     }
 }
+
+#[test]
+fn approved_access_is_checked_again_during_harness_start() {
+    use serde_json::json;
+    use ticketd_core::{
+        Addressing, ChatLink, ChatLinkKind,
+        connector_calls::{ReviewedConnectorTool, ToolChoice},
+        connector_setup::ToolKind,
+    };
+
+    for plain in [false, true] {
+        let mut f = fixture();
+        let plan = f.workspace.create_plan("ROLLOUT-PLAN").unwrap();
+        let link = ChatLink {
+            kind: ChatLinkKind::Plan,
+            id: plan.id,
+        };
+        f.workspace
+            .set_chat_link(&f.chat, link.clone(), true)
+            .unwrap();
+        let tools = f
+            .workspace
+            .review_connector_tools(
+                "development",
+                &[ReviewedConnectorTool::new(
+                    "development",
+                    "read_note",
+                    "Read a test note.",
+                    ToolKind::Read,
+                    &json!({}),
+                )],
+            )
+            .unwrap();
+        let mut send = message(&f, "sent");
+        if plain {
+            send.begin.to = HandoverTo {
+                harness: Some("codex".into()),
+                ..HandoverTo::default()
+            };
+        }
+        let id = f.workspace.send_chat_handover(&send).unwrap().id;
+        f.workspace.record_chat_release(&id).unwrap();
+        let opening = claim(&mut f, &id, "claim");
+        let Addressing::Addressed(input) =
+            f.workspace.address_chat_input(&f.chat, &opening).unwrap()
+        else {
+            panic!("the unchanged opening is addressed");
+        };
+        assert_eq!(input.participant.is_none(), plain);
+        assert!(
+            input
+                .sections
+                .iter()
+                .any(|s| s.body.contains("ROLLOUT-PLAN"))
+        );
+
+        let mut other = Workspace::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+        let subject = if plain {
+            other
+                .choose_connector_tools(&[tools[0].key.clone()], true, ToolChoice::Block)
+                .unwrap();
+            "connected service"
+        } else {
+            other.set_chat_link(&f.chat, link, false).unwrap();
+            "linked records"
+        };
+        let addressing = f.workspace.address_chat_input(&f.chat, &opening).unwrap();
+        let dispatch = f.workspace.record_chat_dispatch(
+            &f.chat,
+            &opening,
+            "opening",
+            ChatDispatch::Direct(ChatSubmissionIntent::NewTurn),
+            None,
+        );
+        assert!(
+            matches!(&addressing, Addressing::Held { reason } if reason.contains(subject)),
+            "changed {subject} must hold the opening"
+        );
+        let Err(Error::HandoverWaits {
+            why: HandoverWait::Changed,
+            message,
+        }) = dispatch
+        else {
+            panic!("changed {subject} must refuse the dispatch");
+        };
+        assert!(message.contains(subject), "{message}");
+        assert_eq!(f.phase(&id), HandoverPhase::Starting);
+        f.workspace.record_chat_release(&id).unwrap();
+        let returned = f
+            .workspace
+            .return_chat_handover(&id, HandoverWait::Changed, Some(&message))
+            .unwrap();
+        assert_eq!(returned.draft, WORDS);
+        assert_eq!(names(&f, &id), ["notes.txt"]);
+        assert!(f.workspace.chat_handover_to_claim(&id).unwrap().is_none());
+
+        assert_eq!(f.workspace.start_chat_handover(&id).unwrap().waits, None);
+        let retry = claim(&mut f, &id, "reviewed-claim");
+        let Addressing::Addressed(input) = f.workspace.address_chat_input(&f.chat, &retry).unwrap()
+        else {
+            panic!("the reviewed opening is addressed");
+        };
+        assert_eq!(
+            input
+                .sections
+                .iter()
+                .any(|s| s.body.contains("ROLLOUT-PLAN")),
+            plain
+        );
+        f.workspace
+            .record_chat_dispatch(
+                &f.chat,
+                &retry,
+                "reviewed-opening",
+                ChatDispatch::Direct(ChatSubmissionIntent::NewTurn),
+                None,
+            )
+            .unwrap()
+            .unwrap();
+        f.observe(vec![acknowledged("reviewed-opening")]);
+        assert_eq!(f.phase(&id), HandoverPhase::Accepted);
+        assert!(f.workspace.chat_handover_to_claim(&id).unwrap().is_none());
+    }
+}
