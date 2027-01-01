@@ -643,6 +643,7 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
                       chatId={chat.id}
                       tab={tab}
                       active={isTabActive}
+                      working={chat.activity === "working"}
                       canReview={canReview}
                     />
                   )}

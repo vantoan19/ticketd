@@ -996,6 +996,7 @@ export function ChatArtifactInspector({
                     chatId={chat.id}
                     tab={tab}
                     active={isStageActive}
+                    working={chat.activity === "working"}
                     canReview={canReview}
                     quickLook={quickLook && isStageActive}
                     readingPosition={isStageActive ? readerPosition : undefined}

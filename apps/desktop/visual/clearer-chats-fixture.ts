@@ -660,6 +660,23 @@ const branchedChat: MockChat = {
       text: "Applied full jitter capped at 30s in src/stall.ts:50 and added deterministic seed tests. [Retry trace](/tmp/retries.txt)",
       state: "complete",
     },
+    {
+      id: "bc-f1",
+      turn_id: "bc-t1",
+      at: iso(-259),
+      kind: "files",
+      state: "ended",
+      files: [
+        {
+          path: "src/stall.ts",
+          open_path: "src/stall.ts",
+          kind: "modified",
+          confirmed: true,
+          added_lines: 1,
+          removed_lines: 1,
+        },
+      ],
+    },
   ],
 };
 
@@ -683,6 +700,61 @@ const baseClient = createMockChatClient({
 });
 export const chatClient: ChatClient = {
   ...baseClient,
+  async turnChanges(chat, tool, scope) {
+    if (chat !== "branched-chat")
+      return baseClient.turnChanges(chat, tool, scope);
+    const path = "src/stall.ts";
+    const selected = scope ?? "turn:bc-f1";
+    return {
+      files: [
+        {
+          path,
+          paths: [path],
+          from: null,
+          incomplete: false,
+          changed_again: selected === "turn:earlier",
+          diffs: [
+            {
+              path,
+              binary: false,
+              hunks: [
+                {
+                  old_start: 49,
+                  old_count: 2,
+                  new_start: 49,
+                  new_count: 2,
+                  lines: [
+                    {
+                      kind: "context",
+                      text: "// Set a hard limit on checkout retries.",
+                    },
+                    {
+                      kind: "remove",
+                      text: "export const checkoutDeadline = 2000;",
+                    },
+                    {
+                      kind: "add",
+                      text: "export const checkoutDeadline = 30000;",
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      choices: [
+        { id: "turn:bc-f1", label: "Last Turn" },
+        { id: "turn:earlier", label: "Turn 1" },
+        { id: "chat", label: "Whole Chat" },
+        { id: "uncommitted", label: "Not committed" },
+        { id: "branch", label: "Branch · main" },
+      ],
+      selected,
+      commands: [],
+      incomplete: false,
+    };
+  },
   async hasLocalFile(_, path) {
     if (path === "/tmp/retries.txt") return "ask";
     return path === "src/stall.ts";

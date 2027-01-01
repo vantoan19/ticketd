@@ -52,6 +52,7 @@ import {
   type LinkedPullRequest,
 } from "@/lib/api/client";
 import { useOpenTicket } from "@/features/tickets/open-ticket";
+import { useOptionalMainObjectTabs } from "@/features/tabs/main-object-tabs-context";
 import { LinkedPullRequests } from "./LinkedPullRequests";
 import {
   EvidenceVersionsTimeline,
@@ -102,6 +103,7 @@ export function Evidence({
   const copyText = useCopyText();
   const evidenceHistory = useEvidenceHistory();
   const { record, changed: ticketChanged } = useOpenTicket();
+  const tabs = useOptionalMainObjectTabs();
   const reference = record.reference;
   // The Open Ticket serves the records, a page at a time, and re-reads every
   // page it has loaded whenever the workspace changes.
@@ -401,6 +403,20 @@ export function Evidence({
             sources={sources}
             item={item}
             onOpenFailed={openFailed}
+            onOpenCommit={
+              tabs
+                ? () => {
+                    tabs.registry
+                      .forOwner({ kind: "ticket", id: reference })
+                      .open({
+                        kind: "turn-changes",
+                        title: `Commit ${shortCommit(item.value)}`,
+                        scope: `commit:${item.id}`,
+                        evidenceId: item.id,
+                      });
+                  }
+                : undefined
+            }
           />
           <span className="evidence-item-meta evidence-hide-on-hover">
             <Time
@@ -827,11 +843,34 @@ export function EvidenceValue({
   item,
   sources,
   onOpenFailed,
+  onOpenCommit,
 }: {
   item: EvidenceRecord;
   sources: readonly SourceEntry[];
   onOpenFailed: () => void;
+  onOpenCommit?: (() => void) | undefined;
 }) {
+  if (
+    item.kind === "commit" &&
+    onOpenCommit &&
+    /^[a-f\d]{7,64}$/i.test(item.value.trim())
+  ) {
+    return (
+      <span className="evidence-item-value">
+        <Tooltip content={item.value}>
+          <Button
+            type="button"
+            variant="link"
+            size="inline"
+            aria-label={`Open commit ${shortCommit(item.value)}`}
+            onClick={onOpenCommit}
+          >
+            {shortCommit(item.value)}
+          </Button>
+        </Tooltip>
+      </span>
+    );
+  }
   if (/^https:\/\/\S+$/.test(item.value)) {
     const pr = presentPullRequest(item.value, sources);
     return (

@@ -1792,6 +1792,11 @@ export function createMockChatClient(
     previewClickedFile: async () => ({ kind: "unsupported" }),
     fileDiff: async (_id, path) => ({ path, binary: false, hunks: [] }),
     turnChanges: async () => ({ files: [], commands: [], incomplete: false }),
+    ticketCommitChanges: async () => ({
+      files: [],
+      commands: [],
+      incomplete: false,
+    }),
     async exportAttachment() {},
     queue: (id, text, links = [], files, edit) =>
       saveDraft(queue, id, text, links, files, edit),

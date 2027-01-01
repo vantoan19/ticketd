@@ -27,10 +27,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function show(tab: OwnerTab, overrides: Partial<ChatClient>) {
-  render(
+function show(tab: OwnerTab, overrides: Partial<ChatClient>, working = false) {
+  return render(
     <ChatClientContext value={{ ...createMockChatClient(), ...overrides }}>
-      <ChatFileStage chatId="current-chat" tab={tab} />
+      <ChatFileStage chatId="current-chat" tab={tab} working={working} />
     </ChatClientContext>,
   );
 }
@@ -158,6 +158,110 @@ test("a device refusal explains why there is no file to preview", async () => {
     await screen.findByText("Only ordinary files can be previewed."),
   ).toBeTruthy();
   expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
+});
+
+test("a changes tab selects the whole Chat without offering Git in a folder without it", async () => {
+  const choices = [
+    { id: "turn:edit", label: "This Turn" },
+    { id: "turn:older", label: "Turn 1" },
+    { id: "chat", label: "Whole Chat" },
+  ];
+  const turnChanges = vi.fn(
+    async (_chat: string, _tool: string | null, scope?: string) => ({
+      files:
+        scope === "chat"
+          ? [
+              {
+                path: "older.ts",
+                paths: ["older.ts"],
+                from: null,
+                incomplete: false,
+                diffs: [],
+              },
+            ]
+          : [],
+      commands: [],
+      incomplete: false,
+      choices,
+      selected: scope ?? "turn:edit",
+    }),
+  );
+  show(
+    {
+      kind: "turn-changes",
+      title: "Turn Changes",
+      key: "changes",
+      scope: "turn",
+      toolId: "edit",
+      preview: true,
+    },
+    { turnChanges },
+  );
+  fireEvent.keyDown(await screen.findByRole("button", { name: "This Turn" }), {
+    key: "ArrowDown",
+  });
+  expect(
+    await screen.findByRole("menuitemradio", { name: "Turn 1" }),
+  ).toBeTruthy();
+  expect(
+    screen.queryByRole("menuitemradio", { name: "Not committed" }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Whole Chat" }));
+  expect(await screen.findByRole("heading", { name: "older.ts" })).toBeTruthy();
+});
+
+test("live edits appear without reopening a folded file or returning to the initial jump", async () => {
+  const scroll = vi.fn();
+  const firstFile = {
+    path: "edited.ts",
+    paths: ["edited.ts"],
+    from: null,
+    incomplete: false,
+    diffs: [],
+  };
+  const secondFile = {
+    path: "later.ts",
+    paths: ["later.ts"],
+    from: null,
+    incomplete: false,
+    diffs: [],
+  };
+  const turnChanges = vi
+    .fn<ChatClient["turnChanges"]>()
+    .mockResolvedValueOnce({
+      files: [firstFile],
+      commands: [],
+      incomplete: false,
+    })
+    .mockResolvedValue({
+      files: [firstFile, secondFile],
+      commands: [],
+      incomplete: false,
+    });
+  show(
+    {
+      kind: "turn-changes",
+      title: "Turn Changes",
+      key: "changes",
+      scope: "turn",
+      toolId: "edit",
+      path: "edited.ts",
+      jumpId: 1,
+      preview: true,
+    },
+    { turnChanges },
+    true,
+  );
+  const heading = await screen.findByRole("heading", { name: "edited.ts" });
+  heading.scrollIntoView = scroll;
+  const fold = screen.getByRole("button", { name: "Fold edited.ts" });
+  fold.focus();
+  fireEvent.click(fold);
+  expect(await screen.findByRole("heading", { name: "later.ts" })).toBeTruthy();
+  const folded = screen.getByRole("button", { name: "Unfold edited.ts" });
+  expect(folded.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(folded);
+  expect(scroll).not.toHaveBeenCalled();
 });
 
 test("a working file's missing state stays in its preview", async () => {

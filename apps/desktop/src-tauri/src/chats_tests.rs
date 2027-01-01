@@ -12515,6 +12515,87 @@ async fn today_second_agent_gets_its_own_git_worktree_or_a_warning_in_a_shared_f
 }
 
 #[tokio::test]
+async fn ticket_commit_changes_are_bound_to_the_evidence_owner() {
+    use std::{fs, process::Command};
+    use ticketd_core::{EvidenceInput, EvidenceKind, TicketPatch};
+
+    let fixture = Fixture::new().await;
+    let folder = fixture.dir.path().join("commit-checkout");
+    fs::create_dir(&folder).unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&folder)
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgSign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    git(&["init"]);
+    fs::write(folder.join("receipt.txt"), "committed version\n").unwrap();
+    git(&["add", "receipt.txt"]);
+    git(&["commit", "-m", "Evidence"]);
+    let sha = git(&["rev-parse", "HEAD"]);
+    fs::write(folder.join("receipt.txt"), "working copy\n").unwrap();
+
+    let mut workspace = fixture.core();
+    let project = workspace
+        .create_project("Commit Project", &folder.to_string_lossy())
+        .unwrap();
+    let ticket = workspace.create_ticket("Open its commit").unwrap();
+    let other = workspace.create_ticket("Unrelated ticket").unwrap();
+    workspace
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                project_id: Some(Some(project.id)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let evidence = workspace
+        .add_evidence(
+            &ticket.reference,
+            EvidenceInput {
+                kind: EvidenceKind::Commit,
+                name: "Receipt".into(),
+                value: sha.trim().into(),
+                editing_agent: None,
+            },
+        )
+        .unwrap();
+    let result = fixture
+        .chats
+        .ticket_commit_changes(&ticket.id, &evidence.id)
+        .unwrap();
+    let changes = serde_json::to_value(result).unwrap();
+    assert_eq!(
+        changes["files"][0]["diffs"][0]["hunks"][0]["lines"],
+        json!([
+            {"kind":"add", "text":"committed version"},
+        ])
+    );
+    assert!(
+        fixture
+            .chats
+            .ticket_commit_changes(&other.id, &evidence.id)
+            .is_err()
+    );
+}
+
+#[tokio::test]
 async fn turn_changes_uses_recorded_edits_without_opening_paths() {
     use ticketd_core::{ChatObservation, ChatToolState};
     let fixture = Fixture::new().await;
@@ -12591,7 +12672,10 @@ async fn turn_changes_uses_recorded_edits_without_opening_paths() {
         )
         .unwrap();
 
-    let result = fixture.chats.turn_changes(&chat, "third").unwrap();
+    let result = fixture
+        .chats
+        .turn_changes(&chat, Some("third"), None)
+        .unwrap();
     let changes = serde_json::to_value(result).unwrap();
     assert_eq!(changes["files"].as_array().unwrap().len(), 2);
     assert_eq!(
@@ -12608,5 +12692,66 @@ async fn turn_changes_uses_recorded_edits_without_opening_paths() {
         "outside after"
     );
     assert_eq!(changes["commands"], json!(["npm test"]));
-    assert!(fixture.chats.turn_changes(&other_chat, "third").is_err());
+    assert_eq!(
+        changes["choices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|choice| choice["label"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["This Turn", "Whole Chat"]
+    );
+    let whole = fixture
+        .chats
+        .turn_changes(&chat, Some("third"), Some("chat"))
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(whole).unwrap()["files"],
+        changes["files"]
+    );
+    assert!(
+        fixture
+            .chats
+            .turn_changes(&other_chat, Some("third"), None)
+            .is_err()
+    );
+
+    workspace.record_chat_observations(&chat, vec![
+        ChatObservation::TurnEnded {
+            turn_id: turn.id.clone(), state: ChatTurnState::Completed, detail: None,
+            problem: None, problem_resets_at: None, ending: None,
+        },
+        ChatObservation::TurnStarted {
+            turn_id: "later-turn".into(), native_turn_id: None, origin: None,
+        },
+        ChatObservation::Tool {
+            tool_id: "later-edit".into(), turn_id: Some("later-turn".into()), owner: ChatOwner::Main,
+            name: "Step".into(), input: json!({
+                "type": "fileChange",
+                "changes": [{"path": "./file.txt", "kind": {"type": "update"}, "diff": "@@ -1 +1 @@\n-after\n+newest\n"}]
+            }).to_string(),
+            state: ChatToolState::Completed, output: None,
+        },
+    ]).unwrap();
+    let earlier = fixture
+        .chats
+        .turn_changes(&chat, Some("third"), None)
+        .unwrap();
+    let earlier = serde_json::to_value(earlier).unwrap();
+    assert_eq!(earlier["files"][0]["changed_again"], true);
+    assert_eq!(
+        earlier["files"][1]["changed_again"],
+        serde_json::Value::Null
+    );
+    let whole = fixture
+        .chats
+        .turn_changes(&chat, None, Some("chat"))
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(whole).unwrap()["files"][0]["diffs"][0]["hunks"][0]["lines"],
+        json!([
+            {"kind": "remove", "text": "before"},
+            {"kind": "add", "text": "newest"},
+        ])
+    );
 }

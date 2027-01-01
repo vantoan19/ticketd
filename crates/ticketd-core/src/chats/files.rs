@@ -11,6 +11,9 @@ use crate::{Error, Workspace, attachment_previews, managed_worktrees::FileIdenti
 
 use super::invalid;
 
+mod comparison;
+pub use comparison::{ChatGitComparison, GitChanges, GitComparisonScope};
+
 pub(super) const LOCAL_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
 
 struct ScopedPath {
@@ -300,13 +303,23 @@ fn open_local(
     directory: bool,
     read: bool,
 ) -> io::Result<OpenedLocalFile> {
-    use crate::managed_worktrees::linux_mounts::LinuxMounts;
+    let table = crate::managed_worktrees::linux_mounts::LinuxMounts::read()?;
+    open_on_mounts(&table, scope, path, directory, read)
+}
+
+#[cfg(target_os = "linux")]
+fn open_on_mounts(
+    table: &crate::managed_worktrees::linux_mounts::LinuxMounts,
+    scope: &Path,
+    path: &Path,
+    directory: bool,
+    read: bool,
+) -> io::Result<OpenedLocalFile> {
     use rustix::fs::{AtFlags, Mode, OFlags, ResolveFlags, StatxFlags, open, openat2, statx};
 
     let denied = || io::Error::other(MOUNT_REFUSAL);
     let relative = path.strip_prefix("/").map_err(io::Error::other)?;
-    let table = LinuxMounts::read()?;
-    let mounts = local_mounts(&table, scope, path)?;
+    let mounts = local_mounts(table, scope, path)?;
     let verify_mount = |file: &File, expected: u64| -> io::Result<()> {
         let stat = statx(file, c"", AtFlags::EMPTY_PATH, StatxFlags::MNT_ID)?;
         if stat.stx_mask & StatxFlags::MNT_ID.bits() == 0 || stat.stx_mnt_id != expected {
@@ -626,6 +639,64 @@ pub(super) fn open_selected_file(path: &Path) -> io::Result<File> {
         return Err(io::Error::other("expected an ordinary file"));
     }
     Ok(file)
+}
+
+/// One comparison shares mount discovery, never the permission to open a file.
+struct LocalFileBatch {
+    root: PathBuf,
+    #[cfg(windows)]
+    mounted: PathBuf,
+    #[cfg(target_os = "linux")]
+    mounts: crate::managed_worktrees::linux_mounts::LinuxMounts,
+}
+
+impl LocalFileBatch {
+    fn new(root: &Path) -> Result<Self, Error> {
+        let root = local_path_syntax(root)?;
+        #[cfg(windows)]
+        let mounted = {
+            let Some(Component::Prefix(prefix)) = root.components().next() else {
+                return Err(invalid("Choose a local folder."));
+            };
+            let std::path::Prefix::Disk(drive) = prefix.kind() else {
+                return Err(invalid("Choose a local folder."));
+            };
+            mounted_windows_path(&root, drive)?
+        };
+        Ok(Self {
+            root,
+            #[cfg(windows)]
+            mounted,
+            #[cfg(target_os = "linux")]
+            mounts: crate::managed_worktrees::linux_mounts::LinuxMounts::read()?,
+        })
+    }
+
+    fn open(&self, path: &Path, read: bool) -> Result<OpenedLocalFile, Error> {
+        let file = ScopedPath::new(&self.root, path)?;
+        #[cfg(windows)]
+        let opened = open_windows(&self.mounted.join(file.path), false, read, None)?
+            .ok_or_else(|| invalid("This file needs a download."))?;
+        #[cfg(target_os = "linux")]
+        let opened = open_on_mounts(
+            &self.mounts,
+            &self.root,
+            &self.root.join(file.path),
+            false,
+            read,
+        )?;
+        #[cfg(target_os = "macos")]
+        let opened = open_local(&self.root, &self.root.join(file.path), false, read)?;
+        Ok(opened)
+    }
+
+    fn metadata(&self, path: &Path) -> Result<std::fs::Metadata, Error> {
+        Ok(self.open(path, false)?.file.metadata()?)
+    }
+
+    fn read(&self, path: &Path, limit: u64) -> Result<Vec<u8>, Error> {
+        self.open(path, true)?.read(limit)
+    }
 }
 
 /// The bytes of an ordinary file inside a Chat's folder.
@@ -1206,6 +1277,7 @@ fn read_git(root: &Path) -> Command {
     let mut git = crate::managed_worktrees::git_command(root);
     git.env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GIT_ALLOW_PROTOCOL", "")
         .env("LC_ALL", "C");
     git
 }
@@ -1298,6 +1370,10 @@ fn head_file(root: &Path, name: &str) -> Result<HeadFile, Error> {
     if size > DIFF_FILE_BYTES {
         return Err(invalid("The original file is too large to diff."));
     }
+    read_blob(root, object, size).map(HeadFile::Tracked)
+}
+
+fn read_blob(root: &Path, object: &str, size: u64) -> Result<Vec<u8>, Error> {
     let mut child = read_git(root)
         .args(["cat-file", "blob", object])
         .stdout(Stdio::piped())
@@ -1326,7 +1402,7 @@ fn head_file(root: &Path, name: &str) -> Result<HeadFile, Error> {
             "Git returned an incomplete copy of the original file.",
         ));
     }
-    Ok(HeadFile::Tracked(bytes))
+    Ok(bytes)
 }
 
 const DIFF_BINARY_PROBE_BYTES: usize = 8000;

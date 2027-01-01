@@ -22,6 +22,11 @@ import { ReadsContext } from "@/lib/workspace-reads/reads-context";
 const AttachmentTabStage = lazyView(() =>
   import("./AttachmentTabStage").then((module) => module.AttachmentTabStage),
 );
+const TicketCommitStage = lazy(() =>
+  import("@/features/chats/ChatFileStage").then((module) => ({
+    default: module.TicketCommitStage,
+  })),
+);
 const DocumentTabStage = lazy(() =>
   import("./DocumentTabStage").then((module) => ({
     default: module.DocumentTabStage,
@@ -94,6 +99,8 @@ function defaultTabIcon(tab: OwnerTab): ReactNode {
     case "attachment":
     case "file":
       return <DesktopIcon name="FileText" size={15} />;
+    case "turn-changes":
+      return <DesktopIcon name="FileDiff" size={15} />;
     case "record":
       if (tab.recordKind === "artifact") return <ArtifactTabIcon id={tab.id} />;
       if (tab.recordKind === "ticket") {
@@ -166,6 +173,17 @@ function renderTabStage(
   if (runtime) return runtime;
   if (tab.kind === "attachment") {
     return <AttachmentTabStage tab={tab} active={active} />;
+  }
+  if (
+    owner.kind === "ticket" &&
+    tab.kind === "turn-changes" &&
+    tab.evidenceId
+  ) {
+    return (
+      <Suspense fallback={null}>
+        <TicketCommitStage ticketId={owner.id} evidenceId={tab.evidenceId} />
+      </Suspense>
+    );
   }
   return (
     <div className="main-tab-placeholder" role="region" aria-label={tab.title}>

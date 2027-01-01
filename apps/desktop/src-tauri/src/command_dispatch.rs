@@ -171,6 +171,8 @@ pub(crate) fn window_may_call(label: &str, command: &str) -> bool {
             | "chat_open_file"
             | "chat_read_local_image"
             | "chat_file_diff"
+            | "chat_turn_changes"
+            | "ticket_commit_changes"
             | "source_extension_pending"
             | "source_extension_prepare"
             | "source_extension_add"
@@ -422,6 +424,15 @@ mod tests {
         assert!(window_may_call("scratch-browser-2", "browser_navigate"));
         assert!(window_may_call("main", "create_ticket"));
         assert!(window_may_call("quick-capture", "create_ticket"));
+    }
+
+    #[test]
+    fn only_the_main_window_can_read_comparisons() {
+        for command in ["chat_turn_changes", "ticket_commit_changes"] {
+            assert!(window_may_call("main", command));
+            assert!(!window_may_call("quick-capture", command));
+            assert!(!window_may_call("scratch-browser-2", command));
+        }
     }
 
     #[test]

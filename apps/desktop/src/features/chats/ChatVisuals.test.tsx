@@ -781,7 +781,7 @@ test("a bounded patch shows omitted paths and qualifies its line counts", async 
   expect(
     within(panel).getByText("Some file paths were not recorded."),
   ).toBeTruthy();
-  expect(changes).toHaveBeenCalledWith("c1", "s1");
+  expect(changes).toHaveBeenCalledWith("c1", "s1", undefined);
   expect(client.openedFiles).toEqual([]);
 });
 

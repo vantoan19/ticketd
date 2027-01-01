@@ -172,7 +172,7 @@ fn report_of(
 }
 
 mod turn_changes;
-pub use turn_changes::{TurnChangesView, turn_changes};
+pub use turn_changes::{TurnChangesView, comparison, from_git};
 
 /// Whether a stored tool is one of the host's turn records, whose display depends on
 /// whether its turn is still running.
