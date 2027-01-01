@@ -759,16 +759,19 @@ fn a_combined_screen_that_one_side_has_as_it_is_is_named_with_that_side() {
         )
         .unwrap()
         .id;
-    workspace
-        .add_artifact_attempt_part(
-            &id,
-            ArtifactAttemptAdd {
-                screen: Some("bag".into()),
-                members: vec![page("bag.html", "bag of the Agent")],
-                done: None,
-            },
-        )
-        .unwrap();
+    // The work holds both screens and changed one of them.
+    for (screen, contents) in [("bag", "bag of the Agent"), ("pay", "pay")] {
+        workspace
+            .add_artifact_attempt_part(
+                &id,
+                ArtifactAttemptAdd {
+                    screen: Some(screen.into()),
+                    members: vec![page(&format!("{screen}.html"), contents)],
+                    done: None,
+                },
+            )
+            .unwrap();
+    }
     workspace
         .revise_artifact(
             "newer",
