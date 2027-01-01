@@ -133,6 +133,17 @@ afterEach(() => {
 });
 
 describe("Play", () => {
+  it("shows the screen's picture until its page has drawn", async () => {
+    await open();
+    click("Play");
+    const cover = () => document.querySelector(".design-play-cover");
+    await waitFor(() => expect(cover()?.querySelector("img")).toBeTruthy());
+    fireEvent.load(document.querySelector(".design-play-stage iframe")!);
+    await waitFor(() => expect(cover()).toBeNull());
+    click("Next screen");
+    expect(cover()).not.toBeNull();
+  });
+
   it.each([0, 1, 2])(
     "is named Play, with a word that can leave, where there are %i flows",
     async (count) => {

@@ -738,6 +738,7 @@ export function DesignBoard({
         {play && playing && session && (
           <PlayStage
             session={session}
+            pictures={pictures}
             destination={playing}
             step={play.at}
             steps={stepsOf(design, play.flow, reading).length}
