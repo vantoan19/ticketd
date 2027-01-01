@@ -702,7 +702,7 @@ export function useArtifactDiscussions({
           }
           discussion={item}
           chrome={chrome}
-          readOnly={false}
+          readOnly={!!closed}
           selection={null}
           canSelect={false}
           whole="File"

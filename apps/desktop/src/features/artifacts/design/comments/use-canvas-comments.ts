@@ -276,7 +276,8 @@ export function useCanvasComments({
       null);
   const merged: PlaceMarks | undefined = marks && {
     ...marks,
-    pins: pinsWith(marks.pins, waiting, current).map((pin) => ({
+    // An earlier version takes no words, so nothing waits on it.
+    pins: pinsWith(marks.pins, old ? [] : waiting, current).map((pin) => ({
       ...pin,
       fresh: !!pin.items?.some((item) => fresh.isFresh(item.id)),
     })),
