@@ -7,9 +7,9 @@ use rusqlite::{Connection, params};
 use ticketd_core::{
     AddressedInput, Addressing, AgentChanges, AgentHarness, BeginHandover, BriefEdit, ChatCatchUp,
     ChatDispatch, ChatItem, ChatLink, ChatLinkKind, ChatObservation, ChatOwner, ChatRecord,
-    ChatSessionOrigin, ChatSubmissionIntent, ChatTurnState, ContinueHandover, Error,
+    ChatSessionOrigin, ChatSubmissionIntent, ChatTurnState, ContinueHandover, DocumentPatch, Error,
     HandoverBlockerCode, HandoverPhase, HandoverTiming, HandoverTo, NewAdvice, NewBranchChat,
-    NewChat, RunsWith, Workspace, WriteRequest,
+    NewChat, RunsWith, TicketPatch, TicketWorkAction, Workspace, WriteRequest,
 };
 
 pub(crate) struct Fixture {
@@ -160,6 +160,13 @@ impl Fixture {
 
     pub(crate) fn database(&self) -> Connection {
         Connection::open(self.dir.path().join("workspace.sqlite3")).unwrap()
+    }
+
+    /// The ticketd command, as the Chat's program runs it.
+    fn command(&self) -> Workspace {
+        let mut workspace = Workspace::open(self.dir.path().join("workspace.sqlite3")).unwrap();
+        workspace.act_for_chat(&self.chat).unwrap();
+        workspace
     }
 
     pub(crate) fn request(
@@ -875,6 +882,16 @@ fn a_handoff_leaves_the_work_where_it_is() {
             f.chat, ticket.id
         ))
         .unwrap();
+    f.observe(vec![started("working")]);
+    f.command()
+        .record_ticket_work(
+            &ticket.reference,
+            TicketWorkAction::Start,
+            "Fix the retry",
+            None,
+        )
+        .unwrap();
+    f.observe(vec![ended("working")]);
     let kept = |f: &Fixture| -> Vec<String> {
         let chat = &f.chat;
         let database = f.database();
@@ -894,7 +911,11 @@ fn a_handoff_leaves_the_work_where_it_is() {
         .map(|sql| database.query_row(sql, [], |row| row.get(0)).unwrap())
         .collect()
     };
-    let before = kept(&f);
+    let worked = |f: &Fixture| f.workspace.ticket_work_attempts(&ticket.reference).unwrap();
+    // An Automation starts from a logged event, so without a new one none does.
+    let events = |f: &Fixture| f.workspace.workspace_event_head().unwrap();
+    let (before, attempts, logged) = (kept(&f), worked(&f), events(&f));
+    assert_eq!(attempts.len(), 1);
     let placed = f.workspace.show_ticket(&ticket.reference).unwrap();
 
     f.sent();
@@ -902,6 +923,8 @@ fn a_handoff_leaves_the_work_where_it_is() {
 
     assert_eq!(f.owner().as_deref(), Some("Reviewer"));
     assert_eq!(kept(&f), before);
+    assert_eq!(worked(&f), attempts);
+    assert_eq!(events(&f), logged);
     let after = f.workspace.show_ticket(&ticket.reference).unwrap();
     assert_eq!(
         (after.assigned_agent, after.status),
@@ -935,6 +958,117 @@ fn the_guide_and_each_linked_record_are_parts_of_the_review() {
     let section = format!("chat:{}:{record}", f.chat);
     assert!(parts.contains(&section.as_str()), "{parts:?}");
     assert!(parts.contains(&record.as_str()), "{parts:?}");
+}
+
+/// Which guide a Chat follows was settled by its first message, for every Agent in it.
+#[test]
+fn every_handoff_sends_the_guide_the_chat_began_with_or_none() {
+    const LATER: &str = "Ask before every commit.";
+    for began_with_one in [true, false] {
+        let mut f = fixture();
+        let guide = |f: &mut Fixture| {
+            f.workspace
+                .write(Some("guide"), WriteRequest::CreateWorkflowGuide)
+                .unwrap();
+            f.workspace.active_workflow_guide().unwrap().unwrap()
+        };
+        let original = began_with_one.then(|| guide(&mut f).body);
+        f.said(None, "Fix the retry", "ordinary");
+        let current = guide(&mut f);
+        f.workspace
+            .change_document(
+                &current.id,
+                DocumentPatch {
+                    body: Some(LATER.into()),
+                    ..DocumentPatch::default()
+                },
+            )
+            .unwrap();
+
+        for agent in [f.reviewer.clone(), f.security.clone()] {
+            let id = f.begin_to(agent);
+            let review = f.workspace.chat_handover_review(&id).unwrap();
+            let sent: Vec<&str> = review
+                .sections
+                .iter()
+                .filter(|section| section.id.starts_with("guide:"))
+                .map(|section| section.body.as_str())
+                .collect();
+            assert_eq!(sent.len(), usize::from(began_with_one));
+            if let (Some(original), Some(sent)) = (&original, sent.first()) {
+                assert!(sent.contains(original) && !sent.contains(LATER), "{sent}");
+            }
+
+            let request = f.request(&id, &id, "Go on.");
+            let opening = f
+                .workspace
+                .claim_chat_handover(&request)
+                .unwrap()
+                .message_id
+                .unwrap();
+            f.workspace
+                .record_chat_dispatch(
+                    &f.chat,
+                    &opening,
+                    &id,
+                    ChatDispatch::Direct(ChatSubmissionIntent::NewTurn),
+                    None,
+                )
+                .unwrap();
+            f.observe(vec![acknowledged(&id)]);
+            assert_eq!(f.phase(&id), HandoverPhase::Accepted);
+        }
+        // What every later session of the Chat is given too.
+        let kept = f.workspace.chat_workflow_guide(&f.chat).unwrap();
+        assert_eq!(kept.map(|guide| guide.markdown), original);
+    }
+}
+
+/// Taking a record off a Chat was the person's decision, for every Agent in it.
+#[test]
+fn a_record_taken_off_the_chat_does_not_come_back_with_a_handoff() {
+    let mut f = fixture();
+    let [billing, retry] =
+        ["Billing", "Retry"].map(|title| f.workspace.create_ticket(title).unwrap());
+    let link = |id: &str| ChatLink {
+        kind: ChatLinkKind::Ticket,
+        id: id.to_owned(),
+    };
+    for present in [true, false] {
+        f.workspace
+            .set_chat_link(&f.chat, link(&billing.id), present)
+            .unwrap();
+    }
+    f.said(None, "Fix the retry", "ordinary");
+
+    let (_, opening) = f.sent();
+    let Addressing::Addressed(input) = f.workspace.address_chat_input(&f.chat, &opening).unwrap()
+    else {
+        panic!("the opening is addressed to the destination");
+    };
+    assert!(!format!("{input:?}").contains("Billing"), "{input:?}");
+
+    // A ticket the new Agent writes to is attached as ever, but not this one.
+    f.observe(vec![acknowledged("opening"), started("taken")]);
+    let mut command = f.command();
+    for ticket in [&billing, &retry] {
+        command
+            .change_ticket(
+                &ticket.reference,
+                TicketPatch {
+                    body: Some("Seen.".into()),
+                    ..TicketPatch::default()
+                },
+            )
+            .unwrap();
+    }
+    let chat = f.workspace.chat(&f.chat).unwrap();
+    assert_eq!(chat.links, [link(&retry.id)]);
+    let told = f.workspace.chat_records_to_tell(&chat).unwrap();
+    assert_eq!(
+        told.into_iter().map(|record| record.id).collect::<Vec<_>>(),
+        [retry.id]
+    );
 }
 
 /// The Chat's linked tickets, one of which the person leaves out of the handoff.

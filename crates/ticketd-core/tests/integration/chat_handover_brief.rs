@@ -590,6 +590,31 @@ fn a_large_attachment_is_named_and_not_copied() {
 }
 
 #[test]
+fn a_whiteboard_note_shared_earlier_is_named_and_not_sent_again() {
+    let mut f = fixture();
+    let note = f.workspace.create_note("Kraft paper costs twelve").unwrap();
+    let chat = f.chat.clone();
+    // The first message is saved by this request.
+    f.workspace
+        .prepare_chat_input_notes("command-1", &chat, &[note.id])
+        .unwrap();
+    f.said("Price the order", "Priced.");
+    assert_eq!(f.workspace.chat_shared_notes(&chat).unwrap().len(), 1);
+    let handover = f.handover();
+
+    let brief = f.brief(&handover);
+
+    let named: Vec<_> = brief
+        .left_out
+        .iter()
+        .map(|left| (left.section.kind, left.why))
+        .collect();
+    assert_eq!(named, [(BriefKind::Whiteboard, BriefOmission::NotCopied)]);
+    let review = f.workspace.chat_handover_review(&handover).unwrap();
+    assert!(!format!("{brief:?}{review:?}").contains("Kraft"));
+}
+
+#[test]
 fn a_command_left_behind_by_a_stop_is_listed_as_it_was_run_and_can_be_removed() {
     let mut f = fixture();
     f.said("Start the server", "Starting.");
