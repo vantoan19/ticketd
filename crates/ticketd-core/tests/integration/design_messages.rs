@@ -661,6 +661,37 @@ fn continue_after_a_limit_saves_replies_and_answers_the_send() {
 }
 
 #[test]
+fn a_message_that_joins_the_continued_turn_leaves_the_send_going_on() {
+    let mut sent = sent();
+    sent.say_and_end("1", "Stopping", ChatTurnState::Interrupted);
+    sent.start("2", ChatTurnStarter::TicketdContinue);
+    let chat = sent.desk.chat.clone();
+    let typed = sent
+        .desk
+        .workspace
+        .save_chat_input(Some("typed"), &chat, "And the footer")
+        .unwrap();
+    sent.desk
+        .workspace
+        .record_chat_submission(&chat, &typed.id, "steered", ChatSubmissionIntent::Steer)
+        .unwrap();
+    sent.observe(vec![
+        ChatObservation::SubmissionAcknowledged {
+            attempt_id: "steered".into(),
+        },
+        ChatObservation::SubmissionProcessing {
+            attempt_id: "steered".into(),
+            turn_id: "2".into(),
+        },
+    ]);
+
+    assert_eq!(sent.request().state, AgentRequestState::Working);
+    assert_eq!(sent.held(), []);
+    sent.say_and_end("2", "Done", ChatTurnState::Completed);
+    assert_eq!(sent.request().state, AgentRequestState::Answered);
+}
+
+#[test]
 fn stop_refuses_a_late_save_and_continue_allows_it_again() {
     let mut sent = sent();
     sent.open("1");
