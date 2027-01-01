@@ -40,7 +40,7 @@ export function useAttemptPreview(
     screens: DeliveredScreens;
   }>();
   const [retry, setRetry] = useState(0);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<{ reason: unknown }>();
   const open = useRef<string | undefined>(undefined);
   const contents = [...delivered].flat().join("\n");
   const ready = useEffectEvent(
@@ -48,7 +48,7 @@ export function useAttemptPreview(
       const replaced = open.current;
       if (replaced) setTimeout(() => close(replaced), CLOSE_AFTER_MS);
       open.current = session.token;
-      setFailed(false);
+      setFailure(undefined);
       setOpened({ id, session, screens });
     },
   );
@@ -59,7 +59,7 @@ export function useAttemptPreview(
     const screens = wanted();
     openPreview(id).then(
       (session) => (cancelled ? close(session.token) : ready(session, screens)),
-      () => !cancelled && setFailed(true),
+      (reason) => !cancelled && setFailure({ reason }),
     );
     return () => {
       cancelled = true;
@@ -99,7 +99,7 @@ export function useAttemptPreview(
     session: current?.session ?? null,
     screens,
     keyOf,
-    failed,
+    failure,
     retry: () => setRetry((count) => count + 1),
   };
 }

@@ -106,7 +106,7 @@ export function useCamera(
   const zooming = useRef({ from: null as View | null, flight: -1, at: 0 });
   const flight = useRef(0);
   /** A move the app makes is under way. */
-  const flying = useRef(false);
+  const flying = useRef<View | null>(null);
   /** The screen you were at that another version did not have. */
   const missed = useRef<string | null>(null);
   const scene = useRef({ screens, titles, size, panel, notes, still });
@@ -152,7 +152,7 @@ export function useCamera(
   const move = useCallback(
     (view: View) => {
       flight.current += 1;
-      flying.current = false;
+      flying.current = null;
       missed.current = null;
       const { screens, size } = scene.current;
       put(view, located(view, screens, size));
@@ -165,8 +165,8 @@ export function useCamera(
       const run = ++flight.current;
       missed.current = null;
       const begin = current.current?.view;
-      flying.current = !(!glide || !begin || calm());
-      if (!glide || !begin || calm()) return put(to, here);
+      flying.current = glide && begin && !calm() ? to : null;
+      if (!begin || !flying.current) return put(to, here);
       const ease = springEase();
       const since = performance.now();
       const step = () => {
@@ -174,7 +174,7 @@ export function useCamera(
         const t = (performance.now() - since) / FLIGHT_MS;
         put(t >= 1 ? to : between(begin, to, ease(t)), here);
         if (t < 1) requestAnimationFrame(step);
-        else flying.current = false;
+        else flying.current = null;
       };
       step();
     },
@@ -254,12 +254,13 @@ export function useCamera(
   const place = useCallback(() => {
     const now = current.current;
     const { screens, size, panel } = scene.current;
-    if (!now || flying.current || (fitted.current && !now.here))
-      return undefined;
+    if (!now || (fitted.current && !now.here)) return undefined;
+    // Review can replace the board partway through a pan or zoom.
+    const view = flying.current ?? now.view;
     const screen = screens.find((each) => each.id === now.here);
-    if (screen && same(now.view, openView(screen, size, screens, panel)))
+    if (screen && same(view, openView(screen, size, screens, panel)))
       return undefined;
-    return middleOf(now.view, size);
+    return middleOf(view, size);
   }, []);
   const zoomed = (factor: number, point?: { x: number; y: number }) => {
     const now = current.current?.view;
@@ -357,7 +358,7 @@ export function useCamera(
       const here = wanted && at.has(wanted) ? wanted : null;
       flight.current += 1;
       const under = flying.current;
-      flying.current = false;
+      flying.current = null;
       put(inSight(kept, screens, size), here);
       missed.current = here ? null : wanted;
       // A click's way to its screen goes on, to where the screen stands now.
@@ -408,7 +409,7 @@ export function useCamera(
         const { view } = now;
         flight.current += 1;
         const under = flying.current;
-        flying.current = false;
+        flying.current = null;
         if (under) openScreen(open.id, false);
         else
           put(

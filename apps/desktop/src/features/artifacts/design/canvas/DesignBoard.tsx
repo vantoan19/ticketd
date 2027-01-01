@@ -330,6 +330,9 @@ export function DesignBoard({
       });
     };
   });
+  // A move within one screen need not change "here". Flush the destination
+  // before a proposed board replaces this one, even inside the rest delay.
+  useLayoutEffect(() => () => stay.current(), []);
   const restAt = camera.rest;
   // Also as another version arrives, so that the place names what is shown.
   useEffect(() => {

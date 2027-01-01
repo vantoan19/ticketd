@@ -74,22 +74,6 @@
 .design-talk .discussion-bar-actions {
   gap: 8px;
 }
-/* Each filter is as wide as its words, so a large count cuts none of them. */
-.design-talk .discussion-bar .ui-segmented {
-  grid-auto-columns: auto;
-  flex: none;
-  gap: 0;
-  padding: 1px;
-}
-.design-talk .discussion-bar .ui-segmented > [role="radio"] {
-  height: 26px;
-}
-.design-talk
-  .discussion-bar
-  .ui-segmented
-  > [aria-checked="false"]:not(:hover) {
-  color: var(--muted-foreground);
-}
 .design-talk .discussion-bar h2 {
   flex: none;
 }

@@ -145,10 +145,43 @@ export function NewerDesign({
   const result = useAttemptPreview(attemptId, seen, openCombined);
 
   // The preview hook keeps its previous session while another one opens.
-  const preview =
-    combined && result.screens.get("all") === combined.candidate
-      ? result.session
-      : null;
+  const preview = result.screens === seen ? result.session : null;
+  const screen = combined?.choices
+    .flatMap((choice) => choice.screens)
+    .find(
+      (id) =>
+        combined.design.screens.some((item) => item.id === id) ||
+        combined.design.states.some((item) => item.id === id),
+    );
+  // A session can be issued before another reviewer replaces the candidate.
+  // A screen choice needs its live page, not just an open session or a cover.
+  const [display, setDisplay] = useState<{ token: string; drawn: boolean }>();
+  const token = preview?.token;
+  const drawn = display?.token === token ? display?.drawn : undefined;
+  const onDisplay = useCallback(
+    (shown: boolean) => {
+      if (token) setDisplay({ token, drawn: shown });
+    },
+    [token],
+  );
+  useEffect(() => {
+    if (!screen || !token || drawn !== undefined) return;
+    // A replaced page can fail before its bridge starts.
+    const timer = setTimeout(() => onDisplay(false), 15_000);
+    return () => clearTimeout(timer);
+  }, [screen, token, drawn, onDisplay]);
+  const previewError =
+    !preview && result.failure
+      ? describeFailure(result.failure.reason, "preview the combined changes")
+      : token && drawn === false
+        ? describeFailure(
+            new Error(
+              "The selected screen did not load. Try the preview again.",
+            ),
+            "preview the combined changes",
+            { readable: true },
+          )
+        : null;
   const wrote = useWrote();
   // One ID for one intent, so that trying again after a lost reply returns it.
   const request = useRef({ intent: "", id: "" });
@@ -273,15 +306,8 @@ export function NewerDesign({
         ))}
       </div>
       {problem && <FailureAlert size="compact" failure={problem} />}
-      {!preview && result.failed && (
-        <FailureAlert
-          size="compact"
-          failure={describeFailure(
-            new Error("The preview could not be opened."),
-            "preview the combined changes",
-          )}
-          onRetry={again}
-        />
+      {previewError && (
+        <FailureAlert size="compact" failure={previewError} onRetry={again} />
       )}
       <footer className="combine-end">
         <Button variant="ghost" size="compact" onClick={() => review(false)}>
@@ -290,7 +316,7 @@ export function NewerDesign({
         <Button
           size="compact"
           busy={busy}
-          disabled={!ready || !preview || open !== 0}
+          disabled={!ready || !preview || (!!screen && !drawn) || open !== 0}
           onClick={() =>
             void save(`${current}/${combined.candidate}`, {
               kind: "combined",
@@ -337,8 +363,8 @@ export function NewerDesign({
               },
             };
           },
-          screen: combined.choices.find((each) => each.screens.length)
-            ?.screens[0],
+          screen,
+          onDisplay,
         },
       }),
   };

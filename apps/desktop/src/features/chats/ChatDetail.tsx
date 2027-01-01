@@ -4087,6 +4087,13 @@ export const ChatDetail = memo(function ChatDetail({
     }
   }, [tabsBehindChat]);
   const closeTab = useSteady((key: string) => {
+    const closing = tabsSnapshot.open.find((tab) => tab.key === key);
+    if (
+      closing?.kind === "record" &&
+      closing.recordKind === "artifact" &&
+      closing.id === savedDesign
+    )
+      setSavedDesign(undefined);
     tabs.close(key);
     if (
       tabsPanelOpen &&

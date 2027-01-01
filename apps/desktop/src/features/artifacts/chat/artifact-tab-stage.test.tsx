@@ -377,6 +377,7 @@ test("the open Design tab offers the competing save and commits only the chosen 
   };
   let current = 3;
   let pending: (typeof attempt)[] = [];
+  let failDetail = true;
   const finish = vi.fn<(args: unknown) => unknown>(() => {
     current = 5;
     pending = [older];
@@ -402,6 +403,10 @@ test("the open Design tab offers the competing save and commits only the chosen 
     if (command === "artifact_design") return { status: "none" };
     if (command === "artifact_attempts") return pending;
     if (command === "artifact_attempt") {
+      if (failDetail) {
+        failDetail = false;
+        throw new Error("Could not read this attempt");
+      }
       const read = (args as { id: string }).id;
       return {
         ...(read === older.id ? older : attempt),
@@ -466,6 +471,7 @@ test("the open Design tab offers the competing save and commits only the chosen 
   pending = [attempt, older];
   current = 4;
   act(() => signal.change());
+  await user.click(await screen.findByRole("button", { name: "Retry" }));
   await screen.findByRole("button", { name: "Apply to current" });
   await user.click(screen.getByRole("button", { name: "Dismiss" }));
   await screen.findByText(/Earlier designer worked from v2/);

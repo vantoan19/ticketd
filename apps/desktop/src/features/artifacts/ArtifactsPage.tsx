@@ -64,6 +64,8 @@ const DISCUSSION_BESIDE = 744;
 const PANEL_BESIDE = 670;
 /** A Design's canvas is covered sooner than it is squeezed. */
 const DESIGN_BESIDE = 800;
+/** Like a Chat tab, a standalone Design fits a 356px Discussion beside 404px of canvas. */
+const DESIGN_DISCUSSION_BESIDE = 760;
 const EMPTY_ATTEMPTS: ArtifactLibraryAttempt[] = [];
 const EMPTY_WRITING_ATTEMPTS: ArtifactAttempt[] = [];
 
@@ -201,8 +203,12 @@ export function ArtifactsPage({
     !place.open?.attempt &&
     !entry;
   const singlePane = narrow && !compactPreview;
-  const discussionCovers =
-    width > 0 && width < (design ? DESIGN_BESIDE : DISCUSSION_BESIDE);
+  const discussionWidth = compactPreview
+    ? DESIGN_BESIDE
+    : design
+      ? DESIGN_DISCUSSION_BESIDE
+      : DISCUSSION_BESIDE;
+  const discussionCovers = width > 0 && width < discussionWidth;
   const panelCovers =
     width > 0 && width < (design ? DESIGN_BESIDE : PANEL_BESIDE);
   const missingFiles = useMissingFiles(opened);

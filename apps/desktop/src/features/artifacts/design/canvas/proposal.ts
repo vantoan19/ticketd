@@ -14,6 +14,8 @@ export type Proposal = {
   shown?: {
     design: ArtifactDesign;
     session: HtmlPreviewSession | null;
+    /** The selected version has actually appeared in its live screen. */
+    onDisplay?: ((drawn: boolean) => void) | undefined;
     /** The picture of a screen that is a version's as it is. */
     pictureOf?: ((id: string) => ScreenPicture) | undefined;
     /** The first screen that asks something. */

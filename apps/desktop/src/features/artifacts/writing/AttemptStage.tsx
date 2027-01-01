@@ -292,11 +292,11 @@ function Places({
   };
   return (
     <>
-      {preview.failed && (
+      {preview.failure && (
         <FailureAlert
           size="compact"
           failure={describeFailure(
-            new Error("The preview could not be opened."),
+            preview.failure.reason,
             "preview the finished screens",
           )}
           onRetry={preview.retry}

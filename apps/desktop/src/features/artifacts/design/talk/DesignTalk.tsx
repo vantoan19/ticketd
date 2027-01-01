@@ -144,6 +144,7 @@ export function DesignTalk({
         <div className="discussion-bar-actions">
           <SegmentedControl
             aria-label="Discussions shown"
+            variant="filter"
             value={filter}
             onValueChange={setFilter}
             options={[

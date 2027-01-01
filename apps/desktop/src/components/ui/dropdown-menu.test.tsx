@@ -30,6 +30,21 @@ beforeAll(() => {
 });
 afterEach(cleanup);
 
+test("a compact action menu can opt into segment corners", async () => {
+  render(
+    <DropdownMenu open modal={false}>
+      <DropdownMenuTrigger>Add</DropdownMenuTrigger>
+      <DropdownMenuContent rowRadius="segment">
+        <DropdownMenuItem>New Design</DropdownMenuItem>
+        <DropdownMenuItem>Add files</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>,
+  );
+  const menu = await screen.findByRole("menu");
+  expect(menu.getAttribute("data-row-radius")).toBe("segment");
+  expect(within(menu).getAllByRole("menuitem")).toHaveLength(2);
+});
+
 test("a shortcut hint stays visible without changing the item's accessible name", async () => {
   render(
     <DropdownMenu open modal={false}>

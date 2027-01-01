@@ -655,6 +655,14 @@ test("a Design keeps its library preview and selection when the window narrows",
   const back = await screen.findByRole("button", { name: "Return to library" });
   expect(screen.queryByRole("region", { name: "Artifacts" })).toBeNull();
 
+  const page = back.closest(".artifacts-page");
+  expect(page?.hasAttribute("data-discussion-covers")).toBe(true);
+  // A 1024px window with the 260px navigation expanded still fits Discussion.
+  act(() => resize?.(764));
+  expect(page?.hasAttribute("data-discussion-covers")).toBe(false);
+  act(() => resize?.(480));
+  expect(page?.hasAttribute("data-discussion-covers")).toBe(true);
+
   fireEvent.click(back);
   const reopened = await screen.findByRole("region", { name: "Artifacts" });
   await waitFor(() =>

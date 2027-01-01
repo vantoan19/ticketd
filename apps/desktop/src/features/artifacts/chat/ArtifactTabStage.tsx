@@ -10,7 +10,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { FailureState } from "@/components/ui/failure-alert";
+import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
 import { LAYER, useBackLayer } from "@/lib/back-layers";
@@ -170,7 +170,9 @@ export function ArtifactTabStage({
     ? conflicts?.find((attempt) => !dismissed.has(attempt.id))?.id
     : undefined;
   const hasConflict = currentDesign && Boolean(conflicts?.length);
-  const { value: detail } = useRead(artifactAttemptRead, review ?? skip);
+  const attempt = useRead(artifactAttemptRead, review ?? skip);
+  const detail = attempt.value;
+  const recoveryRead = attempts.failure ? attempts : attempt;
   const recovery =
     detail?.design && detail.id === review && detail.reason === "save_failed"
       ? { ...detail, design: detail.design }
@@ -228,6 +230,7 @@ export function ArtifactTabStage({
       setComparing(undefined);
       at.openMember(null);
     });
+    if (recoveryRead.failure) void recoveryRead.retry();
     focusRecovery(recoveryTarget.current);
   };
   const discussion = useArtifactDiscussions({
@@ -438,6 +441,13 @@ export function ArtifactTabStage({
           {shown.artifact_type === "design" && canvas.state}
         </div>
         {view.failure && <RefreshFailed onRetry={() => void view.retry()} />}
+        {currentDesign && recoveryRead.failure && (
+          <FailureAlert
+            size="compact"
+            failure={recoveryRead.failure}
+            onRetry={() => void recoveryRead.retry()}
+          />
+        )}
         {!timeLine.line && (
           <EarlierVersion
             view={shown}

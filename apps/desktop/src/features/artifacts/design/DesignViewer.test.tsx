@@ -736,6 +736,27 @@ describe("the canvas whatever the app does", () => {
     expect(glass("Payment")).toEqual(before);
   });
 
+  it("remembers an overview pan even when review starts before it rests", async () => {
+    backend();
+    const checkout = (preview: boolean) => (
+      <ProposalContext.Provider
+        value={preview ? { over: null, shown: proposedBoard } : null}
+      >
+        {viewer()}
+      </ProposalContext.Provider>
+    );
+    const { rerender } = render(checkout(false));
+    await screen.findByRole("button", { name: "Payment" });
+    const before = glass("Payment");
+    fireEvent.wheel(canvas(), { deltaX: 40, deltaY: 30 });
+    const moved = glass("Payment");
+    expect(moved).not.toEqual(before);
+    rerender(checkout(true));
+    await waitFor(() => expect(openScreens()).toEqual(["Bag"]));
+    rerender(checkout(false));
+    await waitFor(() => expect(glass("Payment")).toEqual(moved));
+  });
+
   it("keeps a screen in sight when a smaller room leaves it behind", async () => {
     const resized = new Set<() => void>();
     window.ResizeObserver = class {

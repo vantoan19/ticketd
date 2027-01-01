@@ -118,6 +118,21 @@
   transition: color var(--dur-3) var(--ease-out);
 }
 
+/* A filter fits its labels and counts, including an extra digit in a count. */
+.ui-segmented[data-variant="filter"] {
+  grid-auto-columns: auto;
+  flex: none;
+  gap: 0;
+  padding: 1px;
+}
+.ui-segmented[data-variant="filter"] > [role="radio"] {
+  height: 26px;
+}
+.ui-segmented[data-variant="filter"]
+  > [aria-checked="false"]:enabled:not(:hover) {
+  color: var(--muted-foreground);
+}
+
 /* Switch: the thumb glides across while the track trades colour. */
 [data-slot="switch-track"] {
   transition: background-color var(--dur-3) var(--ease-out);

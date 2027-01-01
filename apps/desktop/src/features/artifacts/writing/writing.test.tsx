@@ -369,7 +369,11 @@ describe("a Design overtaken by a newer version", () => {
         {proposal?.over}
         <textarea aria-label="Ask" />
         {proposal?.shown && <p>What would be saved</p>}
-        {proposal?.shown?.session && <p>Candidate preview ready</p>}
+        {proposal?.shown?.session && (
+          <button onClick={() => proposal.shown?.onDisplay?.(true)}>
+            Candidate preview ready
+          </button>
+        )}
       </>
     );
   }
@@ -555,6 +559,9 @@ describe("a Design overtaken by a newer version", () => {
     expect(finished).toBeUndefined();
 
     await act(async () => chosenPreview.resolve(preview("b".repeat(64))));
+    const page = await screen.findByText("Candidate preview ready");
+    expect((save as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(page);
     await waitFor(() =>
       expect(
         (
