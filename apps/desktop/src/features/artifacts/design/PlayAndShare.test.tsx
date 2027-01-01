@@ -254,6 +254,7 @@ describe("the menu of a screen", () => {
   };
   const all = [
     "Open↵",
+    "Move",
     "Play from here",
     "Copy link",
     "Copy as picture",
