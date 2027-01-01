@@ -1879,3 +1879,156 @@ test("a workflow row offers the scoped actions and shows who uses it", async () 
   expect(screen.queryByRole("menuitem", { name: "Delete…" })).toBeNull();
   expect(screen.queryByRole("menuitem", { name: "Rename…" })).toBeNull();
 });
+
+test("a Project’s first shared step edit copies the workflow and edits it in one submission", async () => {
+  const user = userEvent.setup();
+  const studio = {
+    id: "studio",
+    name: "Studio",
+    path: "",
+    paths: [],
+    archived: false,
+    remote: null,
+    status_source: "workspace",
+  } satisfies Project;
+  const bugs = {
+    id: "bugs",
+    name: "Bug Fixing",
+    about: "",
+    project_id: null,
+    copy_of: null,
+    steps: [
+      {
+        id: "triage",
+        name: "Triage",
+        kind: "Todo",
+        color: "neutral",
+        default: true,
+        start: true,
+      },
+      {
+        id: "done",
+        name: "Done",
+        kind: "Done",
+        color: "green",
+        default: true,
+        start: false,
+      },
+    ],
+  };
+  const initial = {
+    ticket_types: [
+      {
+        id: "bug",
+        name: "Bug",
+        color: "red",
+        icon: "bug",
+        about: "",
+        description: "",
+        agent_id: null,
+        instructions: "",
+        workflow_id: bugs.id,
+      },
+    ],
+    workflows: [bugs],
+    follows: [
+      {
+        project_id: studio.id,
+        ticket_type_id: "bug",
+        workflow_id: bugs.id,
+        choice: null,
+      },
+    ],
+  };
+  const copy = {
+    ...bugs,
+    id: "studio-bugs",
+    project_id: studio.id,
+    copy_of: bugs.id,
+  };
+  let current: unknown = initial;
+  bridge.answer = (command) => {
+    if (command === "workflow_setup") return current;
+    if (command === "workflow_counts") return { ticket_types: {}, steps: {} };
+    if (command === "workspace_statuses")
+      return { own: false, statuses: builtIn };
+    if (command === "change_setup") {
+      current = {
+        ...initial,
+        workflows: [bugs, copy],
+        follows: initial.follows.map((follow) => ({
+          ...follow,
+          workflow_id: copy.id,
+        })),
+      };
+      return {
+        kind: "applied",
+        change: "copied",
+        setup: current,
+        affected_tickets: 0,
+      };
+    }
+    return undefined;
+  };
+
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <SettingsWorkflow projects={[studio]} />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  await user.click(
+    screen.getByRole("combobox", { name: "Workflow settings for Workspace" }),
+  );
+  await user.click(await screen.findByRole("option", { name: "Studio" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Open Bug Fixing" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Add step" }));
+  const add = screen.getByRole("dialog", { name: "Add step" });
+  await user.type(
+    within(add).getByRole("textbox", { name: "Name" }),
+    "Reproduce",
+  );
+  await user.click(within(add).getByRole("button", { name: "Add step" }));
+  const scope = await screen.findByRole("dialog", {
+    name: "Who should this change apply to?",
+  });
+  expect(screen.queryByRole("dialog", { name: "Add step" })).toBeNull();
+  expect(writes().filter(([command]) => command === "change_setup")).toEqual(
+    [],
+  );
+  await user.click(
+    within(scope).getByRole("button", { name: "Give Studio its own copy" }),
+  );
+  await screen.findByRole("button", { name: "Studio’s own Bug Fixing" });
+  expect(writes().filter(([command]) => command === "change_setup")).toEqual([
+    [
+      "change_setup",
+      {
+        requestId: expect.any(String),
+        request: {
+          changes: [
+            {
+              kind: "copy_project_workflow",
+              project: studio.id,
+              workflow: bugs.id,
+              edits: [
+                {
+                  kind: "save_step",
+                  id: expect.any(String),
+                  entries: {
+                    name: "Reproduce",
+                    kind: "In progress",
+                    color: "neutral",
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  ]);
+});

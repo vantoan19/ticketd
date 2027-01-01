@@ -40,6 +40,8 @@ export function NamedWorkflowEditor({
   workflow,
   projects,
   counts,
+  countScope,
+  scopePending = false,
   view,
   initiallyOpen,
   adding,
@@ -49,6 +51,8 @@ export function NamedWorkflowEditor({
   workflow: Workflow;
   projects: readonly Project[];
   counts?: Readonly<Record<string, number>> | undefined;
+  countScope?: string | undefined;
+  scopePending?: boolean;
   view: WorkflowView;
   initiallyOpen?: string | undefined;
   adding: boolean;
@@ -199,6 +203,7 @@ export function NamedWorkflowEditor({
     <div className="auto-editor wf-settings-status-flow">
       <div className="wf-named-overview">
         {workflow.about && <p>{workflow.about}</p>}
+        {countScope && <p>Counts show tickets in {countScope}.</p>}
         <Button
           ref={addButton}
           size="sm"
@@ -391,7 +396,7 @@ export function NamedWorkflowEditor({
       </div>
       {adding && (
         <DialogShell
-          open={!operation.review}
+          open={!operation.review && !scopePending}
           onOpenChange={(open) => {
             if (!open) closeAdding();
           }}

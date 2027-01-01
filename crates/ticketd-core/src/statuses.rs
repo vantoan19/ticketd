@@ -155,7 +155,7 @@ pub(crate) fn owner_sql(project: &str) -> String {
 
 /// The effective owner for a ticket. A Project's private and built-in choices
 /// take precedence over Workspace type configuration.
-pub(crate) fn owner_sql_for_type(project: &str, type_id: &str) -> String {
+fn original_typed_owner_sql(project: &str, type_id: &str) -> String {
     format!(
         "(COALESCE({}, CASE WHEN {type_id} IS NOT NULL THEN (
             SELECT w.id FROM ticket_types tt JOIN workflows w ON w.id = tt.workflow_id
@@ -164,6 +164,51 @@ pub(crate) fn owner_sql_for_type(project: &str, type_id: &str) -> String {
                   WHERE ws.project_id = w.id AND ws.trashed = 0)
         ) END))",
         owner_sql(project)
+    )
+}
+
+/// One resolver for status writes, hydration, synchronization and set-based reads.
+pub(crate) fn owner_sql_for_type(project: &str, type_id: &str) -> String {
+    owner_sql_with_project_policy(
+        project,
+        type_id,
+        &owner_sql(project),
+        "workflow_project.typed_tickets",
+    )
+}
+
+fn owner_sql_with_project_policy(
+    project: &str,
+    type_id: &str,
+    legacy: &str,
+    typed_tickets: &str,
+) -> String {
+    let everyday = crate::workflows::EVERYDAY_ID;
+    format!(
+        "(CASE WHEN {type_id} IS NULL THEN {legacy} ELSE COALESCE((
+            SELECT CASE WHEN workflow_override.value = '{everyday}' THEN NULL
+                ELSE COALESCE(
+                    (SELECT w.id FROM workflows w
+                      WHERE w.id = workflow_override.value AND w.trashed = 0 AND EXISTS (
+                        SELECT 1 FROM project_statuses ws WHERE ws.project_id = w.id AND ws.trashed = 0)),
+                    CASE WHEN workflow_override.value = 'own' OR {typed_tickets} IS NULL THEN {legacy} END,
+                    (SELECT COALESCE(
+                        (SELECT copy.id FROM workflows copy
+                          WHERE copy.project_id = {project} AND copy.copy_of = w.id AND copy.trashed = 0
+                            AND EXISTS (SELECT 1 FROM project_statuses cs
+                              WHERE cs.project_id = copy.id AND cs.trashed = 0)
+                          ORDER BY copy.id LIMIT 1),
+                        w.id)
+                       FROM workflows w WHERE w.id = workflow_type.workflow_id AND w.trashed = 0
+                         AND EXISTS (SELECT 1 FROM project_statuses ws
+                             WHERE ws.project_id = w.id AND ws.trashed = 0))
+                ) END
+            FROM ticket_types workflow_type
+            LEFT JOIN projects workflow_project ON workflow_project.id = {project}
+            LEFT JOIN json_each(workflow_type.projects) workflow_override ON workflow_override.key = {project}
+            WHERE workflow_type.id = {type_id} AND workflow_type.trashed = 0
+        ), CASE WHEN NOT EXISTS (SELECT 1 FROM ticket_types t WHERE t.id = {type_id} AND t.trashed = 0)
+              THEN {legacy} END) END)"
     )
 }
 
@@ -440,10 +485,17 @@ enum TicketStatusRules {
     Shared,
     Chosen,
     Typed,
+    ProjectWorkflows,
 }
 
 pub(crate) fn migrate_typed_ticket_rules(connection: &Transaction<'_>) -> Result<(), Error> {
     migrate_ticket_rules(connection, TicketStatusRules::Typed)
+}
+
+pub(crate) fn migrate_project_workflow_ticket_rules(
+    connection: &Transaction<'_>,
+) -> Result<(), Error> {
+    migrate_ticket_rules(connection, TicketStatusRules::ProjectWorkflows)
 }
 
 fn migrate_ticket_rules(
@@ -461,6 +513,10 @@ fn migrate_ticket_rules(
             TicketStatusRules::Shared => default_sql(&legacy_owner_sql(&owner), &kind),
             TicketStatusRules::Chosen => default_sql(&owner_sql(&owner), &kind),
             TicketStatusRules::Typed => default_sql(
+                &original_typed_owner_sql(&owner, &format!("{row}.type_id")),
+                &kind,
+            ),
+            TicketStatusRules::ProjectWorkflows => default_sql(
                 &owner_sql_for_type(&owner, &format!("{row}.type_id")),
                 &kind,
             ),
@@ -481,16 +537,24 @@ fn migrate_ticket_rules(
         TicketStatusRules::ProjectOnly | TicketStatusRules::Separate => "NEW.project_id".into(),
         TicketStatusRules::Shared => legacy_owner_sql("NEW.project_id"),
         TicketStatusRules::Chosen => owner_sql("NEW.project_id"),
-        TicketStatusRules::Typed => owner_sql_for_type("NEW.project_id", "NEW.type_id"),
+        TicketStatusRules::Typed => original_typed_owner_sql("NEW.project_id", "NEW.type_id"),
+        TicketStatusRules::ProjectWorkflows => owner_sql_for_type("NEW.project_id", "NEW.type_id"),
     };
     let paired_columns = match rules {
-        TicketStatusRules::Typed => "status, project_id, project_status_id, type_id",
+        TicketStatusRules::Typed | TicketStatusRules::ProjectWorkflows => {
+            "status, project_id, project_status_id, type_id"
+        }
         _ => "status, project_id, project_status_id",
+    };
+    let reserved = if matches!(rules, TicketStatusRules::ProjectWorkflows) {
+        "OR (id = '3e080ae5-dc6d-57cf-af73-01430aa6bbdb' AND project_id = char(1))"
+    } else {
+        ""
     };
     let pair = format!(
         "NEW.project_status_id IS NOT NULL AND NOT EXISTS (
              SELECT 1 FROM project_statuses WHERE id = NEW.project_status_id
-              AND project_id IS {new_owner} AND kind = NEW.status AND trashed = 0)"
+              AND (project_id IS {new_owner} {reserved}) AND kind = NEW.status AND trashed = 0)"
     );
     let refuse = "SELECT RAISE(ABORT, 'a ticket''s status and Project status must agree');";
     connection.execute_batch(&format!(
@@ -902,16 +966,53 @@ pub(crate) fn carried_for_type(
     type_id: Option<&str>,
     kind: Status,
 ) -> Result<Option<String>, Error> {
-    let name = match from {
-        Some(from) => connection
-            .prepare_cached("SELECT name FROM project_statuses WHERE id = ?1")?
-            .query_row([from], |row| row.get::<_, String>(0))
-            .optional()?,
-        None => None,
+    let source = from
+        .map(|from| {
+            connection
+                .prepare_cached("SELECT name, project_id FROM project_statuses WHERE id = ?1")?
+                .query_row([from], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+                })
+                .optional()
+        })
+        .transpose()?
+        .flatten();
+    let owner = owner_for_type(connection, project, type_id)?;
+    let own = rows(connection, owner.as_deref())?;
+    if let Some(from) = from {
+        if belongs_in(&own, from, kind) {
+            return Ok(Some(from.to_owned()));
+        }
+        if type_id.is_some()
+            && let (Some((_, Some(source_owner))), Some(target)) = (&source, owner.as_deref())
+        {
+            let (is_copy, is_original): (bool, bool) = connection
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM workflows WHERE id = ?2 AND copy_of = ?1),
+                            EXISTS(SELECT 1 FROM workflows WHERE id = ?1 AND copy_of = ?2)",
+                )?
+                .query_row(params![source_owner, target], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })?;
+            let carried = if is_copy {
+                let id = crate::workflows::copy_step_id(target, from);
+                own.iter().find(|row| row.id == id && row.kind == kind)
+            } else if is_original {
+                own.iter().find(|row| {
+                    row.kind == kind
+                        && crate::workflows::copy_step_id(source_owner, &row.id) == from
+                })
+            } else {
+                None
+            };
+            if let Some(carried) = carried {
+                return Ok(Some(carried.id.clone()));
+            }
+        }
     }
-    .unwrap_or_else(|| kind.to_string())
-    .to_lowercase();
-    let own = rows_for_type(connection, project, type_id)?;
+    let name = source
+        .map_or_else(|| kind.to_string(), |(name, _)| name)
+        .to_lowercase();
     Ok(source_choice::carried_row(&own, from, &name, kind).map(|row| row.id.clone()))
 }
 
