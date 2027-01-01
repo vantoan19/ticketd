@@ -69,7 +69,6 @@ export function SettingsWorkflow({
   const project = active.find(({ id }) => id === projectId);
   const workspaceWorkflows = tab === "statuses" && !project;
   const setup = useWorkflowSetup(workspaceWorkflows).value;
-  const counts = useWorkflowCounts(null, workspaceWorkflows).value;
   const workflows = setup?.workflows ?? [];
   const [namedId, setNamedId] = useState(initialDestination?.id);
   const [creating, setCreating] = useState(false);
@@ -80,6 +79,13 @@ export function SettingsWorkflow({
     : undefined;
   const everyday = workspaceWorkflows && everydayOpen && !named;
   const directory = workspaceWorkflows && !named && !everydayOpen;
+  const hasNamedWorkflows = workflows.some(
+    ({ id, project_id }) => id !== EVERYDAY_WORKFLOW_ID && project_id === null,
+  );
+  const counts = useWorkflowCounts(
+    null,
+    named !== undefined || (directory && hasNamedWorkflows),
+  ).value;
   useLayoutEffect(() => {
     const root = shell.current;
     const scroller = root?.closest<HTMLElement>(".settings-page");

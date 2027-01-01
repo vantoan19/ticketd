@@ -41,6 +41,7 @@ export function StatusMappingRows({
                 onValueChange={(next) => onChange(key, next)}
               >
                 <SelectTrigger
+                  className="wf-mapping-destination"
                   aria-label={`New status for ${source.name}${destination ? ` in ${destination}` : ""}`}
                 >
                   <SelectValue />
@@ -48,9 +49,9 @@ export function StatusMappingRows({
                 <SelectContent>
                   {choices.map((choice) => (
                     <SelectItem key={choice.id} value={choice.id}>
-                      <span className="inline-flex items-center gap-2">
+                      <span className="wf-mapping-choice inline-flex items-center gap-2">
                         <ColorIcon item={choice} />
-                        {choice.name}
+                        <span>{choice.name}</span>
                       </span>
                     </SelectItem>
                   ))}
