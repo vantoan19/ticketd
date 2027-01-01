@@ -55,13 +55,7 @@ import "./workflow.css";
 import "./fields-studio.css";
 import { projectFieldsRead as fieldsRead } from "./fields-read";
 import { FieldPlacement, FieldSettings, type Saved } from "./FieldSettings";
-import {
-  placementNames,
-  ShownValue,
-  TypeNames,
-  type PlacementType,
-  type Shown,
-} from "./FieldLooks";
+import { ShownValue, TypeNames, type Shown } from "./FieldLooks";
 import {
   EXAMPLES,
   TILES,
@@ -69,6 +63,8 @@ import {
   TYPES,
   freeName,
   isChoice,
+  placementNames,
+  type PlacementType,
 } from "./field-types";
 import { WorkflowNavigation } from "./navigation";
 
