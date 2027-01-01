@@ -1251,6 +1251,7 @@ fn conversion_projects_a_named_workflow_and_writes_only_an_explicit_reviewed_ste
                 None,
             )
             .unwrap();
+        workspace.create_ticket("Untyped invoice").unwrap();
         let ticket = workspace.create_ticket("Recut sleeve").unwrap();
         let original = workspace
             .change_ticket(
@@ -1303,6 +1304,41 @@ fn conversion_projects_a_named_workflow_and_writes_only_an_explicit_reviewed_ste
                 .any(|dirty| dirty.kind == RecordKind::Ticket),
             explicit
         );
+        let expected = if explicit { BUG_DONE } else { BUG_FIX };
+        let type_group = tag.group_id.clone().unwrap();
+        for filter in [
+            TicketFilter {
+                ticket_types: Some(ticketd_core::TicketTypeFilter {
+                    ids: vec![bug.id.clone()],
+                    include_empty: false,
+                }),
+                ..Default::default()
+            },
+            TicketFilter {
+                tags: vec!["defect".into()],
+                ..Default::default()
+            },
+            TicketFilter {
+                tag_ids: vec![tag.id.clone()],
+                ..Default::default()
+            },
+            TicketFilter {
+                tag_groups: vec![ticketd_core::TicketTagGroupFilter {
+                    group_id: type_group,
+                    tag_ids: vec![tag.id.clone()],
+                    include_empty: false,
+                }],
+                ..Default::default()
+            },
+        ] {
+            let board = workspace.count_board_with_layout(&filter).unwrap();
+            assert_eq!(board.layout.scope, ticketd_core::BoardStatusScope::Workflow);
+            assert_eq!(board.counts.total(), 1);
+            assert_eq!(board.project_statuses.get(expected), Some(&1));
+            let page = workspace.find_ticket_row_page(&filter).unwrap();
+            assert_eq!(page.rows.len(), 1);
+            assert_eq!(page.rows[0].reference, ticket.reference);
+        }
         let undone = workspace
             .undo_setup("undo-workflow-conversion", &conversion.change)
             .unwrap();

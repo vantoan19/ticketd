@@ -1359,9 +1359,15 @@ export function useTicketWorkspace(
   });
   const showAvailabilityCounts =
     !trash && (!scopePlan || planView === "tickets");
-  const statusKind = filterArgs.project_statuses?.[0]
-    ? columnById(columnSource, filterArgs.project_statuses[0]).kind
-    : filterArgs.status;
+  const exactKinds =
+    filterArgs.project_statuses?.map(
+      (id) => columnById(columnSource, id).kind,
+    ) ?? [];
+  const [firstKind] = exactKinds;
+  const statusKind =
+    firstKind && exactKinds.every((kind) => kind === firstKind)
+      ? firstKind
+      : filterArgs.status;
   const readyAvailabilityPossible =
     showAvailabilityCounts && (statusKind === null || statusKind === "Todo");
   const blockedStatusKind =
@@ -1907,14 +1913,13 @@ export function useTicketWorkspace(
   // A decision needs the queue before the write can remove its row from the
   // results. Read beyond the loaded page only when the review count requires it.
   async function readReviewQueue(fresh = false) {
-    const [chosen] = filterArgs.project_statuses ?? [];
-    const kind = chosen
-      ? columnById(columnSource, chosen).kind
-      : filterArgs.status;
-    if (trash || (kind && kind !== "In review")) return [];
-    const reviewFilter = chosen
-      ? filterArgs
-      : { ...filterArgs, status: "In review" };
+    if (trash || (statusKind && statusKind !== "In review")) return [];
+    const reviewFilter: FindFilter =
+      exactKinds.length > 1
+        ? { ...filterArgs, board_kind: "In review" }
+        : exactKinds.length
+          ? filterArgs
+          : { ...filterArgs, status: "In review" };
     if (fresh) {
       const { total } = await client.countTickets(reviewFilter);
       return readPages(reviewFilter, Math.ceil(total / PAGE_SIZE));

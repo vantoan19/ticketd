@@ -371,7 +371,7 @@ impl BoardView {
         };
         let filter_statuses = (mixed && typed)
             .then(|| {
-                let all: Vec<_> = definitions
+                definitions
                     .iter()
                     .filter(|(owner, _)| {
                         pairs
@@ -379,8 +379,7 @@ impl BoardView {
                             .is_none_or(|pairs| pairs.values().any(|candidate| candidate == *owner))
                     })
                     .flat_map(|(_, statuses)| statuses.iter().cloned())
-                    .collect();
-                all
+                    .collect::<Vec<_>>()
             })
             .filter(|statuses| !statuses.is_empty());
         let layout = BoardStatusLayout {

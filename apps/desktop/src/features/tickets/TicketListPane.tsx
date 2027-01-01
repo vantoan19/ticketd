@@ -406,6 +406,8 @@ function TicketListBody({
     !workspace.typeFilter.include_empty
       ? workspace.typeFilter.ids[0]
       : undefined;
+  const createInStatus = (trigger: HTMLButtonElement, status: string) =>
+    addType ? onCreate(trigger, status, addType) : onCreate(trigger, status);
   const projectLifecycle = useProjectLifecycle(
     workspace.refreshCurrentScope,
     workspace.patchProject,
@@ -941,7 +943,7 @@ function TicketListBody({
                 {...(!addDisabled &&
                   !trash && {
                     onAdd: (status: string, trigger: HTMLButtonElement) =>
-                      onCreate(trigger, status, addType),
+                      createInStatus(trigger, status),
                   })}
               />
             ) : (
@@ -1075,7 +1077,7 @@ function TicketListBody({
                                 if (status === "Duplicate") {
                                   setDuplicateMounted(true);
                                   setMarkingDuplicate(true);
-                                } else onCreate(trigger, status, addType);
+                                } else createInStatus(trigger, status);
                               },
                             }),
                           },
