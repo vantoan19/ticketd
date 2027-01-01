@@ -135,15 +135,29 @@ its page and `--replace` the list. On a conflict, show the person both.
 ## Asked from the Design
 
 When the request came from the Design itself, work through the running app, in
-this order:
+this order. A `ticketd_design` tool, if you have one, runs these `design`
+commands without a permission question:
 
 1. `ticketd design open ARTIFACT_ID` puts the files in your scratchpad and says
    what is asked and whether you may save. If you may not, tell the person why;
    do not work around it. Stop ends that permission.
 2. Change the files there and look at them, as below.
 3. Save one version: `ticketd design save ARTIFACT_ID --note "What changed"`.
+   A Design that is still an imported design-tool ZIP fills the folder with ordinary
+   files; `missing` names what the ZIP lacks.
 4. Reply to each comment `open` listed:
    `ticketd design reply ARTIFACT_ID --comment ID --text "Done"`.
+
+## Ask back
+
+Ask only when the answer changes what is made: a gap you found, or the next
+step. Save first. One question at a time, then end your turn; the answer starts
+a new one.
+
+`ticketd design ask ARTIFACT_ID --question "Keep the address after a decline?" --screen pay --part "Pay button" --answer "Keep it" --answer "Clear it"`
+
+The ready answers, at most three, are real alternatives, the recommended one
+first. The person may also answer in their own words.
 
 ## Look
 

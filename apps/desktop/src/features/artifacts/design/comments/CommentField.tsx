@@ -8,6 +8,8 @@ import { IconButton } from "@/components/ui/icon-button";
 import { ArrowUp } from "@/lib/icons";
 import { destinationsOf } from "../design-model";
 import { HandContext } from "../hand/context";
+import { useActions } from "../work/actions";
+import { WorkContext } from "../work/context";
 import type { CanvasComments } from "./context";
 import { lookingAt } from "./looking";
 import { savesFirst } from "./saves-first";
@@ -54,6 +56,8 @@ export function CommentField({
   const here = useHere(viewer);
   const unsaved = useContext(HandContext)?.unsaved ?? 0;
   const { waiting, send, design, artifactId } = comments;
+  const actions = useActions(useContext(WorkContext));
+  const { working } = send;
   const write = (value: string) => {
     typed.set(artifactId, value);
     setWords(value);
@@ -108,6 +112,7 @@ export function CommentField({
         }}
       >
         <WhoAnswers send={send} />
+        {actions.failure && <span role="alert">{actions.failure}</span>}
         {waiting.length > 0 && (
           <Button
             type="button"
@@ -128,11 +133,13 @@ export function CommentField({
           rows={1}
           aria-label="Ask"
           placeholder={
-            waiting.length
-              ? "Add anything else…"
-              : at
-                ? `Click a part to comment, or ask about ${at}…`
-                : "Ask for a change or a new screen…"
+            working
+              ? "Queue a change…"
+              : waiting.length
+                ? "Add anything else…"
+                : at
+                  ? `Click a part to comment, or ask about ${at}…`
+                  : "Ask for a change or a new screen…"
           }
           value={words}
           onChange={(event) => write(event.target.value)}
@@ -144,17 +151,36 @@ export function CommentField({
             event.currentTarget.form?.requestSubmit();
           }}
         />
-        <Button
-          type="submit"
-          size="control"
-          variant={ready ? "default" : "secondary"}
-          data-field-send=""
-          title={savesFirst(unsaved, send.requests)}
-          disabled={!ready}
-        >
-          {count > 1 ? `Send ${count}` : "Send"}
-          <ArrowUp aria-hidden />
-        </Button>
+        {/* Stop stands alone until there is something to queue. */}
+        {working && (
+          <Button
+            type="button"
+            variant={ready ? "ghost" : "secondary"}
+            size="control"
+            onClick={() => void actions.stop(working)}
+          >
+            <DesktopIcon name="Square" size={14} />
+            Stop
+          </Button>
+        )}
+        {(!working || ready) && (
+          <Button
+            type="submit"
+            size="control"
+            variant={ready && !working ? "default" : "secondary"}
+            data-field-send=""
+            title={working ? undefined : savesFirst(unsaved, send.requests)}
+            disabled={!ready}
+          >
+            {working ? "Queue" : "Send"}
+            {count > 1 && ` ${count}`}
+            {working ? (
+              <DesktopIcon name="ListPlus" size={14} />
+            ) : (
+              <ArrowUp aria-hidden />
+            )}
+          </Button>
+        )}
       </form>
     </>
   );

@@ -131,6 +131,7 @@ async fn check(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
             viewport: (400, 300),
             width: 200,
             dark,
+            read: None,
         })
     };
     for (dark, background) in [(false, [true, true, true]), (true, [false, false, true])] {

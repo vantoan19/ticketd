@@ -1010,6 +1010,32 @@ fn insert_entry(
     )?)
 }
 
+/// The person's answer to a question: one more entry, unless it says this already.
+pub(crate) fn add_answer(conn: &Connection, id: &str, body: &str) -> Result<(), Error> {
+    let said: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM discussion_entries
+         WHERE discussion_id = ?1 AND editing_agent IS NULL AND body = ?2)",
+        params![id, body],
+        |row| row.get(0),
+    )?;
+    if !said {
+        insert_entry(conn, id, None, body, None)?;
+        touch(conn, id)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn set_resolved(conn: &Connection, id: &str, resolved: bool) -> Result<(), Error> {
+    conn.execute(
+        "UPDATE discussions SET
+           resolved_at = CASE WHEN ?2 THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') END,
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE id = ?1 AND (resolved_at IS NOT NULL) <> ?2",
+        params![id, resolved],
+    )?;
+    Ok(())
+}
+
 fn touch(conn: &Connection, id: &str) -> Result<(), Error> {
     conn.execute(
         "UPDATE discussions SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1",
@@ -1125,13 +1151,7 @@ impl Workspace {
             let conn = &workspace.connection;
             let source = source_of(conn, id)?;
             ensure_writable(conn, &source)?;
-            conn.execute(
-                "UPDATE discussions SET
-                   resolved_at = CASE WHEN ?2 THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') END,
-                   updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-                 WHERE id = ?1 AND (resolved_at IS NOT NULL) <> ?2",
-                params![id, resolved],
-            )?;
+            set_resolved(conn, id, resolved)?;
             get(conn, id)
         })
     }

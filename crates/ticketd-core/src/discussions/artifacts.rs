@@ -222,6 +222,33 @@ fn start(
     get(conn, &id)
 }
 
+/// An Agent's question about a place on a version: an ordinary first entry of the kind
+/// that says it is one. Answers with the Discussion's ID.
+pub(crate) fn ask_question(
+    conn: &Connection,
+    artifact_id: &str,
+    version_id: &str,
+    member: &str,
+    locator: &FileLocator,
+    body: &str,
+    agent: &str,
+) -> Result<String, Error> {
+    let discussion = start(
+        conn,
+        artifact_id,
+        version_id,
+        member,
+        locator,
+        body,
+        Some(agent),
+    )?;
+    conn.execute(
+        "UPDATE discussion_entries SET kind = ?2 WHERE discussion_id = ?1",
+        params![discussion.id, crate::design_questions::KIND],
+    )?;
+    Ok(discussion.id)
+}
+
 /// Share a comment that waited: a new Discussion under `id` at `pinned`, or, with no
 /// place, one more entry in the Discussion `id`.
 pub(crate) fn publish_comment(

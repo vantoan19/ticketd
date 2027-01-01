@@ -191,3 +191,29 @@ test("A Design whose File was removed says so beside the Chat, with no way back 
     screen.queryByRole("button", { name: "Back to Artifacts" }),
   ).toBeNull();
 });
+
+test("A Design's tab keeps Details and favorite in More, and Escape closes the column", async () => {
+  mockIPC((command) => {
+    if (command === "artifact_open")
+      return { ...artifactView, artifact_type: "design", links: [] };
+    if (command === "artifact_versions") return [];
+    if (command === "artifact_design") return { status: "none" };
+    return null;
+  });
+  render(
+    <TestReads>
+      <ArtifactTabStage id={artifactView.id} active onVersion={() => {}} />
+    </TestReads>,
+  );
+  const more = await screen.findByRole("button", { name: "More" });
+  expect(screen.queryByRole("button", { name: "Artifact details" })).toBeNull();
+
+  await userEvent.click(more);
+  screen.getByRole("menuitem", { name: "Add favorite" });
+  await userEvent.click(screen.getByRole("menuitem", { name: "Details" }));
+  await screen.findByRole("complementary", { name: "Artifact details" });
+  await userEvent.keyboard("{Escape}");
+  expect(
+    screen.queryByRole("complementary", { name: "Artifact details" }),
+  ).toBeNull();
+});

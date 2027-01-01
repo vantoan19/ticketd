@@ -42,9 +42,9 @@ pub use artifacts::{
     ArtifactAttemptFinish, ArtifactAttemptPart, ArtifactAttemptReason, ArtifactAttemptState,
     ArtifactAttemptTarget, ArtifactCombined, ArtifactCombinedSave, ArtifactDesign,
     ArtifactDesignStatus, CombineChoice, CombineSide, DesignDestination, DesignEdit, DesignFlow,
-    DesignGoneScreen, DesignHand, DesignHandSave, DesignList, DesignNote, DesignOmission,
-    DesignPage, DesignPosition, DesignScreen, DesignSection, DesignState, DesignThing,
-    DesignVersionChanges, DesignWords, NewArtifactAttempt, WordsRefused,
+    DesignGoneScreen, DesignHand, DesignHandSave, DesignList, DesignMissing, DesignNote,
+    DesignOmission, DesignPage, DesignPosition, DesignScreen, DesignSection, DesignState,
+    DesignThing, DesignVersionChanges, DesignWords, NewArtifactAttempt, WordsRefused,
 };
 pub use artifacts::{
     Artifact, ArtifactAcceptance, ArtifactAvailability, ArtifactCleanup, ArtifactCleanupStatus,
@@ -57,9 +57,10 @@ pub use artifacts::{
     MissingArtifactMember, NewArtifact, NewArtifactMember,
 };
 pub use artifacts::{
-    DesignAnswer, DesignCommand, DesignComment, DesignFault, DesignFaultKind, DesignLook,
-    DesignLookPages, DesignLookScreen, DesignLooked, DesignOpened, DesignOutcome, DesignReplied,
-    DesignSaved, DesignScreenFile, DesignSeen, DesignVersion, DrawnPage, design_faults,
+    DESIGN_TOOL, DesignAnswer, DesignAsked, DesignCommand, DesignComment, DesignFault,
+    DesignFaultKind, DesignLook, DesignLookPages, DesignLookScreen, DesignLooked, DesignOpened,
+    DesignOutcome, DesignPartFound, DesignPartPage, DesignReplied, DesignSaved, DesignScreenFile,
+    DesignSeen, DesignVersion, DrawnPage, design_faults, design_part,
 };
 pub use artifacts::{DesignCopy, DesignCopySkip, has_design_copy};
 pub use office::{
@@ -135,6 +136,7 @@ pub use participation::{
 };
 mod design_answerers;
 mod design_messages;
+mod design_questions;
 mod design_waiting;
 mod documents;
 mod note_links;
@@ -148,8 +150,10 @@ mod whiteboards;
 pub use design_answerers::{DesignAnswerers, DesignAway, DesignChatAnswerer};
 pub use design_messages::{
     DesignChangedScreen, DesignChanges, DesignLooking, DesignMention, DesignPurpose, DesignRequest,
-    DesignRequestComment, DesignRequestResult, DesignRequests, DesignSentLine,
+    DesignRequestComment, DesignRequestResult, DesignRequests, DesignSentLine, DesignWork,
+    DesignWorkJob,
 };
+pub use design_questions::DesignQuestion;
 pub use design_waiting::{DesignDraft, DesignSending, DesignSpot, DesignWaiting};
 pub use documents::{
     Document, DocumentInstructionProject, DocumentPatch, DocumentPlanContext, DocumentSearchResult,

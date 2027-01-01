@@ -127,6 +127,9 @@ pub struct DesignSendInput {
     /// What was in front of the person, with words and no comments.
     #[serde(default)]
     pub looking: Option<DesignLooking>,
+    /// The design question that `words` answer.
+    #[serde(default)]
+    pub answers: Option<String>,
     /// The harness's last choices on this computer, for a new Chat.
     #[serde(default)]
     pub model: Option<String>,
@@ -199,6 +202,7 @@ impl Chats {
             agent_id: input.agent_id.filter(|_| input.chat_id.is_none()),
             words: input.words,
             looking: input.looking,
+            answers: input.answers,
         };
         let chats = Arc::clone(self);
         match input.chat_id {
@@ -218,7 +222,8 @@ impl Chats {
                     &chat_id,
                     &input.request_id,
                     &words,
-                    SendMode::Auto,
+                    // A request made during work waits as "Next".
+                    SendMode::AfterTurn,
                     Vec::new(),
                     Vec::new(),
                 )

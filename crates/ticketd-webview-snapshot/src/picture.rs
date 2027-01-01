@@ -35,6 +35,8 @@ pub struct Shot {
     /// The width of the picture in pixels. Its height follows the viewport.
     pub width: u32,
     pub dark: bool,
+    /// A question for the drawn page of a look, in place of what is wrong with it.
+    pub read: Option<String>,
 }
 
 /// A picture, and what the page said about itself as it was taken.
@@ -145,7 +147,12 @@ impl<R: Runtime> PictureWindow<R> {
         self.draw(shot).await?;
         // A page that will not say keeps its picture.
         let report = self
-            .ask("window.__ticketdFaults?.() ?? null", ANSWER_TIMEOUT)
+            .ask(
+                shot.read
+                    .as_deref()
+                    .unwrap_or("window.__ticketdFaults?.() ?? null"),
+                ANSWER_TIMEOUT,
+            )
             .await?
             .unwrap_or_default();
         let png = self.snapshot(shot).await?;

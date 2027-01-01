@@ -61,7 +61,7 @@ export function WhoAnswers({
           variant="ghost"
           size="control"
           data-who=""
-          disabled={!found}
+          disabled={!found || !!send.working}
           aria-label={
             row && !note?.checked
               ? `Sending to ${row.name}. Choose who answers`

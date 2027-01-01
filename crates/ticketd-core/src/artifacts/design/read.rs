@@ -734,5 +734,6 @@ pub(super) fn read(
         sections,
         notes,
         omitted: reader.omitted,
+        missing: None,
     })
 }

@@ -6,7 +6,6 @@ import {
   lanesOf,
   matchDestination,
   playReducer,
-  previousStep,
 } from "./design-model";
 
 const at = (hash: string) => ({ file: "index.html", query: "", hash });
@@ -60,32 +59,31 @@ const design: ArtifactDesign = {
   notes: [],
   omitted: [],
 };
-const reduce = playReducer(design);
+const order = ["bag", "payment", "declined", "receipt"];
+const reduce = playReducer(design, order);
 const play = (from: string | null, flow: string | null = null) =>
   reduce(null, { type: "play", from, flow })!;
 
 describe("a played Design", () => {
-  it("plays from the flow's start, follows the prototype, goes back and restarts", () => {
-    let state = play(null);
-    expect(state.selected).toBe("bag");
+  it("follows the prototype where it leads and goes back the way it came", () => {
+    let state = play("bag");
     state = reduce(state, { type: "reached", id: "payment" })!;
     state = reduce(state, { type: "reached", id: "receipt" })!;
-    expect(previousStep(design, state)).toBe("payment");
     state = reduce(state, { type: "back" })!;
-    expect(state.selected).toBe("payment");
-    state = reduce(state, { type: "restart" })!;
-    expect(state).toMatchObject({ selected: "bag", history: [] });
+    expect(state.id).toBe("payment");
+    state = reduce(state, { type: "back" })!;
+    expect(state.id).toBe("bag");
     expect(reduce(state, { type: "stop" })).toBeNull();
   });
 
   it("plays from the screen you are at, in the flow that holds it", () => {
     expect(play("declined")).toMatchObject({
-      selected: "declined",
+      id: "declined",
       flow: "failed",
     });
   });
 
-  it("offers no step back where a flow shows the screen twice", () => {
+  it("keeps the step where a flow shows a screen twice", () => {
     const twice = {
       ...design,
       flows: [
@@ -96,12 +94,22 @@ describe("a played Design", () => {
         },
       ],
     };
-    const state = playReducer(twice)(null, {
-      type: "play",
-      from: "payment",
-      flow: null,
-    })!;
-    expect(previousStep(twice, state)).toBeUndefined();
+    const reducer = playReducer(twice, order);
+    let state = reducer(null, { type: "play", from: null, flow: null })!;
+    for (let step = 0; step < 3; step++)
+      state = reducer(state, { type: "next" })!;
+    expect(state).toMatchObject({ id: "payment", at: 3 });
+    state = reducer(state, { type: "back" })!;
+    expect(state).toMatchObject({ id: "receipt", at: 2 });
+  });
+
+  it("returns to the screen last shown from a place that is no screen", () => {
+    let state = reduce(play("bag"), { type: "next" })!;
+    const shown = state.id;
+    state = reduce(state, { type: "away" })!;
+    expect(state.id).toBe(shown);
+    state = reduce(state, { type: "back" })!;
+    expect(state).toMatchObject({ id: shown, away: false });
   });
 });
 

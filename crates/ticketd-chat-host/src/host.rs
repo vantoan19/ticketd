@@ -214,6 +214,8 @@ pub enum SendMode {
     Auto,
     /// Save to the visible queue without steering.
     Queue,
+    /// Start a turn when idle; otherwise wait in the queue until the turn ends.
+    AfterTurn,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -422,6 +424,8 @@ pub struct ChatHost {
     inner: Arc<Inner>,
 }
 
+pub(crate) type FindCli = fn() -> Option<std::path::PathBuf>;
+
 /// What every Chat's supervisor last reported, for readers that have no view attached:
 /// the Chats list, the counts, and the checks before Quit or turning Chat off.
 pub(crate) struct Board {
@@ -533,6 +537,8 @@ struct Inner {
     persistence: Arc<crate::persistence::Persistence>,
     context: Option<ContextSource>,
     addressing: std::sync::OnceLock<AddressSource>,
+    /// How a session finds the `ticketd` program; unset means [`crate::cli::executable`].
+    find_cli: std::sync::OnceLock<FindCli>,
     board: Arc<Board>,
     adapters: HashMap<&'static str, Arc<dyn HarnessAdapter>>,
     monitor: Arc<HarnessMonitor>,
@@ -813,6 +819,13 @@ impl ChatHost {
 
     /// Starts the host. Stored state from an earlier process has no runtime behind it,
     /// so accepted history is replayed before reconciling lost contact.
+    /// Decides what a session finds as `ticketd`, so that a test never depends on
+    /// which programs happen to lie beside the test program.
+    #[cfg(test)]
+    pub(crate) fn set_find_cli(&self, find_cli: FindCli) {
+        let _ = self.inner.find_cli.set(find_cli);
+    }
+
     pub fn new(
         open_workspace: WorkspaceOpener,
         adapters: Vec<Arc<dyn HarnessAdapter>>,
@@ -942,6 +955,7 @@ impl ChatHost {
                 persistence,
                 context,
                 addressing: std::sync::OnceLock::new(),
+                find_cli: std::sync::OnceLock::new(),
                 board: Arc::new(Board::new()),
                 adapters: adapters
                     .into_iter()
@@ -1326,6 +1340,7 @@ impl ChatHost {
             scratchpad: None,
             ticketd_cli: None,
             taken_over: false,
+            design_tool: false,
         };
         let mut opened = adapter.open(request).await.map_err(HostError::Harness)?;
         let result = timeout(Duration::from_secs(30), async {
@@ -2268,6 +2283,12 @@ impl ChatHost {
             Sources {
                 context: self.inner.context.clone(),
                 addressing: self.inner.addressing.get().cloned(),
+                find_cli: self
+                    .inner
+                    .find_cli
+                    .get()
+                    .copied()
+                    .unwrap_or(crate::cli::executable),
             },
             self.inner.board.clone(),
             self.inner.monitor.clone(),

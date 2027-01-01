@@ -1,3 +1,4 @@
+import type { DesignMissing } from "@/lib/api/bindings/DesignMissing";
 /** What every screen on the canvas may ask for. It stays the same while you move. */
 import { createContext, type ReactNode } from "react";
 import type { Target } from "../CommentSurface";
@@ -30,6 +31,8 @@ export type CanvasActions = {
   /** Absent for work that has no pictures yet. */
   pictures: PictureSource | null;
   slots: CanvasSlots;
+  /** What screens of an imported canvas lack, by the screen's ID. */
+  missing?: ReadonlyMap<string, DesignMissing> | undefined;
   report: (id: string, picture: PictureReport) => void;
   open: (id: string) => void;
   play?: ((id: string) => void) | undefined;

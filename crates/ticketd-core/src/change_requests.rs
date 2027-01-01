@@ -236,7 +236,7 @@ pub(crate) fn instruction(target: &ChangeTarget) -> String {
                 "The person asks for one revision of the Artifact `{id}`, starting from version \
                  `{version_id}`. It is saved once, in this turn.\nFor a Design: run `ticketd \
                  design open {id}`, change the files in the folder it names, then save with \
-                 `ticketd design save {id}`. Only if that says ticketd cannot be reached, use \
+                 `ticketd design save {id}`. {hint} Only if that says ticketd cannot be reached, use \
                  `ticketd artifact attempt start --artifact {id} --expect {version_id}` and \
                  `ticketd artifact attempt finish`.\nFor any other type: read it with `ticketd \
                  artifact show {id} --version {version_id}`, then save the complete result with \
@@ -244,7 +244,8 @@ pub(crate) fn instruction(target: &ChangeTarget) -> String {
                  {version_id}` even if a newer version is current: your save is then kept aside \
                  for the person to decide.\nIf the saved Files already contain the change, save \
                  without changing them; no version is added. If you cannot make the change, say \
-                 why and save nothing."
+                 why and save nothing.",
+                hint = crate::artifacts::DESIGN_TOOL_HINT
             );
         }
     };

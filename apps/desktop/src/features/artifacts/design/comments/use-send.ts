@@ -14,6 +14,8 @@ import { describeFailure } from "@/lib/api/describe-failure";
 import type { DesignWaiting } from "@/lib/api/design-waiting";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { useDesignRequests } from "../../discussion/design-states";
+import { WorkContext, type WorkJob } from "../work/context";
+import { busy as atWork, phaseOf, shownJob } from "../work/phase";
 import { BesideChatContext } from "./beside";
 
 /** What a Send takes: not notes, and nothing gone or already on its way. */
@@ -57,6 +59,38 @@ function useAnswerers(artifactId: string | null, again: unknown) {
   return read?.id === artifactId ? read?.found : undefined;
 }
 
+/** How a chosen row is written into a Send: a Chat as it is, else a new one. */
+export function addressed(value: string, continues: string | null) {
+  const [kind, id] = value.split(/:(.*)/s) as [string, string];
+  const pick = kind === "harness" ? rememberedPick(id) : null;
+  return {
+    chat_id: kind === "chat" ? id : null,
+    agent_id: kind === "agent" ? id : null,
+    ...(kind === "harness" && { harness_id: id }),
+    ...(kind !== "chat" && { continues }),
+    ...(pick?.model && { model: pick.model }),
+    ...(pick?.effort && { effort: pick.effort }),
+    ...(pick?.permission && { permission: pick.permission }),
+  };
+}
+
+/** The Chat at work on this Design, as a row of the list. It takes what is sent. */
+function workingRow(job: WorkJob, list: Answerer[]): Answerer {
+  const value = CHAT + job.chat_id;
+  return {
+    ...(list.find((each) => each.value === value) ?? {
+      value,
+      kind: "chat",
+      name: job.name,
+      about: "",
+      harness: job.chat?.harness.id ?? "",
+      agent_id: job.agent_id,
+      uses: null,
+    }),
+    off: null,
+  };
+}
+
 /** Who is asked unless the person picks: core's choice, else a harness in a new Chat. */
 function usual(found: DesignAnswerers): Answerer | null {
   if (found.default)
@@ -81,11 +115,24 @@ export function useSend(artifactId: string | null, versionId: string) {
   const list = found?.list ?? [];
   const stored = kept(artifactId);
   // A choice made just now holds even when it is gone: nothing goes elsewhere unsaid.
-  const row = picked
+  const asked = picked
     ? (list.find((each) => each.value === picked) ?? null)
     : (list.find((each) => each.value === stored) ??
       (found ? usual(found) : null));
-  const chosen = beside ? CHAT + beside : row && !row.off ? row.value : null;
+  // While an Agent works it cannot change hands: what is sent waits for that Chat.
+  const jobs = useContext(WorkContext)?.jobs ?? [];
+  const working = shownJob(
+    jobs.filter((job) => atWork(phaseOf(job))),
+    beside,
+  );
+  const row = working ? workingRow(working, list) : asked;
+  const chosen = working
+    ? CHAT + working.chat_id
+    : beside
+      ? CHAT + beside
+      : row && !row.off
+        ? row.value
+        : null;
   // A retry of the same Send keeps its request, so it is not sent twice.
   const request = useRef<{ key: string; id: string } | null>(null);
   const sending = useRef(false);
@@ -103,11 +150,9 @@ export function useSend(artifactId: string | null, versionId: string) {
   ) => {
     if (!artifactId || !chosen || sending.current) return false;
     if (!ids.length && !words) return false;
-    const [kind, id] = chosen.split(/:(.*)/s) as [string, string];
     const same = JSON.stringify([versionId, ids, chosen, words ?? null]);
     if (request.current?.key !== same)
       request.current = { key: same, id: crypto.randomUUID() };
-    const pick = kind === "harness" ? rememberedPick(id) : null;
     sending.current = true;
     setBusy(true);
     try {
@@ -116,22 +161,14 @@ export function useSend(artifactId: string | null, versionId: string) {
         artifact_id: artifactId,
         version_id: versionId,
         discussion_ids: ids,
-        chat_id: kind === "chat" ? id : null,
-        agent_id: kind === "agent" ? id : null,
-        ...(kind === "harness" && { harness_id: id }),
-        ...(kind !== "chat" && {
-          continues: found?.continues?.chat_id ?? null,
-        }),
+        ...addressed(chosen, found?.continues?.chat_id ?? null),
         ...(words && { words }),
         ...(looking && { looking }),
-        ...(pick?.model && { model: pick.model }),
-        ...(pick?.effort && { effort: pick.effort }),
-        ...(pick?.permission && { permission: pick.permission }),
       });
       request.current = null;
       setWhy(null);
       // The new Chat answers from now on, not one more new one.
-      if (!beside && kind !== "chat") choose(CHAT + done.chat_id);
+      if (!beside && !chosen.startsWith(CHAT)) choose(CHAT + done.chat_id);
       return true;
     } catch (error) {
       setWhy(describeFailure(error, "send this", { readable: true }).sentence);
@@ -148,6 +185,8 @@ export function useSend(artifactId: string | null, versionId: string) {
     row,
     /** Who a Send goes to; none while that is not known or cannot answer. */
     chosen,
+    /** The job under way, whose Chat takes what is sent. */
+    working,
     choose,
     menu,
     setMenu,

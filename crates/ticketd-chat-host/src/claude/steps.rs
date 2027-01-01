@@ -23,6 +23,9 @@ pub(crate) fn read_patches(input: &str) -> Vec<ChatFilePatch> {
     recorded(input).into_iter().collect()
 }
 
+/// The Design tool as Claude Code names a tool of a server (ADR 0081).
+pub(super) const DESIGN_CALL: &str = "mcp__ticketd_design__ticketd_design";
+
 /// Reads one Claude Code tool call from current or saved history.
 pub fn read_claude_steps(mut evidence: ToolEvidence<'_>) -> Vec<ToolStep> {
     let needs_input = evidence.state == ChatToolState::Failed
@@ -40,6 +43,7 @@ pub fn read_claude_steps(mut evidence: ToolEvidence<'_>) -> Vec<ToolStep> {
                 | "Write"
                 | "WebSearch"
                 | "WebFetch"
+                | DESIGN_CALL
         );
     let input = if needs_input {
         serde_json::from_str::<Value>(evidence.input).ok()
@@ -159,6 +163,14 @@ pub fn read_claude_steps(mut evidence: ToolEvidence<'_>) -> Vec<ToolStep> {
             counts: LineCounts::default(),
         }
         .into(),
+        // Shown as the command the Agent asked for.
+        DESIGN_CALL if let Some(arguments) = value("arguments").and_then(Value::as_array) => {
+            let words: Vec<&str> = arguments.iter().filter_map(Value::as_str).collect();
+            StepAction::Other {
+                name: format!("ticketd design {}", words.join(" ")),
+            }
+            .into()
+        }
         name => StepAction::Other {
             name: name.to_owned(),
         }

@@ -424,6 +424,9 @@ export function bridgeDefault(
       };
     case "first_agent_update":
       return null;
+    // Today lists the Designs that wait for an answer.
+    case "design_questions_open":
+      return [];
     case "find_ticket_rows":
       return args?.withContinuation ? { rows: [], next_offset: null } : [];
     case "check_cli":

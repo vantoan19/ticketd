@@ -19,7 +19,10 @@ export type DesignPreview =
       /** The version this is the list of. */
       versionId: string;
       status: ArtifactDesignStatus;
-      /** Only a version with a usable list of screens opens a preview, a moment later. */
+      /**
+       * Only a version with a usable list of screens opens a preview, a moment
+       * later; with `onePage`, one without a list does too, if it can.
+       */
       session: HtmlPreviewSession | null;
     };
 
@@ -42,6 +45,8 @@ export function useDesignPreview(
   /** None while there is no version to read. */
   versionId: string | null,
   rested = versionId,
+  /** The version may be a single page without a list. */
+  onePage = false,
 ) {
   const [attempt, setAttempt] = useState(0);
   const key = `${artifactId}/${versionId}/${attempt}`;
@@ -55,6 +60,8 @@ export function useDesignPreview(
     key: string;
     session: HtmlPreviewSession;
   }>();
+  /** The single page that could not be opened as a screen. */
+  const [refused, setRefused] = useState<string>();
   const kept = useRef<ReturnType<typeof keepPreviewAlive>>(undefined);
   // A removed File ends its preview, so ask as soon as anything changed.
   useOnWorkspaceChange(() => kept.current?.check());
@@ -77,12 +84,14 @@ export function useDesignPreview(
   }, [artifactId, versionId, key]);
 
   // Set once the version's screens are up and it is the one come to rest at.
+  const found =
+    loaded?.key === key && loaded.value.state === "open"
+      ? loaded.value.status
+      : null;
+  const alone = onePage && found?.status === "none";
   const toOpen =
-    loaded?.key === key &&
     rested === versionId &&
-    loaded.value.state === "open" &&
-    loaded.value.status.status === "ready" &&
-    loaded.value.status.design.screens.length > 0
+    (alone || (found?.status === "ready" && found.design.screens.length > 0))
       ? key
       : null;
   useEffect(() => {
@@ -122,24 +131,32 @@ export function useDesignPreview(
       });
       setOpened({ key: toOpen, session });
     };
-    open().catch((error: unknown) => fail(error));
+    open().catch((error: unknown) => {
+      // Without a preview a single page stays the ordinary one.
+      if (alone && !cancelled) setRefused(toOpen);
+      else fail(error);
+    });
     return () => {
       cancelled = true;
       release();
       setOpened(undefined);
     };
-  }, [artifactId, versionId, toOpen]);
+  }, [artifactId, versionId, toOpen, alone]);
 
   let preview: DesignPreview = { state: "loading" };
   if (loaded?.artifactId === artifactId) {
     const { value } = loaded;
     // A failure of another version or try says nothing about this one.
-    if (value.state === "open")
-      preview = {
-        ...value,
-        session: opened?.key === key ? opened.session : null,
-      };
-    else if (loaded.key === key) preview = value;
+    if (value.state === "open") {
+      const session = opened?.key === key ? opened.session : null;
+      // A single page is shown as one screen or not at all, so it waits.
+      const waits =
+        onePage &&
+        value.status.status === "none" &&
+        !session &&
+        refused !== loaded.key;
+      if (!waits) preview = { ...value, session };
+    } else if (loaded.key === key) preview = value;
   }
   return { preview, retry: () => setAttempt((count) => count + 1) };
 }
