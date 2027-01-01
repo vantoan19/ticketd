@@ -512,3 +512,32 @@ fn a_guest_resumes_only_in_its_original_codex_account() {
         "one session per account despite the same native ID"
     );
 }
+
+#[test]
+fn a_cross_harness_handoff_does_not_resume_an_unbound_system_codex_guest() {
+    let mut t = team();
+    let switch = |harness: &str| HandoverTo {
+        harness: Some(harness.into()),
+        ..HandoverTo::default()
+    };
+    t.moved(switch("codex"));
+    let guest = t.f.security.clone();
+    t.f.workspace
+        .update_agent(&guest, runs(AgentHarness::Codex, "codex-guest"))
+        .unwrap();
+    t.f.said(Some(&guest), "Guest before the account change", "guest-a");
+    let participant = t.f.workspace.chat_participant(&t.f.chat).unwrap().unwrap();
+    let resume = |t: &Team| t.f.workspace.chat(&t.f.chat).unwrap().native_session_id;
+    assert_eq!(resume(&t).as_deref(), Some("guest-a"));
+
+    t.f.said(None, "Return to plain Chat", "codex-owner");
+    t.moved(switch("claude-code"));
+    // No profile links either system Codex session to the same login.
+    t.moved(switch("codex"));
+    assert_eq!(resume(&t).as_deref(), Some("session-3"));
+
+    t.f.workspace
+        .set_chat_participant(&t.f.chat, Some(&participant))
+        .unwrap();
+    assert_eq!(resume(&t), None);
+}
