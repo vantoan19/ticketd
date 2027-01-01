@@ -145,7 +145,8 @@ fn the_first_edit_by_hand_on_an_imported_canvas_converts_it() {
     workspace
         .keep_design_hand(&design.id, &version, vec![moved])
         .unwrap();
-    let address = "body > x-dc:nth-of-type(1) > button:nth-of-type(1)";
+    // As the running page names it: ticketd's script puts a `div` where `x-dc` was.
+    let address = "body > div:nth-of-type(1) > button:nth-of-type(1)";
     let DesignWords::Editable { file, digest, .. } = workspace
         .design_words(&design.id, &version, "Pay", "Pay now", address)
         .unwrap()
