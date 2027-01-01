@@ -1788,3 +1788,30 @@ describe("a comment on an earlier version", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
+
+describe("a key belongs to the canvas it was pressed on", () => {
+  const ctrlEnter = (at: Element) =>
+    fireEvent.keyDown(at, { key: "Enter", ctrlKey: true });
+
+  it("sends nothing of a Design from another canvas, or while it is out of sight", async () => {
+    const at = backend([waits({})]);
+    mocked = true;
+    open(marks());
+    await screen.findByRole("button", { name: "1 comment" });
+    await screen.findByRole("button", { name: /^Sending to Bag page/ });
+    const mine = document.querySelector(".design-viewer")!;
+    const other = document.body.appendChild(document.createElement("div"));
+    other.className = "design-viewer";
+
+    ctrlEnter(other);
+    mine.parentElement!.setAttribute("hidden", "");
+    ctrlEnter(mine);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(at.sent("design_send")).toEqual([]);
+
+    mine.parentElement!.removeAttribute("hidden");
+    ctrlEnter(mine);
+    await waitFor(() => expect(at.sent("design_send")).toHaveLength(1));
+    other.remove();
+  });
+});

@@ -55,6 +55,7 @@ function Box({
   useEffect(() => {
     if (target) goTo.current?.(target);
   }, [target]);
+  const [element, setElement] = useState<HTMLDivElement | null>(null);
   // A press anywhere else on the canvas closes the box; its words wait.
   useEffect(() => {
     const press = (event: PointerEvent) => {
@@ -63,18 +64,18 @@ function Box({
         target.closest("[data-box-part], [data-radix-popper-content-wrapper]")
       )
         return;
-      if (target.closest(".design-viewer")) close();
+      const canvas = element?.closest(".design-viewer");
+      if (canvas && target.closest(".design-viewer") === canvas) close();
     };
     document.addEventListener("pointerdown", press, true);
     return () => document.removeEventListener("pointerdown", press, true);
-  }, [close]);
+  }, [close, element]);
 
   const { place, destination } = open;
   const part = boxOf(place, destination);
   const held = comments.waiting.find(
     (each) => each.discussion_id === open.start.discussion_id,
   );
-  const [element, setElement] = useState<HTMLDivElement | null>(null);
   const [pulling, setPulling] = useState(false);
   const area = !place.selector && place.words === "Area";
   // While an edge is pulled, the box stays where it was.

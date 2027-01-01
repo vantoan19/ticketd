@@ -96,15 +96,18 @@ export function FieldSlot() {
     const keys = (event: KeyboardEvent) => {
       if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
       const from = event.target instanceof Element ? event.target : null;
-      if (event.defaultPrevented || !from?.closest(".design-viewer")) return;
+      if (event.defaultPrevented || !viewer || !from) return;
+      // Another Design's canvas may be mounted beside this one, or behind it.
+      if (from.closest(".design-viewer") !== viewer) return;
+      if (viewer.closest("[inert], [hidden]")) return;
       if (from.closest("textarea, input, [data-box-part]")) return;
       event.preventDefault();
       void sendAll();
     };
     document.addEventListener("keydown", keys);
     return () => document.removeEventListener("keydown", keys);
-  }, [sendAll]);
-  const changes = useChangesLine();
+  }, [sendAll, viewer]);
+  const changes = useChangesLine(viewer);
   // One line says what happened: the first of these with something to say. A ticket writes its line as a hook in its own folder and adds it
   // at its place; every hook runs each time.
   const lines = [
