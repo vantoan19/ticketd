@@ -1073,7 +1073,13 @@ describe("a design question", () => {
   it("is answered by one of its ready answers above the field", async () => {
     const at = asking();
     open(marks());
-    fireEvent.click(await screen.findByRole("button", { name: "Yes, add it" }));
+    const yes = await screen.findByRole("button", { name: "Yes, add it" });
+    // Pressed with the keyboard: its button leaves with the question.
+    yes.focus();
+    fireEvent.click(yes);
+    expect(document.activeElement).toBe(
+      screen.getByRole("textbox", { name: "Ask" }),
+    );
     await waitFor(() => expect(at.sent("design_send")).toHaveLength(1));
     expect(at.sent("design_send")[0]).toMatchObject({
       send: {

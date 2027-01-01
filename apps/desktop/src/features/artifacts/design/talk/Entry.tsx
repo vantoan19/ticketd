@@ -10,6 +10,7 @@ import type {
   TalkQuestion,
 } from "@/lib/api/design-conversation";
 import type { AtWork } from "../../preview-discussion";
+import { keepFocusInField } from "../comments/focus";
 import { ReadyAnswers } from "../questions/QuestionAnswers";
 import { useTalkActions, whereIn } from "./actions";
 import { Shots } from "./Shots";
@@ -72,6 +73,7 @@ function Question({
         question={question}
         disabled={sent}
         onAnswer={(words) => {
+          keepFocusInField();
           setSent(true);
           void answer(question, words).then((went) => went || setSent(false));
         }}

@@ -11,6 +11,7 @@ import "@/features/chats/shared-notes.css";
 import { ChatQuestionCard } from "../questions/ChatQuestionCard";
 import { spokenQuestion, useDesignQuestions } from "../questions/use-questions";
 import { BesideChatContext, takeWithWords, type BesideDesign } from "./beside";
+import { keepFocusInField } from "./focus";
 import { sendingWords } from "./part";
 import { savesFirst } from "./saves-first";
 import { toSend, useSend } from "./use-send";
@@ -99,7 +100,10 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
     <ChatQuestionCard
       question={asked}
       disabled={send.busy}
-      onAnswer={(words) => void answer(words)}
+      onAnswer={(words) => {
+        keepFocusInField();
+        void answer(words);
+      }}
     />
   );
   if (!waiting.length && !removed)
