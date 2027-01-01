@@ -63,8 +63,8 @@ const element = (
   width: 10,
   height: 10,
 });
-const place = (selector: string | null, named: string) =>
-  ({ selector, words: named }) as DesignPlace;
+const place = (selector: string | null, named: string, control = true) =>
+  ({ selector, words: named, control }) as DesignPlace;
 
 describe("the part a pin was made on", () => {
   const there = [
@@ -77,6 +77,38 @@ describe("the part a pin was made on", () => {
       partFor(place("main > button:nth-of-type(1)", "Pay button"), there)?.x,
     ).toBe(1);
     expect(partFor(place("gone", "Back button"), there)?.x).toBe(2);
+  });
+
+  it("stays when only its words were changed", () => {
+    const after = [
+      element("main > button:nth-of-type(1)", "Pay $76 button", 1),
+      element("main > button:nth-of-type(2)", "Back button", 2),
+    ];
+    expect(
+      partFor(place("main > button:nth-of-type(1)", "Pay button"), after)?.x,
+    ).toBe(1);
+  });
+
+  it("follows its words when a list changed its order", () => {
+    const after = [
+      element("ul > li:nth-of-type(1)", "Delivery button", 2),
+      element("ul > li:nth-of-type(2)", "Payment button", 1),
+    ];
+    expect(
+      partFor(place("ul > li:nth-of-type(1)", "Payment button"), after)?.x,
+    ).toBe(1);
+  });
+
+  it("stays behind when another kind of part took its address", () => {
+    const after = [element("main > button:nth-of-type(1)", "Email field")];
+    expect(
+      partFor(place("main > button:nth-of-type(1)", "Pay button"), after),
+    ).toBeNull();
+    const heading = [element("p:nth-of-type(1)", "Title “Total”")];
+    heading[0]!.control = false;
+    expect(
+      partFor(place("p:nth-of-type(1)", "“Total”", false), heading),
+    ).toBeNull();
   });
 
   it("is not guessed when none or several fit, or when the pin names no words", () => {

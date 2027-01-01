@@ -56,6 +56,7 @@ export function clusterPins(pins: PlaceMark[], screen: Size, zoom: number) {
       items,
       waits,
       fresh: marks.some((mark) => mark.fresh),
+      working: marks.some((mark) => mark.working),
       current: marks.some((mark) => mark.current),
       asker: marks.length === 1 ? first.asker : undefined,
       text: count > 1 ? count : first.number,

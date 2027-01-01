@@ -2,7 +2,7 @@
  * The one line above the field. Every ticket that has something to say there
  * draws it with this, and FieldSlot chooses which one stands.
  */
-import type { ReactNode } from "react";
+import type { HTMLAttributes, ReactNode } from "react";
 
 export function FieldLine({
   mark,
@@ -10,6 +10,7 @@ export function FieldLine({
   actions,
   wrap,
   short,
+  hold,
 }: {
   /** A harness's mark, an Agent's face or an icon. */
   mark?: ReactNode;
@@ -21,9 +22,12 @@ export function FieldLine({
   wrap?: boolean;
   /** Only as wide as what it says, with its words cut short. */
   short?: boolean;
+  /** What keeps a line that leaves by itself while somebody is at it. */
+  hold?: HTMLAttributes<HTMLDivElement>;
 }) {
   return (
     <div
+      {...hold}
       role="status"
       className="design-line"
       data-wrap={wrap || undefined}

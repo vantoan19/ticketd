@@ -1,8 +1,10 @@
 /** What the box and the field share. It changes with comments, never with a move. */
+import type { FileLocator } from "@/lib/api/discussions";
 import { createContext } from "react";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import type { DesignWaiting } from "@/lib/api/design-waiting";
 import type { DesignQuestion } from "@/lib/api/design-questions";
+import type { DesignHeldComment } from "@/lib/api/design-requests";
 import type { Destination } from "../design-model";
 import type { DraftStart } from "./use-draft";
 import type { DesignPlace } from "../design-comments";
@@ -26,11 +28,15 @@ export type OpenBox = {
 
 export type CanvasComments = {
   artifactId: string;
+  /** The version on screen. */
+  versionId: string;
   /** The list of screens on the canvas. */
   design: ArtifactDesign | null;
   /** Null where nothing can be sent: an older or unfinished version. */
   writable: boolean;
   waiting: DesignWaiting[];
+  /** Comments of a request that ended without a result; they go with the next Send. */
+  held: DesignHeldComment[];
   open: OpenBox | null;
   send: Send;
   /** What Agents ask about this Design, answered or not. */
@@ -38,10 +44,17 @@ export type CanvasComments = {
   /** Answers one; true once the words are away. */
   answer: (question: DesignQuestion, words: string) => Promise<boolean>;
   removed: DesignWaiting | null;
+  /** The chance to undo has passed. */
+  forget: () => void;
   /** Reads what waits again. */
   reload: () => void;
   /** Opens what a pin stands for: a comment that waits, or what was said. */
-  openPin: (discussionId: string, travel?: boolean) => boolean;
+  openPin: (
+    discussionId: string,
+    travel?: boolean,
+    /** Where it is, for a comment with no pin here. */
+    at?: FileLocator,
+  ) => boolean;
   /** The comments behind one pin, while their list is open. */
   listing: { items: PinItem[]; name: string | null } | null;
   list: (items: PinItem[]) => void;

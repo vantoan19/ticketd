@@ -2,6 +2,7 @@
 import { memo, useRef, useContext, useEffect, useState } from "react";
 import { useBackLayer } from "@/lib/back-layers";
 import { designWaiting } from "@/lib/api/design-waiting";
+import type { CommentState } from "../../discussion/design-states";
 import type { PlacedScreen } from "../canvas/arrange";
 import { CanvasContext } from "../canvas/canvas-context";
 import { CommentBox } from "./CommentBox";
@@ -13,6 +14,10 @@ import { useSeat } from "./use-seat";
 import { toSend } from "./use-send";
 import { ThreadBox } from "./ThreadBox";
 import { travel } from "./travel";
+
+/** What to say over a comment; the version on screen goes without saying. */
+const said = (state: CommentState | undefined, versionId: string) =>
+  state && state.answeredIn !== versionId ? state.words : null;
 
 function Box({
   comments,
@@ -114,7 +119,7 @@ function Box({
       waiting={others}
       replying={!!held}
       sending={held?.sending ?? null}
-      state={comments.states?.get(open.thread)?.words ?? null}
+      state={said(comments.states?.get(open.thread), comments.versionId)}
       old={comments.old}
       onAdd={() => void add()}
       onSend={() => void sendNow()}

@@ -20,6 +20,9 @@ const RECORD: &str = ".copy.json";
 /// The saved contents of a file that the folder holds differently.
 const SAVED: &str = ".saved";
 const FILE_LIMIT: usize = 2_000;
+/// Why a file stays in the folder of a version that waits for the person.
+const WAITS: &str = "stays in your folder only, because the unfinished version waits for the \
+                     person's decision and takes nothing more";
 /// Files whose text may name another file of the Design.
 const NAMING: [&str; 5] = ["html", "htm", "css", "js", "json"];
 /// New files of these kinds are part of the Design once a page names them.
@@ -137,6 +140,32 @@ fn read_copy_record(scratchpad: &Path, key: &str) -> Option<Record> {
         return None;
     }
     serde_json::from_slice(&fs::read(path).ok()?).ok()
+}
+
+/// The Designs and New Designs a scratchpad keeps a record of, readable or not.
+fn copy_keys(scratchpad: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(scratchpad) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let key = name.to_str()?.strip_prefix(PREFIX)?.strip_suffix(RECORD)?;
+            Some(key.to_owned())
+        })
+        .collect()
+}
+
+/// Whether the Agent left anything of its own in a copy.
+fn holds_files(folder: &Path) -> bool {
+    fs::read_dir(folder).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            !name.starts_with('.') && !name.ends_with(SAVED)
+        })
+    })
 }
 
 /// Put `bytes` at `folder/name`, replacing a link itself and never writing through one.
@@ -341,6 +370,9 @@ impl Workspace {
         }
         fs::create_dir_all(&folder)?;
         let _files = self.attachment_backup_lock()?;
+        let mut kept = read_copy_record(scratchpad, artifact_id).unwrap_or_default();
+        kept.attempt = String::new();
+        kept.disputed.clear();
         if let Some(converted) = self.converted_canvas(version)? {
             // Only what is not there yet: the folder may hold the Agent's own words.
             let list = (ARTIFACT_DESIGN_MEMBER.to_owned(), "list", converted.list);
@@ -348,12 +380,14 @@ impl Workspace {
                 if fs::symlink_metadata(folder.join(&name)).is_err() {
                     put(&folder, &name, &mut bytes.as_slice())?;
                 }
+                let digest = backup_archive::digest(&mut bytes.as_slice())?;
+                if path_digest(&folder.join(&name)).as_ref() == Some(&digest) {
+                    kept.files.insert(name, digest);
+                }
             }
+            write_record(scratchpad, artifact_id, &kept)?;
             return Ok((folder, None));
         }
-        let mut kept = read_copy_record(scratchpad, artifact_id).unwrap_or_default();
-        kept.attempt = String::new();
-        kept.disputed.clear();
         let mut left = Vec::new();
         for member in &version.members {
             let path = folder.join(&member.name);
@@ -394,15 +428,26 @@ impl Workspace {
         Ok((folder, note))
     }
 
+    /// The digests of the Files of current, by name; none where there is no such Artifact.
+    fn current_digests(&self, artifact_id: &str) -> BTreeMap<String, String> {
+        self.artifact(artifact_id, None)
+            .map_or_else(|_| Vec::new(), |artifact| artifact.version.members)
+            .into_iter()
+            .map(|member| (member.name, member.sha256))
+            .collect()
+    }
+
     /// Whether a file that ticketd put into the folder, or took from it, is different
-    /// there now.
+    /// there now, from then and from current.
     pub(super) fn design_folder_changed(&self, scratchpad: &Path, artifact_id: &str) -> bool {
         let folder = copy_folder(scratchpad, artifact_id);
+        let current = self.current_digests(artifact_id);
         fs::symlink_metadata(&folder).is_ok_and(|found| found.is_dir())
             && read_copy_record(scratchpad, artifact_id).is_some_and(|kept| {
-                kept.files
-                    .iter()
-                    .any(|(name, digest)| path_digest(&folder.join(name)).as_ref() != Some(digest))
+                kept.files.iter().any(|(name, digest)| {
+                    let found = path_digest(&folder.join(name));
+                    found.as_ref() != Some(digest) && found.as_ref() != current.get(name)
+                })
             })
     }
 
@@ -421,10 +466,13 @@ impl Workspace {
         {
             return Ok(());
         }
-        // A new Design with no screen handed over leaves no trace; any other attempt
-        // that creates an Artifact is the Agent's to keep.
+        // A new Design with no screen handed over leaves no trace, unless its folder
+        // holds a list or pages: the next `open --new` goes on with those. Any other
+        // attempt that creates an Artifact is the Agent's to keep.
         if record.attempt.artifact_id.is_none() {
-            if !crate::design_messages::is_new_attempt(&self.connection, &copy.attempt_id)? {
+            if holds_files(&copy.folder)
+                || !crate::design_messages::is_new_attempt(&self.connection, &copy.attempt_id)?
+            {
                 return Ok(());
             }
         } else {
@@ -467,6 +515,23 @@ impl Workspace {
         Ok(())
     }
 
+    /// What the Agent is told about files it changed for a version that now waits for the
+    /// person, before its folder is used for something else.
+    pub(super) fn left_with_the_person(
+        &mut self,
+        key: &str,
+        scratchpad: &Path,
+    ) -> Result<Option<String>, Error> {
+        let Some(kept) = read_copy_record(scratchpad, key) else {
+            return Ok(None);
+        };
+        if !revisions::waits_on(&self.connection, &kept.attempt)? {
+            return Ok(None);
+        }
+        let copy = self.take_over_design_copy(&kept.attempt, scratchpad, &[])?;
+        Ok((!copy.skipped.is_empty()).then_some(copy.note))
+    }
+
     /// Fill, or fill again, the working copy of one unfinished Design attempt in an
     /// Agent's scratchpad. What the folder holds that is not saved is saved first, and
     /// no file the Agent changed is overwritten. No version is made.
@@ -481,6 +546,7 @@ impl Workspace {
             return Err(invalid("only a Design has a working copy"));
         }
         let key = key(&record.attempt).to_owned();
+        let left = self.left_with_the_person(&key, scratchpad)?;
         // What another attempt on this Design left in the folder stays with that one.
         if let Some(other) = read_copy_record(scratchpad, &key)
             && other.attempt != attempt_id
@@ -558,11 +624,41 @@ impl Workspace {
         write_record(scratchpad, &key, &kept)?;
         copy.folder = folder;
         copy.note = told(&copy);
+        if let Some(left) = left {
+            copy.note = format!("{left} {}", copy.note).trim_end().to_owned();
+        }
         Ok(copy)
     }
 
-    /// Refuse where the folder is filled from another unfinished version: nothing reads it
-    /// for this one, so going on would leave what the Agent changed out, unsaid.
+    /// The unfinished version that reading a Design goes by: one that starts from current,
+    /// or else the one this Chat's folder is filled from. Never another older one, whose
+    /// work a later save has passed.
+    pub(super) fn read_attempt(
+        &self,
+        artifact_id: &str,
+        chat_id: &str,
+        scratchpad: &Path,
+    ) -> Result<Option<ArtifactAttempt>, Error> {
+        let current = self.artifact(artifact_id, None)?.current_version_id;
+        if let Some(attempt) = self.working_attempt(artifact_id, chat_id, Some(&current))? {
+            return Ok(Some(attempt));
+        }
+        let Some(kept) = read_copy_record(scratchpad, artifact_id) else {
+            return Ok(None);
+        };
+        for attempt in self.artifact_attempts(Some(artifact_id))? {
+            if attempt.id == kept.attempt
+                && attempt.chat_id.as_deref() == Some(chat_id)
+                && !revisions::waits_on(&self.connection, &attempt.id)?
+            {
+                return Ok(Some(attempt));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Refuse where the folder is filled from another version that is unfinished, or holds
+    /// changes since: nothing reads it for this one, so going on would leave them out, unsaid.
     pub(super) fn require_own_copy(
         &self,
         attempt_id: &str,
@@ -571,7 +667,12 @@ impl Workspace {
         let record = read_record(&self.connection, attempt_id)?;
         let key = key(&record.attempt);
         let another = read_copy_record(scratchpad, key)
-            .is_some_and(|kept| !kept.attempt.is_empty() && kept.attempt != attempt_id);
+            .filter(|kept| !kept.attempt.is_empty() && kept.attempt != attempt_id)
+            .is_some_and(|kept| {
+                read_record(&self.connection, &kept.attempt)
+                    .is_ok_and(|other| other.attempt.state != ArtifactAttemptState::Finished)
+                    || self.design_folder_changed(scratchpad, key)
+            });
         if another && copy_folder(scratchpad, key).is_dir() {
             return Err(invalid(format!(
                 "the folder holds another unfinished version; run `ticketd design open {key}`. \
@@ -627,6 +728,20 @@ impl Workspace {
         let staging = TempDir::new()?;
         let mut scan = scan(&folder, staging.path(), self.attachment_upload_limit()?)?;
         copy.skipped = std::mem::take(&mut scan.skipped);
+
+        // A version that waits is the person's: they choose what they have seen.
+        if revisions::waits_on(&self.connection, attempt_id)? {
+            let changed = scan.files.iter().filter(|(name, found)| {
+                let found = Some(&found.sha256);
+                saved.get(name.as_str()).map(|member| &member.sha256) != found
+                    && kept.files.get(*name) != found
+                    && kept.ignored.get(*name) != found
+            });
+            copy.skipped
+                .extend(changed.map(|(name, _)| skip(name, WAITS)));
+            copy.note = told(&copy);
+            return Ok(copy);
+        }
 
         // Only the Agent's change: not what is saved already, not what is only behind,
         // and not a difference, which the files below report.
@@ -911,18 +1026,13 @@ impl Workspace {
 
     /// The attempts that have a working copy in this scratchpad and can still take work.
     fn design_copies(&self, scratchpad: &Path) -> Vec<(String, Record)> {
-        let Ok(entries) = fs::read_dir(scratchpad) else {
-            return Vec::new();
-        };
-        entries
-            .flatten()
-            .filter_map(|entry| {
-                let name = entry.file_name();
-                let key = name.to_str()?.strip_prefix(PREFIX)?.strip_suffix(RECORD)?;
-                let record = read_copy_record(scratchpad, key)?;
+        copy_keys(scratchpad)
+            .into_iter()
+            .filter_map(|key| {
+                let record = read_copy_record(scratchpad, &key)?;
                 let attempt = read_record(&self.connection, &record.attempt).ok()?.attempt;
                 (attempt.state != ArtifactAttemptState::Finished && self::key(&attempt) == key)
-                    .then(|| (key.to_owned(), record))
+                    .then_some((key, record))
             })
             .collect()
     }
@@ -944,9 +1054,19 @@ impl Workspace {
         }
     }
 
-    /// Whether a working copy holds something that is saved nowhere else.
+    /// Whether a working copy holds something that is saved nowhere else, whatever became
+    /// of the version it was filled from.
     pub fn design_copies_hold_unsaved_work(&self, scratchpad: &Path) -> bool {
-        self.design_copies(scratchpad).iter().any(|(key, record)| {
+        copy_keys(scratchpad).iter().any(|key| {
+            // A record that cannot be read vouches for no file.
+            let record = read_copy_record(scratchpad, key).unwrap_or_default();
+            let current = self.current_digests(key);
+            // Before a New Design has a screen, what ticketd does not know is its work.
+            let unmade = read_record(&self.connection, &record.attempt).is_ok_and(|found| {
+                found.attempt.artifact_id.is_none()
+                    && found.attempt.state != ArtifactAttemptState::Finished
+                    && found.attempt.done == 0
+            });
             let Ok(entries) = fs::read_dir(copy_folder(scratchpad, key)) else {
                 // Cleared already, or unreadable: then removing it could lose work.
                 return copy_folder(scratchpad, key).exists();
@@ -966,7 +1086,8 @@ impl Workspace {
                 found.is_none()
                     || record.disputed.contains_key(name)
                     || found.as_ref() != record.files.get(name)
-                        && found.as_ref() != record.ignored.get(name)
+                        && (unmade || found.as_ref() != record.ignored.get(name))
+                        && found.as_ref() != current.get(name)
             })
         })
     }

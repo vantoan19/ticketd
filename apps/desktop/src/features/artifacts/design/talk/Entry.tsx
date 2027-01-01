@@ -1,7 +1,7 @@
 /** One entry of the conversation. */
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { Square } from "@/lib/icons";
 import { ChatMarkdown } from "@/features/chats/ChatMarkdown";
 import type {
   TalkAnswer,
@@ -13,19 +13,28 @@ import type { AtWork } from "../../preview-discussion";
 import { keepFocusInField } from "../comments/focus";
 import { ReadyAnswers } from "../questions/QuestionAnswers";
 import { useTalkActions, whereIn } from "./actions";
+import { paragraphs, saysAlready } from "./screen-names";
+import { ScreenWords } from "./ScreenWords";
 import { Shots } from "./Shots";
 import { Mine, Pinned, Sign, TalkEvent, Theirs } from "./Voices";
 
 /** An Agent's words, drawn as the Chat draws them. */
 function Words({ chatId, source }: { chatId: string; source: string }) {
-  const { openChat } = useTalkActions();
-  return (
-    <ChatMarkdown
-      chatId={chatId}
-      folder=""
-      source={source}
-      onOpen={() => openChat(chatId, null)}
-    />
+  const { openChat, screens } = useTalkActions();
+  return paragraphs(source, screens).map((part, index) =>
+    part.plain ? (
+      <p className="talk-plain" key={index}>
+        <ScreenWords text={part.text} />
+      </p>
+    ) : (
+      <ChatMarkdown
+        key={index}
+        chatId={chatId}
+        folder=""
+        source={part.text}
+        onOpen={() => openChat(chatId, null)}
+      />
+    ),
   );
 }
 
@@ -54,9 +63,12 @@ export type Doing = (chatId: string) => ReturnType<AtWork["get"]>;
 function Question({
   question: told,
   current,
+  said = false,
 }: {
   question: TalkQuestion;
   current: string | null;
+  /** The words over it end with it, so only the answers follow. */
+  said?: boolean;
 }) {
   const { answer, questions } = useTalkActions();
   const question =
@@ -68,7 +80,11 @@ function Question({
       data-discussion={question.discussion_id}
       aria-current={current === question.discussion_id || undefined}
     >
-      <p>{question.question}</p>
+      {!said && (
+        <p>
+          <ScreenWords text={question.question} />
+        </p>
+      )}
       <ReadyAnswers
         question={question}
         disabled={sent}
@@ -114,7 +130,7 @@ function Answer({
               size="compact"
               onClick={now.stop}
             >
-              <DesktopIcon name="Square" size={14} />
+              <Square className="chat-stop-mark" fill="currentColor" />
               Stop
             </Button>
           </div>
@@ -124,13 +140,16 @@ function Answer({
   }
   const replies = message.pins.filter((pin) => pin.reply);
   const { text, change, question } = answer;
+  const said = !!text && !!question && saysAlready(text, question.question);
+  // Words about the change, or that end with the question, stand after the picture.
+  const after = said || replies.length > 0;
   if (!text && !change && !replies.length && !question) return null;
   return (
     <Theirs
       by={answer.by}
       agentId={answer.agent_id}
       harness={answer.harness}
-      at={null}
+      at={answer.at}
       onOpen={open}
     >
       {/* Said about a comment stands by its pin, and over the rest. */}
@@ -144,18 +163,20 @@ function Answer({
           ))}
         </div>
       )}
-      {text && !replies.length && (
+      {text && !after && (
         <div className="talk-words">
           <Words chatId={message.chat_id} source={text} />
         </div>
       )}
       {change && <Shots change={change} pins={message.pins} />}
-      {text && replies.length > 0 && (
+      {text && after && (
         <div className="talk-words">
           <Words chatId={message.chat_id} source={text} />
         </div>
       )}
-      {question && <Question question={question} current={current} />}
+      {question && (
+        <Question question={question} current={current} said={said} />
+      )}
     </Theirs>
   );
 }
