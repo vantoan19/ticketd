@@ -7,6 +7,7 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { BulkTagDialog } from "./BulkTagDialog";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -22,17 +23,33 @@ Element.prototype.scrollIntoView = () => {};
 
 const onApply = vi.fn();
 const onOpenChange = vi.fn();
+const searchTags = vi.fn<() => Promise<string[]>>();
 
 beforeEach(() => {
   vi.useFakeTimers();
-  bridge.invoke.mockImplementation(
-    async (command: string, args: { query: string }) => {
-      if (command !== "search_tags") throw new Error(`unexpected ${command}`);
-      return ["needs-review", "needs-design", "bug"].filter((tag) =>
-        tag.includes(args.query),
-      );
-    },
-  );
+  searchTags.mockResolvedValue([
+    "needs-review",
+    "needs-design",
+    "bug",
+    "needs-legacy",
+  ]);
+  bridge.invoke.mockImplementation(async (command: string) => {
+    if (command === "search_tags") return searchTags();
+    if (command === "ticket_tag_vocabulary")
+      return {
+        groups: [],
+        tags: [
+          {
+            id: "legacy",
+            name: "needs-legacy",
+            group_id: null,
+            converted_to_type: true,
+          },
+        ],
+        read_only: false,
+      };
+    throw new Error(`unexpected ${command}`);
+  });
 });
 afterEach(() => {
   cleanup();
@@ -55,6 +72,7 @@ async function renderDialog(mode: "add" | "remove" = "add") {
       mode={mode}
       onApply={onApply}
     />,
+    { wrapper: TestReads },
   );
   await settle();
   return screen.getByLabelText("Search tags");
@@ -86,6 +104,8 @@ test("lists existing tags as you type; choosing one marks it and Add applies it"
 
 test("a new tag is created from the typed words", async () => {
   const input = await renderDialog();
+  await type(input, "needs-legacy");
+  expect(screen.queryAllByRole("option")).toHaveLength(0);
   await type(input, "ux");
   fireEvent.click(screen.getByRole("option", { name: "Create “ux”" }));
   fireEvent.click(screen.getByRole("button", { name: "Add tag" }));
@@ -104,12 +124,14 @@ test("removing offers only existing tags", async () => {
 
 test("a reopened dialog starts without the old query or choice", async () => {
   const props = { onOpenChange, count: 2, mode: "add" as const, onApply };
-  const view = render(<BulkTagDialog open {...props} />);
+  const view = render(<BulkTagDialog open {...props} />, {
+    wrapper: TestReads,
+  });
   await settle();
   await type(screen.getByLabelText("Search tags"), "needs");
   fireEvent.click(screen.getByRole("option", { name: "needs-review" }));
   view.rerender(<BulkTagDialog open={false} {...props} />);
-  bridge.invoke.mockImplementation(() => new Promise(() => {}));
+  searchTags.mockImplementation(() => new Promise(() => {}));
   view.rerender(<BulkTagDialog open {...props} />);
   expect((screen.getByLabelText("Search tags") as HTMLInputElement).value).toBe(
     "",
@@ -118,7 +140,7 @@ test("a reopened dialog starts without the old query or choice", async () => {
 });
 
 test("still accepts a typed tag when suggestions are unavailable", async () => {
-  bridge.invoke.mockRejectedValue(new Error("offline"));
+  searchTags.mockRejectedValue(new Error("offline"));
   const input = await renderDialog();
   expect(screen.getByText(/suggestions unavailable/i)).toBeTruthy();
   await type(input, "new-tag");
