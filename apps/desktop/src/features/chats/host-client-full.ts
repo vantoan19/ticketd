@@ -6,15 +6,13 @@ import type { BridgeCommand } from "@/lib/api/bridge-commands";
 import { sectionSchema } from "@/lib/api/agent-requests";
 import { ticketAgentsSchema } from "@/features/chats/ticket-agents";
 import { chatOverviewSchema } from "@/features/chats/chat-overview";
-import { handoverAccessSchema } from "@/features/chats/handover/access";
-import { handoverBriefSchema } from "@/features/chats/handover/brief";
 import {
   handoverCheckSchema,
   handoverChoicesSchema,
-  handoverContinuedSchema,
-  handoverDraftSchema,
-  handoverReviewSchema,
+  handoverPreviewSchema,
+  handoverSentSchema,
   handoverSetAsideSchema,
+  takenBackSchema,
 } from "@/features/chats/handover/commands";
 import {
   ChatError,
@@ -167,6 +165,9 @@ type Feed = {
 
 /** Full Chat client loaded on first call outside the 6 boot/overview methods. */
 export function createFullHostChatClient(bridge: HostBridge): ChatClient {
+  // Commands the host has yet to register: the list of them is generated from it.
+  const unlisted = (command: string) => command as BridgeCommand;
+
   async function call(command: BridgeCommand, args?: Record<string, unknown>) {
     try {
       return await bridge.invoke(command, args);
@@ -484,24 +485,26 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
         ...(excluded?.length && { excluded }),
         ...(notes?.length && { notes }),
       }),
-    handoverAccess: async (handoverId) =>
-      handoverAccessSchema.parse(
-        await call("chat_handover_access", { handoverId }),
-      ),
-    handoverBrief: async (handoverId) =>
-      handoverBriefSchema.parse(
-        await call("chat_handover_brief", { handoverId }),
-      ),
-    editHandoverBrief: async (handoverId, edits) =>
-      handoverBriefSchema.parse(
-        await call("edit_chat_handover_brief", { handoverId, edits }),
-      ),
     handoverChoices: async (chatId) =>
       handoverChoicesSchema.parse(
         await call("chat_handover_choices", { chatId }),
       ),
-    beginHandover: async (input) =>
-      z.string().parse(await call("begin_chat_handover", { input })),
+    previewHandover: async (input) =>
+      handoverPreviewSchema.parse(
+        await call(unlisted("preview_chat_handover"), { input }),
+      ),
+    sendHandover: async (input) =>
+      z.string().parse(await call(unlisted("send_chat_handover"), { input })),
+    takeOverNow: async (handoverId) => {
+      await call(unlisted("take_over_chat_now"), { handoverId });
+    },
+    startHandover: async (handoverId) => {
+      await call(unlisted("start_chat_handover"), { handoverId });
+    },
+    takeBackHandover: async (handoverId) =>
+      takenBackSchema.parse(
+        await call(unlisted("take_back_chat_handover"), { handoverId }),
+      ),
     checkHandover: async (chatId) =>
       handoverCheckSchema.parse(await call("check_chat_handover", { chatId })),
     cancelHandover: async (handoverId) => {
@@ -511,46 +514,19 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
       handoverSetAsideSchema.parse(
         await call("set_aside_chat_handover", { handoverId }),
       ),
-    handoverReview: async (handoverId) =>
-      handoverReviewSchema.parse(
-        await call("chat_handover_review", { handoverId }),
-      ),
-    changeHandoverDestination: async (input) => {
-      await call("change_chat_handover_destination", { input });
-    },
     stopHandoverWork: async (chatId, workId) =>
       handoverCheckSchema.parse(
         await call("stop_chat_handover_work", { chatId, workId }),
       ),
-    saveHandoverDraft: async (handoverId, text) =>
-      z
-        .number()
-        .int()
-        .parse(await call("save_chat_handover_draft", { handoverId, text })),
-    handoverDraft: async (handoverId) =>
-      handoverDraftSchema.parse(
-        await call("chat_handover_draft", { handoverId }),
-      ),
-    addHandoverDraftFiles: async (handoverId, attachments) =>
-      handoverDraftSchema.parse(
-        await call("add_chat_handover_draft_files", {
-          handoverId,
-          attachments,
-        }),
-      ),
-    removeHandoverDraftFile: async (handoverId, fileId) =>
-      handoverDraftSchema.parse(
-        await call("remove_chat_handover_draft_file", { handoverId, fileId }),
+    handoverSent: async (handoverId) =>
+      handoverSentSchema.parse(
+        await call(unlisted("chat_handover_sent"), { handoverId }),
       ),
     sendHeld: async (input) => {
       await call("chat_send_held", { input });
     },
     readWaitingReply: async (chatId, adviceId) =>
       z.string().parse(await call("read_waiting_reply", { chatId, adviceId })),
-    continueHandover: async (input) =>
-      handoverContinuedSchema.parse(
-        await call("continue_chat_handover", { input }),
-      ),
     agents: async (chatId) =>
       chatAgentsSchema.parse(await call("chat_agents", { chatId })),
     continueChat: async (input) =>

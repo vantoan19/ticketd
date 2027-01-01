@@ -140,6 +140,7 @@ export function ChatMoreMenu({
   onClose,
   rowAction = false,
   extra,
+  handOff,
 }: {
   actions: ChatActions;
   /** "Actions for {title}" in rows, "Chat actions" in the header. */
@@ -157,6 +158,8 @@ export function ChatMoreMenu({
   rowAction?: boolean;
   /** Rows of this Chat's own, over the actions every Chat has. */
   extra?: ReactNode;
+  /** Hand off to Agent and Switch Harness. */
+  handOff?: ReactNode;
 }) {
   const detail = useTranscriptDetail();
   const fallbackTrigger = useRef<HTMLButtonElement>(null);
@@ -251,6 +254,7 @@ export function ChatMoreMenu({
           </>
         )}
         {extra}
+        {handOff}
         <ChatActionRows actions={actions} />
         {showClose && (
           <>
@@ -371,6 +375,7 @@ export function ChatActionsMenu({
   onClose,
   rowAction,
   extra,
+  handOff,
 }: {
   chat: ActionTarget;
   /** "Chat actions" in the header. */
@@ -385,6 +390,7 @@ export function ChatActionsMenu({
   onClose?: (() => void) | undefined;
   rowAction?: boolean | undefined;
   extra?: ReactNode;
+  handOff?: ReactNode;
   onResult: (failure: ChatFailureNotice | null) => void;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
@@ -408,6 +414,7 @@ export function ChatActionsMenu({
         {...(onClose && { onClose })}
         {...(rowAction !== undefined && { rowAction })}
         extra={extra}
+        handOff={handOff}
       />
       {actions.dialog}
     </>

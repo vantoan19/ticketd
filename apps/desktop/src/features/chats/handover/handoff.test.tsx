@@ -1,0 +1,271 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, test, vi } from "vitest";
+import { draftOf } from "@/features/chats/drafts";
+import { ChatsView } from "@/features/chats/ChatsView";
+import { ChatProvider } from "@/features/chats/ChatProvider";
+import {
+  ChatClientContext,
+  ChatError,
+  type ChatClient,
+} from "@/features/chats/client";
+import { chatState, createMockChatClient } from "@/features/chats/mock-client";
+import { StatusLineRegion } from "@/components/ui/status-line";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { TestReads } from "@/lib/workspace-reads/testing";
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: async (command: string) =>
+    command === "workspace_change_token" ? 1 : [],
+}));
+Element.prototype.scrollIntoView = () => {};
+window.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+Object.defineProperty(window, "matchMedia", {
+  value: () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }),
+});
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
+
+const BUILDER = { id: "mock-builder", name: "Builder", handle: "builder" };
+const WORDS = "Check the retry for duplicate charges.";
+
+/** A Chat on screen, with a Turn at work when `working`. */
+async function open({
+  working = false,
+  send,
+  preview,
+}: {
+  working?: boolean;
+  send?: ChatClient["sendHandover"];
+  preview?: ChatClient["previewHandover"];
+} = {}) {
+  const mock = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+  });
+  if (working) await mock.send("c1", "Make the retry safe.", []);
+  const sendHandover = vi.fn(send ?? mock.sendHandover!);
+  const ordinary = vi.fn(mock.send);
+  const client: ChatClient = {
+    ...mock,
+    send: ordinary,
+    sendHandover,
+    ...(preview && { previewHandover: preview }),
+    // The composer names who answers only with something to preview.
+    previewContext: async () => [],
+    agents: async () => ({
+      choices: [BUILDER],
+      inputs: [],
+      // The Agent who answers here, whom a handoff leaves.
+      answering: BUILDER,
+    }),
+  };
+  render(
+    <TestReads signal={fakeChangeSignal()}>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <StatusLineRegion>
+            <ChatsView />
+          </StatusLineRegion>
+        </ChatProvider>
+      </ChatClientContext>
+    </TestReads>,
+  );
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: /^Retry/ }));
+  await screen.findByRole("heading", { name: "Retry" });
+  // Settled once the composer names who answers; earlier words would be lost.
+  await screen.findByRole("button", { name: /Choose an Agent/ });
+  const box = () => screen.getByRole<HTMLTextAreaElement>("textbox");
+  // As the other Chat tests write: typing key by key does not reach this box.
+  const write = (text: string) =>
+    fireEvent.change(box(), { target: { value: text } });
+  const enter = () => fireEvent.keyDown(box(), { key: "Enter" });
+  /** Through the recipient menu, as a person using the keyboard would. */
+  const pickReviewer = async () => {
+    // A Chat that is still arriving takes the cursor, which closes a menu.
+    await waitFor(() => {
+      if (!screen.queryByRole("menu"))
+        fireEvent.keyDown(
+          screen.getByRole("button", { name: /Choose an Agent/ }),
+          { key: "Enter" },
+        );
+      expect(screen.getByRole("menu").textContent).toContain(
+        "Hand off to Agent",
+      );
+    });
+    fireEvent.keyDown(
+      screen.getByRole("menuitem", { name: /Hand off to Agent/ }),
+      { key: "ArrowRight" },
+    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Reviewer/ }));
+    // The menu gives the cursor back before the box takes it: type after that.
+    await waitFor(() => expect(document.activeElement).toBe(box()));
+  };
+  const draft = draftOf(client, "c1");
+  return {
+    user,
+    box,
+    write,
+    enter,
+    pickReviewer,
+    sendHandover,
+    ordinary,
+    draft,
+  };
+}
+
+const line = (words: RegExp) => screen.queryByText(words);
+
+test("picking shows who takes over and puts the cursor in the box; removing it keeps the words", async () => {
+  const { user, box, pickReviewer, sendHandover, write } = await open();
+  write(WORDS);
+  await pickReviewer();
+  expect(
+    await screen.findByText("Reviewer takes over with this message"),
+  ).toBeTruthy();
+  await waitFor(() => expect(document.activeElement).toBe(box()));
+  await user.click(screen.getByRole("button", { name: "Stay with Builder" }));
+  expect(line(/takes over/)).toBeNull();
+  expect(box().value).toBe(WORDS);
+  expect(sendHandover).not.toHaveBeenCalled();
+});
+
+test("Send hands off once, and never as an ordinary message", async () => {
+  const { box, pickReviewer, sendHandover, ordinary, write, enter } =
+    await open();
+  await pickReviewer();
+  write(WORDS);
+  enter();
+  await waitFor(() => expect(box().value).toBe(""));
+  expect(sendHandover).toHaveBeenCalledTimes(1);
+  expect(sendHandover.mock.calls[0]![0]).toMatchObject({
+    text: WORDS,
+    timing: "after_turn",
+    to: { agent_id: "mock-reviewer" },
+  });
+  expect(ordinary).not.toHaveBeenCalled();
+});
+
+test("notes cannot go with a handoff: Send waits until they are gone", async () => {
+  const { box, pickReviewer, write, enter, draft, sendHandover, ordinary } =
+    await open();
+  await pickReviewer();
+  write(WORDS);
+  act(() =>
+    draft.hold([
+      {
+        note_id: "n1",
+        board_id: "b1",
+        body: "Charge once",
+        color: null,
+        changed: false,
+        gone: false,
+      },
+    ]),
+  );
+  expect(
+    await screen.findByText(
+      "Notes can’t go with a handoff. Send or remove them first.",
+    ),
+  ).toBeTruthy();
+  enter();
+  expect(sendHandover).not.toHaveBeenCalled();
+  expect(ordinary).not.toHaveBeenCalled();
+  expect(box().value).toBe(WORDS);
+  expect(draft.snapshot().notes).toEqual(["n1"]);
+
+  act(() => draft.removeNote("n1"));
+  enter();
+  await waitFor(() => expect(sendHandover).toHaveBeenCalledTimes(1));
+});
+
+test("a failed send keeps the words and the pick, and says why", async () => {
+  const { box, pickReviewer, write, enter } = await open({
+    send: async () => {
+      throw new ChatError("failed", "The Chat Host is not running.");
+    },
+  });
+  await pickReviewer();
+  write(WORDS);
+  enter();
+  // Said as every other send that failed is, above the box.
+  expect((await screen.findByRole("alert")).textContent).toMatch(
+    /send the message/,
+  );
+  expect(box().value).toBe(WORDS);
+  expect(
+    screen.getByRole("button", { name: "Stay with Builder" }),
+  ).toBeTruthy();
+});
+
+test("while a Turn runs the message waits above the box, and Edit brings it back", async () => {
+  const { user, box, pickReviewer, write, enter } = await open({
+    working: true,
+  });
+  await pickReviewer();
+  expect(
+    await screen.findByText("Reviewer takes over after this turn"),
+  ).toBeTruthy();
+  write(WORDS);
+  enter();
+  const waiting = await screen.findByRole("region", {
+    name: "Handoff to Reviewer",
+  });
+  expect(waiting.textContent).toContain(WORDS);
+  expect(box().value).toBe("");
+  await user.click(
+    screen.getByRole("button", { name: "Edit in the message box" }),
+  );
+  await waitFor(() => expect(box().value).toBe(WORDS));
+  expect(
+    screen.queryByRole("region", { name: "Handoff to Reviewer" }),
+  ).toBeNull();
+  expect(line(/Reviewer takes over/)).toBeTruthy();
+});
+
+test("a message made too long holds Send until it is shortened", async () => {
+  const LIMIT = 20;
+  const plain = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+  });
+  const { pickReviewer, sendHandover, write, enter } = await open({
+    // The words count against what one message can carry.
+    preview: async (input) => {
+      const read = await plain.previewHandover!(input);
+      const over = Math.max(0, input.text.length - LIMIT);
+      return {
+        ...read,
+        room: { limit: LIMIT, used: input.text.length, over },
+        over,
+      };
+    },
+  });
+  await pickReviewer();
+  write(WORDS);
+  expect(await screen.findByText(/characters too long/)).toBeTruthy();
+  enter();
+  expect(sendHandover).not.toHaveBeenCalled();
+
+  write("Check it.");
+  await waitFor(() => expect(line(/characters too long/)).toBeNull());
+  enter();
+  await waitFor(() => expect(sendHandover).toHaveBeenCalledTimes(1));
+});
