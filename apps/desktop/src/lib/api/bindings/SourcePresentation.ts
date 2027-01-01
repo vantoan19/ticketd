@@ -2,6 +2,7 @@
 import type { ConnectionLink } from "./ConnectionLink";
 import type { FieldPresentation } from "./FieldPresentation";
 import type { IssueName } from "./IssueName";
+import type { ItemName } from "./ItemName";
 import type { PullRequestLink } from "./PullRequestLink";
 import type { SignInGuidance } from "./SignInGuidance";
 import type { TargetPresentation } from "./TargetPresentation";
@@ -10,4 +11,9 @@ export type SourcePresentation = { icon_svg: string | null, issue_name: IssueNam
 /**
  * Website link offered from a saved connection's sync status.
  */
-connection_link: ConnectionLink | null, hosts: Array<string>, };
+connection_link: ConnectionLink | null, hosts: Array<string>,
+/**
+ * What this source calls its items, for one and for many. ticketd says
+ * "issues" without it.
+ */
+item_name: ItemName | null, };

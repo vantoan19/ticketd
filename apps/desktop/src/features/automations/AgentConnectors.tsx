@@ -25,6 +25,7 @@ import {
 } from "@/features/settings/layout/SettingsList";
 import { connectorToolName } from "@/features/settings/plugins/connector-tools";
 import { ConnectorMark } from "@/features/settings/plugins/PluginsPicture";
+import { ConnectorLogos } from "@/features/settings/plugins/ConnectorLogos";
 import {
   describeFailure,
   type FailureDescription,
@@ -229,73 +230,80 @@ export function AgentConnectors({
     ) ?? [];
 
   return (
-    <section ref={section} className="auto-agent-field" aria-label="Connectors">
-      <div className="agent-connectors-head">
-        <span className="auto-agent-label">
-          Connectors
-          {connectors && <small>{reach(agentName, selected)}</small>}
-        </span>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              ref={add}
-              variant="ghost"
-              size="compact"
-              disabled={!connectors}
-            >
-              <DesktopIcon name="Plus" size={14} data-icon="inline-start" />
-              Add connector
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            {available.map(({ id, name }) => (
-              <DropdownMenuItem
-                key={id}
-                disabled={busy}
-                onSelect={() => {
-                  setOpened((current) => ({ ...current, [id]: true }));
-                  void choose(id, true);
-                }}
+    <ConnectorLogos ids={connectors?.map(({ id }) => id) ?? []}>
+      <section
+        ref={section}
+        className="auto-agent-field"
+        aria-label="Connectors"
+      >
+        <div className="agent-connectors-head">
+          <span className="auto-agent-label">
+            Connectors
+            {connectors && <small>{reach(agentName, selected)}</small>}
+          </span>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                ref={add}
+                variant="ghost"
+                size="compact"
+                disabled={!connectors}
               >
-                <ConnectorMark id={id} />
-                {name}
-              </DropdownMenuItem>
+                <DesktopIcon name="Plus" size={14} data-icon="inline-start" />
+                Add connector
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {available.map(({ id, name }) => (
+                <DropdownMenuItem
+                  key={id}
+                  disabled={busy}
+                  onSelect={() => {
+                    setOpened((current) => ({ ...current, [id]: true }));
+                    void choose(id, true);
+                  }}
+                >
+                  <ConnectorMark id={id} />
+                  {name}
+                </DropdownMenuItem>
+              ))}
+              {available.length === 0 && (
+                <DropdownMenuItem disabled>
+                  Connect a service in Settings → Plugins first
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+        {loadFailure && (
+          <FailureAlert size="compact" failure={loadFailure} onRetry={retry} />
+        )}
+        {saveFailure && <FailureAlert size="compact" failure={saveFailure} />}
+        {selected.length > 0 && (
+          <SettingsList>
+            {selected.map((connector) => (
+              <ConnectorRow
+                key={connector.id}
+                agentName={agentName}
+                connector={connector}
+                busy={busy}
+                open={opened[connector.id]}
+                onOpenChange={(open) =>
+                  setOpened((current) => ({ ...current, [connector.id]: open }))
+                }
+                onAllow={(tool) => void choose(connector.id, true, tool, true)}
+                onChoose={(tool, on) => void choose(connector.id, on, tool)}
+                onRemove={() => void choose(connector.id, false)}
+              />
             ))}
-            {available.length === 0 && (
-              <DropdownMenuItem disabled>
-                Connect a service in Settings → Plugins first
-              </DropdownMenuItem>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-      {loadFailure && (
-        <FailureAlert size="compact" failure={loadFailure} onRetry={retry} />
-      )}
-      {saveFailure && <FailureAlert size="compact" failure={saveFailure} />}
-      {selected.length > 0 && (
-        <SettingsList>
-          {selected.map((connector) => (
-            <ConnectorRow
-              key={connector.id}
-              agentName={agentName}
-              connector={connector}
-              busy={busy}
-              open={opened[connector.id]}
-              onOpenChange={(open) =>
-                setOpened((current) => ({ ...current, [connector.id]: open }))
-              }
-              onAllow={(tool) => void choose(connector.id, true, tool, true)}
-              onChoose={(tool, on) => void choose(connector.id, on, tool)}
-              onRemove={() => void choose(connector.id, false)}
-            />
-          ))}
-          <SettingsListFooter>
-            Anything off is blocked. A step that needs it fails; it never asks.
-          </SettingsListFooter>
-        </SettingsList>
-      )}
-    </section>
+            <SettingsListFooter>
+              Anything off is blocked. A step that needs it fails; it never
+              asks.
+            </SettingsListFooter>
+          </SettingsList>
+        )}
+      </section>
+    </ConnectorLogos>
   );
 }
 

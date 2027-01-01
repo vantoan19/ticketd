@@ -11,8 +11,8 @@ use ticketd_connectors::{FolderRemote, reads::ReadBroker};
 use ticketd_core::{
     connector_setup::{ConnectorId, FolderConnectorView, ProgramAccount},
     plugins::{
-        ApprovedPlugin, Folder, FolderError, PluginRegistry, PluginReview, PreparedPlugin,
-        ProgramTrial, Purpose, ServerEntry, StartError,
+        ApprovedPlugin, Folder, FolderError, PluginLogos, PluginRegistry, PluginReview,
+        PreparedPlugin, ProgramTrial, Purpose, ServerEntry, StartError,
     },
 };
 use tokio::task::JoinSet;
@@ -359,6 +359,7 @@ struct ConnectorRefresh {
 pub(crate) struct PluginFolderReview {
     id: Uuid,
     folder: Folder,
+    logos: PluginLogos,
     origin: PathBuf,
     revision: String,
     approval_id: String,
@@ -534,6 +535,7 @@ pub(crate) struct InstalledPluginView {
     plugin: ApprovedPlugin,
     approval_id: String,
     connectors: BTreeMap<String, PluginConnectorName>,
+    logos: PluginLogos,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -545,6 +547,7 @@ struct PluginConnectorName {
 
 impl From<ApprovedPlugin> for InstalledPluginView {
     fn from(plugin: ApprovedPlugin) -> Self {
+        let logos = plugin.logos();
         let connectors = plugin
             .folder
             .servers
@@ -564,6 +567,7 @@ impl From<ApprovedPlugin> for InstalledPluginView {
             approval_id: plugin.approval_id(),
             plugin,
             connectors,
+            logos,
         }
     }
 }
@@ -605,6 +609,7 @@ fn plugin_folder_prepare(
     let result = PluginFolderReview {
         id,
         folder: prepared.folder().clone(),
+        logos: prepared.logos(),
         origin: prepared.origin().to_owned(),
         revision: prepared.revision().to_owned(),
         approval_id: prepared.approval_id().map_err(failure)?,
@@ -623,6 +628,7 @@ pub(crate) struct PluginUpdateReview {
     revision: String,
     approval_id: String,
     folder: Folder,
+    logos: PluginLogos,
 }
 
 #[tauri::command]
@@ -639,6 +645,7 @@ fn plugin_folder_prepare_update(
         revision: prepared.revision().to_owned(),
         approval_id: prepared.approval_id().map_err(failure)?,
         folder: prepared.folder().clone(),
+        logos: prepared.logos(),
     };
     operations.prepared.lock()?.insert(id, prepared);
     Ok(result)

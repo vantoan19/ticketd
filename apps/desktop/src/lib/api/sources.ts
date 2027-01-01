@@ -101,6 +101,7 @@ const presentationSchema = g.object({
     .object({ host: g.string(), segment: g.string() })
     .nullish(),
   hosts: g.array(g.string()),
+  item_name: g.object({ one: g.string(), many: g.string() }).nullish(),
 });
 
 const sourceDescriptionSchema = g.object({

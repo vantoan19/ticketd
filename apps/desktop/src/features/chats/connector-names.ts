@@ -1,11 +1,16 @@
 import { createContext, useEffect, useState } from "react";
-import { pluginFoldersClient } from "@/lib/api/plugin-folders";
+import { pluginFoldersClient, type PluginLogo } from "@/lib/api/plugin-folders";
+import { connectorLogos } from "@/features/settings/plugins/connector-logos";
 
 const emptyNames: ReadonlyMap<string, string> = new Map();
+const emptyLogos: ReadonlyMap<string, PluginLogo> = new Map();
 export const ConnectorNamesContext = createContext(emptyNames);
 
 export function useInstalledConnectorNames(chatId: string, needed: boolean) {
-  const [names, setNames] = useState(emptyNames);
+  const [installed, setInstalled] = useState({
+    names: emptyNames,
+    logos: emptyLogos,
+  });
 
   useEffect(() => {
     if (!needed) return;
@@ -19,10 +24,10 @@ export function useInstalledConnectorNames(chatId: string, needed: boolean) {
             known.set(id, name);
           }
         }
-        setNames(known);
+        setInstalled({ names: known, logos: connectorLogos(installed) });
       },
       () => {
-        if (active) setNames(emptyNames);
+        if (active) setInstalled({ names: emptyNames, logos: emptyLogos });
       },
     );
     return () => {
@@ -30,5 +35,5 @@ export function useInstalledConnectorNames(chatId: string, needed: boolean) {
     };
   }, [chatId, needed]);
 
-  return names;
+  return installed;
 }

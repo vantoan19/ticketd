@@ -303,6 +303,22 @@ function showSource(initial: SourceEntry) {
   };
 }
 
+test("a source that names its items says them where it said issues", () => {
+  showSource({
+    ...jira,
+    source: {
+      ...jira.source,
+      presentation: {
+        ...jira.source.presentation!,
+        item_name: { one: "case", many: "cases" },
+      },
+    },
+  });
+  expect(
+    screen.getByText("Your Jira cases arrive as tickets. Edit them in Jira."),
+  ).toBeTruthy();
+});
+
 test("an added source opens as Custom, not connected yet, with its program", async () => {
   showSource(jira);
   expect(screen.getByRole("heading", { level: 1, name: "Jira" })).toBeTruthy();
