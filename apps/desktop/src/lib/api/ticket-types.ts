@@ -1,12 +1,23 @@
-import { g, type Infer } from "@/lib/wire-guard";
+import { g } from "@/lib/wire-guard";
+import { syncDeviceSchema } from "@/lib/sync-api";
 import { invoke } from "./bridge-failure";
 import { ticketSchema } from "./client";
 import { lazySchema } from "./lazy-schema";
 import { ticketTypeRefSchema } from "./ticket-type-ref";
-import { syncDeviceSchema } from "@/lib/sync-api";
-import type { TicketTagColor } from "./ticket-tag-groups";
+import type { ChangeTicketsRequest } from "./bindings/ChangeTicketsRequest";
+import type { SetupAnswer as WireSetupAnswer } from "./bindings/SetupAnswer";
+import type { SetupPreview as WireSetupPreview } from "./bindings/SetupPreview";
+import type { SetupRequest as WireSetupRequest } from "./bindings/SetupRequest";
+import type { SetupUndone as WireSetupUndone } from "./bindings/SetupUndone";
+import type { TicketType as WireTicketType } from "./bindings/TicketType";
+import type { WorkflowCounts as WireWorkflowCounts } from "./bindings/WorkflowCounts";
+import type { WorkflowSetup as WireWorkflowSetup } from "./bindings/WorkflowSetup";
+import type { ValidatedWire } from "./validated-wire";
 
 export type { TicketTypeRef } from "./ticket-type-ref";
+export type { ChangeTicketsRequest } from "./bindings/ChangeTicketsRequest";
+export type { SetupChange } from "./bindings/SetupChange";
+export type { TypeEntries } from "./bindings/TypeEntries";
 
 const ticketTypeSchema = lazySchema(() =>
   ticketTypeRefSchema.extend({
@@ -16,27 +27,20 @@ const ticketTypeSchema = lazySchema(() =>
     instructions: g.string(),
   }),
 );
-export type TicketType = Infer<typeof ticketTypeSchema>;
+export type TicketType = ValidatedWire<typeof ticketTypeSchema, WireTicketType>;
 
-export type TypeEntries = {
-  name?: string;
-  icon?: string;
-  color?: TicketTagColor;
-  about?: string;
-  description?: string;
-  agent_id?: string | null;
-  instructions?: string;
+// Rust also accepts an omitted Option at this boundary.
+export type SetupRequest = Omit<WireSetupRequest, "basis"> & {
+  basis?: NonNullable<WireSetupRequest["basis"]>;
 };
-export type SetupChange =
-  | { kind: "save_type"; id: string | null; entries: TypeEntries }
-  | { kind: "delete_type"; id: string }
-  | { kind: "set_type_fields"; id: string; field_ids: string[] };
-export type SetupRequest = { changes: SetupChange[]; basis?: string };
 
 const setupSchema = lazySchema(() =>
   g.object({ ticket_types: g.array(ticketTypeSchema) }),
 );
-export type WorkflowSetup = Infer<typeof setupSchema>;
+export type WorkflowSetup = ValidatedWire<
+  typeof setupSchema,
+  WireWorkflowSetup
+>;
 
 const countsSchema = lazySchema(() =>
   g.object({
@@ -52,7 +56,10 @@ const previewSchema = lazySchema(() =>
     inactive_devices: g.array(syncDeviceSchema),
   }),
 );
-export type SetupPreview = Infer<typeof previewSchema>;
+export type SetupPreview = ValidatedWire<
+  typeof previewSchema,
+  WireSetupPreview
+>;
 
 const answerSchema = lazySchema(() =>
   g.discriminatedUnion("kind", [
@@ -73,10 +80,6 @@ const undoneSchema = lazySchema(() =>
   }),
 );
 
-export type ChangeTicketsRequest = {
-  tickets: string[];
-  ticket_type: string | null;
-};
 const changedTicketsSchema = lazySchema(() =>
   g.object({ tickets: g.array(ticketSchema), change: g.string() }),
 );
@@ -88,21 +91,29 @@ const undoneTicketsSchema = lazySchema(() =>
 );
 
 export const ticketTypesClient = {
-  async setup() {
+  async setup(): Promise<WorkflowSetup> {
     return setupSchema.parse(await invoke("workflow_setup"));
   },
-  async counts(project: string | null) {
+  async counts(
+    project: string | null,
+  ): Promise<ValidatedWire<typeof countsSchema, WireWorkflowCounts>> {
     return countsSchema.parse(await invoke("workflow_counts", { project }));
   },
-  async preview(request: SetupRequest) {
+  async preview(request: SetupRequest): Promise<SetupPreview> {
     return previewSchema.parse(await invoke("preview_setup", { request }));
   },
-  async changeSetup(requestId: string, request: SetupRequest) {
+  async changeSetup(
+    requestId: string,
+    request: SetupRequest,
+  ): Promise<ValidatedWire<typeof answerSchema, WireSetupAnswer>> {
     return answerSchema.parse(
       await invoke("change_setup", { requestId, request }),
     );
   },
-  async undoSetup(requestId: string, change: string) {
+  async undoSetup(
+    requestId: string,
+    change: string,
+  ): Promise<ValidatedWire<typeof undoneSchema, WireSetupUndone>> {
     return undoneSchema.parse(
       await invoke("undo_setup", { requestId, change }),
     );

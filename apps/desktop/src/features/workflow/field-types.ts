@@ -1,5 +1,9 @@
 /** The eight types a field can have, and what a ticket without a value shows in their place. */
 import type { FieldOption, FieldType } from "@/lib/api/client";
+import type {
+  TicketTagColor,
+  TicketTagIcon,
+} from "@/lib/api/ticket-tag-groups";
 
 export const TYPE_LABELS: Record<FieldType, string> = {
   text: "Text",
@@ -43,4 +47,25 @@ export function freeName(label: string, names: readonly string[]) {
   let name = label;
   for (let n = 2; taken.has(name.toLowerCase()); n += 1) name = `${label} ${n}`;
   return name;
+}
+
+/** Field placement stores stable type IDs alongside legacy Type tag names. */
+export type PlacementType = {
+  value: string;
+  name: string;
+  color?: TicketTagColor | undefined;
+  icon?: TicketTagIcon | null | undefined;
+};
+
+export function placementNames(
+  values: readonly string[],
+  types: readonly PlacementType[],
+): string[] {
+  return values.map(
+    (value) =>
+      types.find((type) => type.value === value)?.name ??
+      (/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
+        ? "Unavailable type"
+        : value),
+  );
 }

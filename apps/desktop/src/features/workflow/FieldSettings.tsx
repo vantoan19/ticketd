@@ -36,8 +36,8 @@ import {
   type TicketTagColor,
 } from "@/lib/api/ticket-tag-groups";
 import { plural } from "@/lib/format";
-import { isChoice } from "./field-types";
-import { placementNames, TypeNames, type PlacementType } from "./FieldLooks";
+import { isChoice, placementNames, type PlacementType } from "./field-types";
+import { TypeNames } from "./FieldLooks";
 import { chooseOnClick } from "./choose-on-click";
 
 /** A save that the core refused answers with its words. */

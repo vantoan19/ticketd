@@ -8,10 +8,7 @@ import { fieldWords } from "@/features/tickets/fields";
 import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
 import { TicketTagPill } from "@/features/tickets/TicketTagPill";
 import type { AssignedAgent, FieldValue } from "@/lib/api/client";
-import type {
-  TicketTagColor,
-  TicketTagIcon,
-} from "@/lib/api/ticket-tag-groups";
+import { placementNames, type PlacementType } from "./field-types";
 
 /** What a row shows for a field: a value, or the Agent. */
 export type Shown =
@@ -72,27 +69,6 @@ export function ShownValue({
       {!plain && <DesktopIcon name={FIELD_ICONS[type]} size={14} />}
       <span className="truncate">{fieldWords(shown)}</span>
     </>
-  );
-}
-
-/** Field placement stores stable type IDs alongside legacy Type tag names. */
-export type PlacementType = {
-  value: string;
-  name: string;
-  color?: TicketTagColor | undefined;
-  icon?: TicketTagIcon | null | undefined;
-};
-
-export function placementNames(
-  values: readonly string[],
-  types: readonly PlacementType[],
-): string[] {
-  return values.map(
-    (value) =>
-      types.find((type) => type.value === value)?.name ??
-      (/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
-        ? "Unavailable type"
-        : value),
   );
 }
 

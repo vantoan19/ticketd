@@ -1,6 +1,8 @@
-import { g, type Infer } from "@/lib/wire-guard";
+import { g } from "@/lib/wire-guard";
 import { lazySchema } from "./lazy-schema";
 import { colorSchema } from "./ticket-tag-groups";
+import type { TicketTypeRef as WireTicketTypeRef } from "./bindings/TicketTypeRef";
+import type { ValidatedWire } from "./validated-wire";
 
 export const ticketTypeRefSchema = lazySchema(() =>
   g.object({
@@ -11,4 +13,7 @@ export const ticketTypeRefSchema = lazySchema(() =>
   }),
 );
 
-export type TicketTypeRef = Infer<typeof ticketTypeRefSchema>;
+export type TicketTypeRef = ValidatedWire<
+  typeof ticketTypeRefSchema,
+  WireTicketTypeRef
+>;
