@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::panic)] // test setup and assertions
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use ticketd_chat_host::{
     BackgroundTaskEnd, BackgroundTaskKind, BackgroundTaskOutcome, BackgroundTaskStart,
@@ -207,6 +208,19 @@ impl Handoff {
 
     async fn continue_with(&self, id: &str, text: &str) -> ChatHandover {
         self.go_on(self.request(id, "continue", text)).await
+    }
+
+    /// Waits for the message itself: with somebody else writing to the Workspace it
+    /// goes out a moment later, and nothing is being saved until then.
+    async fn arrives(&self, id: &str) {
+        let arrived = self.to.wait_for_submissions(1);
+        if tokio::time::timeout(Duration::from_secs(10), arrived)
+            .await
+            .is_err()
+        {
+            panic!("nothing reached the destination: {:?}", self.row(id));
+        }
+        settle(&self.f.host).await;
     }
 
     fn received(&self) -> Vec<Submission> {
@@ -416,7 +430,7 @@ async fn of_two_windows_only_one_sends() {
         h.f.host.continue_handover(one),
         h.f.host.continue_handover(two)
     );
-    settle(&h.f.host).await;
+    h.arrives(&id).await;
 
     assert!(one.is_ok() != two.is_ok(), "{one:?} {two:?}");
     assert_eq!(h.received().len(), 1);
@@ -431,10 +445,13 @@ async fn cancel_and_continue_at_once_leave_one_of_them_done() {
         h.f.host.continue_handover(request),
         h.f.host.cancel_handover(&id)
     );
-    settle(&h.f.host).await;
-
     assert!(continued.is_ok() != cancelled.is_ok());
     let sent = usize::from(continued.is_ok());
+    if sent == 1 {
+        h.arrives(&id).await;
+    }
+    settle(&h.f.host).await;
+
     assert_eq!(h.received().len(), sent);
     assert_eq!(h.harness(), if sent == 1 { "antigravity" } else { "codex" });
     assert_eq!(h.f.live().await.problem, None);
