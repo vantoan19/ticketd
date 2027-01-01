@@ -44,7 +44,7 @@ pub(super) struct Session {
     runtime: RuntimeState<Request>,
     turn_error: Option<String>,
     native_session: Option<String>,
-    pictures: Option<super::pictures::SessionPictures>,
+    pictures: Option<crate::step_pictures::SessionPictures>,
     /// The settings last reported in effect. The Chat keeps them: a resumed session
     /// is opened with them, as Claude Code's own resume does not keep them (#408).
     reported_settings: Option<Value>,
@@ -310,7 +310,7 @@ impl Session {
         self.reports.unattended();
     }
 
-    pub(super) fn set_pictures(&mut self, pictures: super::pictures::SessionPictures) {
+    pub(super) fn set_pictures(&mut self, pictures: crate::step_pictures::SessionPictures) {
         self.pictures = Some(pictures);
     }
 
@@ -1186,7 +1186,7 @@ impl Session {
             });
         let mut input = merged.unwrap_or_else(|| input.clone());
         if let Some(input) = input.as_object_mut() {
-            input.remove(super::pictures::DETAIL_FIELD);
+            input.remove(crate::step_pictures::DETAIL_FIELD);
             input.remove("ticketd_patch");
         }
         let detail = tool_detail(title, "tool_use", &input);
@@ -1266,9 +1266,27 @@ impl Session {
             && let Some(pictures) = &self.pictures
             && let Ok(Value::Object(mut input)) = serde_json::from_str(detail.payload())
         {
-            let previews = pictures.record(inputs, title);
+            use crate::step_pictures::StepPictureKind;
+            let kind = if title == "Read" {
+                StepPictureKind::OpenedImage
+            } else if title.to_ascii_lowercase().contains("screenshot") {
+                StepPictureKind::Screenshot
+            } else {
+                StepPictureKind::ToolImage
+            };
+            let previews = pictures.record(
+                kind,
+                inputs.iter().map(|input| {
+                    (input["media_type"] == "image/png")
+                        .then(|| input["data"].as_str())
+                        .flatten()
+                }),
+            );
             if !previews.is_empty() {
-                input.insert(super::pictures::DETAIL_FIELD.to_owned(), json!(previews));
+                input.insert(
+                    crate::step_pictures::DETAIL_FIELD.to_owned(),
+                    json!(previews),
+                );
                 detail = tool_detail(title, detail.kind(), &Value::Object(input));
             }
         }
@@ -1827,8 +1845,11 @@ fn tool_detail(title: &str, kind: &str, input: &Value) -> ProviderDetail {
         _ => &[],
     };
     let mut compact = Map::new();
-    if let Some(pictures) = input.get(super::pictures::DETAIL_FIELD) {
-        compact.insert(super::pictures::DETAIL_FIELD.to_owned(), pictures.clone());
+    if let Some(pictures) = input.get(crate::step_pictures::DETAIL_FIELD) {
+        compact.insert(
+            crate::step_pictures::DETAIL_FIELD.to_owned(),
+            pictures.clone(),
+        );
     }
     let mut bytes = Value::Object(compact.clone()).to_string().len();
     for &field in fields {

@@ -204,6 +204,7 @@ pub(super) struct Session {
     reports_direct_input_metadata: bool,
     /// Background terminals: commands with a process, the tasks they became.
     pub(super) background: Tracker,
+    pub(super) pictures: Option<crate::step_pictures::SessionPictures>,
 }
 
 impl Session {
@@ -224,6 +225,7 @@ impl Session {
         self.children.clear();
         self.direct_input_threads.clear();
         self.background.clear();
+        self.pictures = None;
     }
 
     /// The earliest moment a coalesced live tool snapshot becomes due, or `None`
@@ -476,8 +478,13 @@ impl Session {
             "turn/completed" => params
                 .get("turn")
                 .and_then(|turn| self.turn_completed(turn)),
-            "item/started" => self.item(params, false),
-            "item/completed" => self.item(params, true),
+            "item/started" | "item/completed" => {
+                // A malformed item has no Step identity and may contain picture payloads.
+                Some(
+                    self.item(params, method == "item/completed")
+                        .unwrap_or_default(),
+                )
+            }
             "item/agentMessage/delta" => delta(params).map(|(turn, item, text)| {
                 vec![EventKind::TextDelta {
                     turn,
@@ -844,8 +851,7 @@ impl Session {
         }
         let cut_off = self.runtime.interrupted(&turn);
         let status = item_status(item, completed, cut_off);
-        let output = item_output(item);
-        let detail = item_detail(kind, item, status == ToolStatus::Succeeded);
+        let (output, detail) = tool_evidence(item, kind, status, completed, self.pictures.as_ref());
         if completed {
             self.tools.remove(id);
         } else {
@@ -1142,12 +1148,18 @@ fn item_output(item: &Value) -> Option<String> {
     text(item, &["aggregatedOutput"])
         .or_else(|| text(item, &["error", "message"]))
         // What a dynamic tool (ticketd's own) returned.
-        .or_else(|| item["contentItems"][0]["text"].as_str())
+        .or_else(|| {
+            let content = &item["contentItems"][0];
+            (content["type"] == "inputText")
+                .then(|| content["text"].as_str())
+                .flatten()
+        })
         .map(str::to_owned)
         .or_else(|| {
             let output = item["result"]["content"]
                 .as_array()?
                 .iter()
+                .filter(|entry| entry["type"] == "text")
                 .filter_map(|entry| text(entry, &["text"]))
                 .collect::<Vec<_>>()
                 .join("\n\n");
@@ -1155,13 +1167,32 @@ fn item_output(item: &Value) -> Option<String> {
         })
 }
 
-/// What an item did, as stored for its Step. The output travels apart from it.
-fn item_detail(kind: &str, item: &Value, applied: bool) -> ProviderDetail {
+/// A Step's output and stored detail. Only the adapter can add preview metadata.
+fn tool_evidence(
+    item: &Value,
+    kind: &str,
+    status: ToolStatus,
+    completed: bool,
+    cache: Option<&crate::step_pictures::SessionPictures>,
+) -> (Option<String>, ProviderDetail) {
+    let applied = status == ToolStatus::Succeeded;
+    if let Some(evidence) = super::pictures::evidence(item, kind, completed && applied, cache) {
+        return evidence;
+    }
     let mut rest = item.clone();
     if let Some(fields) = rest.as_object_mut() {
         fields.remove("aggregatedOutput");
+        fields.remove(crate::step_pictures::DETAIL_FIELD);
+        // MCP results can have binary resources or arbitrary structured data even
+        // when they do not contain a supported inline picture.
+        if kind == "mcpToolCall" {
+            fields.remove("result");
+        }
+        if kind == "dynamicToolCall" {
+            fields.remove("contentItems");
+        }
     }
-    tool_detail(kind, &rest, applied)
+    (item_output(item), tool_detail(kind, &rest, applied))
 }
 
 /// Adds the live output of a command to what is kept of it, bounded, and says what the
@@ -1246,7 +1277,7 @@ fn tool_title(kind: &str, item: &Value) -> Option<String> {
         }
         "dynamicToolCall" | "collabAgentToolCall" => field("tool").to_owned(),
         "webSearch" => format!("Web search: {}", field("query")),
-        "imageView" => format!("View image {}", field("path")),
+        "imageView" => "View image".to_owned(),
         "imageGeneration" => "Generate image".to_owned(),
         _ => return None,
     })

@@ -11,13 +11,11 @@
 //! when the person picked that for their Chat, never for an unattended session.
 
 mod background;
-mod pictures;
 mod report;
 mod runtime;
 mod session;
 mod steps;
 
-pub use pictures::{StepPicture, StepPictureKind, StepPictureSource, claude_step_pictures};
 pub use steps::read_claude_steps;
 pub(crate) use steps::read_patches;
 #[cfg(test)]

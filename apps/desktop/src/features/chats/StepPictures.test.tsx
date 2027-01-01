@@ -169,13 +169,53 @@ test("a Claude Read can open its ordinary scoped file while untrusted picture so
       </ChatFilesContext>
     </ChatClientContext>,
   );
-  const tile = screen.getByRole("button", { name: "Open image from Read 1" });
+  const tile = screen.getByRole("button", { name: "Open opened image 1" });
   expect(tile.textContent).toContain("Preview unavailable");
   fireEvent.click(screen.getByRole("button", { name: "Open diagram.png" }));
   expect(open).toHaveBeenCalledWith(
     expect.objectContaining({ kind: "file", path: "diagram.png" }),
     expect.any(HTMLElement),
   );
+  expect(read).not.toHaveBeenCalled();
+  expect(local).not.toHaveBeenCalled();
+});
+
+test("an unverified Codex original is explained without reading the file", async () => {
+  const client = createMockChatClient();
+  const read = vi.spyOn(client, "readStepPicture");
+  const local = vi.spyOn(client, "readLocalImage");
+  const transcript = transcriptItemSchema.parse({
+    kind: "steps",
+    id: "view-image",
+    at: "",
+    steps: [
+      {
+        kind: "other",
+        target: "View image",
+        targets: [{ text: "View image" }],
+        pictures: [
+          {
+            id: "00000000-0000-4000-8000-000000000001",
+            kind: "opened_image",
+            width: null,
+            height: null,
+            source: "unverified_file",
+          },
+        ],
+      },
+    ],
+  });
+  if (transcript.kind !== "steps") throw new Error("expected Steps");
+  render(
+    <ChatClientContext value={client}>
+      <ChatFilesContext value={{ folder: "demo", chatId: "chat-1" }}>
+        <StepRow step={transcript.steps[0]!} harness="Codex" live={false} />
+      </ChatFilesContext>
+    </ChatClientContext>,
+  );
+  expect(
+    await screen.findByText("Original file could not be verified"),
+  ).toBeTruthy();
   expect(read).not.toHaveBeenCalled();
   expect(local).not.toHaveBeenCalled();
 });

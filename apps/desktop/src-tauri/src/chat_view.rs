@@ -3252,9 +3252,13 @@ fn steps_while(
         target: tool.name.clone(),
         targets: vec![target(&tool.name)],
         omitted_files: None,
-        pictures: (chat.harness == ticketd_core::harnesses::CLAUDE_CODE.key.as_str())
-            .then(|| ticketd_chat_host::claude_step_pictures(&tool.input))
-            .filter(|pictures| !pictures.is_empty()),
+        pictures: [
+            ticketd_core::harnesses::CLAUDE_CODE.key.as_str(),
+            ticketd_core::harnesses::CODEX.key.as_str(),
+        ]
+        .contains(&chat.harness.as_str())
+        .then(|| ticketd_chat_host::read_step_pictures(&tool.input))
+        .filter(|pictures| !pictures.is_empty()),
         command: None,
         description: None,
         exit_code: None,
@@ -5852,6 +5856,32 @@ mod tests {
                 ["“Launch checklist”", "in", "Development"],
             );
         }
+    }
+
+    #[test]
+    fn codex_step_pictures_project_only_safe_metadata() {
+        let id = "00000000-0000-4000-8000-000000000001";
+        let input = json!({
+            "type": "imageView",
+            "ticketd_step_pictures": [{
+                "id": id,
+                "kind": "opened_image",
+                "width": null,
+                "height": null,
+                "source": "unverified_file"
+            }]
+        });
+        let tool = tool(
+            "View image",
+            &input.to_string(),
+            ChatToolState::Completed,
+            None,
+        );
+        let projected = steps(&tool, "codex", &chat(None), None);
+        let projected = serde_json::to_value(&projected[0]).unwrap();
+        assert_eq!(projected["pictures"], input["ticketd_step_pictures"]);
+        assert_eq!(projected["kind"], "other");
+        assert_eq!(projected["targets"][0]["text"], "View image");
     }
 
     #[test]

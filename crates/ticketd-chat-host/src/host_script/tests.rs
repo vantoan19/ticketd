@@ -10,6 +10,108 @@ use ticketd_core::{
 };
 
 #[tokio::test(start_paused = true)]
+async fn codex_step_picture_is_temporary_and_scoped_to_the_chat() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+
+    const PICTURE: Fixture = fixture!("codex", "step_picture");
+    let encoded = PICTURE
+        .text
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .find_map(|frame| {
+            frame["server"]["params"]["item"]["result"]["content"][0]["data"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .expect("the scripted screenshot");
+    let png = STANDARD.decode(&encoded).unwrap();
+    let mut chat = HostScript::codex()
+        .process([fixture!("codex", "handshake"), PICTURE])
+        .start();
+    chat.send("Capture the page.").await;
+    chat.play_all().await;
+    chat.finish().await;
+
+    let read_tool = |items: Vec<ChatItem>, name: &str| {
+        let tool = items
+            .into_iter()
+            .find_map(|item| match item {
+                ChatItem::Tool(tool) if tool.name == name => Some(tool),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the {name} Step is saved"));
+        let pictures = crate::read_step_pictures(&tool.input);
+        (tool, pictures)
+    };
+    let (_, screenshot) = read_tool(chat.items(), "demo.take_screenshot");
+    let screenshot = &screenshot[0];
+    assert_eq!(screenshot.kind, crate::StepPictureKind::Screenshot);
+    assert_eq!(
+        (screenshot.width, screenshot.height),
+        (Some(800), Some(200))
+    );
+    let id = screenshot.id.clone();
+    let chat_id = chat.chat_id().to_owned();
+    let (_, generated) = read_tool(chat.items(), "Generate image");
+    let generated = &generated[0];
+    assert_eq!(generated.kind, crate::StepPictureKind::GeneratedImage);
+    assert_eq!(
+        chat.host().list_step_pictures(&chat_id),
+        vec![id.clone(), generated.id.clone()]
+    );
+    assert_eq!(
+        chat.host().read_step_picture(&chat_id, &generated.id, true),
+        Some(png.clone())
+    );
+    let (_, opened) = read_tool(chat.items(), "View image");
+    assert_eq!(opened[0].kind, crate::StepPictureKind::OpenedImage);
+    assert_eq!(opened[0].source, crate::StepPictureSource::UnverifiedFile);
+    assert_eq!(
+        chat.host().read_step_picture(&chat_id, &opened[0].id, true),
+        None
+    );
+    let (file_only, pictures) = read_tool(chat.items(), "demo.browser_take_screenshot");
+    assert_eq!(
+        file_only.output.as_deref(),
+        Some("Codex did not provide a verified image preview.")
+    );
+    assert!(pictures.is_empty());
+    let (_, rejected) = read_tool(chat.items(), "demo.read_image");
+    assert_eq!(rejected[0].width, None);
+    assert_eq!(
+        chat.host()
+            .read_step_picture(&chat_id, &rejected[0].id, true),
+        None
+    );
+    assert_eq!(
+        chat.host().read_step_picture(&chat_id, &id, true),
+        Some(png.clone())
+    );
+    assert_eq!(
+        chat.host().read_step_picture("another-chat", &id, true),
+        None
+    );
+    let thumbnail = chat.host().read_step_picture(&chat_id, &id, false).unwrap();
+    assert_eq!(image::load_from_memory(&thumbnail).unwrap().width(), 600);
+    assert_no_preview_bytes(
+        chat.workspace_path().parent().unwrap(),
+        &[
+            &png,
+            encoded.as_bytes(),
+            &thumbnail,
+            STANDARD.encode(&thumbnail).as_bytes(),
+            b"/private/example-",
+            b"unsafe-image-marker",
+        ],
+    );
+
+    chat.restart_ticketd().await;
+    assert_eq!(read_tool(chat.items(), "demo.take_screenshot").1[0].id, id);
+    assert!(chat.host().list_step_pictures(&chat_id).is_empty());
+    assert!(chat.host().read_step_picture(&chat_id, &id, true).is_none());
+}
+
+#[tokio::test(start_paused = true)]
 async fn claude_step_picture_expires_on_restart_and_only_metadata_survives_backup() {
     use base64::{Engine, engine::general_purpose::STANDARD};
 
@@ -42,7 +144,7 @@ async fn claude_step_picture_expires_on_restart_and_only_metadata_survives_backu
             .expect("the screenshot Step is saved");
         assert_eq!(tool.output.as_deref(), Some("[image]"));
         let metadata: serde_json::Value = serde_json::from_str(&tool.input).unwrap();
-        let pictures = crate::claude_step_pictures(&tool.input);
+        let pictures = crate::read_step_pictures(&tool.input);
         assert_eq!(pictures.len(), 1);
         let id = &pictures[0].id;
         assert_eq!(

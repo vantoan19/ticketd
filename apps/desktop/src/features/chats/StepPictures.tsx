@@ -19,7 +19,8 @@ import { watchStepPictures } from "./step-picture-availability";
 
 const names = {
   screenshot: "Screenshot",
-  opened_image: "Image from Read",
+  opened_image: "Opened image",
+  generated_image: "Generated image",
   tool_image: "Tool image",
 };
 const gap = 8;
@@ -92,7 +93,12 @@ function usePictureSource(
   }, [client, chatId, picture.id, picture.width, picture.height, original]);
   return {
     source,
-    problem: picture.width && picture.height ? problem : "Preview unavailable",
+    problem:
+      picture.source === "unverified_file"
+        ? "Original file could not be verified"
+        : picture.width && picture.height
+          ? problem
+          : "Preview unavailable",
     failed: () => {
       setSource(undefined);
       setProblem("Preview unavailable");
