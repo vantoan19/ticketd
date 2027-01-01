@@ -24,6 +24,7 @@ import type {
   TalkFilter,
 } from "@/lib/api/design-conversation";
 import { artifactDesign } from "@/lib/api/artifact-design";
+import { useSentHere } from "../comments/on-the-way";
 import { useDesignQuestions } from "../questions/use-questions";
 import { Entry, type Doing } from "./Entry";
 import { TalkContext, type TalkActions, type TalkScreen } from "./actions";
@@ -118,10 +119,12 @@ export function DesignTalk({
   const screens = useScreens(given.artifactId, versionId);
   const actions = { ...given, questions, screens };
   const [filter, setFilter] = useState<TalkFilter>("all");
+  const sent = useSentHere(given.artifactId);
   const { page, failure, loadOlder, reload } = useTalk(
     actions.artifactId,
     filter,
     changed,
+    sent,
   );
   return (
     <aside
@@ -167,6 +170,7 @@ export function DesignTalk({
         // Another filter is another list: it opens at its end.
         key={filter}
         page={page}
+        sent={sent}
         filter={filter}
         actions={actions}
         versionId={versionId}
@@ -182,6 +186,7 @@ export function DesignTalk({
 
 function Conversation({
   page,
+  sent,
   filter,
   actions,
   versionId,
@@ -191,6 +196,7 @@ function Conversation({
   loadOlder,
 }: {
   page: DesignTalkPage | undefined;
+  sent: number;
   filter: TalkFilter;
   actions: Omit<TalkActions, "versionNumber">;
   versionId: string;
@@ -201,6 +207,7 @@ function Conversation({
 }) {
   const scroll = useRef<HTMLDivElement>(null);
   const [away, setAway] = useState(false);
+  const lastSend = useRef(sent);
   // Where the person reads: at the end, or a distance from it that stays.
   const place = useRef({ atEnd: true, fromEnd: 0, first: "", height: 0 });
   const measure = useCallback(() => {
@@ -223,6 +230,10 @@ function Conversation({
   useLayoutEffect(() => {
     const element = scroll.current;
     if (!element || !page) return;
+    if (lastSend.current !== sent) {
+      place.current.atEnd = true;
+      lastSend.current = sent;
+    }
     const first = page.entries[0]?.cursor ?? "";
     if (place.current.atEnd) element.scrollTop = element.scrollHeight;
     // Earlier words came in above: what is read stays where it is.
@@ -230,7 +241,7 @@ function Conversation({
       element.scrollTop = element.scrollHeight - place.current.fromEnd;
     place.current.first = first;
     measure();
-  }, [page, measure]);
+  }, [page, measure, sent]);
 
   // The conversation follows the version on the canvas.
   const followed = useRef(versionId);

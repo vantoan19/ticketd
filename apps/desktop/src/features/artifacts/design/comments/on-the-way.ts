@@ -6,6 +6,7 @@ import { useSyncExternalStore } from "react";
 
 const words = new Map<string, string>();
 const sending = new Set<string>();
+const sent = new Map<string, number>();
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
@@ -43,3 +44,12 @@ export const useSending = (artifactId: string | null) =>
     subscribe,
     () => !!artifactId && sending.has(artifactId),
   );
+
+/** Only a Send from this window moves its Discussion to the end. */
+export function sentHere(artifactId: string) {
+  sent.set(artifactId, (sent.get(artifactId) ?? 0) + 1);
+  tell();
+}
+
+export const useSentHere = (artifactId: string) =>
+  useSyncExternalStore(subscribe, () => sent.get(artifactId) ?? 0);
