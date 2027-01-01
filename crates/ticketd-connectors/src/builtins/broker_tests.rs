@@ -1408,7 +1408,7 @@ impl RemoteConnector for RemoteFixture {
     }
 
     /// Like the built-in services, this one writes its whole request.
-    fn sent_requests(&self, wire_tool: &str) -> Option<Vec<Input>> {
+    fn sent_requests(&self, wire_tool: &str, _: &Value) -> Option<Vec<Input>> {
         (self.1 && wire_tool == WRITE_TOOL).then(|| {
             vec![Map::from_iter([
                 ("page_id".into(), json!("page")),

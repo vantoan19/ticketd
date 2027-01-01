@@ -104,12 +104,14 @@ pub trait RemoteConnector: Send + Sync {
     /// `None` keeps the exact match, as for every tool the agent shapes.
     /// The requests must carry every input ticketd can ever fill in, and at
     /// least one of them must leave out each input it does not always send.
-    fn sent_requests(&self, _wire_tool: &str) -> Option<Vec<Input>> {
+    /// `input_schema` is the definition the requests are written for: a
+    /// service tool can ask for another shape of request than it used to.
+    fn sent_requests(&self, _wire_tool: &str, _input_schema: &Value) -> Option<Vec<Input>> {
         None
     }
 
     /// Whether `supports` accepts this live schema for every reviewed tool
-    /// that is sent through the service tool.
+    /// that is sent through the service tool, or for the hidden tool itself.
     fn supports_wire_tool(&self, wire_tool: &str, input_schema: &Value) -> bool {
         let mut any = false;
         for tool in self.read_tools().iter().chain(self.change_tools().iter()) {
@@ -120,7 +122,7 @@ pub trait RemoteConnector: Send + Sync {
                 }
             }
         }
-        any
+        any || self.supports(wire_tool, input_schema)
     }
 
     /// Guidance when a saved connection no longer offers any public tools.
@@ -546,10 +548,15 @@ impl RemoteRead {
             .filter(|tool| self.tool_is_public(&tool.tool))
             .collect();
         let live = self.live(public.clone(), binding, inventory);
+        // Without its session probe, none of the connector's tools can be used.
+        let probed = self
+            .adapter
+            .session_probe()
+            .is_none_or(|probe| self.hidden_schema(probe, binding, inventory).is_ok());
         let refused = self
             .selected(public, binding.tools(), |_| true)
             .into_iter()
-            .filter(|(tool, _)| !live.iter().any(|(kept, _)| kept.tool == tool.tool))
+            .filter(|(tool, _)| !probed || !live.iter().any(|(kept, _)| kept.tool == tool.tool))
             .map(|(tool, _)| tool.tool.into_owned())
             .collect();
         self.sessions.note_listing(binding.revision(), refused);
@@ -602,7 +609,15 @@ impl RemoteRead {
         {
             return Err(changed_tool().into());
         }
-        let schema = self.hidden_schema(tool, &pin.binding, inventory)?;
+        let schema = self
+            .hidden_schema(tool, &pin.binding, inventory)
+            .map_err(|error| {
+                if pin.binding.tools().iter().any(|saved| saved.name == tool) {
+                    service_changed_tool()
+                } else {
+                    error
+                }
+            })?;
         let args = Input::new();
         let deadline = tokio::time::Instant::now() + PROBE_TIMEOUT;
         let probe = async {
@@ -895,6 +910,7 @@ impl RemoteRead {
         let authority = RequestAuthority::read(permit);
         let inventory =
             live_inventory(line, self.adapter.as_ref(), &pin.secret, previous, permit).await?;
+        self.note_listing(&pin.binding, &inventory);
         self.probe(
             line,
             &inventory,
@@ -909,7 +925,6 @@ impl RemoteRead {
         } else {
             self.reviewed_reads()
         };
-        self.note_listing(&pin.binding, &inventory);
         let tools = self.live(offered, &pin.binding, &inventory);
         let Some(call) = call else {
             return Ok(ResultOfRead::Tools(
@@ -1175,11 +1190,13 @@ fn same_definition(saved: &ToolShape, live: &Tool) -> bool {
 
 /// A changed definition that cannot affect a request ticketd writes itself.
 fn unaffected(adapter: &dyn RemoteConnector, tool: &str, saved: &ToolShape, live: &Tool) -> bool {
-    let Some(sent) = adapter.sent_requests(tool) else {
+    let Some(sent) = adapter.sent_requests(tool, &saved.input) else {
         return false;
     };
     let input = Value::Object(live.input_schema.as_ref().clone());
-    adapter.supports_wire_tool(tool, &input)
+    // The live definition must not make ticketd write another kind of request.
+    adapter.sent_requests(tool, &input).as_ref() == Some(&sent)
+        && adapter.supports_wire_tool(tool, &input)
         && fit::input_fits(&saved.input, &input, &sent)
         && fit::output_fits(saved.output.as_ref(), live.output_schema.as_deref())
 }

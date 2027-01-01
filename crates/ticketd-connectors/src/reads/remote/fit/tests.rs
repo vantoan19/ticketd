@@ -215,6 +215,34 @@ fn a_definition_that_refers_to_itself_must_match_in_every_definition() {
 }
 
 #[test]
+fn a_reference_and_its_neighbour_that_repeat_a_rule_cannot_be_read() {
+    // Both apply, so this really allows 5 characters. Merging would say 100.
+    let saved = json!({
+        "type": "object",
+        "properties": {"body": {"$ref": "#/$defs/text", "maxLength": 100}},
+        "$defs": {"text": {"type": "string", "maxLength": 5}}
+    });
+    let sent = [request(json!({"body": "Hello"}))];
+    let mut plain = saved.clone();
+    plain["properties"]["body"] = json!({"type": "string", "maxLength": 100});
+    assert!(!input_fits(&saved, &plain, &sent));
+    assert!(!input_fits(&plain, &saved, &sent));
+    // Not even against itself, or against the same rules written again.
+    assert!(!input_fits(&saved, &saved, &sent));
+    let mut again = saved.clone();
+    again["properties"]["body"]["$comment"] = json!("words");
+    assert!(!input_fits(&saved, &again, &sent));
+    // A neighbour that adds another rule, or only words, is a plain merge.
+    let mut distinct = saved.clone();
+    distinct["properties"]["body"] =
+        json!({"$ref": "#/$defs/text", "minLength": 1, "description": "A body."});
+    assert!(input_fits(&distinct, &distinct, &sent));
+    let mut inline = saved.clone();
+    inline["properties"]["body"] = json!({"type": "string", "maxLength": 5, "minLength": 1});
+    assert!(input_fits(&distinct, &inline, &sent));
+}
+
+#[test]
 fn nothing_is_sent_means_no_loosening() {
     assert!(!input_fits(&saved(), &saved(), &[]));
 }

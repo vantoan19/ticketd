@@ -249,6 +249,26 @@ test("a tool the service changed says so, counts them and offers one next step",
   expect(screen.getAllByText(/changed this tool/)).toHaveLength(1);
 });
 
+test("a sign-in that lasts for this session gets the notice and the row too", async () => {
+  mockTools([
+    {
+      ...readTool("getJiraIssue", "allow", "atlassian"),
+      service_changed: true,
+    },
+  ]);
+  renderDetails({ ...jira, status: "session_only" });
+
+  expect(
+    await screen.findByText(
+      "Atlassian changed 1 tool. Agents can’t use it until you connect again.",
+    ),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Read" }));
+  expect(
+    screen.getByText("Atlassian changed this tool. Connect again to use it."),
+  ).toBeTruthy();
+});
+
 test("several changed tools are counted and named as them", async () => {
   mockTools(
     ["getJiraIssue", "searchJiraIssuesUsingJql"].map((tool) => ({

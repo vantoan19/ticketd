@@ -327,9 +327,14 @@ fn resolve(schema: &Value, root: &Value) -> Option<Value> {
             return None;
         };
         for (key, value) in map {
-            if key != "$ref" {
-                merged.insert(key.clone(), value.clone());
+            if key == "$ref" {
+                continue;
             }
+            // Both the reference and its neighbour apply. Merging could not say so.
+            if merged.contains_key(key) && !WORDING.contains(&key.as_str()) {
+                return None;
+            }
+            merged.insert(key.clone(), value.clone());
         }
         current = Value::Object(merged);
     }
@@ -370,6 +375,9 @@ fn inline(schema: &Value, root: &Value, depth: usize) -> Option<Value> {
     for (key, value) in map {
         if key == "$ref" || DEFINITIONS.contains(&key.as_str()) {
             continue;
+        }
+        if out.contains_key(key) && !WORDING.contains(&key.as_str()) {
+            return None;
         }
         let value = if SCHEMA_MAPS.contains(&key.as_str()) {
             match value {

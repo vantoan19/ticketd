@@ -75,7 +75,11 @@ impl RemoteConnector for Atlassian {
         tool == RESOURCES || supports(tool, input_schema)
     }
 
-    fn sent_requests(&self, wire_tool: &str) -> Option<Vec<Input>> {
+    fn sent_requests(&self, wire_tool: &str, _: &Value) -> Option<Vec<Input>> {
+        // The session probe always goes out with nothing in it.
+        if wire_tool == RESOURCES {
+            return Some(vec![Input::new()]);
+        }
         atlassian_tool(wire_tool)?;
         sample_requests(wire_tool).ok()
     }

@@ -95,9 +95,7 @@ impl RemoteConnector for Notion {
         comparison_tool(tool)
     }
 
-    fn sent_requests(&self, wire_tool: &str) -> Option<Vec<Input>> {
-        // A database query takes the shape the live schema asks for, and the
-        // status check is not an agent's tool. Both keep the exact match.
+    fn sent_requests(&self, wire_tool: &str, input_schema: &Value) -> Option<Vec<Input>> {
         let page = SAMPLE_PAGE;
         let source = format!("collection://{page}");
         let reads = |inputs: Vec<Value>| {
@@ -105,7 +103,7 @@ impl RemoteConnector for Notion {
                 .into_iter()
                 .map(|input| {
                     let call = self.prepare_read(wire_tool, object(input))?;
-                    self.read_arguments(wire_tool, &Value::Null, call.input)
+                    self.read_arguments(wire_tool, input_schema, call.input)
                 })
                 .collect::<Result<Vec<_>, _>>()
                 .ok()
@@ -121,6 +119,14 @@ impl RemoteConnector for Notion {
             SEARCH => reads(vec![json!({"query": "Quarterly plan"})]),
             FETCH => reads(vec![json!({"id": page})]),
             COMMENTS => reads(vec![json!({"page_id": page})]),
+            // The request takes the shape its schema asks for, so samples are
+            // written for the schema they come with.
+            DATABASE => reads(vec![
+                json!({"data_source": source}),
+                json!({"view": format!("view://{page}")}),
+            ]),
+            // A change's status check carries only the task the change returned.
+            Self::ASYNC_TASK_TOOL => Some(vec![object(json!({"task_id": "synthetic-task"}))]),
             CREATE => changes(vec![
                 json!({"title": "Quarterly plan", "markdown": "Planning notes"}),
                 json!({"title": "Quarterly plan", "markdown": "Planning notes", "parent_page": page}),

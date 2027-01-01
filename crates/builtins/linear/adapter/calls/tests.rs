@@ -628,14 +628,16 @@ fn the_sample_inputs_name_every_input_a_change_declares() {
 fn every_request_ticketd_sends_is_in_the_samples_of_its_service_tool() {
     let connector = LinearTools::default();
     for tool in LINEAR_CHANGES {
-        let samples = connector.sent_requests(tool.wire).unwrap();
+        let samples = connector.sent_requests(tool.wire, &Value::Null).unwrap();
         assert!(!samples.is_empty(), "{}", tool.name);
         for fields in sample_inputs(tool.action) {
             let sent = connector.prepare_change(tool.name, fields).unwrap().input;
             assert!(samples.contains(&sent), "{}", tool.name);
         }
     }
-    let reads = connector.sent_requests(LINEAR_RETRIEVE).unwrap();
+    let reads = connector
+        .sent_requests(LINEAR_RETRIEVE, &Value::Null)
+        .unwrap();
     assert_eq!(reads.len(), LINEAR_ISSUE_READS.len());
     for read in LINEAR_ISSUE_READS {
         let sent = connector
@@ -650,7 +652,10 @@ fn every_request_ticketd_sends_is_in_the_samples_of_its_service_tool() {
     }
     // Reads that hand the service's own schema to the agent keep the exact match.
     for name in ["get_issue", "list_issues", "ListIssues", "search_issues"] {
-        assert!(connector.sent_requests(name).is_none(), "{name}");
+        assert!(
+            connector.sent_requests(name, &Value::Null).is_none(),
+            "{name}"
+        );
     }
 }
 

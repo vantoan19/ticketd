@@ -287,7 +287,7 @@ impl RemoteConnector for LinearTools {
         linear_change_tool(tool).is_none_or(|tool| tool.supports(input))
     }
 
-    fn sent_requests(&self, wire_tool: &str) -> Option<Vec<Input>> {
+    fn sent_requests(&self, wire_tool: &str, _: &Value) -> Option<Vec<Input>> {
         // Every other read hands the service's own schema to the agent.
         if wire_tool == LINEAR_RETRIEVE {
             return Some(

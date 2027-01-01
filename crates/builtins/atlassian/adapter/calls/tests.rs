@@ -653,7 +653,7 @@ fn still_on(saved: &rmcp::model::Tool, live: &rmcp::model::Tool) -> bool {
 #[test]
 fn the_sample_requests_carry_every_input_ticketd_can_send() {
     for entry in ATLASSIAN_TOOLS {
-        let samples = Atlassian.sent_requests(entry.name).unwrap();
+        let samples = Atlassian.sent_requests(entry.name, &Value::Null).unwrap();
         let [full, bare] = &samples[..] else {
             panic!("{} has {} samples", entry.name, samples.len())
         };
@@ -680,8 +680,11 @@ fn the_sample_requests_carry_every_input_ticketd_can_send() {
             assert!(full.contains_key(key), "{} sends {key}", entry.name);
         }
     }
-    assert!(Atlassian.sent_requests(RESOURCES).is_none());
-    assert!(Atlassian.sent_requests("someNewTool").is_none());
+    assert!(
+        Atlassian
+            .sent_requests("someNewTool", &Value::Null)
+            .is_none()
+    );
 }
 
 #[test]
@@ -839,4 +842,28 @@ fn a_changed_output_keeps_the_tool_on_only_while_its_fields_stay() {
         tool["outputSchema"]["properties"]["key"]["type"] = json!("integer");
     });
     assert!(!still_on(&with_output, &retyped));
+}
+
+#[test]
+fn the_session_probe_always_goes_out_empty_and_survives_harmless_changes() {
+    assert_eq!(
+        Atlassian.sent_requests(RESOURCES, &Value::Null),
+        Some(vec![Input::new()])
+    );
+    let saved = recorded_tool(RESOURCES);
+    assert!(still_on(
+        &saved,
+        &changed(&saved, |tool| {
+            tool["description"] = json!("Lists your sites.");
+            tool["inputSchema"]["properties"]["verbose"] = json!({"type": "boolean"});
+        })
+    ));
+    // A required input ticketd would have to send makes the probe impossible.
+    assert!(!still_on(
+        &saved,
+        &changed(&saved, |tool| {
+            tool["inputSchema"]["properties"]["verbose"] = json!({"type": "boolean"});
+            tool["inputSchema"]["required"] = json!(["verbose"]);
+        })
+    ));
 }

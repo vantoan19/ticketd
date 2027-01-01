@@ -78,7 +78,8 @@ export function ConnectorDetails({
   const folderConnector = Boolean(connector.plugin_name);
   const showPermissions = !recovery && !connector.plugin_changes_pending;
   // An ended sign-in, a locked keychain or no sign-in comes first.
-  const watchingTools = showPermissions && status === "connected";
+  const usable = status === "connected" || status === "session_only";
+  const watchingTools = showPermissions && usable;
   const { value: toolSettings } = useRead(connectorToolsRead, connector.id, {
     active: watchingTools,
   });
@@ -281,9 +282,7 @@ export function ConnectorDetails({
       {showPermissions && (
         <ConnectorPermissions
           connectorId={connector.id}
-          changedBy={
-            status === "connected" ? serviceName(connector) : undefined
-          }
+          changedBy={usable ? serviceName(connector) : undefined}
         />
       )}
       <RecentConnectorCalls connectorId={connector.id} />
