@@ -13,7 +13,7 @@ import { spokenQuestion, useDesignQuestions } from "../questions/use-questions";
 import { BesideChatContext, takeWithWords, type BesideDesign } from "./beside";
 import { sendingWords } from "./part";
 import { savesFirst } from "./saves-first";
-import { toSend, useSend } from "./use-send";
+import { heldBeside, toCarry, useSend } from "./use-send";
 import { useWaiting } from "./use-waiting";
 
 /** The edits by hand a Send would save first. */
@@ -37,7 +37,8 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
   const { waiting, reload } = useWaiting(design.artifactId);
   const send = useSend(design.artifactId, design.versionId);
   const [removed, setRemoved] = useState<DesignWaiting | null>(null);
-  const count = toSend(waiting).length;
+  const held = heldBeside(waiting, send.held);
+  const count = toCarry(waiting, send.held).length;
   // What this Chat asked about the Design beside it.
   const question = spokenQuestion(
     useDesignQuestions(design.artifactId),
@@ -68,10 +69,7 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
   };
   const sendAll = async (words?: string) => {
     const now = await designWaiting.list(design.artifactId);
-    const sent = await send.send(
-      toSend(now).map((each) => each.discussion_id),
-      words,
-    );
+    const sent = await send.send(toCarry(now, send.held), words);
     reload();
     return sent;
   };
@@ -98,7 +96,7 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
       onAnswer={(words) => void answer(words)}
     />
   );
-  if (!waiting.length && !removed)
+  if (!waiting.length && !held.length && !removed)
     return (
       <>
         {card}
@@ -137,6 +135,14 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
                 <DesktopIcon name="X" />
               </IconButton>
             )}
+          </div>
+        ))}
+        {held.map((each) => (
+          <div key={each.discussion_id} className="chat-notes-row">
+            <span className="chat-note-pin">
+              <DesktopIcon name="MessageSquare" size={14} />
+            </span>
+            <span className="chat-notes-text">{each.words}</span>
           </div>
         ))}
         {removed && (

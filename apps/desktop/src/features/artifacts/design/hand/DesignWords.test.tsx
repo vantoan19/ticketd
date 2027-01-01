@@ -110,7 +110,11 @@ function backend({
     }
     if (command === "design_waiting") return [];
     if (command === "design_requests")
-      return { requests: [], maker: { chat_id: "maker", title: null } };
+      return {
+        requests: [],
+        maker: { chat_id: "maker", title: null },
+        held: [],
+      };
     if (command === "agent_list") return [];
     if (command === "design_answerers")
       return {

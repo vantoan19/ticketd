@@ -1083,3 +1083,50 @@ fn a_version_of_another_chat_leaves_the_choice_to_the_person() {
         DesignOutcome::PersonDecides
     );
 }
+
+impl Sent {
+    fn held(&self) -> Vec<(String, String)> {
+        self.desk
+            .workspace
+            .design_requests(&self.design.id)
+            .unwrap()
+            .held
+            .into_iter()
+            .map(|held| (held.discussion_id, held.words))
+            .collect()
+    }
+}
+
+#[test]
+fn a_request_without_a_result_gives_its_comments_back() {
+    let mut sent = sent();
+    assert_eq!(sent.held(), []);
+    sent.say_and_end("1", "I hit a limit", ChatTurnState::Failed);
+
+    let back = [(sent.comment.clone(), "Make the total bigger".to_owned())];
+    assert_eq!(sent.held(), back);
+
+    // They go along with the next Send, and are not held while it is on its way.
+    let changes = DesignChanges {
+        artifact_id: sent.design.id.clone(),
+        version_id: sent.design.version.id.clone(),
+        discussion_ids: vec![sent.comment.clone()],
+        ..DesignChanges::default()
+    };
+    sent.desk
+        .workspace
+        .prepare_design_changes("again", &sent.desk.chat, &changes)
+        .unwrap();
+    let again = sent
+        .desk
+        .workspace
+        .save_chat_input(Some("again"), &sent.desk.chat, "Once more")
+        .unwrap()
+        .id;
+    assert_eq!(sent.held(), []);
+
+    // A request that ends with an answer is done with them.
+    sent.deliver(&again, "2");
+    sent.say_and_end("2", "The total is already big.", ChatTurnState::Completed);
+    assert_eq!(sent.held(), []);
+}

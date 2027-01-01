@@ -1,5 +1,5 @@
 /** What the line and its queue are drawn from. */
-import { lazy } from "react";
+import { lazy, useContext } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -11,6 +11,8 @@ import {
 import { IconButton } from "@/components/ui/icon-button";
 import { AgentFace } from "@/features/agents/AgentFace";
 import { HarnessMark } from "@/features/chats/HarnessMark";
+import { BesideChatContext } from "../comments/beside";
+import { CommentsContext } from "../comments/context";
 import { useSend } from "../comments/use-send";
 import type { Work, WorkJob } from "./context";
 
@@ -30,6 +32,15 @@ export function Mark({ job }: { job: WorkJob }) {
   );
 }
 
+/** Opens the list of who answers, where there is a field to show it. */
+export function useFieldChooser() {
+  const comments = useContext(CommentsContext);
+  const inChat = !!useContext(BesideChatContext);
+  return comments?.writable && !inChat
+    ? () => comments.send.setMenu(true)
+    : null;
+}
+
 /** Who else could be asked. */
 export function ChooseAnother({
   work,
@@ -41,10 +52,17 @@ export function ChooseAnother({
   onChoose: (to: string, continues: string | null) => void;
 }) {
   const send = useSend(work.artifactId, work.versionId);
+  const choose = useFieldChooser();
   const others = (send.found?.list ?? []).filter(
     (each) => !each.off && each.value !== `chat:${job.chat_id}`,
   );
   const continues = send.found?.continues?.chat_id ?? null;
+  if (choose)
+    return (
+      <Button variant="edge" size="compact" onClick={choose}>
+        Choose another
+      </Button>
+    );
   if (!job.comments.length || !others.length) return null;
   return (
     <DropdownMenu modal={false}>

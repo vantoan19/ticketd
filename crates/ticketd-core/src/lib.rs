@@ -150,9 +150,9 @@ mod whiteboard_trash;
 mod whiteboards;
 pub use design_answerers::{DesignAnswerers, DesignAway, DesignChatAnswerer};
 pub use design_messages::{
-    DesignChangedScreen, DesignChanges, DesignLooking, DesignMention, DesignPurpose, DesignRequest,
-    DesignRequestComment, DesignRequestResult, DesignRequests, DesignSentLine, DesignWork,
-    DesignWorkJob,
+    DesignChangedScreen, DesignChanges, DesignHeldComment, DesignLooking, DesignMention,
+    DesignPurpose, DesignRequest, DesignRequestComment, DesignRequestResult, DesignRequests,
+    DesignSentLine, DesignWork, DesignWorkJob,
 };
 pub use design_questions::DesignQuestion;
 pub use design_waiting::{DesignDraft, DesignSending, DesignSpot, DesignWaiting};

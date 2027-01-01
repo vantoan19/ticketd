@@ -125,7 +125,12 @@ const answerers = {
 /** A pretend backend that keeps what waits and records what is sent. */
 function backend(
   waiting: Record<string, unknown>[] = [],
-  stands: { who?: unknown; requests?: unknown[]; questions?: unknown[] } = {},
+  stands: {
+    who?: unknown;
+    requests?: unknown[];
+    held?: unknown[];
+    questions?: unknown[];
+  } = {},
 ) {
   const kept = [...waiting];
   const calls: [string, Record<string, unknown>][] = [];
@@ -139,6 +144,7 @@ function backend(
       return {
         requests: stands.requests ?? [],
         maker: { chat_id: "maker", title: null },
+        held: stands.held ?? [],
       };
     if (command === "design_questions") return stands.questions ?? [];
     if (command === "design_answerers") return stands.who ?? answerers;

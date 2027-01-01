@@ -94,7 +94,8 @@ function backend(
     if (command === "design_picture")
       return picture(payload as { versionId: string; screen: string });
     if (command === "design_waiting") return [];
-    if (command === "design_requests") return { requests: [], maker: null };
+    if (command === "design_requests")
+      return { requests: [], maker: null, held: [] };
     if (command === "agent_list") return [];
     return null;
   });
@@ -308,6 +309,7 @@ describe("what a new version changed", () => {
             },
           ],
           maker: null,
+          held: [],
         };
       if (command === "design_waiting") return [];
       if (command === "agent_list") return [];
@@ -381,6 +383,7 @@ describe("what a new version changed", () => {
             },
           ],
           maker: null,
+          held: [],
         };
       if (command === "design_waiting") return [];
       if (command === "agent_list") return [];

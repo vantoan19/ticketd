@@ -8,6 +8,7 @@ import {
   designRequests,
   type Answerer,
   type DesignAnswerers,
+  type DesignHeldComment,
   type DesignLooking,
 } from "@/lib/api/design-requests";
 import { describeFailure } from "@/lib/api/describe-failure";
@@ -25,6 +26,23 @@ import { BesideChatContext } from "./beside";
 /** What a Send takes: not notes, and nothing gone or already on its way. */
 export const toSend = (waiting: DesignWaiting[]) =>
   waiting.filter((each) => !each.note && !each.gone && !each.sending);
+
+const NONE: DesignHeldComment[] = [];
+
+/** The held comments that do not wait themselves. */
+export const heldBeside = (
+  waiting: DesignWaiting[],
+  held: DesignHeldComment[],
+) =>
+  held.filter(
+    (each) => !waiting.some((one) => one.discussion_id === each.discussion_id),
+  );
+
+/** Every comment the next Send takes along. */
+export const toCarry = (waiting: DesignWaiting[], held: DesignHeldComment[]) =>
+  [...toSend(waiting), ...heldBeside(waiting, held)].map(
+    (each) => each.discussion_id,
+  );
 
 const CHAT = "chat:";
 const key = (artifactId: string) => `ticketd.design-who.${artifactId}`;
@@ -220,6 +238,8 @@ export function useSend(artifactId: string | null, versionId: string) {
     menu,
     setMenu,
     requests: sent?.requests ?? [],
+    /** Comments of a request that ended without a result. */
+    held: sent?.held ?? NONE,
     send,
     busy,
     failed: why !== null,

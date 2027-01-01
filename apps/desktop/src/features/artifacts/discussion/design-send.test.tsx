@@ -153,7 +153,11 @@ afterEach(cleanup);
 
 describe("sending a Design's comments", () => {
   test("the chosen ones go once, to the Chat that made the version", async () => {
-    stands({ requests: [], maker: { chat_id: "chat-1", title: "Checkout" } });
+    stands({
+      requests: [],
+      held: [],
+      maker: { chat_id: "chat-1", title: "Checkout" },
+    });
     const user = await opened();
 
     await user.click(
@@ -176,7 +180,7 @@ describe("sending a Design's comments", () => {
   });
 
   test("without that Chat a saved Agent is asked", async () => {
-    stands({ requests: [], maker: null });
+    stands({ requests: [], maker: null, held: [] });
     const user = await opened();
 
     await user.click(await screen.findByRole("button", { name: "Send 3" }));
@@ -199,6 +203,7 @@ describe("sending a Design's comments", () => {
         }),
       ],
       maker: null,
+      held: [],
     });
     const user = await opened();
 
@@ -224,6 +229,7 @@ describe("sending a Design's comments", () => {
         ),
       ],
       maker: null,
+      held: [],
     });
     await opened();
 

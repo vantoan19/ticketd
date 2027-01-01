@@ -15,7 +15,7 @@ import {
   useDesignRequests,
 } from "../../discussion/design-states";
 import type { PinItem } from "./pins";
-import { toSend, useSend } from "./use-send";
+import { heldBeside, toCarry, useSend } from "./use-send";
 import { useDesignQuestions } from "../questions/use-questions";
 import type { DesignQuestion } from "@/lib/api/design-questions";
 import { useWaiting } from "./use-waiting";
@@ -287,10 +287,7 @@ export function useCanvasComments({
   // Read afresh: what was typed a moment ago goes along.
   const sendAll = async (words?: string) => {
     const now = await designWaiting.list(artifactId);
-    const sent = await send.send(
-      toSend(now).map((each) => each.discussion_id),
-      words,
-    );
+    const sent = await send.send(toCarry(now, send.held), words);
     reload();
     return sent;
   };
@@ -352,6 +349,7 @@ export function useCanvasComments({
     design,
     writable: !!marks && !old,
     waiting,
+    held: heldBeside(waiting, send.held),
     open,
     send,
     questions,

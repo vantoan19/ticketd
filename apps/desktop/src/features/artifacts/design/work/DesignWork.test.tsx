@@ -122,7 +122,10 @@ function chats(
   return { client, calls };
 }
 
-function backend(jobs: Record<string, unknown>[]) {
+function backend(
+  jobs: Record<string, unknown>[],
+  held: { discussion_id: string; words: string }[] = [],
+) {
   const sent: Record<string, unknown>[] = [];
   mockIPC((command, payload) => {
     if (command === "artifact_design") return { status: "ready", design };
@@ -154,7 +157,7 @@ function backend(jobs: Record<string, unknown>[]) {
         away: null,
       };
     if (command === "design_requests")
-      return { requests: [], maker: { chat_id: "maker", title: null } };
+      return { requests: [], maker: { chat_id: "maker", title: null }, held };
     if (command === "agent_list") return [];
     if (command === "design_send") {
       sent.push((payload as { send: Record<string, unknown> }).send);
@@ -311,6 +314,36 @@ describe("following an Agent on the canvas", () => {
       discussion_ids: ["c1", "c2"],
       version_id: "v",
     });
+  });
+
+  it("gives the comments of a request without a result back to the field", async () => {
+    const { sent } = backend(
+      [job({ state: "unanswered", turn_state: "failed" })],
+      [
+        { discussion_id: "c1", words: "Make the total bigger" },
+        { discussion_id: "c2", words: "Say what it costs" },
+      ],
+    );
+    const { client } = chats({ activity: "failed" });
+    open(client);
+
+    await screen.findByPlaceholderText("Add anything else…");
+    screen.getByRole("button", { name: "2 comments" });
+    fireEvent.click(screen.getByRole("button", { name: "Send 2" }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ discussion_ids: ["c1", "c2"] });
+  });
+
+  it("opens who answers after a failure, beside trying again", async () => {
+    backend([job({ state: "unanswered", turn_state: "failed" })]);
+    const { client } = chats({ activity: "failed" });
+    open(client);
+
+    await screen.findByRole("button", { name: "Try again" });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Choose another" }),
+    );
+    expect(await screen.findByRole("menu")).toBeDefined();
   });
 
   it("says that nothing changed, with the Agent's words", async () => {

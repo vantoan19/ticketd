@@ -50,6 +50,7 @@ const requestsSchema = lazySchema(() =>
     maker: z
       .object({ chat_id: z.string(), title: z.string().nullable() })
       .nullable(),
+    held: z.array(z.object({ discussion_id: z.string(), words: z.string() })),
   }),
 );
 
@@ -92,6 +93,7 @@ const sentSchema = lazySchema(() =>
 
 export type DesignRequests = ValidatedWire<typeof requestsSchema, WireRequests>;
 export type DesignRequest = DesignRequests["requests"][number];
+export type DesignHeldComment = DesignRequests["held"][number];
 
 export type DesignAnswerers = ValidatedWire<
   typeof answerersSchema,

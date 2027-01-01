@@ -3,6 +3,7 @@ import { createContext } from "react";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import type { DesignWaiting } from "@/lib/api/design-waiting";
 import type { DesignQuestion } from "@/lib/api/design-questions";
+import type { DesignHeldComment } from "@/lib/api/design-requests";
 import type { Destination } from "../design-model";
 import type { DraftStart } from "./use-draft";
 import type { DesignPlace } from "../design-comments";
@@ -31,6 +32,8 @@ export type CanvasComments = {
   /** Null where nothing can be sent: an older or unfinished version. */
   writable: boolean;
   waiting: DesignWaiting[];
+  /** Comments of a request that ended without a result; they go with the next Send. */
+  held: DesignHeldComment[];
   open: OpenBox | null;
   send: Send;
   /** What Agents ask about this Design, answered or not. */

@@ -283,12 +283,22 @@ pub struct DesignChangedScreen {
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+/// A comment of a request that ended without a result: it goes with the next Send.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DesignHeldComment {
+    pub discussion_id: String,
+    pub words: String,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The Sends of one Design, oldest first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DesignRequests {
     pub requests: Vec<DesignRequest>,
     /// The Chat that made the current version, while it is on this computer.
     pub maker: Option<ArtifactOriginChat>,
+    /// Oldest first.
+    pub held: Vec<DesignHeldComment>,
 }
 
 /// A message that links to a Design, and the version it meant.
@@ -434,7 +444,8 @@ impl Sent {
     }
 
     /// The last of the Chat's own answers that follow the version looked at, as they
-    /// stood when the turn began (now, before there is one); the version looked at where another one is among them.
+    /// stood when the turn began (now, before there is one); the version looked at where
+    /// another one is among them.
     /// What others save while the turn runs does not move it: the save meets that.
     fn followed(&self, conn: &Connection, turns: &[String]) -> Result<String, Error> {
         let began: Option<String> = conn
@@ -1541,11 +1552,57 @@ impl Workspace {
                     request.changed = workspace.changed_screens(artifact_id, &version)?;
                 }
             }
+            let held = workspace.held_comments(&sent, &requests)?;
             Ok(DesignRequests {
+                held,
                 requests,
                 maker: workspace.artifact_origin_chat(&artifact.current_version_id)?,
             })
         })
+    }
+
+    /// The comments still open whose latest request ended without a result and
+    /// without a reply of their own.
+    fn held_comments(
+        &self,
+        sent: &[Sent],
+        requests: &[DesignRequest],
+    ) -> Result<Vec<DesignHeldComment>, Error> {
+        let conn = &self.connection;
+        let mut held: Vec<DesignHeldComment> = Vec::new();
+        for request in requests {
+            let Some(sent) = sent
+                .iter()
+                .find(|each| each.request_id == request.request_id)
+            else {
+                continue;
+            };
+            // What was typed has its own way to be asked again.
+            if sent.ask {
+                continue;
+            }
+            let ended = matches!(
+                request.state,
+                AgentRequestState::Unanswered | AgentRequestState::Stopped
+            ) && request.result.is_none()
+                && request.waiting_version.is_none();
+            for (comment, words) in sent.comments(conn)? {
+                let id = comment.discussion_id;
+                held.retain(|each| each.discussion_id != id);
+                let replied = comment.reply_entry_id.is_some() && !comment.general;
+                if ended
+                    && !replied
+                    && crate::discussions::exists(conn, &id)?
+                    && self.discussion(&id, 1, 0)?.discussion.resolved_at.is_none()
+                {
+                    held.push(DesignHeldComment {
+                        discussion_id: id,
+                        words,
+                    });
+                }
+            }
+        }
+        Ok(held)
     }
 
     /// The messages that link to a Design and are still there, oldest first.
