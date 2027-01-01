@@ -1079,6 +1079,49 @@ describe("comments on a Design", () => {
     stops();
   });
 
+  it("takes a returned comment out of the Chat box without deleting its Discussion", async () => {
+    const at = backend([waits({})], {
+      held: [{ discussion_id: "returned", words: "Keep the address" }],
+    });
+    mocked = true;
+    const box = new ComposerDraft(NO_ATTACHMENTS);
+    const stops = showBeside(box, {
+      chatId: "beside",
+      artifactId: "a",
+      versionId: "v",
+      title: "Checkout",
+    });
+    render(
+      <TestReads>
+        <Composer
+          draft={box}
+          placeholder="Message"
+          controls={(text, hasAttachments) => ({
+            send: "send",
+            enabled: text.trim() !== "" || hasAttachments,
+          })}
+          onSend={vi.fn(async () => {})}
+        />
+      </TestReads>,
+    );
+    const returned = await screen.findByText("Keep the address");
+    const row = returned.closest<HTMLElement>(".chat-notes-row")!;
+    fireEvent.click(
+      within(row).getByRole("button", { name: "Remove comment" }),
+    );
+    expect(screen.queryByText("Keep the address")).toBeNull();
+    expect(at.sent("design_waiting_delete")).toHaveLength(0);
+    const send = screen.getByRole("button", { name: "Send" });
+    await waitFor(() => expect(send).toBeEnabled());
+    fireEvent.click(send);
+
+    await waitFor(() => expect(at.sent("design_send")).toHaveLength(1));
+    expect(at.sent("design_send")[0]).toMatchObject({
+      send: { discussion_ids: ["w1"] },
+    });
+    stops();
+  });
+
   it("lets a click made before the page answered take the part it hit", async () => {
     open(marks());
     await comment();

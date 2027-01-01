@@ -14,6 +14,7 @@ import { spokenQuestion, useDesignQuestions } from "../questions/use-questions";
 import { useLeaves } from "./use-leaves";
 import { BesideChatContext, takeWithWords, type BesideDesign } from "./beside";
 import { keepFocusInField } from "./focus";
+import { omitHeld } from "./on-the-way";
 import { sendingWords } from "./part";
 import { savesFirst } from "./saves-first";
 import { heldBeside, toCarry, useSend, whatWaits } from "./use-send";
@@ -39,7 +40,9 @@ function useUnsaved(artifactId: string) {
 function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
   const { waiting, reload } = useWaiting(design.artifactId);
   const send = useSend(design.artifactId, design.versionId);
-  const [removed, setRemoved] = useState<DesignWaiting | null>(null);
+  const [removed, setRemoved] = useState<
+    { waiting: DesignWaiting } | { held: string } | null
+  >(null);
   const hold = useLeaves(removed, () => setRemoved(null));
   const held = heldBeside(waiting, send.held);
   const count = toCarry(waiting, send.held).length;
@@ -52,20 +55,31 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
   const unsaved = useUnsaved(design.artifactId);
 
   const remove = async (id: string) => {
-    setRemoved(await designWaiting.remove(id));
+    const waiting = await designWaiting.remove(id);
+    setRemoved(waiting && { waiting });
     reload();
+  };
+  const removeHeld = (id: string) => {
+    omitHeld(design.artifactId, [id], true);
+    setRemoved({ held: id });
   };
   const undo = async () => {
     if (!removed) return;
+    if ("held" in removed) {
+      omitHeld(design.artifactId, [removed.held], false);
+      setRemoved(null);
+      return;
+    }
+    const { waiting: draft } = removed;
     await designWaiting.keep({
       artifact_id: design.artifactId,
-      version_id: removed.version_id,
-      discussion_id: removed.discussion_id,
-      spot: removed.reply
+      version_id: draft.version_id,
+      discussion_id: draft.discussion_id,
+      spot: draft.reply
         ? null
-        : { member: removed.member, locator: removed.locator },
-      words: removed.words,
-      note: removed.note,
+        : { member: draft.member, locator: draft.locator },
+      words: draft.words,
+      note: draft.note,
       revision: 0,
     });
     setRemoved(null);
@@ -158,11 +172,21 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
                 <DesktopIcon name="MessageSquare" size={14} />
               </span>
               <span className="chat-notes-text">{each.words}</span>
+              <IconButton
+                type="button"
+                size="icon-row-action"
+                label="Remove comment"
+                onClick={() => removeHeld(each.discussion_id)}
+              >
+                <DesktopIcon name="X" />
+              </IconButton>
             </div>
           ))}
           {removed && (
             <p role="status" className="chat-notes-row" {...hold}>
-              Deleted a comment.
+              {"held" in removed
+                ? "Removed a comment from Send."
+                : "Deleted a comment."}
               <Button
                 type="button"
                 variant="ghost"

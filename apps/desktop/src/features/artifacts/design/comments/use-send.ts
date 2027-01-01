@@ -23,7 +23,14 @@ import type { ChatAttachmentInput } from "@/features/chats/composer-attachments"
 import { WorkContext, type WorkJob } from "../work/context";
 import { busy as atWork, phaseOf, shownJob } from "../work/phase";
 import { BesideChatContext } from "./beside";
-import { doneSending, sentHere, startSending, useSending } from "./on-the-way";
+import {
+  doneSending,
+  omitHeld,
+  sentHere,
+  startSending,
+  useOmittedHeld,
+  useSending,
+} from "./on-the-way";
 import { keepOpenBoxes, leftWith } from "./open-boxes";
 
 /** What a Send takes: not notes, and nothing gone or already on its way. */
@@ -173,6 +180,7 @@ export function useSend(
   const [choice, setChoice] = useState<Choice | null>(null);
   // A Send of this Design from anywhere, also by a field that is gone since.
   const busy = useSending(artifactId);
+  const omitted = useOmittedHeld(artifactId);
   /** Why the last Send did not leave. */
   const [why, setWhy] = useState<string | null>(null);
   // Beside a Chat, its own box is the field, and it answers.
@@ -263,6 +271,7 @@ export function useSend(
       request.current = null;
       setWhy(null);
       leftWith(artifactId, ids);
+      omitHeld(artifactId, ids, false);
       sentHere(artifactId);
       // The new Chat answers from now on, not one more new one.
       if (!beside && !to.startsWith(CHAT)) {
@@ -303,7 +312,9 @@ export function useSend(
     requests: sent?.requests ?? [],
     atWork: !!sent?.at_work,
     /** Comments of a request that ended without a result. */
-    held: sent?.held ?? NONE,
+    held:
+      sent?.held.filter((comment) => !omitted.has(comment.discussion_id)) ??
+      NONE,
     send,
     busy,
     failed: why !== null,
