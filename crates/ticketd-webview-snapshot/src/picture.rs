@@ -92,6 +92,8 @@ pub enum Missed {
     Occupied,
     /// The preview server did not answer with the page, so what was drawn is something else.
     Refused,
+    /// The window made a picture of another size than asked, as a cut one.
+    WrongSize,
     Failed(String),
 }
 
@@ -103,6 +105,7 @@ impl std::fmt::Display for Missed {
             }
             Self::Occupied => formatter.write_str("The page drawn before would not leave."),
             Self::Refused => formatter.write_str("The preview did not give the page."),
+            Self::WrongSize => formatter.write_str("The picture did not have the size asked for."),
             Self::Failed(reason) => formatter.write_str(reason),
         }
     }
@@ -285,7 +288,14 @@ impl<R: Runtime> PictureWindow<R> {
         let reply: Reply = Arc::new(Mutex::new(Some(sender)));
         platform::snapshot(&self.window, shot, reply).map_err(Missed::Failed)?;
         match tokio::time::timeout(SNAPSHOT_TIMEOUT, receiver).await {
-            Ok(Ok(result)) => result.map_err(Missed::Failed),
+            Ok(Ok(result)) => {
+                let png = result.map_err(Missed::Failed)?;
+                if right_size(&png, shot) {
+                    Ok(png)
+                } else {
+                    Err(Missed::WrongSize)
+                }
+            }
             Ok(Err(_)) | Err(_) => {
                 self.unfinished.store(true, Ordering::Relaxed);
                 Err(Missed::NotDrawn("no snapshot"))
@@ -367,6 +377,60 @@ impl<R: Runtime> PictureWindow<R> {
             }
             tokio::time::sleep(DRAW_POLL).await;
         }
+    }
+}
+
+/// Whether the PNG has the pixels asked for. The engine may round a side by a pixel or
+/// two; a window the system cut is short by far more.
+fn right_size(png: &[u8], shot: &Shot) -> bool {
+    // The width and height of a PNG stand at its start, in the IHDR chunk.
+    let side = |at: usize| {
+        png.get(at..at + 4)
+            .and_then(|bytes| bytes.try_into().ok())
+            .map(u32::from_be_bytes)
+            .map(u64::from)
+    };
+    let (Some(width), Some(height)) = (side(16), side(20)) else {
+        return false;
+    };
+    let asked = u64::from(shot.width);
+    let (viewport_width, viewport_height) = shot.viewport;
+    let viewport_width = u64::from(viewport_width.max(1));
+    width.abs_diff(asked) <= 2
+        && (height * viewport_width).abs_diff(asked * u64::from(viewport_height))
+            <= 2 * viewport_width
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_that_was_cut_is_not_the_size_asked_for() {
+        let png = |width: u32, height: u32| {
+            let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+            png.extend_from_slice(&width.to_be_bytes());
+            png.extend_from_slice(&height.to_be_bytes());
+            png
+        };
+        let Ok(url) = Url::parse("http://127.0.0.1:1/p") else {
+            unreachable!("a valid address");
+        };
+        let shot = Shot {
+            url,
+            viewport: (390, 844),
+            width: 800,
+            dark: false,
+            read: None,
+        };
+        // 800 * 844 / 390 is 1731.3, whichever way the engine rounds it.
+        for (width, height) in [(800, 1731), (800, 1732), (801, 1731)] {
+            assert!(right_size(&png(width, height), &shot), "{width}x{height}");
+        }
+        for (width, height) in [(800, 1040), (640, 1731), (0, 0)] {
+            assert!(!right_size(&png(width, height), &shot), "{width}x{height}");
+        }
+        assert!(!right_size(b"not a picture", &shot));
     }
 }
 

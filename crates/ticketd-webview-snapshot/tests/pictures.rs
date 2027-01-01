@@ -27,6 +27,9 @@ const LEAVES: &str =
     "<!doctype html><p>Away</p><script>location.href='https://example.com/'</script>";
 const HUNG: &str = "<!doctype html><p>Busy</p><script>onload=()=>{for(;;){}}</script>";
 
+/// A screen taller than many monitors, with a red band at its foot.
+const TALL: &str = "<!doctype html><body style=margin:0;background:#fff>\
+    <div style=position:fixed;left:0;right:0;bottom:0;height:60px;background:#f00></div>";
 /// Draws, and a while later takes its thread for ever.
 const HANGS_LATER: &str =
     "<!doctype html><p>Soon</p><script>onload=()=>setTimeout(()=>{for(;;){}},3000)</script>";
@@ -165,6 +168,7 @@ async fn check(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
     let window = PictureWindow::open(app, "design-pictures-test")?;
     // Each of these is said, whatever the others and the checks after them do.
     let failures: Vec<String> = [
+        tall(app, base).await,
         left_over(app, base).await,
         frames(app, base).await,
         clean(app, base).await,
@@ -296,6 +300,34 @@ fn plain(base: &str, path: &str) -> Result<Shot, String> {
     })
 }
 
+/// A tall screen is pictured whole, however small the monitor is.
+async fn tall(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
+    // Says what the picture below is taller than.
+    if let Ok(Some(monitor)) = app.primary_monitor() {
+        println!("the screen is {:?}", monitor.size());
+    }
+    let window = PictureWindow::open(app, "design-pictures-tall")?;
+    let shot = Shot {
+        viewport: (390, 844),
+        width: 800,
+        ..plain(base, "tall")?
+    };
+    let png = window
+        .picture(&shot)
+        .await
+        .map_err(|missed| format!("tall: {missed}"))?;
+    let (width, height, pixels) = decode(&png)?;
+    // 800 * 844 / 390, as the engine rounds it.
+    if width.abs_diff(800) > 2 || height.abs_diff(1731) > 2 {
+        return Err(format!("tall: {width}x{height}"));
+    }
+    let at = (((height - 20) * width + 400) * 4) as usize;
+    match pixels.get(at..at + 3) {
+        Some([red, green, _]) if *red > 180 && *green < 80 => Ok(()),
+        foot => Err(format!("tall: the foot is {foot:?}")),
+    }
+}
+
 /// A page that hangs or reloads after its picture is not charged to the next page.
 async fn left_over(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
     for (number, page) in ["hangs-later", "reloads-later"].into_iter().enumerate() {
@@ -409,6 +441,7 @@ fn serve() -> String {
                     Some("/hung") => HUNG,
                     Some("/reloads") => RELOADS,
                     Some("/leaves") => LEAVES,
+                    Some("/tall") => TALL,
                     Some("/hangs-later") => HANGS_LATER,
                     Some("/reloads-later") => RELOADS_LATER,
                     Some("/frames") => FRAMES,
