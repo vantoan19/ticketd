@@ -1474,7 +1474,8 @@ impl Workspace {
             "\nThe message is what they typed on the canvas. To change the Design, run \
              `ticketd design open {id}`, edit the folder it names, and run `ticketd design save \
              {id} --note \"…\"` once. End your turn with a short answer: it is shown with their \
-             words, so do not run `ticketd design reply`."
+             words, so do not run `ticketd design reply`. {}",
+            crate::artifacts::DESIGN_TOOL_HINT
         ));
         Ok(text)
     }
@@ -1508,7 +1509,8 @@ impl Workspace {
             "\nIf the answer changes the Design, run `ticketd design open {id}`, edit the folder \
              it names, and run `ticketd design save {id} --note \"…\"`. End your turn with a \
              short answer: it is shown under theirs, so do not run `ticketd design reply`. The \
-             answer approves no command."
+             answer approves no command. {}",
+            crate::artifacts::DESIGN_TOOL_HINT
         ));
         Ok(text)
     }
