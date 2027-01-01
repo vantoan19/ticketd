@@ -1683,14 +1683,20 @@ fn undo_setup(connection: &Connection, change: &str) -> Result<SetupUndone, Erro
         return Err(validation("this is a ticket change, not a setup change"));
     };
     with_setup_actor(connection, || {
-        let before_reprojecting = tickets
-            .iter()
-            .filter(|written| converted_tickets.contains(&written.after.id))
-            .map(|written| {
-                ticket_assignment(connection, &written.after.id)
-                    .map(|before| (before.id.clone(), before))
-            })
-            .collect::<Result<BTreeMap<_, _>, _>>()?;
+        let alias_update = types.iter().any(|written| {
+            tag_conversion::aliases_changed(written.before.as_ref(), &written.after)
+        });
+        let before_reprojecting = if alias_update {
+            tickets
+                .iter()
+                .map(|written| {
+                    ticket_assignment(connection, &written.after.id)
+                        .map(|before| (before.id.clone(), before))
+                })
+                .collect::<Result<BTreeMap<_, _>, _>>()?
+        } else {
+            BTreeMap::new()
+        };
         let mut aliases_restored = 0;
         let mut aliases_skipped = Vec::new();
         for id in converted_tickets

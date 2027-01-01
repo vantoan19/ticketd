@@ -1385,6 +1385,18 @@ fn turning_a_type_back_restores_legacy_tags_and_rewrites_only_explicit_assignmen
     workspace
         .undo_setup("undo-return", &returned.change)
         .unwrap();
+    let original_file = workspace
+        .export_sync_record(ticketd_core::SyncKind::Ticket, &old.id)
+        .unwrap();
+    let explicit_file = workspace
+        .export_sync_record(ticketd_core::SyncKind::Ticket, &new.id)
+        .unwrap();
+    assert!(!original_file.fields.contains_key("type"));
+    assert_eq!(
+        explicit_file.fields.get("type"),
+        Some(&ticketd_core::SyncValue::Text(tag.id.clone()))
+    );
+
     for ticket in [old, new] {
         let current = workspace.show_ticket(&ticket.reference).unwrap();
         assert_eq!(current.ticket_type.unwrap().id, tag.id);
