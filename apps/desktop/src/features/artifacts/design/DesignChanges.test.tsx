@@ -379,6 +379,7 @@ describe("what a new version changed", () => {
               harness: "codex",
               agent_id: null,
               note: null,
+              answer: null,
               changed: [],
             },
           ],

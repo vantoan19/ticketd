@@ -8,6 +8,7 @@ import { RunningTime } from "../../writing/RunningTime";
 import { BesideChatContext } from "../comments/beside";
 import { CommentsContext } from "../comments/context";
 import { FieldLine } from "../comments/FieldLine";
+import { Unchanged } from "../comments/unchanged";
 import { useActions, useDismiss } from "./actions";
 import { WorkContext } from "./context";
 import { ChooseAnother, Mark, Next, RequestCard } from "./parts";
@@ -191,6 +192,8 @@ export function useWorkLine() {
     case "unchanged":
       return (
         <FieldLine
+          mark={mark}
+          wrap
           actions={
             <>
               {!!job.comments.length && (
@@ -206,8 +209,7 @@ export function useWorkLine() {
             </>
           }
         >
-          <span className="design-answer">{job.answer}</span>
-          <span> No new version was saved.</span>
+          <Unchanged said={job.answer} />
           {failed}
         </FieldLine>
       );

@@ -469,6 +469,7 @@ describe("asking in the field on a Design", () => {
           harness: "zed",
           agent_id: null,
           note: null,
+          answer: null,
           changed: [],
         },
       ],
@@ -483,6 +484,45 @@ describe("asking in the field on a Design", () => {
     expect(at.sent("design_send")[0]).toEqual({
       send: expect.objectContaining({ discussion_ids: ["d9"] }),
     });
+  });
+});
+
+describe("an answer without a new version", () => {
+  it("says what the Agent said first, and that nothing was saved", async () => {
+    backend([], {
+      requests: [
+        {
+          request_id: "r-same",
+          chat_id: "maker",
+          message_id: "m1",
+          version_id: "v",
+          state: "answered",
+          paused: false,
+          result: null,
+          waiting_version: null,
+          comments: [
+            { discussion_id: "d9", reply_entry_id: "e1", general: true },
+          ],
+          ask: true,
+          answered_by: "Zed",
+          harness: "zed",
+          agent_id: null,
+          note: null,
+          answer: "The card fields already have labels. I checked all three.",
+          changed: [],
+        },
+      ],
+    });
+    mocked = true;
+    open(marks());
+
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("status").map((each) => each.textContent?.trim()),
+      ).toContain(
+        "The card fields already have labels. No new version was saved.",
+      ),
+    );
   });
 });
 

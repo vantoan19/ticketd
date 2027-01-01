@@ -381,9 +381,10 @@ describe("following an Agent on the canvas", () => {
     open(client);
 
     expect(
-      await screen.findByText("The card fields already have labels."),
+      await screen.findByText(
+        "The card fields already have labels. No new version was saved.",
+      ),
     ).toBeDefined();
-    expect(screen.getByText(/No new version was saved/)).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     await waitFor(() =>
       expect(screen.queryByText(/No new version was saved/)).toBeNull(),

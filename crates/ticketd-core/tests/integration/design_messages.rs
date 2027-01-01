@@ -1162,3 +1162,15 @@ fn typed_words_taken_back_while_they_wait_leave_no_comment() {
         .discussions;
     assert!(left.is_empty(), "{left:?}");
 }
+
+#[test]
+fn an_answer_to_typed_words_without_a_change_keeps_what_was_said() {
+    let mut sent = delivered(Some("Do the card fields have labels?"), false);
+
+    sent.say_and_end("1", "They already do.", ChatTurnState::Completed);
+
+    let request = sent.request();
+    assert_eq!(request.state, AgentRequestState::Answered);
+    assert_eq!(request.result.unwrap().number, None);
+    assert_eq!(request.answer.as_deref(), Some("They already do."));
+}

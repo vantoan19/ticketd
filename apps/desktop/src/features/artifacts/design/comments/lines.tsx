@@ -3,11 +3,11 @@ import { useContext, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
-import { BroughtLine } from "../changes/BroughtLine";
 import { BesideChatContext } from "./beside";
 import { CommentsContext } from "./context";
 import { FieldLine } from "./FieldLine";
 import { sendingWords } from "./part";
+import { Unchanged } from "./unchanged";
 import { AnswererMark } from "./WhoAnswers";
 
 function action(label: string, run: () => void) {
@@ -119,19 +119,13 @@ export function useAskedLine() {
   const again = () =>
     void comments.send.send(last.comments.map((each) => each.discussion_id));
   return (
-    <BroughtLine
-      by={last.harness}
+    <FieldLine
       mark={
         <AnswererMark
           harness={last.harness}
           agentId={last.agent_id}
           name={last.answered_by}
         />
-      }
-      words={
-        failed
-          ? `${last.answered_by} did not finish.`
-          : (last.note ?? `${last.answered_by} answered.`)
       }
       actions={
         <>
@@ -141,6 +135,13 @@ export function useAskedLine() {
           </IconButton>
         </>
       }
-    />
+      wrap
+    >
+      {failed ? (
+        `${last.answered_by} did not finish.`
+      ) : (
+        <Unchanged said={last.answer ?? `${last.answered_by} answered.`} />
+      )}
+    </FieldLine>
   );
 }

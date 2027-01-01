@@ -270,6 +270,8 @@ pub struct DesignRequest {
     pub agent_id: Option<String>,
     /// The note of the version it led to.
     pub note: Option<String>,
+    /// What was said to typed words that led to no version.
+    pub answer: Option<String>,
     /// The screens that version added or changed.
     pub changed: Vec<DesignChangedScreen>,
 }
@@ -1538,6 +1540,7 @@ impl Workspace {
                     harness: workspace.chat(&sent.chat_id)?.harness,
                     agent_id: sent.sent_to.clone(),
                     note: None,
+                    answer: None,
                     changed: Vec::new(),
                 });
                 let Some(request) = requests.last_mut() else {
@@ -1545,6 +1548,12 @@ impl Workspace {
                 };
                 if sent.ask && request.state == AgentRequestState::Answered {
                     let version = workspace.saved_by_answer(sent)?;
+                    if version.is_none()
+                        && let ChatSettledResult::Answered { text, .. } =
+                            workspace.chat_settled_result(&sent.chat_id, &sent.message_id)?
+                    {
+                        request.answer = Some(text);
+                    }
                     request.result = Some(DesignRequestResult {
                         number: version.as_ref().and_then(|id| versions.get(id).copied()),
                         version_id: version,

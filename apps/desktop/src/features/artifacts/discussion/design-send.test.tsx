@@ -100,6 +100,7 @@ const request = (
   harness: "codex",
   agent_id: null,
   note: null,
+  answer: null,
   changed: [],
   ...patch,
 });
