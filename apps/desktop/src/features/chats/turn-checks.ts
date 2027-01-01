@@ -1,4 +1,7 @@
-import { checkCommandLabel } from "@/features/chats/chat-git";
+import {
+  commandMayHaveChangedFiles,
+  turnCheckCommandLabel,
+} from "@/features/chats/chat-git";
 import type {
   ChangedFile,
   Step,
@@ -22,7 +25,7 @@ function changedPaths(step: Step): string[] {
 
 function checkLabel(step: Step) {
   return step.kind === "run" && step.command && !step.ticketd?.length
-    ? checkCommandLabel(step.command.trim())
+    ? turnCheckCommandLabel(step.command.trim())
     : null;
 }
 
@@ -77,7 +80,13 @@ function attemptKey(step: Step, owner: string | null | undefined) {
 /** Read observed attempts in transcript order, before any display rows merge. */
 export function stepRetries(items: readonly TranscriptItem[]) {
   const retries = new Map<string, Retry>();
-  const later = new Map<string, { step: Step; testRevision: number }>();
+  const later = new Map<
+    string,
+    {
+      step: Step;
+      success?: { revision: number; failureId?: string };
+    }
+  >();
   let testRevision = 0;
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index];
@@ -95,23 +104,30 @@ export function stepRetries(items: readonly TranscriptItem[]) {
       const key = attemptKey(step, item.owner);
       if (!key) continue;
       const next = later.get(key);
+      let success: { revision: number; failureId?: string } | undefined;
+      if (state === "Passed") success = { revision: testRevision };
       if (state === "Failed" && next) {
         const began = Date.parse(step.started_at ?? "");
         const nextBegan = Date.parse(next.step.started_at ?? "");
         // Calls that are known to overlap don't prove a retry.
         if (!(began + (step.duration_ms ?? 0) > nextBegan)) {
-          const passed = checkLabel(step) ? "passed" : "worked";
-          retries.set(
-            `${item.id}:${i}`,
-            checkStatus(next.step) === "Failed"
-              ? "failed"
-              : next.testRevision !== testRevision
+          const id = `${item.id}:${i}`;
+          retries.set(id, "failed");
+          if (next.success) {
+            // The last failure represents the chain, including earlier test edits.
+            const failureId = next.success.failureId ?? id;
+            success = { ...next.success, failureId };
+            const passed = checkLabel(step) ? "passed" : "worked";
+            retries.set(
+              failureId,
+              success.revision !== testRevision
                 ? `${passed} after a test changed`
                 : passed,
-          );
+            );
+          }
         }
       }
-      later.set(key, { step, testRevision });
+      later.set(key, { step, ...(success && { success }) });
     }
   }
   return retries;
@@ -131,6 +147,7 @@ export function turnChecks(
   reportedFiles: readonly ChangedFile[],
 ) {
   const paths = new Set<string>();
+  let unclassifiedCommand = false;
   const checks = new Map<
     string,
     {
@@ -145,6 +162,15 @@ export function turnChecks(
     for (const path of changedPaths(step)) paths.add(path);
     const label = checkLabel(step);
     const status = checkStatus(step);
+    if (
+      !label &&
+      status &&
+      step.kind === "run" &&
+      !step.ticketd?.length &&
+      commandMayHaveChangedFiles(step.command ?? null)
+    ) {
+      unclassifiedCommand = true;
+    }
     if (!label || !status) continue;
     const key = JSON.stringify([
       step.command?.trim(),
@@ -163,6 +189,7 @@ export function turnChecks(
   }
   return {
     checks: [...checks.values()].reverse(),
+    unclassifiedCommand,
     changedCode:
       [...paths].some((path) => CODE_FILE.test(path)) ||
       reportedFiles.some((file) => file.confirmed && CODE_FILE.test(file.path)),

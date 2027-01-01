@@ -395,7 +395,7 @@ fn open_directories(path: &Path, pin: bool) -> io::Result<Vec<File>> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 
     const BACKUP_SEMANTICS: u32 = 0x0200_0000;
-    const LIST_DIRECTORY: u32 = 1;
+    const FILE_TRAVERSE: u32 = 0x20;
     const SHARE_READ_WRITE: u32 = 3;
     let mut directories = Vec::new();
     let mut prefix = PathBuf::new();
@@ -415,8 +415,9 @@ fn open_directories(path: &Path, pin: bool) -> io::Result<Vec<File>> {
                 return Err(io::Error::other("expected an ordinary directory"));
             }
             let directory = if pin {
-                // A zero-access handle does not enforce its share flags.
-                let pinned = open(LIST_DIRECTORY)?;
+                // Traversal enforces deny-delete sharing without requiring
+                // permission to list every ancestor of the Chat folder.
+                let pinned = open(FILE_TRAVERSE)?;
                 let info = pinned.metadata()?;
                 if !info.is_dir()
                     || info.file_attributes() & UNSAFE_FILE_ATTRIBUTES != 0

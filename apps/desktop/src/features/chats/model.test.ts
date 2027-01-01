@@ -1088,6 +1088,49 @@ test("a successful retry after a steer settles the same Turn's earlier failure",
   ]);
 });
 
+test.each([
+  ["pytest -v", "Failed"],
+  ["cargo test -v", "Failed"],
+  ["cargo clippy", "Failed"],
+  ["go test ./...", "Failed"],
+  ["pytest --version", undefined],
+  ["cargo test --help", undefined],
+  ["go test -list .", undefined],
+  ["pytest | tee status.log", undefined],
+])(
+  "a Turn records %s as %s only when the command ran a check",
+  (command, status) => {
+    const [turn] = turnsOf(
+      turns([you("u1", at), did("s1", ran(command, "failed"))], idle),
+    );
+    expect(turn?.checks?.checks.map((result) => result.status)).toEqual(
+      status ? [status] : [],
+    );
+  },
+);
+
+test.each([
+  ["src/dates.test.ts", "1 failed, then passed after a test changed"],
+  ["src/dates.ts", "1 failed, then passed"],
+])(
+  "repeated failures around an edit to %s report one recovery",
+  (path, expected) => {
+    const [turn] = turnsOf(
+      turns(
+        [
+          you("u1", at),
+          did("s1", ran("npm test", "failed")),
+          did("s2", { kind: "edit", target: path, targets: [{ text: path }] }),
+          did("s3", ran("npm test", "failed")),
+          did("s4", ran("npm test", "done")),
+        ],
+        idle,
+      ),
+    );
+    expect(turn?.label).toBe(`Worked · ${expected}`);
+  },
+);
+
 test("each segment's receipt says its own changes, with none said in two", () => {
   const status = (from: string, to: string) => ({
     kind: "status" as const,

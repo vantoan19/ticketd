@@ -63,7 +63,15 @@ test("Turn Changes focuses the requested file and unfolds captured context", asy
         ],
       },
     ],
-    commands: ["npm test", "npm run typecheck", "npm run lint", "cargo build"],
+    commands: [
+      "npm test",
+      "npm run typecheck",
+      "npm run lint",
+      "cargo build",
+      "cargo clippy",
+      "pytest -v",
+      "go test ./...",
+    ],
     incomplete: false,
   });
   show(

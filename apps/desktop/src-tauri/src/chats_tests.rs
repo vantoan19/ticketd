@@ -12474,12 +12474,13 @@ async fn turn_changes_uses_recorded_edits_without_opening_paths() {
     use ticketd_core::{ChatObservation, ChatToolState};
     let fixture = Fixture::new().await;
     let chat = fixture.chat().await;
+    fixture.wait_for_turn(&chat, ChatTurnState::Active).await;
     let other_chat = fixture.chat().await;
     let mut workspace = fixture.core();
-    let turn = "recorded-turn";
+    let turn = workspace.chat_latest_turn(&chat).unwrap().unwrap();
     let tool = |id: &str, input: serde_json::Value, state| ChatObservation::Tool {
         tool_id: id.to_owned(),
-        turn_id: Some(turn.to_owned()),
+        turn_id: Some(turn.id.clone()),
         owner: ChatOwner::Main,
         name: "Step".to_owned(),
         input: input.to_string(),
@@ -12500,11 +12501,6 @@ async fn turn_changes_uses_recorded_edits_without_opening_paths() {
         .record_chat_observations(
             &chat,
             vec![
-                ChatObservation::TurnStarted {
-                    turn_id: turn.to_owned(),
-                    native_turn_id: None,
-                    origin: None,
-                },
                 patch(
                     "first",
                     "file.txt",

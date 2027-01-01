@@ -383,24 +383,6 @@ function TextLines({
   );
   const selectedLine = lineJump && lineJump.line - firstLine - dropped;
   const lastJump = useRef<typeof lineJump>(undefined);
-  useLayoutEffect(() => {
-    const stage = scrollerRef.current;
-    if (
-      !stage ||
-      !lineJump ||
-      lastJump.current === lineJump ||
-      selectedLine === undefined ||
-      selectedLine < 0 ||
-      selectedLine >= lines.length
-    )
-      return;
-    lastJump.current = lineJump;
-    stage.scrollTop = Math.max(
-      0,
-      offsetOfLine(selectedLine) - stage.clientHeight / 2,
-    );
-    setScrollTop(stage.scrollTop);
-  }, [scrollerRef, lineJump, selectedLine, lines.length, offsetOfLine]);
   /** Scroll so the match is in view: by estimate now, then exactly once it is drawn. */
   function showMatch(match: Match) {
     reveal.current = match;
@@ -524,14 +506,40 @@ function TextLines({
   // A new layout (Wrap lines, a resize) changes every line's height: the view keeps the line
   // it was on. A scroll to a match that is under way finds its own place instead.
   useLayoutEffect(() => {
-    if (appliedLayout.current === layoutKey) return;
-    appliedLayout.current = layoutKey;
-    const anchor = layoutAnchor.current;
     const stage = scrollerRef.current;
-    if (!anchor || !stage || reveal.current) return;
-    stage.scrollTop = Math.max(0, offsetOfLine(anchor.line) - anchor.offset);
+    if (!stage) return;
+    const resized = appliedLayout.current !== layoutKey;
+    appliedLayout.current = layoutKey;
+    // The first width measurement replaces the initial wrap estimate. A link
+    // takes precedence over restoring the top line of that provisional layout.
+    if (
+      lineJump &&
+      lastJump.current !== lineJump &&
+      selectedLine !== undefined &&
+      selectedLine >= 0 &&
+      selectedLine < lines.length
+    ) {
+      if (!size.width) return;
+      lastJump.current = lineJump;
+      stage.scrollTop = Math.max(
+        0,
+        offsetOfLine(selectedLine) - stage.clientHeight / 2,
+      );
+    } else {
+      const anchor = layoutAnchor.current;
+      if (!resized || !anchor || reveal.current) return;
+      stage.scrollTop = Math.max(0, offsetOfLine(anchor.line) - anchor.offset);
+    }
     setScrollTop(stage.scrollTop);
-  }, [layoutKey, offsetOfLine, scrollerRef]);
+  }, [
+    layoutKey,
+    offsetOfLine,
+    scrollerRef,
+    lineJump,
+    selectedLine,
+    lines.length,
+    size.width,
+  ]);
 
   // After drawing: take the real height of each block, keeping the view still, and
   // finish a scroll to a match.
