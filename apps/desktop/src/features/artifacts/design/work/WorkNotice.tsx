@@ -4,7 +4,7 @@ import { CanvasNotice, type NoticeAction } from "../canvas/floats";
 import { CommentsContext } from "../comments/context";
 import { useSend } from "../comments/use-send";
 import { useActions, useDismiss } from "./actions";
-import { useFieldChooser } from "./parts";
+import { useFieldChooser } from "./use-field-chooser";
 import { WorkContext, type Work, type WorkJob } from "./context";
 import { about, phaseOf, shownJob } from "./phase";
 

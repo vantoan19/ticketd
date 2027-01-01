@@ -1,5 +1,5 @@
 /** What the line and its queue are drawn from. */
-import { lazy, useContext } from "react";
+import { lazy } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -11,10 +11,9 @@ import {
 import { IconButton } from "@/components/ui/icon-button";
 import { AgentFace } from "@/features/agents/AgentFace";
 import { HarnessMark } from "@/features/chats/HarnessMark";
-import { BesideChatContext } from "../comments/beside";
-import { CommentsContext } from "../comments/context";
 import { useSend } from "../comments/use-send";
 import type { Work, WorkJob } from "./context";
+import { useFieldChooser } from "./use-field-chooser";
 
 /** The Chat's own card, loaded when something asks. */
 export const RequestCard = lazy(() => import("./RequestCard"));
@@ -30,15 +29,6 @@ export function Mark({ job }: { job: WorkJob }) {
       decorative
     />
   );
-}
-
-/** Opens the list of who answers, where there is a field to show it. */
-export function useFieldChooser() {
-  const comments = useContext(CommentsContext);
-  const inChat = !!useContext(BesideChatContext);
-  return comments?.writable && !inChat
-    ? () => comments.send.setMenu(true)
-    : null;
 }
 
 /** Who else could be asked. */

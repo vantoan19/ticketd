@@ -3,4 +3,4 @@
 /**
  * A comment of a request that ended without a result: it goes with the next Send.
  */
-export type DesignHeldComment = { discussion_id: string; words: string };
+export type DesignHeldComment = { discussion_id: string, words: string, };

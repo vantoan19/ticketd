@@ -6,14 +6,12 @@ import type { DesignRequest } from "./DesignRequest";
 /**
  * The Sends of one Design, oldest first.
  */
-export type DesignRequests = {
-  requests: Array<DesignRequest>;
-  /**
-   * The Chat that made the current version, while it is on this computer.
-   */
-  maker: ArtifactOriginChat | null;
-  /**
-   * Oldest first.
-   */
-  held: Array<DesignHeldComment>;
-};
+export type DesignRequests = { requests: Array<DesignRequest>, 
+/**
+ * The Chat that made the current version, while it is on this computer.
+ */
+maker: ArtifactOriginChat | null, 
+/**
+ * Oldest first.
+ */
+held: Array<DesignHeldComment>, };
