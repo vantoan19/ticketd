@@ -2038,7 +2038,9 @@ const StretchView = memo(function StretchView({
   const members = previous.flatMap((row) =>
     row.kind === "step" ? (row.step.sourceKeys ?? [row.key]) : [row.key],
   );
-  const [toggled, setToggled] = useState(() => savedToggle(prefix, members));
+  const [toggled, setToggled] = useState(() =>
+    unreadRow === undefined ? savedToggle(prefix, members) : undefined,
+  );
   // The records row opened this stretch (it is in `toggles` already): follow it.
   const seen = useRef(revealed);
   useEffect(() => {
@@ -2407,7 +2409,7 @@ const TurnView = memo(function TurnView({
     .find((found) => found !== undefined);
   const key = `${chatId}:${turn.key}`;
   const [toggled, setToggled] = useState(() =>
-    savedToggle(`${chatId}:`, turn.ids),
+    arrival === undefined ? savedToggle(`${chatId}:`, turn.ids) : undefined,
   );
   const [commitInspection, setCommitInspection] = useState<{
     stretch: string;
@@ -2453,6 +2455,7 @@ const TurnView = memo(function TurnView({
     density === "summary" &&
     !turn.live &&
     !turn.unconfirmed &&
+    !arrival &&
     !searched;
   const rowVisible = (each: TurnRow) =>
     density === "verbose" ||
@@ -2480,7 +2483,7 @@ const TurnView = memo(function TurnView({
       (density === "verbose" ||
         turn.unconfirmed ||
         kept ||
-        (arrival !== undefined && turn.ended === undefined) ||
+        arrival !== undefined ||
         commitInspection !== undefined));
   const toggle = () => {
     const next = !open;
@@ -2567,6 +2570,14 @@ const TurnView = memo(function TurnView({
     unreadRow === undefined &&
     turn.final &&
     (turn.final.sourceIds ?? [turn.final.id]).some((id) => arrival.ids.has(id));
+  const beforeFiles =
+    arrival &&
+    unreadRow === undefined &&
+    !beforeReply &&
+    !turn.live &&
+    turn.files &&
+    turn.files.files.length > 0 &&
+    arrival.ids.has(turn.files.id);
   const commitCards = (
     <ChatGitCommitCards
       chat={chat}
@@ -2608,14 +2619,21 @@ const TurnView = memo(function TurnView({
         turn.files &&
         turn.files.state !== "running" &&
         turn.files.files.length > 0 && (
-          <div className="chat-changed" data-anchor={turn.files.id}>
-            <FilesSummary
-              item={turn.files}
-              commandEdits={turn.commandEdits ?? false}
-              onOpen={actions.openFile}
-              onPreview={actions.openPreview}
-            />
-          </div>
+          <>
+            {beforeFiles && arrival?.line}
+            <div
+              className="chat-changed"
+              data-anchor={turn.files.id}
+              data-seen={turn.files.id}
+            >
+              <FilesSummary
+                item={turn.files}
+                commandEdits={turn.commandEdits ?? false}
+                onOpen={actions.openFile}
+                onPreview={actions.openPreview}
+              />
+            </div>
+          </>
         )}
       {!turn.live && turn.changes.length > 0 && (
         <div className="chat-changed" {...anchorGroup("changes", turn.ids)}>
@@ -2858,7 +2876,7 @@ const TurnView = memo(function TurnView({
         !work && !turn.final && !turn.marker ? turn.ids.at(-1) : undefined
       }
     >
-      {unreadRow === undefined && !beforeReply && arrival?.line}
+      {unreadRow === undefined && !beforeReply && !beforeFiles && arrival?.line}
       {answering && !cut && (
         <AgentAuthor agent={answering} time={<TurnTime turn={turn} />} />
       )}
@@ -3362,7 +3380,10 @@ function NewMarker({
       ref={markerRef}
       className="chat-divider"
       role="separator"
-      aria-label={[arrival.since ? title : "New since you left", arrival.counts]
+      aria-label={[
+        title === "New" ? "New since you left" : title,
+        arrival.counts,
+      ]
         .filter(Boolean)
         .join(" · ")}
     >

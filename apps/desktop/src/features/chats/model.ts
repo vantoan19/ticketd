@@ -33,6 +33,7 @@ import {
 import {
   count,
   exploredCounts,
+  isContextInjectionStep,
   stretchesOf,
   type TurnBlock,
 } from "@/features/chats/stretch";
@@ -1667,14 +1668,35 @@ export function transcriptReadIndex(
 export function firstNew(items: TranscriptItem[], seen: string | undefined) {
   const from = transcriptReadIndex(items, seen);
   if (from < 0) return undefined;
-  return items
-    .slice(from + 1)
-    .find(
-      (item) =>
-        item.kind !== "user" &&
-        item.kind !== "turn" &&
-        !(item.kind === "request" && item.state === "pending"),
-    )?.id;
+  return items.slice(from + 1).find(isTranscriptNews)?.id;
+}
+
+function isTranscriptNews(item: TranscriptItem) {
+  switch (item.kind) {
+    case "user":
+    case "turn":
+      return false;
+    case "response":
+      return Boolean(item.text.trim());
+    case "request":
+      return item.state !== "pending" && !item.folded;
+    case "files":
+      return item.state === "ended" && item.files.length > 0;
+    case "records":
+      return item.changes.length > 0;
+    case "steps":
+      return item.steps.some(
+        (step) =>
+          !isContextInjectionStep(step) &&
+          !(step.awaiting && step.state === "running"),
+      );
+    case "reasoning":
+      return reasoningShown(item);
+    case "plan":
+      return planFinished(item) || planUnfinished(item);
+    default:
+      return true;
+  }
 }
 
 /**
@@ -1690,12 +1712,22 @@ export function unseenFrom(items: TranscriptItem[]) {
   );
   if (!ended) return undefined;
   return items.find(
-    (item) =>
-      item.turn_id === ended.turn_id &&
-      item.kind !== "user" &&
-      item.kind !== "turn" &&
-      !(item.kind === "request" && item.state === "pending"),
+    (item) => item.turn_id === ended.turn_id && isTranscriptNews(item),
   )?.id;
+}
+
+function changedPaths(item: TranscriptItem): string[] {
+  if (item.kind === "files" && item.state === "ended")
+    return item.files.filter((file) => file.confirmed).map((file) => file.path);
+  if (item.kind !== "steps") return [];
+  return item.steps.flatMap((step) =>
+    (step.kind === "edit" ||
+      step.kind === "create" ||
+      step.kind === "delete") &&
+    (step.state === undefined || step.state === "done")
+      ? (step.targets ?? []).map((target) => target.text)
+      : [],
+  );
 }
 
 export function transcriptArrival(
@@ -1710,37 +1742,43 @@ export function transcriptArrival(
         : undefined
       : firstNew(items, chat.read_through ?? undefined);
   if (from === undefined) return undefined;
-  const unread = items.slice(items.findIndex((item) => item.id === from));
+  const fromIndex = items.findIndex((item) => item.id === from);
+  const unread = items.slice(fromIndex).filter(isTranscriptNews);
   const pictures = new Set<string>();
   const files = new Set<string>();
+  // An ended report can repeat edits already shown in this Turn.
+  const earlierChanges = new Map<string, Set<string>>();
+  for (const item of items.slice(0, fromIndex)) {
+    if (!item.turn_id) continue;
+    const paths = changedPaths(item);
+    if (!paths.length) continue;
+    const known = earlierChanges.get(item.turn_id) ?? new Set<string>();
+    for (const path of paths) known.add(path);
+    earlierChanges.set(item.turn_id, known);
+  }
   let messages = 0;
   for (const item of unread) {
-    if (item.kind === "response" && item.text.trim()) messages += 1;
-    if (item.kind === "steps") {
-      for (const step of item.steps) {
+    if (item.kind === "response") messages += 1;
+    if (item.kind === "steps")
+      for (const step of item.steps)
         for (const picture of step.pictures ?? []) pictures.add(picture.id);
-        if (
-          step.kind !== "edit" &&
-          step.kind !== "create" &&
-          step.kind !== "delete"
-        )
-          continue;
-        if (step.state !== undefined && step.state !== "done") continue;
-        for (const target of step.targets ?? []) files.add(target.text);
-      }
-    }
+    const known =
+      item.kind === "files" ? earlierChanges.get(item.turn_id) : undefined;
+    for (const path of changedPaths(item))
+      if (!known?.has(path)) files.add(path);
   }
-  const count = (total: number, noun: string) =>
-    total ? `${total} ${noun}${total === 1 ? "" : "s"}` : null;
   return {
     from,
-    since: items[seen]?.at,
+    since: lastOf(
+      items.slice(0, seen + 1),
+      (item) => time(item.at) !== undefined,
+    )?.at,
     seen: items[seen]?.id,
     ids: new Set(unread.map((item) => item.id)),
     counts: [
-      count(messages, "message"),
-      count(pictures.size, "image"),
-      count(files.size, "changed file"),
+      messages && count(messages, "message"),
+      pictures.size && count(pictures.size, "image"),
+      files.size && count(files.size, "changed file"),
     ]
       .filter(Boolean)
       .join(" · "),

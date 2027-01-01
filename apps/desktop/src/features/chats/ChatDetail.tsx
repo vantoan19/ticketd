@@ -287,7 +287,11 @@ import {
   ReadingContext,
   useTranscriptScroll,
 } from "@/features/chats/use-transcript-scroll";
-import { useChat, useChatRequests } from "@/features/chats/use-chats";
+import {
+  useChat,
+  useChatRequests,
+  type ChatHistoryRead,
+} from "@/features/chats/use-chats";
 import { SubAgentView } from "@/features/chats/SubAgentView";
 import { RestartNotice } from "@/features/chats/SubAgentNotices";
 import { WaitingCard, WaitingCardHead } from "@/features/chats/WaitingCard";
@@ -935,6 +939,8 @@ function Conversation({
   chat,
   pendingRequests,
   historyControl,
+  history,
+  loadEarlier,
   focusRequest,
   requestTarget,
   messageTarget,
@@ -970,6 +976,8 @@ function Conversation({
   chat: ChatState;
   pendingRequests: PendingRequest[];
   historyControl: ReactNode;
+  history: ChatHistoryRead | null;
+  loadEarlier: () => void;
   focusRequest: boolean;
   requestTarget?: { id: string; n: number } | undefined;
   messageTarget?: { id: string; n: number } | undefined;
@@ -1800,6 +1808,24 @@ function Conversation({
       });
     } else if (!snapshot.earlier) setUnread({});
   }
+  const requestedBefore = useRef(Infinity);
+  const historyStart = snapshot.history_start;
+  const restoring =
+    opening !== undefined && snapshot.earlier && historyStart != null;
+  useEffect(() => {
+    if (
+      !visible ||
+      !restoring ||
+      !history ||
+      history.loading ||
+      history.error ||
+      historyStart == null ||
+      historyStart >= requestedBefore.current
+    )
+      return;
+    requestedBefore.current = historyStart;
+    loadEarlier();
+  }, [history, historyStart, loadEarlier, restoring, visible]);
   // The host keeps the furthest item read; while the person scrolls, one write
   // per pause is enough, and leaving the Chat sends what is still waiting.
   const readThrough = useRef<{ item?: string | undefined; timer?: number }>({});
@@ -1815,6 +1841,7 @@ function Conversation({
   const { root, content, marker, following, reading, follow, onScroll } =
     useTranscriptScroll(id, {
       historyStart: snapshot.history_start ?? null,
+      openingReady: !restoring,
       onRead(itemId) {
         const pending = readThrough.current;
         pending.item = itemId;
@@ -4855,6 +4882,8 @@ export const ChatDetail = memo(function ChatDetail({
               {...main}
               pendingRequests={pendingRequests}
               historyControl={historyControl}
+              history={history}
+              loadEarlier={loadEarlier}
               focusRequest={focusRequest}
               requestTarget={requestTarget}
               messageTarget={messageTarget}

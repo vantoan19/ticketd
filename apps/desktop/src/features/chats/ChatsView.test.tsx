@@ -5699,15 +5699,33 @@ test("leaving midway through a running Turn remembers the last visible item", as
   }
 });
 
-test("an earlier page restores a long Turn's divider without counting work that arrived after opening", async () => {
-  const approachTop = observeEarlierHistory();
+test("opening a long Turn restores its divider from an earlier page before advancing the cursor", async () => {
+  const page = deferred<void>();
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(240);
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(2000);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      const scrolled = this.closest(".chat-scroll")?.scrollTop ?? 0;
+      return new DOMRect(
+        0,
+        this.matches(".chat-divider")
+          ? 500 - scrolled
+          : this.dataset.seen
+            ? 900 - scrolled
+            : 0,
+        600,
+        40,
+      );
+    },
+  );
   const client = await open(
     one({ id: "paged", title: "Long running Turn", read_through: "r1" }, [
       youSaid,
       turnTiming("active"),
       inTurn(reply("r1", "Already read this.")),
       inTurn(reply("r2", "The first unread message.")),
-      ...Array.from({ length: 200 }, (_, index) =>
+      ...Array.from({ length: 400 }, (_, index) =>
         inTurn({
           id: `s${index}`,
           at,
@@ -5717,15 +5735,30 @@ test("an earlier page restores a long Turn's divider without counting work that 
       ),
       inTurn(reply("r3", "Another unread message.")),
     ]),
+    undefined,
+    {
+      wrapClient(client) {
+        const loadEarlier = client.loadEarlier.bind(client);
+        vi.spyOn(client, "loadEarlier").mockImplementation(async (...args) => {
+          await page.promise;
+          return loadEarlier(...args);
+        });
+        return client;
+      },
+    },
   );
   expect(screen.queryByRole("separator", { name: /^New since/ })).toBeNull();
+  await waitFor(() => expect(client.loadEarlier).toHaveBeenCalledTimes(1));
+  expect(client.readThroughs).toEqual([]);
+  expect(document.querySelector(".chat-scroll")?.scrollTop).toBe(0);
   act(() =>
     client.push("paged", inTurn(reply("r4", "Arrived on this visit."))),
   );
-  expect(approachTop()).toBe(1);
+  await act(async () => page.resolve());
   const marker = await screen.findByRole("separator", {
     name: /^New since.* · 2 messages$/,
   });
+  expect(client.loadEarlier).toHaveBeenCalledTimes(2);
   expect(
     conversation()
       .getByText("Already read this.")
@@ -5736,6 +5769,119 @@ test("an earlier page restores a long Turn's divider without counting work that 
       conversation().getByText("The first unread message."),
     ) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
+  expect(document.querySelector(".chat-scroll")?.scrollTop).toBe(440);
+});
+
+test("opening stops loading earlier pages when the saved item is unavailable", async () => {
+  const client = await open(
+    one(
+      { id: "c1", title: "Missing reading position", read_through: "missing" },
+      [
+        reply("oldest", "First available reply."),
+        ...Array.from({ length: 200 }, (_, index) =>
+          reply(`r${index}`, `Reply ${index}`),
+        ),
+      ],
+    ),
+    undefined,
+    {
+      wrapClient(client) {
+        vi.spyOn(client, "loadEarlier");
+        return client;
+      },
+    },
+  );
+  expect(await screen.findByText("First available reply.")).toBeTruthy();
+  expect(client.loadEarlier).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("separator", { name: /^New since/ })).toBeNull();
+});
+
+test("a finished Turn opens at the unread Step even though it normally folds", async () => {
+  await open(
+    one({ id: "c1", title: "Finished while away", read_through: "s1" }, [
+      youSaid,
+      turnTiming("completed", "2026-11-10T10:03:00Z"),
+      inTurn({
+        id: "s1",
+        at: "",
+        kind: "steps",
+        steps: [{ kind: "run", target: "npm test" }],
+      }),
+      inTurn({
+        id: "s2",
+        at: "",
+        kind: "steps",
+        steps: [{ kind: "run", target: "npm run lint" }],
+      }),
+      inTurn(reply("r2", "Both checks are done.")),
+    ]),
+  );
+  const marker = await screen.findByRole("separator", {
+    name: /Finished while you were away/,
+  });
+  const steps = document.querySelectorAll(".chat-turn-unit [data-step-row]");
+  expect(steps).toHaveLength(2);
+  expect(
+    steps[0]!.compareDocumentPosition(marker) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    marker.compareDocumentPosition(steps[1]!) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
+
+test("reading a trailing file-only report clears its divider on the next visit", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 100, 40),
+  );
+  const client = await open(
+    one({ id: "c1", title: "Trailing files", read_through: "r1" }, [
+      youSaid,
+      turnTiming("completed", "2026-11-10T10:03:00Z"),
+      inTurn(reply("r1", "Here is the change.")),
+      {
+        id: "files",
+        at: "",
+        kind: "files",
+        turn_id: "t1",
+        state: "ended",
+        files: [
+          {
+            path: "limiter.ts",
+            open_path: "/work/limiter.ts",
+            kind: "modified",
+            confirmed: true,
+          },
+          {
+            path: "possible.ts",
+            open_path: "/work/possible.ts",
+            kind: "modified",
+            confirmed: false,
+          },
+        ],
+      },
+    ]),
+  );
+  const marker = await screen.findByRole("separator", {
+    name: / · 1 changed file$/,
+  });
+  expect(
+    conversation()
+      .getByText("Here is the change.")
+      .compareDocumentPosition(marker) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  await waitFor(() => expect(client.readThroughs.at(-1)).toBe("files"));
+  openMenu("Chat actions");
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Close Chat" }));
+  await screen.findByRole("heading", { name: "What should we work on?" });
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Trailing files/ }),
+  );
+  expect(await screen.findByText("Here is the change.")).toBeTruthy();
+  expect(screen.queryByRole("separator", { name: /changed file/ })).toBeNull();
 });
 
 test("a response is saved as a Document only when asked", async () => {
