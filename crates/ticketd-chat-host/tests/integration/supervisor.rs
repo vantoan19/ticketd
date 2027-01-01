@@ -11211,12 +11211,55 @@ async fn an_ordinary_chat_sends_without_reading_any_agent() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_run_sends_numbered_prompts_once_and_reports_each_durable_turn_start() {
+async fn a_run_sends_each_numbered_prompt_once_even_if_the_second_save_fails() {
     let f = Fixture::new(FakeAdapter::codex());
     let (chat_id, unattended) = f.automation_chat();
     let native_session = NativeSessionId::new("step-chat");
-    for (number, text) in [(1, "Do the work"), (2, "Report the result")] {
+    let prompts = [(1, "Do the work"), (2, "Report the result")];
+    let saved_prompts = || {
+        f.core()
+            .chat_snapshot(&chat_id, 100)
+            .unwrap()
+            .items
+            .into_iter()
+            .filter_map(|item| match item {
+                ChatItem::Message(message) if message.role == ChatRole::User => Some(message.text),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    for (number, text) in prompts {
         let (_, _watching) = f.host.attach(&chat_id).await.unwrap();
+        if number == 2 {
+            let db = rusqlite::Connection::open(&f.path).unwrap();
+            db.execute_batch(
+                "CREATE TRIGGER reject_prompt_save BEFORE INSERT ON chat_messages
+                 BEGIN SELECT RAISE(ABORT, 'prompt save interrupted'); END;",
+            )
+            .unwrap();
+            let failed = f
+                .host
+                .run_unattended_prompt(
+                    &chat_id,
+                    number,
+                    text,
+                    unattended.clone(),
+                    Duration::from_secs(60),
+                    None,
+                )
+                .await;
+            assert!(
+                matches!(
+                    failed,
+                    Err(HostError::StorageFailed(ref detail))
+                        if detail.contains("prompt save interrupted")
+                ),
+                "{failed:?}"
+            );
+            assert_eq!(f.submits().len(), 1);
+            assert_eq!(saved_prompts(), ["Do the work"]);
+            db.execute_batch("DROP TRIGGER reject_prompt_save").unwrap();
+        }
         f.fake.script_submit(SubmitReply::Timeout);
         let (began, mut started) = tokio::sync::oneshot::channel();
         let run = tokio::spawn({
@@ -11272,19 +11315,22 @@ async fn a_run_sends_numbered_prompts_once_and_reports_each_durable_turn_start()
         .await;
         assert_eq!(run.await.unwrap().unwrap(), TurnEnd::Finished);
     }
-    assert_eq!(
-        f.host
-            .run_unattended_prompt(
-                &chat_id,
-                1,
-                "Do the work",
-                unattended,
-                Duration::from_secs(60),
-                None
-            )
-            .await
-            .unwrap(),
-        TurnEnd::Finished
-    );
+    for (number, text) in prompts {
+        assert_eq!(
+            f.host
+                .run_unattended_prompt(
+                    &chat_id,
+                    number,
+                    text,
+                    unattended.clone(),
+                    Duration::from_secs(60),
+                    None,
+                )
+                .await
+                .unwrap(),
+            TurnEnd::Finished
+        );
+    }
     assert_eq!(f.submits().len(), 2);
+    assert_eq!(saved_prompts(), ["Do the work", "Report the result"]);
 }
