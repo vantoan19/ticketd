@@ -573,7 +573,7 @@ async fn today_automatic_planning_skips_an_existing_antigravity_chat() {
         .set_planning_settings(&PlanningSettings {
             helper: Some(helper.clone()),
             weekday: true,
-            weekday_minute: 0,
+            weekday_minute: 480,
             ..PlanningSettings::default()
         })
         .unwrap();
