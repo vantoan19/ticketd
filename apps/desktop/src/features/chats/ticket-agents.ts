@@ -1,6 +1,7 @@
 import { recordOriginSchema } from "@/lib/api/provenance";
 import { g, type Infer, type Input } from "@/lib/wire-guard";
 import { retentionSchema } from "@/features/chats/client-core";
+import type { ChatSummary } from "@/features/chats/client";
 
 /**
  * The agents at work on one ticket (T-UB271 reads it, T-UB238 supplies it).
@@ -62,10 +63,10 @@ export const ticketAgentsSchema = g.array(ticketAgentSchema);
 
 /** A saved Agent's name, with the model and Harness as fallbacks. */
 export const agentName = (
-  agent: Pick<
-    TicketAgent,
-    "agent_name" | "model" | "harness_name" | "sub_agent" | "work"
-  > & { started_agent_name?: string | null | undefined },
+  agent: Pick<TicketAgent, "agent_name" | "model" | "harness_name" | "work"> & {
+    started_agent_name?: ChatSummary["started_agent_name"];
+    sub_agent?: TicketAgent["sub_agent"] | ChatSummary["sub_agent"];
+  },
 ) => {
   // An interrupted main attempt retains its Turn's Harness. The Agent and
   // model fields refer to the live session, which may have changed since then.
