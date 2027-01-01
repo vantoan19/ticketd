@@ -461,6 +461,7 @@ async fn take(
     let Some(url) = address(preview, &job.destination) else {
         return DesignPicture::Unavailable;
     };
+    previews.begin_draw(&preview.token);
     let png = match window
         .picture(&Shot {
             url,
@@ -476,6 +477,11 @@ async fn take(
             return DesignPicture::Later;
         }
     };
+    // An error answer draws as a page of its own, and is not the screen.
+    if !previews.document_served(&preview.token) {
+        previews.close(&versions.remove(at).1.token);
+        return DesignPicture::Later;
+    }
     let session = Arc::clone(session);
     let key = job.key.clone();
     let kept = blocking(move || {

@@ -232,6 +232,7 @@ impl Looker {
                         width: screen.width.clamp(64, WIDEST),
                         dark,
                     };
+                    self.previews.begin_draw(&preview.token);
                     match tokio::time::timeout(time, camera(shot)).await {
                         Ok(looked) => looked,
                         Err(_) => {

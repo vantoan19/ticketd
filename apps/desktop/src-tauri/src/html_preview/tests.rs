@@ -1454,6 +1454,29 @@ async fn only_the_window_that_takes_pictures_may_load_a_design_as_its_document()
     assert!(!headers.contains("https:"));
     assert!(String::from_utf8(body).unwrap().contains("<p>pay</p>"));
 
+    // Each draw starts clean: its first document clears what an earlier one left behind,
+    // and a page that sends itself on keeps what it stored since.
+    let token = &for_pictures.token;
+    let ask = async |name: &str| {
+        let path = format!("/p/{token}/{name}");
+        fetch(&for_pictures, "GET", &path, document).await.0
+    };
+    pictures.begin_draw(token);
+    assert!(!pictures.document_served(token));
+    let first = ask("index.html").await;
+    assert!(
+        first.contains("Clear-Site-Data: \"cookies\", \"storage\"\r\n"),
+        "{first}"
+    );
+    // A kept document would be drawn again without asking, and so without clearing.
+    assert!(first.contains("Cache-Control: no-store"), "{first}");
+    assert!(pictures.document_served(token));
+    assert!(!ask("index.html").await.contains("Clear-Site-Data"));
+    pictures.begin_draw(token);
+    ask("gone.html").await;
+    assert!(!pictures.document_served(token));
+    assert_eq!(pictures.take_missing(token), ["gone.html"]);
+
     // The preview people look at stays an iframe only.
     let seen = PreviewHost::default();
     let (in_app, _) = seen
