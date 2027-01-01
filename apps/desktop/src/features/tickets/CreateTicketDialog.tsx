@@ -31,11 +31,19 @@ import {
   DraftRecoveryGate,
   useDraftRecovery,
 } from "@/lib/draft-recovery-context";
+import { agentsRead } from "@/features/agents/reads-boot";
+import { TicketTypeMark } from "@/features/ticket-types/TicketTypeMark";
+import { skip, useRead } from "@/lib/workspace-reads";
+import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
+import { ticketTypeChoices } from "./ticket-type-choices";
 import "./create-ticket.css";
 
 type Draft = {
   title: string;
   body: string;
+  ticketType?: string | undefined;
+  /** Present only while the starting description has not been edited. */
+  bodyFromType?: string | undefined;
   status: string;
   /** A status available to `project`, by ID, of the kind in `status`. */
   projectStatus?: string | undefined;
@@ -53,6 +61,8 @@ type Draft = {
 const draftSchema = z.object({
   title: z.string(),
   body: z.string(),
+  ticketType: z.string().optional(),
+  bodyFromType: z.string().optional(),
   status: z.string(),
   projectStatus: z.string().optional(),
   project: z.string(),
@@ -79,6 +89,7 @@ const print = (draft: Draft) =>
     draft.project,
     draft.plan,
     draft.blockers ?? [],
+    draft.ticketType,
   ]);
 type CreateTicketDialogProps = {
   open: boolean;
@@ -107,6 +118,7 @@ type CreateTicketDialogProps = {
     followCreated?: boolean,
     blockers?: string[],
     projectStatus?: string,
+    ticketType?: string,
   ) => Promise<string>;
 };
 
@@ -133,17 +145,31 @@ function RecoveredCreateTicketDialog({
   const recovery = useDraftRecovery();
   const workspaceStatuses = useContext(WorkspaceStatusColumns);
   const tagRead = useTicketTagVocabulary(open);
+  const workflowRead = useWorkflowSetup(open);
   const [expanded, setExpanded] = useState(false);
   const [savedDraft, setDraft] = useState<Draft | null>(() => {
     const saved = recovery.read("new-ticket", draftSchema);
     return saved ? { ...saved, restored: true } : null;
   });
   const [closingDraft, setClosingDraft] = useState<Draft | null>(null);
+  const types = workflowRead.value?.ticket_types ?? [];
+  const chosenTypeId = (savedDraft ?? closingDraft)?.ticketType;
+  const chosenType = types.find((type) => type.id === chosenTypeId);
+  const agents = useRead(
+    agentsRead,
+    open && chosenType?.agent_id ? null : skip,
+  ).value;
+  const defaultAgent = agents?.find(
+    (agent) => agent.id === chosenType?.agent_id,
+  );
   const [editorGeneration, setEditorGeneration] = useState(0);
   useEffect(() => {
     const payload =
       savedDraft &&
-      (savedDraft.requestId || savedDraft.title || savedDraft.body)
+      (savedDraft.requestId ||
+        savedDraft.title ||
+        savedDraft.body ||
+        savedDraft.ticketType)
         ? savedDraft
         : null;
     void recovery
@@ -243,6 +269,7 @@ function RecoveredCreateTicketDialog({
           body: [base.body.trimEnd(), seed.title, seed.body]
             .filter(Boolean)
             .join("\n\n"),
+          bodyFromType: undefined,
           tags: [...new Set([...base.tags, ...(seed.tags ?? [])])],
           ...(seed.note && { notes: [...(base.notes ?? []), seed.note] }),
         });
@@ -252,6 +279,7 @@ function RecoveredCreateTicketDialog({
           ...base,
           title: seed.title ?? base.title,
           body: seed.body,
+          bodyFromType: undefined,
           tags: seed.tags ?? base.tags,
           // A note fills in the whole ticket: no Project or Plan of its own.
           project: into,
@@ -321,7 +349,8 @@ function RecoveredCreateTicketDialog({
     const dirty = !!(
       draft!.requestId ||
       draft!.title.trim() ||
-      draft!.body.trim()
+      draft!.body.trim() ||
+      draft!.ticketType
     );
     if (dirty) update({ restored: true });
     else {
@@ -381,8 +410,17 @@ function RecoveredCreateTicketDialog({
         );
         await recovery.flush();
         creationAttempted = true;
-        const extra: [blockers?: string[], projectStatus?: string] =
-          submission.projectStatus
+        const extra: [
+          blockers?: string[],
+          projectStatus?: string | undefined,
+          ticketType?: string,
+        ] = submission.ticketType
+          ? [
+              submission.blockers ?? [],
+              submission.projectStatus,
+              submission.ticketType,
+            ]
+          : submission.projectStatus
             ? [submission.blockers ?? [], submission.projectStatus]
             : submission.blockers?.length
               ? [submission.blockers]
@@ -417,7 +455,11 @@ function RecoveredCreateTicketDialog({
         setEditorGeneration((value) => value + 1);
         setDraft({
           title: "",
-          body: "",
+          body: chosenType?.description ?? "",
+          ticketType: submission.ticketType,
+          bodyFromType: chosenType?.description
+            ? submission.ticketType
+            : undefined,
           status: submission.status,
           projectStatus: submission.projectStatus,
           project: submission.project,
@@ -441,13 +483,17 @@ function RecoveredCreateTicketDialog({
         });
       } else if (creationAttempted) {
         const failure = describeFailure(reason, "confirm the new ticket");
-        if (failure.code === "project_archived") {
+        if (
+          failure.code === "project_archived" ||
+          failure.code === "ticket_type"
+        ) {
           setDraft({
             ...submission,
             requestId: undefined,
             followCreated: undefined,
             createMore: undefined,
           });
+          if (failure.code === "ticket_type") void workflowRead.retry();
           setError({ ...failure, title: "Couldn't create the ticket" });
         } else {
           setError({
@@ -669,7 +715,7 @@ function RecoveredCreateTicketDialog({
                 // The quick-composer chrome: its controls are always in
                 // place, so focusing the field never moves the form (C-04).
                 value={draft.body}
-                onChange={(body) => update({ body })}
+                onChange={(body) => update({ body, bodyFromType: undefined })}
               />
             </div>
           </Field>
@@ -678,6 +724,42 @@ function RecoveredCreateTicketDialog({
             role="group"
             aria-label="Initial properties"
           >
+            {(types.length > 0 || chosenTypeId) && (
+              <DraftPropertyPicker
+                label="Type"
+                display={
+                  chosenType?.name ??
+                  (chosenTypeId ? "Unavailable type" : "No type")
+                }
+                icon={
+                  chosenType ? (
+                    <TicketTypeMark type={chosenType} iconOnly />
+                  ) : (
+                    <DesktopIcon name="Tag" size={14} />
+                  )
+                }
+                selected={chosenTypeId ?? ""}
+                disabled={fieldsLocked}
+                options={ticketTypeChoices(types)}
+                onSelect={(id) => {
+                  if (id === (chosenTypeId ?? "")) return;
+                  const next = types.find((type) => type.id === id);
+                  setDraft((old) => {
+                    if (!old) return old;
+                    const fill =
+                      !old.body.trim() || old.bodyFromType !== undefined;
+                    return {
+                      ...old,
+                      ticketType: next?.id,
+                      ...(fill && {
+                        body: next?.description ?? "",
+                        bodyFromType: next?.description ? next.id : undefined,
+                      }),
+                    };
+                  });
+                }}
+              />
+            )}
             <DraftPropertyPicker
               label="Status"
               display={chosen?.name ?? draft.status}
@@ -839,6 +921,11 @@ function RecoveredCreateTicketDialog({
               onChange={(blockers) => update({ blockers })}
             />
           </div>
+          {chosenType?.agent_id && agents && (
+            <p className="text-ui text-muted-foreground">
+              Assigned to {defaultAgent?.name || "an unavailable Agent"}.
+            </p>
+          )}
         </fieldset>
         {error && (
           <FailureAlert ref={errorRef} size="compact" failure={error} />

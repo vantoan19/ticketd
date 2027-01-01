@@ -53,6 +53,11 @@ import type { TicketWorkspace } from "@/features/tickets/useTicketWorkspace";
 import type { BrowseTicket } from "@/lib/api/client";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { skip, ticketTagVocabularyRead, useRead } from "@/lib/workspace-reads";
+import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
+import {
+  ticketTypeChoices,
+  bulkTicketTypeMessage,
+} from "./ticket-type-choices";
 import { useStatusLine } from "@/components/ui/use-status-line";
 
 /** The bar rises 12px from a soft blur, and sinks and fades faster on leaving. */
@@ -116,9 +121,10 @@ export function BulkControls({
     setTagDialogMounted(true);
     setTagMode(mode);
   };
-  const { pending, failure, notice, selection } = bulk;
+  const { pending, failure, notice, noticeUndo, selection } = bulk;
   const statusLine = useStatusLine();
   const count = selection.length;
+  const types = useWorkflowSetup(count > 0).value?.ticket_types ?? [];
   const { value: sharedVocabulary } = useRead(
     ticketTagVocabularyRead,
     count > 0 ? null : skip,
@@ -140,13 +146,16 @@ export function BulkControls({
   });
   useEffect(() => {
     if (!notice) return;
-    statusLine.show({ message: notice });
+    statusLine.show({
+      message: notice,
+      ...(noticeUndo && { undo: noticeUndo(statusLine) }),
+    });
     // Back to the list, at its tab stop, never to a ringed heading (B-03).
     (
       document.querySelector<HTMLElement>('.ticket-row[tabindex="0"]') ??
       document.getElementById("tickets-heading")
     )?.focus({ preventScroll: true });
-  }, [notice, statusLine]);
+  }, [notice, noticeUndo, statusLine]);
   // Esc clears the selection, unless a menu, dialog or text field has it.
   useEffect(() => {
     if (count === 0 || pending) return;
@@ -356,6 +365,42 @@ export function BulkControls({
                   </p>
                 </DropdownMenuContent>
               </DropdownMenu>
+              {types.length > 0 && (
+                <DropdownMenu>
+                  <Tooltip content="Type of selected tickets">
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="compact-responsive"
+                        disabled={pending}
+                        aria-label="Type of selected tickets"
+                      >
+                        <Shapes aria-hidden="true" />
+                        <span className="bulk-control-label">Type</span>
+                      </Button>
+                    </DropdownMenuTrigger>
+                  </Tooltip>
+                  <DropdownMenuContent align="start" side="top">
+                    <DropdownMenuLabel>
+                      Set type for {tickets(count)}
+                    </DropdownMenuLabel>
+                    {ticketTypeChoices(types).map((choice) => (
+                      <DropdownMenuItem
+                        key={choice.value}
+                        onSelect={() =>
+                          void bulk.applyType(
+                            choice.value || null,
+                            bulkTicketTypeMessage(count, choice),
+                          )
+                        }
+                      >
+                        {choice.icon}
+                        {choice.label}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
               <DropdownMenu>
                 <Tooltip content="Project of selected tickets">
                   <DropdownMenuTrigger asChild>

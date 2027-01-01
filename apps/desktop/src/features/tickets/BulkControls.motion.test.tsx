@@ -25,6 +25,7 @@ function Bar({ selection }: { selection: string[] }) {
     pending: false,
     failure: null,
     notice: "",
+    noticeUndo: undefined,
     bindView: vi.fn(),
     isCurrentView: () => true,
     retry: vi.fn(),
@@ -35,6 +36,7 @@ function Bar({ selection }: { selection: string[] }) {
     toggle: vi.fn(),
     applyStatus: vi.fn(),
     applyOrganization: vi.fn(),
+    applyType: vi.fn(),
   };
   return (
     <TestReads>

@@ -6,6 +6,7 @@ import {
   Folder,
   Layers,
   Search,
+  Shapes,
   Tag,
   Trash2,
   X,
@@ -24,6 +25,11 @@ import { describeFailure } from "@/lib/api/describe-failure";
 import { tagVocabularyForCollection } from "@/lib/api/ticket-tag-groups";
 import { shortcutLabel } from "@/lib/shortcuts";
 import { bulkStatusOptions } from "./bulk-status-options";
+import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
+import {
+  ticketTypeChoices,
+  bulkTicketTypeMessage,
+} from "./ticket-type-choices";
 import { useWorkspaceStatusColumns } from "./workspace-statuses";
 import { skip, ticketTagVocabularyRead, useRead } from "@/lib/workspace-reads";
 import { StatusIcon } from "./StatusIcon";
@@ -74,6 +80,7 @@ export function BulkActions({
   } = useMenuParts();
   const { selection } = bulk;
   const count = selection.length;
+  const types = useWorkflowSetup(count > 0).value?.ticket_types ?? [];
   const statusLine = useStatusLine();
   const ownerEnding = useOwnerEndingGuard();
   const changed = useTicketChanged();
@@ -235,6 +242,31 @@ export function BulkActions({
           </RadioGroup>
         </SubContent>
       </Sub>
+      {types.length > 0 && (
+        <Sub>
+          <SubTrigger aria-label="Type">
+            <Shapes aria-hidden="true" />
+            Type
+          </SubTrigger>
+          <SubContent>
+            {ticketTypeChoices(types).map((choice) => (
+              <Item
+                key={choice.value}
+                disabled={bulk.pending}
+                onSelect={() =>
+                  void bulk.applyType(
+                    choice.value || null,
+                    bulkTicketTypeMessage(count, choice),
+                  )
+                }
+              >
+                {choice.icon}
+                {choice.label}
+              </Item>
+            ))}
+          </SubContent>
+        </Sub>
+      )}
       <Sub>
         <SubTrigger aria-label="Project">
           <Folder aria-hidden="true" />

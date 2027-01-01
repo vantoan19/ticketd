@@ -1,3 +1,4 @@
+import { TicketTypeMark } from "@/features/ticket-types/TicketTypeMark";
 import { GithubMark } from "@/features/settings/sources/GithubMark";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
 import { useNowSelector } from "@/lib/use-now";
@@ -1466,6 +1467,7 @@ const RowFace = memo(function RowFace({
             <StatusDot tone="unread" size={6} />
           </span>
         )}
+        {ticket.ticket_type && <TicketTypeMark type={ticket.ticket_type} />}
         <SourcePill ticket={ticket} showOnRowFocus={!details.prAttention} />
       </span>
       {details.navigator ? (

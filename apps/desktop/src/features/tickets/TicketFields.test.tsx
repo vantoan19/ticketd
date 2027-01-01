@@ -125,6 +125,27 @@ test("filled, on-card and this type's fields show, and the rest wait", () => {
   expect(row("Severity: Empty")).toBeTruthy();
 });
 
+test("a projectless typed ticket offers its Workspace fields by stable type ID", () => {
+  const type = {
+    id: "bug-id",
+    name: "Renamed Bug",
+    color: "red",
+    icon: "bug",
+  } as const;
+  render(
+    <WorkspaceFieldColumns
+      value={[
+        def("severity", "Severity", { workspace: true, types: [type.id] }),
+        def("budget", "Budget", { workspace: true, types: ["feature-id"] }),
+      ]}
+    >
+      {line(ticketWith({ project_id: null, fields: [], ticket_type: type }))}
+    </WorkspaceFieldColumns>,
+  );
+  expect(row("Severity: Empty")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Budget:/ })).toBeNull();
+});
+
 test("a Project without fields adds no rows, and folds kept values", () => {
   const { container } = render(
     line(ticketWith({ project_id: "p2", fields: [] })),

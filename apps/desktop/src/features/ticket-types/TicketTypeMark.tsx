@@ -1,3 +1,4 @@
+import "./ticket-type-mark.css";
 import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
 import type { TicketTypeRef } from "@/lib/api/ticket-types";
 
@@ -9,7 +10,10 @@ export function TicketTypeMark({
   iconOnly?: boolean;
 }) {
   return (
-    <span className="inline-flex items-center gap-1.5">
+    <span
+      className="inline-flex min-w-0 items-center gap-1.5"
+      data-ticket-type-mark=""
+    >
       <TagChoiceIcon
         size="pill"
         color={type.color}

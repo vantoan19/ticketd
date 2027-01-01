@@ -7,6 +7,7 @@ import {
   Link2,
   Package,
   ShieldCheck,
+  Shapes,
   Trash2,
 } from "@/lib/icons";
 import { statusIcons } from "./status-icons";
@@ -17,6 +18,7 @@ export function historyIcon(kind: string, to = ""): LucideIcon {
   if (kind === "external_duplicate") return statusIcons.Duplicate;
   if (kind === "evidence") return ShieldCheck;
   if (kind === "project") return Package;
+  if (kind === "type") return Shapes;
   if (kind === "plan") return Layers;
   if (
     kind === "parent" ||
