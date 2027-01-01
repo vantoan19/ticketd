@@ -465,7 +465,7 @@ export function TicketHeader({
                 {newDesign && !compact && (
                   <Button
                     variant="edge"
-                    size="control"
+                    size="compact"
                     data-new-design=""
                     onClick={newDesign}
                   >

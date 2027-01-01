@@ -29,6 +29,21 @@
 .design-talk .discussion-foot {
   padding: 0 12px 12px;
 }
+.design-talk
+  .discussion-foot:has(> .artifact-discussion-old):not(
+    :has(.design-field-host > *)
+  ) {
+  padding: 14px 16px;
+  border-top: 1px solid var(--border);
+}
+.design-talk
+  .discussion-foot:has(> .artifact-discussion-old):not(
+    :has(.design-field-host > *)
+  )
+  > .artifact-discussion-old {
+  padding: 0;
+  border-top: 0;
+}
 .design-talk .discussion-foot .design-field {
   border: 1px solid var(--input);
   background: var(--background);

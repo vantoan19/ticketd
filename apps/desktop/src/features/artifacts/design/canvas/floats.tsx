@@ -55,7 +55,7 @@ export function CanvasNotice({
             </Button>
           ),
         )}
-        <IconButton label="Dismiss" onClick={onClose}>
+        <IconButton label="Dismiss" size="icon-compact" onClick={onClose}>
           <DesktopIcon name="X" />
         </IconButton>
       </span>

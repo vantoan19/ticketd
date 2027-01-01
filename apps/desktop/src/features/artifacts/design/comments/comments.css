@@ -438,6 +438,13 @@
   pointer-events: none;
 }
 
+/* The field and timeline share the same two margins. A tight canvas
+   reserves the wide margin only on the side with the zoom control. */
+@container artifact-main (width >= 760px) {
+  .artifacts-viewer {
+    --design-dock-end: 96px;
+  }
+}
 /* Clear of the zoom control: in the middle where there is room, else beside it. */
 .design-foot {
   position: absolute;
@@ -446,7 +453,10 @@
   bottom: 16px;
   z-index: 5;
   display: grid;
-  grid-template-columns: minmax(96px, 1fr) minmax(0, 620px) minmax(16px, 1fr);
+  grid-template-columns: minmax(96px, 1fr) minmax(0, 620px) minmax(
+      var(--design-dock-end, 16px),
+      1fr
+    );
   gap: 8px 0;
   pointer-events: none;
 }

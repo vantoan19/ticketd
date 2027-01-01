@@ -152,6 +152,7 @@ function Resolve({
       variant="ghost"
       size="compact"
       aria-label={`Resolve ${count} ${count === 1 ? "comment" : "comments"}`}
+      data-resolve-all=""
       disabled={busy}
       onClick={() => void resolve()}
     >

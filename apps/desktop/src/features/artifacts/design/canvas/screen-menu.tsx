@@ -24,6 +24,7 @@ export function ScreenMenuRows({
   const { Item, Separator, Shortcut } = useMenuParts();
   return (
     <>
+      <span hidden data-design-screen-menu="" />
       {!here && (
         <Item onSelect={() => canvas.open(item.id)}>
           <DesktopIcon name="Maximize2" size={14} />

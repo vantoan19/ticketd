@@ -190,11 +190,15 @@ export function NewerDesign({
       </div>
       {problem && <FailureAlert size="compact" failure={problem} />}
       <footer className="combine-end">
-        <Button variant="ghost" size="sm" onClick={() => setCombining(false)}>
+        <Button
+          variant="ghost"
+          size="compact"
+          onClick={() => setCombining(false)}
+        >
           Back
         </Button>
         <Button
-          size="sm"
+          size="compact"
           busy={busy}
           disabled={open !== 0}
           onClick={() =>

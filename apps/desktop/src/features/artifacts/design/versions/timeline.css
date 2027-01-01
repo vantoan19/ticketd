@@ -13,7 +13,10 @@
   z-index: 6;
   width: min(
     620px,
-    calc(100% - var(--design-time-side) - var(--design-time-edge))
+    calc(
+      100% - var(--design-time-side) -
+        var(--design-dock-end, var(--design-time-edge))
+    )
   );
   border-radius: var(--radius-tray);
   background: var(--popover);

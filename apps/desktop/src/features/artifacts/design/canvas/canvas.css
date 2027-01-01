@@ -634,6 +634,11 @@
   border-radius: var(--radius-tray);
 }
 
+/* The same actions open from the screen title or a click on its page. */
+.ui-menu:has([data-design-screen-menu]) {
+  width: min(200px, calc(100vw - 32px));
+}
+
 /* The notice at the top center. */
 .canvas-notice {
   position: absolute;
@@ -657,11 +662,12 @@
 }
 .canvas-notice strong {
   font-size: var(--text-row);
-  line-height: var(--text-row-line);
+  line-height: 21px;
   font-weight: 500;
 }
 .canvas-notice p {
   margin: 0;
+  line-height: 19px;
   color: var(--muted-foreground);
 }
 .canvas-notice > span {
@@ -669,6 +675,17 @@
   flex: none;
   align-items: center;
   gap: 5px;
+}
+
+@media (max-width: 870px) {
+  .canvas-notice {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .canvas-notice > span {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
 }
 
 /* The panel over the canvas at the right. */
@@ -925,8 +942,18 @@
   line-height: var(--text-row-line);
 }
 @container artifact-main (width < 600px) {
-  .artifacts-viewer > .ui-pane-header[data-leading]:has(.design-path) {
+  .artifacts-page
+    .artifacts-viewer
+    > .ui-pane-header[data-slot][data-leading]:has(.design-path) {
     padding-inline-start: 12px;
+  }
+}
+@container artifact-main (width <= 560px) {
+  .artifacts-viewer
+    > .ui-pane-header:has(.design-path)
+    > .ui-return-crumb
+    > .ui-button {
+    padding-inline: 6px;
   }
 }
 .ui-pane-header-title:has(> .design-path) > [data-control],

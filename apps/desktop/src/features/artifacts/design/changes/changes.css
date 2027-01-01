@@ -113,7 +113,7 @@
 }
 /* Alone on the canvas the controls are as wide as they are, in its middle. */
 .design-field:has(> .design-line[data-bare]) {
-  grid-column: 1 / -1;
+  grid-column: 2;
   justify-self: center;
 }
 .design-line[data-bare] {
@@ -121,7 +121,19 @@
   container-type: normal;
   min-height: 44px;
   padding: 4px 8px 4px 14px;
-  gap: 6px;
+  gap: 2px;
+}
+/* In a narrow review, the bulk action gives way to Before and Now.
+ * Comments can still be resolved at their pins or in Discussion. */
+@container design-line (width <= 460px) {
+  .design-line:has([data-compare]) [data-resolve-all] {
+    display: none;
+  }
+}
+@container artifact-main (width <= 480px) {
+  .design-line[data-bare]:has([data-compare]) [data-resolve-all] {
+    display: none;
+  }
 }
 /* A page read for its parts only. */
 .design-probe {
