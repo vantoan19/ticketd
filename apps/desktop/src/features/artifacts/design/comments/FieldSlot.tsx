@@ -85,12 +85,12 @@ export function FieldSlot() {
     useFailedLine(),
     // who was chosen cannot answer
     useCannotAnswerLine(),
-    // your own unsaved edits (T-AX750)
+    // your own unsaved edits
     useHandLine(),
-    // an Agent works, asks or was stopped (T-UB1206, T-AX747)
+    // an Agent works, asks or was stopped
     useWorkLine(),
     useOnTheWayLine(),
-    // what the last request brought (T-UB1201, T-UB1205)
+    // what the last request brought
     useAskedLine(),
     changes,
   ];
