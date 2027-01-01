@@ -20,6 +20,8 @@ export type PlaceMark = {
   waits?: boolean;
   /** An Agent answered there and you have not read it. */
   fresh?: boolean;
+  /** An Agent asks there; its mark stands in place of the number. */
+  asker?: string;
   /** Each comment there, for a list when there are several. */
   items?: { id: string; words: string }[];
 };

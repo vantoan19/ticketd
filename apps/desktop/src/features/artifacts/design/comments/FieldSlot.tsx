@@ -8,6 +8,7 @@ import { CommentField } from "./CommentField";
 import { CommentsContext } from "./context";
 import { useWorkLine } from "../work/use-work-line";
 import { useHandLine } from "../hand/HandLine";
+import { useQuestionLine } from "../questions/use-question-line";
 import {
   useAskedLine,
   useCannotAnswerLine,
@@ -80,6 +81,8 @@ export function FieldSlot() {
     useCannotAnswerLine(),
     // your own unsaved edits (T-AX750)
     useHandLine(),
+    // an Agent's question waits for you (T-AX747)
+    useQuestionLine(),
     // an Agent works, asks or was stopped (T-UB1206, T-AX747)
     useWorkLine(),
     useOnTheWayLine(),
