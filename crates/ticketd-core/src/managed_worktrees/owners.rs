@@ -165,6 +165,12 @@ impl Workspace {
         } else {
             self.reserve_worktree(&root, id, source, owner.ticket_id(), options, Some(owner))?
         };
+        if self
+            .registered_worktree_source(source)?
+            .is_none_or(|(project, _)| project.id != stored.worktree.project_id)
+        {
+            return Err(error("the saved worktree belongs to another Project"));
+        }
         self.ensure_worktree_checkout(&root, stored)
     }
 

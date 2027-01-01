@@ -5,6 +5,7 @@ use std::{
     fs::{self, File},
     io::{self, Write},
     path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
     sync::Arc,
 };
 
@@ -130,6 +131,21 @@ pub struct ManagedWorktreeRemovalClaim {
 impl ManagedWorktreeRemovalClaim {
     pub(super) fn prepare_child(&self) -> Result<ManagedWorktreeChild, Error> {
         ManagedWorktreeChild::prepare(&self.locks, REMOVAL_CHILD)
+    }
+
+    pub(super) fn run_git(&self, git: &mut Command) -> Result<Output, Error> {
+        let marker = self.prepare_child()?;
+        let child = match git.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+            Ok(child) => child,
+            Err(cause) => {
+                marker.confirm_exit();
+                return Err(cause.into());
+            }
+        };
+        let _ = marker.record_pid(child.id());
+        let output = child.wait_with_output()?;
+        marker.confirm_exit();
+        Ok(output)
     }
 }
 

@@ -1426,7 +1426,10 @@ fn existing_worktree_ownership_follows_the_original_chat_after_upgrade() {
         upgraded.chat_worktree_id(&chat.id).unwrap(),
         Some(checkout.id)
     );
-    assert_eq!(upgraded.managed_worktrees().unwrap(), [checkout.clone()]);
+    assert_eq!(
+        upgraded.managed_worktrees().unwrap(),
+        std::slice::from_ref(&checkout)
+    );
     assert_eq!(git(&checkout.path, &["rev-parse", "HEAD"]), commit);
 }
 
