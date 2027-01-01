@@ -629,7 +629,7 @@ impl Refusal {
             Self::HandoverDestinationGone => {
                 "the new Agent or its assignment was no longer available"
             }
-            Self::HandoverContextChanged => "the new Agent's instructions or saved memory changed",
+            Self::HandoverContextChanged => "what was agreed to for this handoff changed",
             Self::HandoverContextUnavailable => "ticketd could not check the handoff context",
             Self::AutomationPromptNotAllowed => "the Automation no longer had confirmed ownership",
             Self::AutomationPromptOwnershipUnavailable => {

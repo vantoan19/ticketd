@@ -4732,6 +4732,9 @@ impl Supervisor {
                         Ok(Addressing::Ordinary) => None,
                         Ok(Addressing::Addressed(address)) => Some(address),
                         Ok(Addressing::Held { reason }) | Err(reason) => {
+                            if reviewed {
+                                core.require_chat_handover_context(chat, message_id)?;
+                            }
                             return Ok(PreparedDispatch::Held(reason));
                         }
                     };

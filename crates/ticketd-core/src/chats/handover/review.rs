@@ -144,22 +144,8 @@ impl Workspace {
         };
 
         let mut sections = Vec::new();
-        if let Some(guide) = workflow_guide::for_next_input(&self.connection, chat_id)? {
-            sections.push(HandoverSection::new(
-                ContextSection::new(
-                    format!("guide:{}", guide.document_id),
-                    ContextSectionKind::AgentDefaults,
-                    format!(
-                        "Workflow guide for this Workspace: {}\n\n\
-                         Follow this guide for ticketd work. The person's request comes first.\n\n\
-                         {}\n\nEnd of workflow guide.",
-                        guide.title.escape_debug(),
-                        guide.markdown
-                    ),
-                ),
-                format!("Workflow guide: {}", guide.title),
-                false,
-            ));
+        if let Some(guide) = workflow_guide_section(&self.connection, chat_id)? {
+            sections.push(guide);
         }
         // Each record on its own, so one can be left out. That says nothing about what
         // the Agent may open: see `access_of`.
@@ -351,6 +337,31 @@ impl Workspace {
             .codex_account
             .map(|account| account.id.to_string()))
     }
+}
+
+pub(super) fn workflow_guide_section(
+    connection: &rusqlite::Connection,
+    chat_id: &str,
+) -> Result<Option<HandoverSection>, Error> {
+    Ok(
+        workflow_guide::for_next_input(connection, chat_id)?.map(|guide| {
+            HandoverSection::new(
+                ContextSection::new(
+                    format!("guide:{}", guide.document_id),
+                    ContextSectionKind::AgentDefaults,
+                    format!(
+                        "Workflow guide for this Workspace: {}\n\n\
+                     Follow this guide for ticketd work. The person's request comes first.\n\n\
+                     {}\n\nEnd of workflow guide.",
+                        guide.title.escape_debug(),
+                        guide.markdown
+                    ),
+                ),
+                format!("Workflow guide: {}", guide.title),
+                false,
+            )
+        }),
+    )
 }
 
 pub(super) fn destination_defaults(agent: &Agent) -> ContextSection {

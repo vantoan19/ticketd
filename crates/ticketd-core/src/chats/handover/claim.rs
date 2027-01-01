@@ -202,7 +202,7 @@ impl Workspace {
                 Err(why) => return waits(why),
             };
             let listed = workspace.listed(&handover, &checked.review, &request.left_out)?;
-            let now = workspace.agreed_parts(&handover, &checked.review)?;
+            let now = workspace.agreed_parts(&handover)?;
             if let Some(why) = send::difference(&request.agreed, &now) {
                 return waits(why);
             }
@@ -253,6 +253,8 @@ impl Workspace {
                 }
             };
             let connection = &workspace.connection;
+            // The same approval gates submission after the destination opens.
+            send::save_agreement(connection, id, &now)?;
             // Saving the message clears a scheduled restart, the kept one included.
             connection.execute(
                 "UPDATE chat_handovers SET

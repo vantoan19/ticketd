@@ -11,7 +11,7 @@ use super::{
     BeginHandover, BriefEdit, ChatHandover, ContinueHandover, HandoverAccess, HandoverBrief,
     HandoverDesktopAccess, HandoverPhase, HandoverReview, HandoverTiming, HandoverTo, PartVersion,
     brief, draft, kinds,
-    review::{fingerprint, pending},
+    review::{fingerprint, pending, workflow_guide_section},
 };
 use crate::chats::{
     ChatAttachmentContent, ChatLink, CodexAccount, QUEUED_CHAT_INPUT, add_links, invalid,
@@ -613,24 +613,16 @@ impl Workspace {
     /// Saves what the person agrees to: only what must not change before the message
     /// goes. The outgoing Turn's final answer and steps can still join the brief.
     pub(super) fn agree(&mut self, handover: &ChatHandover) -> Result<(), Error> {
-        let review = self.review_of(handover, &handover.draft)?;
-        let agreed = self.agreed_parts(handover, &review)?;
-        self.connection.execute(
-            "UPDATE chat_handovers SET agreed = ?2 WHERE id = ?1",
-            params![handover.id, serde_json::to_string(&agreed)?],
-        )?;
-        Ok(())
+        self.destination_agent(handover)?;
+        let agreed = self.agreed_parts(handover)?;
+        save_agreement(&self.connection, &handover.id, &agreed)
     }
 
     /// The parts of what would be sent and opened that a click agrees to.
-    pub(super) fn agreed_parts(
-        &self,
-        handover: &ChatHandover,
-        review: &HandoverReview,
-    ) -> Result<Vec<PartVersion>, Error> {
+    pub(super) fn agreed_parts(&self, handover: &ChatHandover) -> Result<Vec<PartVersion>, Error> {
         let chat = read_chat(&self.connection, &handover.chat_id)?;
         let mut parts = vec![
-            PartVersion::of("account", &review.destination.account_id)?,
+            PartVersion::of("account", &self.destination_account(handover)?)?,
             PartVersion::of(
                 "folder",
                 &(
@@ -651,23 +643,21 @@ impl Workspace {
                 &assignment,
             )?);
         }
-        parts.extend(
-            review
-                .sections
-                .iter()
-                .filter(|section| section.id.starts_with("guide:"))
-                .map(|section| PartVersion {
-                    id: section.id.clone(),
-                    version: section.version.clone(),
-                }),
-        );
+        if let Some(guide) = workflow_guide_section(&self.connection, &chat.id)? {
+            parts.push(PartVersion {
+                id: guide.id,
+                version: guide.version,
+            });
+        }
         let chosen = brief::chosen(&self.connection, &handover.id)?;
-        for section in self.brief(&handover.id)?.sections {
-            if chosen.contains(&section.id) {
-                parts.push(PartVersion::of(
-                    format!("excerpt:{}", section.id),
-                    &(&section.body, &section.original, section.changed),
-                )?);
+        if !chosen.is_empty() {
+            for section in self.brief(&handover.id)?.sections {
+                if chosen.contains(&section.id) {
+                    parts.push(PartVersion::of(
+                        format!("excerpt:{}", section.id),
+                        &(&section.body, &section.original, section.changed),
+                    )?);
+                }
             }
         }
         let access = self.access_of(&chat)?;
@@ -690,6 +680,32 @@ impl Workspace {
         }));
         Ok(parts)
     }
+}
+
+pub(super) fn read_agreement(
+    connection: &Connection,
+    id: &str,
+) -> Result<Option<Vec<PartVersion>>, Error> {
+    let saved: Option<String> = connection.query_row(
+        "SELECT agreed FROM chat_handovers WHERE id = ?1",
+        [id],
+        |row| row.get(0),
+    )?;
+    Ok(saved
+        .map(|saved| serde_json::from_str(&saved))
+        .transpose()?)
+}
+
+pub(super) fn save_agreement(
+    connection: &Connection,
+    id: &str,
+    agreed: &[PartVersion],
+) -> Result<(), Error> {
+    connection.execute(
+        "UPDATE chat_handovers SET agreed = ?2 WHERE id = ?1",
+        params![id, serde_json::to_string(agreed)?],
+    )?;
+    Ok(())
 }
 
 /// Why a claim must not go on: what the person agreed to differs from how it is now.
