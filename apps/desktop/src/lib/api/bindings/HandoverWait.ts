@@ -3,4 +3,4 @@
 /**
  * Why an open handover waits for the person instead of going on by itself.
  */
-export type HandoverWait = "stopped" | "failed" | "limit" | "reopened" | "sign_in" | "folder" | "changed" | "gone" | "refused";
+export type HandoverWait = "stopped" | "failed" | "limit" | "reopened" | "sign_in" | "folder" | "changed" | "account_review" | "gone" | "refused";

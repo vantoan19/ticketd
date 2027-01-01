@@ -5,7 +5,7 @@ use std::sync::{Mutex, PoisonError};
 
 use ticketd_core::{ChatHandover, HandoverWait};
 
-use super::account::{AccountTarget, Observation};
+use super::account::{AccountTarget, CLAUDE_ACCOUNT_CHANGED, Observation};
 use crate::{ChatHost, HostError};
 
 pub(super) struct StartConfirmation<T> {
@@ -51,8 +51,10 @@ fn is_account_notice(handover: &ChatHandover, target: AccountTarget) -> bool {
     handover.waits == Some(HandoverWait::Changed)
         && (handover.refusal.as_deref() == Some(target.changed_reason())
             || (target == AccountTarget::ClaudeCode
-                && handover.refusal.as_deref()
-                    == Some("Review the Claude Code sign-in and start again.")))
+                && handover.refusal.as_deref().is_some_and(|reason| {
+                    reason == CLAUDE_ACCOUNT_CHANGED
+                        || reason == "Review the Claude Code sign-in and start again."
+                })))
 }
 
 impl ChatHost {

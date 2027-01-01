@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use ticketd_core::today::is_planning_claim;
 use ticketd_core::{
-    BeginHandover, ChatHandover, CodexAccount, ContinueHandover, Error, HandoverDesktopAccess,
-    HandoverPhase, HandoverTarget, HandoverTiming, HandoverWait, SendHandover, TakenBack,
-    Workspace,
+    BeginHandover, ChatHandover, CodexAccount, ContinueHandover, Error, HandoverAccountBinding,
+    HandoverDesktopAccess, HandoverPhase, HandoverTarget, HandoverTiming, HandoverWait,
+    SendHandover, TakenBack, Workspace,
 };
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
@@ -299,12 +299,17 @@ impl ChatHost {
                     let (harness, account) = destination.map_or((None, None), |destination| {
                         (Some(destination.harness), destination.account)
                     });
+                    let binding = account
+                        .as_ref()
+                        .and_then(|observed| observed.binding.clone());
                     let saved = host
                         .route_io(move |host| {
                             let mut workspace = host.workspace()?;
-                            match workspace
-                                .send_chat_handover_for_harness(&request, harness.as_deref())
-                            {
+                            match workspace.send_chat_handover_with_account_binding(
+                                &request,
+                                harness.as_deref(),
+                                binding.as_ref(),
+                            ) {
                                 Err(Error::HandoverWaits {
                                     why: HandoverWait::Changed,
                                     ..
@@ -366,7 +371,10 @@ impl ChatHost {
             return Ok(None);
         };
         let account = match target {
-            Some(target) => Some(self.observe_handover_account(target).await),
+            Some(target) => Some(
+                self.observe_handover_account(target, uuid::Uuid::new_v4())
+                    .await,
+            ),
             None => None,
         };
         if let Some(review) = account_review
@@ -386,7 +394,9 @@ impl ChatHost {
         &self,
         id: &str,
         reapprove_sign_in: Option<StartConfirmation<T>>,
-        change: impl FnOnce(&mut Workspace, &str) -> Result<T, Error> + Send + 'static,
+        change: impl FnOnce(&mut Workspace, &str, Option<&HandoverAccountBinding>) -> Result<T, Error>
+        + Send
+        + 'static,
     ) -> Result<T, HostError> {
         self.serving()?;
         self.start_handover_loop();
@@ -399,10 +409,15 @@ impl ChatHost {
                 .await?;
             let _turn = host.handover_turns().take(&chat).await;
             host.replace_stale(&chat).await?;
+            if reapprove_sign_in.is_some() {
+                host.check_account_for_start(&id).await?;
+            }
             let account = if let Some(start) = &reapprove_sign_in
                 && let Some((target, needs_identity)) = host.account_to_reapprove(&id).await?
             {
-                let account = host.observe_handover_account(target).await;
+                let account = host
+                    .observe_handover_account(target, uuid::Uuid::new_v4())
+                    .await;
                 (host
                     .confirm_account_notice(&chat, &id, target, start.revision.as_deref(), &account)
                     .await?
@@ -412,8 +427,11 @@ impl ChatHost {
                 None
             };
             let lookup = id.clone();
+            let binding = account.as_ref().and_then(|account| account.binding.clone());
             let changed = host
-                .route_io(move |host| Ok(change(&mut *host.workspace()?, &lookup)?))
+                .route_io(move |host| {
+                    Ok(change(&mut *host.workspace()?, &lookup, binding.as_ref())?)
+                })
                 .await;
             if let (Ok(outcome), Some(account), Some(start)) =
                 (&changed, account, reapprove_sign_in)
@@ -456,12 +474,16 @@ impl ChatHost {
             ) else {
                 return Ok(None);
             };
-            let changed = handover.refusal.as_deref() == Some(target.changed_reason());
+            if handover.waits == Some(HandoverWait::AccountReview) {
+                return Ok(None);
+            }
+            let changed = handover.refusal.as_deref().is_some_and(|reason| {
+                reason == target.changed_reason()
+                    || (target == AccountTarget::ClaudeCode
+                        && reason == account::CLAUDE_ACCOUNT_CHANGED)
+            });
             let accounts = &host.inner_lifecycle().handovers.accounts;
-            if !changed
-                && handover.waits != Some(HandoverWait::SignIn)
-                && accounts.contains(&handover.chat_id, &id)
-            {
+            if !changed && handover.waits != Some(HandoverWait::SignIn) {
                 // A Start for a stopped Turn or moved folder agrees to that remedy.
                 // A different login must be disclosed before it can be approved.
                 return Ok(None);
@@ -491,14 +513,15 @@ impl ChatHost {
             revision: expected_revision.clone(),
             did_start: |(_, started): &(ChatHandover, bool)| *started,
         };
-        self.change_handover(id, Some(confirmation), move |workspace, id| {
+        self.change_handover(id, Some(confirmation), move |workspace, id, binding| {
             let chat = workspace.chat_handover(id)?.chat_id;
             let signals = &host.inner_lifecycle().handovers;
             let stopped = signals.noted_stop(&chat);
-            let (handover, started) = workspace.start_chat_handover_checked(
+            let (handover, started) = workspace.start_chat_handover_with_binding(
                 id,
                 expected_revision.as_deref(),
                 desktop_access,
+                binding,
             )?;
             if started {
                 signals.account_notices.forget(&chat);
@@ -516,7 +539,7 @@ impl ChatHost {
 
     /// Cancels a handover that has not been sent and returns its message.
     pub async fn take_back_handover(&self, id: &str) -> Result<TakenBack, HostError> {
-        self.change_handover(id, None, |workspace, id| {
+        self.change_handover(id, None, |workspace, id, _| {
             workspace.take_back_chat_handover(id)
         })
         .await
@@ -597,11 +620,15 @@ impl ChatHost {
     async fn send_saved(&self, handover: &ChatHandover, stop_epoch: u64) -> Result<(), HostError> {
         let chat_id = handover.chat_id.as_str();
         let id = handover.id.clone();
-        let (request, chat) = {
+        let (request, chat, binding) = {
             let (id, chat_id) = (id.clone(), chat_id.to_owned());
             self.route_io(move |host| {
                 let core = host.workspace()?;
-                Ok((core.chat_handover_to_claim(&id)?, core.chat(&chat_id)?))
+                Ok((
+                    core.chat_handover_to_claim(&id)?,
+                    core.chat(&chat_id)?,
+                    core.chat_handover_account_binding(&id)?,
+                ))
             })
             .await?
         };
@@ -631,12 +658,15 @@ impl ChatHost {
                 .wait_for_person(chat_id, &id, HandoverWait::Folder, None)
                 .await;
         }
-        let approved_codex_account = if let Some(target) = AccountTarget::for_destination(
+        let approved_account = if let Some(target) = AccountTarget::for_destination(
             &chat,
             &handover.to.harness,
             handover.to.account_id.as_deref(),
         ) {
-            let current = self.observe_handover_account(target).await;
+            let nonce = binding
+                .as_ref()
+                .map_or_else(uuid::Uuid::new_v4, |saved| saved.nonce);
+            let current = self.observe_handover_account(target, nonce).await;
             if target == AccountTarget::ClaudeCode
                 && current.login() == LoginState::Unknown
                 && let Some(problem) = self
@@ -647,14 +677,18 @@ impl ChatHost {
                     .wait_for_person(chat_id, &id, HandoverWait::SignIn, Some(&problem))
                     .await;
             }
-            match self
-                .inner_lifecycle()
-                .handovers
-                .accounts
-                .check(chat_id, &id, target, &current)
-            {
+            match self.inner_lifecycle().handovers.accounts.check(
+                chat_id,
+                &id,
+                target,
+                &current,
+                binding.as_ref(),
+            ) {
                 Ok(approved) => approved,
                 Err((why, sentence)) => {
+                    if ticketd_core::handover_has_broader_permission(&handover.to) {
+                        return self.require_account_review(handover, target).await;
+                    }
                     return self
                         .wait_for_account(chat_id, &id, why, sentence.as_deref(), current)
                         .await;
@@ -684,7 +718,7 @@ impl ChatHost {
         }
         request.request_id = uuid::Uuid::new_v4().to_string();
         match self
-            .claim_and_open(chat_id, request, stop_epoch, approved_codex_account)
+            .claim_and_open(chat_id, request, stop_epoch, approved_account)
             .await
         {
             Err(HostError::Core(Error::HandoverWaits { why, message })) => {
@@ -764,7 +798,7 @@ impl ChatHost {
         chat_id: &str,
         request: ContinueHandover,
         stop_epoch: u64,
-        approved_codex_account: Option<String>,
+        approved_account: Option<account::OpeningAccount>,
     ) -> Result<(), HostError> {
         let chat = chat_id.to_owned();
         let claimed = self
@@ -795,7 +829,7 @@ impl ChatHost {
             message_id,
             to: claimed.to.clone(),
             stop_epoch,
-            approved_codex_account,
+            approved_account,
         };
         let started = match self.replace_supervisor(chat_id).await {
             Ok(fresh) => {
@@ -1067,8 +1101,10 @@ impl ChatHost {
 
     /// Releases the hold. The Queue stays paused.
     pub async fn cancel_handover(&self, id: &str) -> Result<ChatHandover, HostError> {
-        self.change_handover(id, None, |workspace, id| workspace.cancel_chat_handover(id))
-            .await
+        self.change_handover(id, None, |workspace, id, _| {
+            workspace.cancel_chat_handover(id)
+        })
+        .await
     }
 
     /// Whether a handover holds this Chat, by its saved row. A read that fails says it

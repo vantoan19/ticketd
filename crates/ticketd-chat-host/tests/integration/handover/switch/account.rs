@@ -352,3 +352,138 @@ async fn send_holds_the_draft_when_the_previewed_login_changes() {
         }
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn restarting_a_full_access_handoff_requires_the_approved_login() {
+    for (from, to, full_access) in [
+        ("claude-code", "codex", "full-access"),
+        ("codex", "claude-code", "bypassPermissions"),
+    ] {
+        for (restart, current) in [
+            (true, Some("account-a")),
+            (true, Some("account-b")),
+            (true, None),
+            (false, Some("account-b")),
+        ] {
+            let mut h = Three::new(from);
+            let destination = h.fake(to);
+            destination.set_usage_identity(Some("account-a"));
+            h.f.send("Finish the current task.").await;
+            let running = h.takes(from).await;
+            let request = opening(
+                &h,
+                HandoverTo {
+                    harness: Some(to.into()),
+                    permission: Some(full_access.into()),
+                    ..HandoverTo::default()
+                },
+                HandoverTiming::AfterTurn,
+            );
+            let row = h.f.host.send_handover(request).await.unwrap();
+            assert_eq!(row.phase, HandoverPhase::Waiting);
+            assert_eq!(row.to.permission.as_deref(), Some(full_access));
+
+            if restart {
+                h.f.host.quit().await;
+                h.fake(to).set_usage_identity(current);
+                h.restart();
+                h.f.host.check_handover(&h.f.chat).await.unwrap();
+                assert_eq!(
+                    h.f.core().chat_handover(&row.id).unwrap().waits,
+                    Some(HandoverWait::Reopened)
+                );
+            } else {
+                h.fake(to).set_usage_identity(current);
+                h.ends(from, running).await;
+            }
+            assert!(h.fake(to).opens().is_empty());
+
+            // Another Start on an account-related wait must not carry over Full access.
+            for _ in 0..2 {
+                let started = h.f.host.start_handover(&row.id).await.unwrap();
+                h.f.host.check_handover(&h.f.chat).await.unwrap();
+                settle(&h.f.host).await;
+
+                if current == Some("account-a") {
+                    assert_eq!(h.phase(&row.id), HandoverPhase::Accepted, "{to}");
+                    let opens = h.fake(to).opens();
+                    assert_eq!(opens.len(), 1, "{to}");
+                    assert_eq!(opens[0].settings.permission.as_deref(), Some(full_access));
+                    assert_eq!(submissions(h.fake(to))[0].text, "Review the change.");
+                    break;
+                }
+
+                assert!(
+                    h.fake(to).opens().is_empty(),
+                    "{to}, {restart}, {current:?}"
+                );
+                assert!(submissions(h.fake(to)).is_empty(), "{to}");
+                let held = h.f.core().chat_handover(&row.id).unwrap();
+                assert_eq!(held.waits, Some(HandoverWait::AccountReview), "{to}");
+                assert_eq!(started.waits, held.waits);
+                assert!(
+                    held.refusal
+                        .as_deref()
+                        .unwrap()
+                        .contains("Edit the message")
+                );
+                assert_eq!(held.draft, "Review the change.");
+            }
+            if current != Some("account-a") {
+                let draft = h.f.host.take_back_handover(&row.id).await.unwrap();
+                assert_eq!(draft.text, "Review the change.");
+                assert_eq!(draft.to.harness.as_deref(), Some(to));
+                assert_eq!(draft.to.permission, None);
+            }
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn handoff_login_proof_stays_out_of_the_backup() {
+    let h = Three::new("claude-code");
+    let identity = "synthetic-system-codex-signed-in-person";
+    h.codex.set_usage_identity(Some(identity));
+    h.f.send("Finish the current task.").await;
+    h.takes("claude-code").await;
+    let row =
+        h.f.host
+            .send_handover(opening(
+                &h,
+                HandoverTo {
+                    harness: Some("codex".into()),
+                    ..HandoverTo::default()
+                },
+                HandoverTiming::AfterTurn,
+            ))
+            .await
+            .unwrap();
+    assert_eq!(row.phase, HandoverPhase::Waiting);
+    let mut workspace = h.f.core();
+    let binding = workspace
+        .chat_handover_account_binding(&row.id)
+        .unwrap()
+        .unwrap();
+    let proof = binding.proof.as_bytes();
+    let local_file_has_raw_identity = |bytes: &[u8]| {
+        bytes
+            .windows(identity.len())
+            .any(|window| window == identity.as_bytes())
+    };
+    assert!(!local_file_has_raw_identity(
+        &std::fs::read(&h.f.path).unwrap()
+    ));
+    let local_wal = h.f.path.with_file_name(format!(
+        "{}-wal",
+        h.f.path.file_name().unwrap().to_string_lossy()
+    ));
+    if let Ok(bytes) = std::fs::read(local_wal) {
+        assert!(!local_file_has_raw_identity(&bytes));
+    }
+
+    let backup = h.f._dir.path().join("backup.sqlite3");
+    workspace.backup(&backup).unwrap();
+    let exported = std::fs::read(backup).unwrap();
+    assert!(!exported.windows(proof.len()).any(|window| window == proof));
+    assert!(!local_file_has_raw_identity(&exported));
+}

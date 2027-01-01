@@ -622,7 +622,8 @@ fn a_backup_from_before_held_messages_restores_with_its_queue_paused() {
              ALTER TABLE chats DROP COLUMN binding;
              DELETE FROM workspace_migrations
              WHERE id IN ('chats.handover', 'chats.handover-access-history',
-                          'chats.handover-approval-notice');",
+                          'chats.handover-approval-notice', 'chats.handover-wait-revision',
+                          'chats.handover-account-binding');",
         )
         .unwrap();
     let target = f.dir.path().join("restored.sqlite3");

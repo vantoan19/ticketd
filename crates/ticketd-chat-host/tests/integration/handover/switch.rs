@@ -673,6 +673,7 @@ async fn a_switch_waits_through_a_restart_and_is_sent_once() {
     )
     .unwrap();
     let mut h = Three::new("codex");
+    h.claude.set_usage_identity(Some("approved-claude-account"));
     h.f.send("Build the refund page.").await;
     h.takes("codex").await;
     h.f.host
@@ -813,10 +814,12 @@ async fn system_codex_switch_waits_if_the_approved_login_changes() {
             h.f.host.check_handover(&h.f.chat).await.unwrap();
             assert!(submissions(&h.codex).is_empty());
             account::start_reviewed(&h, &id).await;
-            assert!(submissions(&h.codex).is_empty());
-            account::start_reviewed(&h, &id).await;
             settle(&h.f.host).await;
-            assert_eq!(submissions(&h.codex).len(), 1);
+            assert!(submissions(&h.codex).is_empty());
+            assert_eq!(
+                h.f.core().chat_handover(&id).unwrap().waits,
+                Some(HandoverWait::AccountReview)
+            );
         }
     }
 }

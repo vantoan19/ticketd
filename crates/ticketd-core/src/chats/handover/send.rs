@@ -8,9 +8,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    BeginHandover, BriefEdit, ChatHandover, ContinueHandover, HandoverAccess, HandoverBrief,
-    HandoverDesktopAccess, HandoverPhase, HandoverReview, HandoverTiming, HandoverTo, PartVersion,
-    brief, draft, kinds,
+    BeginHandover, BriefEdit, ChatHandover, ContinueHandover, HandoverAccess,
+    HandoverAccountBinding, HandoverBrief, HandoverDesktopAccess, HandoverPhase, HandoverReview,
+    HandoverTiming, HandoverTo, PartVersion, account, brief, draft, kinds,
     review::{fingerprint, pending, workflow_guide_section},
 };
 use crate::chats::{
@@ -36,6 +36,8 @@ pub enum HandoverWait {
     Folder,
     /// Something the person agreed to differs.
     Changed,
+    /// The destination account needs a fresh review in the composer.
+    AccountReview,
     /// The task or the destination is no longer there.
     Gone,
     /// The destination didn't start or refused the message.
@@ -141,7 +143,7 @@ pub(super) fn hold(
          WHERE id = ?1 AND settled_at IS NULL
              AND phase IN ('waiting', 'review', 'starting')
              AND (attempt_id IS NULL OR (phase = 'starting' AND ?2 = 'stopped'))
-             AND (waits IS NULL OR (?2 = 'stopped' AND waits <> 'stopped'))",
+             AND (waits IS NULL OR (?2 = 'stopped' AND waits NOT IN ('stopped', 'account_review')))",
         params![handover_id, name(why)?, sentence],
     )?;
     Ok(changed > 0)
@@ -211,6 +213,15 @@ impl Workspace {
         &mut self,
         request: &SendHandover,
         expected_harness: Option<&str>,
+    ) -> Result<(ChatHandover, bool), Error> {
+        self.send_chat_handover_with_account_binding(request, expected_harness, None)
+    }
+
+    pub fn send_chat_handover_with_account_binding(
+        &mut self,
+        request: &SendHandover,
+        expected_harness: Option<&str>,
+        binding: Option<&HandoverAccountBinding>,
     ) -> Result<(ChatHandover, bool), Error> {
         require_words("handoff", &request.text, !request.files.is_empty())?;
         let (sent, legacy) = sent_fingerprints(request)?;
@@ -290,6 +301,9 @@ impl Workspace {
             let checked = checked.map_err(|(_, message)| invalid(message))?;
             let agreed =
                 workspace.agreed_parts_for(&handover, &checked.review, &handover.left_out)?;
+            if let Some(binding) = binding {
+                account::save_binding(&workspace.connection, id, binding)?;
+            }
             save_agreement(&workspace.connection, id, &agreed)?;
             workspace.save_handover_access(&handover, request.desktop_access.clone())?;
             Ok((pending(workspace, id)?, true))
@@ -362,10 +376,17 @@ impl Workspace {
                 [id],
                 |row| row.get(0),
             )?;
-            let to = picked
+            let mut to: HandoverTo = picked
                 .map(|picked| serde_json::from_str(&picked))
                 .transpose()?
                 .unwrap_or_default();
+            if matches!(
+                handover.waits,
+                Some(HandoverWait::AccountReview | HandoverWait::Reopened)
+            ) && account::broader_permission(&handover.to)
+            {
+                to.permission = None;
+            }
             let files = draft::contents(&workspace.connection, id)?;
             let edits = brief::saved_as_changes(workspace, id)?;
             let taken = TakenBack {
@@ -404,8 +425,21 @@ impl Workspace {
         expected_revision: Option<&str>,
         desktop_access: HandoverDesktopAccess,
     ) -> Result<(ChatHandover, bool), Error> {
+        self.start_chat_handover_with_binding(id, expected_revision, desktop_access, None)
+    }
+
+    pub fn start_chat_handover_with_binding(
+        &mut self,
+        id: &str,
+        expected_revision: Option<&str>,
+        desktop_access: HandoverDesktopAccess,
+        binding: Option<&HandoverAccountBinding>,
+    ) -> Result<(ChatHandover, bool), Error> {
         self.in_immediate_write(|workspace| {
             let handover = pending(workspace, id)?;
+            if handover.waits == Some(HandoverWait::AccountReview) {
+                return Ok((handover, false));
+            }
             match handover.phase {
                 HandoverPhase::Cancelled | HandoverPhase::SetAside => {
                     return Err(invalid("This handoff was cancelled."));
@@ -478,6 +512,9 @@ impl Workspace {
                 params![id, ended_turn(connection, chat_id)?],
             )?;
             save_agreement(connection, id, &current)?;
+            if let Some(binding) = binding {
+                account::save_binding(connection, id, binding)?;
+            }
             workspace.save_handover_access(&handover, desktop_access)?;
             log(&workspace.connection, chat_id, "chat", chat_id)?;
             trim(&workspace.connection, chat_id)?;
@@ -518,6 +555,9 @@ impl Workspace {
     pub fn take_over_chat_now(&mut self, id: &str) -> Result<ChatHandover, Error> {
         self.in_immediate_write(|workspace| {
             let handover = pending(workspace, id)?;
+            if handover.waits == Some(HandoverWait::AccountReview) {
+                return Ok(handover);
+            }
             match handover.phase {
                 HandoverPhase::Cancelled | HandoverPhase::SetAside => {
                     return Err(invalid("This handoff was cancelled."));

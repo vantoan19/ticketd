@@ -211,6 +211,8 @@ export function waitingWords(
           label: "Choose folder",
           sentence: `The folder ${folder ?? "of this Chat"} moved, so ${next} can’t start`,
         };
+      case "account_review":
+        return { ...needs, sentence: waits.sentence ?? "" };
       case "changed":
         return { ...needs, ...start, sentence: waits.sentence ?? "" };
       case "refused":
