@@ -128,6 +128,8 @@ pub struct PictureWindow<R: Runtime> {
     gate: Arc<Mutex<Gate>>,
     /// The last page asked for did not draw, so it may still be running.
     unfinished: AtomicBool,
+    #[cfg(windows)]
+    clean: tokio::sync::OnceCell<()>,
 }
 
 impl<R: Runtime> Drop for PictureWindow<R> {
@@ -197,6 +199,8 @@ impl<R: Runtime> PictureWindow<R> {
             window,
             gate,
             unfinished: AtomicBool::new(false),
+            #[cfg(windows)]
+            clean: tokio::sync::OnceCell::new(),
         };
         platform::prepare(&picture.window)?;
         Ok(picture)
@@ -252,6 +256,11 @@ impl<R: Runtime> PictureWindow<R> {
     }
 
     async fn load(&self, shot: &Shot) -> Result<(), Missed> {
+        #[cfg(windows)]
+        self.clean
+            .get_or_try_init(|| platform::clear_profile(&self.window))
+            .await
+            .map_err(Missed::Failed)?;
         let started = Instant::now();
         // What the page before still does is not this page's.
         *self.gate() = Gate::default();
@@ -608,8 +617,12 @@ mod platform {
 #[allow(unsafe_code)]
 mod platform {
     use tauri::{Runtime, WebviewWindow};
-    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
-    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_8, ICoreWebView2_13, ICoreWebView2Profile2,
+    };
+    use webview2_com::{
+        CallDevToolsProtocolMethodCompletedHandler, ClearBrowsingDataCompletedHandler,
+    };
     use windows::core::{HSTRING, Interface};
 
     use super::Shot;
@@ -620,12 +633,45 @@ mod platform {
         Ok(())
     }
 
-    /// Mutes the view, stops the engine from showing its own dialogs, and clears what
-    /// earlier windows left: all of them share one private profile while one is open.
-    pub(super) fn prepare<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
+    /// Windows share an InPrivate profile while any one of them is open. Tauri's
+    /// clear_all_browsing_data returns when the clear starts. The first navigation
+    /// must wait for WebView2 to finish, even while a second window stays open.
+    pub(super) async fn clear_profile<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
+        let (sender, receiver) = tokio::sync::oneshot::channel();
         window
-            .clear_all_browsing_data()
+            .with_webview(move |platform| {
+                let done = ClearBrowsingDataCompletedHandler::create(Box::new(
+                    move |result: windows::core::Result<()>| {
+                        let _ = sender.send(result.map_err(|error| error.to_string()));
+                        Ok(())
+                    },
+                ));
+                // SAFETY: the controller and its profile are used on their UI
+                // thread. Only the completion result crosses back to the caller.
+                let started = (|| -> windows::core::Result<()> {
+                    unsafe {
+                        platform
+                            .controller()
+                            .CoreWebView2()?
+                            .cast::<ICoreWebView2_13>()?
+                            .Profile()?
+                            .cast::<ICoreWebView2Profile2>()?
+                            .ClearBrowsingDataAll(&done)
+                    }
+                })();
+                if let Err(error) = started {
+                    tracing::warn!(%error, "could not clear the picture window's profile");
+                }
+            })
             .map_err(|error| error.to_string())?;
+        tokio::time::timeout(super::DRAW_TIMEOUT, receiver)
+            .await
+            .map_err(|_| "Clearing the picture window timed out.".to_owned())?
+            .map_err(|_| "The picture window could not be cleared.".to_owned())?
+    }
+
+    /// Mutes the view and stops the engine from showing its own dialogs.
+    pub(super) fn prepare<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
         window
             .with_webview(|platform| {
                 let quiet = (|| -> windows::core::Result<()> {
