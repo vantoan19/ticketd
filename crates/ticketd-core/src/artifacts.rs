@@ -34,6 +34,7 @@ mod review;
 pub(crate) mod view;
 mod view_history;
 pub(crate) use attempts::DESIGN_TOOL_HINT;
+pub(crate) use attempts::replaced_zip;
 pub use attempts::{
     ArtifactAttempt, ArtifactAttemptAdd, ArtifactAttemptDetail, ArtifactAttemptFinish,
     ArtifactAttemptPart, ArtifactAttemptReason, ArtifactAttemptState, ArtifactAttemptTarget,
@@ -45,8 +46,9 @@ pub use attempts::{
 };
 pub use design::{
     ARTIFACT_DESIGN_MEMBER, ArtifactDesign, ArtifactDesignStatus, CombineChoice, CombineSide,
-    DesignDestination, DesignFlow, DesignGoneScreen, DesignList, DesignNote, DesignOmission,
-    DesignPage, DesignPosition, DesignScreen, DesignSection, DesignState, DesignVersionChanges,
+    DesignDestination, DesignFlow, DesignGoneScreen, DesignList, DesignMissing, DesignNote,
+    DesignOmission, DesignPage, DesignPosition, DesignScreen, DesignSection, DesignState,
+    DesignVersionChanges,
 };
 pub use release::{
     ArtifactCleanup, ArtifactCleanupStatus, ArtifactKeptMember, ArtifactProtection,

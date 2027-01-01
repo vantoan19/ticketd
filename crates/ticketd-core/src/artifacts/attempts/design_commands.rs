@@ -14,7 +14,7 @@ use crate::chats::addressing::{ParticipantKey, turns_answering};
 use crate::design_messages::{self, Sent};
 use crate::discussions::revisions::{self, Request};
 use crate::harnesses::{HARNESS_DESCRIPTORS, find_descriptor};
-use crate::{FileLocator, artifacts};
+use crate::{ArtifactDesignStatus, DesignMissing, FileLocator, artifacts};
 
 /// The failure kind of a save that met a newer current version.
 const NEWER_VERSION: &str = "newer_version";
@@ -185,6 +185,9 @@ pub struct DesignOpened {
     pub why_not: Option<String>,
     /// The version the request already has.
     pub result: Option<DesignVersion>,
+    /// What screens of an imported canvas ask for and do not get.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<DesignMissing>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -793,7 +796,12 @@ impl Workspace {
             ),
             Err(refused) => Some(refused.words(attempt_id.is_some())),
         };
+        let missing = match self.artifact_design(artifact_id, Some(&start))? {
+            ArtifactDesignStatus::Ready { design } => design.missing.unwrap_or_default(),
+            _ => Vec::new(),
+        };
         Ok(DesignOpened {
+            missing,
             artifact_id: artifact_id.to_owned(),
             title: artifact.title,
             folder,

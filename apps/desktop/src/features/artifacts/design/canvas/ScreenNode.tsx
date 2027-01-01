@@ -20,6 +20,7 @@ import {
   type Destination,
   type FrameState,
 } from "../design-model";
+import { ScreenMissing } from "./Missing";
 import { CanvasContext } from "./canvas-context";
 import { useScreenPicture } from "./use-screen-picture";
 
@@ -227,6 +228,9 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
           />
         )}
         {canvas.slots.marks?.(item)}
+        {canvas.missing?.has(item.screen.id) && (
+          <ScreenMissing missing={canvas.missing.get(item.screen.id)!} />
+        )}
       </div>
     </div>
   );

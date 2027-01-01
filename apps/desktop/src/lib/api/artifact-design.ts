@@ -65,6 +65,11 @@ export const designSchema = lazySchema(() => {
     fix: z.string(),
     left_out: z.boolean(),
   });
+  const missing = z.object({
+    screen: z.string(),
+    files: z.array(z.string()),
+    components: z.array(z.string()),
+  });
   return z.object({
     screens: z.array(screen),
     states: z.array(state),
@@ -73,6 +78,7 @@ export const designSchema = lazySchema(() => {
     sections: z.array(section).default([]),
     notes: z.array(note).default([]),
     omitted: z.array(omission).default([]),
+    missing: z.array(missing).default([]),
   });
 });
 const statusSchema = lazySchema(() =>

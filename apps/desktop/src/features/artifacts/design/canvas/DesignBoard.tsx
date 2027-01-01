@@ -41,6 +41,7 @@ import {
 } from "./canvas-context";
 import { CanvasSurface } from "./CanvasSurface";
 import { LeftOut } from "./LeftOut";
+import { MissingParts } from "./Missing";
 import { PageMenu } from "./PageMenu";
 import { CanvasNotice } from "./floats";
 import { CanvasHeaderContext } from "./header";
@@ -82,6 +83,8 @@ export type DesignBoardProps = {
   /** Names the contents a live page draws; it stays loaded while this holds. */
   frameKeyOf?: ((id: string) => string) | undefined;
   incomplete: boolean;
+  /** The version is still the ZIP it came in. */
+  zip?: boolean | undefined;
   /** Why Play is off, when the reason is not a missing File. */
   playHint?: string | undefined;
   /** What is said about this version, over the canvas. */
@@ -122,6 +125,7 @@ export function DesignBoard({
   frameStateOf = allReady,
   frameKeyOf,
   incomplete,
+  zip = false,
   playHint,
   strip,
   reserve,
@@ -166,7 +170,14 @@ export function DesignBoard({
   // Said once per opening; closing it leaves the rest of the notices.
   const [leftOut, setLeftOut] = useState(design.omitted.length > 0);
   const [entries, setEntries] = useState(false);
-  const entriesOpen = leftOut && entries && !play;
+  // An imported canvas's missing files are said once the entries are.
+  const [missingSaid, setMissingSaid] = useState(!design.missing?.length);
+  const lacking = !leftOut && !missingSaid;
+  const entriesOpen = (leftOut || lacking) && entries && !play;
+  const missing = useMemo(
+    () => new Map(design.missing?.map((each) => [each.screen, each])),
+    [design],
+  );
   // A large Design opens with its search where there is room for both.
   const panel = searching ?? (large && size.width >= ROOMY && !shownAt.target);
   const camera = useCamera(
@@ -362,6 +373,7 @@ export function DesignBoard({
     () => ({
       pictures,
       slots,
+      missing,
       report: reportPicture,
       open: (id) => latest.current.open(id),
       play: can.play ? (id) => latest.current.play?.(id) : undefined,
@@ -373,7 +385,7 @@ export function DesignBoard({
           }
         : undefined,
     }),
-    [pictures, slots, reportPicture, can.play, can.comment],
+    [pictures, slots, missing, reportPicture, can.play, can.comment],
   );
 
   // By page, then section.
@@ -616,10 +628,28 @@ export function DesignBoard({
               if (shown) closeSearch();
               setEntries(shown);
             }}
-            onClose={() => setLeftOut(false)}
+            onClose={() => {
+              setEntries(false);
+              setLeftOut(false);
+            }}
           />
         )}
-        {!leftOut && slow && waiting && !quiet && !play && (
+        {lacking && !play && (
+          <MissingParts
+            missing={design.missing!}
+            screens={
+              new Map(design.screens.map(({ id, title }) => [id, title]))
+            }
+            zip={zip}
+            shown={entries}
+            onShown={(shown) => {
+              if (shown) closeSearch();
+              setEntries(shown);
+            }}
+            onClose={() => setMissingSaid(true)}
+          />
+        )}
+        {!leftOut && !lacking && slow && waiting && !quiet && !play && (
           <CanvasNotice
             sentence={`${pictured} of ${counted.length} pictures ready`}
             actions={
