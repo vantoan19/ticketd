@@ -46,6 +46,7 @@ import { CanvasSurface } from "./CanvasSurface";
 import { LeftOut } from "./LeftOut";
 import { MissingParts } from "./Missing";
 import { PageMenu } from "./PageMenu";
+import { BesideChatContext } from "../comments/beside";
 import { CommentsContext } from "../comments/context";
 import { CanvasNotice } from "./floats";
 import { CanvasHeaderContext } from "./header";
@@ -189,7 +190,12 @@ export function DesignBoard({
     [design, pages],
   );
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
-  const size = useElementSize(root);
+  const measured = useElementSize(root);
+  const besideChat = !!useContext(BesideChatContext);
+  const size = useMemo(
+    () => ({ ...measured, besideChat }),
+    [measured, besideChat],
+  );
   const linked = screen && destinations.has(screen) ? screen : null;
   const [left] = useState(() => (screen || picture ? undefined : resume));
   const start =
