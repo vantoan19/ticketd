@@ -23,10 +23,9 @@ use crate::{ChatHost, HarnessTarget, HostError, Inspection, LoginState};
 pub(crate) mod account;
 mod recovery;
 
-use account::{ACCOUNT_CHANGED, AccountApprovals, Observation, is_system_destination};
+use account::{AccountApprovals, AccountTarget, Observation};
 
-/// How long the destination is asked whether it is signed in. No answer is no reason
-/// to make the message wait.
+/// How long a destination has to report whether it is signed in.
 const SIGN_IN_CHECK_LIMIT: Duration = Duration::from_secs(10);
 
 /// The longest pause before a step that failed is tried again.
@@ -247,6 +246,11 @@ impl std::fmt::Debug for HandoverAccountReview {
     }
 }
 
+struct SendDestination {
+    harness: String,
+    account: Option<Observation>,
+}
+
 impl ChatHost {
     /// Saves the message with the hold: from here nothing starts or feeds a Turn in
     /// the Chat, and the host sends it once the work there has ended. The caller going
@@ -258,7 +262,7 @@ impl ChatHost {
     pub async fn send_handover_with_account_review(
         &self,
         request: SendHandover,
-        _account_review: Option<HandoverAccountReview>,
+        account_review: Option<HandoverAccountReview>,
     ) -> Result<ChatHandover, HostError> {
         self.serving()?;
         let host = self.clone();
@@ -282,18 +286,35 @@ impl ChatHost {
             // Before the save, so nothing slips out while it is on its way.
             host.advice_stops()
                 .hold_unless_held(&chat, &request.begin.request_id);
-            let saved = match host.account_before_send(&request.begin).await {
-                Ok(account) => {
+            let saved = match host
+                .destination_before_send(&request.begin, account_review)
+                .await
+            {
+                Ok(destination) => {
+                    let (harness, account) = destination.map_or((None, None), |destination| {
+                        (Some(destination.harness), destination.account)
+                    });
                     let saved = host
-                        .route_io(move |host| Ok(host.workspace()?.send_chat_handover(&request)?))
+                        .route_io(move |host| {
+                            let mut workspace = host.workspace()?;
+                            match workspace
+                                .send_chat_handover_for_harness(&request, harness.as_deref())
+                            {
+                                Err(Error::HandoverWaits {
+                                    why: HandoverWait::Changed,
+                                    ..
+                                }) => Err(HostError::HandoverAccountChanged),
+                                saved => Ok(saved?),
+                            }
+                        })
                         .await;
-                    if let (Ok(saved), Some(account)) = (&saved, account) {
+                    if let (Ok((saved, true)), Some(account)) = (&saved, account) {
                         host.inner_lifecycle()
                             .handovers
                             .accounts
                             .remember(&chat, &saved.id, account);
                     }
-                    saved
+                    saved.map(|(saved, _)| saved)
                 }
                 Err(error) => Err(error),
             };
@@ -314,36 +335,41 @@ impl ChatHost {
         .map_err(|_| HostError::Quitting)?
     }
 
-    async fn account_before_send(
+    async fn destination_before_send(
         &self,
         begin: &BeginHandover,
-    ) -> Result<Option<Observation>, HostError> {
-        if begin
-            .to
-            .harness
-            .as_deref()
-            .is_some_and(|harness| harness != "codex")
-            || begin.to.account_id.is_some()
-        {
-            return Ok(None);
-        }
+        account_review: Option<HandoverAccountReview>,
+    ) -> Result<Option<SendDestination>, HostError> {
         let begin = begin.clone();
-        let approve_account = self
+        let destination = self
             .route_io(move |host| {
                 let workspace = host.workspace()?;
+                if workspace.chat_handover_requested(&begin.request_id)? {
+                    return Ok(None);
+                }
                 let chat = workspace.chat(&begin.chat_id)?;
-                let harness = begin.to.harness.as_deref().unwrap_or(&chat.harness);
-                Ok(
-                    is_system_destination(&chat, harness, begin.to.account_id.as_deref())
-                        && !workspace.chat_handover_requested(&begin.request_id)?,
-                )
+                let harness = workspace.chat_handover_destination_harness(&chat, &begin.to)?;
+                let target =
+                    AccountTarget::for_destination(&chat, &harness, begin.to.account_id.as_deref());
+                Ok(Some((harness, target)))
             })
             .await?;
-        if approve_account {
-            Ok(Some(self.observe_system_codex().await))
-        } else {
-            Ok(None)
+        let Some((harness, target)) = destination else {
+            return Ok(None);
+        };
+        let account = match target {
+            Some(target) => Some(self.observe_handover_account(target).await),
+            None => None,
+        };
+        if let Some(review) = account_review
+            && (review.harness != harness
+                || !account
+                    .as_ref()
+                    .is_some_and(|account| account.matches_preview(&review.identity)))
+        {
+            return Err(HostError::HandoverAccountChanged);
         }
+        Ok(Some(SendDestination { harness, account }))
     }
 
     /// Runs a change to one handover in its Chat's turn, in a task the caller can't
@@ -365,8 +391,13 @@ impl ChatHost {
                 .await?;
             let _turn = host.handover_turns().take(&chat).await;
             host.replace_stale(&chat).await?;
-            let account = if reapprove_sign_in && host.can_reapprove_system_codex(&id).await? {
-                Some(host.observe_system_codex().await)
+            let account = if reapprove_sign_in
+                && let Some((target, needs_identity)) = host.account_to_reapprove(&id).await?
+            {
+                let account = host.observe_handover_account(target).await;
+                account
+                    .may_confirm(target, needs_identity)
+                    .then_some(account)
             } else {
                 None
             };
@@ -390,7 +421,10 @@ impl ChatHost {
         .map_err(|_| HostError::Quitting)?
     }
 
-    async fn can_reapprove_system_codex(&self, id: &str) -> Result<bool, HostError> {
+    async fn account_to_reapprove(
+        &self,
+        id: &str,
+    ) -> Result<Option<(AccountTarget, bool)>, HostError> {
         let id = id.to_owned();
         self.route_io(move |host| {
             let workspace = host.workspace()?;
@@ -401,27 +435,30 @@ impl ChatHost {
                     HandoverPhase::Waiting | HandoverPhase::Review
                 )
             {
-                return Ok(false);
-            }
-            let saw_account_wait = handover.waits == Some(HandoverWait::SignIn)
-                || handover.refusal.as_deref() == Some(ACCOUNT_CHANGED);
-            if !saw_account_wait
-                && host
-                    .inner_lifecycle()
-                    .handovers
-                    .accounts
-                    .contains(&handover.chat_id, &id)
-            {
-                // A Start for a stopped Turn or moved folder agrees to that remedy.
-                // A different login must be disclosed before it can be approved.
-                return Ok(false);
+                return Ok(None);
             }
             let chat = workspace.chat(&handover.chat_id)?;
-            Ok(is_system_destination(
+            let Some(target) = AccountTarget::for_destination(
                 &chat,
                 &handover.to.harness,
                 handover.to.account_id.as_deref(),
-            ))
+            ) else {
+                return Ok(None);
+            };
+            let changed = handover.refusal.as_deref() == Some(target.changed_reason());
+            let accounts = &host.inner_lifecycle().handovers.accounts;
+            if !changed
+                && handover.waits != Some(HandoverWait::SignIn)
+                && accounts.contains(&handover.chat_id, &id)
+            {
+                // A Start for a stopped Turn or moved folder agrees to that remedy.
+                // A different login must be disclosed before it can be approved.
+                return Ok(None);
+            }
+            Ok(Some((
+                target,
+                changed || accounts.has_identity(&handover.chat_id, &id),
+            )))
         })
         .await
     }
@@ -570,17 +607,27 @@ impl ChatHost {
                 .wait_for_person(chat_id, &id, HandoverWait::Folder, None)
                 .await;
         }
-        let approved_codex_account = if is_system_destination(
+        let approved_codex_account = if let Some(target) = AccountTarget::for_destination(
             &chat,
             &handover.to.harness,
             handover.to.account_id.as_deref(),
         ) {
-            let current = self.observe_system_codex().await;
+            let current = self.observe_handover_account(target).await;
+            if target == AccountTarget::ClaudeCode
+                && current.login() == LoginState::Unknown
+                && let Some(problem) = self
+                    .destination_problem(&chat, handover, request.account.as_ref())
+                    .await
+            {
+                return self
+                    .wait_for_person(chat_id, &id, HandoverWait::SignIn, Some(&problem))
+                    .await;
+            }
             match self
                 .inner_lifecycle()
                 .handovers
                 .accounts
-                .check(chat_id, &id, current)
+                .check(chat_id, &id, target, current)
             {
                 Ok(approved) => approved,
                 Err((why, sentence)) => {

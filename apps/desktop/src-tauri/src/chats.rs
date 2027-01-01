@@ -215,6 +215,12 @@ impl From<HostError> for ChatFailure {
                 prepared_worktree: None,
                 restart_at: None,
             },
+            HostError::HandoverAccountChanged => Self {
+                code: "handover_account_changed",
+                message: error.to_string(),
+                prepared_worktree: None,
+                restart_at: None,
+            },
             HostError::ContactLost => Self {
                 code: "contact_lost",
                 message: error.to_string(),

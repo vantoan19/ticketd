@@ -1265,6 +1265,32 @@ pub(super) async fn probe_combined(
     Option<HarnessUsage>,
     Option<Result<HarnessOptions, String>>,
 ) {
+    probe_account_and_options(io, claude, options, true).await
+}
+
+pub(super) async fn probe_handover_account(
+    io: Io,
+    claude: &Path,
+    options: Options,
+) -> (LoginState, Option<String>) {
+    let (inspection, usage, _) = probe_account_and_options(io, claude, options, false).await;
+    let login = match inspection {
+        Inspection::Installed { login, .. } => login,
+        _ => LoginState::Unknown,
+    };
+    (login, usage.and_then(|usage| usage.identity))
+}
+
+async fn probe_account_and_options(
+    io: Io,
+    claude: &Path,
+    options: Options,
+    include_rate_limits: bool,
+) -> (
+    Inspection,
+    Option<HarnessUsage>,
+    Option<Result<HarnessOptions, String>>,
+) {
     let (connection, _events) = Connection::start(io, RuntimeGeneration(0), options);
     let result = match connection.handshake(claude).await {
         Ok(inspection) => match super::verdict(claude, &inspection) {
@@ -1274,11 +1300,14 @@ pub(super) async fn probe_combined(
                 mut login,
                 capabilities,
             } => {
-                let ask = json!({
+                let mut ask = json!({
                     "cmd": "probe",
                     "claude_executable": claude.to_string_lossy(),
                     "include_usage": true,
                 });
+                if !include_rate_limits {
+                    ask["include_rate_limits"] = Value::Bool(false);
+                }
                 let reply = timeout(
                     crate::CHECK_TIMEOUT,
                     connection.call(|_| Ok((ask, Kind::Plain))),
@@ -1291,10 +1320,12 @@ pub(super) async fn probe_combined(
                             .filter(|value| value.is_object())
                             .map(usage_report);
                         let account_login_state = account_login(&event["account"]);
-                        if login == LoginState::Unknown {
+                        if login == LoginState::Unknown
+                            || (!include_rate_limits && account_login_state != LoginState::Unknown)
+                        {
                             login = account_login_state;
                         }
-                        if login == LoginState::Unknown
+                        if (login == LoginState::Unknown || !include_rate_limits)
                             && usage
                                 .as_ref()
                                 .is_some_and(|report| report.state == UsageState::SignedOut)

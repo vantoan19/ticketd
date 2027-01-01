@@ -201,6 +201,17 @@ impl Workspace {
     /// Saves the words, files and choices with the hold, in one write. Nothing is saved
     /// when it is refused. Repeating the request returns the row.
     pub fn send_chat_handover(&mut self, request: &SendHandover) -> Result<ChatHandover, Error> {
+        self.send_chat_handover_for_harness(request, None)
+            .map(|(handover, _)| handover)
+    }
+
+    /// Saves a handover after the host has checked the destination Harness.
+    /// The second result says whether a new hold was saved.
+    pub fn send_chat_handover_for_harness(
+        &mut self,
+        request: &SendHandover,
+        expected_harness: Option<&str>,
+    ) -> Result<(ChatHandover, bool), Error> {
         require_words("handoff", &request.text, !request.files.is_empty())?;
         let (sent, legacy) = sent_fingerprints(request)?;
         self.in_immediate_write(|workspace| {
@@ -215,14 +226,20 @@ impl Workspace {
                     |row| row.get(0),
                 )?;
                 return match earlier.as_deref() {
-                    Some(earlier) if earlier == sent => Ok(saved),
-                    Some(earlier) if Some(earlier) == legacy.as_deref() => {
-                        workspace.hold_chat(&request.begin, None, false)
-                    }
+                    Some(earlier) if earlier == sent => Ok((saved, false)),
+                    Some(earlier) if Some(earlier) == legacy.as_deref() => workspace
+                        .hold_chat(&request.begin, None, false)
+                        .map(|saved| (saved, false)),
                     _ => Err(Error::RequestConflict(request.begin.request_id.clone())),
                 };
             }
             let handover = workspace.hold_chat(&request.begin, None, false)?;
+            if expected_harness.is_some_and(|harness| handover.to.harness != harness) {
+                return Err(Error::HandoverWaits {
+                    why: HandoverWait::Changed,
+                    message: "The destination Harness changed. Review it and send again.".into(),
+                });
+            }
             let id = handover.id.as_str();
             workspace.change_brief(&handover, &request.edits)?;
             if !request.links.is_empty() {
@@ -275,7 +292,7 @@ impl Workspace {
             }
             workspace.agree(&handover)?;
             workspace.save_handover_access(&handover, request.desktop_access.clone())?;
-            pending(workspace, id)
+            Ok((pending(workspace, id)?, true))
         })
     }
 

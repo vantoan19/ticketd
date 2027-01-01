@@ -731,6 +731,30 @@ describe("probe", () => {
     ]);
   });
 
+  it("reports the handoff account without asking for rate limits", async () => {
+    const usage = vi.fn(async () => ({ rate_limits_available: false }));
+    const h = harness(undefined, (fake) =>
+      Object.assign(fake, {
+        accountInfo: async () => ({
+          email: "sample@example.com",
+          subscriptionType: "Claude Max",
+          tokenSource: "oauth",
+        }),
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: usage,
+      }),
+    );
+    await h.send({
+      cmd: "probe",
+      claude_executable: CLAUDE,
+      include_usage: true,
+      include_rate_limits: false,
+    });
+    expect(usage).not.toHaveBeenCalled();
+    expect(h.named("probe")).toMatchObject([
+      { usage: { state: "not_reported", account: "sample@example.com" } },
+    ]);
+  });
+
   it("skips usage RPC when probe sees a signed_out account", async () => {
     const usage = vi.fn(async () => ({ rate_limits_available: false }));
     const h = harness(undefined, (fake) =>

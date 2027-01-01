@@ -748,7 +748,9 @@ export function createBridge(deps: BridgeDeps) {
             };
           }
           if (includeUsage) {
-            if (isSignedOutAccount(rawAccount)) {
+            if (command.include_rate_limits === false) {
+              usage = usageReport(rawAccount, null);
+            } else if (isSignedOutAccount(rawAccount)) {
               usage = {
                 state: "signed_out",
                 account: null,

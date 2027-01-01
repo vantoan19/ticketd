@@ -116,6 +116,8 @@ pub enum HostError {
         "The harness did not confirm the message to the sub-agent. Check its transcript before sending it again."
     )]
     SubAgentInputUnconfirmed,
+    #[error("The destination sign-in changed or could not be verified. Review it and send again.")]
+    HandoverAccountChanged,
     #[error("the Chat is already starting its harness")]
     Busy,
     #[error("the Chat is working; try again when it has finished")]
@@ -166,6 +168,7 @@ impl PromptOutcome {
                 | HostError::SubAgentInputRefused(_)
                 | HostError::SubAgentInputRejected(_)
                 | HostError::SubAgentInputUnconfirmed
+                | HostError::HandoverAccountChanged
                 | HostError::Busy
                 | HostError::Working
                 | HostError::Restoring

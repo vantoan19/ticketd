@@ -174,6 +174,7 @@ async fn a_sent_handoff_shows_its_message_and_files_and_comes_back_for_edit() {
         }],
         left_out: Vec::new(),
         edits: Vec::new(),
+        account_review: None,
     };
     let handover = f
         .chats
