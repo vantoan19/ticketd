@@ -5244,7 +5244,7 @@ mod tests {
         ChatInteractionKind, ChatInteractionState, ChatLive, ChatProblem, ChatProblemKind,
         ChatTool, ChatToolState, ChatTurn, ChatTurnState, Item, OlderSteps, Queued, Step,
         Surroundings, Tracker, background_task_stoppable, background_task_views, chat_state, items,
-        opening, request, steps,
+        opening, request, steps, summary,
     };
     use serde_json::json;
     use ticketd_chat_host::Activity;
