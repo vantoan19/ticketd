@@ -437,7 +437,7 @@ fn read(connection: &Connection, filter: &str, value: &str) -> Result<Vec<Automa
             "SELECT s.run_id, s.step_id, s.status, s.reason, s.chat_id, s.started_at, s.ended_at,
                     c.id IS NOT NULL
                FROM automation_run_steps s
-               LEFT JOIN chats c ON c.id = s.chat_id AND c.automation_run_id IS NOT NULL
+               LEFT JOIN chats c ON c.id = s.chat_id AND c.automation_run_id = s.run_id
               WHERE s.run_id IN (SELECT value FROM json_each(?1))
               ORDER BY s.run_id, s.position",
         )?;
@@ -729,7 +729,12 @@ pub(crate) fn take_over_chat(
     if !replied && status != AutomationRunStatus::Running {
         return Ok(None);
     }
-    crate::chats::set_aside_taken_over_prompts(connection, chat_id, &run_id)?;
+    crate::chats::set_aside_run_prompts(
+        connection,
+        chat_id,
+        &run_id,
+        Some("You took this run over."),
+    )?;
     connection.execute(
         "UPDATE chats SET automation_run_id = NULL, queue_paused = queue_paused OR NOT ?2
          WHERE id = ?1",

@@ -554,6 +554,12 @@ const bootClient = {
           : invoke("list_plans", { limit, offset })),
       );
   },
+  async heldAgentFilterChoices(ids: string[]) {
+    return g
+      .array(assignedAgentSchema)
+      .parse(await invoke("held_agent_filter_choices", { ids }));
+  },
+
   async boardStatusLayout(filter: FindFilter) {
     return boardStatusLayoutSchema.parse(
       await invoke("board_status_layout", { filter }),
@@ -1158,6 +1164,12 @@ const bootClient = {
   async removeCheckout(id: string, path: string) {
     return projectSchema.parse(await invoke("remove_checkout", { id, path }));
   },
+  async sendBackDestination(reference: string) {
+    return g
+      .string()
+      .parse(await invoke("send_back_destination", { reference }));
+  },
+
   async sendBack(
     reference: string,
     brief: string,

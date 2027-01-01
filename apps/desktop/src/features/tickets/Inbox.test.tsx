@@ -2222,6 +2222,67 @@ test("a page is fifty rows, however many updates each row holds", async () => {
   await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(60));
 });
 
+test("a review receipt advances only to another review in its visible Plan group", async () => {
+  const plan = {
+    plan_id: "prints",
+    plan_name: "Print collection",
+    started_at: null,
+    deferred_until: null,
+  };
+  const current = entry({
+    id: 42,
+    title: "Review the cover",
+    to_value: "In review",
+    review_cycle: { id: "cover-review", ...plan },
+  });
+  const older = entry({
+    id: 43,
+    title: "Review the paper",
+    to_value: "In review",
+    timestamp: hours(169),
+    review_cycle: { id: "paper-review", ...plan },
+  });
+  store = [current, older];
+  reviewStates = store.map((review) => ({
+    reference: review.reference,
+    status: "In review",
+    latest_status_change: null,
+    status_history_number: 2,
+    current_review_entry_id: review.id,
+  }));
+  const record = ticketFor(current.reference, {
+    title: current.title,
+    status: "In review",
+    status_history_number: 2,
+  });
+  vi.spyOn(client, "showTicket").mockResolvedValue(record);
+  vi.spyOn(client, "changeTicket").mockResolvedValue({
+    ...record,
+    status: "Done",
+    status_history_number: 3,
+  });
+  render(
+    <TestReads primed={{ ticket: record }}>
+      <InboxAttentionProvider revision={0}>
+        <InboxTriageProvider active>
+          <Inbox revision={0} select={vi.fn()} onBrowse={vi.fn()} />
+          <InboxTriageCard />
+        </InboxTriageProvider>
+      </InboxAttentionProvider>
+    </TestReads>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Review" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /T-KQ42.*Review the cover/ }),
+  );
+  const triage = within(
+    await screen.findByRole("region", { name: "Inbox triage" }),
+  );
+  fireEvent.click(await triage.findByRole("button", { name: "Move to Done" }));
+  expect(await triage.findByText("Moved to Done")).toBeTruthy();
+  expect(triage.queryByRole("button", { name: "Next review" })).toBeNull();
+});
+
 test("Plan reviews share one attention row and older reviews stay closed until opened", async () => {
   const user = userEvent.setup();
   const select = vi.fn();

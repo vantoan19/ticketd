@@ -17,7 +17,7 @@ import type {
   ProjectField,
   TicketTagGroupFilter,
 } from "@/lib/api/client";
-import { conditionLabel, type FieldChoice } from "./field-views";
+import { AGENT, conditionLabel, type FieldChoice } from "./field-views";
 import type { TicketTagVocabulary } from "@/lib/api/ticket-tag-groups";
 import { spring } from "@/lib/motion-tokens";
 import {
@@ -191,15 +191,17 @@ function dimensions(
   for (const choice of p.fieldChoices) {
     const field = p.fields.find(({ id }) => id === choice.field);
     const missing = p.fieldMissing(choice.field);
-    const labels = choice.conditions
-      .map((condition) => conditionLabel(field, condition, agentName))
-      .filter(Boolean);
+    const type = choice.field === AGENT ? "agent" : field?.type;
+    const labels = choice.conditions.map(
+      (condition) =>
+        conditionLabel(field, condition, agentName, type) || "Deleted",
+    );
     chips.push({
       dimension: `field:${choice.field}`,
       label: field?.name ?? choice.name,
       value: missing
         ? missing.charAt(0).toUpperCase() + missing.slice(1)
-        : formatTagFilterValues(labels, "or") || "Option deleted",
+        : formatTagFilterValues([...new Set(labels)], "or") || "Deleted",
       clear: () => {
         p.setFieldChoices(
           p.fieldChoices.filter((item) => item.field !== choice.field),

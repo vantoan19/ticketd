@@ -110,11 +110,11 @@ export function conditionLabel(
   field: ProjectField | undefined,
   { is, value }: TicketFieldCondition,
   agentName: (id: string) => string | undefined,
+  type = field?.type,
 ): string {
   if (is === "this_week" || is === "next_week" || is === "this_month")
     return PLAIN[is];
-  if (is === "empty") return field?.type === "agent" ? "No Agent" : "Empty";
-  const type = field?.type;
+  if (is === "empty") return type === "agent" ? "No Agent" : "Empty";
   const word =
     type === "date"
       ? formatDay(value)

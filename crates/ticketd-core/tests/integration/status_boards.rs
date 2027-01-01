@@ -1208,3 +1208,40 @@ fn a_plan_chooses_its_layout_from_every_non_trashed_member_even_off_the_page() {
         shared
     );
 }
+
+#[test]
+fn a_tag_that_isolates_a_private_project_uses_its_board_columns() {
+    use ticketd_core::BoardStatusScope;
+
+    let mut world = world();
+    let drafting = world.add("Drafting", Status::InProgress);
+    let ticket = world.create("Press notes", true);
+    world.set(
+        &ticket,
+        TicketPatch {
+            project_status: Some("Drafting".into()),
+            ..Default::default()
+        },
+    );
+    world.workspace.add_tag(&ticket, "newsletter").unwrap();
+    let filter = TicketFilter {
+        tags: vec!["newsletter".to_owned()],
+        ..Default::default()
+    };
+    let summary = world.workspace.count_board_with_layout(&filter).unwrap();
+    assert_eq!(summary.layout.scope, BoardStatusScope::Project);
+    assert_eq!(summary.project_statuses[&drafting], 1);
+    assert_eq!(summary.unmapped_statuses.in_progress, 0);
+    let unmapped = TicketFilter {
+        status: Some(Status::InProgress),
+        board_unmapped_status: true,
+        ..filter
+    };
+    assert!(
+        world
+            .workspace
+            .find_ticket_rows(&unmapped)
+            .unwrap()
+            .is_empty()
+    );
+}

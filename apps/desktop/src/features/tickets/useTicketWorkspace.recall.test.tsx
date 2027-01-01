@@ -62,6 +62,11 @@ function store(): PlaceStore {
 }
 const TRASH = "trash:all:";
 const UNLINKED = "all:unlinked:";
+const tagVocabulary = {
+  groups: [],
+  tags: [{ id: "board", name: "board", group_id: null }],
+  read_only: false,
+};
 const privateStatus = {
   id: "private-ready",
   name: "Ready to write",
@@ -288,6 +293,7 @@ test.each([
     bridge.invoke.mockImplementation(
       async (command: string, args?: Record<string, unknown>) => {
         if (command === "list_projects") return mixed ? [privateProject] : [];
+        if (command === "ticket_tag_vocabulary") return tagVocabulary;
         if (command === "show_ticket") return target;
         if (command === "workspace_status_columns") return [sharedStatus];
         if (command === "board_status_layout") {
@@ -340,6 +346,45 @@ test.each([
     );
   },
 );
+
+test("a palette jump clears a named filter made active by a retained tag", async () => {
+  const places = store();
+  const remembered = place(null);
+  remembered.filters = {
+    ...remembered.filters,
+    status: privateStatus.id,
+    tags: "board",
+  };
+  places.remember("tickets", ALL_TICKETS, remembered);
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: Record<string, unknown>) => {
+      if (command === "list_projects") return [privateProject];
+      if (command === "ticket_tag_vocabulary") return tagVocabulary;
+      if (command === "show_ticket") return ticket;
+      const filter = args?.filter as FindFilter | undefined;
+      const tagged = filter?.tag_ids?.includes("board");
+      if (command === "board_status_layout")
+        return tagged
+          ? { scope: "project", columns: [privateStatus] }
+          : { scope: "kinds", columns: [] };
+      if (
+        command === "find_tickets_with_updates" &&
+        args?.projection === "metadata"
+      )
+        return { items: tagged ? [ticket] : [], omitted: false };
+      return bridgeDefault(command, args);
+    },
+  );
+  const { result } = workspace(places);
+  act(() => result.current.restore(ALL_TICKETS, null));
+  await vi.waitFor(() => expect(result.current.status).toBe(privateStatus.id));
+  act(() => void result.current.jump(ticket.reference, false));
+  await vi.waitFor(() => expect(result.current.statusFilter).toBe(""));
+  expect(result.current.tags).toBe("board");
+  expect(places.recall("tickets", ALL_TICKETS)?.filters.status).toBe(
+    privateStatus.id,
+  );
+});
 
 test("a recalled ticket that is not found closes", async () => {
   answer(async () => {
@@ -413,12 +458,13 @@ test("a jump that temporarily clears filters keeps the original page count in Pl
   bridge.invoke.mockImplementation(
     async (command: string, args?: Record<string, unknown>) => {
       if (command === "show_ticket") return tagged;
+      if (command === "ticket_tag_vocabulary") return tagVocabulary;
       if (command === "find_tickets_with_updates") {
         const request = args as
-          { filter?: { tags?: string[] }; projection?: string } | undefined;
+          { filter?: FindFilter; projection?: string } | undefined;
         if (request?.projection === "metadata") {
           return {
-            items: request.filter?.tags?.length
+            items: request.filter?.tag_ids?.length
               ? []
               : [
                   {

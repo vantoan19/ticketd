@@ -223,6 +223,7 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
     if (command === "classify_github_pull_request")
       return { repository: "acme/repo", number: 42 };
     if (command === "show_ticket") return reviewTicket;
+    if (command === "send_back_destination") return "Fixing";
     if (command === "change_ticket") return { ...reviewTicket, status: "Done" };
     return undefined;
   });
@@ -303,6 +304,12 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
       name: "What needs to change?",
     });
     expect(document.activeElement).toBe(reason);
+    expect(
+      await within(region).findByText("Moves the ticket to Fixing"),
+    ).toBeTruthy();
+    expect(
+      within(region).getByRole("button", { name: "Ask for a change · Fixing" }),
+    ).toBeTruthy();
     fireEvent.change(reason, { target: { value: "Check the retry." } });
     fireEvent.keyDown(reason, { key: "Escape" });
     expect(document.activeElement).toBe(

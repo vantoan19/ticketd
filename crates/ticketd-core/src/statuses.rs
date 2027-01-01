@@ -676,9 +676,8 @@ pub(crate) fn default_ref_of(
     Ok(connection
         .prepare_cached(&format!(
             "SELECT id, name, color FROM project_statuses
-              WHERE project_id IS {} AND kind = ?2 AND trashed = 0
-              ORDER BY is_default DESC, position, id LIMIT 1",
-            owner_sql("?1")
+              WHERE id = {}",
+            default_sql(&owner_sql("?1"), "?2")
         ))?
         .query_row(params![project_id, kind.to_string()], |row| {
             let color: String = row.get(2)?;

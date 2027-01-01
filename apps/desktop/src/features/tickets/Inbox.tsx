@@ -1629,7 +1629,7 @@ function InboxContent({
       "open the review at its source",
     );
   });
-  function advancePlanReview(entry: Entry) {
+  function nextReviewInPlan(entry: Entry) {
     const id = entry.review_cycle?.plan_id;
     const plan =
       id &&
@@ -1639,8 +1639,11 @@ function InboxContent({
     if (!plan) return;
     const index = plan.findIndex((item) => item.id === entry.id);
     const next = plan[index + 1] ?? plan[0];
-    if (next && next.id !== entry.id)
-      openSelection({ kind: "entry", entry: next });
+    if (next && next.id !== entry.id) return next;
+  }
+  function advancePlanReview(entry: Entry) {
+    const next = nextReviewInPlan(entry);
+    if (next) openSelection({ kind: "entry", entry: next });
   }
   const onCompleteReview = useSteady(
     (entry: Entry, changed: (ticket: Ticket) => Promise<void>) => {
@@ -1767,15 +1770,12 @@ function InboxContent({
   useLayoutEffect(() => {
     if (!active) return;
     triage?.registerWalk(walk);
-    triage?.registerPlanReview?.((entry) => {
-      if (
-        triage.selection?.kind !== "entry" ||
-        triage.selection.entry.id !== entry.id
-      )
-        return;
-      advancePlanReview(entry);
-    });
     const selected = triage?.selection;
+    const entry = selected?.kind === "entry" ? selected.entry : null;
+    triage?.registerPlanReview?.(
+      advancePlanReview,
+      entry && nextReviewInPlan(entry) ? entry.id : null,
+    );
     const index = selected
       ? queue.findIndex((row) => inRow(row, triageId(selected)))
       : -1;

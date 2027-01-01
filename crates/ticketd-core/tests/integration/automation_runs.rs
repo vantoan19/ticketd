@@ -2184,7 +2184,7 @@ fn workflow_step_and_plan_runs_use_the_shared_line_lists_and_inbox() {
 
 #[test]
 fn a_runs_numbered_prompts_replay_without_authorizing_an_ordinary_submission() {
-    let (_dir, mut workspace) = workspace();
+    let (dir, mut workspace) = workspace();
     triage(&mut workspace);
     let (run, chat) = on_agent_step(&mut workspace);
     let reserved = format!("{}:1", run.id);
@@ -2196,10 +2196,34 @@ fn a_runs_numbered_prompts_replay_without_authorizing_an_ordinary_submission() {
     let first = workspace
         .save_run_chat_prompt(&chat, &run.id, 1, "Start")
         .unwrap();
+    let database = rusqlite::Connection::open(dir.path().join("runs.sqlite3")).unwrap();
+    database
+        .execute_batch(
+            "CREATE TRIGGER fail_prompt_save BEFORE INSERT ON chat_messages
+         BEGIN SELECT RAISE(ABORT, 'prompt save interrupted'); END;",
+        )
+        .unwrap();
+    assert!(
+        workspace
+            .save_run_chat_prompt(&chat, &run.id, 2, "Report")
+            .is_err()
+    );
+    assert_eq!(workspace.chat_queue(&chat).unwrap().len(), 1);
+    database
+        .execute_batch("DROP TRIGGER fail_prompt_save")
+        .unwrap();
     let second = workspace
         .save_run_chat_prompt(&chat, &run.id, 2, "Report")
         .unwrap();
     assert_ne!(first.id, second.id);
+    assert_eq!(
+        workspace
+            .save_run_chat_prompt(&chat, &run.id, 2, "Report")
+            .unwrap()
+            .id,
+        second.id
+    );
+    assert_eq!(workspace.chat_queue(&chat).unwrap().len(), 2);
     assert_eq!(
         workspace
             .save_run_chat_prompt(&chat, &run.id, 1, "Start")
@@ -2241,4 +2265,51 @@ fn a_runs_numbered_prompts_replay_without_authorizing_an_ordinary_submission() {
         .unwrap()
         .unwrap();
     assert!(workspace.chat_queue(&chat).unwrap().is_empty());
+}
+
+#[test]
+fn ended_workflow_step_runs_give_back_their_chats() {
+    let (dir, mut workspace) = workspace();
+    let automation = triage(&mut workspace);
+    let database = rusqlite::Connection::open(dir.path().join("runs.sqlite3")).unwrap();
+    let mut chats = Vec::new();
+    for (event_id, run_id) in ["finished", "abandoned", "also-abandoned"]
+        .into_iter()
+        .enumerate()
+    {
+        let ticket = workspace.create_ticket(run_id).unwrap();
+        database
+            .execute(
+                "INSERT INTO automation_runs (id, step_id, event_id, event, ticket_id, definition, status)
+                 VALUES (?1, 'checking', ?2, 'null', ?3, ?4, 'queued')",
+                rusqlite::params![run_id, event_id, ticket.id, serde_json::to_string(&automation.definition).unwrap()],
+            )
+            .unwrap();
+        assert_eq!(workspace.start_automation_runs(3).unwrap()[0].id, run_id);
+        let RunAction::RunAgent(step) = workspace.advance_automation_run(run_id, None).unwrap()
+        else {
+            panic!("the run begins with its agent");
+        };
+        workspace
+            .save_run_chat_prompt(&step.chat_id, run_id, 1, "Still queued")
+            .unwrap();
+        assert!(!listed_chats(&workspace).contains(&step.chat_id));
+        chats.push((run_id, step.chat_id));
+    }
+
+    workspace.stop_automation_run("finished").unwrap();
+    assert_eq!(
+        workspace
+            .end_running_automation_runs(&[], "Interrupted")
+            .unwrap(),
+        2
+    );
+
+    for (run_id, chat_id) in chats {
+        assert!(listed_chats(&workspace).contains(&chat_id));
+        assert!(workspace.chat_queue(&chat_id).unwrap().is_empty());
+        let step = &workspace.automation_run(run_id).unwrap().steps[0];
+        assert_eq!(step.chat_id.as_deref(), Some(chat_id.as_str()));
+        assert!(!step.chat_owned);
+    }
 }

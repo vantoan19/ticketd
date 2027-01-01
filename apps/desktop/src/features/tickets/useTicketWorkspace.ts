@@ -8,7 +8,10 @@ import {
   type FieldChoice,
   type ListSort,
 } from "./field-views";
-import { tagVocabularyForCollection } from "@/lib/api/ticket-tag-groups";
+import {
+  tagVocabularyForCollection,
+  type TicketTagVocabulary,
+} from "@/lib/api/ticket-tag-groups";
 import { combineGithubIntegration } from "@/lib/api/github";
 import { useGithubChecks } from "@/features/settings/github-checks";
 import {
@@ -75,6 +78,7 @@ import {
 import {
   PAGE_SIZE,
   githubRepositoriesRead,
+  heldAgentFilterChoicesRead,
   plansRead,
   projectsRead,
   sourceCatalogRead,
@@ -227,6 +231,25 @@ function tagCriteria(
     ...(groups.length > 0 && { tag_groups: groups }),
   };
 }
+function activeTagGroups(
+  choices: TicketTagGroupFilter[],
+  vocabulary: TicketTagVocabulary | undefined,
+) {
+  if (!vocabulary || !choices.length) return choices;
+  // A workspace edit can remove a group or move one of its choices.
+  return choices.flatMap((choice) => {
+    if (!vocabulary.groups.some(({ id }) => id === choice.group_id)) return [];
+    const ids = choice.tag_ids.filter((id) =>
+      vocabulary.tags.some(
+        (tag) => tag.id === id && tag.group_id === choice.group_id,
+      ),
+    );
+    return ids.length || choice.include_empty
+      ? [{ ...choice, tag_ids: ids }]
+      : [];
+  });
+}
+
 const EMPTY_SOURCES: SourceEntry[] = [];
 const EMPTY_PROJECTS: Project[] = [];
 const EMPTY_PLANS: {
@@ -378,22 +401,10 @@ export function useTicketWorkspace(
     () => tagVocabularyForCollection(sharedVocabulary, "tickets"),
     [sharedVocabulary],
   );
-  const tagGroups = useMemo(() => {
-    if (!tagVocabulary || !groupChoices.length) return groupChoices;
-    // A workspace edit can remove a group or move one of its choices.
-    return groupChoices.flatMap((choice) => {
-      if (!tagVocabulary.groups.some(({ id }) => id === choice.group_id))
-        return [];
-      const ids = choice.tag_ids.filter((id) =>
-        tagVocabulary.tags.some(
-          (tag) => tag.id === id && tag.group_id === choice.group_id,
-        ),
-      );
-      return ids.length || choice.include_empty
-        ? [{ ...choice, tag_ids: ids }]
-        : [];
-    });
-  }, [groupChoices, tagVocabulary]);
+  const tagGroups = useMemo(
+    () => activeTagGroups(groupChoices, tagVocabulary),
+    [groupChoices, tagVocabulary],
+  );
   const tagDefinitions = tags ? tagVocabulary?.tags : undefined;
   const tagFilters = useMemo(
     () => tagCriteria(tags, tagGroups, tagDefinitions),
@@ -423,7 +434,13 @@ export function useTicketWorkspace(
     readsWorkspaceCatalog ? undefined : skip,
   );
   const readsBoardLayout =
-    broadStatusScope && Boolean(workspaceStatusCatalog.value?.length);
+    broadStatusScope &&
+    Boolean(
+      workspaceStatusCatalog.value?.length ||
+      tagFilters.tags.length ||
+      tagFilters.tag_ids?.length ||
+      tagFilters.tag_groups?.length,
+    );
   const boardStatusLayout = useRead(
     boardStatusLayoutRead,
     readsBoardLayout
@@ -473,11 +490,17 @@ export function useTicketWorkspace(
         workspaceStatusCatalog.value?.find(({ id }) => id === statusKept)?.name)
       : undefined;
   const statusFilter = statusKept;
+  const statusNameUnknown =
+    readsWorkspaceCatalog && workspaceStatusCatalog.value === undefined;
   const statusMissing =
     statusScopeReady && statusFilter && !status
       ? {
-          name: savedStatusName ?? "Status",
-          reason: savedStatusName ? "Unavailable in this view" : "Deleted",
+          name:
+            savedStatusName ?? (statusNameUnknown ? "Saved status" : "Status"),
+          reason:
+            savedStatusName || statusNameUnknown
+              ? "Unavailable in this view"
+              : "Deleted",
         }
       : undefined;
   const [availability, setAvailabilityFilter] = useState("");
@@ -1004,6 +1027,18 @@ export function useTicketWorkspace(
       ? null
       : skip,
   ).value;
+  const heldChoiceIds =
+    fieldChoices
+      .find(({ field }) => field === AGENT)
+      ?.conditions.filter(
+        ({ is, value }) =>
+          is === "equals" && !savedAgents?.some(({ id }) => id === value),
+      )
+      .map(({ value }) => value) ?? [];
+  const heldChoices = useRead(
+    heldAgentFilterChoicesRead,
+    savedAgents && heldChoiceIds.length ? heldChoiceIds : skip,
+  ).value;
   // Each Project keeps its own order. A Plan's lists keep the usual one.
   const { ticketSort } = usePreferences();
   const chosenSort =
@@ -1305,24 +1340,22 @@ export function useTicketWorkspace(
     [layout, board.columns],
   );
   const tickets = layout === "board" ? boardTickets : listTickets;
-  // Saved Agents, and each removed one that a loaded ticket still has.
-  // ponytail: loaded tickets only; listing every held Agent needs a core read.
+  // Include retained choices of saved filters even when those tickets are off this page.
   const agents = useMemo(() => {
     if (!savedAgents) return savedAgents;
     const removed = new Map(
-      tickets.flatMap(({ assigned_agent: held }) =>
-        held && !held.available
-          ? [
-              [
-                held.id,
-                { ...held, name: `${assignedName(held)} (unavailable)` },
-              ],
-            ]
-          : [],
-      ),
+      [
+        ...(heldChoices ?? []),
+        ...tickets.flatMap(({ assigned_agent }) =>
+          assigned_agent && !assigned_agent.available ? [assigned_agent] : [],
+        ),
+      ].map((held) => [
+        held.id,
+        { ...held, name: `${assignedName(held)} (unavailable)` },
+      ]),
     );
     return [...savedAgents, ...removed.values()];
-  }, [savedAgents, tickets]);
+  }, [heldChoices, savedAgents, tickets]);
   // The counts describe the whole filtered result; they are null in Trash,
   // which lists tickets flat. On Board, column totals authoritatively sum counts.
   const boardCounts = useMemo<StatusCounts | null>(() => {
@@ -1968,6 +2001,7 @@ export function useTicketWorkspace(
       order: "Workflow",
     };
     const definitions = kept.tags ? tagVocabulary?.tags : undefined;
+    const groups = activeTagGroups(kept.tagGroups, tagVocabulary);
     const savedStatus = statusCriteria(kept.status);
     const narrowing: [keyof Filters, Partial<FindFilter>][] = [
       ["query", { query: kept.query, order: "Newest" }],
@@ -1975,7 +2009,7 @@ export function useTicketWorkspace(
       ["status", savedStatus],
       ["availability", { availability: kept.availability || null }],
       ["tags", tagCriteria(kept.tags, [], definitions)],
-      ["tagGroups", tagCriteria("", kept.tagGroups, undefined)],
+      ["tagGroups", tagCriteria("", groups, undefined)],
       ["family", { family: kept.family || null }],
       [
         "fieldChoices",
@@ -2002,38 +2036,45 @@ export function useTicketWorkspace(
           );
           return items.length > 0;
         };
-        const matchesPlan = kept.plan
-          ? matches({ plan: kept.plan })
-          : Promise.resolve(true);
-        const found = await Promise.all(
-          narrowed.map(async ([name, criteria]) => {
-            if (name === "plan") return (await matchesPlan) ? null : name;
-            if (name === "status" && savedStatus.project_statuses) {
-              const shownPlan = (await matchesPlan) ? kept.plan : "";
-              if (jumpToken.current !== token) return null;
-              const destination = statusLayoutFilter(shownPlan);
-              // Retry a transient layout failure before deciding whether the status applies.
-              const layout = await client
-                .boardStatusLayout(destination)
-                .catch(() =>
-                  jumpToken.current === token &&
-                  revisionNow.current === startedAtRevision
-                    ? client.boardStatusLayout(destination)
-                    : null,
-                )
-                .catch(() => null);
-              if (
-                jumpToken.current !== token ||
-                !layout?.columns.some(({ id }) => id === kept.status)
-              )
+        const found = (
+          await Promise.all(
+            narrowed.map(async ([name, criteria]) => {
+              if (name === "status" && savedStatus.project_statuses)
                 return null;
-            }
-            return (await matches(criteria)) ? null : name;
-          }),
-        );
+              return (await matches(criteria)) ? null : name;
+            }),
+          )
+        ).filter((name) => name !== null);
+        if (jumpToken.current !== token) return;
+        if (savedStatus.project_statuses) {
+          const destination = {
+            ...statusLayoutFilter(found.includes("plan") ? "" : kept.plan),
+            ...tagCriteria(
+              found.includes("tags") ? "" : kept.tags,
+              found.includes("tagGroups") ? [] : groups,
+              definitions,
+            ),
+          };
+          // Retry a transient layout failure before deciding whether the status applies.
+          const layout = await client
+            .boardStatusLayout(destination)
+            .catch(() =>
+              jumpToken.current === token &&
+              revisionNow.current === startedAtRevision
+                ? client.boardStatusLayout(destination)
+                : null,
+            )
+            .catch(() => null);
+          if (
+            jumpToken.current === token &&
+            layout?.columns.some(({ id }) => id === kept.status) &&
+            !(await matches(savedStatus))
+          )
+            found.push("status");
+        }
         if (jumpToken.current !== token) return;
         if (revisionNow.current === startedAtRevision) {
-          hiding = found.filter((name) => name !== null);
+          hiding = found;
           break;
         }
       }

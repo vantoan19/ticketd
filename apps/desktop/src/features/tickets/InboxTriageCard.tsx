@@ -247,7 +247,6 @@ function InboxTriage({
   const [completed, setCompleted] = useState<{
     entryId: number;
     ticket: Ticket;
-    hasNext: boolean;
   } | null>(null);
   const showCompletion =
     completed !== null &&
@@ -400,19 +399,7 @@ function InboxTriage({
             id,
           );
           completionNumber = updated.status_history_number ?? 0;
-          const plan = entry.review_cycle?.plan_id;
-          setCompleted({
-            entryId: entry.id,
-            ticket: updated,
-            hasNext: Boolean(
-              plan &&
-              attention?.entries.some(
-                (candidate) =>
-                  candidate.id !== entry.id &&
-                  candidate.review_cycle?.plan_id === plan,
-              ),
-            ),
-          });
+          setCompleted({ entryId: entry.id, ticket: updated });
           return updated;
         },
         // The Ticket the Undo wrote is reported at once; the Inbox's own record
@@ -744,7 +731,12 @@ function InboxTriage({
                 ? ticket.source.provider_name
                 : undefined
             }
-            destination={reviewDecision.returnDestination}
+            destination={reviewDecision.returnDestination.value}
+            retryDestination={
+              reviewDecision.returnDestination.failure
+                ? reviewDecision.returnDestination.retry
+                : undefined
+            }
             pending={reviewDecision.pending}
             disabled={!reviewDecision.canSend}
             onChange={reviewDecision.updateDraft}
@@ -849,17 +841,14 @@ function InboxTriage({
                       Ask for a change
                     </Button>
                   )}
-                  {showCompletion &&
-                    completed.hasNext &&
-                    entry &&
-                    triage?.nextPlanReview && (
-                      <Button
-                        size="compact"
-                        onClick={() => triage.nextPlanReview?.(entry)}
-                      >
-                        Next review
-                      </Button>
-                    )}
+                  {showCompletion && entry && triage?.nextPlanReview && (
+                    <Button
+                      size="compact"
+                      onClick={() => triage.nextPlanReview?.(entry)}
+                    >
+                      Next review
+                    </Button>
+                  )}
                   {!showResult && reviewSource && (
                     <Button asChild variant="ghost" size="compact-wrap">
                       <SourceLink url={reviewSource.url}>
