@@ -1251,7 +1251,71 @@ fn write_automation_file(devices: &Devices, key: &RemoteKey, file: &str) {
 
 #[test]
 fn an_unseen_newer_definition_displaced_during_a_write_is_restored() {
-    let mut devices = devices();
+    check_displaced_definition(false);
+}
+
+#[test]
+fn an_unseen_newer_definition_survives_a_lost_upload_response() {
+    check_displaced_definition(true);
+}
+
+fn check_displaced_definition(lose_response: bool) {
+    let (mut devices, key, saved, future) = automation_changed_during_upload();
+    if lose_response {
+        let (previous, _) = devices.desks.file(&key);
+        devices.remote.drop_write(1, RemoteError::Offline);
+        assert_eq!(
+            devices.try_sync(1).status.recovery,
+            Some(SyncRecovery::Offline)
+        );
+        devices.workspaces[1] = devices.desks.launched_again(NAMES[1]);
+        devices.remote.age_in_next_listing(key.clone(), &previous);
+    }
+    devices.sync(1);
+    assert_eq!(devices.desks.file(&key).1, future.as_bytes());
+    assert_eq!(
+        only(&devices.workspaces[1]).definition.name,
+        "Rename while syncing"
+    );
+    assert_eq!(devices.sync(1).uploaded, 0);
+    assert_eq!(devices.desks.file(&key).1, future.as_bytes());
+    write_automation_file(&devices, &key, &saved);
+    devices.sync(1);
+    let repaired = String::from_utf8(devices.desks.file(&key).1).unwrap();
+    assert!(repaired.contains("Rename while syncing"), "{repaired}");
+}
+
+#[test]
+fn an_independent_automation_revision_supersedes_a_lost_upload_response() {
+    for tag in ["bug", "regression"] {
+        let (mut devices, key, _, _) = automation_changed_during_upload();
+        devices.remote.drop_write(1, RemoteError::Offline);
+        assert_eq!(
+            devices.try_sync(1).status.recovery,
+            Some(SyncRecovery::Offline)
+        );
+        let written = String::from_utf8(devices.desks.file(&key).1).unwrap();
+        let independent: String = written
+            .lines()
+            .filter(|line| !line.starts_with("# upload attempt: "))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        assert_ne!(independent, written, "an upload must have its own marker");
+        let independent = independent.replace("\"tag\": \"bug\"", &format!("\"tag\": \"{tag}\""));
+        write_automation_file(&devices, &key, &independent);
+
+        devices.workspaces[1] = devices.desks.launched_again(NAMES[1]);
+        devices.sync(1);
+        devices.sync(1);
+        assert_eq!(
+            String::from_utf8(devices.desks.file(&key).1).unwrap(),
+            independent
+        );
+    }
+}
+
+fn automation_changed_during_upload() -> (Devices, RemoteKey, String, String) {
+    let mut devices = Devices::with_rollback_journal(&NAMES);
     let (id, agent) = devices.shared_automation();
     let key = RemoteKey::new(RemoteKind::Automation, &id);
     let saved = String::from_utf8(devices.desks.file(&key).1).unwrap();
@@ -1269,18 +1333,7 @@ fn an_unseen_newer_definition_displaced_during_a_write_is_restored() {
         .update_automation(&id, changed)
         .unwrap();
 
-    devices.sync(1);
-    assert_eq!(devices.desks.file(&key).1, future.as_bytes());
-    assert_eq!(
-        only(&devices.workspaces[1]).definition.name,
-        "Rename while syncing"
-    );
-    assert_eq!(devices.sync(1).uploaded, 0);
-    assert_eq!(devices.desks.file(&key).1, future.as_bytes());
-    write_automation_file(&devices, &key, &saved);
-    devices.sync(1);
-    let repaired = String::from_utf8(devices.desks.file(&key).1).unwrap();
-    assert!(repaired.contains("Rename while syncing"), "{repaired}");
+    (devices, key, saved, future)
 }
 
 #[test]
@@ -1358,7 +1411,28 @@ fn a_readable_revision_supersedes_interrupted_recovery_on_reopen() {
 
 #[test]
 fn restoring_an_unseen_newer_definition_preserves_a_second_racing_revision() {
-    let mut devices = devices();
+    check_second_racing_revision(RecoveryInterruption::None);
+}
+
+#[test]
+fn a_second_racing_revision_survives_temporarily_unavailable_history() {
+    check_second_racing_revision(RecoveryInterruption::MissingHistory);
+}
+
+#[test]
+fn a_second_racing_revision_survives_an_unconfirmed_recovery_write() {
+    check_second_racing_revision(RecoveryInterruption::UnconfirmedWrite);
+}
+
+#[derive(Clone, Copy)]
+enum RecoveryInterruption {
+    None,
+    MissingHistory,
+    UnconfirmedWrite,
+}
+
+fn check_second_racing_revision(interruption: RecoveryInterruption) {
+    let mut devices = Devices::with_rollback_journal(&NAMES);
     let (id, agent) = devices.shared_automation();
     let key = RemoteKey::new(RemoteKind::Automation, &id);
     let saved = String::from_utf8(devices.desks.file(&key).1).unwrap();
@@ -1376,6 +1450,40 @@ fn restoring_an_unseen_newer_definition_preserves_a_second_racing_revision() {
         .update_automation(&id, changed)
         .unwrap();
 
+    match interruption {
+        RecoveryInterruption::None => {}
+        RecoveryInterruption::MissingHistory => {
+            devices
+                .remote
+                .fail(RemoteOp::Revisions, 2, RemoteError::NotFound);
+        }
+        RecoveryInterruption::UnconfirmedWrite => {
+            devices.remote.drop_write(2, RemoteError::Offline);
+        }
+    }
+    if !matches!(interruption, RecoveryInterruption::None) {
+        devices.try_sync(1);
+        assert_eq!(devices.desks.file(&key).1, future.as_bytes());
+        devices.workspaces[1] = devices.desks.launched_again(NAMES[1]);
+    }
+    if matches!(interruption, RecoveryInterruption::UnconfirmedWrite) {
+        // Drive can omit the checksum needed to report a content-identical retry.
+        let current = devices
+            .remote
+            .list(&devices.folder)
+            .unwrap()
+            .into_iter()
+            .find(|file| file.key == key)
+            .unwrap();
+        // Reopening updates the device registry before retrying the restore.
+        devices.remote.fail(
+            RemoteOp::Write,
+            2,
+            RemoteError::PreconditionFailed {
+                current: Some(Box::new(current)),
+            },
+        );
+    }
     devices.sync(1);
     assert_eq!(
         String::from_utf8(devices.desks.file(&key).1).unwrap(),
