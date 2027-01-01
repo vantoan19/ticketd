@@ -39,3 +39,16 @@ export function FieldLine({
     </div>
   );
 }
+
+/**
+ * Marks what only the person can settle: it stands before their unsaved edits by
+ * hand, and with `first` (a question of the Agent) before a failed Send too.
+ */
+export function NeedsYou({
+  children,
+}: {
+  first?: boolean;
+  children: ReactNode;
+}) {
+  return children;
+}

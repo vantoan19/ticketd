@@ -9,7 +9,7 @@ import { RunningTime } from "../../writing/RunningTime";
 import { PreviewDiscussionContext } from "../../preview-discussion";
 import { BesideChatContext } from "../comments/beside";
 import { CommentsContext } from "../comments/context";
-import { FieldLine } from "../comments/FieldLine";
+import { FieldLine, NeedsYou } from "../comments/FieldLine";
 import { Unchanged } from "../comments/unchanged";
 import { useActions, useDismiss } from "./actions";
 import { heldBecause } from "./held";
@@ -68,7 +68,7 @@ export function useWorkLine() {
     if (!held) return queued.length ? next : null;
     const same = queued.filter((each) => each.chat_id === held.chat_id);
     return (
-      <>
+      <NeedsYou>
         <FieldLine
           mark={<Mark job={held} />}
           wrap
@@ -98,7 +98,7 @@ export function useWorkLine() {
           {actions.failure && <span> {actions.failure}</span>}
         </FieldLine>
         {next}
-      </>
+      </NeedsYou>
     );
   }
   const phase = phaseOf(job);
@@ -127,12 +127,12 @@ export function useWorkLine() {
   switch (phase) {
     case "asks":
       return (
-        <>
+        <NeedsYou first>
           <Suspense fallback={null}>
             <RequestCard work={work} job={job} stop={stop} />
           </Suspense>
           {next}
-        </>
+        </NeedsYou>
       );
     case "working":
       // The conversation says it over the field, where its answer will stand.
@@ -155,74 +155,80 @@ export function useWorkLine() {
       );
     case "unconfirmed":
       return (
-        <FieldLine mark={mark} actions={openChat(job.chat_id)}>
-          Not certain that {name} got it.
-        </FieldLine>
+        <NeedsYou>
+          <FieldLine mark={mark} actions={openChat(job.chat_id)}>
+            Not certain that {name} got it.
+          </FieldLine>
+        </NeedsYou>
       );
     case "stopped":
       return (
-        <FieldLine
-          mark={mark}
-          actions={
-            <>
-              <Button
-                variant="edge"
-                size="compact"
-                onClick={() => void actions.goOn(job)}
-              >
-                Continue
-              </Button>
-              {close}
-            </>
-          }
-        >
-          {name} stopped.{job.handed.length > 0 && " What it made is kept."}
-          {failed}
-        </FieldLine>
+        <NeedsYou>
+          <FieldLine
+            mark={mark}
+            actions={
+              <>
+                <Button
+                  variant="edge"
+                  size="compact"
+                  onClick={() => void actions.goOn(job)}
+                >
+                  Continue
+                </Button>
+                {close}
+              </>
+            }
+          >
+            {name} stopped.{job.handed.length > 0 && " What it made is kept."}
+            {failed}
+          </FieldLine>
+        </NeedsYou>
       );
     case "limit": {
       const resets = job.chat?.problem?.resets_at;
       const at = job.chat?.continue_at;
       const passed = resets != null && resets * 1000 <= now;
       return (
-        <FieldLine
-          mark={mark}
-          actions={
-            <>
-              {!at && resets != null && !passed && (
-                <Button
-                  variant="ghost"
-                  size="compact"
-                  onClick={() => void actions.later(job, resets)}
-                >
-                  Continue then
-                </Button>
-              )}
-              {passed && !!job.comments.length && (
-                <Button
-                  variant="ghost"
-                  size="compact"
-                  onClick={() => void actions.sendAgain(job)}
-                >
-                  Try again
-                </Button>
-              )}
-              <ChooseAnother
-                work={work}
-                job={job}
-                onChoose={(to, continues) =>
-                  void actions.sendAgain(job, to, continues)
-                }
-              />
-            </>
-          }
-        >
-          {at
-            ? `${name} continues at ${clock(Date.parse(at) / 1000)}.`
-            : `${name} reached your usage limit.`}
-          {!at && resets != null && ` It resets at ${clock(resets)}.`}
-          {failed}
-        </FieldLine>
+        <NeedsYou>
+          <FieldLine
+            mark={mark}
+            actions={
+              <>
+                {!at && resets != null && !passed && (
+                  <Button
+                    variant="ghost"
+                    size="compact"
+                    onClick={() => void actions.later(job, resets)}
+                  >
+                    Continue then
+                  </Button>
+                )}
+                {passed && !!job.comments.length && (
+                  <Button
+                    variant="ghost"
+                    size="compact"
+                    onClick={() => void actions.sendAgain(job)}
+                  >
+                    Try again
+                  </Button>
+                )}
+                <ChooseAnother
+                  work={work}
+                  job={job}
+                  onChoose={(to, continues) =>
+                    void actions.sendAgain(job, to, continues)
+                  }
+                />
+              </>
+            }
+          >
+            {at
+              ? `${name} continues at ${clock(Date.parse(at) / 1000)}.`
+              : `${name} reached your usage limit.`}
+            {!at && resets != null && ` It resets at ${clock(resets)}.`}
+            {failed}
+          </FieldLine>
+        </NeedsYou>
       );
     }
     case "unchanged":

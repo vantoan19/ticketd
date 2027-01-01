@@ -132,6 +132,8 @@ function backend(
   held: { discussion_id: string; words: string }[] = [],
   /** One page and no list of screens. */
   listless = false,
+  /** One edit by hand is not saved yet. */
+  unsaved = false,
 ) {
   const sent: Record<string, unknown>[] = [];
   mockIPC((command, payload) => {
@@ -145,6 +147,29 @@ function backend(
         nonce: secret,
         linkNonce: secret,
         pages: ["index.html"],
+      };
+    if (command === "design_hand" && unsaved)
+      return {
+        artifact_id: "a",
+        version_id: "v",
+        version_number: 1,
+        carried_from: null,
+        choices: [],
+        by: null,
+        was: {},
+        buttons: [],
+        steps: [
+          [
+            {
+              kind: "move",
+              thing: "screen",
+              id: "payment",
+              from: null,
+              to: { x: 40, y: 40 },
+            },
+          ],
+        ],
+        redo: false,
       };
     if (command === "design_work") return { jobs };
     if (command === "artifact_attempt" && attempt) return attempt;
@@ -538,5 +563,60 @@ describe("following an Agent on the canvas", () => {
     await waitFor(() =>
       expect(screen.queryByText(/No new version was saved/)).toBeNull(),
     );
+  });
+});
+
+describe("what needs you, while an edit by hand is not saved", () => {
+  it("shows the Agent's approval over your edits", async () => {
+    backend([job()], null, [], false, true);
+    const { client } = chats({ activity: "waiting" }, [
+      {
+        kind: "request",
+        id: "r1",
+        seq: 1,
+        turn_id: "turn",
+        request: "approval",
+        title: "Codex wants to run",
+        subject: "npm run tokens",
+        options: [
+          { id: "allow", label: "Allow once", approval_scope: "allow_once" },
+        ],
+        free_text: false,
+        state: "pending",
+      },
+    ]);
+    open(client);
+
+    expect(
+      await screen.findByRole("button", { name: /Allow once/ }),
+    ).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Save version" })).toBeNull();
+  });
+
+  it("offers Continue after a Stop, over your edits", async () => {
+    backend(
+      [job({ state: "stopped", turn_state: "interrupted" })],
+      null,
+      [],
+      false,
+      true,
+    );
+    const { client } = chats({ activity: "interrupted" });
+    open(client);
+
+    expect(
+      await screen.findByRole("button", { name: "Continue" }),
+    ).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Save version" })).toBeNull();
+  });
+
+  it("keeps your edits over an Agent that only works", async () => {
+    backend([job()], null, [], false, true);
+    const { client } = chats();
+    open(client);
+
+    expect(
+      await screen.findByRole("button", { name: "Save version" }),
+    ).toBeDefined();
   });
 });
