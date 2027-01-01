@@ -49,7 +49,7 @@ export function NewDesignStage({
           view={null}
           onOpenCurrent={() => {}}
           onKeep={() => {}}
-          onSaved={(id) => saved(id)}
+          onSaved={(id) => onSaved(id, title ?? "New Design")}
           onDiscarded={onDiscarded}
           onOpenChat={() => {}}
         />
