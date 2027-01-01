@@ -55,8 +55,10 @@ import {
 } from "./writing/writing-reads";
 import "./artifacts.css";
 
-/** Below this width the library and the open Artifact take turns. */
+/** Ordinary Artifacts take turns with the library below this width. */
 const ONE_PANE = 810;
+/** A Design's picture can fit beside the library at the desktop minimum. */
+const DESIGN_PREVIEW_MIN = 480;
 /** Narrower than these, an open panel covers the Artifact instead of standing beside it. */
 const DISCUSSION_BESIDE = 744;
 const PANEL_BESIDE = 670;
@@ -151,7 +153,12 @@ export function ArtifactsPage({
     ? suggested
     : entries?.[0]?.id;
   if (first !== suggested) setSuggested(first);
-  const openId = place.open ? place.open.id : narrow ? undefined : first;
+  const compactWidth = narrow && width >= DESIGN_PREVIEW_MIN;
+  const listedType = entries?.find(
+    (item) => item.id === (place.open ? place.open.id : first),
+  )?.artifact_type;
+  const showSuggested = !narrow || (compactWidth && listedType === "design");
+  const openId = place.open ? place.open.id : showSuggested ? first : undefined;
   const libraryAttempts = useRead(artifactLibraryAttemptsRead, filters, {
     keepPreviousData: true,
   });
@@ -188,6 +195,12 @@ export function ArtifactsPage({
   // choosing one from the history keeps the history, and the focus in it.
   const opened = view.value?.id === openId ? view.value : undefined;
   const design = opened?.artifact_type === "design";
+  const compactPreview =
+    compactWidth &&
+    (opened?.artifact_type ?? listedType) === "design" &&
+    !place.open?.attempt &&
+    !entry;
+  const singlePane = narrow && !compactPreview;
   const discussionCovers =
     width > 0 && width < (design ? DESIGN_BESIDE : DISCUSSION_BESIDE);
   const panelCovers =
@@ -232,7 +245,7 @@ export function ArtifactsPage({
     });
     focusChosen();
   };
-  useBackLayer(!!chosen && place.expanded && !narrow, toList, LAYER.leave);
+  useBackLayer(!!chosen && place.expanded && !singlePane, toList, LAYER.leave);
 
   const show = (
     id: string | null,
@@ -252,7 +265,7 @@ export function ArtifactsPage({
   };
   // A Design that opens without naming a version or place opens where it was.
   useResumeVersion(
-    place.expanded || narrow ? openId : undefined,
+    place.expanded || singlePane ? openId : undefined,
     !!place.open?.version || !!at,
     opened,
     (version) => show(openId!, version),
@@ -325,8 +338,8 @@ export function ArtifactsPage({
       change({ history: true, details: false });
     },
   });
-  const showLibrary = narrow ? !place.open : !place.expanded;
-  const showViewer = narrow ? Boolean(place.open) : true;
+  const showLibrary = singlePane ? !place.open : !place.expanded;
+  const showViewer = !singlePane || Boolean(place.open);
   // A new Artifact's attempt that was saved gives way to the Artifact.
   const savedId =
     created.value?.state === "finished" ? created.value.artifact_id : null;
@@ -441,6 +454,7 @@ export function ArtifactsPage({
       ref={connect}
       className="artifacts-page"
       data-narrow={narrow || undefined}
+      data-compact-library={compactPreview || undefined}
       data-panel-covers={panelCovers || undefined}
       data-discussion-covers={discussionCovers || undefined}
       onKeyDown={(event) => {
@@ -467,7 +481,7 @@ export function ArtifactsPage({
           filters={place.filters}
           byProject={byProject}
           gallery={place.gallery}
-          selected={narrow ? null : (openId ?? null)}
+          selected={singlePane ? null : (openId ?? null)}
           onFilters={handleFilters}
           onByProject={handleByProject}
           onGallery={handleGallery}
@@ -506,7 +520,7 @@ export function ArtifactsPage({
                   entry={at}
                   details={place.details}
                   expanded={place.expanded}
-                  narrow={narrow}
+                  narrow={singlePane}
                   history={column}
                   timeLine={timeLine}
                   onHistory={() => {
