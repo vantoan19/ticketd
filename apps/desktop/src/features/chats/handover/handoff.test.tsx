@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
@@ -17,6 +18,7 @@ import {
   ChatError,
   type ChatClient,
   type LinkedRecord,
+  type TranscriptItem,
 } from "@/features/chats/client";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import { notifyOwnerTerminalsChanged } from "@/features/tabs/terminal/use-owner-terminals";
@@ -24,7 +26,7 @@ import { StatusLineRegion } from "@/components/ui/status-line";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { deferred } from "@/lib/workspace-reads/test-support";
 import { TestReads } from "@/lib/workspace-reads/testing";
-import { handoverSituation } from "./situations";
+import { handoverSituation, SITUATION_PARTIES } from "./situations";
 import type { HandoverOutstanding, HandoverState } from "./state";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -62,6 +64,7 @@ async function open({
   working = false,
   guest = false,
   handover,
+  question,
   links = [],
   send,
   preview,
@@ -71,12 +74,14 @@ async function open({
   working?: boolean;
   guest?: boolean;
   handover?: HandoverState;
+  question?: TranscriptItem;
   links?: LinkedRecord[];
   send?: ChatClient["sendHandover"];
   preview?: ChatClient["previewHandover"];
   beforeStopWork?: Promise<void>;
   sameHarnessRecipients?: boolean;
 } = {}) {
+  const plain = Boolean(handover && !handover.from.agent);
   const mock = createMockChatClient({
     chats: [
       {
@@ -85,9 +90,14 @@ async function open({
           title: "Retry",
           links,
           handover,
-          activity: guest || (working && handover) ? "working" : "idle",
+          activity: question
+            ? "waiting"
+            : guest || (working && handover)
+              ? "working"
+              : "idle",
           ...(guest && { agent_name: BUILDER.name }),
         }),
+        ...(question && { items: [question] }),
         ...(guest && {
           items: [
             {
@@ -144,7 +154,7 @@ async function open({
     // The composer names who answers only with something to preview.
     previewContext: async () => [],
     agents: async () => ({
-      choices: [BUILDER, ...(guest ? [GUEST] : [])],
+      choices: plain ? [] : [BUILDER, ...(guest ? [GUEST] : [])],
       inputs: guest
         ? [
             {
@@ -155,7 +165,7 @@ async function open({
           ]
         : [],
       // The Agent who answers here, whom a handoff leaves.
-      answering: BUILDER,
+      answering: plain ? null : BUILDER,
     }),
   };
   render(
@@ -173,7 +183,8 @@ async function open({
   await user.click(await screen.findByRole("button", { name: /^Retry/ }));
   await screen.findByRole("heading", { name: "Retry" });
   // Settled once the composer names who answers; earlier words would be lost.
-  await screen.findByRole("button", { name: /Choose an Agent/ });
+  if (!plain && !question)
+    await screen.findByRole("button", { name: /Choose an Agent/ });
   const box = () => screen.getByRole<HTMLTextAreaElement>("textbox");
   // As the other Chat tests write: typing key by key does not reach this box.
   const write = (text: string) =>
@@ -469,6 +480,84 @@ test("while a Turn runs the message waits above the box, and Edit brings it back
     screen.queryByRole("region", { name: "Handoff to Reviewer" }),
   ).toBeNull();
   expect(line(/Reviewer takes over/)).toBeTruthy();
+});
+
+test.each([
+  {
+    name: "Claude Code",
+    region: "Switch to Claude Code",
+    handover: handoverSituation("runs-on", {
+      from: { harness: SITUATION_PARTIES.builder.harness },
+      to: { harness: SITUATION_PARTIES.switched.harness },
+    }),
+  },
+  {
+    name: "Reviewer",
+    region: "Handoff to Reviewer",
+    handover: handoverSituation("runs-on"),
+  },
+])(
+  "the waiting composer names $name and keeps the follow-up behind the handoff",
+  async ({ name, region, handover }) => {
+    const { box, enter, sendHandover, write } = await open({ handover });
+    const waiting = await screen.findByRole("region", {
+      name: region,
+    });
+    expect.soft(box().placeholder).toBe(`Reply to ${name}…`);
+    expect.soft(box().getAttribute("aria-label")).toBe(`Reply to ${name}…`);
+    write("Check the audit log as well.");
+    enter();
+    expect(
+      await within(waiting).findByRole("button", {
+        name: "Edit “Check the audit log as well.”",
+      }),
+    ).toBeTruthy();
+    expect(sendHandover).not.toHaveBeenCalled();
+  },
+);
+
+test("a pending handoff leaves the outgoing question's answer prompt available", async () => {
+  const question: TranscriptItem = {
+    id: "retry-question",
+    at: "2027-01-01T10:48:00Z",
+    kind: "request",
+    request: "question",
+    title: "Builder is asking you",
+    subject: "Which retry should Builder keep?",
+    options: [],
+    free_text: true,
+    state: "pending",
+  };
+  const { box, enter, ordinary, sendHandover, write } = await open({
+    handover: handoverSituation("queued"),
+    question,
+  });
+  await screen.findByRole("group", { name: question.subject });
+  expect(box().placeholder).toBe("Answer, or pick above");
+  expect(box().getAttribute("aria-label")).toBe("Answer, or pick above");
+  write("Keep the charge retry.");
+  enter();
+  expect(
+    await screen.findByText("Answered · Keep the charge retry."),
+  ).toBeTruthy();
+  expect(ordinary).not.toHaveBeenCalled();
+  expect(sendHandover).not.toHaveBeenCalled();
+});
+
+test("cancelling a waiting handoff returns the composer to Builder", async () => {
+  const { box, enter, pickReviewer, user, write } = await open({
+    working: true,
+  });
+  await pickReviewer();
+  await screen.findByText("Reviewer takes over after this turn");
+  write(WORDS);
+  enter();
+  const cancel = await screen.findByRole("button", {
+    name: "Remove. Builder stays",
+  });
+  expect.soft(box().placeholder).toBe("Reply to Reviewer…");
+  await user.click(cancel);
+  await waitFor(() => expect(box().placeholder).toBe("Reply to Builder…"));
 });
 
 test("a guest's answer leaves Builder responsible for the handoff", async () => {

@@ -282,7 +282,10 @@ export function FloatingComposerPill({
         retryRef={retryRef}
         key={`${chat.id}:floating`}
         inputRef={inputRef}
-        placeholder={composerPlaceholder(chat, answering, denied, hasImages)}
+        placeholder={
+          handoffForInput?.placeholder ??
+          composerPlaceholder(chat, answering, denied, hasImages)
+        }
         draft={draft}
         {...((quotes.length > 0 || handoff?.line || handoff?.waitingStatus) && {
           above: (
@@ -300,9 +303,6 @@ export function FloatingComposerPill({
           ),
         })}
         addressed={handoffForInput?.addressed}
-        {...(handoffForInput?.placeholder && {
-          placeholderFor: () => handoffForInput.placeholder,
-        })}
         {...(answeringQuestion !== undefined && { answeringQuestion })}
         mentions={{ ...fallbackMentions, ...bridge?.agents }}
         context={bridge?.context}

@@ -1318,7 +1318,8 @@ test("the floating composer sends Builder's answer while Reviewer waits", async 
   expect(send).not.toHaveBeenCalled();
   expect(sendHandover).not.toHaveBeenCalled();
   expect((await client.openChat("chat-insp")).chat.queue).toEqual([]);
-  await waitFor(() => expect(box.placeholder).toMatch(/^Queue/));
+  await waitFor(() => expect(box.placeholder).toBe("Reply to Reviewer…"));
+  expect(box.getAttribute("aria-label")).toBe("Reply to Reviewer…");
   expect(
     floating.getByText("Reviewer takes over after this turn"),
   ).toBeTruthy();
