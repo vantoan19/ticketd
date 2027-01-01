@@ -301,6 +301,8 @@ button.talk-chapter:is(:hover, [aria-current]) {
 }
 .talk-sign .design-anchor {
   position: relative;
+  /* Scrolled words pass under the chapter that stays. */
+  z-index: auto;
   width: 20px;
   height: 20px;
   box-shadow: none;
