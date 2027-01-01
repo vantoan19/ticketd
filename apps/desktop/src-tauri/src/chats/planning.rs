@@ -113,6 +113,8 @@ impl Chats {
         let _start = self.planning_starts.lock().await;
         let host = self.host()?;
         let now = Local::now();
+        #[cfg(test)]
+        let now = lock(&self.planning_now).unwrap_or(now);
         let (chat, claim, prompt, agent_id, model, harness) = {
             let mut workspace = self.workspace()?;
             let day = workspace.today_day(now)?;
@@ -347,6 +349,9 @@ impl Chats {
         {
             tracing::warn!(%error, "could not save the planning outcome");
         }
+        #[cfg(test)]
+        self.planning_finish_attempts
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         crate::wake::CHANGED.notify();
     }
 

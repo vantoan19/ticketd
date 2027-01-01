@@ -377,6 +377,16 @@ async fn the_planning_turn_of_a_handoff_is_followed_through_a_busy_workspace() {
         settle().await;
     }
     assert_eq!(planning().state, "working");
+    let sql = rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+    sql.execute_batch(
+        "CREATE TRIGGER reject_planning_finish BEFORE UPDATE OF state ON today_planning_turns
+         WHEN NEW.state = 'finished'
+         BEGIN SELECT RAISE(ABORT, 'planning storage is temporarily unavailable'); END;",
+    )
+    .unwrap();
+    let attempts = || f.chats.planning_finish_attempts.load(Ordering::SeqCst);
+    let before = attempts();
+    let claim = planning().id;
     assert!(
         claude
             .emit(EventKind::TurnEnded {
@@ -387,12 +397,30 @@ async fn the_planning_turn_of_a_handoff_is_followed_through_a_busy_workspace() {
             .await
     );
     settle().await;
-    wait_until("the new plan is made", || planning().state == "finished").await;
+    wait_until("the final planning write is tried", || attempts() > before).await;
+    assert_eq!(planning().state, "working");
+    sql.execute_batch("DROP TRIGGER reject_planning_finish")
+        .unwrap();
+
+    // A later scan must not send the opening again or strand the existing claim.
+    f.chats.follow_planning_openings();
+    f.chats.follow_planning_openings();
+    wait_until("the same planning claim settles after recovery", || {
+        planning().state == "finished"
+    })
+    .await;
+    assert_eq!(planning().id, claim);
+    let submitted = claude
+        .written()
+        .iter()
+        .filter(|written| matches!(written, Written::Submit(_)))
+        .count();
+    assert_eq!(submitted, 1);
 }
 
 #[tokio::test]
 async fn today_follow_up_uses_the_switched_harness_when_the_saved_app_is_missing() {
-    use crate::chats::planning::{PlanningMessage, PlanningPlace};
+    use crate::chats::{PlanningMessage, PlanningPlace};
     use ticketd_core::today::PlanningHelper;
 
     let codex = FakeAdapter::codex();
@@ -437,10 +465,13 @@ async fn today_follow_up_uses_the_switched_harness_when_the_saved_app_is_missing
     let handover = switch(&f, &chat, "planning-switch").await;
     let mut submission = None;
     wait_until("the handoff message reaches Claude Code", || {
-        submission = claude.written().into_iter().find_map(|written| match written {
-            Written::Submit(submission) => Some(submission.submission),
-            _ => None,
-        });
+        submission = claude
+            .written()
+            .into_iter()
+            .find_map(|written| match written {
+                Written::Submit(submission) => Some(submission.submission),
+                _ => None,
+            });
         submission.is_some()
     })
     .await;
@@ -477,14 +508,21 @@ async fn today_follow_up_uses_the_switched_harness_when_the_saved_app_is_missing
 
     codex.set_inspection(Inspection::NotInstalled);
     let statuses = f.chats.harnesses_with(true).await.unwrap();
-    assert!(statuses.iter().any(|status| {
-        status.id == "codex" && status.status == HarnessState::NotInstalled
-    }));
+    assert!(
+        statuses
+            .iter()
+            .any(|status| { status.id == "codex" && status.status == HarnessState::NotInstalled })
+    );
 
     // An unavailable configured Harness still prevents a new helper's Chat from being created.
     let new = helper("Another planner");
     let before = f.core().today_planning_chat_ids().unwrap();
-    assert!(f.chats.start_today_planning(Some(new), false).await.is_err());
+    assert!(
+        f.chats
+            .start_today_planning(Some(new), false)
+            .await
+            .is_err()
+    );
     assert_eq!(f.core().today_planning_chat_ids().unwrap(), before);
 
     let message = "What can wait until tomorrow?";
@@ -505,4 +543,67 @@ async fn today_follow_up_uses_the_switched_harness_when_the_saved_app_is_missing
     })
     .await;
     assert_eq!(f.core().today_planning_chat_ids().unwrap(), before);
+}
+
+#[tokio::test]
+async fn today_automatic_planning_skips_an_existing_antigravity_chat() {
+    use chrono::TimeZone;
+    use ticketd_core::today::{PlanningHelper, PlanningSettings};
+
+    let f = Fixture::with_adapter(FakeAdapter::claude()).await;
+    let monday = Local.with_ymd_and_hms(2030, 1, 7, 12, 0, 0).unwrap();
+    *lock(&f.chats.planning_now) = Some(monday);
+    let mut workspace = f.core();
+    let id = workspace
+        .create_agent(AgentChanges {
+            name: Some("Planner".into()),
+            runs_with: Some(RunsWith {
+                harness: AgentHarness::Codex,
+                model: None,
+            }),
+            ..AgentChanges::default()
+        })
+        .unwrap()
+        .agent
+        .id;
+    let helper = PlanningHelper::Agent { id };
+    workspace
+        .set_planning_settings(&PlanningSettings {
+            helper: Some(helper.clone()),
+            weekday: true,
+            weekday_minute: 0,
+            ..PlanningSettings::default()
+        })
+        .unwrap();
+    assert!(workspace.planning_weekday_due(monday).unwrap());
+    let day = workspace.today_day(monday).unwrap();
+    workspace
+        .planning_chat(
+            day,
+            &helper,
+            NewChat {
+                title: None,
+                harness: "antigravity".into(),
+                execution_folder: f.dir.path().to_string_lossy().into_owned(),
+                folder_managed: true,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    let chats = workspace.today_planning_chat_ids().unwrap();
+
+    f.chats.start_today_planning(None, true).await.unwrap();
+    assert!(workspace.latest_planning_turn(day).unwrap().is_none());
+    assert_eq!(workspace.today_planning_chat_ids().unwrap(), chats);
+
+    f.chats
+        .start_today_planning(
+            Some(PlanningHelper::App {
+                id: "antigravity".into(),
+            }),
+            true,
+        )
+        .await
+        .unwrap();
+    assert_eq!(workspace.today_planning_chat_ids().unwrap(), chats);
 }
