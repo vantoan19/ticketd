@@ -68,10 +68,11 @@ try {
   });
   const origin = "http://127.0.0.1:" + server.httpServer.address().port;
   browser = await browserType.launch();
-  for (const [id, scene, act, width] of screens) {
+  for (const [id, scene, act, width, { dark, open } = {}] of screens) {
     if (only && !only.includes(id)) continue;
     const context = await browser.newContext({
-      viewport: viewport(width),
+      // The narrow window has no Chats button to press: it is narrowed after.
+      viewport: viewport(width === 480 ? undefined : width),
       reducedMotion: "reduce",
       timezoneId: "UTC",
       locale: "en-GB",
@@ -86,27 +87,41 @@ try {
     });
     try {
       await page.clock.setFixedTime(new Date("2026-12-01T10:46:00Z"));
-      await context.addInitScript(() => {
-        localStorage.setItem(
-          "ticketd.preferences",
-          JSON.stringify({
-            theme: "light",
-            setupHidden: true,
-            firstRunComplete: true,
-          }),
-        );
+      await context.addInitScript(
+        (theme) => {
+          localStorage.setItem(
+            "ticketd.preferences",
+            JSON.stringify({
+              theme,
+              setupHidden: true,
+              firstRunComplete: true,
+            }),
+          );
+        },
+        dark ? "dark" : "light",
+      );
+      await page.goto(`${origin}/?scene=${scene}${open ? "&away" : ""}`, {
+        waitUntil: "load",
       });
-      await page.goto(`${origin}/?scene=${scene}`, { waitUntil: "load" });
       await page.getByRole("main").waitFor();
       await page
         .getByRole("button", { name: /^Chats/ })
         .first()
         .click();
       await page
-        .getByRole("button", { name: /^Payment retries/ })
+        .getByRole("button", {
+          name: new RegExp("^" + (open ?? "Payment retries")),
+        })
         .first()
         .click();
       await page.locator(".chat-composer").waitFor();
+      if (width === 480) {
+        await page.setViewportSize(viewport(width));
+        // The list stands aside once the window is narrow.
+        await page
+          .getByRole("list", { name: "Chats" })
+          .waitFor({ state: "hidden" });
+      }
       await page.evaluate(() => document.fonts.ready);
       // A person's pick leaves the cursor in the box.
       if (scene.startsWith("picked"))

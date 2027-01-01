@@ -108,6 +108,7 @@ import { BackgroundTaskBadge } from "./BackgroundTaskBadge";
 import { CROWD, TranscriptCrowd } from "./TranscriptCrowd";
 import { BackgroundTasksContext, useStepTask } from "./background-task-context";
 import { turnHarnesses } from "./turn-harness";
+import { SetAsideDivider } from "./handover/Afterwards";
 import { HandoverTranscriptContext, type RanOn } from "./handover/chat-context";
 import { HandoverDivider, HarnessAuthor } from "./handover/HandoverDivider";
 import { SentAlong } from "./handover/SentAlong";
@@ -633,7 +634,10 @@ function UserMessage({
       ? ""
       : waiting.has(item.id)
         ? steerCaption(harness, interruptsTools)
-        : DELIVERY_CAPTION[item.delivery];
+        : // The mark of a handoff that was set aside says it already.
+          item.handoff?.set_aside
+          ? ""
+          : DELIVERY_CAPTION[item.delivery];
   const text = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(false);
   const [more, setMore] = useState(false);
@@ -658,6 +662,9 @@ function UserMessage({
           ) : (
             <ImageTiles images={item.images} />
           ))}
+        {item.handoff?.set_aside && (
+          <SetAsideDivider to={item.handoff.to} at={item.at} />
+        )}
         {named && !item.text && <MessageRecipient agent={named} />}
         {item.text && (
           <div className="chat-you-box">

@@ -220,6 +220,10 @@ import {
 } from "@/features/chats/drafts";
 import { HandoverChatContext } from "@/features/chats/handover/chat-context";
 import {
+  HeldMessages,
+  PrivateReplies,
+} from "@/features/chats/handover/Afterwards";
+import {
   HandOffRows,
   SwitchHarnessButton,
 } from "@/features/chats/handover/HandoverMenu";
@@ -3270,6 +3274,13 @@ function Conversation({
                           )}
                         />
                       )}
+                      {!handingOff && (
+                        <PrivateReplies
+                          chat={chat}
+                          run={quietly}
+                          onLeft={() => messageBox.current?.focus()}
+                        />
+                      )}
                       {problem &&
                         !handingOff &&
                         !needsCodexSignIn &&
@@ -3347,7 +3358,23 @@ function Conversation({
                         context={context}
                         turnRecipient={turnRecipient}
                         addressed={handoff.addressed}
-                        queue={handoff.queue ?? composerQueue}
+                        queue={
+                          handoff.queue ??
+                          (chat.held?.length && !handoff.picking ? (
+                            <>
+                              <HeldMessages
+                                chat={chat}
+                                run={quietly}
+                                onEdit={steadyEditQueued}
+                                onRemove={steadyRemoveQueued}
+                                onLeft={() => messageBox.current?.focus()}
+                              />
+                              {composerQueue}
+                            </>
+                          ) : (
+                            composerQueue
+                          ))
+                        }
                         above={
                           <>
                             {composerAbove}
@@ -3433,6 +3460,7 @@ function Conversation({
                 onOpenChange={setResuming}
                 harness={harness}
                 messageCount={messageCount}
+                sinceHandover={chat.messages_since_handover}
                 onResume={(history) => client.resume(id, history)}
                 onPickMessages={() => {
                   if (!pickInFlight.current) setPicked(new Set());

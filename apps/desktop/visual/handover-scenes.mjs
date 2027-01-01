@@ -54,10 +54,27 @@ export const screens = [
   ["G7", "folder-moved"],
   ["G8", "task-gone"],
   ["G9", "did-not-start"],
+  ["G10", "no-answer"],
+  ["G11", "aside"],
   ["H1", "took-answered", "sent"],
+  ["H2", "took-held", "held"],
+  ["H3", "took-reply"],
   ["H4", "took-switch"],
   ["H5", "took-plain"],
   ["H6", "took-back"],
+  ["I1", "queued", "", 960, { open: "Checkout review" }],
+  ["I2", "needs-you", "", 960, { open: "Checkout review" }],
+  ["I3", "no-answer", "", 960, { open: "Checkout review" }],
+  ["I4", "took-answered", "", 960, { open: "Checkout review" }],
+  ["J1", "picked", "", 960, { dark: true }],
+  ["J1-2", "queued", "", 960, { dark: true }],
+  ["J1-3", "needs-you", "", 960, { dark: true }],
+  ["J1-4", "took-answered", "", 960, { dark: true }],
+  ["J2", "picked", "", 480],
+  ["J2-2", "queued", "", 480],
+  ["J2-3", "needs-you", "", 480],
+  ["J2-4", "picked-idle", "gets", 480],
+  ["J2-5", "took-answered", "", 480],
 ];
 
 const heights = { 1440: 900, 960: 600, 480: 800 };
@@ -140,6 +157,10 @@ export const acts = {
       .click();
     await composer(page).locator(".takes-over").waitFor();
     // Off the line's button, which slid under the pointer.
+    await page.mouse.move(0, 0);
+  },
+  async held(page) {
+    await page.getByRole("button", { name: /on hold$/ }).click();
     await page.mouse.move(0, 0);
   },
   async sent(page) {

@@ -51,6 +51,12 @@ interface Scene {
   problem?: "usage_limit" | "failed";
   /** A restart is planned for when the limit resets. */
   restart?: boolean;
+  /** A handoff nobody could confirm, and the person stopped waiting. */
+  aside?: boolean;
+  /** Messages written for Builder, left after the handoff. */
+  onHold?: boolean;
+  /** Security Expert answered Builder after the handoff. */
+  reply?: boolean;
   /** One Harness can never take this Chat. */
   never?: boolean;
   /** Switched to Claude Code before, and with `back` to Codex again. */
@@ -206,11 +212,21 @@ const SCENES: Record<string, Scene> = {
     effort: true,
     waiting: { phase: "starting", running: false, outstanding: [] },
   },
+  "no-answer": {
+    work: "finished",
+    waiting: { phase: "unknown", running: false, outstanding: [] },
+  },
+  aside: { work: "finished", aside: true },
+  "took-held": { work: "finished", took: "answered", onHold: true },
+  "took-reply": { work: "finished", took: "answered", reply: true },
   took: { work: "finished", took: "working" },
   "took-answered": { work: "finished", took: "answered" },
 };
 
-const name = new URLSearchParams(location.search).get("scene") ?? "quiet";
+const query = new URLSearchParams(location.search);
+const name = query.get("scene") ?? "quiet";
+/** Another Chat is in view, so this one is only a row of the list. */
+const away = query.has("away");
 const scene = SCENES[name];
 if (!scene) throw new Error("No scene " + name);
 
@@ -327,6 +343,16 @@ if (scene.switched) {
     );
 }
 
+if (scene.aside)
+  conversation.push({
+    kind: "user",
+    id: "m3",
+    at: at(10, 48),
+    text: story.DRAFT,
+    delivery: "set_aside",
+    handoff: { to: party("reviewer"), set_aside: true },
+  });
+
 const handoffId = "h1";
 if (scene.took) {
   const answered = scene.took === "answered";
@@ -428,7 +454,32 @@ const main: MockChat = {
           ? "waiting"
           : "idle",
     turn_running: working,
-    unseen: false,
+    unseen: away && scene.took === "answered",
+    ...(scene.took && { agent_name: "Reviewer" }),
+    ...(scene.onHold && {
+      held: [
+        { id: "q1", text: "Publish the branch." },
+        { id: "q2", text: "Then update the payment rules." },
+      ].map((one) => ({
+        ...one,
+        editing: false,
+        to: builder,
+        kind: "message" as const,
+      })),
+    }),
+    ...(scene.reply && {
+      waiting_replies: [
+        {
+          advice_id: "reply",
+          adviser_name: "Security Expert",
+          asked_by: "Builder",
+          standing: {
+            kind: "withheld" as const,
+            reason: "Reviewer may not ask Security Expert.",
+          },
+        },
+      ],
+    }),
     settings: story.settingsOf(on) as never,
     ...(scene.problem && {
       problem: {
@@ -517,7 +568,13 @@ const needsYou =
 const listed = <T extends ChatSummary>(rows: T[]): T[] =>
   rows.map((row) => {
     if (row.id !== CHAT || !scene.waiting) return row;
-    const word = needsYou ? "Handoff is waiting" : "Working";
+    // A question the Harness asks outranks the handoff, as in the host.
+    if (row.status.word === "Question") return row;
+    const word = !needsYou
+      ? "Working"
+      : scene.waiting.phase === "unknown"
+        ? "Not confirmed"
+        : "Handoff is waiting";
     return {
       ...row,
       activity: needsYou ? "waiting" : "working",

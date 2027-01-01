@@ -246,7 +246,9 @@ export function projectInboxAttention(attention: InboxProjection, now: number) {
       !["probe_failed", "not_subscription", "sign_in_unknown"].includes(
         chat.problem ?? "",
       ) &&
+      // A handoff that waits at a limit needs a click now, not when it resets.
       !(
+        !chat.handoff_waits &&
         chat.problem === "usage_limit" &&
         (chat.continue_at || (chat.limit_resets_at ?? 0) * 1000 > now)
       ),

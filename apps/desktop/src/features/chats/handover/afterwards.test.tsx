@@ -1,0 +1,221 @@
+// @vitest-environment jsdom
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, test, vi } from "vitest";
+import { ChatsView } from "@/features/chats/ChatsView";
+import { ChatProvider } from "@/features/chats/ChatProvider";
+import {
+  ChatClientContext,
+  type ChatClient,
+  type TranscriptItem,
+} from "@/features/chats/client";
+import { ResumeDialog } from "@/features/chats/dialogs";
+import { chatState, createMockChatClient } from "@/features/chats/mock-client";
+import { StatusLineRegion } from "@/components/ui/status-line";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { TestReads } from "@/lib/workspace-reads/testing";
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: async (command: string) =>
+    command === "workspace_change_token" ? 1 : [],
+}));
+Element.prototype.scrollIntoView = () => {};
+window.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+Object.defineProperty(window, "matchMedia", {
+  value: () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }),
+});
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
+
+const CODEX = { id: "codex", name: "Codex" };
+const party = (id: string, name: string) => ({
+  agent: { id, name },
+  harness: CODEX,
+});
+const BUILDER = party("mock-builder", "Builder");
+
+async function open(
+  chat: Partial<Parameters<typeof chatState>[0]> = {},
+  {
+    items = [],
+    client = {},
+  }: { items?: TranscriptItem[]; client?: Partial<ChatClient> } = {},
+) {
+  const mock = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Retry", ...chat }), items }],
+  });
+  render(
+    <TestReads signal={fakeChangeSignal()}>
+      <ChatClientContext value={{ ...mock, ...client }}>
+        <ChatProvider>
+          <StatusLineRegion>
+            <ChatsView />
+          </StatusLineRegion>
+        </ChatProvider>
+      </ChatClientContext>
+    </TestReads>,
+  );
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: /^Retry/ }));
+  await screen.findByRole("heading", { name: "Retry" });
+  return { user, mock };
+}
+
+test("a held message is sent once, by hand, to whoever is responsible now", async () => {
+  const sendHeld = vi.fn(async () => {});
+  const { user } = await open(
+    {
+      agent_name: "Reviewer",
+      held: [
+        {
+          id: "q1",
+          text: "Publish the branch.",
+          editing: false,
+          to: BUILDER,
+          kind: "message",
+        },
+      ],
+    },
+    { client: { sendHeld } },
+  );
+  await user.click(
+    screen.getByRole("button", { name: "1 message for Builder is on hold" }),
+  );
+  await user.click(
+    screen.getByRole("button", {
+      name: "Send “Publish the branch.” to Reviewer",
+    }),
+  );
+  expect(sendHeld).toHaveBeenCalledTimes(1);
+  expect(sendHeld).toHaveBeenCalledWith(
+    expect.objectContaining({ chat_id: "c1", message_id: "q1" }),
+  );
+  // The button leaves with its row, so the next key goes into the message box.
+  expect(document.activeElement).toBe(screen.getByRole("textbox"));
+});
+
+test("a reply the next Agent may not read is read by the person only, and stays until closed", async () => {
+  const { user } = await open({
+    agent_name: "Reviewer",
+    waiting_replies: [
+      {
+        advice_id: "reply",
+        adviser_name: "Security Expert",
+        asked_by: "Builder",
+        standing: { kind: "withheld", reason: "Reviewer may not ask." },
+      },
+    ],
+  });
+  expect(screen.getByText("Reviewer may not read it.")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Read it" }));
+  const reply = await screen.findByRole("region", {
+    name: "Private reply from Security Expert",
+  });
+  expect(reply.textContent).toContain("A retry can charge twice");
+  await user.click(screen.getByRole("button", { name: "Close the reply" }));
+  expect(
+    screen.queryByRole("region", {
+      name: "Private reply from Security Expert",
+    }),
+  ).toBeNull();
+});
+
+test("a handoff that was set aside leaves its mark and the words", async () => {
+  await open(
+    {},
+    {
+      items: [
+        {
+          kind: "user",
+          id: "m1",
+          at: "2027-01-01T10:48:00Z",
+          text: "Check for duplicate charges.",
+          delivery: "set_aside",
+          handoff: { to: party("mock-reviewer", "Reviewer"), set_aside: true },
+        },
+      ],
+    },
+  );
+  expect(
+    screen
+      .getAllByRole("separator")
+      .filter((one) =>
+        one.textContent?.includes(
+          "Handoff to Reviewer set aside. It may have arrived",
+        ),
+      ),
+  ).toHaveLength(1);
+  expect(screen.getByText("Check for duplicate charges.")).toBeTruthy();
+  expect(screen.queryByText("Not confirmed · set aside")).toBeNull();
+});
+
+test("an Automation's Chat offers neither an Agent nor another Harness", async () => {
+  const blocker = { code: "automation", sentence: "An Automation's Chat." };
+  const mock = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+  });
+  const handoverChoices = vi.fn(async (chatId: string) => {
+    const choices = await mock.handoverChoices!(chatId);
+    return {
+      ...choices,
+      agents: choices.agents.map((one) => ({ ...one, blocker })),
+      harnesses: choices.harnesses.map((one) => ({ ...one, blocker })),
+    };
+  });
+  await open({}, { client: { handoverChoices } });
+  // By keyboard, as handoff.test.tsx opens its menu. A Chat that is still
+  // arriving takes the cursor, which closes a menu: open it again then.
+  await waitFor(() => {
+    if (!screen.queryByRole("menu"))
+      fireEvent.keyDown(screen.getByRole("button", { name: "Chat actions" }), {
+        key: "Enter",
+      });
+    expect(handoverChoices).toHaveBeenCalled();
+    expect(screen.getByRole("menuitem", { name: "Rename…" })).toBeTruthy();
+  });
+  // Not before the choices have been answered, or the rows are only not there yet.
+  await handoverChoices.mock.results[0]!.value;
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("menuitem", {
+        name: /Hand off to Agent|Switch Harness/,
+      }),
+    ).toBeNull(),
+  );
+  expect(screen.getByRole("menuitem", { name: "Rename…" })).toBeTruthy();
+});
+
+test("a fresh session of a handed over Chat offers only what came since", () => {
+  render(
+    <ResumeDialog
+      open
+      onOpenChange={() => {}}
+      harness="Codex"
+      messageCount={40}
+      sinceHandover={3}
+      onResume={async () => {}}
+      onPickMessages={() => {}}
+    />,
+  );
+  expect(
+    screen.getByRole("radio", { name: /Text since the handoff/ }),
+  ).toBeTruthy();
+  expect(screen.getByText("3 messages since then")).toBeTruthy();
+  expect(screen.queryByText(/whole conversation/)).toBeNull();
+});
