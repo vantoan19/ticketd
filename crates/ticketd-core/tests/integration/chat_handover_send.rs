@@ -1545,6 +1545,7 @@ fn a_start_notice_names_all_changed_access_categories() {
     f.workspace
         .hold_chat_handover(&id, HandoverWait::Stopped, None)
         .unwrap();
+    f.workspace.record_chat_release(&id).unwrap();
     f.workspace.set_chat_link(&f.chat, link, false).unwrap();
     f.workspace
         .choose_connector_tools(&[tools[0].key.clone()], true, ToolChoice::Block)
@@ -1553,8 +1554,18 @@ fn a_start_notice_names_all_changed_access_categories() {
     let waiting = f.workspace.start_chat_handover(&id).unwrap();
     assert_eq!(waiting.waits, Some(HandoverWait::Changed));
     let notice = waiting.refusal.unwrap().to_lowercase();
-    assert!(notice.contains("linked records"), "{notice}");
-    assert!(notice.contains("connected service"), "{notice}");
+    assert_eq!(notice.matches("linked records").count(), 1, "{notice}");
+    assert_eq!(notice.matches("connected service").count(), 1, "{notice}");
+    assert!(f.workspace.chat_handover_to_claim(&id).unwrap().is_none());
+
+    let revision = waiting.wait_revision.unwrap();
+    let started = f
+        .workspace
+        .start_chat_handover_with_access(&id, Some(&revision), Default::default())
+        .unwrap();
+    assert_eq!(started.waits, None);
+    claim(&mut f, &id, "reviewed");
+    assert_eq!(f.phase(&id), HandoverPhase::Starting);
 }
 
 #[test]
