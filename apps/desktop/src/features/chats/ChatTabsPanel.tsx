@@ -18,10 +18,7 @@ import {
 } from "react";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
 import { TooltipLayer } from "@/components/ui/tooltip";
-import {
-  ReviewBatchBar,
-  type BesideTicketProps,
-} from "@/features/chats/ChatArtifactInspector";
+import { type BesideTicketProps } from "@/features/chats/ChatArtifactInspector";
 import { ChatFileStage } from "@/features/chats/ChatFileStage";
 import {
   FloatingComposerPill,
@@ -36,13 +33,7 @@ import {
   absolutePath,
   useChatMenuActions,
 } from "@/features/chats/chat-menu-actions";
-import { useChatClient, type ChatSnapshot } from "@/features/chats/client";
-import {
-  clearReviewComments,
-  formatDiffReviewMessage,
-  useDiffReviewComments,
-} from "@/features/chats/diff-review-drafts";
-import { draftOf } from "@/features/chats/drafts";
+import { type ChatSnapshot } from "@/features/chats/client";
 import { DocumentTabStage } from "@/features/tabs/DocumentTabStage";
 import {
   TicketListName,
@@ -203,7 +194,6 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
   newTabControl?: ReactNode | undefined;
   emptyState?: ReactNode | undefined;
 }) {
-  const client = useChatClient();
   const menuActions = useChatMenuActions(snapshot.chat.id);
   const mainTabs = useOptionalMainObjectTabs();
   const recordContext = mainTabs?.extensions.recordContext;
@@ -245,8 +235,6 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
 
   const canReview =
     canReviewProp ?? (chat.has_composer && chat.retention !== "trashed");
-  const reviewComments = useDiffReviewComments(canReview ? chat.id : undefined);
-  const hasReviewBar = canReview && reviewComments.length > 0;
   const showFloatingComposer =
     expanded && allowFloatingComposer && Boolean(composerBridge);
 
@@ -442,13 +430,6 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
     }
     focusChatFilePreview(stageRef.current);
   }, [open, activeFileTab, tabState.selectionVersion]);
-
-  const handleSendReview = () => {
-    const formatted = formatDiffReviewMessage(reviewComments);
-    if (!formatted || !draftOf(client, chat.id).appendText(formatted)) return;
-    clearReviewComments(chat.id);
-    showDraft();
-  };
 
   const showDraft = () => {
     if (onShowReviewDraft) {
@@ -682,15 +663,6 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
                   bridgeStore={composerBridge}
                 />
               </OverlayBoundary>
-            </div>
-          )}
-          {hasReviewBar && (
-            <div className="inspect-footer">
-              <ReviewBatchBar
-                count={reviewComments.length}
-                onClear={() => clearReviewComments(chat.id)}
-                onSend={handleSendReview}
-              />
             </div>
           )}
         </div>

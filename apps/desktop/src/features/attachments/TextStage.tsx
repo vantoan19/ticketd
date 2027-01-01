@@ -66,6 +66,11 @@ type Loaded =
   | { key: string; index: SearchIndex; dropped: number; firstLine: number }
   | { key: string; failure: FailureDescription };
 
+export type TextLineActions = {
+  action: (line: number, text: string) => ReactNode;
+  editor: (line: number, text: string) => ReactNode;
+};
+
 /** The line number column, the right padding, and the line above a partial log. */
 const GUTTER = 64;
 /** The space around a line number, inside the gutter: 8px before it and 12px after. */
@@ -98,6 +103,7 @@ export function TextStage({
   language,
   views,
   editedLines,
+  lineActions,
 }: StageSource<string> & {
   scope: Scope;
   /** Bumped by Retry: the text is read again. */
@@ -113,6 +119,7 @@ export function TextStage({
   language?: string | undefined;
   views?: ReactNode;
   editedLines?: ReadonlySet<number> | undefined;
+  lineActions?: TextLineActions | undefined;
 }) {
   const key = `${workspace}/${file.id}/${attempt}`;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -173,6 +180,7 @@ export function TextStage({
       language={language}
       views={views}
       editedLines={editedLines}
+      lineActions={lineActions}
     />
   );
 }
@@ -235,6 +243,7 @@ function TextViews(
 function TextLines({
   views,
   editedLines,
+  lineActions,
   startFinding = false,
   name,
   index,
@@ -264,6 +273,7 @@ function TextLines({
   /** Alternate views of this file, such as a table or rendered page. */
   views?: ReactNode;
   editedLines?: ReadonlySet<number> | undefined;
+  lineActions?: TextLineActions | undefined;
   /** Find was asked for from the table: it opens with the text. */
   startFinding?: boolean;
 }) {
@@ -700,6 +710,7 @@ function TextLines({
         current={block === currentBlock ? active : -1}
         selectedLine={selectedLine}
         editedLines={editedLines}
+        lineActions={lineActions}
         language={language}
       />,
     );
@@ -907,6 +918,7 @@ const Block = memo(function Block({
   current,
   selectedLine,
   editedLines,
+  lineActions,
   language,
 }: {
   block: number;
@@ -918,6 +930,7 @@ const Block = memo(function Block({
   current: number;
   selectedLine: number | undefined;
   editedLines: ReadonlySet<number> | undefined;
+  lineActions: TextLineActions | undefined;
   language: string | undefined;
 }) {
   const from = block * BLOCK_LINES;
@@ -927,6 +940,9 @@ const Block = memo(function Block({
   const highlighter = useSyntaxHighlighting(Boolean(language));
   let next = matches.length ? firstMatchFrom(matches, from) : 0;
   for (let line = from; line < to; line++) {
+    const number = offset + line + 1;
+    const text = lines[line]!;
+    const editor = lineActions?.editor(number, text);
     const start = next;
     while (next < matches.length && matches[next]!.line === line) next++;
     rows.push(
@@ -939,14 +955,16 @@ const Block = memo(function Block({
         }
         aria-current={selectedLine === line ? "location" : undefined}
         data-line={line}
-        data-n={offset + line + 1}
-        data-chat-edit={editedLines?.has(offset + line + 1) || undefined}
+        data-n={number}
+        data-chat-edit={editedLines?.has(number) || undefined}
       >
+        {lineActions?.action(number, text)}
         <span className="attachment-text-content">
           {start === next
             ? highlightedCode(highlighter, language ?? "", lines[line]!)
             : marked(lines[line]!, matches, start, next, current)}
         </span>
+        {editor && <div className="attachment-text-line-editor">{editor}</div>}
       </div>,
     );
   }

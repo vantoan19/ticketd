@@ -118,7 +118,7 @@ export function FloatingComposerPill({
   );
 
   const draft = draftOf(client, chat.id);
-  const { quotes, remove: removeQuote } = useQuotes(chat.id);
+  const { quotes, remove: removeQuote, editComment } = useQuotes(chat.id, true);
   const quoteCount = useRef(quotes.length);
   useEffect(() => {
     if (quotes.length > quoteCount.current) inputRef.current?.focus();
@@ -268,8 +268,15 @@ export function FloatingComposerPill({
         inputRef={inputRef}
         placeholder={composerPlaceholder(chat, answering, denied, hasImages)}
         draft={draft}
+        hasLineComments={quotes.some((quote) => quote.code)}
         {...(quotes.length > 0 && {
-          above: <ComposerQuotes quotes={quotes} onRemove={removeQuote} />,
+          above: (
+            <ComposerQuotes
+              quotes={quotes}
+              onRemove={removeQuote}
+              onEditComment={editComment}
+            />
+          ),
         })}
         {...(answeringQuestion !== undefined && { answeringQuestion })}
         mentions={{ ...fallbackMentions, ...bridge?.agents }}

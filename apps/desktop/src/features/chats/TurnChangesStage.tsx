@@ -16,6 +16,7 @@ import { CurrentFileOpener, openFileLineTarget } from "./chat-file-tabs";
 import type { TurnChanges } from "./client";
 import { diffstat } from "./model";
 import { TurnChangeLines } from "./TurnChangeLines";
+import { useLineCommentRows } from "./line-comment-rows";
 
 const TWO_COLUMNS_WIDTH = 900;
 const FOLD_REASON = {
@@ -65,6 +66,8 @@ export function TurnChangesStage({
   proposed = false,
   showLineNumbers = true,
   comparisonControls,
+  commentChatId,
+  onShowDraft,
 }: {
   changes: TurnChanges;
   path: string | undefined;
@@ -74,10 +77,13 @@ export function TurnChangesStage({
   proposed?: boolean;
   showLineNumbers?: boolean;
   comparisonControls?: ReactNode;
+  commentChatId?: string | undefined;
+  onShowDraft?: (() => void) | undefined;
 }) {
   const target = useRef<HTMLHeadingElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const open = useContext(CurrentFileOpener);
+  const comments = useLineCommentRows(commentChatId, onShowDraft);
   const [folded, setFolded] = useState<ReadonlyMap<string, boolean>>(
     () => new Map(),
   );
@@ -313,6 +319,15 @@ export function TurnChangesStage({
                             hunk={hunk}
                             columns={columns && !change && !diff.change}
                             showLineNumbers={showLineNumbers}
+                            review={
+                              comments
+                                ? {
+                                    comments,
+                                    path: diff.path,
+                                    patch: `${patchIndex}:${hunkIndex}`,
+                                  }
+                                : undefined
+                            }
                           />
                         ))
                       )}

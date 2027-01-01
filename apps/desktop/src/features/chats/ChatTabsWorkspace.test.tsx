@@ -18,7 +18,7 @@ import {
 } from "@/features/chats/client";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
-import { clearReviewComments } from "@/features/chats/diff-review-drafts";
+import { clearQuoteDrafts } from "@/features/chats/quotes";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import { isMacPlatform } from "@/lib/platform";
 
@@ -105,7 +105,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  clearReviewComments("c-files");
+  clearQuoteDrafts();
   localStorage.clear();
   resizeListeners.clear();
   vi.restoreAllMocks();
@@ -1128,20 +1128,9 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
       });
       await user.type(commentBox, "Check edge case");
       await user.click(
-        within(panel).getByRole("button", { name: "Add comment" }),
+        within(panel).getByRole("button", { name: "Add to chat" }),
       );
-      expect(
-        await within(panel).findByRole("region", {
-          name: "Pending review comments",
-        }),
-      ).toBeTruthy();
-      await user.click(
-        within(panel).getByRole("button", { name: "Send review" }),
-      );
-      const composer = within(mainPane).getByRole("textbox", {
-        name: /^Message/,
-      }) as HTMLTextAreaElement;
-      expect(composer.value).toContain("Check edge case");
+      expect(await within(mainPane).findByText("Check edge case")).toBeTruthy();
     } finally {
       window.matchMedia = originalMatchMedia;
     }

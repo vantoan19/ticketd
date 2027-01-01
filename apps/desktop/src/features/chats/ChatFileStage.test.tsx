@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { attachments } from "@/lib/api/attachments";
+import userEvent from "@testing-library/user-event";
 import { recordChatGitCommit } from "./chat-git";
 import { InlineDiffView } from "./InlineDiffView";
 import { ChatFileStage } from "./ChatFileStage";
@@ -24,15 +25,18 @@ import {
   localFilePreviewSchema,
   type ChatClient,
 } from "./client";
-import { clearReviewComments } from "./diff-review-drafts";
 import { createMockChatClient } from "./mock-client";
 import { clearQuoteDrafts, quoteDraft } from "./quotes";
 import type { OwnerTab } from "@/features/tabs/owner-tabs";
 
+vi.mock("@/lib/api/workspace-id", () => ({
+  readWorkspaceId: async () => "file-stage-test-workspace",
+}));
+
 afterEach(() => {
-  clearReviewComments("current-chat");
   clearQuoteDrafts();
   cleanup();
+  localStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -113,6 +117,60 @@ test("Turn Changes focuses the requested file and unfolds captured context", asy
   fireEvent.click(toggle);
   expect(disclosure?.open).toBe(true);
   expect(screen.getByText("context before the edit")).toBeTruthy();
+  const removedLine = screen.getByRole("button", {
+    name: "Comment on line 2 (before)",
+  });
+  fireEvent.click(removedLine);
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "Comment on line 2 (before)" }),
+    {
+      target: { value: "Keep the cleanup." },
+    },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Add to chat" }));
+  expect(quoteDraft("current-chat")).toEqual([
+    expect.objectContaining({
+      source: "src/edited.ts:2 (before)",
+      text: "Keep the cleanup.",
+      code: { lineText: "return before();" },
+    }),
+  ]);
+});
+
+test("a working file's keyboard comment waits with only its selected line", async () => {
+  const user = userEvent.setup();
+  const send = vi.fn<ChatClient["send"]>();
+  show(
+    {
+      kind: "file",
+      key: "stall",
+      title: "stall.ts",
+      path: "src/stall.ts",
+      preview: true,
+    },
+    {
+      send,
+      previewLocalFile: async () => ({
+        kind: "text",
+        text: "unselected content\n  return after();",
+      }),
+    },
+  );
+  const line = await screen.findByRole("button", { name: "Comment on line 2" });
+  line.focus();
+  await user.keyboard("{Enter}");
+  const editor = screen.getByRole("textbox", { name: "Comment on line 2" });
+  expect(document.activeElement).toBe(editor);
+  await user.type(editor, "Please handle a missing total.");
+  await user.click(screen.getByRole("button", { name: "Add to chat" }));
+  expect(send).not.toHaveBeenCalled();
+  expect(quoteDraft("current-chat")).toEqual([
+    expect.objectContaining({
+      source: "src/stall.ts:2",
+      text: "Please handle a missing total.",
+      code: { lineText: "  return after();" },
+    }),
+  ]);
 });
 
 test("a 48-file comparison renders only nearby lines of a 10,000-line change", async () => {
@@ -1214,7 +1272,7 @@ test("the inspector diff shows line numbers and keeps added and removed lines se
   expect(document.activeElement).toBe(textarea);
 
   const addButton = screen.getByRole("button", {
-    name: "Add comment",
+    name: "Add to chat",
   }) as HTMLButtonElement;
   expect(addButton.disabled).toBe(true);
 
@@ -1227,11 +1285,7 @@ test("the inspector diff shows line numbers and keeps added and removed lines se
   expect(document.querySelector(".diff-comment-draft")).toBeNull();
   expect(document.activeElement).toBe(addLine42);
 
-  const thread = document.querySelector<HTMLElement>(".diff-review-thread")!;
-  expect(thread).toBeTruthy();
-  expect(thread.textContent).toContain("Return the SQLite error with context.");
-
-  // Also add a comment on the removed line 42, then remove only the first comment.
+  // Each side keeps its own line text and stable coordinate in the draft.
   fireEvent.click(addRemovedLine42);
   const removedTextarea = screen.getByRole("textbox", {
     name: "Review comment for line 42 (removed)",
@@ -1239,18 +1293,13 @@ test("the inspector diff shows line numbers and keeps added and removed lines se
   fireEvent.change(removedTextarea, {
     target: { value: "Confirm old_sql is unused." },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Add comment" }));
-
-  const threads = document.querySelectorAll(".diff-review-thread");
-  expect(threads).toHaveLength(2);
-  fireEvent.click(
-    screen.getByRole("button", { name: "Remove review comment on line 42" }),
-  );
-  expect(document.querySelectorAll(".diff-review-thread")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Add to chat" }));
   expect(
-    screen.queryByText("Return the SQLite error with context."),
-  ).toBeNull();
-  expect(screen.getByText("Confirm old_sql is unused.")).toBeTruthy();
+    quoteDraft("current-chat").map(({ source, text }) => [source, text]),
+  ).toEqual([
+    ["src/storage.rs:42", "Return the SQLite error with context."],
+    ["src/storage.rs:42 (before)", "Confirm old_sql is unused."],
+  ]);
 });
 
 test("InlineDiffView supports one-click Quote in composer without typing a comment and isolates Escape to the draft", async () => {
@@ -1426,7 +1475,7 @@ test("a changed diff keeps an unsent comment recoverable without adopting the re
   expect(
     screen.getByRole("textbox", { name: "Unsent review comment" }),
   ).toHaveProperty("value", "Keep this comment.");
-  expect(screen.queryByRole("button", { name: "Add comment" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Add to chat" })).toBeNull();
 
   reopened.rerender(pane("original", true));
   expect(

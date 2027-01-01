@@ -1291,7 +1291,8 @@ function Conversation({
         setSubmittingPick(false);
       });
   };
-  const { quotes, remove: removeQuote } = useQuotes(id);
+  const { quotes, remove: removeQuote, editComment } = useQuotes(id, true);
+  const hasLineComments = quotes.some((quote) => quote.code);
   // A quote added from elsewhere puts the person in the box after it.
   const quoteCount = useRef(quotes.length);
   useEffect(() => {
@@ -2769,7 +2770,11 @@ function Conversation({
               </Button>
             </div>
           )}
-          <ComposerQuotes quotes={quotes} onRemove={removeQuote} />
+          <ComposerQuotes
+            quotes={quotes}
+            onRemove={removeQuote}
+            onEditComment={editComment}
+          />
         </>
       ),
     [
@@ -2781,6 +2786,7 @@ function Conversation({
       steadyRetryTransfer,
       quotes,
       removeQuote,
+      editComment,
     ],
   );
   const steadyComposerSend = useSteady(
@@ -3281,6 +3287,7 @@ function Conversation({
                       )}
                       draft={editingBranch ? editingBranch.draft : draft}
                       allowEmptySubmit={branchHasKeptAttachments}
+                      hasLineComments={!isEditingBranch && hasLineComments}
                       answeringQuestion={
                         answeringForComposer ? question?.id : undefined
                       }

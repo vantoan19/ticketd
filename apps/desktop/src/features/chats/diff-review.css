@@ -235,82 +235,6 @@
   margin-inline-start: auto;
 }
 
-.diff-review-thread {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.diff-review-comment {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 10px 10px 12px;
-}
-
-.diff-review-comment-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 24px;
-}
-
-.diff-review-body {
-  margin: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.review-batch-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-  padding: 10px 16px;
-}
-
-.review-batch-count {
-  white-space: nowrap;
-}
-
-.review-batch-count-compact {
-  display: none;
-}
-
-@media (max-width: 360px) {
-  .review-batch-bar {
-    flex-wrap: nowrap;
-    gap: 4px;
-    padding: 6px 8px;
-  }
-
-  .review-batch-count {
-    min-width: 0;
-    white-space: normal;
-  }
-
-  .review-batch-count-full {
-    display: none;
-  }
-
-  .review-batch-count-compact {
-    display: inline;
-  }
-}
-
-.review-batch-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin-inline-start: auto;
-}
-
-.chat-inspector:has(.review-batch-bar) .inspect-floating-dock {
-  padding-bottom: 12px;
-}
-
 @media (pointer: coarse) {
   .diff-line-row {
     align-items: center;
@@ -323,13 +247,7 @@
     min-height: 44px;
   }
 
-  .diff-review-comment-head button {
-    min-width: 44px;
-    min-height: 44px;
-  }
-
-  .diff-comment-draft-footer button,
-  .review-batch-bar button {
+  .diff-comment-draft-footer button {
     min-height: 44px;
   }
 }
@@ -338,51 +256,4 @@
 .chat-file-stage[data-surface]
   :is(.diff-line-code, .diff-line-number, .diff-hunk-header) {
   font-size: var(--text-caption);
-}
-
-.diff-review-body {
-  font-family: Geist, sans-serif;
-  font-size: var(--text-body);
-  line-height: var(--text-body-line);
-}
-
-.diff-review-meta {
-  font-family: Geist, sans-serif;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-
-.diff-review-moved {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 4px;
-  color: var(--muted-foreground);
-  font-family: Geist, sans-serif;
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-}
-
-.diff-review-moved svg {
-  flex: none;
-}
-
-.diff-review-was {
-  display: block;
-  overflow: hidden;
-  margin: 0 0 8px;
-  padding: 2px 8px;
-  border-radius: var(--tag-radius);
-  background: var(--recessed);
-  color: var(--muted-foreground);
-  font-family: var(--font-mono);
-  font-size: var(--text-diff);
-  line-height: var(--text-diff-line);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.review-batch-count {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
 }
