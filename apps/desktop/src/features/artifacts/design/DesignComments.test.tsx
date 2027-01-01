@@ -26,6 +26,7 @@ import {
 import { ChatRequestsContext } from "@/features/chats/chat-contexts";
 import { Composer } from "@/features/chats/Composer";
 import { ComposerDraft } from "@/features/chats/drafts";
+import { OutOfSight } from "@/lib/back-layers";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import type { DesignRequest } from "@/lib/api/design-requests";
 import { ComposerDesignComments } from "./comments/ComposerDesignComments";
@@ -317,17 +318,24 @@ const sentPin = (id: string, words: string) => ({
 function open(given: PlaceMarks, old = false) {
   if (!mocked) backend();
   const onFacts = vi.fn();
-  const viewer = (given: PlaceMarks, version = "v", artifactId = "a") => (
+  const viewer = (
+    given: PlaceMarks,
+    version = "v",
+    artifactId = "a",
+    away = false,
+  ) => (
     <TestReads>
       <ChatClientContext.Provider value={chats}>
         <PreviewDiscussionContext.Provider value={{ onFacts, marks: given }}>
-          <DesignViewer
-            artifactId={artifactId}
-            name="Checkout"
-            versionId={version}
-            member="index.html"
-            old={old}
-          />
+          <OutOfSight when={away}>
+            <DesignViewer
+              artifactId={artifactId}
+              name="Checkout"
+              versionId={version}
+              member="index.html"
+              old={old}
+            />
+          </OutOfSight>
         </PreviewDiscussionContext.Provider>
       </ChatClientContext.Provider>
     </TestReads>
@@ -337,6 +345,7 @@ function open(given: PlaceMarks, old = false) {
     marked: (next: PlaceMarks) => rerender(viewer(next)),
     arrives: (version: string) => rerender(viewer(given, version)),
     turnsTo: (artifactId: string) => rerender(viewer(given, "v", artifactId)),
+    putAway: (away: boolean) => rerender(viewer(given, "v", "a", away)),
   };
 }
 
@@ -1863,7 +1872,7 @@ describe("a key belongs to the canvas it was pressed on", () => {
   it("sends nothing of a Design from another canvas, or while it is out of sight", async () => {
     const at = backend([waits({})]);
     mocked = true;
-    open(marks());
+    const shown = open(marks());
     await screen.findByRole("button", { name: "1 comment" });
     await screen.findByRole("button", { name: /^Sending to Bag page/ });
     const mine = document.querySelector(".design-viewer")!;
@@ -1877,6 +1886,13 @@ describe("a key belongs to the canvas it was pressed on", () => {
     expect(at.sent("design_send")).toEqual([]);
 
     mine.parentElement!.removeAttribute("hidden");
+    // Also a view the app keeps mounted and says is not seen.
+    shown.putAway(true);
+    ctrlEnter(mine);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(at.sent("design_send")).toEqual([]);
+
+    shown.putAway(false);
     ctrlEnter(mine);
     await waitFor(() => expect(at.sent("design_send")).toHaveLength(1));
     other.remove();

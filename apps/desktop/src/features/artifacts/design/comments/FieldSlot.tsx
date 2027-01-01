@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { useOutOfSight } from "@/lib/back-layers";
 import { PreviewDiscussionContext } from "../../preview-discussion";
 import { TIGHT } from "../canvas/camera";
 import { useChangesLine } from "../changes/use-changes-line";
@@ -71,6 +72,8 @@ export function FieldSlot() {
   const viewer = own?.closest(".design-viewer") ?? null;
   const { width } = useElementSize(viewer as HTMLElement | null);
   const tight = !place && width > 0 && width < TIGHT;
+  // Keys are for the Design in sight, by the same rule as Back and Escape.
+  const unseen = useOutOfSight();
   // Letters typed on the canvas are words for the field.
   useEffect(() => {
     const letters = (event: KeyboardEvent) => {
@@ -81,7 +84,7 @@ export function FieldSlot() {
       // Right after opening, the focus is still on what holds the canvas.
       const around = from.contains(viewer);
       if (!around && from.closest(".design-viewer") !== viewer) return;
-      if (viewer.closest("[inert], [hidden]")) return;
+      if (unseen || viewer.closest("[inert], [hidden]")) return;
       if (from.closest("textarea, input, [contenteditable]")) return;
       const field = host.querySelector("textarea");
       if (!field) return;
@@ -91,7 +94,7 @@ export function FieldSlot() {
     };
     window.addEventListener("keydown", letters, true);
     return () => window.removeEventListener("keydown", letters, true);
-  }, [host, viewer]);
+  }, [host, viewer, unseen]);
   // Ctrl and Enter send what waits, from anywhere on the canvas.
   useEffect(() => {
     if (!sendAll) return;
@@ -101,14 +104,14 @@ export function FieldSlot() {
       if (event.defaultPrevented || !viewer || !from) return;
       // Another Design's canvas may be mounted beside this one, or behind it.
       if (from.closest(".design-viewer") !== viewer) return;
-      if (viewer.closest("[inert], [hidden]")) return;
+      if (unseen || viewer.closest("[inert], [hidden]")) return;
       if (from.closest("textarea, input, [data-box-part]")) return;
       event.preventDefault();
       void sendAll();
     };
     document.addEventListener("keydown", keys);
     return () => document.removeEventListener("keydown", keys);
-  }, [sendAll, viewer]);
+  }, [sendAll, viewer, unseen]);
   const changes = useChangesLine(viewer);
   // One line says what happened: the first with something to say, and what needs the
   // person before what can wait. A ticket writes its line as a hook in its own folder
