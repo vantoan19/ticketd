@@ -584,7 +584,10 @@ fn a_repeated_send_compares_the_original_choices_after_take_over_and_claim() {
 
 #[test]
 fn the_access_list_keeps_records_and_desktop_metadata_as_they_were_at_send() {
-    use ticketd_core::{ChatLink, ChatLinkKind, HandoverTerminal};
+    use ticketd_core::{
+        ChatLink, ChatLinkKind, HandoverDesktopAccess, HandoverTerminal,
+        terminal_ipc::TerminalOwner,
+    };
 
     let mut f = fixture();
     let plan = f.workspace.create_plan("Retry rollout").unwrap();
@@ -595,13 +598,22 @@ fn the_access_list_keeps_records_and_desktop_metadata_as_they_were_at_send() {
     f.workspace
         .set_chat_link(&f.chat, linked.clone(), true)
         .unwrap();
+    let observed = HandoverDesktopAccess {
+        terminal_observations: Some(vec![(
+            TerminalOwner::Plan {
+                id: plan.id.clone(),
+            },
+            HandoverTerminal {
+                id: "terminal".to_owned(),
+                title: "Planning terminal".to_owned(),
+                shell_name: "sh".to_owned(),
+                running: true,
+            },
+        )]),
+        ..HandoverDesktopAccess::default()
+    };
     let mut sent = message(&f, "one");
-    sent.desktop_access.terminals = Some(vec![HandoverTerminal {
-        id: "terminal".to_owned(),
-        title: "Planning terminal".to_owned(),
-        shell_name: "sh".to_owned(),
-        running: true,
-    }]);
+    sent.desktop_access = observed.clone();
     let id = f.workspace.send_chat_handover(&sent).unwrap().id;
     f.workspace.set_chat_link(&f.chat, linked, false).unwrap();
 
@@ -619,16 +631,42 @@ fn the_access_list_keeps_records_and_desktop_metadata_as_they_were_at_send() {
     f.workspace
         .hold_chat_handover(&id, HandoverWait::Stopped, None)
         .unwrap();
-    let waiting = f.workspace.start_chat_handover(&id).unwrap();
+    let unavailable = f.workspace.start_chat_handover(&id).unwrap();
+    assert_eq!(unavailable.waits, Some(HandoverWait::Changed));
+    assert!(
+        unavailable
+            .refusal
+            .unwrap()
+            .contains("Terminal access could not be checked")
+    );
+
+    // The Plan terminal still exists. The Chat loses access when its link is removed.
+    let waiting = f
+        .workspace
+        .start_chat_handover_with_access(
+            &id,
+            unavailable.wait_revision.as_deref(),
+            observed.clone(),
+        )
+        .unwrap();
     assert_eq!(waiting.waits, Some(HandoverWait::Changed));
+    let notice = waiting.refusal.as_deref().unwrap();
+    assert!(
+        notice.contains("linked records") && notice.contains("terminal access"),
+        "{notice}"
+    );
     let (_, snapshot) = reopened.chat_handover_sent_details(&id).unwrap();
     assert_eq!(snapshot.unwrap().records[0].id, plan.id);
 
-    start_reviewed(&mut f.workspace, &id);
+    let started = f
+        .workspace
+        .start_chat_handover_with_access(&id, waiting.wait_revision.as_deref(), observed)
+        .unwrap();
+    assert!(started.waits.is_none(), "{started:?}");
     let (_, snapshot) = reopened.chat_handover_sent_details(&id).unwrap();
     let snapshot = snapshot.unwrap();
     assert!(snapshot.records.is_empty());
-    assert!(snapshot.desktop.terminals.is_none());
+    assert!(snapshot.desktop.terminals.unwrap().is_empty());
 }
 
 #[test]
