@@ -23,6 +23,7 @@ import {
   captureChatAttachment,
   NO_ATTACHMENTS,
 } from "@/features/chats/composer-attachments";
+import { ChatRequestsContext } from "@/features/chats/chat-contexts";
 import { ComposerDraft } from "@/features/chats/drafts";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { ComposerDesignComments } from "./comments/ComposerDesignComments";
@@ -717,6 +718,39 @@ describe("comments on a Design", () => {
       expect(document.querySelectorAll('[role="menu"]')).toHaveLength(1),
     );
     screen.getByText("Chats about Checkout");
+  });
+
+  it("opens the chosen Chat from the end of the field's list", async () => {
+    backend();
+    mocked = true;
+    const requestChat = vi.fn();
+    render(
+      <TestReads>
+        <ChatClientContext.Provider value={chats}>
+          <ChatRequestsContext.Provider value={{ requestChat } as never}>
+            <PreviewDiscussionContext.Provider
+              value={{ onFacts: vi.fn(), marks: marks() }}
+            >
+              <DesignViewer artifactId="a" versionId="v" member="index.html" />
+            </PreviewDiscussionContext.Provider>
+          </ChatRequestsContext.Provider>
+        </ChatClientContext.Provider>
+      </TestReads>,
+    );
+
+    fireEvent.keyDown(
+      await screen.findByRole("button", { name: /^Sending to Bag page/ }),
+      { key: "Enter" },
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Open the Chat" }),
+    );
+
+    expect(requestChat).toHaveBeenCalledWith({
+      kind: "open",
+      chatId: "maker",
+      retention: "active",
+    });
   });
 
   it("sends every waiting comment together, but no note", async () => {

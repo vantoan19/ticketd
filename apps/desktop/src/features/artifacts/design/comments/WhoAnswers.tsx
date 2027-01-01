@@ -1,5 +1,5 @@
 /** The one list of who answers, for the field and for a comment's box. */
-import { Fragment } from "react";
+import { Fragment, useContext } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { AgentFace } from "@/features/agents/AgentFace";
 import { HarnessMark } from "@/features/chats/HarnessMark";
+import { ChatRequestsContext } from "@/features/chats/chat-contexts";
 import type { Answerer } from "@/lib/api/design-requests";
 import { Check, ChevronDown } from "@/lib/icons";
 import { useAgentNamed } from "./use-agent-named";
@@ -36,6 +37,17 @@ export function AnswererMark({
   );
 }
 
+/** A Personal Agent is listed with her handle. */
+function AnswererName({ name, agentId }: Named) {
+  const agent = useAgentNamed(name, agentId);
+  return <span>{agent ? `${agent.name} · @${agent.handle}` : name}</span>;
+}
+type Named = { name: string; agentId: string | null };
+
+/** Those who cannot answer now stand last. */
+const answering = (rows: Answerer[]) =>
+  [...rows].sort((a, b) => Number(!!a.off) - Number(!!b.off));
+
 export function WhoAnswers({
   send,
   note,
@@ -46,13 +58,16 @@ export function WhoAnswers({
 }) {
   const { row, found, choose } = send;
   const inBox = !!note;
+  const requests = useContext(ChatRequestsContext);
+  // Only a Chat that is chosen can be opened.
+  const chatId = row?.value.startsWith("chat:") ? row.value.slice(5) : null;
   const list = found?.list ?? [];
   const groups: [string, Answerer[]][] = [
     [
       `Chats about ${send.name ?? "this Design"}`,
-      list.filter((each) => each.kind === "chat"),
+      answering(list.filter((each) => each.kind === "chat")),
     ],
-    ["New Chat", list.filter((each) => each.kind !== "chat")],
+    ["New Chat", answering(list.filter((each) => each.kind !== "chat"))],
   ];
   const name = note?.checked ? "Only a note" : (row?.name ?? "Who answers");
   return (
@@ -115,7 +130,7 @@ export function WhoAnswers({
                       name={each.name}
                     />
                     <span className="design-who-row">
-                      <span>{each.name}</span>
+                      <AnswererName name={each.name} agentId={each.agent_id} />
                       {(each.off ?? each.about) && (
                         <small>{each.off ?? each.about}</small>
                       )}
@@ -127,6 +142,23 @@ export function WhoAnswers({
                 ))}
               </Fragment>
             ),
+        )}
+        {!note && requests && chatId && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onSelect={() =>
+                requests.requestChat({
+                  kind: "open",
+                  chatId,
+                  retention: "active",
+                })
+              }
+            >
+              <DesktopIcon name="MessageSquareText" size={14} />
+              Open the Chat
+            </DropdownMenuItem>
+          </>
         )}
         {note && (
           <>
