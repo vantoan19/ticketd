@@ -1041,6 +1041,53 @@ test("a steer starts a new segment that continues the turn", () => {
   ]);
 });
 
+test.each([
+  { path: "src/dates.ts", folder: null, expected: "1 failed, then passed" },
+  {
+    path: "src/dates.test.ts",
+    folder: null,
+    expected: "1 failed, then passed after a test changed",
+  },
+  { path: "src/dates.test.ts", folder: "other-checkout", expected: "1 failed" },
+])(
+  "a retry after editing $path in folder $folder reports $expected",
+  ({ path, folder, expected }) => {
+    const [turn] = turnsOf(
+      turns(
+        [
+          you("u1", at),
+          timing("completed", "2026-11-10T10:02:13Z"),
+          did("s1", ran("npm test", "failed")),
+          did("s2", { kind: "edit", target: path, targets: [{ text: path }] }),
+          did("s3", { ...ran("npm test", "done"), folder }),
+        ],
+        idle,
+      ),
+    );
+    expect(turn?.label).toBe(`Worked for 2m 13s · ${expected}`);
+  },
+);
+
+test("a successful retry after a steer settles the same Turn's earlier failure", () => {
+  const segments = turnsOf(
+    turns(
+      [
+        you("u1", at),
+        timing("completed", "2026-11-10T10:02:13Z"),
+        did("s1", ran("npm test", "failed")),
+        you("u2", "2026-11-10T10:01:25Z", true),
+        did("s2", ran("npm test", "done")),
+      ],
+      idle,
+    ),
+  );
+  expect(segments[0]?.label).toBe("Worked for 1m 25s · 1 failed, then passed");
+  expect(segments[0]?.checks).toBeUndefined();
+  expect(segments[1]?.checks?.checks.map(({ status }) => status)).toEqual([
+    "Passed",
+  ]);
+});
+
 test("each segment's receipt says its own changes, with none said in two", () => {
   const status = (from: string, to: string) => ({
     kind: "status" as const,

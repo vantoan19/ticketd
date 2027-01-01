@@ -157,6 +157,7 @@ import {
   PlanCard,
   ReasoningRow,
 } from "@/features/chats/TurnReports";
+import { TurnChecks } from "@/features/chats/TurnChecks";
 import {
   binarySize,
   canPickHistoryMessage,
@@ -1354,13 +1355,15 @@ export const StepRow = memo(function StepRow({
   harness,
   decision,
   live,
+  check,
 }: {
   step: ViewStep;
   harness: string;
   decision?: string | undefined;
   live: boolean;
+  check?: { result: string; failed: boolean };
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(check?.failed ?? false);
   const reading = useReading();
   const id = useId();
   const described = useId();
@@ -1388,7 +1391,7 @@ export const StepRow = memo(function StepRow({
     folderPath,
     preview: openFile,
   } = useContext(ChatFilesContext);
-  const words = stepWords(namedStep, useRecordName(), folderPath);
+  const words = stepWords(namedStep, useRecordName(), folderPath, check);
   const running = live && step.state === "running";
   // MOTION-8: a step that finishes in view starts at its running verb's width,
   // then eases to its own, so the name after it neither jumps nor leaves a gap.
@@ -1414,7 +1417,7 @@ export const StepRow = memo(function StepRow({
   const [failure, setFailure] = useState("");
   // The first step of the item that started a background task carries its badge.
   const task = useStepTask(
-    step.sourceKeys?.[0]?.endsWith(":0") ? step.toolId : undefined,
+    !check && step.sourceKeys?.[0]?.endsWith(":0") ? step.toolId : undefined,
   );
   const detail =
     !task &&
@@ -1444,8 +1447,10 @@ export const StepRow = memo(function StepRow({
     : call
       ? TICKETD_ICONS[call.verb]
       : STEP_ICONS[step.explored ? "read" : step.kind];
-  const anchor = anchorGroup("step", step.sourceKeys ?? []);
-  const failed = step.state === "failed" && !connectorProblem(step);
+  const anchor = check ? undefined : anchorGroup("step", step.sourceKeys ?? []);
+  const failed =
+    check?.failed ??
+    (step.state === "failed" && !step.retry && !connectorProblem(step));
   const line = (
     <RowLine
       line={
@@ -1523,6 +1528,11 @@ export const StepRow = memo(function StepRow({
           </span>
           <span
             data-outcome={words.suffix.outcome ? "" : undefined}
+            data-test-changed={
+              !check && step.retry?.endsWith("after a test changed")
+                ? ""
+                : undefined
+            }
             className={words.suffix.diffstat ? "chat-file-counts" : undefined}
           >
             {words.suffix.text}
@@ -1565,7 +1575,7 @@ export const StepRow = memo(function StepRow({
       }
       data-step-failed={failed ? "" : undefined}
       {...anchor}
-      data-chat-search={step.sourceKeys?.[0]}
+      data-chat-search={check ? undefined : step.sourceKeys?.[0]}
       data-running={running ? "" : undefined}
       aria-expanded={open}
       aria-controls={open ? id : undefined}
@@ -1590,7 +1600,7 @@ export const StepRow = memo(function StepRow({
       data-connector-step={call?.connector ? "" : undefined}
       data-step-failed={failed ? "" : undefined}
       {...anchor}
-      data-chat-search={step.sourceKeys?.[0]}
+      data-chat-search={check ? undefined : step.sourceKeys?.[0]}
       data-running={running ? "" : undefined}
       // A row carrying a decision takes focus, so its tooltip shows from the keyboard.
       tabIndex={decision ? 0 : undefined}
@@ -1918,6 +1928,19 @@ const Row = memo(function Row({
  * Then it folds to one muted row, which opens to its steps. A stretch that was
  * already done when it first showed starts folded; the person's own toggle wins.
  */
+function FoldWords({ words }: { words: string }) {
+  return words.split(" · ").map((part, index) => (
+    <Fragment key={index}>
+      {index > 0 && " · "}
+      {part.endsWith("after a test changed") ? (
+        <span data-test-changed="">{part}</span>
+      ) : (
+        part
+      )}
+    </Fragment>
+  ));
+}
+
 const StretchView = memo(function StretchView({
   stretch,
   chatId,
@@ -2085,7 +2108,9 @@ const StretchView = memo(function StretchView({
           aria-label={label}
           onClick={toggle}
         >
-          <span>{summary}</span>
+          <span>
+            <FoldWords words={summary ?? ""} />
+          </span>
           {failures && <span className="chat-turn-failed"> · {failures}</span>}
           {open ? (
             <ChevronDown size={14} aria-hidden />
@@ -2509,6 +2534,18 @@ const TurnView = memo(function TurnView({
   );
   const settledChanges = (
     <>
+      <TurnChecks
+        turn={turn}
+        renderCheck={(step, result, failed) => (
+          <StepRow
+            key={step.sourceKeys?.[0]}
+            step={step}
+            harness={harness}
+            live={false}
+            check={{ result, failed }}
+          />
+        )}
+      />
       {!turn.live &&
         turn.files &&
         turn.files.state !== "running" &&
@@ -2681,7 +2718,7 @@ const TurnView = memo(function TurnView({
       {showMainBase && (
         <>
           {" · "}
-          {mainSummaryBase}
+          <FoldWords words={mainSummaryBase} />
         </>
       )}
       {!summaryOnly && stepCount > 0 && (
@@ -2709,7 +2746,7 @@ const TurnView = memo(function TurnView({
     </span>
   ) : (
     <span>
-      {turn.label}
+      <FoldWords words={turn.label} />
       {stepCount > 0 && (
         <span aria-hidden>
           {" · "}
@@ -2796,7 +2833,9 @@ const TurnView = memo(function TurnView({
                 >
                   {showsDescription && !open ? (
                     <>
-                      <span>{summaryDescription}</span>
+                      <span>
+                        <FoldWords words={summaryDescription ?? ""} />
+                      </span>
                       {failedLabel && (
                         <span className="chat-turn-failed">{failedLabel}</span>
                       )}

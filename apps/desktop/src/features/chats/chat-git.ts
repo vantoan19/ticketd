@@ -548,7 +548,7 @@ const DIRECTORY_ARGUMENTS = new Set([
 ]);
 
 /** Attribute direct checks whose status and working folder are known. */
-function checkCommandLabel(command: string): string | null {
+export function checkCommandLabel(command: string): string | null {
   if (/[|;&\r\n`$<>]/.test(command)) return null;
   const args = tokenizeShellArgs(command);
   if (

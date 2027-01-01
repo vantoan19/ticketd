@@ -25,6 +25,12 @@ import { changeHeld, changePending } from "@/features/chats/composer-settings";
 import { needsYou } from "@/features/chats/chat-status";
 import { scopeIsPath } from "@/features/chats/scope-path";
 import {
+  retryWords,
+  stepRetries,
+  turnChecks,
+  type Retry,
+} from "@/features/chats/turn-checks";
+import {
   count,
   exploredCounts,
   stretchesOf,
@@ -294,6 +300,7 @@ export type ViewStep = Step & {
   toolId?: string;
   turnId?: string | null;
   owner?: string | null;
+  retry?: Retry;
 };
 
 /** A line count, with a comma from 1,000 up. */
@@ -388,6 +395,7 @@ export function stepWords(
   step: ViewStep,
   name: RecordName = () => undefined,
   chatFolder?: string,
+  check?: { result: string; failed: boolean },
 ): StepWords {
   const state = step.state ?? "done";
   const targets = step.targets ?? [];
@@ -490,27 +498,30 @@ export function stepWords(
         },
       );
   }
-  const suffix =
-    state === "failed" && step.timed_out
-      ? { text: "Timed out", outcome: true }
-      : state in OUTCOME_WORDS
-        ? {
-            text:
-              connectorProblem(step)?.outcome ??
-              OUTCOME_WORDS[state as keyof typeof OUTCOME_WORDS],
-            outcome: true,
-          }
-        : state === "done" && step.no_matches
-          ? { text: "No matches", outcome: false }
-          : state === "done" &&
-              step.added_lines != null &&
-              step.removed_lines != null
-            ? {
-                text: `${omitted ? "At least " : ""}${diffstat(step.added_lines, step.removed_lines)}`,
-                outcome: false,
-                diffstat: true,
-              }
-            : undefined;
+  const suffix = check
+    ? { text: check.result, outcome: check.failed }
+    : step.retry && step.retry !== "failed"
+      ? { text: `Failed, then ${step.retry}`, outcome: false }
+      : state === "failed" && step.timed_out
+        ? { text: "Timed out", outcome: true }
+        : state in OUTCOME_WORDS
+          ? {
+              text:
+                connectorProblem(step)?.outcome ??
+                OUTCOME_WORDS[state as keyof typeof OUTCOME_WORDS],
+              outcome: true,
+            }
+          : state === "done" && step.no_matches
+            ? { text: "No matches", outcome: false }
+            : state === "done" &&
+                step.added_lines != null &&
+                step.removed_lines != null
+              ? {
+                  text: `${omitted ? "At least " : ""}${diffstat(step.added_lines, step.removed_lines)}`,
+                  outcome: false,
+                  diffstat: true,
+                }
+              : undefined;
   const words = partsText(parts);
   const spoken = suffix?.diffstat
     ? omitted
@@ -579,6 +590,8 @@ export function mergeSteps(steps: ViewStep[]): ViewStep[] {
           last.kind === step.kind &&
           (last.variant ?? null) === (step.variant ?? null) &&
           (last.state ?? "done") === (step.state ?? "done") &&
+          !last.retry &&
+          !step.retry &&
           // A different outcome word ("No matches") keeps its own row.
           Boolean(last.no_matches) === Boolean(step.no_matches) &&
           Boolean(last.timed_out) === Boolean(step.timed_out)));
@@ -748,6 +761,8 @@ export type Turn = {
   files?: ItemOf<"files">;
   /** The turn ran commands that edited files the files row cannot list. */
   commandEdits?: boolean;
+  /** Latest observed checks, after the last segment of the Turn. */
+  checks?: ReturnType<typeof turnChecks>;
   /** Every item the turn holds, for the reading position. */
   ids: string[];
 };
@@ -904,6 +919,30 @@ function mergeResponses(first: ViewResponse, next: ViewResponse): ViewResponse {
   };
 }
 
+function projectedSteps(
+  item: ItemOf<"steps">,
+  running: Step["state"],
+  retries?: ReadonlyMap<string, Retry>,
+): ViewStep[] {
+  return item.steps.flatMap((original, index) => {
+    // The dock holds a step waiting on its approval until decided.
+    if (original.awaiting && original.state === "running") return [];
+    const key = `${item.id}:${index}`;
+    const retry = retries?.get(key);
+    return [
+      {
+        ...original,
+        ...(original.state === "running" && { state: running }),
+        sourceKeys: [key],
+        toolId: item.id,
+        turnId: item.turn_id ?? null,
+        owner: item.owner ?? null,
+        ...(retry && { retry }),
+      },
+    ];
+  });
+}
+
 /**
  * A turn's rows in order, and every step as it now reads. Steps merge across the
  * items they arrived in. `running` is what a step still running reads as: running,
@@ -913,9 +952,10 @@ function rowsOf(
   members: TranscriptItem[],
   running: Step["state"],
   launched: ReadonlySet<string> = new Set(),
+  retries = stepRetries(members),
 ) {
   const rows: (TurnRow | DraftResponse)[] = [];
-  const all: Step[] = [];
+  const all: ViewStep[] = [];
   // What the turn's records row says: the host's net list, from the turn's last
   // records item (it holds the whole turn's).
   let net: RecordChange[] | undefined;
@@ -932,33 +972,20 @@ function rowsOf(
   };
   for (const item of members) {
     if (item.kind === "steps") {
-      item.steps.forEach((original, index) => {
-        // The dock holds a step waiting on its approval; it has no row until decided.
-        if (original.awaiting && original.state === "running") return;
-        const step =
-          original.state === "running" && running !== "running"
-            ? { ...original, state: running }
-            : original;
+      for (const step of projectedSteps(item, running, retries)) {
+        const key = step.sourceKeys![0]!;
         all.push(step);
-        const key = `${item.id}:${index}`;
-        const view: ViewStep = {
-          ...step,
-          sourceKeys: [key],
-          toolId: item.id,
-          turnId: item.turn_id ?? null,
-          owner: item.owner ?? null,
-        };
         // The step that started a background task keeps its own row, and its badge.
         // ... and nothing merges into it afterwards.
-        const launching = index === 0 && launched.has(item.id);
+        const launching = key === `${item.id}:0` && launched.has(item.id);
         if (launching || sealed) flush();
         sealed = launching;
         if (step.decision) {
           // A step the person decided about stands alone, so its tooltip is its own.
           flush();
-          rows.push({ kind: "step", key, step: view, decision: step.decision });
-        } else steps.push(view);
-      });
+          rows.push({ kind: "step", key, step, decision: step.decision });
+        } else steps.push(step);
+      }
       continue;
     }
     flush();
@@ -1223,6 +1250,15 @@ export function turns(
   const live =
     (chat.activity === "working" || chat.activity === "waiting") &&
     chat.turn_running !== false;
+  // Steers split the display, while attempts and results belong to the Turn.
+  const histories = new Map<string, TranscriptItem[]>();
+  for (const part of parts) {
+    if ("kind" in part || !part.turnId || !(part.until || part.steer)) continue;
+    const history = histories.get(part.turnId) ?? [];
+    for (const item of part.members) history.push(item);
+    histories.set(part.turnId, history);
+  }
+  const sharedRetries = new Map<TranscriptItem[], ReadonlyMap<string, Retry>>();
   const built = parts.flatMap((part): TranscriptPart[] => {
     if ("kind" in part) return [part];
     const first = part.members[0];
@@ -1245,9 +1281,11 @@ export function turns(
     // A segment a steer ended folds while its turn goes on.
     const ongoing = active && !part.until;
     const unconfirmed = ongoing && unconfirmedStop;
+    const history = part.turnId ? histories.get(part.turnId) : undefined;
     // An unchanged segment keeps its Turn object, so its view is not drawn again.
     const inputs: TurnInputs = {
       members: part.members,
+      history,
       timing,
       active,
       unconfirmedStop,
@@ -1274,10 +1312,21 @@ export function turns(
     const cached = builtTurns.get(first);
     if (cached && sameInputs(cached.inputs, inputs))
       return [...startedBy, { kind: "turn", turn: cached.turn }];
+    let retries = history ? sharedRetries.get(history) : undefined;
+    if (history && !retries) {
+      retries = stepRetries(history);
+      sharedRetries.set(history, retries);
+    }
+    const running = !active
+      ? "not_finished"
+      : unconfirmedStop
+        ? "unknown"
+        : "running";
     const { rows, steps, net } = rowsOf(
       part.members,
-      !active ? "not_finished" : unconfirmedStop ? "unknown" : "running",
+      running,
       launched,
+      retries,
     );
     const marker = lastOf(
       part.members,
@@ -1295,6 +1344,23 @@ export function turns(
       (item): item is ItemOf<"files"> =>
         item.kind === "files" && item.state === "ended",
     );
+    const checkReport =
+      !part.until && (!ongoing || unconfirmed)
+        ? turnChecks(
+            history
+              ? history.flatMap((item) =>
+                  item.kind === "steps" ? projectedSteps(item, running) : [],
+                )
+              : steps,
+            history
+              ? history.flatMap((item) =>
+                  item.kind === "files" && item.state === "ended"
+                    ? item.files
+                    : [],
+                )
+              : (files?.files ?? []),
+          )
+        : undefined;
     const commandEdits = steps.some(
       (step) =>
         Boolean(step.command) &&
@@ -1343,11 +1409,12 @@ export function turns(
       if (state === "failed" && words === TURN_WORDS.failed) return [];
       if (state === "unknown" && unconfirmed) return [];
       const n = steps.filter(
-        (step) => step.state === state && !connectorProblem(step),
+        (step) =>
+          step.state === state && !step.retry && !connectorProblem(step),
       ).length;
       return n ? [`${n} ${word}`] : [];
     });
-    counts.push(...connectorProblemCounts(steps));
+    counts.push(...connectorProblemCounts(steps), ...retryWords(steps));
     const summaryCounts = counts.filter((text) => !text.endsWith(" failed"));
     const timed =
       started !== undefined && ended !== undefined && ended >= started;
@@ -1387,6 +1454,7 @@ export function turns(
       ...(marker && { marker }),
       ...(plan && planUnfinished(plan) && { plan }),
       ...(files && { files, commandEdits }),
+      ...(checkReport && { checks: checkReport }),
       ids: part.members.map((item) => item.id),
     };
     builtTurns.set(first, { inputs, turn });
@@ -1501,6 +1569,7 @@ function sayHowItEnded(
 /** What a segment's Turn is built from; the same inputs build the same Turn. */
 type TurnInputs = {
   members: TranscriptItem[];
+  history: TranscriptItem[] | undefined;
   timing: ItemOf<"turn"> | undefined;
   active: boolean;
   unconfirmedStop: boolean;
@@ -1523,6 +1592,8 @@ const sameInputs = (a: TurnInputs, b: TurnInputs) =>
   a.agent === b.agent &&
   a.launched.size === b.launched.size &&
   [...a.launched].every((id) => b.launched.has(id)) &&
+  a.history?.length === b.history?.length &&
+  (a.history?.every((item, index) => item === b.history?.[index]) ?? true) &&
   a.members.length === b.members.length &&
   a.members.every((item, index) => item === b.members[index]);
 

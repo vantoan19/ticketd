@@ -91,6 +91,124 @@ async function open(chat: MockChat) {
   return client;
 }
 
+test("Turn results keep the latest outcome of each check and open its output", async () => {
+  await open({
+    chat: chatState({ id: "latest-checks", title: "Check the dates" }),
+    items: [
+      you,
+      {
+        id: "first-test",
+        at,
+        kind: "steps",
+        steps: [
+          {
+            kind: "run",
+            target: "npm test",
+            command: "npm test",
+            state: "done",
+          },
+        ],
+      },
+      {
+        id: "last-test",
+        at,
+        kind: "steps",
+        steps: [
+          {
+            kind: "run",
+            target: "npm test",
+            command: "npm test",
+            state: "failed",
+            output: "The dates test still fails.",
+          },
+        ],
+      },
+      {
+        id: "types",
+        at,
+        kind: "steps",
+        steps: [
+          {
+            kind: "run",
+            target: "npm run typecheck",
+            command: "npm run typecheck",
+            state: "done",
+          },
+        ],
+      },
+      reply,
+    ],
+  });
+  const results = screen.getByRole("group", { name: "Turn results" });
+  fireEvent.click(
+    within(results).getByRole("button", { name: /1 of 2 checks failed/ }),
+  );
+  expect(within(results).getByText("The dates test still fails.")).toBeTruthy();
+  expect(
+    within(results).getByRole("button", { name: /npm run typecheck, Passed/ }),
+  ).toBeTruthy();
+});
+
+test.each([true, false])(
+  "after Stop the Turn results show which changes went unchecked (check ran: %s)",
+  async (ranCheck) => {
+    await open({
+      chat: chatState({
+        id: "stop-checks",
+        title: "Stop the changes",
+        activity: "working",
+      }),
+      items: [
+        { ...you, turn_id: "turn-1" },
+        {
+          id: "work",
+          at,
+          kind: "steps",
+          turn_id: "turn-1",
+          steps: [
+            ...(ranCheck
+              ? [
+                  {
+                    kind: "run" as const,
+                    target: "npm test",
+                    command: "npm test",
+                    state: "done" as const,
+                  },
+                ]
+              : []),
+            {
+              kind: "edit",
+              target: "dates.ts",
+              targets: [{ text: "dates.ts" }],
+              state: "done",
+            },
+            {
+              kind: "edit",
+              target: "dates.ts",
+              targets: [{ text: "dates.ts" }],
+              state: "done",
+            },
+          ],
+        },
+      ],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Stop", exact: true }));
+    await screen.findByText("You stopped this turn. Edits already made are kept.");
+    const results = within(
+      await screen.findByRole("group", { name: "Turn results" }),
+    );
+    if (ranCheck) {
+      expect(
+        await results.findByRole("button", {
+          name: /Check passed.*1 file changed since/,
+        }),
+      ).toBeTruthy();
+    } else {
+      expect(await results.findByText("No checks ran")).toBeTruthy();
+    }
+  },
+);
+
 test("reasoning reads how long it took and opens its text; one without text leaves", async () => {
   await open({
     chat: chatState({ id: "reasoning-fold", title: "Limiter" }),
