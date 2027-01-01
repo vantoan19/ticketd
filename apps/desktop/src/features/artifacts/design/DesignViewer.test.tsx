@@ -304,7 +304,8 @@ describe("a Design on its canvas", () => {
       await waitFor(() =>
         expect(screen.getAllByText(sentence).length).toBeGreaterThan(0),
       );
-      await wait(1);
+      // Time for a page to be started, were one to be.
+      await act(() => new Promise((done) => setTimeout(done, 50)));
       expect(pages()).toEqual([]);
     },
   );
