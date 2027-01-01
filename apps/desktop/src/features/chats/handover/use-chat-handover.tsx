@@ -1,5 +1,11 @@
 /** Everything an open Chat shows and does while its next message changes hands. */
-import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import {
+  useEffect,
+  useRef,
+  useSyncExternalStore,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -80,6 +86,15 @@ export function useChatHandover({
   const destination = useHandoverPick(id);
   const pick = editing || held ? null : destination.pick;
   const running = turnRuns(chat);
+  // What the box holds that only an ordinary send can carry.
+  const uncarried = useSyncExternalStore(draft.subscribe, () => {
+    const { notes, queueEdits } = draft.snapshot();
+    if (notes.length)
+      return "Notes can’t go with a handoff. Send or remove them first.";
+    if (queueEdits.length)
+      return "Send your edited queued message first, then hand off.";
+    return undefined;
+  });
 
   // Choosing somebody puts the cursor in the box; changing their settings does not.
   const pickedTo = pick?.to;
@@ -117,26 +132,28 @@ export function useChatHandover({
   let line: ReactNode = null;
   if (pick) {
     const { needs, blocker, over = 0 } = preview ?? {};
-    const stuck = Boolean(needs || blocker || over || failure);
+    const stuck = Boolean(uncarried || needs || blocker || over || failure);
     const name = nextName(pick.from, pick.to);
-    const sentence = failure
-      ? describeFailure(failure, `hand off to ${name}`).sentence
-      : (needs?.title ??
-        blocker?.sentence ??
-        lineWords({
-          from: pick.from,
-          to: pick.to,
-          running,
-          guest:
-            running &&
-            Boolean(
-              answering &&
-              pick.from.agent &&
-              answering.id !== pick.from.agent.id,
-            ),
-          restartAt: chat.continue_at,
-          over,
-        }));
+    const sentence =
+      uncarried ??
+      (failure
+        ? describeFailure(failure, `hand off to ${name}`).sentence
+        : (needs?.title ??
+          blocker?.sentence ??
+          lineWords({
+            from: pick.from,
+            to: pick.to,
+            running,
+            guest:
+              running &&
+              Boolean(
+                answering &&
+                pick.from.agent &&
+                answering.id !== pick.from.agent.id,
+              ),
+            restartAt: chat.continue_at,
+            over,
+          })));
     const notes = preview?.notes.length
       ? preview.notes
       : preview?.returning
@@ -152,7 +169,7 @@ export function useChatHandover({
         notes={notes}
         stuck={stuck}
         fix={
-          needs ? (
+          needs && !uncarried ? (
             <SignInButton chatId={id} harnessId={pick.to.harness.id} />
           ) : undefined
         }
@@ -307,7 +324,11 @@ export function useChatHandover({
     const typed = text.trim() !== "" || hasAttachments;
     if (pick) {
       const stuck = Boolean(
-        preview?.needs || preview?.blocker || preview?.over || failure,
+        uncarried ||
+        preview?.needs ||
+        preview?.blocker ||
+        preview?.over ||
+        failure,
       );
       const enabled = typed && !stuck;
       return running

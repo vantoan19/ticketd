@@ -31,6 +31,7 @@ import {
   createMockChatClient,
   type MockChat,
 } from "@/features/chats/mock-client";
+import { pickHandover } from "@/features/chats/handover/use-handover";
 import { clearQuoteDrafts } from "@/features/chats/quotes";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { closeBackLayer } from "@/lib/back-layers";
@@ -792,6 +793,43 @@ test("Maximize hides center stream with inert, shares live draft in floating com
   expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(
     "Draft before maximize + more",
   );
+});
+
+test("the small composer over a maximized inspector hands off as the main one does", async () => {
+  const user = userEvent.setup();
+  const { client } = setup(inspectorChat());
+  const sendHandover = vi.spyOn(client, "sendHandover");
+  const send = vi.spyOn(client, "send");
+  await openChat("Inspector conversation", 1600);
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  await user.click(
+    within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
+  );
+  const inspector = await screen.findByRole("complementary", { name: "Tabs" });
+  await user.click(
+    within(inspector).getByRole("button", { name: "Expand Tabs" }),
+  );
+  const choices = await client.handoverChoices!("chat-insp");
+  act(() =>
+    pickHandover(client, "chat-insp", choices.agents[0]!.to, choices.from),
+  );
+
+  const pill = within(
+    inspector.querySelector<HTMLElement>(".floating-composer-pill")!,
+  );
+  expect(await pill.findByText(/takes over with this message/)).toBeTruthy();
+  const box = pill.getByRole<HTMLTextAreaElement>("textbox");
+  fireEvent.change(box, { target: { value: "Check the retry." } });
+  fireEvent.keyDown(box, { key: "Enter" });
+
+  await waitFor(() => expect(sendHandover).toHaveBeenCalledTimes(1));
+  expect(sendHandover.mock.calls[0]![0]).toMatchObject({
+    text: "Check the retry.",
+    to: { agent_id: "mock-reviewer" },
+  });
+  expect(send).not.toHaveBeenCalled();
 });
 
 test.each([false, true])(
