@@ -111,6 +111,8 @@
   position: relative;
   width: 100%;
   height: 100%;
+  /* The focus ring over the page follows its corners. */
+  border-radius: var(--radius-tray);
 }
 .design-screen-page {
   position: relative;
