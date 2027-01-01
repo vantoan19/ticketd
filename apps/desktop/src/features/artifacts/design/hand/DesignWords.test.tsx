@@ -357,4 +357,23 @@ describe("fixing a word by hand", () => {
     );
     expect(field.value).toBe("Make it green");
   });
+
+  it("opens no box for the second click of a double-click that began outside", async () => {
+    backend();
+    await atScreen();
+    fireEvent.keyDown(
+      await screen.findByRole("button", { name: "More for Payment" }),
+      { key: "Enter" },
+    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Comment" }));
+    const surface = await screen.findByRole("application", {
+      name: /^Comment on Payment/,
+    });
+
+    fireEvent.pointerDown(surface, { button: 0 });
+    fireEvent.mouseDown(surface, { button: 0, detail: 2 });
+    fireEvent.pointerUp(surface, { button: 0 });
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
 });

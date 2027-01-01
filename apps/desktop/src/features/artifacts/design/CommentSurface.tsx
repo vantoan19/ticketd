@@ -59,6 +59,7 @@ export function CommentSurface({
   } | null>(null);
   // While a box is open its outline says which part; nothing else is named.
   const boxed = !!useContext(CommentsContext)?.open;
+  const presses = useRef(0);
   const bridge = useHtmlPreviewBridge(session, frame, {
     onElements: setElements,
   });
@@ -174,6 +175,7 @@ export function CommentSurface({
         if (event.button !== 0) return;
         if (event.currentTarget.closest("[data-space]")) return;
         event.stopPropagation();
+        presses.current += 1;
         // WebKit gives a pressed element no focus, and Escape ends a drag.
         event.currentTarget.focus({ preventScroll: true });
         event.currentTarget.setPointerCapture?.(event.pointerId);
@@ -181,6 +183,11 @@ export function CommentSurface({
           ...at(event),
           client: [event.clientX, event.clientY],
         };
+      }}
+      // A double-click on the screen's name opens it, and its second click lands
+      // here: it belongs to that press, not to a part of the page.
+      onMouseDown={(event) => {
+        if (event.detail > 1 && presses.current === 1) from.current = null;
       }}
       onPointerMove={(event) => {
         const to = at(event);
