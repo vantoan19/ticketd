@@ -715,6 +715,15 @@ async fn a_newer_current_version_keeps_both_and_the_person_chooses() {
     let ChangeCheck::ArtifactWaiting { attempt_id, .. } = desk.check() else {
         panic!("expected a waiting request, got {:?}", desk.check());
     };
+    // The choice is the person's: no session is told to go on, and none can.
+    let mut agent = Workspace::open(&desk.path).unwrap();
+    assert_eq!(agent.design_copy_reminder(&desk.chat).unwrap(), None);
+    agent.act_for_chat(&desk.chat).unwrap();
+    let refused = agent.continue_artifact_attempt(&attempt_id).unwrap_err();
+    assert!(
+        refused.to_string().contains("waits for the person"),
+        "{refused}"
+    );
     // The dialogs for a save that failed open on it, and their choice is the result.
     let chosen = desk
         .workspace()

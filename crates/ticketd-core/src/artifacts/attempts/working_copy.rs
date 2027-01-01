@@ -13,6 +13,7 @@ use std::{
 };
 
 use super::*;
+use crate::discussions::revisions;
 
 const PREFIX: &str = "design-";
 const RECORD: &str = ".copy.json";
@@ -925,6 +926,8 @@ impl Workspace {
             if attempt.chat_id.as_deref() != Some(chat_id)
                 || attempt.artifact_type != ArtifactType::Design
                 || attempt.done == 0
+                // The person decides about it; nobody else goes on with it.
+                || revisions::waits_on(&self.connection, &attempt.id)?
             {
                 continue;
             }
