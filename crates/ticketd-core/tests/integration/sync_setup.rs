@@ -4700,3 +4700,51 @@ fn an_idle_run_keeps_a_downloaded_file_downloaded_when_its_bytes_go_missing() {
 
     assert_eq!(version_state(&path), before);
 }
+
+#[test]
+fn advertising_the_reader_on_an_existing_sync_rewrites_only_the_device_list() {
+    let desks = desks();
+    let (mut workspace, reference, _) = desks.uploaded("Desk A");
+    let ticket = workspace.show_ticket(&reference).unwrap();
+    let key = RemoteKey::new(RemoteKind::Ticket, ticket.id);
+    let before = desks.file(&key);
+    let registry_key = RemoteKey::new(RemoteKind::Devices, "devices");
+    let (old_version, _) = desks.file(&registry_key);
+    let mut registry = registered(&desks);
+    for device in registry["devices"].as_object_mut().unwrap().values_mut() {
+        let device = device.as_object_mut().unwrap();
+        device.remove("reads");
+        device.insert(
+            "future_metadata".into(),
+            serde_json::json!({"preserve": true}),
+        );
+    }
+    desks
+        .remote
+        .write(
+            &desks.folder(),
+            &registry_key,
+            "devices.json",
+            Some(&old_version),
+            &mut Cursor::new(serde_json::to_vec(&registry).unwrap()),
+        )
+        .unwrap();
+
+    workspace.sync_now(&desks.remote).unwrap();
+    assert_eq!(desks.file(&key), before);
+    let updated = registered(&desks);
+    let device = updated["devices"]
+        .as_object()
+        .unwrap()
+        .values()
+        .next()
+        .unwrap();
+    assert_eq!(device["reads"], 25);
+    assert_eq!(
+        device["future_metadata"],
+        serde_json::json!({"preserve": true})
+    );
+    let advertised_version = desks.file(&registry_key).0;
+    workspace.sync_now(&desks.remote).unwrap();
+    assert_eq!(desks.file(&registry_key).0, advertised_version);
+}

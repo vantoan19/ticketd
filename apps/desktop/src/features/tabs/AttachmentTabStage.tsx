@@ -1,6 +1,12 @@
-import { useLayoutEffect, useRef } from "react";
+import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
+import { AttachmentHistory } from "@/features/attachments/AttachmentHistory";
+import {
+  CompareFileVersions,
+  FileCompareButton,
+  type FileVersionPair,
+} from "@/features/attachments/CompareFileVersions";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { HtmlStageCommands } from "@/features/attachments/HtmlStage";
 import { openHtmlFindShortcut } from "@/features/attachments/html-preview-keys";
@@ -12,7 +18,7 @@ import {
 } from "@/features/attachments/preview-actions";
 import { usePreview } from "@/features/attachments/use-attachment-preview";
 import { useHistoricalPreview } from "@/features/attachments/use-historical-preview";
-import { attachments } from "@/lib/api/attachments";
+import { attachments, type AttachmentRevision } from "@/lib/api/attachments";
 import { homeRelative, withoutVerbatim } from "@/lib/paths";
 import "@/features/attachments/attachment-preview.css";
 import type { OwnerTab } from "./owner-tabs";
@@ -28,20 +34,79 @@ export function AttachmentTabStage({
   const current = usePreview(tab.target, undefined, active, {
     currentRequired: false,
   });
-  const preview = useHistoricalPreview(current, current.pinned, active);
-  const { file, busy } = preview;
+  const [history, setHistory] = useState(false);
+  const [selection, setSelection] = useState<{
+    id: string;
+    revision: AttachmentRevision;
+  }>();
+  const [comparison, setComparison] = useState<{
+    id: string;
+    pair: FileVersionPair;
+    anchor: HTMLButtonElement;
+  }>();
+  const picked =
+    selection?.id === current.file?.id ? selection?.revision : undefined;
+  const historical =
+    picked?.current && !current.pinned ? undefined : (picked ?? current.pinned);
+  const preview = useHistoricalPreview(current, historical, active);
+  const comparing =
+    comparison?.id === current.file?.id ? comparison : undefined;
+  const comparedNow = useHistoricalPreview(
+    current,
+    comparing?.pair.now,
+    active,
+  );
+  const actionPreview = comparing ? comparedNow : preview;
+  const { file, busy } = actionPreview;
+  const managed =
+    current.file?.kind === "local_snapshot" && !current.file.uploaded_copy;
+  const root = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
+  const compareStage = useRef<HTMLDivElement>(null);
+  const historyButton = useRef<HTMLButtonElement>(null);
   const htmlCommands = useRef<HtmlStageCommands>(null);
   const dismissTextFind = useRef<() => boolean>(null);
+  const returnFocus = useRef<HTMLButtonElement | null>(null);
 
+  function closeComparison() {
+    if (!comparing) return;
+    returnFocus.current = comparing.anchor;
+    setComparison(undefined);
+  }
+  function closeHistory() {
+    setHistory(false);
+    historyButton.current?.focus({ preventScroll: true });
+  }
+  function dismissLayer() {
+    if (comparing) {
+      closeComparison();
+      return true;
+    }
+    if (htmlCommands.current?.handleEscape() || dismissTextFind.current?.())
+      return true;
+    if (!history) return false;
+    closeHistory();
+    return true;
+  }
+  const onInspectorEscape = useEffectEvent((event: Event) => {
+    if (dismissLayer()) event.preventDefault();
+  });
   useLayoutEffect(() => {
     if (!active) return;
-    const host = stage.current?.closest("[data-main-tabs-stage]");
-    const dismissReaderLayer = (event: Event) => {
-      if (htmlCommands.current?.handleEscape() || dismissTextFind.current?.()) {
-        event.preventDefault();
-      }
-    };
+    if (comparing) {
+      compareStage.current?.focus({ preventScroll: true });
+    } else if (returnFocus.current) {
+      const anchor = returnFocus.current;
+      returnFocus.current = null;
+      (anchor.isConnected ? anchor : historyButton.current)?.focus({
+        preventScroll: true,
+      });
+    }
+  }, [active, comparing]);
+  useLayoutEffect(() => {
+    if (!active) return;
+    const host = root.current?.closest("[data-main-tabs-stage]");
+    const dismissReaderLayer = (event: Event) => onInspectorEscape(event);
     host?.addEventListener("ticketd:inspector-escape", dismissReaderLayer);
     return () =>
       host?.removeEventListener("ticketd:inspector-escape", dismissReaderLayer);
@@ -50,10 +115,11 @@ export function AttachmentTabStage({
   return (
     <div
       className="main-tab-file-stage"
+      ref={root}
       onKeyDown={(event) => {
         if (event.defaultPrevented) return;
         if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-          if (htmlCommands.current?.handleEscape()) event.preventDefault();
+          if (dismissLayer()) event.preventDefault();
           return;
         }
         openHtmlFindShortcut(event, htmlCommands.current);
@@ -90,13 +156,28 @@ export function AttachmentTabStage({
             );
           })()}
           <div className="main-tab-file-actions">
+            {comparing ? (
+              <FileCompareButton pressed onClick={closeComparison} />
+            ) : (
+              managed && (
+                <Button
+                  ref={historyButton}
+                  variant="ghost"
+                  size="compact"
+                  aria-expanded={history}
+                  onClick={() => (history ? closeHistory() : setHistory(true))}
+                >
+                  History
+                </Button>
+              )
+            )}
             <Button
               type="button"
               variant="ghost"
               size="compact"
-              disabled={busy || openBlocked(preview) !== null}
+              disabled={busy || openBlocked(actionPreview) !== null}
               onClick={() =>
-                void preview.action("open the file", () =>
+                void actionPreview.action("open the file", () =>
                   attachments.open(file.id),
                 )
               }
@@ -107,38 +188,68 @@ export function AttachmentTabStage({
               type="button"
               variant="ghost"
               size="compact"
-              disabled={busy || storedBlocked(preview) !== null}
-              onClick={() => exportFile(preview, file)}
+              disabled={busy || storedBlocked(actionPreview) !== null}
+              onClick={() => exportFile(actionPreview, file)}
             >
               Export…
             </Button>
           </div>
         </div>
       )}
-      {preview.error && preview.info && !preview.awaited && (
-        <FailureState failure={preview.error} />
-      )}
-      <PreviewStage
-        stageRef={stage}
-        stageTabIndex={0}
-        preview={preview}
-        htmlStageCommands={htmlCommands}
-        dismissTextFind={dismissTextFind}
-        htmlPreviewActive={active}
-        onHtmlEscape={() => {
-          stage.current?.dispatchEvent(
-            new KeyboardEvent("keydown", {
-              key: "Escape",
-              bubbles: true,
-              cancelable: true,
-            }),
-          );
-        }}
-        renaming={false}
-        onReplace={undefined}
-        onRestoreBackup={undefined}
-        onChanged={undefined}
-      />
+      <div className="main-tab-file-body">
+        <div className="attachment-preview-main" hidden={Boolean(comparing)}>
+          {preview.error && preview.info && !preview.awaited && (
+            <FailureState failure={preview.error} />
+          )}
+          <PreviewStage
+            stageRef={stage}
+            stageTabIndex={0}
+            preview={preview}
+            htmlStageCommands={htmlCommands}
+            dismissTextFind={dismissTextFind}
+            htmlPreviewActive={active && !comparing}
+            onHtmlEscape={() => {
+              stage.current?.dispatchEvent(
+                new KeyboardEvent("keydown", {
+                  key: "Escape",
+                  bubbles: true,
+                  cancelable: true,
+                }),
+              );
+            }}
+            renaming={false}
+            onReplace={undefined}
+            onRestoreBackup={undefined}
+            onChanged={undefined}
+          />
+        </div>
+        {comparing && (
+          <CompareFileVersions
+            active={active}
+            preview={current}
+            pair={comparing.pair}
+            stageRef={compareStage}
+          />
+        )}
+        {managed && current.file && history && (
+          <div className="main-tab-file-history" hidden={Boolean(comparing)}>
+            <AttachmentHistory
+              key={current.file.id}
+              id={current.file.id}
+              attempt={current.attempt}
+              selected={historical?.id}
+              onSelect={(revision) => {
+                if (current.file)
+                  setSelection({ id: current.file.id, revision });
+              }}
+              onCompare={(pair, anchor) => {
+                if (current.file)
+                  setComparison({ id: current.file.id, pair, anchor });
+              }}
+            />
+          </div>
+        )}
+      </div>
     </div>
   );
 }

@@ -2230,10 +2230,11 @@ fn local_view(
     let Some(mut local) = find_record_with_vocab(connection, kind, id, vocab)? else {
         return Ok(None);
     };
-    if ticket_tags::collection(kind).is_some()
-        && let Some(base) = &stored.base
-    {
-        ticket_tags::project_local(connection, &mut local, base, vocab)?;
+    if let Some(base) = &stored.base {
+        local.retain_workflow_entries(base);
+        if ticket_tags::collection(kind).is_some() {
+            ticket_tags::project_local(connection, &mut local, base, vocab)?;
+        }
     }
     Ok(Some(match (&stored.applied, &stored.wanted) {
         (Some(applied), Some(wanted)) if ticket_tags::collection(kind).is_some() => {
@@ -2410,14 +2411,20 @@ fn with_header_comments(
 /// A failure that condemns one file, not the run: the file is skipped with a notice.
 fn is_file_fault(error: &Error) -> bool {
     match error {
-        Error::SyncFile(_) | Error::SyncFileIdentityCollision | Error::FixedInstructionsTitle => {
-            true
-        }
+        Error::SyncFile(_)
+        | Error::SyncFileFromNewer(_)
+        | Error::SyncFileIdentityCollision
+        | Error::FixedInstructionsTitle => true,
         Error::Database(rusqlite::Error::SqliteFailure(failure, _)) => {
             failure.code == rusqlite::ErrorCode::ConstraintViolation
         }
         _ => false,
     }
+}
+
+fn is_newer_file(error: &Error, file: &str) -> bool {
+    matches!(error, Error::SyncFileFromNewer(_))
+        || (matches!(error, Error::SyncFile(_)) && from_newer_version(file))
 }
 
 /// Whether another file than the one last synced still shares its history. One
@@ -2468,6 +2475,41 @@ fn replaced_revision(
     match remote.download(folder, key, before, &mut bytes) {
         Ok(()) => Ok(String::from_utf8(bytes).ok()),
         Err(RemoteError::NotFound) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn restore_newer_revision(
+    remote: &dyn RemoteStorage,
+    folder: &str,
+    uploaded: &RemoteFile,
+    root: &str,
+) -> Result<RemoteFile, Error> {
+    match remote.write(
+        folder,
+        &uploaded.key,
+        &uploaded.name,
+        Some(&uploaded.version),
+        &mut Cursor::new(root.as_bytes()),
+    ) {
+        Ok(restored) => Ok(restored),
+        Err(RemoteError::PreconditionFailed { current }) => {
+            // An interrupted run may already have restored it. Never replace a
+            // different revision while retrying from the displaced-file receipt.
+            if let Some(current) = current
+                && current.size == root.len() as u64
+            {
+                let mut bytes = Vec::new();
+                remote.download(folder, &uploaded.key, &current.version, &mut bytes)?;
+                if bytes == root.as_bytes() {
+                    return Ok(*current);
+                }
+            }
+            Err(RemoteError::Other(
+                "the file changed again while recovering a newer revision".into(),
+            )
+            .into())
+        }
         Err(error) => Err(error.into()),
     }
 }
@@ -2949,7 +2991,7 @@ impl Workspace {
         };
         let kind = record.written.kind;
         let text = record_pages::read(remote, folder, kind, root)?;
-        self.merge_incoming(
+        let merged = self.merge_incoming(
             kind,
             &record.published,
             &text,
@@ -2961,8 +3003,20 @@ impl Workspace {
                 written_paged: record.written_paged,
             },
             MergeIncomingContext::default(),
-        )?;
-        Ok(true)
+        );
+        if let Err(error) = &merged
+            && is_newer_file(error, &text)
+        {
+            // Drive can accept a write after the preflight version check. Restore the
+            // exact protected bytes over our upload and keep the previous merge base.
+            let restored = restore_newer_revision(remote, folder, &record.published, root)?;
+            self.in_write_scope(|workspace| {
+                workspace.skip(kind, &restored, error, UnreadableRecord::Newer, None)?;
+                clear_displaced_record(&workspace.connection, kind, &restored.key.id)
+            })?;
+            return Ok(true);
+        }
+        merged.map(|_| true)
     }
 
     fn download(
@@ -3315,9 +3369,7 @@ impl Workspace {
                                     known_local.mark_sync_file(kind, &file.key.id);
                                 }
                                 Err(error) if is_file_fault(&error) => {
-                                    let state = if matches!(error, Error::SyncFile(_))
-                                        && from_newer_version(&text)
-                                    {
+                                    let state = if is_newer_file(&error, &text) {
                                         UnreadableRecord::Newer
                                     } else {
                                         UnreadableRecord::Invalid
@@ -3357,9 +3409,7 @@ impl Workspace {
                             text,
                             error,
                         } => {
-                            let state = if matches!(error, Error::SyncFile(_))
-                                && from_newer_version(&text)
-                            {
+                            let state = if is_newer_file(&error, &text) {
                                 UnreadableRecord::Newer
                             } else {
                                 UnreadableRecord::Invalid
