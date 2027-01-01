@@ -134,7 +134,7 @@ function dimensions(
     Parent: true,
   } satisfies Record<BuiltInDimension, boolean>;
   const planName = (id: string) =>
-    p.plans.find((item) => item.id === id)?.name ?? id;
+    p.plans.find((item) => item.id === id)?.name ?? "Deleted";
   const chips: {
     dimension: Dimension;
     label?: string;
@@ -164,21 +164,25 @@ function dimensions(
       value: planName(p.plan),
       clear: () => update(p.setPlan, ""),
     });
-  for (const group of p.tagVocabulary?.groups ?? []) {
-    const selected = p.tagGroups.find((item) => item.group_id === group.id);
-    if (!selected) continue;
-    const labels =
-      p.tagVocabulary?.tags
-        .filter((tag) => selected.tag_ids.includes(tag.id))
-        .map((tag) => tag.name) ?? [];
-    if (selected.include_empty) labels.push(`no ${group.name.toLowerCase()}`);
+  for (const selected of p.tagGroups) {
+    const group = p.tagVocabulary?.groups.find(
+      ({ id }) => id === selected.group_id,
+    );
+    const labels = selected.tag_ids.map(
+      (id) =>
+        p.tagVocabulary?.tags.find(
+          (tag) => tag.id === id && tag.group_id === selected.group_id,
+        )?.name ?? "Deleted",
+    );
+    if (selected.include_empty && group)
+      labels.push(`no ${group.name.toLowerCase()}`);
     chips.push({
-      dimension: groupDimension(group.id),
-      label: group.name,
-      value: formatTagFilterValues(labels, "or"),
+      dimension: groupDimension(selected.group_id),
+      label: group?.name ?? "Tags",
+      value: formatTagFilterValues([...new Set(labels)], "or") || "Deleted",
       clear: () => {
         p.setTagGroups(
-          p.tagGroups.filter((item) => item.group_id !== group.id),
+          p.tagGroups.filter((item) => item.group_id !== selected.group_id),
         );
         p.resetPaging();
       },
@@ -208,7 +212,19 @@ function dimensions(
   if (tagList.length)
     chips.push({
       dimension: "Tags",
-      value: formatTagFilterValues(tagList, "and"),
+      value: formatTagFilterValues(
+        [
+          ...new Set(
+            tagList.map((name) =>
+              !p.tagVocabulary ||
+              p.tagVocabulary.tags.some((tag) => tag.name === name)
+                ? name
+                : "Deleted",
+            ),
+          ),
+        ],
+        "and",
+      ),
       clear: () => update(p.setTags, ""),
     });
   if (p.family)

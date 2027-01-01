@@ -55,8 +55,10 @@ export function Suggestions({
   linked,
   onChoose,
   refresh = 0,
+  supplied,
 }: {
   folder: string | null;
+  supplied?: readonly Suggestion[] | undefined;
   /** Rises when New Chat is asked for again: suggestions are asked again. */
   refresh?: number;
   /** Tickets already linked to the New Chat; the host leaves them out. */
@@ -64,13 +66,15 @@ export function Suggestions({
   onChoose: (suggestion: Suggestion) => void;
 }) {
   const client = useChatClient();
-  const [found, setFound] = useState<Suggestion[] | null>(null);
+  const [loaded, setFound] = useState<Suggestion[] | null>(null);
+  const found = supplied ?? loaded;
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const key = linked.join(" ");
   const request = `${attempt + refresh} ${folder ?? ""} ${key}`;
   const slow = useWaitingDelay(!found && !failed, request);
   useEffect(() => {
+    if (supplied) return;
     let current = true;
     client.suggestions(folder, key ? key.split(" ") : []).then(
       (list) => {
@@ -87,8 +91,8 @@ export function Suggestions({
     return () => {
       current = false;
     };
-  }, [client, folder, key, request]);
-  if (failed)
+  }, [client, folder, key, request, supplied]);
+  if (failed && !supplied)
     return (
       <p className="chat-fine chat-suggestions-failed">
         Couldn't load suggestions.{" "}

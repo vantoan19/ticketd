@@ -303,7 +303,13 @@ export const chatSummarySchema = z.object({
   project: projectRefSchema.nullish(),
   /** The linked tickets, in link order: the row's context item. */
   tickets: z
-    .array(z.object({ reference: z.string(), status: z.string() }))
+    .array(
+      z.object({
+        reference: z.string(),
+        status: z.string(),
+        project_status: projectStatusRefSchema.optional(),
+      }),
+    )
     .default([]),
   retention: retentionZodSchema,
   activity: activitySchema,

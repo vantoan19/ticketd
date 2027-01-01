@@ -47,6 +47,7 @@ import { DocumentTabStage } from "@/features/tabs/DocumentTabStage";
 import {
   TicketListName,
   TicketTabIcon,
+  type TicketTabStatus,
 } from "@/features/tabs/MainObjectTabsPanel";
 import { ReadsContext } from "@/lib/workspace-reads/reads-context";
 import { TabsPanel, type TabsPanelItem } from "@/features/tabs/TabsPanel";
@@ -86,7 +87,7 @@ function isEditableChatPanelTarget(target: EventTarget | null): boolean {
 
 function tabIcon(
   tab: Exclude<OwnerTab, { kind: "terminal" | "browser" }>,
-  ticketStatusByRef: ReadonlyMap<string, string>,
+  ticketStatusByRef: ReadonlyMap<string, TicketTabStatus>,
 ) {
   switch (tab.kind) {
     case "diff":
@@ -243,11 +244,11 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
 
   const besideReference = besideTicket?.reference;
   const ticketStatusByRef = useMemo(() => {
-    const map = new Map<string, string>();
+    const map = new Map<string, TicketTabStatus>();
     for (const link of chat.links ?? []) {
       if (link.kind === "ticket") {
-        map.set(link.reference, link.status);
-        map.set(link.id, link.status);
+        map.set(link.reference, link);
+        map.set(link.id, link);
       }
     }
     return map;

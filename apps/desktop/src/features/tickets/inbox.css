@@ -329,6 +329,16 @@
   padding-inline: 4px;
   gap: 8px;
 }
+.inbox-triage-status {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+}
+.inbox-triage-status > svg {
+  flex: none;
+}
+
 .inbox-triage-context {
   display: flex;
   align-items: center;

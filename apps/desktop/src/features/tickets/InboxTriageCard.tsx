@@ -44,6 +44,7 @@ import {
   ariaKeyShortcuts,
 } from "@/lib/shortcuts";
 import { reviewCheckSummary } from "./acceptance-section";
+import { OpenChecks } from "./TicketReviewProof";
 import { BlockerList } from "./BlockerList";
 import { Snooze } from "./Snooze";
 import { selectedReviewNumber, useInboxTriage } from "./inbox-triage-context";
@@ -243,11 +244,17 @@ function InboxTriage({
     reviewDecision?.decision?.kind === "sent back"
       ? reviewDecision.decision
       : null;
-  const [completed, setCompleted] = useState<number | null>(null);
+  const [completed, setCompleted] = useState<{
+    entryId: number;
+    ticket: Ticket;
+    hasNext: boolean;
+  } | null>(null);
   const showCompletion =
+    completed !== null &&
     isReview &&
-    ticket?.status === "Done" &&
-    completed === (ticket.status_history_number ?? 0);
+    entry?.id === completed.entryId &&
+    (ticket?.status_history_number ?? 0) <=
+      (completed.ticket.status_history_number ?? 0);
   const showResult = !!sentBack || showCompletion;
   useLayoutEffect(() => {
     if (drafting) sendField.current?.focus();
@@ -310,10 +317,12 @@ function InboxTriage({
     ? unresolvedPrerequisiteBlockers(record)
     : [];
   const openBlockerCount = openBlockers.length;
-  const summaryBrief =
-    isReview && shown.markdown
-      ? reviewCheckSummary(brief).summary.trim()
-      : brief;
+  const checks = isReview && shown.markdown ? reviewCheckSummary(brief) : null;
+  const summaryBrief = checks ? checks.summary.trim() : brief;
+  const previewStatus = ticket ?? {
+    status: activeReview ? "In review" : (entry?.to_value ?? ""),
+    project_status: entry?.to_project_status,
+  };
   const previewText =
     activeReview && report === null
       ? "No review report is available for this cycle."
@@ -391,17 +400,19 @@ function InboxTriage({
             id,
           );
           completionNumber = updated.status_history_number ?? 0;
-          setCompleted(completionNumber);
           const plan = entry.review_cycle?.plan_id;
-          if (
-            plan &&
-            attention?.entries.some(
-              (candidate) =>
-                candidate.id !== entry.id &&
-                candidate.review_cycle?.plan_id === plan,
-            )
-          )
-            triage?.nextPlanReview?.(entry);
+          setCompleted({
+            entryId: entry.id,
+            ticket: updated,
+            hasNext: Boolean(
+              plan &&
+              attention?.entries.some(
+                (candidate) =>
+                  candidate.id !== entry.id &&
+                  candidate.review_cycle?.plan_id === plan,
+              ),
+            ),
+          });
           return updated;
         },
         // The Ticket the Undo wrote is reported at once; the Inbox's own record
@@ -416,6 +427,7 @@ function InboxTriage({
             },
             undoId,
           );
+          setCompleted(null);
           restoredNumber = restored.status_history_number;
           if (restoredNumber !== undefined) onReviewRestored?.(restoredNumber);
           return restored;
@@ -642,17 +654,24 @@ function InboxTriage({
               {agent ?? (isReminder ? "Your reminder" : "Ticket update")}
             </span>
             {activeReview && <span aria-hidden="true">·</span>}
-            {!isReminder && (
-              <span>
-                {activeReview
-                  ? "In review"
-                  : isReview
-                    ? (ticket?.status ?? "")
-                    : entry?.kind === "activity"
-                      ? "posted an update"
-                      : "changed the status"}
-              </span>
-            )}
+            {!isReminder &&
+              (isReview ? (
+                <span className="inbox-triage-status">
+                  <StatusIcon
+                    status={previewStatus.status}
+                    own={previewStatus.project_status}
+                    size={14}
+                    decorative
+                  />
+                  {statusWord(previewStatus)}
+                </span>
+              ) : (
+                <span>
+                  {entry?.kind === "activity"
+                    ? "posted an update"
+                    : "changed the status"}
+                </span>
+              ))}
             <span>·</span>
             <Time value={report?.reported_at ?? entry?.timestamp ?? ""} />
           </div>
@@ -687,6 +706,7 @@ function InboxTriage({
         ) : (
           <Skeleton className="mt-2 h-12 w-full" />
         )}
+        {ready && checks && <OpenChecks checks={checks.checks} />}
         {!proofInHeader && evidencePreview}
         {proof && (
           <Button
@@ -724,6 +744,7 @@ function InboxTriage({
                 ? ticket.source.provider_name
                 : undefined
             }
+            destination={reviewDecision.returnDestination}
             pending={reviewDecision.pending}
             disabled={!reviewDecision.canSend}
             onChange={reviewDecision.updateDraft}
@@ -744,8 +765,8 @@ function InboxTriage({
               >
                 <p className="font-medium">
                   {sentBack
-                    ? `Asked for a change · ${ticket?.status === "In progress" ? statusWord(ticket) : "In progress"}`
-                    : `Moved to ${ticket ? statusWord(ticket) : "Done"}`}
+                    ? `Asked for a change · ${sentBack.destination}`
+                    : `Moved to ${completed ? statusWord(completed.ticket) : "Done"}`}
                 </p>
                 {sentBack && (
                   <p className="whitespace-pre-wrap">{sentBack.brief}</p>
@@ -828,6 +849,17 @@ function InboxTriage({
                       Ask for a change
                     </Button>
                   )}
+                  {showCompletion &&
+                    completed.hasNext &&
+                    entry &&
+                    triage?.nextPlanReview && (
+                      <Button
+                        size="compact"
+                        onClick={() => triage.nextPlanReview?.(entry)}
+                      >
+                        Next review
+                      </Button>
+                    )}
                   {!showResult && reviewSource && (
                     <Button asChild variant="ghost" size="compact-wrap">
                       <SourceLink url={reviewSource.url}>

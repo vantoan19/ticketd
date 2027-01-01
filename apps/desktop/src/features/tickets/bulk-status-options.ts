@@ -9,6 +9,7 @@ import {
   statusColumnsFor,
   type BoardColumnSpec,
 } from "./board-columns";
+import { ticketStatusChoices } from "./ticket-source";
 import type { BulkEdit } from "./useBulkEdit";
 
 /**
@@ -18,7 +19,7 @@ import type { BulkEdit } from "./useBulkEdit";
 export function bulkStatusOptions(
   selected: readonly Pick<
     BrowseTicket,
-    "reference" | "status" | "project_status" | "project_id"
+    "reference" | "status" | "project_status" | "project_id" | "source"
   >[],
   count: number,
   projects: readonly Project[],
@@ -39,9 +40,15 @@ export function bulkStatusOptions(
     selected.every((ticket) => scope(ticket.project_id) === firstScope)
       ? statusColumnsFor(firstScope, projects, workspaceStatuses)
       : undefined;
-  const choices = statusChoices(shared).filter(
-    (choice) => choice.id !== "Duplicate",
-  );
+  const allowedKinds = selected.map(ticketStatusChoices);
+  const choices =
+    selected.length < count
+      ? []
+      : statusChoices(shared).filter(
+          (choice) =>
+            choice.id !== "Duplicate" &&
+            allowedKinds.every((allowed) => allowed.includes(choice.kind)),
+        );
   return {
     choices,
     /** How many selected tickets have it. */

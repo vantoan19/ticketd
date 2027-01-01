@@ -119,6 +119,7 @@ export function TicketDecisionCard({
     replaceNextReview,
     reviewVisible,
     retryHandoff,
+    returnDestination,
     sendBack,
     updateDraft,
   } = reviewDecision;
@@ -176,7 +177,7 @@ export function TicketDecisionCard({
   const decided =
     !ticket.trashed &&
     ((ticket.status === "Done" && decision?.kind === "done") ||
-      (ticket.status === "In progress" && decision?.kind === "sent back"));
+      decision?.kind === "sent back");
   const writingBack = draft !== null;
   const resultShown = decided && agentState?.kind !== "request";
 
@@ -327,7 +328,7 @@ export function TicketDecisionCard({
           <p className="ticket-decision-title">
             {decision.kind === "done"
               ? "Done · just now · by you"
-              : "Change requested"}
+              : `Change requested · ${decision.destination}`}
           </p>
           {decision.kind === "sent back" && (
             <>
@@ -418,6 +419,7 @@ export function TicketDecisionCard({
             <TicketSendBackForm
               field={field}
               brief={draft.brief}
+              destination={returnDestination}
               sourceName={owner?.provider_name}
               meta={criteria}
               pending={pending}

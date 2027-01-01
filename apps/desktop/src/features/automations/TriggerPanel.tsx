@@ -33,7 +33,6 @@ import {
   OR,
   projectName,
   namedStatuses,
-  STATUS_GROUPS,
   sourceName,
   statusText,
 } from "@/features/automations/automation-text";
@@ -86,9 +85,13 @@ export function NamedStatusGroups({
   statuses: ReturnType<typeof namedStatuses>;
   item: (status: ReturnType<typeof namedStatuses>[number]) => ReactNode;
 }) {
-  return STATUS_GROUPS.map((group) => {
-    const choices = statuses.filter((status) => status.group === group);
-    if (!choices.length) return null;
+  const groups = new Map<string, typeof statuses>();
+  for (const status of statuses) {
+    const group = groups.get(status.group);
+    if (group) group.push(status);
+    else groups.set(status.group, [status]);
+  }
+  return [...groups].map(([group, choices]) => {
     return (
       <DropdownMenuGroup key={group} aria-label={group}>
         <DropdownMenuSeparator />

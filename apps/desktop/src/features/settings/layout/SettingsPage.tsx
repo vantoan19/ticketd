@@ -108,9 +108,15 @@ export function SettingsPage({
   useEffect(() => {
     const root = shell.current;
     if (hidden || !focusTitle || !root) return;
+    let focusedPanel: HTMLElement | null = null;
+    const rememberPanel = (target: EventTarget | null) => {
+      if (target instanceof Element && root.contains(target))
+        focusedPanel = target.closest<HTMLElement>(".flow-panel");
+    };
     const track = (event: FocusEvent) => {
       inside.current =
         event.target instanceof Node && root.contains(event.target);
+      rememberPanel(event.target);
     };
     // A click on empty space puts focus nowhere on purpose; a click on a
     // control that is already focused fires no focus event; a removed control
@@ -123,6 +129,7 @@ export function SettingsPage({
             )
           : null;
       inside.current = !!control && root.contains(control);
+      rememberPanel(control);
     };
     const repair = () => {
       const active = document.activeElement;
@@ -138,7 +145,16 @@ export function SettingsPage({
         )
       )
         return;
+      const panel =
+        focusedPanel &&
+        root.contains(focusedPanel) &&
+        !focusedPanel.closest("[hidden], [inert]")
+          ? focusedPanel
+          : null;
+      if (panel && !panel.hasAttribute("tabindex")) panel.tabIndex = -1;
       const target =
+        panel?.querySelector<HTMLElement>("[data-focus-target]") ??
+        panel ??
         root.querySelector<HTMLElement>("[data-focus-target]") ??
         heading.current;
       target?.focus({ preventScroll: true });

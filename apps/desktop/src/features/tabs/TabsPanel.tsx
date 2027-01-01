@@ -541,11 +541,7 @@ export function TabsPanel({
                   }
                 }}
               >
-                {tab.icon && (
-                  <span className="tabs-tab-icon" aria-hidden="true">
-                    {tab.icon}
-                  </span>
-                )}
+                {tab.icon && <span className="tabs-tab-icon">{tab.icon}</span>}
                 <span className="tabs-tab-label">{tab.title}</span>
               </button>
             );
@@ -647,9 +643,7 @@ export function TabsPanel({
                 >
                   {tabs.map((tab) => (
                     <DropdownMenuRadioItem key={tab.key} value={tab.key}>
-                      <span className="tabs-list-icon" aria-hidden="true">
-                        {tab.icon}
-                      </span>
+                      <span className="tabs-list-icon">{tab.icon}</span>
                       <span className="tabs-list-name">
                         {tab.listName ?? tab.title}
                       </span>
