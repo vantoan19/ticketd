@@ -44,11 +44,26 @@ export type HtmlPreviewElement = {
   name?: string | undefined;
   /** A picture: it can be asked to have another size. */
   picture?: boolean | undefined;
+  /** A card or a panel: it can be asked to have another size. */
+  box?: boolean | undefined;
   control: boolean;
   x: number;
   y: number;
   width: number;
   height: number;
+};
+
+/** A part of a Design's page: what it is and says, how it looks, and where. */
+export type HtmlPreviewPart = {
+  tag: string;
+  words: string;
+  look: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** The part it sits in, by its place in the list; -1 for none. */
+  parent: number;
 };
 
 type FindDirection = -1 | 0 | 1;
@@ -76,6 +91,8 @@ export type HtmlPreviewBridgeCallbacks = {
   onPlaceShown?: ((found: boolean, restored?: boolean) => void) | undefined;
   /** The answer to `listElements`. */
   onElements?: ((elements: HtmlPreviewElement[]) => void) | undefined;
+  /** The answer to `listParts`. */
+  onParts?: ((parts: HtmlPreviewPart[]) => void) | undefined;
 };
 
 /** A place in a preview: a page with its query and fragment, without ? and #. */
@@ -213,6 +230,7 @@ const previewMessage = z.discriminatedUnion("type", [
           words: z.string().max(600),
           name: z.string().max(100).optional(),
           picture: z.boolean().optional(),
+          box: z.boolean().optional(),
           control: z.boolean(),
           x: coordinate,
           y: coordinate,
@@ -221,6 +239,27 @@ const previewMessage = z.discriminatedUnion("type", [
         }),
       )
       .max(400),
+  }),
+  z.strictObject({
+    type: z.literal("parts"),
+    nonce,
+    requestId: z.int().positive(),
+    items: z
+      .array(
+        z.strictObject({
+          tag: z.string().max(64),
+          words: z.string().max(600),
+          look: z.string().max(600),
+          x: coordinate,
+          y: coordinate,
+          width: coordinate,
+          height: coordinate,
+          parent: z.int().min(-1).max(1500),
+        }),
+      )
+      .max(1500)
+      // A part sits in one that was listed before it, so walking them ends.
+      .refine((items) => items.every((each, at) => each.parent < at)),
   }),
   z.strictObject({
     type: z.literal("page-failed"),
@@ -277,6 +316,10 @@ export function useHtmlPreviewBridge(
   const picking = useRef<string | null>(null);
   const lastElements = useRef(0);
   const pendingElements = useRef<{ token: string; requestId: number } | null>(
+    null,
+  );
+  const lastParts = useRef(0);
+  const pendingParts = useRef<{ token: string; requestId: number } | null>(
     null,
   );
   const lastPlaceShown = useRef(0);
@@ -452,6 +495,15 @@ export function useHtmlPreviewBridge(
         pendingElements.current = null;
         callbacks.onElements?.(data.items);
         break;
+      case "parts":
+        if (
+          pendingParts.current?.token !== session.token ||
+          pendingParts.current.requestId !== data.requestId
+        )
+          return;
+        pendingParts.current = null;
+        callbacks.onParts?.(data.items);
+        break;
       case "page-failed":
         if (session.pages.includes(data.path))
           callbacks.onPageFailure?.(data.path);
@@ -518,6 +570,12 @@ export function useHtmlPreviewBridge(
       const requestId = ++lastElements.current;
       pendingElements.current = { token: session.token, requestId };
       post({ type: "elements-request", requestId });
+    },
+    listParts: () => {
+      if (!session) return;
+      const requestId = ++lastParts.current;
+      pendingParts.current = { token: session.token, requestId };
+      post({ type: "parts-request", requestId });
     },
     stopPlace: () => {
       picking.current = null;

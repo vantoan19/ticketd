@@ -23,3 +23,9 @@ A request from a Design is an ordinary Chat message that carries the Design. It 
 ## Consequences
 
 Designs move to this record for requests from comments; other Artifact types, Documents and folders keep `agent_requests`, and a Design request made before the update still settles there.
+
+## Amendment, 2027-01-01: words typed on the canvas
+
+Words typed on the canvas with nothing waiting are one Discussion, on the selection or the whole Design, and one message of purpose `ask`, saved together or not at all. The record also holds what was in front of the person (`looking`). Its answer is the turn's last words, written into the Discussion, which is then resolved. With comments waiting, typed words are the text of that Send and have no Discussion of their own.
+
+The Chat asked by default is the one that made the newest version an Agent made. When none can answer, the person chooses a Chat about the Design, a harness or a Personal Agent; someone new starts a new Chat that [follows](0056-optional-agent-participation.md) the last one. The core lists them, the desktop adds what each harness can do now, and no code reads a harness's name to decide.

@@ -42,6 +42,8 @@ use crate::folder_probe;
 
 mod advice;
 pub(crate) use advice::tend_advice;
+mod design_answerers;
+pub use design_answerers::DesignAnswerersView;
 mod participation;
 mod planning;
 mod today;
@@ -4447,7 +4449,7 @@ impl Chats {
                 first,
                 chat_id,
                 &earlier_chat_id,
-                &agent_id,
+                Some(&agent_id),
                 &excluded,
             )?,
             Some(participation::Follows::Ticket {
@@ -4455,8 +4457,14 @@ impl Chats {
                 agent_id,
                 ..
             }) => workspace.begin_ticket_start(first, chat_id, &ticket_id, &agent_id)?,
-            Some(participation::Follows::Design { changes }) => {
-                workspace.prepare_chat_input(first, chat_id, changes.agent_id.as_deref(), &[])?;
+            Some(participation::Follows::Design { changes, continues }) => {
+                let agent_id = changes.agent_id.as_deref();
+                match continues {
+                    Some(earlier) => {
+                        workspace.begin_chat_follow_up(first, chat_id, &earlier, agent_id, &[])?;
+                    }
+                    None => workspace.prepare_chat_input(first, chat_id, agent_id, &[])?,
+                }
                 workspace.prepare_design_changes(first, chat_id, &changes)?;
             }
             None => {}

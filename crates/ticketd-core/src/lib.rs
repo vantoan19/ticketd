@@ -42,10 +42,10 @@ pub use artifacts::{
     ArtifactAttemptFinish, ArtifactAttemptPart, ArtifactAttemptReason, ArtifactAttemptState,
     ArtifactAttemptTarget, ArtifactCombined, ArtifactCombinedSave, ArtifactDesign,
     ArtifactDesignStatus, CombineChoice, CombineSide, DesignControl, DesignControlChoice,
-    DesignControlKind, DesignControlValue, DesignDestination, DesignEdit, DesignFlow, DesignHand,
-    DesignHandSave, DesignList, DesignNote, DesignOmission, DesignPage, DesignPosition,
-    DesignScreen, DesignSection, DesignState, DesignThing, DesignWords, NewArtifactAttempt,
-    WordsRefused,
+    DesignControlKind, DesignControlValue, DesignDestination, DesignEdit, DesignFlow,
+    DesignGoneScreen, DesignHand, DesignHandSave, DesignList, DesignNote, DesignOmission,
+    DesignPage, DesignPosition, DesignScreen, DesignSection, DesignState, DesignThing,
+    DesignVersionChanges, DesignWords, NewArtifactAttempt, WordsRefused,
 };
 pub use artifacts::{
     Artifact, ArtifactAcceptance, ArtifactAvailability, ArtifactCleanup, ArtifactCleanupStatus,
@@ -134,6 +134,7 @@ pub use participation::{
     ChatAgentInput, ChatAgents, ChatFollowUp, ChatInputSkips, DiscussionHistory, FirstMessage,
     MessageReference, MessageReferences, NewAgentRequest, TicketStart,
 };
+mod design_answerers;
 mod design_messages;
 mod design_waiting;
 mod documents;
@@ -145,9 +146,10 @@ mod whiteboard_chat;
 mod whiteboard_find;
 mod whiteboard_trash;
 mod whiteboards;
+pub use design_answerers::{DesignAnswerers, DesignAway, DesignChatAnswerer};
 pub use design_messages::{
-    DesignChanges, DesignMention, DesignPurpose, DesignRequest, DesignRequestComment,
-    DesignRequestResult, DesignRequests,
+    DesignChangedScreen, DesignChanges, DesignLooking, DesignMention, DesignPurpose, DesignRequest,
+    DesignRequestComment, DesignRequestResult, DesignRequests, DesignSentLine,
 };
 pub use design_waiting::{DesignDraft, DesignSending, DesignSpot, DesignWaiting};
 pub use documents::{

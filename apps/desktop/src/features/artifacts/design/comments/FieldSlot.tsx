@@ -1,16 +1,44 @@
 /** The field's place at the bottom of the canvas, and the sheet above it. */
 import { useContext, useEffect } from "react";
+import { useChangesLine } from "../changes/use-changes-line";
 import { BesideChatContext } from "./beside";
 import { CommentField } from "./CommentField";
 import { CommentsContext } from "./context";
 import { useHandLine } from "../hand/HandLine";
-import { useFailedLine, useOnTheWayLine, useRemovedLine } from "./lines";
+import {
+  useAskedLine,
+  useCannotAnswerLine,
+  useFailedLine,
+  useNewChatLine,
+  useOnTheWayLine,
+  useRemovedLine,
+} from "./lines";
 
 export function FieldSlot() {
   const comments = useContext(CommentsContext);
   const inChat = !!useContext(BesideChatContext);
   const sendAll = comments?.sendAll;
   const sheet = comments?.setSheet;
+  // Letters typed on the canvas are words for the field.
+  useEffect(() => {
+    const letters = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.defaultPrevented || !/^\p{L}$/u.test(event.key)) return;
+      const from = event.target instanceof Element ? event.target : null;
+      const viewer = from?.closest(".design-viewer");
+      if (!viewer || from?.closest("textarea, input, [contenteditable]"))
+        return;
+      const field = viewer.querySelector<HTMLTextAreaElement>(
+        ".design-field textarea",
+      );
+      if (!field) return;
+      // Before the app's shortcuts read it; the letter still lands in the field.
+      event.stopPropagation();
+      field.focus();
+    };
+    window.addEventListener("keydown", letters, true);
+    return () => window.removeEventListener("keydown", letters, true);
+  }, []);
   // Ctrl and Enter send what waits, from anywhere on the canvas.
   useEffect(() => {
     if (!sendAll) return;
@@ -33,13 +61,19 @@ export function FieldSlot() {
     useRemovedLine(),
     // a Send that failed
     useFailedLine(),
+    // who was chosen cannot answer
+    useCannotAnswerLine(),
     // your own unsaved edits (T-AX750)
     useHandLine(),
     // an Agent works, asks or was stopped (T-UB1206, T-AX747)
     useOnTheWayLine(),
     // what the last request brought (T-UB1201, T-UB1205)
+    useAskedLine(),
+    useChangesLine(),
   ];
   const line = lines.find(Boolean);
+  // Said under that line: it is about where the words go, not about what happened.
+  const newChat = useNewChatLine();
   // Where no comments are written, the line stands alone.
   if (!comments)
     return line ? (
@@ -54,14 +88,8 @@ export function FieldSlot() {
       <div className="design-sheet" ref={sheet} />
       <div className="design-field" data-float="" data-box-part="">
         {line}
-        <CommentField
-          inChat={inChat}
-          waiting={comments.waiting}
-          send={comments.send}
-          onSend={() => void comments.sendAll()}
-          onOpen={comments.show}
-          onDelete={(each) => void comments.remove(each.discussion_id)}
-        />
+        {newChat}
+        <CommentField inChat={inChat} comments={comments} />
       </div>
     </div>
   );

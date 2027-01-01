@@ -334,11 +334,11 @@ impl Asking {
         }
     }
 
-    /// The version the person asked to start from.
-    fn base(&self) -> &str {
+    /// The version the work of this turn starts from.
+    fn base(&self, conn: &Connection, turn_id: Option<&str>) -> Result<String, Error> {
         match self {
-            Self::Request(request) => request.asked.base(),
-            Self::Send(sent) => &sent.version_id,
+            Self::Request(request) => Ok(request.asked.base().to_owned()),
+            Self::Send(sent) => sent.base(conn, turn_id),
         }
     }
 
@@ -613,7 +613,10 @@ impl Workspace {
         };
         // Work starts from the version the person asked about.
         let asked_base = match &may {
-            Ok(MaySave::Save(at)) => at.first().map(|&at| requests[at].base().to_owned()),
+            Ok(MaySave::Save(at)) => match at.first() {
+                Some(&at) => Some(requests[at].base(&self.connection, caller.turn_id.as_deref())?),
+                None => None,
+            },
             _ => None,
         };
         // Only a caller that may save starts an unfinished version or takes one up. Any
@@ -839,6 +842,9 @@ impl Workspace {
                 {
                     continue;
                 }
+                if sent.ask {
+                    continue;
+                }
                 for (held, _) in sent.comments(&workspace.connection)? {
                     let id = held.discussion_id.clone();
                     if id == comment {
@@ -888,7 +894,9 @@ impl Workspace {
     fn unreplied(&self, requests: &[Asking]) -> Result<Vec<String>, Error> {
         let mut found = Vec::new();
         for asking in requests {
-            if let Asking::Send(sent) = asking {
+            if let Asking::Send(sent) = asking
+                && !sent.ask
+            {
                 for (comment, _) in sent.comments(&self.connection)? {
                     if comment.reply_entry_id.is_none() || comment.general {
                         found.push(comment.discussion_id);
@@ -1041,7 +1049,7 @@ impl Workspace {
             }
         };
         let first = &verdict.requests[to_save[0]];
-        let base_id = first.base().to_owned();
+        let base_id = first.base(&self.connection, caller.turn_id.as_deref())?;
         let writer = match first {
             Asking::Request(request) => request.asked.agent().to_owned(),
             Asking::Send(_) => self.writer_name(caller)?,
@@ -1161,7 +1169,9 @@ impl Workspace {
             }
             let mut unreplied = Vec::new();
             for &at in &at {
-                if let Asking::Send(sent) = &now.requests[at] {
+                if let Asking::Send(sent) = &now.requests[at]
+                    && !sent.ask
+                {
                     for (comment, _) in sent.comments(tx)? {
                         if comment.reply_entry_id.is_none() || comment.general {
                             unreplied.push(comment.discussion_id);

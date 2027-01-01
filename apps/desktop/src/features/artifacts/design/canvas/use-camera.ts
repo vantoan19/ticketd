@@ -15,12 +15,16 @@ import {
   fitAll,
   keepInSight,
   located,
+  middleOf,
   openView,
   openZoom,
   showRect,
+  viewOf,
   zoomTo,
+  type Middle,
   type Size,
   type View,
+  visible,
 } from "./camera";
 
 /** How long a long move takes, on the app's own spring. */
@@ -36,6 +40,11 @@ type Watcher = (view: View, moving: boolean) => void;
 const calm = () =>
   window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
   typeof requestAnimationFrame !== "function";
+
+const same = (a: View, b: View) =>
+  Math.abs(a.x - b.x) < 1 &&
+  Math.abs(a.y - b.y) < 1 &&
+  Math.abs(a.z - b.z) < 0.001;
 
 function springEase() {
   const points = (
@@ -62,6 +71,17 @@ export function useCamera(
   notes: PlacedNote[] = [],
   /** A change of page starts the view anew. */
   page = "",
+  /** Another saved version of the same Design keeps the view. */
+  version?: string,
+  {
+    resume,
+    still = false,
+  }: {
+    /** Where the person was; the first view, when no screen is named. */
+    resume?: Middle | undefined;
+    /** A picture of the canvas: it shows everything, with no room for tools. */
+    still?: boolean;
+  } = {},
 ) {
   const measured = size.width > 0 && size.height > 0;
   const [here, setHere] = useState<string | null>(null);
@@ -75,9 +95,11 @@ export function useCamera(
   const from = useRef<View | null>(null);
   const fitted = useRef(true);
   const flight = useRef(0);
-  const scene = useRef({ screens, titles, size, panel, notes });
+  /** The screen you were at that another version did not have. */
+  const missed = useRef<string | null>(null);
+  const scene = useRef({ screens, titles, size, panel, notes, still });
   useLayoutEffect(() => {
-    scene.current = { screens, titles, size, panel, notes };
+    scene.current = { screens, titles, size, panel, notes, still };
   });
 
   const tell = useCallback((watcher: Watcher) => {
@@ -118,6 +140,7 @@ export function useCamera(
   const move = useCallback(
     (view: View) => {
       flight.current += 1;
+      missed.current = null;
       const { screens, size } = scene.current;
       put(view, located(view, screens, size));
     },
@@ -127,6 +150,7 @@ export function useCamera(
   const fly = useCallback(
     (to: View, here: string | null, glide = true) => {
       const run = ++flight.current;
+      missed.current = null;
       const begin = current.current?.view;
       if (!glide || !begin || calm()) return put(to, here);
       const ease = springEase();
@@ -157,10 +181,10 @@ export function useCamera(
   );
   const fit = useCallback(
     (glide = true) => {
-      const { screens, titles, size, panel, notes } = scene.current;
+      const { screens, titles, size, panel, notes, still } = scene.current;
       from.current = null;
       fitted.current = true;
-      fly(fitAll(screens, titles, size, panel, notes), null, glide);
+      fly(fitAll(screens, titles, size, panel, notes, still), null, glide);
     },
     [fly],
   );
@@ -188,6 +212,36 @@ export function useCamera(
     },
     [move],
   );
+  /** Brings a screen into sight without zooming, as when the keys reach it. */
+  const reveal = useCallback(
+    (id: string) => {
+      const { screens, size } = scene.current;
+      const target = screens.find((each) => each.id === id);
+      const now = current.current?.view;
+      if (!target || !now || visible(now, [target], size, 0).has(id)) return;
+      fitted.current = false;
+      const middle = {
+        x: target.x + target.width / 2,
+        y: target.y + target.height / 2,
+        z: now.z,
+      };
+      fly(viewOf(middle, size, screens), located(now, screens, size));
+    },
+    [fly],
+  );
+  /**
+   * The place to come back to. Absent while everything is shown, and at a screen
+   * as it opens: that one is fitted anew to the room it comes back to.
+   */
+  const place = useCallback(() => {
+    const now = current.current;
+    const { screens, size, panel } = scene.current;
+    if (!now || (fitted.current && !now.here)) return undefined;
+    const screen = screens.find((each) => each.id === now.here);
+    if (screen && same(now.view, openView(screen, size, screens, panel)))
+      return undefined;
+    return middleOf(now.view, size);
+  }, []);
   const zoomed = (factor: number, point?: { x: number; y: number }) => {
     const now = current.current?.view;
     if (!now) return null;
@@ -214,42 +268,94 @@ export function useCamera(
     if (to) fly(to, located(to, scene.current.screens, scene.current.size));
   };
 
-  // The first view, and what you look at staying in sight when the room changes.
-  const sized = useRef("");
+  // The first view, and what you look at staying in the middle when the room
+  // changes.
+  const sized = useRef({ width: 0, height: 0 });
   const shownPage = useRef(page);
   // Which screens, not where: arranging one by hand does not move the view.
   const laid = screens
     .map((each) => each.id)
     .sort()
     .join("\n");
+  const drawn = useRef({ version, screens });
+  // What was last fitted: a screen moved by hand is not fitted again.
+  const room = useRef("");
   useLayoutEffect(() => {
+    const before = drawn.current;
+    drawn.current = { version, screens };
     if (!measured) return;
-    const key = `${size.width}x${size.height}`;
+    const was = sized.current;
+    const resized = was.width !== size.width || was.height !== size.height;
+    const same = room.current === `${panel}\n${laid}`;
+    room.current = `${panel}\n${laid}`;
     const now = current.current;
+    if (now && before.version !== version && shownPage.current === page) {
+      sized.current = { width: size.width, height: size.height };
+      // Where each version put its screens may differ: hold on to the one in
+      // front of you, so that it does not move on the glass.
+      const { view } = now;
+      const middle = (size.width / 2 - view.x) / view.z;
+      const center = (each: PlacedScreen) => each.x + each.width / 2;
+      const at = new Map(screens.map((each) => [each.id, each]));
+      const held = before.screens
+        .filter((each) => at.has(each.id))
+        .sort(
+          (a, b) =>
+            Number(b.id === now.here) - Number(a.id === now.here) ||
+            Math.abs(center(a) - middle) - Math.abs(center(b) - middle),
+        )[0];
+      const to = held && at.get(held.id)!;
+      const kept = to
+        ? {
+            x: view.x + (held.x - to.x) * view.z,
+            y: view.y + (held.y - to.y) * view.z,
+            z: view.z,
+          }
+        : view;
+      const wanted = now.here ?? missed.current;
+      const here = wanted && at.has(wanted) ? wanted : null;
+      flight.current += 1;
+      put(kept, here);
+      missed.current = here ? null : wanted;
+      return;
+    }
     if (!now || shownPage.current !== page) {
       shownPage.current = page;
       from.current = null;
-      sized.current = key;
-      const known = start && scene.current.screens.some((s) => s.id === start);
-      if (known) openScreen(start, false);
+      sized.current = { width: size.width, height: size.height };
+      const { screens } = scene.current;
+      const known = start && screens.some((s) => s.id === start);
+      if (!now && resume && (!start || known)) {
+        const view = viewOf(resume, size, screens);
+        fitted.current = false;
+        put(view, start ?? located(view, screens, size));
+      } else if (known) openScreen(start, false);
       else fit(false);
-    } else if (sized.current !== key) {
-      sized.current = key;
+    } else if (resized) {
+      sized.current = { width: size.width, height: size.height };
       if (now.here) openScreen(now.here, false);
       else if (fitted.current) fit(false);
-      else move(now.view);
-    } else if (fitted.current && !now.here) fit(false);
+      else
+        move({
+          ...now.view,
+          x: now.view.x + (size.width - was.width) / 2,
+          y: now.view.y + (size.height - was.height) / 2,
+        });
+    } else if (!same && fitted.current && !now.here) fit(false);
   }, [
     measured,
-    size.width,
-    size.height,
+    size,
     panel,
     laid,
     page,
+    version,
+    screens,
     start,
     openScreen,
     fit,
     move,
+    put,
+    resume,
   ]);
 
   useEffect(
@@ -269,6 +375,8 @@ export function useCamera(
     openScreen,
     allScreens,
     fit,
+    reveal,
+    place,
     flyTo,
     panBy,
     zoomAt,

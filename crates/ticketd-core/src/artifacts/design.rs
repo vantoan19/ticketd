@@ -3,6 +3,7 @@
 //! A version declares them in one member, `ticketd-design.json`. Nothing is guessed from
 //! the HTML, and an entry that does not check out is left out and named (ADR 0066).
 
+mod changes;
 pub(crate) mod combine;
 mod controls;
 pub(crate) mod draft;
@@ -12,6 +13,7 @@ pub(crate) mod list;
 mod read;
 pub(crate) mod words;
 
+pub use changes::{DesignGoneScreen, DesignVersionChanges};
 pub use combine::{CombineChoice, CombineSide};
 pub use controls::{DesignControl, DesignControlChoice, DesignControlKind, DesignControlValue};
 pub use draft::{DesignEdit, DesignHand, DesignHandSave, DesignThing};

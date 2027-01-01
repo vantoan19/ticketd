@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use ticketd_chat_host::{Activity, ChatHost, HostError, SendMode, StartSettings};
 use ticketd_core::{
-    AgentRequest, AgentRequestState, ChangeTarget, DesignChanges, DiscussionSource,
+    AgentRequest, AgentRequestState, ChangeTarget, DesignChanges, DesignLooking, DiscussionSource,
     DiscussionSourceKind, FileLocator, FirstMessage, NewAgentRequest, NewChat, NewSelection,
     TicketStart,
 };
@@ -95,11 +95,14 @@ pub(super) enum Follows {
         agent_id: String,
         expected_status: Option<ticketd_core::Status>,
     },
-    /// A new Chat for comments sent together from a Design.
-    Design { changes: DesignChanges },
+    /// A new Chat for words or comments sent from a Design.
+    Design {
+        changes: Box<DesignChanges>,
+        continues: Option<String>,
+    },
 }
 
-/// Comments of a Design that the person sends together.
+/// Comments of a Design that the person sends together, or words typed on the canvas.
 #[derive(Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DesignSendInput {
@@ -109,9 +112,28 @@ pub struct DesignSendInput {
     /// The version on screen.
     pub version_id: String,
     pub discussion_ids: Vec<String>,
-    /// An existing Chat to ask. Without one, `agent_id` starts a new Chat.
+    /// An existing Chat to ask. Without one, `agent_id` or `harness_id` starts a new
+    /// Chat.
     pub chat_id: Option<String>,
     pub agent_id: Option<String>,
+    #[serde(default)]
+    pub harness_id: Option<String>,
+    /// The Chat the new one continues.
+    #[serde(default)]
+    pub continues: Option<String>,
+    /// Typed in the field.
+    #[serde(default)]
+    pub words: Option<String>,
+    /// What was in front of the person, with words and no comments.
+    #[serde(default)]
+    pub looking: Option<DesignLooking>,
+    /// The harness's last choices on this computer, for a new Chat.
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+    #[serde(default)]
+    pub permission: Option<String>,
 }
 
 /// Starts the Agent assigned to a ticket.
@@ -159,6 +181,8 @@ impl Chats {
             version_id: input.version_id,
             discussion_ids: input.discussion_ids,
             agent_id: input.agent_id.filter(|_| input.chat_id.is_none()),
+            words: input.words,
+            looking: input.looking,
         };
         let chats = Arc::clone(self);
         match input.chat_id {
@@ -192,30 +216,68 @@ impl Chats {
                 let request_id = input.request_id.clone();
                 let new = blocking(move || -> Outcome<_> {
                     let workspace = chats.workspace()?;
-                    let agent_id = changes
-                        .agent_id
-                        .as_deref()
-                        .ok_or_else(|| failed("choose who to ask"))?;
-                    let agent = workspace.agent(agent_id)?;
+                    let (harness, model) = match changes.agent_id.as_deref() {
+                        Some(id) => {
+                            let agent = workspace.agent(id)?;
+                            let harness = agent.runs_with.harness.as_str().to_owned();
+                            (harness, agent.runs_with.model)
+                        }
+                        None => (
+                            input
+                                .harness_id
+                                .ok_or_else(|| failed("choose who to ask"))?,
+                            input.model,
+                        ),
+                    };
+                    chats.check_agent_app(&harness)?;
                     let message = workspace.design_changes_message(&request_id, &changes)?;
+                    let found = workspace.design_answerers(&changes.artifact_id)?;
+                    let continues = input.continues;
+                    // As "Continue with": the earlier Chat's folder and links. Else the
+                    // Design's links and Project, else a folder of its own.
+                    let (folder, worktree_id, links, board) = match &continues {
+                        Some(id) => {
+                            let earlier = workspace.chat(id)?;
+                            let gone = !earlier.folder_managed
+                                && !std::path::Path::new(&earlier.execution_folder).is_dir();
+                            let folder = if earlier.folder_managed || gone {
+                                found.project_folder
+                            } else {
+                                Some(earlier.execution_folder)
+                            };
+                            let worktree = if gone {
+                                None
+                            } else {
+                                workspace.chat_worktree_id(&earlier.id)?
+                            };
+                            let links = earlier.links.into_iter().map(LinkRef::from).collect();
+                            let board = workspace.chat_board(&earlier.id)?.map(|board| board.id);
+                            (folder, worktree, links, board)
+                        }
+                        None => {
+                            let links = found.links.into_iter().map(LinkRef::from).collect();
+                            (found.project_folder, None, links, None)
+                        }
+                    };
                     let new = NewChatInput {
                         home: None,
                         command_id: input.request_id,
-                        harness_id: agent.runs_with.harness.as_str().to_owned(),
+                        harness_id: harness,
                         codex_account_id: None,
-                        folder: None,
+                        folder,
                         new_worktree: None,
-                        worktree_id: None,
-                        links: Vec::new(),
+                        worktree_id,
+                        links,
                         message,
                         attachments: Vec::new(),
                         notes: Vec::new(),
-                        board: None,
-                        model: agent.runs_with.model,
-                        effort: None,
-                        permission: None,
+                        board,
+                        model,
+                        effort: input.effort,
+                        permission: input.permission,
                     };
-                    Ok((new, Follows::Design { changes }))
+                    let changes = Box::new(changes);
+                    Ok((new, Follows::Design { changes, continues }))
                 })
                 .await
                 .map_err(|error| failed(error.to_string()))??;

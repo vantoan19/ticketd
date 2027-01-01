@@ -12,7 +12,7 @@ import {
   type DesignEdit,
   type DesignValueEdit,
 } from "@/lib/api/design-hand";
-import { useBackLayer } from "@/lib/back-layers";
+import { LAYER, useBackLayer } from "@/lib/back-layers";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { CanvasPanel } from "../canvas/floats";
 import { destinationsOf } from "../design-model";
@@ -103,7 +103,7 @@ export function TweaksPanel({
     made.current = [];
     onClose();
   };
-  useBackLayer(true, cancel);
+  useBackLayer(true, cancel, LAYER.column);
 
   const body = useRef<HTMLDivElement>(null);
   const ready = !!found;

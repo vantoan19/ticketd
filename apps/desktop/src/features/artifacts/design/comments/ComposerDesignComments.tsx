@@ -1,17 +1,17 @@
 /** The comments on the Design beside a Chat, waiting in that Chat's box. */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import type { ComposerDraft } from "@/features/chats/drafts";
 import { designWaiting, type DesignWaiting } from "@/lib/api/design-waiting";
 import "@/features/chats/shared-notes.css";
-import { BesideChatContext, type BesideDesign } from "./beside";
+import { BesideChatContext, takeWithWords, type BesideDesign } from "./beside";
 import { sendingWords } from "./part";
 import { toSend, useSend } from "./use-send";
 import { useWaiting } from "./use-waiting";
 
-function Tray({ design }: { design: BesideDesign }) {
+function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
   const { waiting, reload } = useWaiting(design.artifactId);
   const send = useSend(design.artifactId, design.versionId);
   const [removed, setRemoved] = useState<DesignWaiting | null>(null);
@@ -37,11 +37,27 @@ function Tray({ design }: { design: BesideDesign }) {
     setRemoved(null);
     reload();
   };
-  const sendAll = async () => {
+  const sendAll = async (words?: string) => {
     const now = await designWaiting.list(design.artifactId);
-    await send.send(toSend(now).map((each) => each.discussion_id));
+    const sent = await send.send(
+      toSend(now).map((each) => each.discussion_id),
+      words,
+    );
     reload();
+    return sent;
   };
+  // The box's own Send takes the comments too: one message, its words as the text.
+  const taker = useRef(sendAll);
+  useEffect(() => {
+    taker.current = sendAll;
+  });
+  const takes = count > 0 && !!send.chosen;
+  useEffect(() => {
+    if (!takes) return;
+    return takeWithWords(box, async (words) => {
+      if (!(await taker.current(words))) throw new Error("not sent");
+    });
+  }, [box, takes]);
 
   if (!waiting.length && !removed) return null;
   return (
@@ -125,7 +141,7 @@ export function ComposerDesignComments({
   );
   return (
     <BesideChatContext value={beside}>
-      <Tray key={design.artifactId} design={design} />
+      <Tray key={design.artifactId} design={design} box={box} />
     </BesideChatContext>
   );
 }

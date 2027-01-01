@@ -13,6 +13,8 @@ import {
 import { FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
+import { LAYER, useBackLayer } from "@/lib/back-layers";
+import { artifacts } from "@/lib/api/artifacts";
 import {
   DocumentNavigation,
   PlanNavigation,
@@ -27,10 +29,19 @@ import { followsCurrent, typeIcons } from "../artifact-words";
 import { useArtifactDiscussions } from "../discussion/use-artifact-discussions";
 import { MissingFilesContext, useMissingFiles } from "../use-missing-files";
 import { useShownPlace } from "../use-shown-place";
+import { useArtifactWrite } from "../use-artifact-write";
+import { useResumeVersion } from "../use-resume-version";
+import { ArtifactComparison } from "../compare/ArtifactComparison";
+import { comparedFile, comparisonStart } from "../compare/compare-model";
+import { DesignMenu } from "../design/DesignMenu";
 import { BesideChatContext, showBeside } from "../design/comments/beside";
 import { CanvasHeaderContext } from "../design/canvas/header";
 import { useCanvasHeader } from "../design/canvas/use-header";
+import { TimeLineContext } from "../design/versions/context";
+import { useTimeLine } from "../design/versions/use-time-line";
 import { EarlierVersion } from "../history/EarlierVersion";
+import { HistoryDialogs, type HistoryDialog } from "../history/HistoryDialogs";
+import { VersionButton } from "../history/VersionButton";
 import { tellApart } from "../history/history-words";
 import { MemberFile } from "../MemberFile";
 import { PreviewDiscussionContext } from "../preview-discussion";
@@ -142,7 +153,7 @@ export function ArtifactTabStage({
   const detailsButton = useRef<HTMLButtonElement>(null);
   const closeDetails = () => {
     flushSync(() => setPanel(null));
-    detailsButton.current?.focus();
+    (detailsButton.current ?? menuButton.current)?.focus();
   };
 
   const choose = (next: string | null) => {
@@ -184,7 +195,46 @@ export function ArtifactTabStage({
     },
   });
   const missingFiles = useMissingFiles(shown);
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [dialog, setDialog] = useState<HistoryDialog | null>(null);
+  const timeLine = useTimeLine({
+    view: shown,
+    asked: versionsOpen,
+    onAsked: setVersionsOpen,
+    onVersion: choose,
+    onDialog: setDialog,
+    onSend: discussion.sendVersion,
+    onExpand: page ? () => openPage({ expanded: true }) : undefined,
+  });
   const canvas = useCanvasHeader();
+  const { write } = useArtifactWrite();
+  // A Design that opens following the newest version opens where it was.
+  useResumeVersion(version === undefined ? id : undefined, shown, onVersion);
+  const versions = useRead(artifactVersionsRead, shown ? id : skip).value;
+  const start =
+    shown &&
+    comparisonStart(
+      shown,
+      comparedFile(
+        shown,
+        shown.files.find((each) => each.name === member && !each.primary),
+      ),
+      versions ?? [],
+    );
+  const [comparing, setComparing] = useState<string>();
+  const comparedAt = `${id}~${shown?.version_id}~${member}`;
+  const compared = comparing === comparedAt ? start : null;
+  // A column lies over the tab, so Escape closes it before anything under it.
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const closeColumn = () => {
+    if (panel === "discussion") discussion.hide();
+    else closeDetails();
+  };
+  useBackLayer(
+    active && shown?.artifact_type === "design" && panel !== null,
+    closeColumn,
+    LAYER.column,
+  );
 
   // Beside a Chat, this Design's comments wait in the Chat's box.
   const beside = useContext(BesideChatContext);
@@ -218,7 +268,21 @@ export function ArtifactTabStage({
     (each) => each.name === member && !each.primary,
   );
   return (
-    <section className="artifact-tab" aria-label={shown.title}>
+    <section
+      className="artifact-tab"
+      aria-label={shown.title}
+      onKeyDown={(event) => {
+        if (
+          event.key !== "Escape" ||
+          event.defaultPrevented ||
+          shown.artifact_type !== "design" ||
+          panel !== "details"
+        )
+          return;
+        event.preventDefault();
+        closeDetails();
+      }}
+    >
       <div
         className="artifact-tab-under"
         inert={panel !== null && !discussion.aside}
@@ -238,58 +302,105 @@ export function ArtifactTabStage({
           ) : (
             <span className="artifact-tab-title truncate">{shown.title}</span>
           )}
-          <VersionMenu
-            view={shown}
-            onVersion={choose}
-            onExpand={page ? () => openPage({ expanded: true }) : undefined}
-          />
+          {shown.artifact_type === "design" ? (
+            <VersionButton
+              view={shown}
+              open={timeLine.open}
+              onToggle={timeLine.toggle}
+            />
+          ) : (
+            <VersionMenu
+              view={shown}
+              onVersion={choose}
+              onExpand={page ? () => openPage({ expanded: true }) : undefined}
+            />
+          )}
           {shown.artifact_type === "design" && canvas.path}
           <span className="artifact-tab-space" />
           <span className="artifact-tab-actions">
             {shown.artifact_type === "design" && canvas.actions}
-            {discussion.button}
-            <IconButton
-              ref={detailsButton}
-              label="Artifact details"
-              size="icon-compact"
-              aria-pressed={panel === "details"}
-              onClick={() => setPanel(panel === "details" ? null : "details")}
-            >
-              <DesktopIcon name="PanelRight" />
-            </IconButton>
+            {compared === null && discussion.button}
+            {shown.artifact_type === "design" ? (
+              <DesignMenu
+                ref={menuButton}
+                size="icon-compact"
+                favorite={shown.favorite}
+                onDetails={() => setPanel("details")}
+                onFavorite={() =>
+                  void write(() =>
+                    artifacts.setFavorite(shown.id, !shown.favorite),
+                  )
+                }
+                compare={
+                  start
+                    ? {
+                        on: compared !== null,
+                        run: () => {
+                          if (!compared) discussion.hide();
+                          setComparing(compared ? undefined : comparedAt);
+                        },
+                      }
+                    : undefined
+                }
+              />
+            ) : (
+              <IconButton
+                ref={detailsButton}
+                label="Artifact details"
+                size="icon-compact"
+                aria-pressed={panel === "details"}
+                onClick={() => setPanel(panel === "details" ? null : "details")}
+              >
+                <DesktopIcon name="PanelRight" />
+              </IconButton>
+            )}
           </span>
         </div>
         {view.failure && <RefreshFailed onRetry={() => void view.retry()} />}
-        <EarlierVersion
-          view={shown}
-          narrow={false}
-          historyOpen={false}
-          onVersion={choose}
-          onDialog={() => openPage({ choose: true })}
-          onChoose={page ? () => openPage({ choose: true }) : undefined}
-        />
+        {!timeLine.line && (
+          <EarlierVersion
+            view={shown}
+            narrow={false}
+            historyOpen={false}
+            onVersion={choose}
+            onDialog={() => openPage({ choose: true })}
+            onChoose={page ? () => openPage({ choose: true }) : undefined}
+          />
+        )}
         <MissingFilesContext value={missingFiles}>
           <PreviewDiscussionContext.Provider value={discussion.preview}>
             <CanvasHeaderContext.Provider
               value={shown.artifact_type === "design" ? canvas.header : null}
             >
               <div className="artifact-tab-stage">
-                {file ? (
+                {compared ? (
+                  <PreviewDiscussionContext.Provider value={null}>
+                    <ArtifactComparison
+                      key={shown.version_id}
+                      view={shown}
+                      start={compared}
+                      versions={versions ?? []}
+                    />
+                  </PreviewDiscussionContext.Provider>
+                ) : file ? (
                   <MemberFile
                     view={shown}
                     file={file}
                     onBack={() => at.openMember(null)}
                   />
                 ) : (
-                  <ArtifactStage
-                    view={shown}
-                    expanded={false}
-                    entry={at.entry}
-                    onPlace={(now) => {
-                      place.current = now;
-                    }}
-                  />
+                  <TimeLineContext.Provider value={timeLine.control}>
+                    <ArtifactStage
+                      view={shown}
+                      expanded={false}
+                      entry={at.entry}
+                      onPlace={(now) => {
+                        place.current = now;
+                      }}
+                    />
+                  </TimeLineContext.Provider>
                 )}
+                {timeLine.line}
               </div>
             </CanvasHeaderContext.Provider>
           </PreviewDiscussionContext.Provider>
@@ -297,6 +408,16 @@ export function ArtifactTabStage({
       </div>
       {discussion.panel}
       {discussion.dialog}
+      {dialog && (
+        <HistoryDialogs
+          dialog={dialog}
+          view={shown}
+          cover={cover.value?.thumbnail ?? null}
+          onVersion={choose}
+          onOpenArtifact={(id) => page?.({ id, version: null })}
+          onClose={() => setDialog(null)}
+        />
+      )}
       {panel === "details" && (
         <ArtifactDetails
           view={shown}

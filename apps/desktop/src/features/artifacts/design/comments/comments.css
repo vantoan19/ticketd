@@ -1,6 +1,7 @@
 /* Comments on the canvas: the outline, the box beside a part and the field. */
 
-/* Point at a part. A drag still moves you around; with Shift it marks an area. */
+/* Point at a part, or drag over an open screen to mark an area. Space and the middle
+   button still move you around. */
 .design-point {
   position: absolute;
   inset: 0;
@@ -12,66 +13,125 @@
   outline: calc(2px * var(--k)) solid var(--ring);
   outline-offset: calc(2px * var(--k));
 }
-.design-comment-target > b,
-.design-outline > b {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  margin-top: calc(6px * var(--k));
-  padding: 2px 8px;
-  border-radius: var(--radius-sm);
-  background: var(--tooltip);
-  color: var(--tooltip-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 500;
-  white-space: nowrap;
-  scale: var(--k);
-  transform-origin: 0 0;
-}
-
+/* The ring of a part: rounded, three pixels outside it, on the glass. */
 .design-outline-at {
   position: absolute;
   z-index: 3;
   pointer-events: none;
 }
+.design-comment-target,
 .design-outline {
   position: absolute;
-  outline: calc(2px * var(--k)) solid var(--tag-purple-solid);
-  outline-offset: calc(2px * var(--k));
+  outline: calc(1.5px * var(--k)) solid var(--tag-purple-solid);
+  outline-offset: calc(1.5px * var(--k));
+  border-radius: calc(3px * var(--k));
 }
+.design-comment-target[data-area],
+.design-outline[data-kind="area"] {
+  background: color-mix(in srgb, var(--tag-purple-solid) 6%, transparent);
+}
+/* The size you ask for: dashed, because it is not there yet. */
+.design-outline[data-kind="wish"] {
+  outline-style: dashed;
+  background: color-mix(in srgb, var(--tag-purple-solid) 6%, transparent);
+}
+.design-comment-target > b,
+.design-outline > b {
+  position: absolute;
+  top: 100%;
+  left: calc(-3px * var(--k));
+  margin-top: calc(8px * var(--k));
+  padding: 1px 7px;
+  border-radius: var(--radius);
+  background: var(--tag-purple-solid);
+  color: var(--tag-solid-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  scale: var(--k);
+  transform-origin: 0 0;
+}
+.design-comment-target > b[data-side="above"],
+.design-outline > b[data-side="above"] {
+  top: auto;
+  bottom: 100%;
+  margin: 0 0 calc(8px * var(--k));
+  transform-origin: 0 100%;
+}
+.design-comment-target > b[data-side="in"],
+.design-outline > b[data-side="in"] {
+  top: auto;
+  bottom: 0;
+  left: 0;
+  margin: 0 0 calc(6px * var(--k)) calc(6px * var(--k));
+  transform-origin: 0 100%;
+}
+
+/* The edges can be pulled; four small squares say so. */
 .design-handle {
   position: absolute;
-  width: 10px;
-  height: 10px;
-  margin: -5px;
-  border: 1.5px solid var(--tag-purple-solid);
-  border-radius: 50%;
-  background: var(--tag-solid-foreground);
   pointer-events: all;
-  scale: var(--k);
-}
-.design-handle[data-edge^="n"] {
-  top: 0;
-}
-.design-handle[data-edge^="s"] {
-  top: 100%;
-}
-.design-handle:is([data-edge="e"], [data-edge="w"]) {
-  top: 50%;
-}
-.design-handle[data-edge$="w"] {
-  left: 0;
-}
-.design-handle[data-edge$="e"] {
-  left: 100%;
+  touch-action: none;
 }
 .design-handle:is([data-edge="n"], [data-edge="s"]) {
-  left: 50%;
+  right: calc(3px * var(--k));
+  left: calc(3px * var(--k));
+  height: calc(10px * var(--k));
   cursor: ns-resize;
 }
 .design-handle:is([data-edge="e"], [data-edge="w"]) {
+  top: calc(3px * var(--k));
+  bottom: calc(3px * var(--k));
+  width: calc(10px * var(--k));
   cursor: ew-resize;
+}
+.design-handle[data-edge="n"] {
+  top: calc(-8px * var(--k));
+}
+.design-handle[data-edge="s"] {
+  bottom: calc(-8px * var(--k));
+}
+.design-handle[data-edge="e"] {
+  right: calc(-8px * var(--k));
+}
+.design-handle[data-edge="w"] {
+  left: calc(-8px * var(--k));
+}
+.design-handle:is(
+  [data-edge="ne"],
+  [data-edge="nw"],
+  [data-edge="se"],
+  [data-edge="sw"]
+) {
+  width: calc(16px * var(--k));
+  height: calc(16px * var(--k));
+}
+.design-handle:is(
+    [data-edge="ne"],
+    [data-edge="nw"],
+    [data-edge="se"],
+    [data-edge="sw"]
+  )::before {
+  content: "";
+  position: absolute;
+  inset: calc(4px * var(--k));
+  border-radius: calc(2px * var(--k));
+  background: var(--tag-solid-foreground);
+  box-shadow: 0 0 0 calc(1.5px * var(--k)) var(--tag-purple-solid);
+}
+.design-handle:is([data-edge="nw"], [data-edge="ne"]) {
+  top: calc(-10px * var(--k));
+}
+.design-handle:is([data-edge="sw"], [data-edge="se"]) {
+  bottom: calc(-10px * var(--k));
+}
+.design-handle:is([data-edge="nw"], [data-edge="sw"]) {
+  left: calc(-10px * var(--k));
+}
+.design-handle:is([data-edge="ne"], [data-edge="se"]) {
+  right: calc(-10px * var(--k));
 }
 .design-handle:is([data-edge="nw"], [data-edge="se"]) {
   cursor: nwse-resize;
@@ -80,100 +140,299 @@
   cursor: nesw-resize;
 }
 
-/* A pin that waits is outlined; a sent one is filled. */
-.design-anchor[data-waits]:not([aria-current]) {
-  background: var(--popover);
+/* A pin points at its part with its sharp corner. Sent ones are filled. */
+.design-canvas .design-anchor {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border-bottom-left-radius: var(--radius-sm);
+  box-shadow:
+    0 0 0 1.5px var(--tag-solid-foreground),
+    0 2px 5px color-mix(in srgb, var(--tooltip) 22%, transparent);
+  cursor: pointer;
+}
+/* The open one has a soft halo. */
+.design-canvas .design-anchor[aria-current] {
+  background: var(--tag-purple-solid);
+  color: var(--tag-solid-foreground);
+  box-shadow:
+    0 0 0 1.5px var(--tag-solid-foreground),
+    0 0 0 6px color-mix(in srgb, var(--tag-purple-solid) 26%, transparent);
+}
+/* Hollow until Send: the Agent does not have it yet. It lies on the paper in
+   both themes. */
+.design-canvas .design-anchor[data-waits]:not([aria-current]) {
+  background: var(--tag-solid-foreground);
   color: var(--tag-purple-solid);
   box-shadow:
-    0 0 0 2px var(--tag-purple-solid),
-    var(--shadow-large);
+    inset 0 0 0 1.5px var(--tag-purple-solid),
+    0 0 0 1.5px var(--tag-solid-foreground),
+    0 2px 5px color-mix(in srgb, var(--tooltip) 22%, transparent);
+}
+/* Blue is what you have not read yet. */
+.design-canvas .design-anchor[data-fresh]::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--status-unread);
+  box-shadow: 0 0 0 2px var(--tag-solid-foreground);
+}
+.design-canvas[data-small] .design-anchor {
+  display: none;
 }
 
+/* One plain card: the words stand directly on it, and the caret shows the focus. */
 .design-box {
   position: absolute;
   z-index: 4;
-  display: grid;
-  gap: 8px;
-  width: 320px;
-  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  width: 336px;
   border-radius: var(--radius-tray);
   background: var(--popover);
   color: var(--popover-foreground);
-  box-shadow: var(--shadow-large);
+  box-shadow: var(--shadow-menu);
   pointer-events: all;
   cursor: default;
   scale: var(--k);
   transform-origin: 0 0;
-  /* The distance from the part, on the glass. */
-  translate: 16px 0;
+  transition: opacity var(--dur-1) ease;
+  animation: design-box-in var(--dur-4) var(--ease-out);
 }
-.design-box[data-side-x="left"] {
-  transform-origin: 100% 0;
-  translate: calc(-100% - 16px) 0;
+.design-box[data-pulling] {
+  opacity: 0;
+  pointer-events: none;
 }
-.design-box[data-side-y="up"] {
-  transform-origin: 0 100%;
-  translate: 16px -100%;
+@keyframes design-box-in {
+  from {
+    opacity: 0;
+    translate: 0 calc(var(--motion-rise) * var(--k));
+    filter: blur(var(--motion-blur-in));
+  }
 }
-.design-box[data-side-x="left"][data-side-y="up"] {
-  transform-origin: 100% 100%;
-  translate: calc(-100% - 16px) -100%;
-}
-.design-box[data-side-x="under"] {
-  transform-origin: 100% 0;
-  translate: -100% 8px;
-}
-.design-box[data-side-x="under"][data-side-y="up"] {
-  transform-origin: 100% 100%;
-  translate: -100% calc(-100% - 8px);
+@media (prefers-reduced-motion: reduce) {
+  .design-box {
+    animation: none;
+  }
 }
 .design-box-text {
   display: flex;
   align-items: flex-start;
-  gap: 4px;
 }
 .design-box-text textarea {
   flex: 1;
   min-width: 0;
   max-height: 160px;
+  margin: 0;
+  padding: 12px 14px 10px;
   field-sizing: content;
   resize: none;
   border: 0;
   outline: none;
+  box-shadow: none;
   background: transparent;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-  padding: 4px;
+  color: var(--foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
 }
-.design-box:focus-within {
-  outline: 1px solid var(--ring);
+.design-box textarea:focus-visible {
+  box-shadow: none;
+  outline: none;
+}
+.design-box textarea::placeholder {
+  color: var(--placeholder);
+}
+.design-box-text > button {
+  margin: 8px 8px 0 0;
+  color: var(--icon-foreground);
+}
+/* The bin comes with the first word. */
+.design-box-text > button[data-empty] {
+  visibility: hidden;
 }
 .design-box-foot {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  padding: 0 8px 8px 6px;
 }
 .design-box-foot > span:empty {
   flex: 1;
 }
+.design-box-foot [data-who] {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--foreground);
+}
+.design-box kbd {
+  color: color-mix(in srgb, currentColor 75%, transparent);
+  font-family: inherit;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+}
 .design-box-state {
+  padding: 0 14px 8px;
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
 
+/* A thread: a head, what was said, and a line to answer. */
+.design-box > header {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 40px;
+  padding: 0 6px 0 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+.design-box > header > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.design-box > header > button {
+  color: var(--icon-foreground);
+}
+.design-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: 320px;
+  margin: 0;
+  padding: 14px;
+  overflow-y: auto;
+  list-style: none;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  user-select: text;
+}
+.design-thread p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.design-mine {
+  display: flex;
+  justify-content: flex-end;
+}
+.design-mine > p {
+  max-width: 85%;
+  padding: 8px 12px;
+  border-radius: var(--radius-panel);
+  border-bottom-right-radius: var(--radius-sm);
+  background: var(--accent);
+}
+.design-theirs > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 24px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.design-theirs > div > time {
+  margin-left: auto;
+  color: var(--muted-foreground);
+}
+/* A harness is marked in the same square as an Agent's face. */
+.design-theirs > div > .harness-mark {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.design-theirs > p {
+  margin-top: 2px;
+  padding-left: 32px;
+}
+.design-reply {
+  margin-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+.design-reply .design-box-text textarea {
+  padding: 12px 14px;
+}
+.design-reply .design-box-text:has(+ .design-box-state),
+.design-reply .design-box-text:has(~ .design-box-foot) textarea {
+  padding-bottom: 10px;
+}
+.design-closed {
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.design-closed > span {
+  flex: 1;
+}
+
+/* The comments behind one pin. */
+.design-crowd {
+  margin: 0 -6px;
+  padding: 0;
+  list-style: none;
+}
+.design-crowd button {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 9px;
+  border-radius: var(--radius);
+  text-align: left;
+  font-size: var(--text-ui);
+  line-height: var(--text-row-line);
+}
+.design-crowd button:hover {
+  background: var(--accent);
+}
+.design-crowd button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.design-crowd b {
+  color: var(--muted-foreground);
+}
+
+.design-dot {
+  position: absolute;
+  top: -5px;
+  left: -5px;
+  z-index: 9;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--tag-purple-solid);
+  pointer-events: none;
+}
+
+/* Clear of the zoom control: in the middle where there is room, else beside it. */
 .design-foot {
   position: absolute;
-  left: 50%;
-  bottom: 12px;
+  right: 0;
+  left: 0;
+  bottom: 16px;
   z-index: 5;
   display: grid;
-  justify-items: center;
-  gap: 8px;
-  width: max-content;
-  max-width: calc(100% - 24px);
-  translate: -50% 0;
+  grid-template-columns: minmax(96px, 1fr) minmax(0, 620px) minmax(16px, 1fr);
+  gap: 8px 0;
   pointer-events: none;
+}
+.design-foot > * {
+  grid-column: 2;
 }
 .design-field {
   display: grid;
@@ -207,7 +466,7 @@
   flex: none;
   color: var(--icon-foreground);
 }
-.design-line > span {
+.design-line > p + span {
   display: flex;
   flex: none;
   align-items: center;
@@ -215,10 +474,37 @@
   margin-left: auto;
 }
 .design-field-row {
-  padding: 8px;
   display: flex;
-  align-items: center;
-  gap: 8px;
+  align-items: flex-end;
+  gap: 4px;
+  min-height: 44px;
+  padding: 8px;
+}
+.design-field-row textarea,
+.design-field-row textarea:focus-visible {
+  flex: 1;
+  min-width: 0;
+  min-height: 20px;
+  max-height: 120px;
+  margin: 4px 4px 4px 8px;
+  padding: 0;
+  field-sizing: content;
+  resize: none;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  box-shadow: none;
+  background: transparent;
+  color: var(--foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.design-field:has(textarea:focus) {
+  outline: 1px solid var(--control-boundary);
+  outline-offset: -1px;
+}
+.design-field-row [data-comments] > svg {
+  color: var(--tag-purple-glyph);
 }
 .design-tray {
   display: grid;
@@ -251,22 +537,47 @@
 .design-sheet:empty {
   display: none;
 }
-.design-sheet > .design-box[data-side-x][data-side-y] {
+.design-sheet > .design-box {
   position: static;
   width: min(420px, calc(100vw - 24px));
   scale: none;
-  translate: none;
 }
 @media (max-width: 640px) {
   .design-foot {
-    width: calc(100% - 24px);
-    justify-items: stretch;
+    grid-template-columns: 82px minmax(0, 1fr) 12px;
+    bottom: 12px;
   }
   .design-field-row {
     flex-wrap: wrap;
     justify-content: flex-end;
   }
-  .design-field-row > :first-child {
-    margin-right: auto;
+  .design-field-row textarea {
+    flex: 1 0 100%;
+    order: -1;
   }
+  .design-field-row > [data-field-send] {
+    margin-left: auto;
+  }
+}
+[data-who] > span:not(.harness-mark, .agent-face) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-who-list] {
+  width: 296px;
+}
+.design-who-row {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.design-who-row > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.design-who-row small {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
 }

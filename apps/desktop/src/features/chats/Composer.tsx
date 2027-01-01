@@ -1,5 +1,8 @@
 import { ComposerNotes } from "@/features/chats/shared-notes";
-import { useBesideDesign } from "@/features/artifacts/design/comments/beside";
+import {
+  takerOf,
+  useBesideDesign,
+} from "@/features/artifacts/design/comments/beside";
 import { ComposerDesignComments } from "@/features/artifacts/design/comments/ComposerDesignComments";
 import { MidName } from "@/features/chats/MidName";
 import { createPortal } from "react-dom";
@@ -330,6 +333,12 @@ export function Composer({
         ? (submittedAnswer?.tokens ?? NO_TOKENS)
         : current.tokens,
     );
+    // Comments that wait on the Design beside this Chat go in the same message.
+    const take = design && !selected.length ? takerOf(draft) : undefined;
+    if (take && message && !answeringQuestion) {
+      draft.save("send", () => take(message), false);
+      return;
+    }
     const to = answeringQuestion ? undefined : current.recipient?.id;
     // Words no Agent answers are given nothing to leave out.
     const leftOut = answeredBy && !unavailable ? current.skipped : [];

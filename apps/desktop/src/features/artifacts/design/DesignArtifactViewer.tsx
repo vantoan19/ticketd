@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { ArtifactFilePreview } from "../ArtifactFilePreview";
+import { lastDesignPlace } from "../last-place";
 import { RemovedArtifact } from "../RemovedArtifact";
 import { primaryFile } from "../primary-file";
 import type { ArtifactViewerProps } from "../viewers";
@@ -17,11 +19,20 @@ export function DesignArtifactViewer({
     (file) => file.missing !== null && !file.removed,
   );
   const removed = view.files.some((file) => file.removed);
+  // One page, or a ZIP which may hold one, can open as a screen without a list.
+  const pages = view.files.filter((file) => /\.html?$/i.test(file.name));
+  const onePage = pages.length === 1 || /\.zip$/i.test(primary?.filename ?? "");
+  // A link to a screen, or to all screens, comes before the last place.
+  const [resume] = useState(() =>
+    entry ? undefined : lastDesignPlace(view.id),
+  );
   return (
     <DesignViewer
       artifactId={view.id}
       versionId={view.version_id}
       old={view.version_id !== view.current_version_id}
+      resume={resume}
+      solo={onePage ? view.title : undefined}
       screen={entry?.kind === "screen" ? entry.id : undefined}
       flow={entry?.kind === "screen" ? entry.flow : undefined}
       member={primary?.name}

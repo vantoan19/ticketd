@@ -1,10 +1,12 @@
 /** What the box and the field share. It changes with comments, never with a move. */
 import { createContext } from "react";
+import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import type { DesignWaiting } from "@/lib/api/design-waiting";
 import type { Destination } from "../design-model";
-import type { BoxSide } from "./CommentBox";
 import type { DraftStart } from "./use-draft";
 import type { DesignPlace } from "../design-comments";
+import type { PinItem } from "./pins";
+import type { CommentState } from "../../discussion/design-states";
 import type { Send } from "./use-send";
 
 export type OpenBox = {
@@ -12,7 +14,8 @@ export type OpenBox = {
   key: number;
   destination: Destination;
   place: DesignPlace;
-  side: BoxSide;
+  /** The Discussion whose thread the box shows; absent while writing a comment. */
+  thread?: string;
   start: DraftStart;
   /** Why a change is asked for here and cannot be written in place. */
   why?: string;
@@ -20,12 +23,26 @@ export type OpenBox = {
 
 export type CanvasComments = {
   artifactId: string;
+  /** The list of screens on the canvas. */
+  design: ArtifactDesign | null;
+  /** Null where nothing can be sent: an older or unfinished version. */
+  writable: boolean;
   waiting: DesignWaiting[];
   open: OpenBox | null;
   send: Send;
   removed: DesignWaiting | null;
   /** Reads what waits again. */
   reload: () => void;
+  /** Opens what a pin stands for: a comment that waits, or what was said. */
+  openPin: (discussionId: string) => void;
+  /** The comments behind one pin, while their list is open. */
+  listing: { items: PinItem[]; name: string | null } | null;
+  list: (items: PinItem[]) => void;
+  unlist: () => void;
+  /** An older version is on screen. */
+  old: boolean;
+  /** How the request that carries each comment stands. */
+  states: ReadonlyMap<string, CommentState> | null;
   /** Where the box goes as a sheet in a small window. */
   sheet: HTMLElement | null;
   setSheet: (element: HTMLElement | null) => void;
@@ -35,8 +52,8 @@ export type CanvasComments = {
   reword: (words: string, why: string) => void;
   remove: (discussionId: string) => Promise<void>;
   undo: () => Promise<void>;
-  /** Sends everything that waits. */
-  sendAll: () => Promise<boolean>;
+  /** Sends everything that waits, with what was typed in the field. */
+  sendAll: (words?: string) => Promise<boolean>;
 };
 
 export const CommentsContext = createContext<CanvasComments | null>(null);

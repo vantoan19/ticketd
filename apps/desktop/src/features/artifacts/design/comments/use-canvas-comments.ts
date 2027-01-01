@@ -8,40 +8,15 @@ import { designWaiting, type DesignWaiting } from "@/lib/api/design-waiting";
 import type { PlaceMark, PlaceMarks } from "../../preview-discussion";
 import { placeDestination, type DesignPlace } from "../design-comments";
 import { destinationsOf } from "../design-model";
-import type { BoxSide } from "./CommentBox";
 import type { CanvasComments, OpenBox } from "./context";
 import { isDesignPlace, partKey } from "./part";
+import {
+  commentStates,
+  useDesignRequests,
+} from "../../discussion/design-states";
+import type { PinItem } from "./pins";
 import { toSend, useSend } from "./use-send";
 import { useWaiting } from "./use-waiting";
-
-/** The room a box takes, on the glass. */
-const BOX = { width: 340, height: 180 };
-
-/** Which way the box has room to grow from this part, as the screen stands now. */
-function sideFor(place: DesignPlace): BoxSide {
-  const id = placeDestination(place);
-  const page = [...document.querySelectorAll<HTMLElement>("[data-screen]")]
-    .filter((screen) => screen.dataset.screen === id)
-    .flatMap((screen) => [...screen.querySelectorAll(".design-screen-page")])
-    .map((each) => ({
-      page: each.getBoundingClientRect(),
-      canvas: each.closest(".design-canvas")?.getBoundingClientRect(),
-    }))
-    .find(({ page }) => page.width > 0);
-  if (!page?.canvas) return { x: "right", y: "down" };
-  const left = page.page.left + (place.x / 10_000) * page.page.width;
-  const right = left + (place.width / 10_000) * page.page.width;
-  const top = page.page.top + (place.y / 10_000) * page.page.height;
-  const bottom = top + (place.height / 10_000) * page.page.height;
-  const x =
-    right + BOX.width <= page.canvas.right
-      ? "right"
-      : left - BOX.width >= page.canvas.left
-        ? "left"
-        : "under";
-  const from = x === "under" ? bottom : top;
-  return { x, y: from + BOX.height > page.canvas.bottom ? "up" : "down" };
-}
 
 /** The waiting comments as pins, together with the shared ones at the same part. */
 function pinsWith(
@@ -50,24 +25,86 @@ function pinsWith(
   current: string | null,
 ): PlaceMark[] {
   const pins = new Map<string, PlaceMark>();
-  for (const pin of shared)
-    pins.set(isDesignPlace(pin.locator) ? partKey(pin.locator) : pin.id, pin);
+  for (const pin of shared) {
+    const key = isDesignPlace(pin.locator) ? partKey(pin.locator) : pin.id;
+    pins.set(key, {
+      ...pin,
+      current: pin.current || !!pin.items?.some((item) => item.id === current),
+    });
+  }
   let number = Math.max(0, ...shared.map((pin) => pin.number));
   for (const each of waiting) {
     if (!isDesignPlace(each.locator) || each.gone) continue;
+    // A reply belongs to the pin of its thread, which now waits.
+    const threaded = [...pins.values()].find((pin) =>
+      pin.items?.some((item) => item.id === each.discussion_id),
+    );
+    if (each.reply && threaded) {
+      threaded.waits = true;
+      continue;
+    }
     const key = partKey(each.locator);
     const there = pins.get(key);
+    const item = { id: each.discussion_id, words: each.words };
     pins.set(key, {
       // A shared pin still leads to its Discussion.
-      id: there && !there.waits ? there.id : each.discussion_id,
+      id: there ? there.id : each.discussion_id,
       number: there?.number ?? ++number,
       locator: each.locator,
       count: (there?.count ?? 0) + 1,
       current: !!there?.current || each.discussion_id === current,
       waits: !there || there.waits === true,
+      items: [...(there?.items ?? []), item],
     });
   }
   return [...pins.values()];
+}
+
+/** The replies of Agents that were not read here yet, kept on this computer. */
+function useFresh(artifactId: string | null) {
+  const { found } = useDesignRequests(artifactId, !!artifactId);
+  const key = `design-seen-replies:${artifactId}`;
+  const [seen, setSeen] = useState<string[]>(() => readSeen(key));
+  const [from, setFrom] = useState(key);
+  if (from !== key) {
+    setFrom(key);
+    setSeen(readSeen(key));
+  }
+  const replies = new Map(
+    (found?.requests ?? []).flatMap((request) =>
+      request.comments.flatMap((comment): [string, string][] =>
+        comment.reply_entry_id
+          ? [[comment.discussion_id, comment.reply_entry_id]]
+          : [],
+      ),
+    ),
+  );
+  const read = (discussionId: string) => {
+    const reply = replies.get(discussionId);
+    if (!reply || seen.includes(reply)) return;
+    const next = [...seen, reply].slice(-200);
+    localStorage.setItem(key, JSON.stringify(next));
+    setSeen(next);
+  };
+  return {
+    states: found ? commentStates(found.requests) : null,
+    isFresh: (discussionId: string) => {
+      const reply = replies.get(discussionId);
+      return !!reply && !seen.includes(reply);
+    },
+    read,
+  };
+}
+
+function readSeen(key: string): string[] {
+  try {
+    const found: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
+    return Array.isArray(found)
+      ? found.filter((each) => typeof each === "string")
+      : [];
+  } catch {
+    return [];
+  }
 }
 
 export function useCanvasComments({
@@ -93,6 +130,8 @@ export function useCanvasComments({
   const [open, setOpen] = useState<OpenBox | null>(null);
   const [removed, setRemoved] = useState<DesignWaiting | null>(null);
   const [sheet, setSheet] = useState<HTMLElement | null>(null);
+  const [listing, setListing] = useState<CanvasComments["listing"]>(null);
+  const fresh = useFresh(read);
   const opening = useRef(0);
   const destinations = useMemo(
     () => (design ? destinationsOf(design) : null),
@@ -100,16 +139,17 @@ export function useCanvasComments({
   );
 
   const openAt = useCallback(
-    (place: DesignPlace, start: OpenBox["start"]) => {
+    (place: DesignPlace, start: OpenBox["start"], thread?: string) => {
       const destination = destinations?.get(placeDestination(place));
       if (!destination) return;
       setRemoved(null);
+      setListing(null);
       setOpen({
         key: ++opening.current,
         destination,
         place,
-        side: sideFor(place),
         start,
+        ...(thread && { thread }),
       });
     },
     [destinations],
@@ -132,6 +172,45 @@ export function useCanvasComments({
     [artifactId, old, openAt],
   );
   const close = useCallback(() => setOpen(null), []);
+  const unlist = useCallback(() => setListing(null), []);
+  const openPin = (id: string) => {
+    const mine = waiting.find((each) => each.discussion_id === id);
+    if (mine && !mine.reply) return show(mine);
+    const pin = marks?.pins.find(
+      (each) => each.id === id || each.items?.some((item) => item.id === id),
+    );
+    const locator = mine?.locator ?? pin?.locator;
+    if (!locator || !isDesignPlace(locator)) return;
+    fresh.read(id);
+    openAt(
+      locator,
+      {
+        artifact_id: artifactId,
+        version_id: mine?.version_id ?? versionId,
+        discussion_id: id,
+        spot: null,
+        words: mine?.words ?? "",
+        note: mine?.note ?? false,
+        ...(mine && { revision: mine.revision }),
+      },
+      id,
+    );
+  };
+  const list = (items: PinItem[]) => {
+    setOpen(null);
+    const parts = new Set(
+      items.map(({ id }) => {
+        const at =
+          waiting.find((each) => each.discussion_id === id)?.locator ??
+          marks?.pins.find((each) => each.items?.some((item) => item.id === id))
+            ?.locator;
+        // "2 comments here", not "on Area".
+        return at && isDesignPlace(at) && at.words !== "Area" ? at.words : "";
+      }),
+    );
+    const [name] = parts;
+    setListing({ items, name: parts.size === 1 && name ? name : null });
+  };
   const reword = useCallback((words: string, why: string) => {
     const key = ++opening.current;
     setOpen(
@@ -172,70 +251,80 @@ export function useCanvasComments({
     reload();
   };
   // Read afresh: what was typed a moment ago goes along.
-  const sendAll = async () => {
+  const sendAll = async (words?: string) => {
     const now = await designWaiting.list(artifactId);
-    const sent = await send.send(toSend(now).map((each) => each.discussion_id));
+    const sent = await send.send(
+      toSend(now).map((each) => each.discussion_id),
+      words,
+    );
     reload();
     return sent;
   };
 
-  const current = open?.start.discussion_id ?? null;
-  const merged = useMemo<PlaceMarks | undefined>(() => {
-    if (!marks) return undefined;
-    return {
-      ...marks,
-      pins: pinsWith(marks.pins, waiting, current),
-      open: (id) => {
-        const each = waiting.find((one) => one.discussion_id === id);
-        if (each) show(each);
-        else marks.open(id);
-      },
-      pick: (locator) => {
-        if (marks.relocating || !member || !isDesignPlace(locator))
-          marks.pick(locator);
-        else if (!old) {
-          // A part that already has a comment waiting opens that one.
-          const there = [...waiting]
-            .reverse()
-            .find(
-              (each) =>
-                !each.reply &&
-                !each.gone &&
-                isDesignPlace(each.locator) &&
-                partKey(each.locator) === partKey(locator),
-            );
-          if (there) show(there);
-          else
-            openAt(locator, {
-              artifact_id: artifactId,
-              version_id: versionId,
-              discussion_id: null,
-              spot: { member, locator },
-              words: "",
-              note: false,
-            });
-        }
-      },
-    };
-  }, [
-    marks,
-    waiting,
-    current,
-    show,
-    member,
-    old,
-    openAt,
-    artifactId,
-    versionId,
-  ]);
+  // A new comment has its pin once its first words are kept, and it is this box's.
+  const current = !open
+    ? null
+    : (open.start.discussion_id ??
+      [...waiting]
+        .reverse()
+        .find(
+          (each) =>
+            !each.reply &&
+            isDesignPlace(each.locator) &&
+            partKey(each.locator) === partKey(open.place),
+        )?.discussion_id ??
+      null);
+  const merged: PlaceMarks | undefined = marks && {
+    ...marks,
+    // An earlier version takes no words, so nothing waits on it.
+    pins: pinsWith(marks.pins, old ? [] : waiting, current).map((pin) => ({
+      ...pin,
+      fresh: !!pin.items?.some((item) => fresh.isFresh(item.id)),
+    })),
+    open: openPin,
+    pick: (locator) => {
+      if (marks.relocating || !member || !isDesignPlace(locator))
+        marks.pick(locator);
+      else if (!old) {
+        // A part that already has a comment waiting opens that one.
+        const there = [...waiting]
+          .reverse()
+          .find(
+            (each) =>
+              !each.reply &&
+              !each.gone &&
+              isDesignPlace(each.locator) &&
+              partKey(each.locator) === partKey(locator),
+          );
+        if (there) show(there);
+        else
+          openAt(locator, {
+            artifact_id: artifactId,
+            version_id: versionId,
+            discussion_id: null,
+            spot: { member, locator },
+            words: "",
+            note: false,
+          });
+      }
+    },
+  };
 
   const context: CanvasComments = {
     artifactId,
+    design,
+    writable: !!marks && !old,
     waiting,
     open,
     send,
     removed,
     reload,
+    openPin,
+    listing,
+    list,
+    unlist,
+    old,
+    states: fresh.states,
     sheet,
     setSheet,
     show,

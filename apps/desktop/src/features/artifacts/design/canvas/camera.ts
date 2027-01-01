@@ -23,6 +23,9 @@ export const PANEL_ROOM = 310;
 /** A title's room above the first row. */
 const TITLE = { width: 200, height: 120 };
 
+/** The margin around a Design shown as a picture, such as beside the list. */
+const PICTURE = { x: 40, top: 40, bottom: 40 };
+
 const clamp = (low: number, high: number, value: number) =>
   Math.min(high, Math.max(low, value));
 
@@ -43,8 +46,8 @@ export function showRect(
   size: Size,
   max = 1,
   beside: Beside = {},
+  pad = padding(size),
 ): View {
-  const pad = padding(size);
   const { left, right } = beside;
   const edge = (gap: number | undefined) => (gap === undefined ? pad.x : PEEK);
   const height = size.height - pad.top - pad.bottom;
@@ -122,6 +125,8 @@ export function fitAll(
   /** The room a panel at the right takes, which no screen may lie under. */
   panel = 0,
   notes: readonly Rect[] = [],
+  /** A picture of the canvas, with nothing over its bottom edge. */
+  still = false,
 ): View {
   const rects = [
     ...screens,
@@ -130,6 +135,7 @@ export function fitAll(
   ];
   if (!rects.length)
     return showRect({ x: 0, y: 0, width: 1200, height: 800 }, size);
+  const pad = still ? PICTURE : undefined;
   const left = Math.min(...rects.map((r) => r.x));
   const top = Math.min(...rects.map((r) => r.y));
   const all = {
@@ -140,13 +146,36 @@ export function fitAll(
   };
   // Seeing everything never counts as being at one screen.
   const max = openZoom(screens, size) - 0.01;
-  const view = showRect(all, size, max);
+  const view = showRect(all, size, max, {}, pad);
   const covered = screens.some(
     (s) => view.x + (s.x + s.width) * view.z > size.width - panel,
   );
   return panel && covered
-    ? showRect(all, { ...size, width: size.width - panel }, max)
+    ? showRect(all, { ...size, width: size.width - panel }, max, {}, pad)
     : view;
+}
+
+/** The canvas point in the middle of the window, and the zoom. */
+export type Middle = { x: number; y: number; z: number };
+
+export const middleOf = ({ x, y, z }: View, size: Size): Middle => ({
+  x: (size.width / 2 - x) / z,
+  y: (size.height / 2 - y) / z,
+  z,
+});
+
+/** The view with that point in the middle, moved back if no screen is in sight. */
+export function viewOf(
+  { x, y, z }: Middle,
+  size: Size,
+  screens: readonly Rect[],
+): View {
+  const zoom = clamp(MIN_ZOOM, MAX_ZOOM, z);
+  return keepInSight(
+    { x: size.width / 2 - x * zoom, y: size.height / 2 - y * zoom, z: zoom },
+    screens,
+    size,
+  );
 }
 
 /** Moves the view back until some screen is in sight. */

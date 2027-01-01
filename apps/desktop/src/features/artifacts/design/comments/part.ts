@@ -21,9 +21,25 @@ export function boxOf(place: DesignPlace, { screen }: Destination): Box {
 export const isDesignPlace = (locator: FileLocator): locator is DesignPlace =>
   locator.kind === "design";
 
-/** A control or a picture can be asked to have another size; plain text cannot. */
+/** The smallest box around both. */
+export function union(a: Box, b: Box): Box {
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  return {
+    x,
+    y,
+    width: Math.max(a.x + a.width, b.x + b.width) - x,
+    height: Math.max(a.y + a.height, b.y + b.height) - y,
+  };
+}
+
+/** A card or a box, as the page's script names it. */
+const BOX_NAME = /( card|^Box)$/;
+
+/** Controls, pictures and boxes can be asked to have another size; plain text cannot. */
 export const resizable = (place: DesignPlace) =>
-  place.width > 0 && (place.control || place.words === "Picture");
+  place.width > 0 &&
+  (place.control || place.words === "Picture" || BOX_NAME.test(place.words));
 
 /** One key for everything said about one part. */
 export const partKey = (place: DesignPlace) =>
@@ -92,3 +108,42 @@ export const sendingWords = (sending: { unconfirmed: boolean }) =>
   sending.unconfirmed
     ? "Not certain that it arrived. Answer in the Chat."
     : "On its way";
+
+/** The room a part's name takes under or above its outline, in screen pixels. */
+const LABEL = { width: 90, height: 18, below: 7, above: 25 };
+
+const overlap = (a: Box, b: Box) =>
+  Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) *
+  Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+
+const holds = (outer: Box, inner: Box) =>
+  outer.x <= inner.x &&
+  outer.y <= inner.y &&
+  outer.x + outer.width >= inner.x + inner.width &&
+  outer.y + outer.height >= inner.y + inner.height;
+
+/**
+ * Where a part's name goes: under its outline, else above it, whichever covers
+ * less of the other parts. The whole screen is named inside itself.
+ */
+export function nameSide(
+  part: Box,
+  parts: Box[],
+  screen: Size,
+): "under" | "above" | "in" {
+  if (part.width >= screen.width && part.height >= screen.height) return "in";
+  const others = parts.filter((each) => !holds(each, part));
+  const covered = (y: number) =>
+    others.reduce(
+      (sum, each) =>
+        sum +
+        overlap(
+          { x: part.x, y, width: LABEL.width, height: LABEL.height },
+          each,
+        ),
+      0,
+    );
+  const under = part.y + part.height + LABEL.below;
+  if (under + LABEL.height > screen.height) return "above";
+  return covered(under) <= covered(part.y - LABEL.above) ? "under" : "above";
+}

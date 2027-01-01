@@ -13,7 +13,7 @@ use tauri::http::StatusCode;
 use tauri_plugin_opener::OpenerExt;
 use ticketd_core::{
     ArtifactAttemptHtmlSession, ArtifactDesignStatus, ArtifactHtmlSession, AttachmentHtmlBundle,
-    AttachmentHtmlEntry, AttachmentHtmlPreview, Error, Workspace,
+    AttachmentHtmlEntry, AttachmentHtmlPreview, DesignVersionChanges, Error, Workspace,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -1346,6 +1346,18 @@ pub(crate) async fn artifact_design(
         .map_err(BridgeFailure::from)
 }
 
+/// What one version of a Design changed from the one before it.
+#[tauri::command]
+pub(crate) async fn design_changes(
+    artifact_id: String,
+    version_id: String,
+) -> Result<Option<DesignVersionChanges>, BridgeFailure> {
+    blocking(move || open_workspace()?.design_changes(&artifact_id, &version_id))
+        .await
+        .map_err(|_| BridgeFailure::plain("Could not read the Design."))?
+        .map_err(BridgeFailure::from)
+}
+
 /// A live preview of one exact Artifact version, with no network.
 #[tauri::command]
 pub(crate) async fn open_artifact_preview(
@@ -1466,6 +1478,7 @@ command_family![
     renew_html_preview,
     open_html_preview_link: blocking,
     artifact_design,
+    design_changes,
     open_artifact_preview,
     open_artifact_attempt_preview,
     open_artifact_combined_preview,

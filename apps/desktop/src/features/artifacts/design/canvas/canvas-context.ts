@@ -11,7 +11,11 @@ export type CanvasSlots = {
   /** Beside a screen's name. */
   besideName?: (id: string) => ReactNode;
   /** On a screen, in its own pixels. */
-  marks?: (screen: Destination) => ReactNode;
+  marks?: (
+    screen: Destination,
+    /** Whether it is the open screen, and its live page. */
+    open: { here: boolean; frame: HTMLIFrameElement | null },
+  ) => ReactNode;
   /** Between screens, in canvas units: each part draws a layer of its own. */
   between?: readonly ((screens: PlacedScreen[]) => ReactNode)[];
   bottomCenter?: ReactNode;

@@ -1,11 +1,6 @@
 import { useState, type ReactNode } from "react";
+import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { PaneHeader, ReturnCrumb } from "@/components/ui/list-header";
 import type { ArtifactView } from "@/lib/api/artifacts";
@@ -20,6 +15,10 @@ import { MemberFile } from "./MemberFile";
 import { comparedFile, comparisonStart } from "./compare/compare-model";
 import type { ViewerPlace } from "./viewer-place";
 import { CanvasHeaderContext } from "./design/canvas/header";
+import { TimeLineContext } from "./design/versions/context";
+import type { useTimeLine } from "./design/versions/use-time-line";
+import { PicturePaneContext } from "./design/canvas/picture-pane";
+import { DesignMenu } from "./design/DesignMenu";
 import { useCanvasHeader } from "./design/canvas/use-header";
 import { EarlierVersion } from "./history/EarlierVersion";
 import type { HistoryDialog } from "./history/HistoryDialogs";
@@ -44,9 +43,13 @@ export function ArtifactViewer({
   onExpanded,
   onFavorite,
   onRestored,
+  onOpenDesign,
   attempt,
+  timeLine,
 }: {
   view: ArtifactView;
+  /** A Design's versions, opened from the version in the path. */
+  timeLine: ReturnType<typeof useTimeLine>;
   /** The File shown instead of the viewer, by name. */
   member: string | null;
   /** The slide or range to open at, from a link. */
@@ -67,6 +70,8 @@ export function ArtifactViewer({
   onExpanded: () => void;
   onFavorite: () => void;
   onRestored: () => void;
+  /** Opens a Design shown as a picture, at a screen or at all screens. */
+  onOpenDesign: (screen: string | null) => void;
   /**
    * An attempt shown in the version's place. `number` is given when the header
    * names the attempt, not current.
@@ -84,12 +89,25 @@ export function ArtifactViewer({
   const design = view.artifact_type === "design";
   // A Design alone on the page wears the canvas's header: the path to a screen.
   const full = design && (expanded || narrow);
+  // Beside the list a Design is only a picture, which one click opens.
+  const picture = design && !full && !attempt;
   const compare = () => {
     if (!compared) onCompare();
     setComparing(compared ? undefined : place);
   };
+  const leave = expanded && !narrow ? onExpanded : onBack;
   return (
-    <section className="artifacts-viewer" aria-label={view.title}>
+    <section
+      className="artifacts-viewer"
+      aria-label={view.title}
+      // One step back from all screens is the list.
+      onKeyDown={(event) => {
+        if (!full || event.key !== "Escape" || event.defaultPrevented) return;
+        if (!(event.target as Element).closest(".design-viewer")) return;
+        event.preventDefault();
+        leave();
+      }}
+    >
       <PaneHeader
         title={view.title}
         titleLevel={2}
@@ -123,10 +141,13 @@ export function ArtifactViewer({
                   </IconButton>
                 ),
               }
-            : { icon: <DesktopIcon name={typeIcons[view.artifact_type]} /> })}
+            : // Beside the list a Design's header is its name alone (canvas v9).
+              picture
+              ? {}
+              : { icon: <DesktopIcon name={typeIcons[view.artifact_type]} /> })}
         actions={
           <>
-            {!full && (
+            {!full && !picture && (
               <IconButton
                 label={view.favorite ? "Remove favorite" : "Add favorite"}
                 data-favorite={view.favorite}
@@ -136,7 +157,17 @@ export function ArtifactViewer({
               </IconButton>
             )}
             {design && canvas.actions}
-            {!full && start && !attempt && (
+            {picture && (
+              <Button
+                variant="outline"
+                size="compact"
+                className="mr-1.5"
+                onClick={() => onOpenDesign(null)}
+              >
+                Open
+              </Button>
+            )}
+            {!full && !picture && start && !attempt && (
               <button
                 type="button"
                 className="artifact-bar-button artifact-compare-toggle"
@@ -151,30 +182,17 @@ export function ArtifactViewer({
               </button>
             )}
             {compared === null && discussionButton}
-            {full ? (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <IconButton label="More">
-                    <DesktopIcon name="MoreHorizontal" />
-                  </IconButton>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem onSelect={onDetails}>
-                    <DesktopIcon name="PanelRight" />
-                    Details
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={onFavorite}>
-                    <DesktopIcon name="Star" />
-                    {view.favorite ? "Remove favorite" : "Add favorite"}
-                  </DropdownMenuItem>
-                  {start && !attempt && (
-                    <DropdownMenuItem onSelect={compare}>
-                      <DesktopIcon name="Columns2" />
-                      {compared ? "Close comparison" : "Compare"}
-                    </DropdownMenuItem>
-                  )}
-                </DropdownMenuContent>
-              </DropdownMenu>
+            {full || picture ? (
+              <DesignMenu
+                favorite={view.favorite}
+                onDetails={onDetails}
+                onFavorite={onFavorite}
+                compare={
+                  start && !attempt
+                    ? { on: compared !== null, run: compare }
+                    : undefined
+                }
+              />
             ) : (
               <>
                 <IconButton
@@ -199,8 +217,8 @@ export function ArtifactViewer({
       >
         <VersionButton
           view={view}
-          open={history}
-          onToggle={onHistory}
+          open={history || timeLine.open}
+          onToggle={design && !attempt ? timeLine.toggle : onHistory}
           writing={attempt?.number}
         />
         {design && canvas.path}
@@ -215,7 +233,7 @@ export function ArtifactViewer({
           {view.archived && (
             <ArchivedStrip view={view} onRestored={onRestored} />
           )}
-          {!attempt && (
+          {!attempt && !timeLine.line && (
             <EarlierVersion
               view={view}
               narrow={narrow}
@@ -224,26 +242,33 @@ export function ArtifactViewer({
               onDialog={onDialog}
             />
           )}
-          <CanvasHeaderContext.Provider value={design ? canvas.header : null}>
-            {attempt ? (
-              attempt.stage
-            ) : file ? (
-              <MemberFile
-                view={view}
-                file={file}
-                onBack={() => onMember(null)}
-              />
-            ) : (
-              <div className="artifact-stage">
-                <ArtifactStage
+          <PicturePaneContext.Provider
+            value={picture ? { open: onOpenDesign } : null}
+          >
+            <CanvasHeaderContext.Provider value={design ? canvas.header : null}>
+              {attempt ? (
+                attempt.stage
+              ) : file ? (
+                <MemberFile
                   view={view}
-                  expanded={expanded}
-                  entry={entry}
-                  onBack={onBack}
+                  file={file}
+                  onBack={() => onMember(null)}
                 />
-              </div>
-            )}
-          </CanvasHeaderContext.Provider>
+              ) : (
+                <div className="artifact-stage">
+                  <TimeLineContext.Provider value={timeLine.control}>
+                    <ArtifactStage
+                      view={view}
+                      expanded={expanded}
+                      entry={entry}
+                      onBack={onBack}
+                    />
+                  </TimeLineContext.Provider>
+                  {timeLine.line}
+                </div>
+              )}
+            </CanvasHeaderContext.Provider>
+          </PicturePaneContext.Provider>
         </div>
         {compared && (
           // The two sides neither take pins nor say what they can hold.
