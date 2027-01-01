@@ -72,6 +72,7 @@ export function FieldSlot() {
     document.addEventListener("keydown", keys);
     return () => document.removeEventListener("keydown", keys);
   }, [sendAll]);
+  const changes = useChangesLine();
   // One line says what happened: the first of these with something to say. A ticket writes its line as a hook in its own folder and adds it
   // at its place; every hook runs each time.
   const lines = [
@@ -88,9 +89,11 @@ export function FieldSlot() {
     useOnTheWayLine(),
     // what the last request brought (T-UB1201, T-UB1205)
     useAskedLine(),
-    useChangesLine(),
+    changes,
   ];
   const line = lines.find(Boolean);
+  // Before and now are about the canvas, so they stay on it.
+  const below = place && line === changes ? changes : null;
   // An Agent's question stands over it; in the conversation it is asked there.
   const asked = useQuestionLine();
   const question = place ? null : asked;
@@ -100,7 +103,7 @@ export function FieldSlot() {
   const field = (comments || line) && (
     <>
       {question}
-      {line}
+      {!below && line}
       {comments && newChat}
       {comments && (
         <CommentField inChat={inChat} comments={comments} viewer={viewer} />
@@ -115,7 +118,9 @@ export function FieldSlot() {
         className="design-field"
         data-float=""
         data-box-part=""
-      />
+      >
+        {below}
+      </div>
       {createPortal(field, host)}
     </div>
   );
