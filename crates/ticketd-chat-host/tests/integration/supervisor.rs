@@ -9122,6 +9122,84 @@ async fn native_only_recovery_opens_an_empty_session_when_native_history_is_miss
 }
 
 #[tokio::test(start_paused = true)]
+async fn sending_in_an_existing_chat_recreates_its_removed_worktree() {
+    for storage_removed in [true, false] {
+        let f = Fixture::new(FakeAdapter::codex());
+        let mut core = f.core();
+        let checkout = managed_checkout(&mut core, f._dir.path());
+        let chat = core
+            .create_chat_for_first_message_in_worktree(
+                "recovery-chat",
+                ticketd_core::NewChat {
+                    title: Some("Continue where I worked".into()),
+                    harness: "codex".into(),
+                    execution_folder: checkout.path.to_str().unwrap().into(),
+                    folder_managed: false,
+                    links: vec![],
+                },
+                ticketd_core::ChatStartPicks::default(),
+                "First message",
+                &[],
+                checkout.id,
+            )
+            .unwrap();
+        f.host
+            .send(&chat.id, None, "First message", SendMode::Auto)
+            .await
+            .unwrap();
+        f.wait_for_submissions(1).await;
+        f.emit(EventKind::SessionIdentified {
+            native_session: NativeSessionId::new("recovery-session"),
+        })
+        .await;
+        f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+        f.fake.lose_process().await;
+        eventually(|| !core.managed_worktree_in_use(checkout.id).unwrap()).await;
+        let commit = worktree_git::git(&checkout.path, &["rev-parse", "HEAD"]);
+        if storage_removed {
+            let preview = core.preview_managed_worktree_removal(checkout.id).unwrap();
+            core.remove_managed_worktree(checkout.id, &preview.review.unwrap(), false)
+                .unwrap();
+        } else {
+            std::fs::remove_dir_all(&checkout.path).unwrap();
+        }
+        assert!(!checkout.path.exists());
+        assert!(core.chat_can_request_execution_folder(&chat).unwrap());
+
+        f.host
+            .send(
+                &chat.id,
+                None,
+                "Continue in the same folder",
+                SendMode::Auto,
+            )
+            .await
+            .unwrap();
+        let submitted = f.wait_for_submissions(2).await;
+        assert_eq!(submitted[1].text, "Continue in the same folder");
+        let opened = f.fake.opens();
+        assert_eq!(opened[1].chat_id, chat.id);
+        assert_eq!(
+            opened[1].session,
+            SessionStart::Resume(NativeSessionId::new("recovery-session"))
+        );
+        assert_eq!(
+            opened[1].working_directory.canonicalize().unwrap(),
+            checkout.path
+        );
+        assert_eq!(
+            worktree_git::git(&checkout.path, &["rev-parse", "HEAD"]),
+            commit
+        );
+        assert_eq!(
+            worktree_git::git(&checkout.path, &["branch", "--show-current"]),
+            checkout.branch
+        );
+        assert!(core.chat_execution_folder_available(&chat).unwrap());
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_worktree_stop_warning_clears_when_the_harness_exits_in_the_background() {
     let f = Fixture::new(FakeAdapter::codex());
     let mut core = f.core();

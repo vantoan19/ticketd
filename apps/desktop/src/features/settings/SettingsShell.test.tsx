@@ -223,7 +223,14 @@ test("the nav lists the decided groups and pages in order, with no entry per con
     ],
     [
       "Workspace",
-      ["Workspace sync", "Storage", "Backups & export", "Tags", "Workflow"],
+      [
+        "Workspace sync",
+        "Storage",
+        "Backups & export",
+        "Tags",
+        "Ticket types",
+        "Workflow",
+      ],
     ],
     [
       "AI",

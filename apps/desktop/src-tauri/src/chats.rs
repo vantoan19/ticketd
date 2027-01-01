@@ -1327,7 +1327,7 @@ fn resolve_folder_availability(
     workspace: &Workspace,
     chats: &[Chat],
 ) -> Result<Vec<bool>, ticketd_core::Error> {
-    let by_id = workspace.chat_execution_folder_available_batch(chats)?;
+    let by_id = workspace.chat_can_request_execution_folder_batch(chats)?;
     Ok(chats
         .iter()
         .map(|chat| by_id.get(&chat.id).copied().unwrap_or(false))
@@ -1345,7 +1345,7 @@ fn base_surroundings(
 ) -> Result<Surroundings, ticketd_core::Error> {
     let available = match folder_available {
         Some(available) => available,
-        None => workspace.chat_execution_folder_available(chat)?,
+        None => workspace.chat_can_request_execution_folder(chat)?,
     };
     let folder_missing = !available;
     note_folder(missing_folders, &chat.id, folder_missing);
@@ -1650,7 +1650,7 @@ impl Chats {
         around.folder_missing = match cached_folder_missing {
             Some(missing) => missing,
             None => {
-                let missing = !workspace.chat_execution_folder_available(chat)?;
+                let missing = !workspace.chat_can_request_execution_folder(chat)?;
                 note_folder(&self.missing_folders, &chat.id, missing);
                 missing
             }
@@ -5019,7 +5019,7 @@ impl Chats {
                 return Err(failed("Enter a message or attach a file before sending."));
             }
             let worktree_id = workspace.chat_worktree_id(&source.id)?;
-            if worktree_id.is_some() && !workspace.chat_execution_folder_available(&source)? {
+            if worktree_id.is_some() && !workspace.chat_can_request_execution_folder(&source)? {
                 return Err(failed(
                     "The Chat's folder is unavailable. Restore it, or pick another folder.",
                 ));
@@ -5034,6 +5034,7 @@ impl Chats {
                 }
             }
             workspace.validate_chat_links(&merged_links)?;
+            workspace.prepare_chat_execution_folder(&source)?;
             drop(workspace);
             let attachment_title = all_attachments.first().map(|file| file.name().to_owned());
             let first_line = chat_view::first_line_of(&input.message).or(attachment_title);
@@ -7157,7 +7158,7 @@ impl Chats {
         let (chat, items, latest_turn) = blocking(move || -> Outcome<_> {
             let workspace = chats.workspace()?;
             let chat = workspace.chat(&chat_id_owned)?;
-            if !workspace.chat_execution_folder_available(&chat)? {
+            if !workspace.chat_can_request_execution_folder(&chat)? {
                 return Err(failed("The folder is still unavailable.".to_owned()));
             }
             let items = workspace

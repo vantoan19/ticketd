@@ -1,18 +1,26 @@
 //! The device-local record of which linked checkouts ticketd created.
-use crate::format::{ChangeToken::Unchanged, Storage, Table};
+use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 
-pub(crate) const STORAGE: Storage = Storage::baseline(&[
-    Table::omitted(
-        "chat_worktrees",
-        "Chat associations with checkouts owned by this device",
-        Unchanged,
-    ),
-    Table::omitted(
-        "managed_worktrees",
-        "device-local Git checkout paths and ownership evidence",
-        Unchanged,
-    ),
-]);
+pub(crate) const STORAGE: Storage = Storage {
+    baseline: &[
+        Table::omitted(
+            "chat_worktrees",
+            "Chat associations with checkouts owned by this device",
+            Unchanged,
+        ),
+        Table::omitted(
+            "managed_worktrees",
+            "device-local Git checkout paths and ownership evidence",
+            Unchanged,
+        ),
+    ],
+    migrations: &[Migration {
+        id: "managed-worktrees-owners",
+        requires: &[],
+        apply: owners::migrate,
+        tables: &[],
+    }],
+};
 
 use std::{
     collections::{HashMap, HashSet},
@@ -33,9 +41,12 @@ use crate::{
 
 #[cfg(target_os = "linux")]
 mod linux_mounts;
+mod owners;
 mod pending;
+mod recovery;
 mod removal;
 mod usage;
+pub use owners::WorktreeOwner;
 pub use removal::{WorktreeRemovalBlocker, WorktreeRemovalOutcome, WorktreeRemovalPreview};
 pub use usage::{ManagedWorktreeChild, ManagedWorktreeRemovalClaim, ManagedWorktreeUse};
 
@@ -91,6 +102,14 @@ struct Creation {
     removed_branch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     removing_branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    removal_commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    requested_branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    removed_at: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    restoring: Option<recovery::RestoreIntent>,
 }
 
 /// An explicit no-ticket request differs from a legacy record with no fingerprint.
@@ -191,7 +210,11 @@ fn path_text(path: &Path) -> Result<&str, Error> {
 }
 
 fn git(path: &Path, arguments: &[&str]) -> Result<Output, Error> {
-    command(path, Hooks::On).and_then(|mut git| git.args(arguments).output()).map_err(|cause| {
+    git_with_hooks(path, Hooks::On, arguments)
+}
+
+fn git_with_hooks(path: &Path, hooks: Hooks, arguments: &[&str]) -> Result<Output, Error> {
+    command(path, hooks).and_then(|mut git| git.args(arguments).output()).map_err(|cause| {
         error(format!(
             "could not run Git in {}. Install Git or make the folder available, then retry: {cause}",
             path.display()
@@ -206,7 +229,16 @@ fn output(output: &Output) -> Result<&str, Error> {
 }
 
 fn checked_git(path: &Path, arguments: &[&str], action: &str) -> Result<Output, Error> {
-    let result = git(path, arguments)?;
+    checked_git_with_hooks(path, Hooks::On, arguments, action)
+}
+
+fn checked_git_with_hooks(
+    path: &Path,
+    hooks: Hooks,
+    arguments: &[&str],
+    action: &str,
+) -> Result<Output, Error> {
+    let result = git_with_hooks(path, hooks, arguments)?;
     if result.status.success() {
         Ok(result)
     } else {
@@ -405,25 +437,42 @@ struct StoredWorktree {
     worktree: ManagedWorktree,
     creation: Creation,
     ready: bool,
+    owner: Option<WorktreeOwner>,
 }
 
-type WorktreeRow = (String, String, Option<String>, String, String, String, bool);
+type WorktreeRow = (
+    String,
+    String,
+    Option<String>,
+    String,
+    String,
+    String,
+    bool,
+    String,
+    Option<String>,
+);
 
 impl StoredWorktree {
     fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<WorktreeRow> {
+        Self::read_at(row, 0)
+    }
+
+    fn read_at(row: &rusqlite::Row<'_>, start: usize) -> rusqlite::Result<WorktreeRow> {
         Ok((
-            row.get(0)?,
-            row.get(1)?,
-            row.get(2)?,
-            row.get(3)?,
-            row.get(4)?,
-            row.get(5)?,
-            row.get(6)?,
+            row.get(start)?,
+            row.get(start + 1)?,
+            row.get(start + 2)?,
+            row.get(start + 3)?,
+            row.get(start + 4)?,
+            row.get(start + 5)?,
+            row.get(start + 6)?,
+            row.get(start + 7)?,
+            row.get(start + 8)?,
         ))
     }
 
     fn decode(row: WorktreeRow) -> Result<Self, Error> {
-        let (id, project_id, ticket_id, path, branch, creation, ready) = row;
+        let (id, project_id, ticket_id, path, branch, creation, ready, owner_kind, owner_id) = row;
         Ok(Self {
             worktree: ManagedWorktree {
                 id: Uuid::parse_str(&id).map_err(|_| error("the saved worktree ID is invalid"))?,
@@ -435,6 +484,7 @@ impl StoredWorktree {
             },
             creation: serde_json::from_str(&creation)?,
             ready,
+            owner: WorktreeOwner::decode(&owner_kind, owner_id)?,
         })
     }
 
@@ -465,7 +515,12 @@ impl StoredWorktree {
         if different_source
             || different_ticket
             || self.creation.base_ref != options.base_ref
-            || self.worktree.branch != options.branch
+            || self
+                .creation
+                .requested_branch
+                .as_ref()
+                .unwrap_or(&self.worktree.branch)
+                != &options.branch
         {
             return Err(Error::RequestConflict(self.worktree.id.to_string()));
         }
@@ -473,8 +528,7 @@ impl StoredWorktree {
     }
 }
 
-const RECORDS: &str =
-    "SELECT id, project_id, ticket_id, path, branch, creation, ready FROM managed_worktrees";
+const RECORDS: &str = "SELECT id, project_id, ticket_id, path, branch, creation, ready, owner_kind, owner_id FROM managed_worktrees";
 
 fn workspace_worktrees_path(connection: &Connection) -> Option<PathBuf> {
     let workspace = connection.path().filter(|path| !path.is_empty())?;
@@ -806,11 +860,43 @@ impl Workspace {
         Ok(true)
     }
 
+    /// A managed checkout can be requested even when its folder is currently gone.
+    /// An occupied replacement still shows the folder-unavailable warning. Admission
+    /// checks Git before starting a Chat in a recoverable folder.
+    pub fn chat_can_request_execution_folder(&self, chat: &Chat) -> Result<bool, Error> {
+        let folder = Path::new(&chat.execution_folder);
+        if let Some(id) = self.chat_worktree_id(&chat.id)?
+            && let Some(stored) = self.stored_worktree(id)?
+            && stored.matches_execution_folder(folder)
+        {
+            return Ok(stored.ready
+                && self.local_usage_root(&stored)?.is_some()
+                && stored.execution_folder_admissible(true));
+        }
+        Ok(folder.is_dir())
+    }
+
     /// Batched [`Self::chat_execution_folder_available`] for a slice of Chats, deduplicating
     /// `Path::is_dir()`, worktree lookups, and `worktree_root_path` canonicalization.
     pub fn chat_execution_folder_available_batch(
         &self,
         chats: &[Chat],
+    ) -> Result<HashMap<String, bool>, Error> {
+        self.execution_folders_batch(chats, false)
+    }
+
+    /// Batched [`Self::chat_can_request_execution_folder`].
+    pub fn chat_can_request_execution_folder_batch(
+        &self,
+        chats: &[Chat],
+    ) -> Result<HashMap<String, bool>, Error> {
+        self.execution_folders_batch(chats, true)
+    }
+
+    fn execution_folders_batch(
+        &self,
+        chats: &[Chat],
+        allow_recovery: bool,
     ) -> Result<HashMap<String, bool>, Error> {
         let mut result = HashMap::with_capacity(chats.len());
         if chats.is_empty() {
@@ -823,7 +909,7 @@ impl Workspace {
             let is_dir = *dir_exists
                 .entry(folder)
                 .or_insert_with(|| Path::new(folder).is_dir());
-            if is_dir {
+            if is_dir || allow_recovery {
                 existing_ids.push(chat.id.as_str());
             } else {
                 result.insert(chat.id.clone(), false);
@@ -836,24 +922,13 @@ impl Workspace {
         let mut worktrees_by_chat: HashMap<String, StoredWorktree> = HashMap::new();
         {
             let mut statement = self.connection.prepare_cached(
-                "SELECT cw.chat_id, mw.id, mw.project_id, mw.ticket_id, mw.path, mw.branch, mw.creation, mw.ready
+                "SELECT cw.chat_id, mw.id, mw.project_id, mw.ticket_id, mw.path, mw.branch, mw.creation, mw.ready, mw.owner_kind, mw.owner_id
                  FROM chat_worktrees cw
                  JOIN managed_worktrees mw ON mw.id = cw.worktree_id
                  WHERE cw.chat_id IN (SELECT value FROM json_each(?1))",
             )?;
             let rows = statement.query_map([&ids_json], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    (
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, Option<String>>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, String>(5)?,
-                        row.get::<_, String>(6)?,
-                        row.get::<_, bool>(7)?,
-                    ),
-                ))
+                Ok((row.get::<_, String>(0)?, StoredWorktree::read_at(row, 1)?))
             })?;
             for row in rows {
                 let (chat_id, worktree_row) = row?;
@@ -869,7 +944,7 @@ impl Workspace {
             }
             if let Some(stored) = worktrees_by_chat.get(&chat.id) {
                 let folder = Path::new(&chat.execution_folder);
-                let matches_path = stored.worktree.path == folder
+                let matches_path = crate::projects::paths_match(&stored.worktree.path, folder)
                     || canonical_folders
                         .entry(chat.execution_folder.as_str())
                         .or_insert_with(|| folder.canonicalize().ok())
@@ -879,20 +954,24 @@ impl Workspace {
                     let root = match &canonical_root {
                         Some(root) => root.as_deref(),
                         None => {
-                            let resolved = self.worktree_root_path()?.canonicalize().ok();
+                            let resolved = self.canonical_worktree_root()?;
                             canonical_root.insert(resolved).as_deref()
                         }
                     };
                     let available = *worktree_ok.entry(stored.worktree.id).or_insert_with(|| {
                         stored.ready
                             && root == stored.worktree.path.parent()
-                            && stored.worktree.still_at_original_folder(&stored.creation)
+                            && stored.execution_folder_admissible(allow_recovery)
                     });
                     result.insert(chat.id.clone(), available);
                     continue;
                 }
             }
-            result.insert(chat.id.clone(), true);
+            let is_dir = dir_exists
+                .get(chat.execution_folder.as_str())
+                .copied()
+                .unwrap_or(false);
+            result.insert(chat.id.clone(), is_dir);
         }
         Ok(result)
     }
@@ -1144,12 +1223,19 @@ impl Workspace {
     fn worktree_root(&self) -> Result<PathBuf, Error> {
         let root = self.worktree_root_path()?;
         fs::create_dir_all(&root)?;
-        if !fs::symlink_metadata(&root)?.is_dir() {
-            return Err(error(
-                "the Workspace worktrees folder is no longer a regular folder",
-            ));
+        self.canonical_worktree_root()?
+            .ok_or_else(|| error("the Workspace worktrees folder is no longer a regular folder"))
+    }
+
+    fn canonical_worktree_root(&self) -> Result<Option<PathBuf>, Error> {
+        let root = self.worktree_root_path()?;
+        // A Workspace must not use a link or reparse point to acquire another
+        // Workspace's canonical root or its usage locks.
+        match FileIdentity::read(&root).and_then(|_| root.canonicalize()) {
+            Ok(root) => Ok(Some(root)),
+            Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(cause) => Err(cause.into()),
         }
-        Ok(root.canonicalize()?)
     }
 
     /// Ensure the checkout for this first-send request exists. The durable reservation
@@ -1162,31 +1248,48 @@ impl Workspace {
         options: &NewManagedWorktree,
     ) -> Result<ManagedWorktree, Error> {
         let root = self.worktree_root()?;
-        let lock = File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(root.join(".creation.lock"))?;
-        fs2::FileExt::lock_exclusive(&lock)?;
-        let mut stored = match self.stored_worktree(id)? {
+        let _lock = Self::lock_worktree_creation(&root)?;
+        let stored = match self.stored_worktree(id)? {
             Some(stored) => {
                 stored.match_request(source, ticket_id, options)?;
                 stored
             }
-            None => self.reserve_worktree(&root, id, source, ticket_id, options)?,
+            None => self.reserve_worktree(&root, id, source, ticket_id, options, None)?,
         };
+        self.ensure_worktree_checkout(&root, stored)
+    }
+
+    fn worktree_creation_lock(root: &Path) -> Result<File, Error> {
+        Ok(File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(root.join(".creation.lock"))?)
+    }
+
+    fn lock_worktree_creation(root: &Path) -> Result<File, Error> {
+        let lock = Self::worktree_creation_lock(root)?;
+        fs2::FileExt::lock_exclusive(&lock)?;
+        Ok(lock)
+    }
+
+    fn ensure_worktree_checkout(
+        &self,
+        root: &Path,
+        mut stored: StoredWorktree,
+    ) -> Result<ManagedWorktree, Error> {
+        let hooks = stored.hooks();
         let worktree = &mut stored.worktree;
-        if worktree.path.parent() != Some(root.as_path()) {
+        let id = worktree.id;
+        if worktree.path.parent() != Some(root) {
             return Err(error(
                 "this checkout belongs to a different Workspace folder",
             ));
         }
         let creation = &mut stored.creation;
         if stored.ready {
-            worktree.verify(creation);
-            worktree.require_available()?;
-            return Ok(stored.worktree);
+            return self.restore_worktree_locked(id, root);
         }
         validate_reservation(worktree, creation)?;
         if git_path(&creation.source, "--git-common-dir")? != creation.repository {
@@ -1200,10 +1303,11 @@ impl Workspace {
                     "the reserved worktree folder is no longer empty. Choose another folder",
                 ));
             }
-            ensure_branch(worktree, creation)?;
+            ensure_branch(worktree, creation, hooks)?;
             let git_destination = crate::restore::reported_path(worktree.path.clone());
-            let added = checked_git(
+            let added = checked_git_with_hooks(
                 &creation.source,
+                hooks,
                 &[
                     "worktree",
                     "add",
@@ -1246,6 +1350,7 @@ impl Workspace {
         path: &Path,
         ticket_id: Option<&str>,
         options: &NewManagedWorktree,
+        owner: Option<&WorktreeOwner>,
     ) -> Result<StoredWorktree, Error> {
         let Some((project, source)) = self.registered_worktree_source(path)? else {
             return Err(error("choose an available registered Project checkout"));
@@ -1294,6 +1399,10 @@ impl Workspace {
             }),
             removed_branch: None,
             removing_branch: None,
+            removal_commit: None,
+            requested_branch: None,
+            removed_at: None,
+            restoring: None,
         };
         let ticket_id = ticket_id
             .map(|id| {
@@ -1307,16 +1416,20 @@ impl Workspace {
             })
             .transpose()?
             .flatten();
+        self.validate_new_worktree_owner(owner, ticket_id.as_deref())?;
         self.connection.execute(
-            "INSERT INTO managed_worktrees (id, project_id, ticket_id, path, branch, creation)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO managed_worktrees (id, project_id, ticket_id, path, branch, creation, owner_kind, owner_id, owner_root)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 id.to_string(),
                 project.id,
                 ticket_id,
                 path_text(folder.path())?,
                 options.branch,
-                serde_json::to_string(&creation)?
+                serde_json::to_string(&creation)?,
+                owner.map_or("chat", WorktreeOwner::kind),
+                owner.map(WorktreeOwner::id),
+                path_text(root)?,
             ],
         )?;
         Ok(StoredWorktree {
@@ -1330,6 +1443,7 @@ impl Workspace {
             },
             creation,
             ready: false,
+            owner: owner.cloned(),
         })
     }
 }
@@ -1414,6 +1528,11 @@ pub(crate) fn attach_chat(connection: &Connection, chat: &Chat, id: Uuid) -> Res
     if inserted == 0 {
         return Err(error("the Chat folder does not match the saved worktree"));
     }
+    connection.execute(
+        "UPDATE managed_worktrees SET owner_id = ?2
+         WHERE id = ?1 AND owner_kind = 'chat' AND owner_id IS NULL",
+        params![id.to_string(), chat.id],
+    )?;
     Ok(())
 }
 
@@ -1492,14 +1611,19 @@ fn owns_branch(
         && resolve_commit(folder, reference)? == creation.commit)
 }
 
-fn ensure_branch(worktree: &ManagedWorktree, creation: &Creation) -> Result<(), Error> {
+fn ensure_branch(
+    worktree: &ManagedWorktree,
+    creation: &Creation,
+    hooks: Hooks,
+) -> Result<(), Error> {
     let reference = format!("refs/heads/{}", worktree.branch);
     let marker = branch_marker(worktree.id);
     let zeros = "0".repeat(creation.commit.len());
     // Compare-and-create refuses an existing branch. The reflog marker lets a retry
     // recognize the same branch after interruption without adopting another branch.
-    let created = git(
+    let created = git_with_hooks(
         &creation.source,
+        hooks,
         &[
             "update-ref",
             "--create-reflog",

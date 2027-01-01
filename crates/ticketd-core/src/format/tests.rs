@@ -370,10 +370,10 @@ fn migrating_an_existing_workspace_continues_the_ladder() {
     }
 }
 
-/// The Ticket upload mark skips an update that leaves the row as it was by comparing the
-/// columns `tickets` had at format version 84. A later column must be compared too.
+/// Changing a portable Ticket column can require an upload. The local Type projection
+/// may change without a change to the chosen Type that the Ticket file carries.
 #[test]
-fn the_ticket_upload_mark_compares_every_ticket_column() {
+fn the_ticket_upload_mark_compares_ticket_columns_except_the_local_type_projection() {
     let connection = SCHEMA.scratch(FORMAT_VERSION).unwrap();
     let trigger: String = connection
         .query_row(
@@ -391,9 +391,11 @@ fn the_ticket_upload_mark_compares_every_ticket_column() {
         .collect::<Result<_, _>>()
         .unwrap();
     for column in columns {
-        assert!(
-            trigger.contains(&format!("OLD.\"{column}\" IS NOT NEW.\"{column}\"")),
-            "tickets.{column} is not compared; make sync_capture_tickets_update again in the step that added it"
+        let compared = trigger.contains(&format!("OLD.\"{column}\" IS NOT NEW.\"{column}\""));
+        assert_eq!(
+            compared,
+            column != "type_id",
+            "unexpected sync_capture_tickets_update comparison for tickets.{column}"
         );
     }
 }

@@ -150,10 +150,10 @@ pub struct HistoryEntry {
     /// Names of the ticket types on each side of a `type` change. The values are their IDs.
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub from_type: Option<String>,
+    pub from_type: Option<Box<str>>,
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub to_type: Option<String>,
+    pub to_type: Option<Box<str>>,
     /// The field of a `field:<id>` change.
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]

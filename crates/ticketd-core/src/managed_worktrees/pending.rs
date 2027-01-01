@@ -63,6 +63,18 @@ pub(super) fn populate(
     creation: &Creation,
     admin: &AdminIdentity,
 ) -> Result<(), Error> {
+    populate_verified(worktree, creation, admin, &creation.commit, || {
+        pending_admin(worktree, creation)
+    })
+}
+
+pub(super) fn populate_verified(
+    worktree: &ManagedWorktree,
+    creation: &Creation,
+    admin: &AdminIdentity,
+    commit: &str,
+    verify_admin: impl FnOnce() -> Result<AdminIdentity, Error>,
+) -> Result<(), Error> {
     let root = &worktree.path;
     check_git_activity(worktree, creation, admin)?;
     removal::check_checkout_boundaries(root).map_err(|_| incomplete())?;
@@ -99,7 +111,7 @@ pub(super) fn populate(
         ]);
         Ok(git)
     };
-    run(expected_git()?.args(["read-tree", &creation.commit]))?;
+    run(expected_git()?.args(["read-tree", commit]))?;
     let status = run(expected_git()?.args([
         "status",
         "--porcelain=v1",
@@ -109,7 +121,7 @@ pub(super) fn populate(
         "--ignored=matching",
     ]))?;
     let missing = missing_paths(&status.stdout)?;
-    if pending_admin(worktree, creation)? != *admin {
+    if verify_admin()? != *admin {
         return Err(incomplete());
     }
     check_git_activity(worktree, creation, admin)?;
