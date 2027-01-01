@@ -1554,10 +1554,18 @@ impl Session {
                 }
             };
             prompt.in_flight = prompt.in_flight.saturating_sub(1);
+            let quota_diagnostic = prompt.quota_diagnostic.clone().or_else(|| {
+                // Match the complete main answer across chunks. After a steer, ACP
+                // updates cannot be associated with a particular Prompt's reply.
+                (prompt.segment == 0
+                    && prompt.message_number == 0
+                    && is_individual_quota_warning(&prompt.message))
+                .then(|| prompt.message.clone())
+            });
             (
                 submission,
                 !prompt.thought.is_empty(),
-                prompt.quota_diagnostic.clone(),
+                quota_diagnostic,
                 prompt.in_flight == 0,
             )
         };
@@ -2123,6 +2131,27 @@ fn is_quota_diagnostic(text: &str) -> bool {
         .and_then(|text| text.strip_suffix("]\n"))
         .and_then(|text| text.rsplit_once(", Status: RESOURCE_EXHAUSTED, Details: ["))
         .is_some_and(|(message, _)| !message.is_empty())
+}
+
+fn is_individual_quota_warning(text: &str) -> bool {
+    let Some((hours, rest)) = text
+        .strip_prefix(
+            "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in ",
+        )
+        .and_then(|text| text.strip_suffix("s.\n"))
+        .and_then(|duration| duration.split_once('h'))
+    else {
+        return false;
+    };
+    let Some((minutes, seconds)) = rest.split_once('m') else {
+        return false;
+    };
+    [hours, minutes, seconds]
+        .into_iter()
+        .all(|component| component.bytes().all(|byte| byte.is_ascii_digit()))
+        && hours.parse::<u64>().is_ok()
+        && matches!(minutes.parse::<u8>(), Ok(0..=59))
+        && matches!(seconds.parse::<u8>(), Ok(0..=59))
 }
 
 /// Whether a JSON-RPC error shows the request never ran. The reserved request-validation
