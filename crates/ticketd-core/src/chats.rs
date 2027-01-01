@@ -4939,6 +4939,7 @@ impl Workspace {
             let since = fresh_pos.unwrap_or(i64::MIN);
             struct TurnPoint {
                 id: String,
+                position: i64,
                 state: ChatTurnState,
                 native_turn_id: Option<String>,
                 branch_point_id: Option<String>,
@@ -4946,7 +4947,7 @@ impl Workspace {
                 native_session_id: Option<String>,
             }
             let mut turn_stmt = connection.prepare(
-                "SELECT id, state, native_turn_id, branch_point_id, harness, native_session_id
+                "SELECT id, position, state, native_turn_id, branch_point_id, harness, native_session_id
                    FROM chat_turns
                   WHERE chat_id = ?1 AND position > ?2
                   ORDER BY position ASC",
@@ -4955,37 +4956,65 @@ impl Workspace {
                 .query_map(params![chat_id, since], |row| {
                     Ok(TurnPoint {
                         id: row.get(0)?,
-                        state: named(row, 1)?,
-                        native_turn_id: row.get(2)?,
-                        branch_point_id: row.get(3)?,
-                        harness: row.get(4)?,
-                        native_session_id: row.get(5)?,
+                        position: row.get(1)?,
+                        state: named(row, 2)?,
+                        native_turn_id: row.get(3)?,
+                        branch_point_id: row.get(4)?,
+                        harness: row.get(5)?,
+                        native_session_id: row.get(6)?,
                     })
                 })?
                 .collect::<Result<_, _>>()?;
-            // The account a session of `harness` ran under.
-            let mut account_stmt = connection.prepare_cached(
-                "SELECT codex_account FROM chat_sessions
-                  WHERE chat_id = ?1 AND harness = ?2 AND (?3 IS NULL OR native_session_id = ?3)
-                  ORDER BY position DESC LIMIT 1",
+            let last_binding_change: Option<i64> = connection.query_row(
+                "SELECT MAX(position) FROM chat_handovers
+                  WHERE chat_id = ?1 AND phase = 'accepted'
+                    AND (from_harness <> to_harness
+                         OR json_extract(from_account, '$.id') IS NOT to_account)",
+                [chat_id],
+                |row| row.get(0),
             )?;
-            let mut home =
-                |harness: &str, session: Option<&str>| -> Result<ChatBranchHome, Error> {
-                    let stored: Option<Option<String>> = account_stmt
-                        .query_row(params![chat_id, harness, session], |row| row.get(0))
+            let on_current_binding = |turn: &TurnPoint| {
+                turn.harness == chat.harness
+                    && last_binding_change.is_none_or(|position| turn.position >= position)
+            };
+            // An exact ID is usable only if the recorded sessions agree on its account.
+            let mut account_stmt = connection.prepare_cached(
+                "SELECT s.codex_account, EXISTS (
+                     SELECT 1 FROM chat_sessions other
+                      WHERE other.chat_id = s.chat_id AND other.harness = s.harness
+                        AND other.native_session_id = s.native_session_id
+                        AND json_extract(other.codex_account, '$.id')
+                            IS NOT json_extract(s.codex_account, '$.id')
+                 )
+                   FROM chat_sessions s
+                  WHERE s.chat_id = ?1 AND s.harness = ?2 AND s.native_session_id = ?3
+                  ORDER BY s.position DESC LIMIT 1",
+            )?;
+            let mut home = |turn: &TurnPoint,
+                            session: Option<&str>|
+             -> Result<Option<ChatBranchHome>, Error> {
+                let codex_account = if turn.harness == "codex" {
+                    let stored: Option<(Option<String>, bool)> = account_stmt
+                        .query_row(params![chat_id, turn.harness, session], |row| {
+                            Ok((row.get(0)?, row.get(1)?))
+                        })
                         .optional()?;
-                    let codex_account = match stored {
-                        Some(stored) => stored
+                    match stored {
+                        Some((_, true)) => return Ok(None),
+                        Some((account, false)) => account
                             .map(|account| serde_json::from_str(&account))
                             .transpose()?,
-                        None if harness == chat.harness => chat.codex_account.clone(),
-                        None => None,
-                    };
-                    Ok(ChatBranchHome {
-                        harness: harness.to_owned(),
-                        codex_account,
-                    })
+                        None if on_current_binding(turn) => chat.codex_account.clone(),
+                        None => return Ok(None),
+                    }
+                } else {
+                    None
                 };
+                Ok(Some(ChatBranchHome {
+                    harness: turn.harness.clone(),
+                    codex_account,
+                }))
+            };
             let turn_by_id: HashMap<&str, &TurnPoint> =
                 turns.iter().map(|turn| (turn.id.as_str(), turn)).collect();
             let mut prev_by_turn: HashMap<&str, Option<&TurnPoint>> = HashMap::new();
@@ -5061,8 +5090,8 @@ impl Workspace {
                         if let Some(own) = own
                             && can_branch(&own.harness).is_some()
                             && (fresh_pos.is_some() || chat.continued_from_chat_id.is_none())
+                            && let Some(on) = home(own, own.native_session_id.as_deref())?
                         {
-                            let on = home(&own.harness, own.native_session_id.as_deref())?;
                             targets.insert(message_id, ChatBranchTarget::NewSession { on });
                         }
                     }
@@ -5073,9 +5102,8 @@ impl Workspace {
                         let Some(descriptor) = can_branch(&prev_turn.harness) else {
                             continue;
                         };
-                        // A Turn from before sessions were recorded ran in the current
-                        // one only while the Chat is still on its Harness.
-                        let current = (prev_turn.harness == chat.harness)
+                        // The legacy fallback is only safe within the same binding.
+                        let current = on_current_binding(prev_turn)
                             .then_some(chat.native_session_id.as_deref())
                             .flatten();
                         let Some(session) = prev_turn
@@ -5096,13 +5124,15 @@ impl Workspace {
                             crate::harnesses::BranchPointSource::None => None,
                         }
                         .filter(|id| !id.is_empty());
-                        if let Some(up_to) = up_to {
+                        if let Some(up_to) = up_to
+                            && let Some(on) = home(prev_turn, Some(session))?
+                        {
                             targets.insert(
                                 message_id,
                                 ChatBranchTarget::Fork {
                                     session: session.to_owned(),
                                     up_to: up_to.to_owned(),
-                                    on: home(&prev_turn.harness, Some(session))?,
+                                    on,
                                 },
                             );
                         }
