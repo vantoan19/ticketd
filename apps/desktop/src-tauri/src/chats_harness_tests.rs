@@ -551,7 +551,9 @@ async fn today_automatic_planning_skips_an_existing_antigravity_chat() {
     use ticketd_core::today::{PlanningHelper, PlanningSettings};
 
     let f = Fixture::with_adapter(FakeAdapter::claude()).await;
-    let monday = Local.with_ymd_and_hms(2030, 1, 7, 12, 0, 0).unwrap();
+    let monday = chrono::Local
+        .with_ymd_and_hms(2030, 1, 7, 12, 0, 0)
+        .unwrap();
     *lock(&f.chats.planning_now) = Some(monday);
     let mut workspace = f.core();
     let id = workspace
