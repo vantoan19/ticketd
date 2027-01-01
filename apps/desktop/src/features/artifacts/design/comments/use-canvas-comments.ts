@@ -29,6 +29,8 @@ function pinsWith(
   current: string | null,
   writing: DesignPlace | null,
   numbers: ReadonlyMap<string, number>,
+  /** Comments that came back into the field. */
+  held: ReadonlySet<string>,
 ): PlaceMark[] {
   const pins = new Map<string, PlaceMark>();
   for (const pin of shared) {
@@ -107,8 +109,11 @@ function pinsWith(
     const first = Math.min(
       ...(items ?? []).flatMap((item) => item.number ?? []),
     );
+    // What came back waits again, until the next Send takes it.
+    const back = !!items?.length && items.every((item) => held.has(item.id));
     return {
       ...pin,
+      ...(back && { waits: true }),
       ...(items && { items }),
       number: Number.isFinite(first) ? first : pin.number,
     };
@@ -395,6 +400,7 @@ export function useCanvasComments({
         current,
         open && !current ? open.place : null,
         numbers,
+        new Set(send.held.map((each) => each.discussion_id)),
       ),
       questions,
     ).map((pin) => {
