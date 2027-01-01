@@ -291,6 +291,7 @@ export function useHandoverPreview(
     let current = true;
     let later: number | undefined;
     let revision = 0;
+    let checked = false;
     const ask = () => {
       // The words are read as they are now.
       const { text } = draft.snapshot();
@@ -298,6 +299,7 @@ export function useHandoverPreview(
       void client.previewHandover?.({ chat_id, to, edits, text }).then(
         (preview) => {
           if (!current || revision !== askedRevision) return;
+          checked = true;
           setRead({ chatId: chat_id, to: key, signal, preview });
         },
         (failure: unknown) => {
@@ -323,7 +325,8 @@ export function useHandoverPreview(
           ? { ...last, refreshing: true }
           : last,
       );
-      soon(300);
+      // Do not add the typing debounce before the first eligibility check.
+      soon(checked ? 300 : 0);
     });
     return () => {
       current = false;
