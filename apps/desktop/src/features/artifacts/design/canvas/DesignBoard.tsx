@@ -885,6 +885,8 @@ export function DesignBoard({
           !lacking &&
           !warned &&
           !picture &&
+          // A screen that is open keeps the room over it.
+          !here &&
           slow &&
           waiting &&
           !quiet &&

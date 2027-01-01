@@ -270,22 +270,40 @@ describe("a Design on its canvas", () => {
     expect(openScreens()).toEqual(["declined"]);
   });
 
-  it("counts only the pictures in sight at a screen a link names", async () => {
-    const many = {
-      screens: Array.from({ length: 12 }, (_, at) => ({
-        id: `s${at}`,
-        title: `Screen ${at}`,
-        width: 340,
-        height: 648,
-        destination: at_(`s${at}`),
-      })),
-      states: [],
-      flows: [],
-    };
-    backend(many, { status: "later" });
-    render(viewer({ screen: "s5" }));
-    await screen.findByText("0 of 3 pictures ready", {}, { timeout: 3000 });
+  const twelve = {
+    screens: Array.from({ length: 12 }, (_, at) => ({
+      id: `s${at}`,
+      title: `Screen ${at}`,
+      width: 340,
+      height: 648,
+      destination: at_(`s${at}`),
+    })),
+    states: [],
+    flows: [],
+  };
+
+  it("counts only the pictures in sight in the overview", async () => {
+    backend(twelve, { status: "later" });
+    render(viewer());
+    await screen.findByRole("button", { name: "Screen 0" });
+    fireEvent.wheel(canvas(), { deltaY: -100, ctrlKey: true });
+    fireEvent.wheel(canvas(), { deltaY: -100, ctrlKey: true });
+    const counted = await screen.findByText(
+      /^0 of \d+ pictures ready$/,
+      {},
+      { timeout: 3000 },
+    );
+    expect(Number(counted.textContent.split(" ")[2])).toBeLessThan(12);
     screen.getByRole("button", { name: "Show all" });
+  });
+
+  it("says nothing about pictures over a screen that is open", async () => {
+    backend(twelve, { status: "later" });
+    render(viewer({ screen: "s5" }));
+    await screen.findByRole("button", { name: "Screens: Screen 5" });
+    // Longer than it takes the count to be worth a word.
+    await act(() => new Promise((done) => setTimeout(done, 2_200)));
+    expect(screen.queryByText(/pictures ready/)).toBeNull();
   });
 
   it("opens a screen from the list at the top", async () => {
