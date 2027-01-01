@@ -9,6 +9,7 @@ use ticketd_core::{
 };
 
 use super::design_messages::{Sent, sent};
+use super::new_design::{draw, start};
 use super::sync_files::{export_all, import_all};
 use ticketd_core::ChatTurnState;
 
@@ -172,6 +173,54 @@ fn older_entries_are_read_a_page_at_a_time_and_a_trashed_chat_keeps_its_words() 
     };
     assert!(message.trashed);
     assert_eq!(message.answer.as_ref().unwrap().text, None);
+}
+
+#[test]
+fn the_words_of_a_new_design_stand_in_the_chapter_of_its_first_version() {
+    let mut start = start();
+    let turn = start.says("Let people send a gift card");
+    let opened = start.open_new(&turn).unwrap();
+    draw(&opened.folder, "<p>Give a little art</p>");
+    start.open(&turn, &opened.artifact_id);
+    let saved = start.save(&turn, &opened.artifact_id, "save");
+    start
+        .workspace
+        .start_artifact_discussion(
+            &saved.artifact_id,
+            &saved.version.as_ref().unwrap().version_id,
+            "card.html",
+            &FileLocator::Whole,
+            "A later note",
+            None,
+        )
+        .unwrap();
+
+    let read = |before| {
+        start
+            .workspace
+            .design_conversation(&DesignTalkQuery {
+                artifact_id: saved.artifact_id.clone(),
+                limit: Some(1),
+                before,
+                ..DesignTalkQuery::default()
+            })
+            .unwrap()
+    };
+    let latest = read(None);
+    assert_eq!(comments(&latest.entries), ["A later note"]);
+    // The request had no version to look at, and the page before still shows it.
+    let page = read(latest.before);
+    let [(chapter, message)] = messages(&page.entries)[..] else {
+        panic!("expected the words, got {:?}", page.entries);
+    };
+    assert_eq!(
+        chapter,
+        Some(saved.version.as_ref().unwrap().version_id.as_str())
+    );
+    assert_eq!(
+        message.words.as_deref(),
+        Some("Let people send a gift card")
+    );
 }
 
 #[test]

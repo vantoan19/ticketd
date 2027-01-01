@@ -16,12 +16,12 @@ use ticketd_core::{
 const LIST: &str = r#"{"screens":[
     {"id":"card","title":"Gift card","size":{"width":390,"height":844},"file":"card.html"}]}"#;
 
-struct Start {
+pub(super) struct Start {
     _dir: tempfile::TempDir,
-    workspace: Workspace,
-    chat: String,
+    pub(super) workspace: Workspace,
+    pub(super) chat: String,
     ticket: String,
-    scratchpad: PathBuf,
+    pub(super) scratchpad: PathBuf,
     turns: u32,
 }
 
@@ -35,7 +35,7 @@ fn start_named(title: &str) -> Start {
 }
 
 /// A Chat about a ticket, opened by New Design, with nothing said yet.
-fn start() -> Start {
+pub(super) fn start() -> Start {
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
     let ticket = workspace.create_ticket("Gift cards").unwrap();
@@ -70,7 +70,7 @@ fn start() -> Start {
 
 impl Start {
     /// A message of the person, delivered in a turn of its own.
-    fn says(&mut self, words: &str) -> String {
+    pub(super) fn says(&mut self, words: &str) -> String {
         self.turns += 1;
         let turn = self.turns.to_string();
         let attempt = format!("attempt-{turn}");
@@ -135,7 +135,7 @@ impl Start {
             .design_command(command, &caller, &self.scratchpad, &|| Ok(()))
     }
 
-    fn open_new(&mut self, turn: &str) -> Result<DesignOpened, Error> {
+    pub(super) fn open_new(&mut self, turn: &str) -> Result<DesignOpened, Error> {
         let command = DesignCommand::Open {
             design: String::new(),
             new: Some("Gift cards".into()),
@@ -146,7 +146,7 @@ impl Start {
         }
     }
 
-    fn open(&mut self, turn: &str, design: &str) -> DesignOpened {
+    pub(super) fn open(&mut self, turn: &str, design: &str) -> DesignOpened {
         let command = DesignCommand::Open {
             design: design.into(),
             new: None,
@@ -157,7 +157,12 @@ impl Start {
         }
     }
 
-    fn save(&mut self, turn: &str, design: &str, request: &str) -> ticketd_core::DesignSaved {
+    pub(super) fn save(
+        &mut self,
+        turn: &str,
+        design: &str,
+        request: &str,
+    ) -> ticketd_core::DesignSaved {
         let command = DesignCommand::Save {
             design: design.into(),
             note: None,
@@ -181,7 +186,7 @@ impl Start {
     }
 }
 
-fn draw(folder: &Path, page: &str) {
+pub(super) fn draw(folder: &Path, page: &str) {
     fs::write(folder.join("ticketd-design.json"), LIST).unwrap();
     fs::write(folder.join("card.html"), page).unwrap();
 }
