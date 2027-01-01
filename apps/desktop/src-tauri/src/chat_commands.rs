@@ -1266,16 +1266,21 @@ pub fn chat_open_file(
     path: String,
     reveal: Option<bool>,
 ) -> Outcome<()> {
-    let path = bridge.chats.file_in_folder(&chat_id, &path)?;
-    if reveal == Some(true) || crate::chats::runs_when_opened(&path) {
+    let file = bridge.chats.file_in_folder(&chat_id, &path)?;
+    let path = file.path();
+    let reveal = reveal == Some(true)
+        || crate::chats::runs_when_opened(&file)
+            .map_err(|error| open_failure(path, &error.to_string()))?;
+    file.revalidate()?;
+    if reveal {
         return app
             .opener()
-            .reveal_item_in_dir(&path)
-            .map_err(|error| open_failure(&path, &error.to_string()));
+            .reveal_item_in_dir(path)
+            .map_err(|error| open_failure(path, &error.to_string()));
     }
     app.opener()
         .open_path(path.to_string_lossy(), None::<&str>)
-        .map_err(|error| open_failure(&path, &error.to_string()))
+        .map_err(|error| open_failure(path, &error.to_string()))
 }
 
 /// Opens the Chat's own folder in the file manager (Finder, File Explorer, Files).

@@ -6697,19 +6697,20 @@ fn a_program_or_script_is_shown_in_its_folder_instead_of_run() {
     let file = |name: &str| {
         let path = dir.path().join(name);
         std::fs::write(&path, "echo hi").unwrap();
-        path
+        file_in(dir.path(), name).unwrap()
     };
-    assert!(!runs_when_opened(&file("limiter.ts")));
-    assert!(!runs_when_opened(&file("notes.md")));
-    assert!(runs_when_opened(&file("deploy.command")));
-    assert!(runs_when_opened(&file("setup.sh")));
-    assert!(runs_when_opened(&file("install.BAT")));
+    assert!(!runs_when_opened(&file("limiter.ts")).unwrap());
+    assert!(!runs_when_opened(&file("notes.md")).unwrap());
+    assert!(runs_when_opened(&file("deploy.command")).unwrap());
+    assert!(runs_when_opened(&file("setup.sh")).unwrap());
+    assert!(runs_when_opened(&file("install.BAT")).unwrap());
+    assert!(runs_when_opened(&file("shortcut.lnk")).unwrap());
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let check = file("check");
-        std::fs::set_permissions(&check, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(runs_when_opened(&check));
+        std::fs::set_permissions(check.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(runs_when_opened(&check).unwrap());
     }
 }
 
