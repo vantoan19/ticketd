@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
@@ -9,9 +9,9 @@ import { Plus } from "@/features/settings/icons";
 import {
   SettingsList,
   SettingsRow,
+  SettingsRowTile,
 } from "@/features/settings/layout/SettingsList";
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
-import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import { sectionMeta } from "@/features/settings/settings-sections";
 import { TicketTypeDetails } from "@/features/ticket-types/TicketTypeDetails";
 import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
@@ -75,6 +75,7 @@ export function TicketTypesPage({
   const wrote = useWrote();
   const line = useStatusLine();
   const [selected, setSelected] = useState<string | null>(null);
+  const [returned, setReturned] = useState(false);
   const [review, setReview] = useState<Review | null>(null);
   const [name, setName] = useState("");
   const [failure, setFailure] = useState<FailureDescription | null>(null);
@@ -85,6 +86,10 @@ export function TicketTypesPage({
   const nameInput = useRef<HTMLInputElement>(null);
   const rowOpener = useRef<HTMLButtonElement | null>(null);
   const type = types.value?.ticket_types.find(({ id }) => id === selected);
+
+  useLayoutEffect(() => {
+    if (returned) (rowOpener.current ?? newButton.current)?.focus();
+  }, [returned]);
 
   function openReview(next: Review) {
     setName("");
@@ -210,11 +215,14 @@ export function TicketTypesPage({
 
   return (
     <>
-      {type ? (
+      {type && (
         <TicketTypeDetails
           key={type.id}
           type={type}
-          onBack={() => setSelected(null)}
+          onBack={() => {
+            setReturned(true);
+            setSelected(null);
+          }}
           onSave={(entries: TypeEntries) =>
             save(
               { kind: "save_type", id: type.id, entries },
@@ -236,78 +244,80 @@ export function TicketTypesPage({
           }}
           {...(onOpenWorkflow && { onOpenWorkflow })}
         />
-      ) : (
-        <SettingsPage
-          {...meta}
-          compactHeader
-          headerAction={
-            <Button
-              ref={newButton}
-              size="sm"
-              disabled={!types.value}
-              onClick={() => openReview({ kind: "create" })}
-            >
-              <Plus />
-              New type
-            </Button>
-          }
-        >
-          {types.failure && (
-            <FailureAlert
-              failure={types.failure}
-              onRetry={() => void types.retry()}
-            />
-          )}
-          {counts.failure && (
-            <FailureAlert
-              failure={counts.failure}
-              onRetry={() => void counts.retry()}
-            />
-          )}
-          <SettingsSection title="Ticket types" caption={meta.lede}>
-            {types.value &&
-              (types.value.ticket_types.length ? (
-                <SettingsList role="list" aria-label="Ticket types">
-                  {types.value.ticket_types.map((type) => (
-                    <SettingsRow
-                      key={type.id}
-                      role="listitem"
-                      leading={
-                        <TagChoiceIcon
-                          color={type.color}
-                          size="tile"
-                          icon={
-                            type.icon
-                              ? { kind: "builtin", glyph: type.icon }
-                              : null
-                          }
-                        />
-                      }
-                      title={type.name}
-                      description={type.about}
-                      detail={
-                        counts.value &&
-                        countLabel(counts.value.ticket_types[type.id] ?? 0)
-                      }
-                      openLabel={`Open ${type.name}`}
-                      onOpen={(button) => {
-                        rowOpener.current = button;
-                        setSelected(type.id);
-                      }}
-                    />
-                  ))}
-                </SettingsList>
-              ) : (
-                <p className="text-muted-foreground text-sm">
-                  No ticket types yet.
-                </p>
-              ))}
-            <p className="text-muted-foreground text-sm">
-              A ticket has one type or none.
-            </p>
-          </SettingsSection>
-        </SettingsPage>
       )}
+      <SettingsPage
+        {...meta}
+        hidden={!!type}
+        focusTitle={!returned}
+        endSlot={
+          <Button
+            ref={newButton}
+            size="sm"
+            variant="outline"
+            disabled={!types.value}
+            onClick={() => openReview({ kind: "create" })}
+          >
+            <Plus data-icon="inline-start" />
+            New type
+          </Button>
+        }
+      >
+        {types.failure && (
+          <FailureAlert
+            failure={types.failure}
+            onRetry={() => void types.retry()}
+          />
+        )}
+        {counts.failure && (
+          <FailureAlert
+            failure={counts.failure}
+            onRetry={() => void counts.retry()}
+          />
+        )}
+        {types.value &&
+          (types.value.ticket_types.length ? (
+            <SettingsList role="list" aria-label="Ticket types">
+              {types.value.ticket_types.map((type) => (
+                <SettingsRow
+                  key={type.id}
+                  role="listitem"
+                  leading={
+                    <SettingsRowTile>
+                      <TagChoiceIcon
+                        color={type.color}
+                        size="tile"
+                        icon={
+                          type.icon
+                            ? { kind: "builtin", glyph: type.icon }
+                            : null
+                        }
+                      />
+                    </SettingsRowTile>
+                  }
+                  title={type.name}
+                  description={type.about}
+                  detail={
+                    counts.value &&
+                    countLabel(counts.value.ticket_types[type.id] ?? 0)
+                  }
+                  openLabel={`Open ${type.name}`}
+                  onOpen={(button) => {
+                    rowOpener.current = button;
+                    setReturned(false);
+                    setSelected(type.id);
+                  }}
+                />
+              ))}
+            </SettingsList>
+          ) : (
+            <p className="text-muted-foreground text-sm">
+              No ticket types yet.
+            </p>
+          ))}
+        <p className="mt-3 text-muted-foreground text-sm">
+          A ticket has one type or none.
+        </p>
+      </SettingsPage>
 
       {review && (
         <DialogShell
@@ -326,11 +336,7 @@ export function TicketTypesPage({
           }
           primaryVariant={deleting ? "destructive" : "default"}
           {...(!deleting && { initialFocus: nameInput })}
-          resolveReturnFocus={() =>
-            deleting
-              ? (rowOpener.current ?? newButton.current)
-              : newButton.current
-          }
+          resolveReturnFocus={() => newButton.current}
           blockedReason={
             deleting
               ? hasPreview || failure

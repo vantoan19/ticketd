@@ -535,6 +535,7 @@ fn remote_kind(kind: SyncKind) -> RemoteKind {
         SyncKind::Automation => RemoteKind::Automation,
         SyncKind::AgentMemory => RemoteKind::AgentMemory,
         SyncKind::ProjectStatus => RemoteKind::ProjectStatus,
+        SyncKind::TicketType => RemoteKind::TicketType,
         SyncKind::TicketField => RemoteKind::TicketField,
         SyncKind::TicketFieldOption => RemoteKind::TicketFieldOption,
         SyncKind::ProjectField => RemoteKind::ProjectField,
@@ -563,6 +564,7 @@ pub(super) fn dirty_kind(kind: SyncKind) -> RecordKind {
         SyncKind::Automation => RecordKind::Automation,
         SyncKind::AgentMemory => RecordKind::AgentMemory,
         SyncKind::ProjectStatus => RecordKind::ProjectStatus,
+        SyncKind::TicketType => RecordKind::TicketType,
         SyncKind::TicketField => RecordKind::TicketField,
         SyncKind::TicketFieldOption => RecordKind::TicketFieldOption,
         SyncKind::ProjectField => RecordKind::ProjectField,
@@ -680,6 +682,31 @@ fn stored(connection: &Connection, kind: SyncKind, id: &str) -> Result<Stored, E
         newer,
         has_displaced_tags,
     })
+}
+
+/// The reader release kept the type in the merge base or the pending merge.
+/// Project it before capture learns about chosen_type, so upgrading changes no uploads.
+pub(super) fn adopt_workflow_type_choices(connection: &Connection) -> Result<(), Error> {
+    let mut files = connection.prepare(
+        "SELECT f.id, COALESCE(f.wanted, f.content)
+         FROM sync_files f JOIN tickets t ON t.id = f.id
+         WHERE f.kind = 'ticket'
+           AND instr(COALESCE(f.wanted, f.content), char(10) || 'type: ') > 0",
+    )?;
+    let mut rows = files.query([])?;
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let file: String = row.get(1)?;
+        if let Ok(record) = SyncRecord::parse(&file)
+            && let Some(SyncValue::Text(chosen)) = record.fields.get(crate::sync_files::TICKET_TYPE)
+            && !record.holds_names()
+        {
+            connection
+                .prepare_cached("UPDATE tickets SET chosen_type = ?2 WHERE id = ?1")?
+                .execute(params![id, chosen])?;
+        }
+    }
+    Ok(())
 }
 
 fn store(connection: &Connection, kind: SyncKind, id: &str, stored: &Stored) -> Result<(), Error> {
@@ -1898,6 +1925,19 @@ fn merge_records(
     }
     let base_fields = base.map_or(&defaults, |base| &base.fields);
     let mut top = merge(base_fields, &local.fields, &remote.fields);
+    if local.kind == SyncKind::TicketType && base.is_none() {
+        let name = |record: &SyncRecord| match record.fields.get("name") {
+            Some(SyncValue::Text(name)) => crate::workflows::name_key(name),
+            _ => String::new(),
+        };
+        // Concurrent creation under the same key can differ only in capitalization.
+        if name(local) == name(remote)
+            && let Some(name) = remote.fields.get("name")
+        {
+            top.fields.insert("name".into(), name.clone());
+            top.conflicts.retain(|conflict| conflict.field != "name");
+        }
+    }
     // Where a status, an option or a field stands: nobody can answer a question about a
     // number, so the file's is taken and every desktop ends with it.
     top.conflicts.retain(|conflict| {
@@ -2559,6 +2599,8 @@ enum UploadStage {
     /// Before the records that hold its groups and tags.
     TagLayout,
     TagAppearance,
+    /// Before tickets that name these definitions.
+    TicketTypes,
     /// Several at once: none of these has to be in the storage before another.
     Records,
     /// After the changed Documents, which this setting can name.
@@ -2573,6 +2615,7 @@ impl UploadStage {
         match kind {
             SyncKind::TicketTagLayout => Self::TagLayout,
             SyncKind::TicketTagAppearance => Self::TagAppearance,
+            SyncKind::TicketType => Self::TicketTypes,
             SyncKind::Project
             | SyncKind::Document
             | SyncKind::AttachmentTags
@@ -3538,6 +3581,7 @@ impl Workspace {
                                         SyncKind::AutomationAgent
                                             | SyncKind::Automation
                                             | SyncKind::ProjectStatus
+                                            | SyncKind::TicketType
                                     ) {
                                         check_automations = true;
                                     }
@@ -4116,6 +4160,7 @@ impl Workspace {
                 && stored.status_origin.as_deref() != Some(origin)
                 && let Some(kind @ ("In review" | "Done")) =
                     crate::sync_files::text(&merged.fields, "status")
+                && crate::sync_files::missing_ticket_type(&workspace.connection, &merged)?.is_none()
             {
                 crate::history::observe_synced_status(&workspace.connection, id, kind, origin)?;
             }
@@ -4330,13 +4375,41 @@ impl Workspace {
                                 merge_records(Some(applied), &local, wanted, true)?;
                             record_conflicts(connection, kind, &id, None, &conflicts)?;
                         }
-                        // An Artifact whose Files had not arrived is not here at all yet.
-                        let new_artifact = (kind == SyncKind::Artifact && stored.applied.is_none())
-                            .then(|| stored.wanted.clone())
-                            .flatten();
+                        let resumed_type = if kind == SyncKind::Ticket
+                            && let Some(wanted) = &stored.wanted
+                            && let Some(choice) = wanted.fields.get(crate::sync_files::TICKET_TYPE)
+                            && stored
+                                .applied
+                                .as_ref()
+                                .and_then(|r| r.fields.get(crate::sync_files::TICKET_TYPE))
+                                != Some(choice)
+                        {
+                            if crate::sync_files::missing_ticket_type(connection, wanted)?.is_some()
+                            {
+                                return Ok(());
+                            }
+                            if let (Some(applied), Some(local)) =
+                                (&stored.applied, find_record(connection, kind, &id)?)
+                            {
+                                let (_, mut conflicts) =
+                                    merge_records(Some(applied), &local, wanted, true)?;
+                                conflicts.retain(|conflict| {
+                                    conflict.field == crate::sync_files::TICKET_TYPE
+                                });
+                                record_conflicts(connection, kind, &id, None, &conflicts)?;
+                            }
+                            true
+                        } else {
+                            false
+                        };
+                        // An Artifact without its Files, or a Ticket without its chosen
+                        // type definition, may have no applied record yet.
+                        let unapplied = (matches!(kind, SyncKind::Artifact | SyncKind::Ticket)
+                            && stored.applied.is_none())
+                        .then(|| stored.wanted.clone())
+                        .flatten();
                         let Some(mut wanted) =
-                            local_view(connection, kind, &id, &stored, Some(&vocab))?
-                                .or(new_artifact)
+                            local_view(connection, kind, &id, &stored, Some(&vocab))?.or(unapplied)
                         else {
                             return Ok(());
                         };
@@ -4367,6 +4440,14 @@ impl Workspace {
                         let missing = workspace.apply_sync_record_with_context(
                             &wanted,
                             ApplyContext {
+                                status_origin: if resumed_type
+                                    && stored.base.as_ref().is_some_and(|base| {
+                                        base.fields.get("status") == wanted.fields.get("status")
+                                    }) {
+                                    stored.status_origin.as_deref()
+                                } else {
+                                    None
+                                },
                                 vocab: Some(&vocab),
                                 ..ApplyContext::default()
                             },
@@ -5172,6 +5253,19 @@ impl Workspace {
             self.clear_dirty(dirty)?;
             return Ok(PreparedUpload::Skipped);
         };
+        if kind == SyncKind::Ticket {
+            let pending_type = stored
+                .wanted
+                .as_ref()
+                .map(|wanted| crate::sync_files::missing_ticket_type(&self.connection, wanted))
+                .transpose()?
+                .flatten();
+            if pending_type.is_some()
+                || crate::sync_files::missing_ticket_type(&self.connection, &local)?.is_some()
+            {
+                return Ok(PreparedUpload::Skipped);
+            }
+        }
         // The managed manifest publishes the identity before any assignments.
         if kind == SyncKind::AttachmentTags
             && !self
