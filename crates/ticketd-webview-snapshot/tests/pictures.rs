@@ -27,6 +27,11 @@ const LEAVES: &str =
     "<!doctype html><p>Away</p><script>location.href='https://example.com/'</script>";
 const HUNG: &str = "<!doctype html><p>Busy</p><script>onload=()=>{for(;;){}}</script>";
 
+/// Keeps a cookie, and one that says so when it finds it.
+const KEEPS: &str = "<!doctype html><p>Kept</p><script>document.cookie='k=1;path=/'</script>";
+const FINDS: &str =
+    "<!doctype html><p>Clean</p><script>if(document.cookie)throw new Error('cookie')</script>";
+
 /// Pages of a Design with one thing wrong each, and what a look says about them.
 const BROKEN: [(&str, &str, &[DesignFaultKind]); 4] = [
     ("blank", "<!doctype html><body><div></div>", &[Blank]),
@@ -141,7 +146,16 @@ fn run() -> i32 {
 }
 
 async fn check(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
+    // Opened first and kept: on Windows the app quits when its last window closes.
     let window = PictureWindow::open(app, "design-pictures-test")?;
+    // Each of these is said, whatever the others and the checks after them do.
+    let failures: Vec<String> = [clean(app, base).await]
+        .into_iter()
+        .filter_map(Result::err)
+        .collect();
+    for failure in &failures {
+        eprintln!("{failure}");
+    }
     let shot = |path: &str, dark| -> Result<Shot, String> {
         Ok(Shot {
             url: Url::parse(&format!("{base}/{path}")).map_err(|error| error.to_string())?,
@@ -246,6 +260,45 @@ async fn check(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
     if shown.is_focused().map_err(|error| error.to_string())? {
         return Err("the picture window took the focus".into());
     }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("{} checks failed, listed above", failures.len()))
+    }
+}
+
+fn plain(base: &str, path: &str) -> Result<Shot, String> {
+    Ok(Shot {
+        url: Url::parse(&format!("{base}/{path}")).map_err(|error| error.to_string())?,
+        viewport: (400, 300),
+        width: 200,
+        dark: false,
+        read: None,
+    })
+}
+
+/// A window opened after another starts with nothing stored, also while a second one
+/// is open.
+async fn clean(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
+    let beside = PictureWindow::open(app, "design-pictures-beside")?;
+    beside
+        .picture(&plain(base, "page")?)
+        .await
+        .map_err(|missed| format!("beside: {missed}"))?;
+    let first = PictureWindow::open(app, "design-pictures-keeps")?;
+    first
+        .picture(&plain(base, "keeps")?)
+        .await
+        .map_err(|missed| format!("keeps: {missed}"))?;
+    drop(first);
+    let next = PictureWindow::open(app, "design-pictures-finds")?;
+    let looked = next
+        .look(&plain(base, "finds")?)
+        .await
+        .map_err(|missed| format!("finds: {missed}"))?;
+    if looked.report.contains("cookie") {
+        return Err("a new window found the cookie of the one before".into());
+    }
     Ok(())
 }
 
@@ -301,6 +354,8 @@ fn serve() -> String {
                     Some("/hung") => HUNG,
                     Some("/reloads") => RELOADS,
                     Some("/leaves") => LEAVES,
+                    Some("/keeps") => KEEPS,
+                    Some("/finds") => FINDS,
                     Some("/never") => {
                         // Held open: the file never comes.
                         loop {

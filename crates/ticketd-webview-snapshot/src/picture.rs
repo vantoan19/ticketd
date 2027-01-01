@@ -88,6 +88,8 @@ pub struct Looked {
 pub enum Missed {
     /// The page did not finish drawing in time, and how far it had got.
     NotDrawn(&'static str),
+    /// The preview server did not answer with the page, so what was drawn is something else.
+    Refused,
     Failed(String),
 }
 
@@ -97,6 +99,7 @@ impl std::fmt::Display for Missed {
             Self::NotDrawn(stage) => {
                 write!(formatter, "The page did not draw in time ({stage}).")
             }
+            Self::Refused => formatter.write_str("The preview did not give the page."),
             Self::Failed(reason) => formatter.write_str(reason),
         }
     }
@@ -518,8 +521,12 @@ mod platform {
         Ok(())
     }
 
-    /// Mutes the view and stops the engine from showing its own dialogs.
+    /// Mutes the view, stops the engine from showing its own dialogs, and clears what
+    /// earlier windows left: all of them share one private profile while one is open.
     pub(super) fn prepare<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
+        window
+            .clear_all_browsing_data()
+            .map_err(|error| error.to_string())?;
         window
             .with_webview(|platform| {
                 let quiet = (|| -> windows::core::Result<()> {
