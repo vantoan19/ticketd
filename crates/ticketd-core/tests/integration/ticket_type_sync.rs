@@ -299,7 +299,10 @@ fn delete_and_undo_sync_without_overwriting_a_reclassification() {
         .undo_setup("undo-delete-bug", &change)
         .unwrap();
     assert_eq!(undone.restored_tickets, 1);
-    assert_eq!(undone.skipped_tickets, [changed.reference.clone()]);
+    assert_eq!(
+        undone.skipped_tickets,
+        std::slice::from_ref(&changed.reference)
+    );
     devices.sync(0);
     devices.sync(1);
     for workspace in &devices.workspaces {
