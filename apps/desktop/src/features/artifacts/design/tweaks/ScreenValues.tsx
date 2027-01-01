@@ -1,5 +1,11 @@
 /** The draft's values, and the one being turned, shown on a live page. */
-import { useContext, useEffect, useMemo, useSyncExternalStore } from "react";
+import {
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
 import type { DesignValueEdit } from "@/lib/api/design-hand";
 import { TweakContext, type TweakPreview } from "./context";
@@ -31,13 +37,19 @@ export function ScreenValues({
   }, [values, turning, file]);
   const mark = marked?.file === file ? marked.variable : null;
 
+  // A page with nothing set on it is told nothing.
+  const told = useRef(false);
   useEffect(() => {
+    // A frame that was replaced is no longer anywhere.
     const post = (message: object) =>
+      frame.isConnected &&
       frame.contentWindow?.postMessage(
         { ...message, nonce: session.nonce },
         session.origin,
       );
     const apply = () => {
+      if (shown === "[]" && !mark && !told.current) return;
+      told.current = shown !== "[]" || !!mark;
       post({ type: "values-apply", values: JSON.parse(shown) as unknown });
       post({ type: "values-mark", name: mark });
     };

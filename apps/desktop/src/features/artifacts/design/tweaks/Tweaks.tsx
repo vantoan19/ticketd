@@ -258,12 +258,14 @@ function Slider({
     return () => element.removeEventListener("change", let_go);
   }, []);
   return (
+    // The output would take a wrapping label's name, so the input has its own.
     <label>
       {control.title}
       <output>{said(shown)}</output>
       <input
         ref={input}
         type="range"
+        aria-label={control.title}
         min={control.min!}
         max={control.max!}
         step={control.step!}
