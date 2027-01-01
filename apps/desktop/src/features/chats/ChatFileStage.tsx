@@ -722,45 +722,42 @@ function RecordedTurnStage({
   const current = changes?.choices?.find(
     (choice) => choice.id === changes.selected,
   );
+  const comparisonControls = current && (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="compact"
+            className="min-w-0 max-w-full"
+          >
+            <span className="truncate">{current.label}</span>
+            <ChevronDown aria-hidden />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start">
+          <DropdownMenuRadioGroup
+            value={scope ?? current.id}
+            onValueChange={setScope}
+          >
+            {changes?.choices?.map((choice) => (
+              <DropdownMenuRadioItem key={choice.id} value={choice.id}>
+                <span className="wrap-anywhere">{choice.label}</span>
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {refreshFailed && (
+        <span role="status" className="text-muted-foreground">
+          Waiting to refresh changes
+        </span>
+      )}
+    </>
+  );
   return (
-    <InsetStage
-      header={
-        current && (
-          <div className="file-stage-toolbar">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="compact"
-                  className="min-w-0 max-w-full"
-                >
-                  <span className="truncate">{current.label}</span>
-                  <ChevronDown aria-hidden />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start">
-                <DropdownMenuRadioGroup
-                  value={scope ?? current.id}
-                  onValueChange={setScope}
-                >
-                  {changes?.choices?.map((choice) => (
-                    <DropdownMenuRadioItem key={choice.id} value={choice.id}>
-                      <span className="wrap-anywhere">{choice.label}</span>
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            {refreshFailed && (
-              <span role="status" className="text-muted-foreground">
-                Waiting to refresh changes
-              </span>
-            )}
-          </div>
-        )
-      }
-    >
+    <InsetStage>
       {!result ? (
         <PreviewLoading />
       ) : "failure" in result ? (
@@ -768,6 +765,7 @@ function RecordedTurnStage({
       ) : (
         <TurnChangesStage
           changes={result.value}
+          comparisonControls={comparisonControls}
           path={scope === undefined ? tab.path : undefined}
           jumpId={scope === undefined ? tab.jumpId : undefined}
           onShowUncommitted={
