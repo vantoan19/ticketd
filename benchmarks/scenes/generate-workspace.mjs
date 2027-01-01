@@ -338,7 +338,7 @@ function seedBoardWorkflows(db, rng) {
         id,
         index === 0 ? labels[position] : `${labels[position]} ${index + 1}`,
         kind,
-        position % 2 === 0 ? "teal" : "blue",
+        position % 2 === 0 ? "teal" : "orange",
         position,
         Number(kinds.indexOf(kind) === position),
       );

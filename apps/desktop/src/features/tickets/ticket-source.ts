@@ -77,7 +77,7 @@ export function ticketStatusOptions(
     workspaceStatuses,
     workflows,
   );
-  if (!statuses?.length)
+  if (waiting || !statuses?.length)
     return kinds.map((kind) => ({
       id: kind,
       kind: kind as TicketStatus,

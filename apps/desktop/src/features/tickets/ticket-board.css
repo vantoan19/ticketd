@@ -899,10 +899,9 @@
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
-.board-card-own > svg {
-  display: inline-block;
-  margin-inline-end: 4px;
-  vertical-align: text-bottom;
+.board-card-own::before {
+  content: "·";
+  margin-inline-end: 6px;
 }
 .board-card-top:has(.board-card-own) {
   flex-wrap: wrap;
@@ -920,7 +919,7 @@
 
 /* Keep the column name readable when its controls share the header. */
 .ticket-board[data-own-statuses] .board-column-header h2 {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-width: 0;
   overflow-wrap: anywhere;
   white-space: normal;
