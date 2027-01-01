@@ -561,6 +561,10 @@ fn continue_is_refused_with_nothing_written() {
     assert_eq!(f.workspace.chat_binding(&f.chat).unwrap(), binding);
     assert_eq!(f.history(), history);
 
+    // The host saves the folder wait and choosing the new folder confirms it.
+    f.workspace
+        .hold_chat_handover(&id, HandoverWait::Folder, None)
+        .unwrap();
     let first = f.request(&id, "first", "Check it.");
     let second = ContinueHandover {
         request_id: "second".into(),

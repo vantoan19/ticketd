@@ -387,6 +387,25 @@ impl Workspace {
             let chat_id = handover.chat_id.as_str();
             let connection = &workspace.connection;
             workspace.destination_agent(&handover)?;
+            let live = kinds::live_at_begin(connection, id)?;
+            let taker = kinds::Taker::of(&handover);
+            let rule = workspace.kind_rule(chat_id, Some(&taker), Some(&live))?;
+            if let Some(blocker) = rule.blocker(&live) {
+                // An ended assignment cannot be reapproved. Name the condition
+                // that prevents the handoff, even if the previous wait was a Stop.
+                if handover.waits != Some(HandoverWait::Gone)
+                    || handover.refusal.as_deref() != Some(blocker.message.as_str())
+                {
+                    connection.execute(
+                        "UPDATE chat_handovers SET waits = 'gone', refusal = ?2,
+                             noticed_agreement = NULL WHERE id = ?1",
+                        params![id, blocker.message],
+                    )?;
+                    log(connection, chat_id, "chat", chat_id)?;
+                    trim(connection, chat_id)?;
+                }
+                return pending(workspace, id);
+            }
             let current = workspace.agreed_parts(&handover)?;
             if let Some(mut agreed) = read_agreement(connection, id)? {
                 // Choosing another folder is the remedy already offered for this wait.
