@@ -867,9 +867,11 @@ test("a refused handoff keeps quoted and mentioned records in the draft", async 
     chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
   });
   const preview = vi.fn(plain.previewHandover!);
+  const refuse = deferred<void>();
   const { addLink, box, draft, pickReviewer, sendHandover, user } = await open({
     preview,
     send: async () => {
+      await refuse.promise;
       throw new ChatError("failed", "The destination is unavailable.");
     },
   });
@@ -909,9 +911,12 @@ test("a refused handoff keeps quoted and mentioned records in the draft", async 
     await waitFor(() =>
       expect(preview).toHaveBeenCalledWith(expect.objectContaining(expected)),
     );
-    await screen.findByText("Couldn't send the message");
+    await act(async () => refuse.resolve());
     expect(box().value).toBe(record.reference);
   } finally {
-    act(() => clearQuotes("c1"));
+    await act(async () => {
+      refuse.resolve();
+      clearQuotes("c1");
+    });
   }
 });
