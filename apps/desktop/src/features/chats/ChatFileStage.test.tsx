@@ -100,6 +100,8 @@ test("Turn Changes focuses the requested file and unfolds captured context", asy
   );
   const heading = await screen.findByRole("heading", { name: "src/edited.ts" });
   expect(document.activeElement).toBe(heading);
+  expect(heading.parentElement?.textContent).toContain("+1 −1");
+  expect(screen.getByText("1 file")).toBeTruthy();
   expect(
     screen.queryByText("A command may have changed more files."),
   ).toBeNull();
@@ -267,6 +269,11 @@ test("wide Changes can switch columns, with images, moved files and folded noise
     },
   );
   await screen.findByRole("heading", { name: "edited.txt" });
+  expect(screen.getByText("7 files")).toBeTruthy();
+  expect(
+    screen.getByRole("heading", { name: "logo.png" }).parentElement
+      ?.textContent,
+  ).not.toContain("+1");
   expect(screen.queryByRole("button", { name: "Two columns" })).toBeNull();
   act(() =>
     resize?.(
