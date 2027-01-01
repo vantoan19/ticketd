@@ -99,6 +99,14 @@ fn codex_switch(h: &Three) -> SendHandover {
     )
 }
 
+pub(super) async fn start_reviewed(h: &Three, id: &str) {
+    let shown = h.f.core().chat_handover(id).unwrap();
+    h.f.host
+        .start_handover_with_access(id, shown.wait_revision, Default::default())
+        .await
+        .unwrap();
+}
+
 #[tokio::test(start_paused = true)]
 async fn system_codex_subscription_without_a_personal_identity_waits_for_confirmation() {
     let h = Three::new("claude-code");
@@ -114,7 +122,7 @@ async fn system_codex_subscription_without_a_personal_identity_waits_for_confirm
             h.f.core().chat_handover(&row.id).unwrap().waits,
             Some(HandoverWait::Changed)
         );
-        h.f.host.start_handover(&row.id).await.unwrap();
+        start_reviewed(&h, &row.id).await;
         h.f.host.check_handover(&h.f.chat).await.unwrap();
         settle(&h.f.host).await;
     }
@@ -122,7 +130,7 @@ async fn system_codex_subscription_without_a_personal_identity_waits_for_confirm
     h.codex.set_usage_identity(Some("subscription-a"));
     h.f.host.check_handover(&h.f.chat).await.unwrap();
     assert!(submissions(&h.codex).is_empty());
-    h.f.host.start_handover(&row.id).await.unwrap();
+    start_reviewed(&h, &row.id).await;
     h.f.host.check_handover(&h.f.chat).await.unwrap();
     settle(&h.f.host).await;
     assert_eq!(h.phase(&row.id), HandoverPhase::Accepted);
@@ -236,7 +244,7 @@ async fn waiting_handoff_to_claude_holds_for_a_changed_or_missing_identity() {
             Some(HandoverWait::Changed)
         );
         if next.is_none() {
-            h.f.host.start_handover(&row.id).await.unwrap();
+            start_reviewed(&h, &row.id).await;
             h.f.host.check_handover(&h.f.chat).await.unwrap();
             settle(&h.f.host).await;
             assert!(submissions(&h.claude).is_empty());
@@ -247,7 +255,7 @@ async fn waiting_handoff_to_claude_holds_for_a_changed_or_missing_identity() {
         }
 
         h.claude.set_usage_identity(Some("claude-b"));
-        h.f.host.start_handover(&row.id).await.unwrap();
+        start_reviewed(&h, &row.id).await;
         h.f.host.check_handover(&h.f.chat).await.unwrap();
         settle(&h.f.host).await;
         assert_eq!(submissions(&h.claude).len(), 1);

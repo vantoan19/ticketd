@@ -380,7 +380,7 @@ impl ChatHost {
     async fn change_handover<T: Send + 'static>(
         &self,
         id: &str,
-        reapprove_sign_in: bool,
+        reapprove_sign_in: Option<fn(&T) -> bool>,
         change: impl FnOnce(&mut Workspace, &str) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, HostError> {
         self.serving()?;
@@ -394,7 +394,7 @@ impl ChatHost {
                 .await?;
             let _turn = host.handover_turns().take(&chat).await;
             host.replace_stale(&chat).await?;
-            let account = if reapprove_sign_in
+            let account = if reapprove_sign_in.is_some()
                 && let Some((target, needs_identity)) = host.account_to_reapprove(&id).await?
             {
                 let account = host.observe_handover_account(target).await;
@@ -408,7 +408,10 @@ impl ChatHost {
             let changed = host
                 .route_io(move |host| Ok(change(&mut *host.workspace()?, &lookup)?))
                 .await;
-            if let (Ok(_), Some(account)) = (&changed, account) {
+            if let (Ok(outcome), Some(account), Some(started)) =
+                (&changed, account, reapprove_sign_in)
+                && started(outcome)
+            {
                 host.inner_lifecycle()
                     .handovers
                     .accounts
@@ -466,34 +469,42 @@ impl ChatHost {
 
     /// The person's click on a waiting message. Clicking twice sends once.
     pub async fn start_handover(&self, id: &str) -> Result<ChatHandover, HostError> {
-        self.start_handover_with_access(id, HandoverDesktopAccess::default())
+        self.start_handover_with_access(id, None, HandoverDesktopAccess::default())
             .await
     }
 
     pub async fn start_handover_with_access(
         &self,
         id: &str,
+        expected_revision: Option<String>,
         desktop_access: HandoverDesktopAccess,
     ) -> Result<ChatHandover, HostError> {
         let host = self.clone();
-        self.change_handover(id, true, move |workspace, id| {
+        self.change_handover(id, Some(|(_, started)| *started), move |workspace, id| {
             let chat = workspace.chat_handover(id)?.chat_id;
             let signals = &host.inner_lifecycle().handovers;
             let stopped = signals.noted_stop(&chat);
-            let started = workspace.start_chat_handover_with_access(id, desktop_access)?;
-            if let Some(stopped) = stopped
-                .filter(|stop| stop.as_ref() == started.id || stop.as_ref() == started.request_id)
+            let (handover, started) = workspace.start_chat_handover_checked(
+                id,
+                expected_revision.as_deref(),
+                desktop_access,
+            )?;
+            if started
+                && let Some(stopped) = stopped.filter(|stop| {
+                    stop.as_ref() == handover.id || stop.as_ref() == handover.request_id
+                })
             {
                 signals.forget_stop(&chat, &stopped);
             }
-            Ok(started)
+            Ok((handover, started))
         })
         .await
+        .map(|(handover, _)| handover)
     }
 
     /// Cancels a handover that has not been sent and returns its message.
     pub async fn take_back_handover(&self, id: &str) -> Result<TakenBack, HostError> {
-        self.change_handover(id, false, |workspace, id| {
+        self.change_handover(id, None, |workspace, id| {
             workspace.take_back_chat_handover(id)
         })
         .await
@@ -1044,10 +1055,8 @@ impl ChatHost {
 
     /// Releases the hold. The Queue stays paused.
     pub async fn cancel_handover(&self, id: &str) -> Result<ChatHandover, HostError> {
-        self.change_handover(id, false, |workspace, id| {
-            workspace.cancel_chat_handover(id)
-        })
-        .await
+        self.change_handover(id, None, |workspace, id| workspace.cancel_chat_handover(id))
+            .await
     }
 
     /// Whether a handover holds this Chat, by its saved row. A read that fails says it

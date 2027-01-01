@@ -203,7 +203,7 @@ impl Workspace {
                 Err(why) => return waits(why),
             };
             let listed = workspace.listed(&handover, &checked.review, &request.left_out)?;
-            let now = workspace.agreed_parts(&handover)?;
+            let now = workspace.agreed_parts_for(&handover, &checked.review, &request.left_out)?;
             if let Some(why) = send::difference(&request.agreed, &now) {
                 return waits(why);
             }

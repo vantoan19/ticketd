@@ -59,7 +59,11 @@ export const handoverStateSchema = z.object({
   outstanding: z.array(handoverOutstandingSchema),
   /** `sentence` is the host's own, given for `changed`, `gone`, `refused` and sign-in. */
   waits: z
-    .object({ why: handoverWaitSchema, sentence: z.string().optional() })
+    .object({
+      why: handoverWaitSchema,
+      revision: z.string().optional(),
+      sentence: z.string().optional(),
+    })
     .optional(),
   /** The person's words and files, from the moment they were sent. */
   message: z.string(),
