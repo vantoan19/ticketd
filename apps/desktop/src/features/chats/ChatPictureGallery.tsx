@@ -20,7 +20,7 @@ import { useOpenArtifact } from "@/features/artifacts/chat/artifact-open";
 import { SaveChatFileContext } from "@/features/artifacts/save-as-artifact";
 import { ImageStage } from "@/features/attachments/ImageStage";
 import { attachments } from "@/lib/api/attachments";
-import { Image, MoreHorizontal } from "@/lib/icons";
+import { ChevronLeft, ChevronRight, Image, MoreHorizontal } from "@/lib/icons";
 import {
   useChatClient,
   type LinkedRecord,
@@ -115,6 +115,13 @@ export function ChatPictureGallery({
     ({ picture }) => picture.id === (chosen ?? newest),
   );
   const entry = entries[index];
+  const strip = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!active) return;
+    strip.current
+      ?.querySelector('[aria-pressed="true"]')
+      ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [active, index]);
   const start = Math.floor(index / pageSize) * pageSize;
   const move = (offset: number) => {
     const next = entries[index + offset];
@@ -130,6 +137,12 @@ export function ChatPictureGallery({
       return;
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
+    if (
+      event.target instanceof HTMLElement &&
+      event.target.closest(".chat-picture-original")
+    ) {
+      region.current?.focus({ preventScroll: true });
+    }
     move(event.key === "ArrowLeft" ? -1 : 1);
   };
   if (!active) return null;
@@ -143,7 +156,14 @@ export function ChatPictureGallery({
       aria-label="Screenshots"
       onKeyDown={onKey}
     >
-      <header className="chat-gallery-tools">
+      <GalleryOriginal
+        key={entry.picture.id}
+        chatId={chatId}
+        entry={entry}
+        links={links}
+        onShowInChat={() => onShowInChat?.(entry.step, entry.owner)}
+      />
+      <footer className="chat-gallery-film">
         {onLoadEarlier && (
           <Button
             variant="edge"
@@ -154,25 +174,46 @@ export function ChatPictureGallery({
             Load earlier
           </Button>
         )}
-        <Button
-          variant="edge"
-          size="control"
+        <IconButton
+          label="Previous"
+          size="icon-control"
           disabled={index === 0}
           onClick={() => move(-1)}
         >
-          Previous
-        </Button>
+          <ChevronLeft />
+        </IconButton>
+        <div
+          ref={strip}
+          className="chat-gallery-strip q-scroll"
+          role="group"
+          aria-label="Screenshot thumbnails"
+        >
+          {entries
+            .slice(start, start + pageSize)
+            .map(({ picture, name }, offset) => (
+              <button
+                className="chat-step-picture"
+                type="button"
+                key={picture.id}
+                aria-label={`Screenshot ${start + offset + 1}: ${name}`}
+                aria-pressed={index === start + offset}
+                onClick={() => setChosen(picture.id)}
+              >
+                <GalleryThumbnail chatId={chatId} picture={picture} />
+              </button>
+            ))}
+        </div>
         <span className="chat-fine" aria-live="polite">
           {index + 1} of {entries.length}
         </span>
-        <Button
-          variant="edge"
-          size="control"
+        <IconButton
+          label="Next"
+          size="icon-control"
           disabled={index === entries.length - 1}
           onClick={() => move(1)}
         >
-          Next
-        </Button>
+          <ChevronRight />
+        </IconButton>
         <Button
           variant="edge"
           size="control"
@@ -181,34 +222,7 @@ export function ChatPictureGallery({
         >
           Follow latest
         </Button>
-      </header>
-      <div
-        className="chat-gallery-strip q-scroll"
-        role="group"
-        aria-label="Screenshot thumbnails"
-      >
-        {entries
-          .slice(start, start + pageSize)
-          .map(({ picture, name }, offset) => (
-            <button
-              className="chat-step-picture"
-              type="button"
-              key={picture.id}
-              aria-label={`Screenshot ${start + offset + 1}: ${name}`}
-              aria-pressed={index === start + offset}
-              onClick={() => setChosen(picture.id)}
-            >
-              <GalleryThumbnail chatId={chatId} picture={picture} />
-            </button>
-          ))}
-      </div>
-      <GalleryOriginal
-        key={entry.picture.id}
-        chatId={chatId}
-        entry={entry}
-        links={links}
-        onShowInChat={() => onShowInChat?.(entry.step, entry.owner)}
-      />
+      </footer>
     </section>
   );
 }
@@ -375,7 +389,7 @@ function GalleryOriginal({
               original_filename: "screenshot.png",
             }}
             size={{ width: picture.width, height: picture.height }}
-            fitWidth={picture.height > picture.width * 2}
+            fitWidth={picture.height > picture.width * 2.4}
             url={source}
             onError={failed}
             scrollerRef={scroller}

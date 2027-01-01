@@ -74,7 +74,17 @@ test("opens the newest screenshot from 200 entries and follows until keyboard na
   expect(read.mock.calls.length).toBeLessThan(18);
   rerender(gallery(201));
   await screen.findByText("201 of 201");
-  fireEvent.keyDown(screen.getByRole("region", { name: "Screenshots" }), {
+  const preview = screen.getByRole("region", { name: "Screenshot preview" });
+  preview.focus();
+  fireEvent.keyDown(preview, { key: "ArrowLeft" });
+  expect(document.activeElement).toBe(
+    screen.getByRole("region", { name: "Screenshots" }),
+  );
+  fireEvent.keyDown(document.activeElement!, {
+    key: "ArrowRight",
+  });
+  await screen.findByText("201 of 201");
+  fireEvent.keyDown(document.activeElement!, {
     key: "ArrowLeft",
   });
   rerender(gallery(202));
