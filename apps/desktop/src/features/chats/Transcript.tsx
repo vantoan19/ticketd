@@ -2558,6 +2558,19 @@ const TurnView = memo(function TurnView({
         ))
       : undefined);
   const resultsBeforeWork = resultsStretch !== undefined;
+  // Results can render after a reply even when the report was recorded first.
+  const laterSeen = (first: string | undefined, second: string | undefined) =>
+    first && second
+      ? lastOf(turn.ids, (id) => id === first || id === second)
+      : (first ?? second);
+  const filesId =
+    !turn.live && turn.files?.files.length ? turn.files.id : undefined;
+  const finalId = turn.final?.sourceIds?.at(-1) ?? turn.final?.id;
+  const seenByReply = resultsBeforeWork ? laterSeen(filesId, finalId) : finalId;
+  const seenByEnd = laterSeen(seenByReply, turn.marker?.id);
+  const seenByFiles = resultsBeforeWork
+    ? filesId
+    : laterSeen(seenByEnd, filesId);
   const showWorkRows = !summaryOnly && open;
   const unreadRow =
     arrival && showWorkRows
@@ -2624,7 +2637,7 @@ const TurnView = memo(function TurnView({
             <div
               className="chat-changed"
               data-anchor={turn.files.id}
-              data-seen={turn.files.id}
+              data-seen={seenByFiles}
             >
               <FilesSummary
                 item={turn.files}
@@ -3007,10 +3020,7 @@ const TurnView = memo(function TurnView({
       )}
       {beforeReply && arrival?.line}
       {turn.final && (
-        <div
-          data-anchor={turn.final.id}
-          data-seen={turn.final.sourceIds?.at(-1) ?? turn.final.id}
-        >
+        <div data-anchor={turn.final.id} data-seen={seenByReply}>
           <Response
             item={turn.final}
             artifactCards
@@ -3025,7 +3035,7 @@ const TurnView = memo(function TurnView({
         <p className="agent-cut-line">The answer stops here.</p>
       )}
       {turn.marker && (
-        <div data-anchor={turn.marker.id} data-seen={turn.marker.id}>
+        <div data-anchor={turn.marker.id} data-seen={seenByEnd}>
           <StopMarker
             item={turn.marker}
             harness={harness}
