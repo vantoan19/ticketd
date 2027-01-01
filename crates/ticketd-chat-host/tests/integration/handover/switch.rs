@@ -24,21 +24,29 @@ mod journey;
 mod kinds;
 mod limit;
 
-/// What a program reports about its model: `options` names `id`, `answered_by` says
-/// which model replied when not the chosen one.
-fn reports_model(chosen: &str, id: &str, name: &str, answered_by: Option<&str>) -> EventKind {
+/// What a program reports about its model: the chosen one, which one replied when that
+/// was another, and the ones it offers, each with its name and the model it runs.
+fn reports_model(
+    chosen: &str,
+    answered_by: Option<&str>,
+    offers: &[(&str, &str, Option<&str>)],
+) -> EventKind {
+    let options = offers
+        .iter()
+        .map(|(id, name, runs)| SettingOption {
+            id: (*id).to_owned(),
+            label: (*name).to_owned(),
+            description: None,
+            is_default: *id == "default",
+            resolved: runs.map(str::to_owned),
+            permission: None,
+            allowed: true,
+        })
+        .collect();
     EventKind::SettingsState(HarnessSettings {
         model: Some(Setting {
             current: Some(chosen.to_owned()),
-            options: vec![SettingOption {
-                id: id.to_owned(),
-                label: name.to_owned(),
-                description: None,
-                is_default: false,
-                resolved: None,
-                permission: None,
-                allowed: true,
-            }],
+            options,
             unchangeable: None,
             applies_from: AppliesFrom::NextTurn,
             answered_by: answered_by.map(str::to_owned),
@@ -48,7 +56,7 @@ fn reports_model(chosen: &str, id: &str, name: &str, answered_by: Option<&str>) 
     })
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn each_turn_keeps_the_name_of_the_model_its_own_harness_reported() {
     let three = Three::new("codex");
     three.f.send("First.").await;
@@ -56,7 +64,7 @@ async fn each_turn_keeps_the_name_of_the_model_its_own_harness_reported() {
     three
         .emit(
             "codex",
-            reports_model("model-a", "model-a", "Model A", None),
+            reports_model("model-a", None, &[("model-a", "Model A", None)]),
         )
         .await;
     three.ends("codex", number).await;
@@ -68,7 +76,25 @@ async fn each_turn_keeps_the_name_of_the_model_its_own_harness_reported() {
     three
         .emit(
             "claude-code",
-            reports_model("model-b", "model-c", "Model C", Some("model-c")),
+            reports_model("model-b", Some("model-c"), &[("model-c", "Model C", None)]),
+        )
+        .await;
+    three.ends("claude-code", number).await;
+
+    three.f.send("Third.").await;
+    let number = three.takes("claude-code").await;
+    // What the default choice runs is another model later, so its own name says nothing.
+    three
+        .emit(
+            "claude-code",
+            reports_model(
+                "default",
+                None,
+                &[
+                    ("default", "Default (recommended)", Some("model-d")),
+                    ("d", "Model D", Some("model-d")),
+                ],
+            ),
         )
         .await;
     three.ends("claude-code", number).await;
@@ -87,6 +113,7 @@ async fn each_turn_keeps_the_name_of_the_model_its_own_harness_reported() {
         [
             ("codex".to_owned(), Some("Model A".to_owned())),
             ("claude-code".to_owned(), Some("Model C".to_owned())),
+            ("claude-code".to_owned(), Some("Model D".to_owned())),
         ]
     );
 }
@@ -716,5 +743,9 @@ async fn a_switchs_draft_waits_through_the_turn_and_a_restart_and_is_sent_once()
     assert_eq!(sent[0].text, "Check duplicate charges.");
     assert_eq!(sent[0].attachments, [file]);
     assert_eq!(submissions(&h.codex).len(), 1);
-    assert_eq!(h.f.queued(), ["publish the branch"]);
+    // What was written for the source is kept, and the destination never gets it.
+    assert_eq!(h.f.queued(), Vec::<String>::new());
+    let held = h.f.core().chat_held_messages(&h.f.chat).unwrap();
+    let held: Vec<_> = held.iter().map(|held| held.message.text.as_str()).collect();
+    assert_eq!(held, ["publish the branch"]);
 }

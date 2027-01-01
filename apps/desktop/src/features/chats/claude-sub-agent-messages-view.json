@@ -107,6 +107,7 @@
         "id": "claude-code",
         "name": "Claude Code"
       },
+      "model": "claude-haiku-5-5",
       "outcome": "completed"
     },
     {

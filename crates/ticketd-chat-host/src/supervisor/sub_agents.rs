@@ -560,11 +560,18 @@ impl Supervisor {
     }
 
     /// The name of the model that answers in the live session: the one that answered
-    /// when not the chosen one, by the session's own list of names, else by its ID.
+    /// when not the chosen one, by the session's own list of names, else by its ID. The
+    /// harness's default choice is named by the model it runs, which changes over time.
     pub(super) fn answering_model(&self) -> Option<String> {
         let model = self.runtime.as_ref()?.settings.reported()?.model.as_ref()?;
         let id = model.answered_by.as_deref().or(model.current.as_deref());
         let id = id.filter(|id| !id.is_empty())?;
+        let id = model
+            .options
+            .iter()
+            .find(|option| option.is_default && option.id == id)
+            .and_then(|option| option.resolved.as_deref())
+            .unwrap_or(id);
         Some(crate::model_display_name(id, &model.options).unwrap_or_else(|| id.to_owned()))
     }
 

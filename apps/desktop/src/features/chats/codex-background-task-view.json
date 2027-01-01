@@ -80,6 +80,7 @@
         "id": "codex",
         "name": "Codex"
       },
+      "model": "gpt-test",
       "outcome": "completed"
     },
     {

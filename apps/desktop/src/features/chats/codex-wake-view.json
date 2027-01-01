@@ -122,6 +122,7 @@
         "id": "codex",
         "name": "Codex"
       },
+      "model": "gpt-test",
       "outcome": "completed"
     },
     {
@@ -254,6 +255,7 @@
         "id": "codex",
         "name": "Codex"
       },
+      "model": "gpt-test",
       "outcome": "completed",
       "origin": {
         "by": "ticketd",

@@ -94,6 +94,7 @@
         "id": "antigravity",
         "name": "Antigravity"
       },
+      "model": "Gemini 3.1 Pro",
       "outcome": "completed"
     },
     {
