@@ -25,8 +25,12 @@ export type TalkActions = {
   showScreen: (screenId: string) => void;
   openChat: (chatId: string, messageId: string | null) => void;
   resolve: (discussionId: string, resolved: boolean) => void;
-  /** Answers an Agent's question; true once the words are away. */
-  answer: (question: TalkQuestion, words: string) => Promise<boolean>;
+  /**
+   * Answers an Agent's question; true once the words are away. Absent where nothing
+   * can be answered, as on an earlier version.
+   */
+  answer?:
+    ((question: TalkQuestion, words: string) => Promise<boolean>) | undefined;
   /** The questions as they stand now. */
   questions: TalkQuestion[];
   /** The number of a comment's pin on the canvas. */

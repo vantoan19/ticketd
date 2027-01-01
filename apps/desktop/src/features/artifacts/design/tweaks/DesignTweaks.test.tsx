@@ -109,7 +109,10 @@ const found = (id: string, value: string | null) => ({
 });
 
 /** The desktop: one draft, and what the screen's page holds. */
-function backend({ controls = design.controls as object[] } = {}) {
+function backend({
+  controls = design.controls as object[],
+  screens = design.screens as object[],
+} = {}) {
   let kept: object[][] = [];
   const calls: [string, Record<string, unknown>][] = [];
   const hand = (): DesignHand | null =>
@@ -131,7 +134,7 @@ function backend({ controls = design.controls as object[] } = {}) {
     const given = (input ?? {}) as Record<string, unknown>;
     calls.push([command, given]);
     if (command === "artifact_design")
-      return { status: "ready", design: { ...design, controls } };
+      return { status: "ready", design: { ...design, screens, controls } };
     if (command === "open_artifact_preview") return session;
     if (command === "design_controls")
       return [
@@ -148,6 +151,7 @@ function backend({ controls = design.controls as object[] } = {}) {
       kept = kept.slice(0, kept.length - (given.edits as object[]).length);
       return hand();
     }
+    if (command === "design_hand_step") return hand();
     if (command === "design_waiting") return [];
     if (command === "agent_list") return [];
     return null;
@@ -235,6 +239,48 @@ describe("turning an Agent's controls", () => {
         { name: "--pay-fill", value: "#245478" },
       ],
     });
+  });
+
+  it("keeps the arrows in the panel, beside another screen", async () => {
+    const [payment] = design.screens;
+    backend({
+      screens: [payment!, { ...payment!, id: "done", title: "Done" }],
+    });
+    await atScreen();
+    const panel = await open();
+
+    for (const at of [
+      panel.height,
+      screen.getByRole("button", { name: "Fill, Ocean" }),
+    ])
+      fireEvent.keyDown(at, { key: "ArrowRight" });
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    screen.getByRole("region", { name: "Tweaks" });
+    screen.getByRole("button", { name: "Screens: Payment" });
+  });
+
+  it("undoes and redoes by keyboard on a single screen, also from a slider", async () => {
+    const desk = backend();
+    await atScreen();
+    const panel = await open();
+    fireEvent.input(panel.height, { target: { value: "60" } });
+    fireEvent.change(panel.height);
+    await screen.findByText("Changed the Pay button height");
+
+    fireEvent.keyDown(panel.height, { key: "z", metaKey: true });
+    fireEvent.keyDown(panel.height, {
+      key: "z",
+      metaKey: true,
+      shiftKey: true,
+    });
+
+    await waitFor(() =>
+      expect(desk.sent("design_hand_step")).toEqual([
+        { artifactId: "a", back: true },
+        { artifactId: "a", back: false },
+      ]),
+    );
   });
 
   it("takes back on Escape what it changed, and nothing else", async () => {

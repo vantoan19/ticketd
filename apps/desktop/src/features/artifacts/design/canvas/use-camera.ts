@@ -31,11 +31,19 @@ import {
 const FLIGHT_MS = 562;
 /** Longer without a move, and the view counts as at rest. */
 const REST_MS = 120;
+/** Zoom steps closer together than this, with no other move between, are one zoom. */
+const ONE_ZOOM_MS = 600;
 
 export type Camera = ReturnType<typeof useCamera>;
 
 type Spot = { view: View; here: string | null };
 export type Watcher = (view: View, moving: boolean) => void;
+
+/** The view, moved back where it would show no screen at all. */
+const inSight = (view: View, screens: PlacedScreen[], size: Size) =>
+  visible(view, screens, size, 0).size
+    ? view
+    : keepInSight(view, screens, size);
 
 const calm = () =>
   window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
@@ -94,6 +102,8 @@ export function useCamera(
   /** Where "all screens" returns to; null fits everything. */
   const from = useRef<View | null>(null);
   const fitted = useRef(true);
+  /** The zoom under way: where it began (null: everything was shown). */
+  const zooming = useRef({ from: null as View | null, flight: -1, at: 0 });
   const flight = useRef(0);
   /** A move the app makes is under way. */
   const flying = useRef(false);
@@ -196,7 +206,9 @@ export function useCamera(
   );
   const allScreens = useCallback(() => {
     if (!from.current) return fit();
-    fly(from.current, null);
+    // The screens may stand elsewhere, and the room differ, since it was left.
+    const { screens, size } = scene.current;
+    fly(inSight(from.current, screens, size), null);
   }, [fit, fly]);
   const flyTo = useCallback(
     (rect: Rect) => {
@@ -252,7 +264,12 @@ export function useCamera(
     const now = current.current?.view;
     if (!now) return null;
     const { screens, size } = scene.current;
-    // Zooming into a screen remembers nothing: going back shows everything.
+    const last = zooming.current;
+    if (
+      last.flight !== flight.current ||
+      performance.now() - last.at > ONE_ZOOM_MS
+    )
+      zooming.current = { ...last, from: fitted.current ? null : now };
     const bar = openZoom(screens, size);
     const to = zoomTo(
       now,
@@ -261,17 +278,29 @@ export function useCamera(
       screens,
       size,
     );
-    if (now.z < bar && to.z >= bar) from.current = null;
+    // Going back from a screen leads to where the zoom into it began.
+    const began = zooming.current.from;
+    if (now.z < bar && to.z >= bar && (!began || began.z < bar))
+      from.current = began;
     fitted.current = false;
     return to;
   };
+  /** Notes that this move was a step of the zoom. */
+  const stepped = () => {
+    zooming.current.flight = flight.current;
+    zooming.current.at = performance.now();
+  };
   const zoomAt = (point: { x: number; y: number }, factor: number) => {
     const to = zoomed(factor, point);
-    if (to) move(to);
+    if (!to) return;
+    move(to);
+    stepped();
   };
   const zoomBy = (factor: number) => {
     const to = zoomed(factor);
-    if (to) fly(to, located(to, scene.current.screens, scene.current.size));
+    if (!to) return;
+    fly(to, located(to, scene.current.screens, scene.current.size));
+    stepped();
   };
 
   // The first view, and what you look at staying in the middle when the room
@@ -297,7 +326,7 @@ export function useCamera(
       was.height !== size.height ||
       was.talking !== size.talking ||
       was.noticed !== size.noticed;
-    const same = room.current === `${panel}\n${laid}`;
+    const sameRoom = room.current === `${panel}\n${laid}`;
     room.current = `${panel}\n${laid}`;
     const now = current.current;
     if (now && before.version !== version && shownPage.current === page) {
@@ -328,7 +357,7 @@ export function useCamera(
       flight.current += 1;
       const under = flying.current;
       flying.current = false;
-      put(kept, here);
+      put(inSight(kept, screens, size), here);
       missed.current = here ? null : wanted;
       // A click's way to its screen goes on, to where the screen stands now.
       if (under && here) openScreen(here);
@@ -351,13 +380,51 @@ export function useCamera(
       sized.current = size;
       if (now.here) openScreen(now.here, false);
       else if (fitted.current) fit(false);
-      else
-        move({
+      else {
+        const view = {
           ...now.view,
           x: now.view.x + (size.width - was.width) / 2,
           y: now.view.y + (size.height - was.height) / 2,
-        });
-    } else if (!same && fitted.current && !now.here) fit(false);
+        };
+        move(inSight(view, screens, size));
+      }
+    } else if (!sameRoom && fitted.current && !now.here) fit(false);
+    else {
+      // The same version arranged anew, as by work under way or a draft: the
+      // screen you are at stays where it stands on the glass. One screen that
+      // moves alone was moved by hand, and the view stays.
+      const at = new Map(screens.map((each) => [each.id, each]));
+      const moved = before.screens.filter((each) => {
+        const to = at.get(each.id);
+        return to && (to.x !== each.x || to.y !== each.y);
+      });
+      const open = now.here ? at.get(now.here) : undefined;
+      const held =
+        moved.length > 1
+          ? moved.find((each) => each.id === now.here)
+          : undefined;
+      if (open && held) {
+        const { view } = now;
+        flight.current += 1;
+        const under = flying.current;
+        flying.current = false;
+        if (under) openScreen(open.id, false);
+        else
+          put(
+            {
+              x: view.x + (held.x - open.x) * view.z,
+              y: view.y + (held.y - open.y) * view.z,
+              z: view.z,
+            },
+            open.id,
+          );
+      } else if (open && !visible(now.view, [open], size, 0).size)
+        openScreen(open.id, false);
+      else {
+        const view = inSight(now.view, screens, size);
+        if (view !== now.view) move(view);
+      }
+    }
   }, [
     measured,
     size,

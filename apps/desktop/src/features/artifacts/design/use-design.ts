@@ -143,6 +143,11 @@ export function useDesignPreview(
     };
   }, [artifactId, versionId, toOpen, alone]);
 
+  /** The single page shown last, which stands while the next one is read. */
+  const [held, setHeld] = useState<{
+    artifactId: string;
+    preview: Extract<DesignPreview, { state: "open" }>;
+  }>();
   let preview: DesignPreview = { state: "loading" };
   if (loaded?.artifactId === artifactId) {
     const { value } = loaded;
@@ -156,6 +161,14 @@ export function useDesignPreview(
         !session &&
         refused !== loaded.key;
       if (!waits) preview = { ...value, session };
+      else if (held?.artifactId === artifactId) preview = held.preview;
+      if (
+        onePage &&
+        value.status.status === "none" &&
+        session &&
+        held?.preview.session !== session
+      )
+        setHeld({ artifactId, preview: { ...value, session } });
     } else if (loaded.key === key) preview = value;
   }
   return { preview, retry: () => setAttempt((count) => count + 1) };

@@ -171,6 +171,7 @@ function Viewed({
     setRoom: setSoloRoom,
   } = useSoloDesign(
     alone && preview.state === "open" ? preview.session : null,
+    preview.state === "open" ? preview.versionId : versionId,
     solo ?? "",
   );
   const ready =
@@ -346,9 +347,9 @@ function Viewed({
       over,
     ],
   );
-  // A box opened on one version does not follow to another.
+  // A box belongs to one Design: it does not follow to another. Its words wait.
   const { close } = comments.context;
-  useEffect(() => close, [close, drawn]);
+  useEffect(() => close, [close, artifactId]);
   // The conversation leads to a comment once its pin is on the canvas.
   const onCurrent = discussion?.onCurrent;
   const answered = useRef(0);
@@ -470,6 +471,8 @@ function Viewed({
       <HandContext.Provider value={hand.actions}>
         <ChangesContext.Provider value={comments.marks ? changes : null}>
           <TweakContext.Provider value={tweaks}>{canvas}</TweakContext.Provider>
+          {/* The page of another version says its size before it is shown. */}
+          {probe}
           {discussion?.onDoing && <ReportWork report={discussion.onDoing} />}
           {session && listed && (
             <PinProbe

@@ -113,6 +113,15 @@ export function useCanvasKeys(canvas: CanvasKeys) {
     )
       return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
+    // Arrows on what stands over the canvas, such as a Tweaks choice or the
+    // time line, belong to it. A screen's own buttons move with the screen.
+    if (
+      DIRECTIONS[event.key] &&
+      !canvas.play &&
+      target.closest("[data-float]") &&
+      !target.closest(".react-flow__node")
+    )
+      return;
     if (
       (event.key === "ContextMenu" ||
         (event.shiftKey && event.key === "F10")) &&

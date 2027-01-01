@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -132,6 +133,8 @@ function backend(
   held: { discussion_id: string; words: string }[] = [],
   /** One page and no list of screens. */
   listless = false,
+  /** One edit by hand is not saved yet. */
+  unsaved = false,
   /** What the two picture commands answer. */
   picture: (command: string, screen: string) => unknown = () => null,
 ) {
@@ -147,6 +150,29 @@ function backend(
         nonce: secret,
         linkNonce: secret,
         pages: ["index.html"],
+      };
+    if (command === "design_hand" && unsaved)
+      return {
+        artifact_id: "a",
+        version_id: "v",
+        version_number: 1,
+        carried_from: null,
+        choices: [],
+        by: null,
+        was: {},
+        buttons: [],
+        steps: [
+          [
+            {
+              kind: "move",
+              thing: "screen",
+              id: "payment",
+              from: null,
+              to: { x: 40, y: 40 },
+            },
+          ],
+        ],
+        redo: false,
       };
     if (command === "design_work") return { jobs };
     if (command === "design_picture" || command === "design_draft_picture")
@@ -317,6 +343,7 @@ describe("following an Agent on the canvas", () => {
           design,
         },
         [],
+        false,
         false,
         (command) =>
           command === "design_picture"
@@ -511,8 +538,9 @@ describe("following an Agent on the canvas", () => {
     expect(
       await screen.findByText("This Chat’s queue is paused."),
     ).toBeDefined();
+    // Who else there is comes from its own read, after the queue's.
     fireEvent.pointerDown(
-      screen.getByRole("button", { name: "Choose another" }),
+      await screen.findByRole("button", { name: "Choose another" }),
       { button: 0, ctrlKey: false, pointerType: "mouse" },
     );
     fireEvent.click(
@@ -534,6 +562,35 @@ describe("following an Agent on the canvas", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
     expect(calls.continueInterrupted).toHaveBeenCalledWith("chat", "turn");
+  });
+
+  it("offers to try again once a limit ends while the canvas is open", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const resets = Math.floor(Date.now() / 1000) + 30;
+      backend([job({ state: "unanswered", turn_state: "failed" })]);
+      const { client } = chats({
+        activity: "failed",
+        problem: {
+          kind: "usage_limit",
+          title: "Codex usage limit reached",
+          blocks_send: true,
+          resets_at: resets,
+        },
+      });
+      open(client);
+      await screen.findByRole("button", { name: "Continue then" });
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+
+      await act(() => vi.advanceTimersByTimeAsync(90_000));
+
+      await screen.findByRole("button", { name: "Try again" });
+      expect(
+        screen.queryByRole("button", { name: "Continue then" }),
+      ).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("says when a usage limit ends", async () => {
@@ -629,5 +686,60 @@ describe("following an Agent on the canvas", () => {
     await waitFor(() =>
       expect(screen.queryByText(/No new version was saved/)).toBeNull(),
     );
+  });
+});
+
+describe("what needs you, while an edit by hand is not saved", () => {
+  it("shows the Agent's approval over your edits", async () => {
+    backend([job()], null, [], false, true);
+    const { client } = chats({ activity: "waiting" }, [
+      {
+        kind: "request",
+        id: "r1",
+        seq: 1,
+        turn_id: "turn",
+        request: "approval",
+        title: "Codex wants to run",
+        subject: "npm run tokens",
+        options: [
+          { id: "allow", label: "Allow once", approval_scope: "allow_once" },
+        ],
+        free_text: false,
+        state: "pending",
+      },
+    ]);
+    open(client);
+
+    expect(
+      await screen.findByRole("button", { name: /Allow once/ }),
+    ).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Save version" })).toBeNull();
+  });
+
+  it("offers Continue after a Stop, over your edits", async () => {
+    backend(
+      [job({ state: "stopped", turn_state: "interrupted" })],
+      null,
+      [],
+      false,
+      true,
+    );
+    const { client } = chats({ activity: "interrupted" });
+    open(client);
+
+    expect(
+      await screen.findByRole("button", { name: "Continue" }),
+    ).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Save version" })).toBeNull();
+  });
+
+  it("keeps your edits over an Agent that only works", async () => {
+    backend([job()], null, [], false, true);
+    const { client } = chats();
+    open(client);
+
+    expect(
+      await screen.findByRole("button", { name: "Save version" }),
+    ).toBeDefined();
   });
 });

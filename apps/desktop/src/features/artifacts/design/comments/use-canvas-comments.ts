@@ -336,6 +336,8 @@ export function useCanvasComments({
   };
   // Read afresh: what was typed a moment ago goes along.
   const sendAll = async (words?: string) => {
+    // Nothing leaves from an earlier version: what waits stays waiting.
+    if (!marks || old) return false;
     const now = await whatWaits(artifactId);
     if (!now) return false;
     const pictures = takePictures(artifactId);

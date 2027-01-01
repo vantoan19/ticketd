@@ -85,15 +85,17 @@ function Question({
           <ScreenWords text={question.question} />
         </p>
       )}
-      <ReadyAnswers
-        question={question}
-        disabled={sent}
-        onAnswer={(words) => {
-          keepFocusInField();
-          setSent(true);
-          void answer(question, words).then((went) => went || setSent(false));
-        }}
-      />
+      {answer && (
+        <ReadyAnswers
+          question={question}
+          disabled={sent}
+          onAnswer={(words) => {
+            keepFocusInField();
+            setSent(true);
+            void answer(question, words).then((went) => went || setSent(false));
+          }}
+        />
+      )}
     </div>
   );
 }

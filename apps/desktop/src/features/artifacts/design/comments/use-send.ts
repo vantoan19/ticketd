@@ -23,6 +23,7 @@ import type { ChatAttachmentInput } from "@/features/chats/composer-attachments"
 import { WorkContext, type WorkJob } from "../work/context";
 import { busy as atWork, phaseOf, shownJob } from "../work/phase";
 import { BesideChatContext } from "./beside";
+import { doneSending, startSending, useSending } from "./on-the-way";
 import { keepOpenBoxes, leftWith } from "./open-boxes";
 
 /** What a Send takes: not notes, and nothing gone or already on its way. */
@@ -58,18 +59,31 @@ export const whatWaits = async (artifactId: string) =>
 const CHAT = "chat:";
 const key = (artifactId: string) => `ticketd.design-who.${artifactId}`;
 
+/**
+ * A choice of who answers, and core's default as it stood then. Core moves the
+ * default to whoever made the newest version, which ends the choice.
+ */
+interface Choice {
+  value: string;
+  usual: string | null;
+}
+
 /** The choice made for this Design on this computer. */
-function kept(artifactId: string | null) {
+function kept(artifactId: string | null): Choice | null {
   try {
-    return artifactId && localStorage.getItem(key(artifactId));
+    return artifactId
+      ? (JSON.parse(
+          localStorage.getItem(key(artifactId)) ?? "null",
+        ) as Choice | null)
+      : null;
   } catch {
     return null;
   }
 }
 
-function keep(artifactId: string, value: string) {
+function keep(artifactId: string, choice: Choice) {
   try {
-    localStorage.setItem(key(artifactId), value);
+    localStorage.setItem(key(artifactId), JSON.stringify(choice));
   } catch {
     // Remembering is a convenience; the choice itself still applies.
   }
@@ -156,14 +170,18 @@ export function useSend(
   const [boxMenu, setBoxMenu] = useState(false);
   const found = useAnswerers(artifactId, menu || boxMenu);
   const { found: sent } = useDesignRequests(artifactId, !!artifactId);
-  const [picked, setPicked] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [choice, setChoice] = useState<Choice | null>(null);
+  // A Send of this Design from anywhere, also by a field that is gone since.
+  const busy = useSending(artifactId);
   /** Why the last Send did not leave. */
   const [why, setWhy] = useState<string | null>(null);
   // Beside a Chat, its own box is the field, and it answers.
   const beside = useContext(BesideChatContext)?.chatId;
   const list = found?.list ?? [];
-  const stored = kept(artifactId);
+  const stands = (each: Choice | null) =>
+    each && found && each.usual === found.default ? each.value : null;
+  const picked = stands(choice);
+  const stored = stands(kept(artifactId));
   /** The new Chat a Send made, until the list of who answers holds it. */
   const [made, setMade] = useState<Answerer | null>(null);
   // A choice made just now holds even when it is gone: nothing goes elsewhere unsaid.
@@ -195,12 +213,12 @@ export function useSend(
     files: ChatAttachmentInput[];
     id: string;
   } | null>(null);
-  const sending = useRef(false);
 
   const choose = (value: string) => {
-    setPicked(value);
+    const next = { value, usual: found?.default ?? null };
+    setChoice(next);
     setWhy(null);
-    if (artifactId) keep(artifactId, value);
+    if (artifactId) keep(artifactId, next);
   };
 
   const send = async (
@@ -212,7 +230,7 @@ export function useSend(
   ) => {
     // An answer goes to the Chat that asked, while that one can be reached.
     const to = answers?.chat_id ? CHAT + answers.chat_id : chosen;
-    if (!artifactId || !to || sending.current) return false;
+    if (!artifactId || !to) return false;
     if (!ids.length && !words) return false;
     const same = JSON.stringify([
       versionId,
@@ -228,8 +246,7 @@ export function useSend(
       files.some((file, index) => file !== last.files[index])
     )
       request.current = { key: same, files, id: crypto.randomUUID() };
-    sending.current = true;
-    setBusy(true);
+    if (!startSending(artifactId)) return false;
     for (const id of ids) leaving.add(id);
     try {
       const done = await designRequests.send({
@@ -264,8 +281,7 @@ export function useSend(
       for (const id of ids) leaving.delete(id);
       return false;
     } finally {
-      sending.current = false;
-      setBusy(false);
+      doneSending(artifactId);
     }
   };
 
