@@ -706,14 +706,29 @@ test("a simple Chat has only the lower dock and a manual collapse overrides new 
     }),
   );
   expect(await sidebar.findByRole("button", { name: "Files" })).toBeTruthy();
+  vi.spyOn(client, "turnChanges").mockResolvedValue({
+    files: [
+      {
+        path: "limiter.ts",
+        paths: ["limiter.ts"],
+        from: null,
+        incomplete: false,
+        diffs: [],
+      },
+    ],
+    incomplete: false,
+    commands: [],
+  });
   fireEvent.click(sidebar.getByRole("button", { name: /^Open limiter.ts/i }));
   const panel = within(
     await screen.findByRole("complementary", { name: "Tabs" }),
   );
   expect(
-    panel.getByRole("tab", { name: "limiter.ts", selected: true }),
+    panel.getByRole("tab", { name: "Turn Changes", selected: true }),
   ).toBeTruthy();
-  expect(panel.getByRole("region", { name: "limiter.ts" })).toBeTruthy();
+  expect(
+    await panel.findByRole("heading", { name: "limiter.ts" }),
+  ).toBeTruthy();
   expect(client.openedFiles).toEqual([]);
 
   fireEvent.click(screen.getByRole("button", { name: /^Tabs/ }));
