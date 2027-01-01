@@ -357,8 +357,21 @@
 .design-note {
   /* Never larger than the words fit into the note's box at (arrange.ts). */
   --note-scale: min(var(--k), var(--note-fit));
+  /* What its place leaves, up to the next screen's name and the next title. */
+  --note-avail: min(
+    var(--note-room, 100000px),
+    var(--note-under, 100000px) - (var(--strip) + 4px) * var(--k),
+    var(--note-under-title, 100000px) - var(--title-need)
+  );
   width: calc(100% / var(--note-scale));
-  max-height: calc(var(--note-room, 100000px) / var(--note-scale));
+  max-height: calc(var(--note-avail) / var(--note-scale));
+  /* With no room for a line it is not drawn; else only its shadow leaves it. */
+  clip-path: inset(
+    calc(
+      clamp(0px, 30px * var(--note-scale) - var(--note-avail), 0.01px) *
+        1000000 - 30px
+    )
+  );
   overflow: hidden;
   padding: 12px 14px;
   border-radius: var(--radius);
@@ -438,11 +451,52 @@
   overflow-wrap: anywhere;
 }
 
+/*
+ * What stands between two rows gives way in one order: screens, their names,
+ * section titles, notes, "Missing ...". `arrange.ts` says how much room each
+ * has, in canvas units; here that is only compared with its size on the glass.
+ */
+.design-canvas {
+  --strip: 30px;
+}
+.design-canvas[data-small] {
+  --strip: 21px;
+}
+:is(.design-section-title, .design-note) {
+  --title-scale: max(1.834, var(--k) * 0.75);
+  /* From a title's place up to its top, over the names of its screens. */
+  --title-need: calc(
+    32px * var(--k) + var(--text-title-line) * var(--title-scale)
+  );
+}
+.design-canvas[data-small] :is(.design-section-title, .design-note) {
+  --title-need: calc((var(--strip) + var(--text-ui-line)) * var(--k));
+}
+.design-screen-name,
+.design-screen-end {
+  clip-path: inset(
+    calc(
+      clamp(0px, var(--strip) * var(--k) - var(--above, 100000px), 0.01px) *
+        1000000 - 12px
+    )
+  );
+}
 /* Canvas text is drawn at a step of the type scale and scaled to size. */
 .design-section-title {
-  --title-scale: max(1.834, calc(var(--k) * 0.75));
   position: absolute;
   margin: 0;
+  /* It shows only while it has its whole height under the row above. */
+  clip-path: inset(
+    calc(
+      clamp(0px, var(--title-need) - var(--title-above, 100000px), 0.01px) *
+        1000000 - 12px
+    )
+  );
+  max-width: calc(
+    (var(--title-across, 1000000px) - 24px * var(--k)) / var(--title-scale)
+  );
+  overflow: hidden;
+  text-overflow: ellipsis;
   translate: 0 calc(-100% - 32px * var(--k));
   scale: var(--title-scale);
   transform-origin: 0 100%;
@@ -458,6 +512,12 @@
 .design-canvas[data-open] .design-section-title {
   opacity: 0.35;
 }
+/* What is being written or has the keys is shown wherever it stands. */
+.design-canvas
+  :is(.design-section-title, .design-note):is(:focus, :focus-within) {
+  max-width: none;
+  clip-path: none;
+}
 /* From far away names and titles step back. */
 .design-canvas[data-small] :is(.design-screen-name, .design-screen-end) {
   height: 21px;
@@ -465,15 +525,13 @@
   line-height: var(--text-caption-line);
 }
 .design-canvas[data-small] .design-section-title {
-  translate: 0 calc(-100% - 19px * var(--k));
+  --title-scale: var(--k);
+  translate: 0 calc(-100% - 21px * var(--k));
   scale: var(--k);
   box-shadow: none;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   letter-spacing: 0;
-}
-.design-canvas[data-tiny] .design-section-title {
-  visibility: hidden;
 }
 .design-canvas[data-small] .design-screen-name {
   overflow: hidden;
@@ -487,6 +545,7 @@
 .design-canvas[data-small]:not([data-open])
   .design-screen-name[data-numbered]
   + .design-screen-end {
+  --strip: 13px;
   height: 13px;
 }
 /* Its menu is hidden here, so a name has that room. */

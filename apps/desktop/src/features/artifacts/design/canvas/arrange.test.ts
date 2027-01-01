@@ -265,4 +265,50 @@ describe("the arrangement of a Design's screens", () => {
       for (const other of laid.slice(n + 1))
         expect(overlap(one, other)).toBe(false);
   });
+
+  it("says how much room each screen's name and each title have above them", () => {
+    const laid = arrange(
+      of({
+        screens: [
+          at("top", 0, 0),
+          at("under", 100, 800),
+          at("beside", 2000, 800),
+        ],
+        sections: [
+          section("s", [], { x: 0, y: 780 }),
+          section("next", [], { x: 1500, y: 780 }),
+        ],
+      }),
+    );
+    const screens = new Map(laid.screens.map((each) => [each.id, each]));
+    // Only what stands over it takes its room.
+    expect(screens.get("top")!.above).toBeUndefined();
+    expect(screens.get("under")!.above).toBe(80);
+    expect(screens.get("beside")!.above).toBeUndefined();
+    const [first, second] = laid.titles;
+    expect(first).toMatchObject({ above: 60, across: 1500 });
+    expect(second!.above).toBeUndefined();
+    expect(second!.across).toBeUndefined();
+  });
+
+  it("leaves a title no room where a screen stands where it would", () => {
+    const laid = arrange(
+      of({
+        screens: [at("tall", 0, 0)],
+        sections: [section("s", [], { x: 100, y: 500 })],
+      }),
+    );
+    expect(laid.titles[0]!.above).toBe(-220);
+  });
+
+  it("tells a note how far down the next screen and title are", () => {
+    const laid = arrange(
+      of({
+        screens: [at("low", 0, 900)],
+        sections: [section("s", [], { x: 0, y: 700 })],
+        notes: [note("n", null, { x: 40, y: 100 })],
+      }),
+    );
+    expect(laid.notes[0]).toMatchObject({ under: 800, underTitle: 600 });
+  });
 });
