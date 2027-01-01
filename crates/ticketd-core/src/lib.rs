@@ -219,9 +219,10 @@ pub use git::{Hooks, command as git_command};
 mod managed_worktrees;
 mod worktree_storage;
 pub use managed_worktrees::{
-    ManagedWorktree, ManagedWorktreeChild, ManagedWorktreeRemovalClaim, ManagedWorktreeUse,
-    NewManagedWorktree, WorktreeAvailability, WorktreeBranchChoices, WorktreeOwner,
-    WorktreeRemovalBlocker, WorktreeRemovalOutcome, WorktreeRemovalPreview,
+    LinkedCommit, ManagedWorktree, ManagedWorktreeChild, ManagedWorktreeRemovalClaim,
+    ManagedWorktreeUse, NewManagedWorktree, PreparedWorktree, SavedWorktree, WorktreeAvailability,
+    WorktreeBranchChoices, WorktreeOwner, WorktreePrepareBlocker, WorktreeRemovalBlocker,
+    WorktreeRemovalOutcome, WorktreeRemovalPreview,
 };
 pub use worktree_storage::WorktreeStorageMeasurement;
 mod project_remote;
