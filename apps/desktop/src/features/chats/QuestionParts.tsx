@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, type KeyboardEvent } from "react";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { NewDesignSkip } from "@/features/artifacts/new-design/NewDesignHold";
 import type { RequestPart } from "@/features/chats/client";
 import { Check, Pencil } from "@/lib/icons";
 import type { PartDraft, PartsDraft } from "@/features/chats/question-drafts";
@@ -21,6 +22,7 @@ import "@/features/chats/question-parts.css";
 type Answers = { question_id: string; values: string[] }[];
 
 export function QuestionParts({
+  chatId,
   parts,
   draft,
   sending,
@@ -28,6 +30,7 @@ export function QuestionParts({
   onSend,
   onLeave,
 }: {
+  chatId?: string;
   parts: RequestPart[];
   draft: PartsDraft | undefined;
   sending: boolean;
@@ -240,6 +243,16 @@ export function QuestionParts({
             </span>
           )}
           {open.multi_select && <span role="status">{chosen} chosen</span>}
+          {chatId &&
+            !open.options.some((option) =>
+              /^skip$/i.test(option.label.trim()),
+            ) && (
+              <NewDesignSkip
+                chatId={chatId}
+                busy={sending}
+                onSkip={() => goOn({ values: [], other: "Skip" })}
+              />
+            )}
         </div>
         <Button
           type="button"

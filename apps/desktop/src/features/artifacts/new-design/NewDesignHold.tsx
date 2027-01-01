@@ -16,7 +16,7 @@ const subscribeNone = () => () => {};
 const noTabs = () => null;
 
 /** In a Chat: only where its tab "New Design" is open, so that no other Chat reads. */
-export function NewDesignHoldForTab({ chatId }: { chatId: string }) {
+function useNewDesignTab(chatId: string) {
   const store = useOptionalMainObjectTabs()?.registry.forOwner({
     kind: "chat",
     id: chatId,
@@ -25,9 +25,42 @@ export function NewDesignHoldForTab({ chatId }: { chatId: string }) {
     store?.subscribe ?? subscribeNone,
     store?.snapshot ?? noTabs,
   );
-  return tabs?.open.some((tab) => tab.kind === "new-design") ? (
-    <NewDesignHold chatId={chatId} />
+  return tabs?.open.some((tab) => tab.kind === "new-design");
+}
+
+export function NewDesignHoldForTab({ chatId }: { chatId: string }) {
+  return useNewDesignTab(chatId) ? <NewDesignHold chatId={chatId} /> : null;
+}
+
+type SkipProps = { chatId: string; busy: boolean; onSkip: () => void };
+
+/** Only the initial questions, before the first screen, are optional. */
+export function NewDesignSkip({ chatId, busy, onSkip }: SkipProps) {
+  return useNewDesignTab(chatId) ? (
+    <SkipQuestion chatId={chatId} busy={busy} onSkip={onSkip} />
   ) : null;
+}
+
+function SkipQuestion({ chatId, busy, onSkip }: SkipProps) {
+  const found = useRead(designNewRead, chatId).value;
+  if (
+    !found?.asked ||
+    found.artifact_id ||
+    found.stopped ||
+    found.screens !== 0
+  )
+    return null;
+  return (
+    <Button
+      type="button"
+      size="compact"
+      variant="ghost"
+      disabled={busy}
+      onClick={onSkip}
+    >
+      Skip
+    </Button>
+  );
 }
 
 /**
