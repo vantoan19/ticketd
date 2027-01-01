@@ -160,6 +160,10 @@ impl Workspace {
                 write_scope::run(&self.connection, |tx| {
                     design_messages::draw_new(tx, &caller.chat_id, &attempt.id)
                 })?;
+                // Named after its first words until the Design has a name of its own.
+                if design_messages::began_with_new(&self.connection, &caller.chat_id)? {
+                    self.name_chat_after(&caller.chat_id, title)?;
+                }
                 attempt.id
             }
         };

@@ -732,6 +732,17 @@ pub(crate) fn latest_new(conn: &Connection, chat_id: &str) -> Result<Option<Stri
         .optional()?)
 }
 
+/// Whether the Chat's first message is the one that asked for its New Design.
+pub(crate) fn began_with_new(conn: &Connection, chat_id: &str) -> Result<bool, Error> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM design_messages
+             WHERE purpose = 'new' AND chat_id = ?1 AND message_id =
+                (SELECT id FROM chat_messages WHERE chat_id = ?1 ORDER BY position LIMIT 1))",
+        )?
+        .query_row([chat_id], |row| row.get(0))?)
+}
+
 /// Point the New Design of a Chat at the unfinished version it is drawn in.
 pub(crate) fn draw_new(conn: &Connection, chat_id: &str, attempt_id: &str) -> Result<(), Error> {
     conn.execute(
