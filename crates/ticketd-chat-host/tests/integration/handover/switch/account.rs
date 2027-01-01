@@ -359,15 +359,15 @@ async fn restarting_a_full_access_handoff_requires_the_approved_login() {
         ("claude-code", "codex", "full-access"),
         ("codex", "claude-code", "bypassPermissions"),
     ] {
-        for (restart, current) in [
-            (true, Some("account-a")),
-            (true, Some("account-b")),
-            (true, None),
-            (false, Some("account-b")),
+        for (restart, approved, current) in [
+            (true, Some("account-a"), Some("account-a")),
+            (true, Some("account-a"), Some("account-b")),
+            (true, Some("account-a"), None),
+            (true, None, Some("account-b")),
+            (false, Some("account-a"), Some("account-b")),
         ] {
             let mut h = Three::new(from);
-            let destination = h.fake(to);
-            destination.set_usage_identity(Some("account-a"));
+            h.fake(to).set_usage_identity(approved);
             h.f.send("Finish the current task.").await;
             let running = h.takes(from).await;
             let request = opening(

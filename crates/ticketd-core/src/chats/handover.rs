@@ -245,7 +245,7 @@ pub(crate) const STORAGE: Storage = Storage {
         },
         Migration {
             id: "chats.handover-account-binding",
-            requires: &["chats.handover"],
+            requires: &["chats.handover-wait-revision"],
             apply: |tx| {
                 crate::format::add_column_if_missing(
                     tx,
