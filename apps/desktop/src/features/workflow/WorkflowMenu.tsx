@@ -31,7 +31,7 @@ export function WorkflowMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <IconButton ref={trigger} size="sm" label={`More for ${name}`}>
+        <IconButton ref={trigger} label={`More for ${name}`}>
           <DesktopIcon name="Ellipsis" />
         </IconButton>
       </DropdownMenuTrigger>

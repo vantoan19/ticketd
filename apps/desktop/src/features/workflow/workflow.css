@@ -847,13 +847,22 @@
 @container cfg-column (width < 600px) {
   .wf-directory {
     padding-inline: 0;
+    padding-block-start: 16px;
   }
   .wf-directory-row {
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 12px;
   }
-  .wf-directory-row .settings-list-row-detail {
-    flex: 1 0 100%;
-    order: 3;
+  .wf-directory-row > .settings-list-row-main {
+    grid-area: 1 / 1;
+  }
+  .wf-directory-row > .settings-list-row-trailing {
+    grid-area: 1 / 2;
+  }
+  .wf-directory-row > .settings-list-row-detail {
+    grid-area: 2 / 1 / 2 / -1;
+    min-inline-size: 0;
   }
 }
 
