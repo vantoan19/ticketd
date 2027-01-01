@@ -8,8 +8,11 @@
 
 .design-tweaks {
   min-height: 0;
+  /* Room for the outline of a focused control. */
+  margin: -4px;
+  padding: 4px;
   overflow: auto;
-  font-size: var(--text-meta);
+  font-size: var(--text-ui);
   line-height: 20px;
 }
 
@@ -20,11 +23,13 @@
 .design-tweaks output {
   float: right;
   color: var(--muted-foreground);
+  font-size: var(--text-meta);
 }
 
 .design-tweaks input[type="range"] {
   display: block;
   width: 100%;
+  height: 22px;
   margin: 10px 0 0;
   accent-color: var(--foreground);
 }
@@ -38,7 +43,7 @@
 .design-tweak {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 12px;
 }
 
 .design-swatches {
@@ -70,6 +75,11 @@
 
 .design-tweak-missing span {
   color: var(--muted-foreground);
+}
+
+/* The header's controls stand 2px apart. */
+[data-tweaks-button] {
+  margin-right: 2px;
 }
 
 /* In a narrow window the panel is a sheet along the bottom. */

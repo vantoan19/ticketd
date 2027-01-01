@@ -324,7 +324,8 @@ export function DesignViewer({
       marks={comments.marks}
       // The field stands for your unsaved edits too.
       slots={slots}
-      reserve={reviewed || tweaking !== null}
+      // In a narrow window the controls are a sheet along the bottom.
+      reserve={reviewed || (tweaking !== null && window.innerWidth > 640)}
     />
   );
   return (

@@ -33,6 +33,15 @@ export function TweaksButton({
   onOpen: (screen: string) => void;
   onClose: () => void;
 }) {
+  // Closing it gives the keys back to the button that opened it.
+  const button = useRef<HTMLButtonElement>(null);
+  const was = useRef(openAt);
+  useEffect(() => {
+    const held = document.activeElement;
+    if (was.current && !openAt && (!held || held === document.body))
+      button.current?.focus({ preventScroll: true });
+    was.current = openAt;
+  }, [openAt]);
   // The panel belongs to one screen.
   useEffect(() => {
     if (openAt && openAt !== at) onClose();
@@ -41,14 +50,16 @@ export function TweaksButton({
     return null;
   return (
     <Button
+      ref={button}
       variant="ghost"
       size="compact"
       data-tweaks-button=""
+      aria-label="Tweaks"
       aria-expanded={openAt === at}
       onClick={() => (openAt === at ? onClose() : onOpen(at))}
     >
       <DesktopIcon name="SlidersHorizontal" />
-      Tweaks
+      <span className="design-word">Tweaks</span>
     </Button>
   );
 }
