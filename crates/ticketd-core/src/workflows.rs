@@ -14,9 +14,15 @@ use crate::format::{
     Storage, Table,
 };
 use crate::sync::SyncDevice;
+
+pub(crate) mod tag_conversion;
 use crate::{
     Error, Ticket, TicketPatch, TicketTagColor, Workspace, events, history, read_scope,
     ticket_change, write_scope,
+};
+pub use tag_conversion::{
+    TagConversionChoice, TagConversionDecision, TagConversionOffer, TagConversionPreview,
+    TagConversionRow,
 };
 
 pub(crate) const STORAGE: Storage = Storage {
@@ -43,6 +49,23 @@ pub(crate) const STORAGE: Storage = Storage {
         requires: &["ticket-types"],
         apply: migrate_effective_events,
         tables: &[],
+    }, Migration {
+        id: "ticket-types.tag-conversion",
+        requires: &["ticket-types.effective-events"],
+        apply: tag_conversion::migrate,
+        tables: &[
+            Table::exported(
+                "tickets",
+                "number, id, reference, title, status, body, project_id, plan_id, trashed, updated_at, project_status_id, assigned_agent_id, chosen_type, type_id, type_tag",
+                Moves,
+            ).legacy_export_order(29),
+            Table::exported(
+                "ticket_types",
+                "id, key, name, about, icon, color, position, description, agent_id, instructions, trashed, took_tags",
+                Moves,
+            ),
+            Table::omitted("kept_type_tags", "device-local choices to keep Type tags as tags", Unchanged),
+        ],
     }],
 };
 
@@ -118,6 +141,9 @@ pub struct TicketType {
     pub description: String,
     pub agent_id: Option<String>,
     pub instructions: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub took_tags: Vec<String>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -171,6 +197,9 @@ pub struct TicketTypeName {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkflowCounts {
     pub ticket_types: BTreeMap<String, u32>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag_conversion_offer: Option<TagConversionOffer>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -182,6 +211,12 @@ pub enum SetupChange {
         entries: TypeEntries,
     },
     DeleteType {
+        id: String,
+    },
+    TakeTags {
+        choices: Vec<TagConversionChoice>,
+    },
+    TurnTypeBackIntoTag {
         id: String,
     },
     SetTypeFields {
@@ -208,6 +243,9 @@ pub struct SetupPreview {
     pub affected_automations: Option<u32>,
     pub older_devices: Vec<SyncDevice>,
     pub inactive_devices: Vec<SyncDevice>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag_conversion: Option<TagConversionPreview>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -256,8 +294,7 @@ pub struct UndoneTickets {
     pub skipped_tickets: Vec<String>,
 }
 
-const TYPE_COLUMNS: &str =
-    "id, key, name, about, icon, color, position, description, agent_id, instructions, trashed";
+const TYPE_COLUMNS: &str = "id, key, name, about, icon, color, position, description, agent_id, instructions, trashed, took_tags";
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct StoredType {
@@ -278,6 +315,13 @@ fn stored_type(row: &Row<'_>) -> rusqlite::Result<StoredType> {
             description: row.get(7)?,
             agent_id: row.get(8)?,
             instructions: row.get(9)?,
+            took_tags: serde_json::from_str(&row.get::<_, String>(11)?).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    11,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+            })?,
         },
         key: row.get(1)?,
         position: row.get(6)?,
@@ -448,6 +492,7 @@ fn save_type(
                 description: String::new(),
                 agent_id: None,
                 instructions: String::new(),
+                took_tags: Vec::new(),
             },
             key,
             position,
@@ -494,11 +539,12 @@ fn store_type(connection: &Connection, stored: &StoredType) -> Result<(), Error>
     let ticket_type = &stored.ticket_type;
     connection.prepare_cached(
         "INSERT INTO ticket_types
-            (id, key, name, about, icon, color, position, description, agent_id, instructions, trashed)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            (id, key, name, about, icon, color, position, description, agent_id, instructions, trashed, took_tags)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
          ON CONFLICT(id) DO UPDATE SET name=excluded.name, about=excluded.about, icon=excluded.icon,
              color=excluded.color, position=excluded.position, description=excluded.description,
-             agent_id=excluded.agent_id, instructions=excluded.instructions, trashed=excluded.trashed"
+             agent_id=excluded.agent_id, instructions=excluded.instructions, trashed=excluded.trashed,
+             took_tags=excluded.took_tags"
     )?.execute(params![
         ticket_type.id, stored.key, ticket_type.name, ticket_type.about, ticket_type.icon,
         ticket_type.color.as_str(), stored.position, ticket_type.description, ticket_type.agent_id,
@@ -518,6 +564,8 @@ struct Assignment {
     id: String,
     reference: String,
     chosen: Option<String>,
+    #[serde(default)]
+    type_tag: Option<String>,
     type_history: Option<i64>,
     status_history: Option<i64>,
 }
@@ -529,12 +577,13 @@ fn assignment(row: &Row<'_>) -> rusqlite::Result<Assignment> {
         chosen: row.get(2)?,
         type_history: row.get(3)?,
         status_history: row.get(4)?,
+        type_tag: row.get(5)?,
     })
 }
 
 const ASSIGNMENT_COLUMNS: &str = "t.id, t.reference, t.chosen_type,
     (SELECT MAX(h.number) FROM ticket_history h WHERE h.ticket_id = t.id AND h.kind = 'type'),
-    (SELECT MAX(h.number) FROM ticket_history h WHERE h.ticket_id = t.id AND h.kind = 'status')";
+    (SELECT MAX(h.number) FROM ticket_history h WHERE h.ticket_id = t.id AND h.kind = 'status'), t.type_tag";
 
 fn assigned(connection: &Connection, id: &str) -> Result<Vec<Assignment>, Error> {
     Ok(connection
@@ -561,6 +610,9 @@ struct SetupPlan {
     tickets: Vec<Assignment>,
     fields: Vec<FieldPlacement>,
     paused: PausedAutomations,
+    converted_tickets: Vec<String>,
+    kept_tags: Vec<String>,
+    turn_back: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -581,16 +633,46 @@ fn plan_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupPl
     let mut after = before.clone();
     let mut changed = HashSet::new();
     let mut field_requests = BTreeMap::new();
+    let mut conversion = None;
+    let mut turn_back = None;
     for change in &request.changes {
         let id = match change {
             SetupChange::SaveType { id, entries } => {
                 save_type(connection, &mut after, id.as_deref(), entries)?
             }
-            SetupChange::DeleteType { id } => {
+            SetupChange::TakeTags { choices } => {
+                if request.changes.len() != 1 {
+                    return Err(validation(
+                        "review Type tag conversion as a separate setup change",
+                    ));
+                }
+                let planned = tag_conversion::plan(connection, &mut after, choices)?;
+                changed.extend(
+                    after
+                        .iter()
+                        .filter(|(id, kind)| before.get(*id) != Some(*kind))
+                        .map(|(id, _)| id.clone()),
+                );
+                conversion = Some(planned);
+                continue;
+            }
+            SetupChange::DeleteType { id } | SetupChange::TurnTypeBackIntoTag { id } => {
                 let stored = after
                     .get_mut(id)
                     .filter(|kind| !kind.trashed)
                     .ok_or_else(|| validation("that ticket type has been removed"))?;
+                if matches!(change, SetupChange::TurnTypeBackIntoTag { .. }) {
+                    if request.changes.len() != 1 {
+                        return Err(validation(
+                            "turn a type back into a tag as a separate setup change",
+                        ));
+                    }
+                    turn_back = Some(
+                        tag_conversion::turn_back_tag(&stored.ticket_type)
+                            .ok_or_else(|| validation("that ticket type has no original tag"))?
+                            .to_owned(),
+                    );
+                }
                 stored.trashed = true;
                 id.clone()
             }
@@ -628,7 +710,7 @@ fn plan_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupPl
     }
     let first = before.values().all(|stored| stored.trashed)
         && types.iter().any(|change| !change.after.trashed);
-    let (older_devices, inactive_devices) = if first {
+    let (older_devices, inactive_devices) = if first || conversion.is_some() {
         crate::sync::setup::workflow_compatibility_devices(connection)?
     } else {
         (Vec::new(), Vec::new())
@@ -646,19 +728,33 @@ fn plan_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupPl
         &older_devices,
         &inactive_devices,
         &paused,
+        conversion
+            .as_ref()
+            .map(|plan| (&plan.preview, &plan.basis_members)),
+        &turn_back,
     ))?;
+    let kept_tags = conversion
+        .as_ref()
+        .map_or_else(Vec::new, |plan| plan.kept.clone());
     Ok(SetupPlan {
         preview: SetupPreview {
             basis: format!("{:x}", Sha256::digest(reviewed)),
-            affected_tickets: count(tickets.len()),
+            affected_tickets: count(
+                tickets.len() + conversion.as_ref().map_or(0, |plan| plan.affected.len()),
+            ),
             affected_automations: (!paused.is_empty()).then(|| count(paused.len())),
             older_devices,
             inactive_devices,
+            tag_conversion: conversion.as_ref().map(|plan| plan.preview.clone()),
         },
         types,
         tickets,
         fields,
         paused,
+        converted_tickets: conversion
+            .map_or_else(Vec::new, |plan| plan.affected.into_iter().collect()),
+        kept_tags,
+        turn_back,
     })
 }
 
@@ -683,6 +779,7 @@ fn plan_fields(
             )
         })
         .collect::<BTreeMap<_, _>>();
+    let aliases = tag_conversion::aliases(connection)?;
     for (type_id, fields) in requests {
         if types.get(type_id).is_none_or(|stored| stored.trashed) {
             return Err(validation("that ticket type has been removed"));
@@ -694,10 +791,12 @@ fn plan_fields(
         }
         let fields: HashSet<_> = fields.iter().collect();
         for (id, placement) in &mut placements {
-            let currently_has = placement.after.contains(type_id);
+            let names_type =
+                |value: &String| value == type_id || aliases.get(value) == Some(type_id);
+            let currently_has = placement.after.iter().any(names_type);
             match (currently_has, fields.contains(id)) {
                 (false, true) => placement.after.push(type_id.clone()),
-                (true, false) => placement.after.retain(|value| value != type_id),
+                (true, false) => placement.after.retain(|value| !names_type(value)),
                 _ => continue,
             }
             placement.after.sort();
@@ -740,18 +839,87 @@ fn set_assignment(
     next: Option<&str>,
     agent: Option<&str>,
 ) -> Result<bool, Error> {
-    if before == next {
+    let raw = tag_conversion::raw_tag(connection, id)?;
+    if before == next && raw.is_none() {
         return Ok(false);
     }
+    let effective: Option<String> = connection
+        .prepare_cached("SELECT type_id FROM tickets WHERE id = ?1")?
+        .query_row([id], |row| row.get(0))?;
     connection
         .prepare_cached(
-            "UPDATE tickets SET chosen_type = ?1,
+            "UPDATE tickets SET chosen_type = ?1, type_tag = NULL,
              type_id = (SELECT id FROM ticket_types WHERE id = ?1 AND trashed = 0)
          WHERE id = ?2",
         )?
         .execute(params![next, id])?;
-    record_type_change(connection, id, before, next, agent)?;
+    let from = before.or(effective.as_deref());
+    record_type_change(connection, id, from, next, agent)?;
     Ok(true)
+}
+
+pub(crate) fn change_assignment_by_tag(
+    connection: &Connection,
+    id: &str,
+    name: &str,
+    add: bool,
+    agent: Option<&str>,
+) -> Result<bool, Error> {
+    let Some(alias) = tag_conversion::alias(connection, name)? else {
+        return Ok(false);
+    };
+    let (before, effective): (Option<String>, Option<String>) = connection
+        .prepare_cached("SELECT chosen_type, type_id FROM tickets WHERE id = ?1")?
+        .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    if (add && effective.as_ref() != Some(&alias)) || (!add && effective.as_ref() == Some(&alias)) {
+        set_assignment(
+            connection,
+            id,
+            before.as_deref(),
+            add.then_some(alias.as_str()),
+            agent,
+        )?;
+    }
+    Ok(true)
+}
+
+pub(crate) fn preserve_type_before_group_tag(
+    connection: &Connection,
+    id: &str,
+    group: &str,
+    agent: Option<&str>,
+) -> Result<(), Error> {
+    let converted: Option<(Option<String>, Option<String>)> = connection
+        .prepare_cached(
+            "SELECT t.chosen_type, t.type_id FROM tickets t
+         WHERE t.id = ?1 AND t.type_tag IN (
+            SELECT tag_name FROM ticket_tag_definitions WHERE group_id = ?2
+         )",
+        )?
+        .query_row(params![id, group], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    if let Some((before, effective)) = converted {
+        set_assignment(
+            connection,
+            id,
+            before.as_deref(),
+            effective.as_deref(),
+            agent,
+        )?;
+    } else {
+        let stale: Option<String> = connection
+            .prepare_cached(
+                "SELECT t.chosen_type FROM tickets t, ticket_tag_groups g
+             WHERE t.id = ?1 AND g.id = ?2 AND g.name_key = 'type'
+               AND t.type_id IS NULL AND t.chosen_type IS NOT NULL",
+            )?
+            .query_row(params![id, group], |row| row.get(0))
+            .optional()?;
+        if let Some(stale) = stale {
+            set_assignment(connection, id, Some(&stale), None, agent)?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn apply_type_defaults(
@@ -815,6 +983,12 @@ enum Undo {
         fields: Vec<FieldPlacement>,
         #[serde(default)]
         paused: PausedAutomations,
+        #[serde(default)]
+        converted_tickets: Vec<String>,
+        #[serde(default)]
+        turned_back: Vec<(String, String)>,
+        #[serde(default)]
+        kept_tags: Vec<String>,
     },
     Tickets {
         tickets: Vec<AssignmentWrite>,
@@ -850,6 +1024,19 @@ fn with_setup_actor<T>(
     Ok(result)
 }
 
+fn refresh_changed_aliases(connection: &Connection, types: &[TypeWrite]) -> Result<(), Error> {
+    let aliases = types
+        .iter()
+        .filter(|change| tag_conversion::aliases_changed(change.before.as_ref(), &change.after))
+        .flat_map(|change| change.before.iter().chain(std::iter::once(&change.after)))
+        .flat_map(|stored| &stored.ticket_type.took_tags)
+        .collect::<std::collections::BTreeSet<_>>();
+    for name in aliases {
+        tag_conversion::refresh_tag(connection, name)?;
+    }
+    Ok(())
+}
+
 fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupAnswer, Error> {
     let SetupPlan {
         preview,
@@ -857,10 +1044,18 @@ fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupA
         tickets,
         fields,
         paused,
+        converted_tickets,
+        kept_tags,
+        turn_back,
     } = plan_setup(connection, request)?;
     let delete = types.iter().any(|change| change.after.trashed);
     let warn = !preview.older_devices.is_empty() || !preview.inactive_devices.is_empty();
-    if (request.basis.is_some() || delete || warn) && request.basis.as_ref() != Some(&preview.basis)
+    if preview
+        .tag_conversion
+        .as_ref()
+        .is_some_and(|review| !review.ready)
+        || ((request.basis.is_some() || delete || warn || preview.tag_conversion.is_some())
+            && request.basis.as_ref() != Some(&preview.basis))
     {
         return Ok(SetupAnswer::Review(preview));
     }
@@ -875,6 +1070,12 @@ fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupA
                 refresh_effective_type(connection, &change.after.ticket_type.id, true)?;
             }
         }
+        refresh_changed_aliases(connection, &types)?;
+        for id in &kept_tags {
+            connection
+                .prepare_cached("INSERT INTO kept_type_tags(tag_id) VALUES (?1)")?
+                .execute([id])?;
+        }
         for placement in &fields {
             crate::fields::set_workspace_type_placement(
                 connection,
@@ -883,8 +1084,14 @@ fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupA
             )?;
         }
         let mut assignments = Vec::with_capacity(tickets.len());
+        let mut turned_back = Vec::new();
         for before in tickets {
             set_assignment(connection, &before.id, before.chosen.as_deref(), None, None)?;
+            if let Some(tag) = &turn_back {
+                if tag_conversion::restore_explicit_tag(connection, &before.id, tag)? {
+                    turned_back.push((before.id.clone(), tag.clone()));
+                }
+            }
             let after = ticket_assignment(connection, &before.id)?;
             assignments.push(AssignmentWrite { before, after });
         }
@@ -895,6 +1102,9 @@ fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupA
                 tickets: assignments,
                 fields,
                 paused,
+                converted_tickets,
+                turned_back,
+                kept_tags,
             },
         )?;
         Ok(SetupAnswer::Applied(AppliedSetup {
@@ -922,6 +1132,7 @@ fn undo_assignments(
             .flatten()
             .is_some_and(|kind| !kind.trashed);
         if current.chosen != written.after.chosen
+            || current.type_tag != written.after.type_tag
             || current.type_history != written.after.type_history
             || current.status_history != written.after.status_history
             || (written.before.chosen.is_some() && !previous_live)
@@ -935,6 +1146,17 @@ fn undo_assignments(
                 written.before.chosen.as_deref(),
                 None,
             )?;
+            if let Some(tag) = &written.before.type_tag {
+                if tag_conversion::alias(connection, tag)?.is_some() {
+                    tag_conversion::project_incoming_tags(
+                        connection,
+                        &current.id,
+                        &mut std::collections::BTreeSet::from([tag.clone()]),
+                    )?;
+                } else {
+                    tag_conversion::restore_explicit_tag(connection, &current.id, tag)?;
+                }
+            }
             restored.push(current.reference);
         }
     }
@@ -947,6 +1169,9 @@ fn undo_setup(connection: &Connection, change: &str) -> Result<SetupUndone, Erro
         tickets,
         fields,
         paused,
+        converted_tickets,
+        turned_back,
+        kept_tags,
     } = take_undo(connection, change)?
     else {
         return Err(validation("this is a ticket change, not a setup change"));
@@ -1006,18 +1231,44 @@ fn undo_setup(connection: &Connection, change: &str) -> Result<SetupUndone, Erro
         for (id, _) in crate::automations::enabled_using_types(connection, &removed)? {
             crate::automations::switch_off(connection, &id)?;
         }
+        let mut restored_types = Vec::new();
         for written in types {
             let after = written.after;
             let before = written.before.unwrap_or_else(|| StoredType {
                 trashed: true,
                 ..after.clone()
             });
+            if before.trashed
+                && !after.trashed
+                && !after.ticket_type.took_tags.is_empty()
+                && !assigned(connection, &after.ticket_type.id)?.is_empty()
+            {
+                return Err(validation(format!(
+                    "{} was assigned to a ticket after the conversion",
+                    after.ticket_type.name
+                )));
+            }
             store_type(connection, &before)?;
             if before.trashed != after.trashed {
                 refresh_effective_type(connection, &before.ticket_type.id, !before.trashed)?;
             }
+            restored_types.push(TypeWrite {
+                before: Some(after),
+                after: before,
+            });
+        }
+        refresh_changed_aliases(connection, &restored_types)?;
+        for id in kept_tags {
+            connection
+                .prepare_cached("DELETE FROM kept_type_tags WHERE tag_id = ?1")?
+                .execute([id])?;
         }
         let (restored, skipped) = undo_assignments(connection, tickets)?;
+        for (id, tag) in turned_back {
+            if restored.contains(&ticket_assignment(connection, &id)?.reference) {
+                tag_conversion::remove_restored_tag(connection, &id, &tag)?;
+            }
+        }
         for (id, previous) in paused {
             match crate::automations::load_definition(connection, &id) {
                 Ok(current) if current == previous => {
@@ -1029,7 +1280,7 @@ fn undo_setup(connection: &Connection, change: &str) -> Result<SetupUndone, Erro
         }
         Ok(SetupUndone {
             setup: setup(connection)?,
-            restored_tickets: count(restored.len()),
+            restored_tickets: count(restored.len() + converted_tickets.len()),
             skipped_tickets: skipped,
         })
     })
@@ -1042,10 +1293,11 @@ pub(crate) fn refresh_effective_type(
     id: &str,
     live: bool,
 ) -> Result<(), Error> {
+    tag_conversion::refresh_type_choice(connection, id)?;
     let effective = live.then_some(id);
     connection
         .prepare_cached(
-            "UPDATE tickets SET type_id = ?2 WHERE chosen_type = ?1 AND type_id IS NOT ?2",
+            "UPDATE tickets SET type_id = ?2 WHERE chosen_type = ?1 AND type_tag IS NULL AND type_id IS NOT ?2",
         )?
         .execute(params![id, effective])?;
     Ok(())
@@ -1080,7 +1332,7 @@ fn change_tickets(
         let before = ticket_assignment(connection, &id)?;
         let delta = ticket_change::edit(connection, reference, &patch, ticket_change::Mode::Bulk)?;
         let after = ticket_assignment(connection, &id)?;
-        if before.type_history != after.type_history {
+        if before.type_history != after.type_history || before.type_tag != after.type_tag {
             written.push(AssignmentWrite { before, after });
         }
         let ticket = crate::read_ticket(connection, reference)?;
@@ -1149,7 +1401,14 @@ impl Workspace {
                 )?
                 .query_map([project], |row| Ok((row.get(0)?, row.get(1)?)))?
                 .collect::<Result<_, _>>()?;
-            Ok(WorkflowCounts { ticket_types })
+            Ok(WorkflowCounts {
+                ticket_types,
+                tag_conversion_offer: if project.is_none() {
+                    tag_conversion::offer(connection)?
+                } else {
+                    None
+                },
+            })
         })
     }
 
@@ -1164,6 +1423,34 @@ impl Workspace {
         request_id: &str,
         request: &SetupRequest,
     ) -> Result<SetupAnswer, Error> {
+        if request
+            .changes
+            .iter()
+            .any(|change| matches!(change, SetupChange::TakeTags { .. }))
+            && let Some(basis) = request.basis.as_ref()
+        {
+            if request_id.trim().is_empty() {
+                return Err(Error::EmptyRequestId);
+            }
+            let canonical = serde_json::to_string(&("change_setup", request))?;
+            if let Some(saved) =
+                write_scope::replay_outcome(&self.connection, request_id, &canonical)?
+            {
+                return Ok(saved);
+            }
+            let preview = self.preview_setup(request)?;
+            if preview.basis == *basis
+                && preview
+                    .tag_conversion
+                    .as_ref()
+                    .is_some_and(|review| review.ready)
+            {
+                self.save_manual_restore_point()?;
+                // The write below replans under the lock so the reviewed data still matches.
+            } else {
+                return Ok(SetupAnswer::Review(preview));
+            }
+        }
         replayable(
             &self.connection,
             request_id,
@@ -1212,6 +1499,13 @@ impl Workspace {
     }
 
     pub(crate) fn change_setup_in(&mut self, request: &SetupRequest) -> Result<SetupAnswer, Error> {
+        if request
+            .changes
+            .iter()
+            .any(|change| matches!(change, SetupChange::TakeTags { .. }))
+        {
+            return Err(validation("convert Type tags in the app"));
+        }
         write_scope::run(&self.connection, |scope| apply_setup(scope, request))
     }
 

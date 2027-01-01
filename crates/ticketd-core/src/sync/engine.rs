@@ -5,6 +5,7 @@
 //! everything still marked for the next one.
 
 use crate::format::{ChangeToken::Unchanged, Storage, Table};
+use crate::workflows::tag_conversion::merge as classification;
 
 pub(crate) const STORAGE: Storage = Storage::baseline(&[
     Table::omitted(
@@ -1372,8 +1373,8 @@ pub(crate) fn migrate_source_state_conflicts(connection: &Connection) -> Result<
             .collect::<Result<Vec<_>, _>>()?;
         let mut matches_remote = true;
         for (field, value) in reviews {
-            matches_remote &=
-                conflict_value(&remote, &field).as_deref() == from_json(value)?.as_ref();
+            matches_remote &= conflict_value(connection, &remote, &field)?.as_deref()
+                == from_json(value)?.as_ref();
         }
         if !matches_remote {
             continue;
@@ -1898,6 +1899,7 @@ fn hold_legacy_changes_to_a_promoted_field(
 }
 
 fn merge_records(
+    connection: Option<&Connection>,
     base: Option<&SyncRecord>,
     local: &SyncRecord,
     remote: &SyncRecord,
@@ -1993,6 +1995,14 @@ fn merge_records(
         settle_discussion(&mut top);
     }
     if local.kind == SyncKind::Ticket {
+        if let Some(connection) = connection {
+            classification::Vocabulary::load(connection)?.reconcile(
+                base_fields,
+                &local.fields,
+                &remote.fields,
+                &mut top,
+            )?;
+        }
         merge_status_pairs(
             base.map(|base| &base.fields),
             &local.fields,
@@ -2319,7 +2329,7 @@ fn local_view(
                 &wanted,
                 vocab,
             )?;
-            merge_records(Some(&applied), &local, &wanted, true)?.0
+            merge_records(Some(connection), Some(&applied), &local, &wanted, true)?.0
         }
         (Some(applied), Some(wanted)) if kind == SyncKind::Project => {
             let mut applied = Cow::Borrowed(applied);
@@ -2336,9 +2346,11 @@ fn local_view(
                     .fields
                     .insert(PROJECT_GUIDE_FIELD.into(), SyncValue::Text("none".into()));
             }
-            merge_records(Some(&applied), &local, wanted, true)?.0
+            merge_records(Some(connection), Some(&applied), &local, wanted, true)?.0
         }
-        (Some(applied), Some(wanted)) => merge_records(Some(applied), &local, wanted, true)?.0,
+        (Some(applied), Some(wanted)) => {
+            merge_records(Some(connection), Some(applied), &local, wanted, true)?.0
+        }
         _ => local,
     }))
 }
@@ -2361,23 +2373,31 @@ pub(crate) fn cancel_waiting_project_guide(
     Ok(())
 }
 
-fn conflict_value<'a>(record: &'a SyncRecord, field: &str) -> Option<Cow<'a, SyncValue>> {
+fn conflict_value<'a>(
+    connection: &Connection,
+    record: &'a SyncRecord,
+    field: &str,
+) -> Result<Option<Cow<'a, SyncValue>>, Error> {
+    if record.kind == SyncKind::Ticket && field == classification::CLASSIFICATION {
+        return Ok(classification::Vocabulary::load(connection)?
+            .conflict_value(&record.fields)?
+            .map(Cow::Owned));
+    }
     if record.kind == SyncKind::AutomationAgent && field == COMMAND_POLICY {
-        return command_policy_value(&record.fields).map(Cow::Owned);
+        return Ok(command_policy_value(&record.fields).map(Cow::Owned));
     }
     if record.kind == SyncKind::Ticket && field == "status" {
-        return status_value(&record.fields).map(Cow::Owned);
+        return Ok(status_value(&record.fields).map(Cow::Owned));
     }
-    match field.split_once(':') {
+    Ok(match field.split_once(':') {
         Some((part, field)) => record
             .parts
             .iter()
-            .find(|candidate| candidate.id == part)?
-            .fields
-            .get(field),
+            .find(|candidate| candidate.id == part)
+            .and_then(|part| part.fields.get(field)),
         None => record.fields.get(field),
     }
-    .map(Cow::Borrowed)
+    .map(Cow::Borrowed))
 }
 
 fn set_at(record: &mut SyncRecord, field: &str, value: Option<SyncValue>) {
@@ -3747,7 +3767,9 @@ impl Workspace {
                 copy_ticket_entries(&view, &mut record);
             }
             for (field, remote) in fields {
-                if conflict_value(&record, &field).as_deref() == from_json(remote)?.as_ref() {
+                if conflict_value(&self.connection, &record, &field)?.as_deref()
+                    == from_json(remote)?.as_ref()
+                {
                     delete.execute(params![name(kind), &id, field])?;
                     withdrawn = true;
                 }
@@ -4083,6 +4105,7 @@ impl Workspace {
                     let assume_neutral =
                         synced_before || local.fields.get("color") == Some(&neutral);
                     merge_records(
+                        Some(&workspace.connection),
                         compatible_base.as_ref().or(base).or(first.as_ref()),
                         &local,
                         incoming,
@@ -4252,12 +4275,14 @@ impl Workspace {
                     && conflicts
                         .iter()
                         .any(|conflict| conflict.field == COMMAND_POLICY);
-                let moved = base.is_some_and(|base| {
-                    conflict_value(base, &field) != conflict_value(incoming, &field)
-                });
+                let moved = match base {
+                    Some(base) => conflict_value(connection, base, &field)?
+                        != conflict_value(connection, incoming, &field)?,
+                    None => false,
+                };
                 if replaced_by_policy
                     || moved
-                    || conflict_value(&merged, &field).as_deref() == from_json(other)?.as_ref()
+                    || conflict_value(connection, &merged, &field)?.as_deref() == from_json(other)?.as_ref()
                 {
                     connection
                         .prepare_cached(
@@ -4375,8 +4400,13 @@ impl Workspace {
                                 find_record(connection, kind, &id)?,
                             )
                         {
-                            let (_, conflicts) =
-                                merge_records(Some(applied), &local, wanted, true)?;
+                            let (_, conflicts) = merge_records(
+                                Some(connection),
+                                Some(applied),
+                                &local,
+                                wanted,
+                                true,
+                            )?;
                             record_conflicts(connection, kind, &id, None, &conflicts)?;
                         }
                         // An Artifact whose Files had not arrived is not here at all yet.
@@ -4395,6 +4425,7 @@ impl Workspace {
                         {
                             let waiting = projected_copy(connection, waiting, Some(&vocab))?;
                             let (merged, conflicts) = merge_records(
+                                Some(connection),
                                 Some(&ticket_tags::empty_attachment(&id)),
                                 &wanted,
                                 &waiting,
@@ -4509,8 +4540,13 @@ impl Workspace {
                         &incoming,
                         Some(&vocab),
                     )?;
-                    let (merged, conflicts) =
-                        merge_records(Some(&base), &choices, &incoming, true)?;
+                    let (merged, conflicts) = merge_records(
+                        Some(&workspace.connection),
+                        Some(&base),
+                        &choices,
+                        &incoming,
+                        true,
+                    )?;
                     ticket_tags::copy_assignments(&mut local, &merged);
                     let missing = workspace.apply_sync_record_with_context(
                         &local,
@@ -5624,7 +5660,7 @@ impl Workspace {
         for (field, base, remote, remote_device, detected_at, _, remote_changed_at) in rows {
             let local_changed_at = local_changed_by_field.remove(&field);
             fields.push(SyncConflictField {
-                local: conflict_value(&record, &field).map(Cow::into_owned),
+                local: conflict_value(&self.connection, &record, &field)?.map(Cow::into_owned),
                 local_changed_at,
                 remote_changed_at,
                 field,
@@ -5746,6 +5782,13 @@ impl Workspace {
                     apply_command_policy(&mut record.fields, field.remote.as_ref())?;
                     remote_grant = unrestricted_harness(&record.fields).map(str::to_owned);
                 }
+                SyncChoice::Remote
+                    if kind == SyncKind::Ticket
+                        && field.field == classification::CLASSIFICATION =>
+                {
+                    classification::Vocabulary::load(&self.connection)?
+                        .apply_resolution(&mut record.fields, field.remote.as_ref())?;
+                }
                 SyncChoice::Remote if kind == SyncKind::Ticket && field.field == "status" => {
                     apply_status(&mut record.fields, field.remote.as_ref())?;
                 }
@@ -5759,6 +5802,7 @@ impl Workspace {
                                 field.field.as_str(),
                                 "anchor" | "pinned" | "original_pin" | "resolved_at"
                             ))
+                        || field.field == classification::CLASSIFICATION
                         || field.ticket_tag_group_id().is_some()
                         || ticket_tags::is_vocabulary(kind)
                         || matches!(
@@ -6005,7 +6049,7 @@ mod tests {
             ("field_20000000-0000-4000-8000-000000000002", number("12.5")),
         ]);
 
-        let (merged, conflicts) = merge_records(Some(&base), &local, &remote, true).unwrap();
+        let (merged, conflicts) = merge_records(None, Some(&base), &local, &remote, true).unwrap();
 
         assert_eq!(merged.fields[TEXT], text("Mine"));
         assert_eq!(merged.fields[CHOICES], set(&["a", "b", "c"]));
@@ -6042,7 +6086,7 @@ mod tests {
 
         // Every desktop keeps the same one of the two, without review.
         for (ours, theirs) in [(&local, &remote), (&remote, &local)] {
-            let (merged, conflicts) = merge_records(None, ours, theirs, true).unwrap();
+            let (merged, conflicts) = merge_records(None, None, ours, theirs, true).unwrap();
             assert_eq!(merged.fields, local.fields);
             assert_eq!(conflicts, []);
         }

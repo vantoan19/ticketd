@@ -737,6 +737,7 @@ struct FilterPresence {
     external_ownership: bool,
     dependencies: bool,
     ticket_tags: bool,
+    ticket_types: bool,
 }
 
 impl From<crate::hydrate::TablePresence> for FilterPresence {
@@ -746,6 +747,7 @@ impl From<crate::hydrate::TablePresence> for FilterPresence {
             external_ownership: presence.external_ownership,
             dependencies: presence.dependencies,
             ticket_tags: presence.ticket_tags,
+            ticket_types: presence.ticket_types,
         }
     }
 }
@@ -757,7 +759,8 @@ impl FilterPresence {
                 "SELECT EXISTS(SELECT 1 FROM activities),
                         EXISTS(SELECT 1 FROM external_ownership),
                         EXISTS(SELECT 1 FROM dependencies),
-                        EXISTS(SELECT 1 FROM ticket_tags)",
+                        EXISTS(SELECT 1 FROM ticket_tags),
+                        EXISTS(SELECT 1 FROM ticket_types WHERE trashed = 0)",
             )?
             .query_row([], |row| {
                 Ok(Self {
@@ -765,6 +768,7 @@ impl FilterPresence {
                     external_ownership: row.get(1)?,
                     dependencies: row.get(2)?,
                     ticket_tags: row.get(3)?,
+                    ticket_types: row.get(4)?,
                 })
             })?)
     }
@@ -1144,7 +1148,16 @@ impl Workspace {
                 }
             }
         }
-        let has_ticket_tags = presence.is_none_or(|p| p.ticket_tags);
+        let aliases = if presence.is_none_or(|p| p.ticket_types)
+            && (!filter.tags.is_empty()
+                || !filter.tag_ids.is_empty()
+                || !filter.tag_groups.is_empty())
+        {
+            crate::workflows::tag_conversion::aliases(&self.connection)?
+        } else {
+            Default::default()
+        };
+        let has_ticket_tags = !aliases.is_empty() || presence.is_none_or(|p| p.ticket_tags);
         let mut required_tags: Vec<String> = Vec::new();
         let mut positive_groups: Vec<Vec<String>> = Vec::new();
         let mut tags_impossible = false;
@@ -1227,7 +1240,39 @@ impl Workspace {
                         excluded.push(tag_name);
                     }
                 }
-                if group.include_empty {
+                if wanted
+                    .iter()
+                    .chain(&excluded)
+                    .any(|name| aliases.contains_key(name))
+                {
+                    let wanted_types = wanted
+                        .iter()
+                        .filter_map(|name| aliases.get(name))
+                        .collect::<Vec<_>>();
+                    let all_types = wanted
+                        .iter()
+                        .chain(&excluded)
+                        .filter_map(|name| aliases.get(name))
+                        .collect::<Vec<_>>();
+                    sql.push_str(
+                        " AND (COALESCE(t.type_id IN (SELECT value FROM json_each(?)), 0)
+                        OR EXISTS (SELECT 1 FROM ticket_tags tt WHERE tt.ticket_id = t.id
+                                   AND tt.tag_name IN (SELECT value FROM json_each(?)))",
+                    );
+                    values.push(serde_json::to_string(&wanted_types)?.into());
+                    values.push(serde_json::to_string(&wanted)?.into());
+                    if group.include_empty {
+                        let all_tags = wanted.iter().chain(&excluded).collect::<Vec<_>>();
+                        sql.push_str(
+                            " OR (NOT COALESCE(t.type_id IN (SELECT value FROM json_each(?)), 0)
+                            AND NOT EXISTS (SELECT 1 FROM ticket_tags tt WHERE tt.ticket_id = t.id
+                                            AND tt.tag_name IN (SELECT value FROM json_each(?))))",
+                        );
+                        values.push(serde_json::to_string(&all_types)?.into());
+                        values.push(serde_json::to_string(&all_tags)?.into());
+                    }
+                    sql.push(')');
+                } else if group.include_empty {
                     // Each ticket holds at most one tag per group, so matching `wanted` or empty
                     // is equivalent to holding none of the remaining tags in this group.
                     match excluded.as_slice() {
@@ -1254,6 +1299,15 @@ impl Workspace {
                 }
             }
         }
+        required_tags.retain(|name| {
+            if let Some(id) = aliases.get(name) {
+                sql.push_str(" AND t.type_id = ?");
+                values.push(id.clone().into());
+                false
+            } else {
+                true
+            }
+        });
         if tags_impossible {
             sql.push_str(" AND 0");
         } else if !required_tags.is_empty() || !positive_groups.is_empty() {

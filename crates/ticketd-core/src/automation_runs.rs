@@ -38,7 +38,7 @@ use crate::automation_endings::{Cause, end, end_each};
 use crate::automation_matching::{LOCAL_SOURCE, TicketFacts, event_kind, matches_trigger};
 use crate::automation_schedule::due;
 use crate::automations::{AutomationDefinition, Step, Trigger};
-use crate::events::WorkspaceEvent;
+use crate::events::{WorkspaceEvent, WorkspaceEventType};
 use crate::{Error, Workspace};
 
 const RETENTION_DAYS: i64 = 90;
@@ -527,9 +527,16 @@ fn facts(connection: &Connection, ticket_id: &str) -> Result<TicketFacts, Error>
         .unwrap_or_default();
     let mut statement =
         connection.prepare_cached("SELECT tag_name FROM ticket_tags WHERE ticket_id = ?1")?;
-    let tags = statement
+    let mut tags = statement
         .query_map([ticket_id], |row| row.get(0))?
-        .collect::<Result<_, _>>()?;
+        .collect::<Result<Vec<String>, _>>()?;
+    if let Some(id) = ticket_type.as_ref() {
+        tags.extend(
+            crate::workflows::tag_conversion::aliases(connection)?
+                .into_iter()
+                .filter_map(|(name, target)| (&target == id).then_some(name)),
+        );
+    }
     // The same rule as the ticket list's source filter: a ticket whose ownership was
     // taken back is local.
     let source = connection
@@ -754,6 +761,18 @@ pub(crate) fn take_over_chat(
     Ok(Some(run))
 }
 
+fn alias_for_trigger(
+    connection: &Connection,
+    trigger: Option<&Trigger>,
+) -> Result<Option<String>, Error> {
+    match trigger {
+        Some(Trigger::TagAdded { tag } | Trigger::TagRemoved { tag }) if !tag.is_empty() => {
+            crate::workflows::tag_conversion::alias(connection, tag)
+        }
+        _ => Ok(None),
+    }
+}
+
 fn match_and_queue_events(
     transaction: &Connection,
     automation_id: &str,
@@ -763,9 +782,10 @@ fn match_and_queue_events(
     snapshot: &mut Option<String>,
 ) -> Result<usize, Error> {
     let trigger = definition.trigger.as_ref();
+    let alias = alias_for_trigger(transaction, trigger)?;
     let mut created = 0;
     for event in events {
-        if !matches_trigger(trigger, event) {
+        if !matches_trigger(trigger, event, alias.as_deref()) {
             continue;
         }
         if !definition.conditions.is_empty() {
@@ -911,9 +931,19 @@ impl Workspace {
                 let trigger = definition.trigger.as_ref();
                 let scan_all = cursor < scanned_after;
                 scanned_after = scanned_after.min(cursor);
-                let last_candidate = event_kind(trigger)
+                let legacy_candidate = event_kind(trigger)
                     .and_then(|kind| last_by_kind.get(&kind).copied())
                     .unwrap_or(0);
+                let last_candidate = if alias_for_trigger(transaction, trigger)?.is_some() {
+                    legacy_candidate.max(
+                        last_by_kind
+                            .get(&WorkspaceEventType::TicketUpdated)
+                            .copied()
+                            .unwrap_or(0),
+                    )
+                } else {
+                    legacy_candidate
+                };
                 let mut snapshot = None;
                 while scan_all || cursor < last_candidate {
                     let events = crate::events::after(transaction, cursor, EVENT_BATCH)?;

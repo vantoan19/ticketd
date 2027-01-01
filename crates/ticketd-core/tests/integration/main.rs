@@ -171,6 +171,7 @@ mod whiteboard_tags;
 mod whiteboard_trash;
 mod whiteboards;
 mod workflow_setup;
+mod workflow_sync;
 mod workspace;
 mod workspace_events;
 mod workspace_health;

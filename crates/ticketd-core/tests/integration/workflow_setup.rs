@@ -690,3 +690,75 @@ fn an_automation_can_check_and_set_type_without_starting_another_automation() {
     );
     assert_eq!(workspace.queue_automation_runs().unwrap(), 0);
 }
+
+#[test]
+fn converting_type_tags_is_reviewed_and_undo_keeps_later_ticket_text() {
+    let (_dir, mut workspace) = work();
+    let ticket = workspace.create_ticket("A printer stops").unwrap();
+    workspace
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let tag = workspace
+        .ticket_tag_vocabulary()
+        .unwrap()
+        .tags
+        .into_iter()
+        .find(|tag| tag.name == "bug")
+        .unwrap();
+    workspace.add_tag(&ticket.reference, "bug").unwrap();
+    let document = workspace.create_document(Some("Test cases"), "").unwrap();
+    workspace
+        .set_document_tag(&document.id, "bug", true)
+        .unwrap();
+    let file = workspace
+        .import_attachment_bytes("test-file", "cases.txt", b"cases", |_, _| true)
+        .unwrap();
+    workspace.set_attachment_tag(&file.id, "bug", true).unwrap();
+
+    let mut request: SetupRequest = serde_json::from_value(serde_json::json!({
+        "changes": [{"kind":"take_tags","choices":[{
+            "tag_id":tag.id,
+            "decision":{"kind":"new_type","name":"Bug"}
+        }]}],
+        "basis":null
+    }))
+    .unwrap();
+    let preview = workspace.preview_setup(&request).unwrap();
+    let SetupAnswer::Review(_) = workspace.change_setup("needs-review", &request).unwrap() else {
+        panic!("conversion must be reviewed");
+    };
+    request.basis = Some(preview.basis);
+    let before = workspace.workspace_event_head().unwrap();
+    let conversion = applied(workspace.change_setup("convert", &request).unwrap());
+    assert_eq!(
+        workspace.change_setup("convert", &request).unwrap(),
+        SetupAnswer::Applied(conversion.clone())
+    );
+    let converted = workspace.show_ticket(&ticket.reference).unwrap();
+    assert_eq!(converted.status, ticket.status);
+    assert_eq!(converted.ticket_type.unwrap().id, tag.id);
+    assert!(!converted.tags.iter().any(|tag| tag == "bug"));
+    assert_eq!(workspace.workspace_event_head().unwrap(), before);
+    assert_eq!(workspace.restore_points().unwrap().points.len(), 1);
+    assert_eq!(workspace.document_tags(&document.id).unwrap(), ["bug"]);
+    assert_eq!(workspace.attachment_tags(&file.id).unwrap(), ["bug"]);
+
+    workspace
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                body: Some("Still blocked when offline.".into()),
+                ..TicketPatch::default()
+            },
+        )
+        .unwrap();
+    workspace
+        .undo_setup("undo-convert", &conversion.change)
+        .unwrap();
+    let undone = workspace.show_ticket(&ticket.reference).unwrap();
+    assert_eq!(undone.body, "Still blocked when offline.");
+    assert!(undone.ticket_type.is_none());
+    assert!(undone.tags.iter().any(|tag| tag == "bug"));
+    assert_eq!(workspace.document_tags(&document.id).unwrap(), ["bug"]);
+    assert_eq!(workspace.attachment_tags(&file.id).unwrap(), ["bug"]);
+}

@@ -742,6 +742,7 @@ const TICKET_TYPE_RECORD: &[Field] = &[
     ("agent", Type::Id, false),
     ("instructions", Type::Text, false),
     ("trashed", Type::Flag, false),
+    ("took_tags", Type::Tags, false),
 ];
 const TICKET_FIELD: &[Field] = &[
     ("name", Type::Name, true),
@@ -962,7 +963,6 @@ fn workflow_field(block: Block, name: &str) -> Option<Type> {
         (Block::Record(SyncKind::ProjectStatus), "workflow")
         | (Block::Record(SyncKind::RecordOrigin), "agent") => Some(Type::Id),
         (Block::Record(SyncKind::TicketType), "workflow") => Some(Type::Id),
-        (Block::Record(SyncKind::TicketType), "took_tags") => Some(Type::Tags),
         (Block::Record(SyncKind::TicketType), name)
             if name.strip_prefix("in_").is_some_and(is_guid) =>
         {
@@ -3779,6 +3779,22 @@ fn read_record_inner(
     }
     // The columns stored as JSON are written for a reader.
     match kind {
+        SyncKind::Ticket if current => {
+            if let Some(tag) = crate::workflows::tag_conversion::raw_tag(c, id)? {
+                let mut tags = set(&fields, "tags");
+                tags.insert(tag);
+                fields.insert("tags".into(), SyncValue::Set(tags));
+            }
+        }
+        SyncKind::TicketType => {
+            let stored: String = c
+                .prepare_cached("SELECT took_tags FROM ticket_types WHERE id = ?1")?
+                .query_row([id], |row| row.get(0))?;
+            let tags: BTreeSet<String> = serde_json::from_str(&stored)?;
+            if !tags.is_empty() {
+                fields.insert("took_tags".into(), SyncValue::Set(tags));
+            }
+        }
         SyncKind::ProjectField => {
             let stored: String = c
                 .prepare_cached("SELECT types FROM project_fields WHERE id = ?1")?
@@ -5215,7 +5231,9 @@ impl Apply<'_> {
         let mut wrote_source = false;
         let mut wrote_duplicate = false;
         for name in schema.map(|field| field.0).chain(["body"]).chain(values) {
-            if ticket && STATUS.contains(&name) {
+            if (ticket && STATUS.contains(&name))
+                || (record.kind == SyncKind::TicketType && name == "took_tags")
+            {
                 continue;
             }
             if record.kind == SyncKind::Document
@@ -5255,13 +5273,20 @@ impl Apply<'_> {
             }
         }
         if let Some(collection) = ticket_tags::collection(record.kind) {
-            let assignments = ticket_tags::assignments_with_vocab(
+            let mut assignments = ticket_tags::assignments_with_vocab(
                 c,
                 record,
                 collection,
                 &mut self.missing,
                 self.vocab,
             )?;
+            if record.kind == SyncKind::Ticket {
+                crate::workflows::tag_conversion::project_incoming_tags(
+                    c,
+                    &record.id,
+                    &mut assignments,
+                )?;
+            }
             if !(created && assignments.is_empty())
                 && let Some(tags) = relation(record.kind, "tags")
             {
@@ -5338,12 +5363,22 @@ impl Apply<'_> {
                 .execute(params![part.id, text(&part.fields, "parent")])?;
             }
         }
-        if record.kind == SyncKind::TicketType
-            && (created
-                || present(&current.fields, "trashed") != present(&record.fields, "trashed"))
-        {
-            let active = record.fields.get("trashed") != Some(&SyncValue::Flag(true));
-            crate::workflows::refresh_effective_type(c, &record.id, active)?;
+        if record.kind == SyncKind::TicketType {
+            let was_trashed = present(&current.fields, "trashed");
+            let trashed = present(&record.fields, "trashed");
+            let previous = set(&current.fields, "took_tags");
+            let current = set(&record.fields, "took_tags");
+            if previous != current {
+                c.prepare_cached("UPDATE ticket_types SET took_tags = ?2 WHERE id = ?1")?
+                    .execute(params![record.id, serde_json::to_string(&current)?])?;
+            }
+            if was_trashed != trashed || previous != current || created {
+                for tag in previous.union(&current) {
+                    crate::workflows::tag_conversion::refresh_tag(c, tag)?;
+                }
+                let live = record.fields.get("trashed") != Some(&SyncValue::Flag(true));
+                crate::workflows::refresh_effective_type(c, &record.id, live)?;
+            }
         }
         if created {
             // Text that arrived earlier may link to this record; its links resolve now.

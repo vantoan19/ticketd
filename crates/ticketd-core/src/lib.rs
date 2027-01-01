@@ -2280,7 +2280,8 @@ pub use ticket_change::{PlanTicketMove, SendBackOutcome, TicketChange};
 mod workflows;
 pub use workflows::{
     AppliedSetup, ChangeTicketsRequest, ChangedTickets, SetupAnswer, SetupChange, SetupPreview,
-    SetupRequest, SetupUndone, TicketType, TicketTypeName, TicketTypeRef, TypeEntries,
+    SetupRequest, SetupUndone, TagConversionChoice, TagConversionDecision, TagConversionOffer,
+    TagConversionPreview, TagConversionRow, TicketType, TicketTypeName, TicketTypeRef, TypeEntries,
     UndoneTickets, WorkflowCounts, WorkflowSetup,
 };
 
