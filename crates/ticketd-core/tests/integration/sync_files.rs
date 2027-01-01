@@ -1099,3 +1099,169 @@ fn managed_attachment_tags_normalize_names_like_other_sync_records() {
         SyncValue::Set(["review".to_owned()].into_iter().collect())
     );
 }
+
+#[test]
+fn format_25_reader_keeps_workflow_fields_when_it_edits_existing_records() {
+    use std::io::Cursor;
+
+    use ticketd_core::{
+        ActivityPatch, ProjectStatusEdit, TicketTagColor,
+        sync::remote::{RemoteKey, RemoteKind, RemoteStorage},
+    };
+
+    let mut devices = crate::support::sync_desks::Devices::new(&["Writer", "Reader"]);
+    let checkout = tempfile::tempdir().unwrap();
+    let path = checkout.path().to_str().unwrap();
+    let writer = &mut devices.workspaces[0];
+    let project = writer.create_project("Website", path).unwrap();
+    let ticket = writer.create_ticket("Fix sign-in").unwrap();
+    let activity = writer
+        .add_activity_with_details(&ticket.reference, "Working", Some("Triage"), None, None)
+        .unwrap();
+    let origin = activity.origin.unwrap();
+    let statuses = writer
+        .add_workspace_status("Fixing", Status::InProgress, TicketTagColor::Teal, None)
+        .unwrap();
+    let step = statuses
+        .statuses
+        .iter()
+        .find(|step| step.name == "Fixing")
+        .unwrap()
+        .id
+        .clone()
+        .unwrap();
+    devices.sync(0);
+    devices.sync(1);
+
+    let chosen = "00000000-0000-4000-8000-000000000001";
+    let outcome = "00000000-0000-4000-8000-000000000002";
+    let extensions = [
+        (
+            RemoteKind::Ticket,
+            ticket.id,
+            format!("type: \"{chosen}\"\n"),
+        ),
+        (
+            RemoteKind::Project,
+            project.id.clone(),
+            "typed_tickets: types\n".into(),
+        ),
+        (
+            RemoteKind::ProjectStatus,
+            step.clone(),
+            format!(
+                "start: true\nabout: \"Investigate the issue\"\nsays: \"Check the reproduction\"\nonly_outcomes: true\nalways_asks: true\nwho: {{agent: \"{chosen}\", starts: by_hand, access: read_only}}\noutcome_{outcome}: {{name: Confirmed, target: \"{step}\", position: 20}}\n"
+            ),
+        ),
+        (
+            RemoteKind::RecordOrigin,
+            origin.id,
+            format!(
+                "work_action: stop\nagent: \"{chosen}\"\noutcome: {{id: \"{outcome}\", name: Confirmed}}\nrevision: \"build-44\"\nlooked_at: [build-43, build-44]\nwaited_for: [\"{chosen}\"]\n"
+            ),
+        ),
+    ];
+    let mut expected = Vec::new();
+    for (kind, id, entries) in extensions {
+        let key = RemoteKey::new(kind, id);
+        let (version, bytes) = devices.desks.file(&key);
+        let original = String::from_utf8(bytes).unwrap();
+        let (header, rest) = original
+            .strip_prefix("---\n")
+            .unwrap()
+            .split_once("\n---\n")
+            .unwrap();
+        let header = header
+            .lines()
+            .filter(|line| !line.starts_with("format: "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let file = format!("---\n{header}\nformat: 25\n{entries}---\n{rest}");
+        let record = SyncRecord::parse(&file).unwrap();
+        assert_eq!(SyncRecord::parse(&record.to_markdown()).unwrap(), record);
+        devices
+            .remote
+            .write(
+                &devices.folder,
+                &key,
+                "Newer record.md",
+                Some(&version),
+                &mut Cursor::new(file.as_bytes()),
+            )
+            .unwrap();
+        expected.push((key, record));
+    }
+
+    let read = devices.sync(1);
+    assert_eq!((read.uploaded, read.skipped), (0, 0));
+    let reader = &mut devices.workspaces[1];
+    reader
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                title: Some("Restore sign-in".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    reader
+        .edit_activity(
+            &ticket.reference,
+            &activity.id,
+            ActivityPatch {
+                brief: Some("Work stopped".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    reader
+        .edit_workspace_status(
+            &step,
+            ProjectStatusEdit {
+                name: Some("Repairing".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    reader
+        .edit_project(&project.id, "Storefront", path)
+        .unwrap();
+    let written = devices.sync(1);
+    assert_eq!(
+        (written.uploaded, written.skipped, written.conflicts),
+        (3, 0, 0)
+    );
+    for (key, mut expected) in expected {
+        let actual = String::from_utf8(devices.desks.file(&key).1).unwrap();
+        assert!(actual.contains("\nformat: 25\n"), "{actual}");
+        match key.kind {
+            RemoteKind::Ticket => {
+                expected
+                    .fields
+                    .insert("title".into(), SyncValue::Text("Restore sign-in".into()));
+                let updated = SyncRecord::parse(&actual).unwrap();
+                assert_eq!(
+                    updated.parts[0].fields["body"],
+                    SyncValue::Text("Work stopped".into())
+                );
+                // Editing the brief legitimately updates its text and timestamp.
+                expected.parts = updated.parts;
+            }
+            RemoteKind::Project => {
+                expected
+                    .fields
+                    .insert("name".into(), SyncValue::Text("Storefront".into()));
+            }
+            RemoteKind::ProjectStatus => {
+                expected
+                    .fields
+                    .insert("name".into(), SyncValue::Text("Repairing".into()));
+            }
+            RemoteKind::RecordOrigin => {}
+            other => panic!("unexpected {other:?}"),
+        }
+        assert_eq!(SyncRecord::parse(&actual).unwrap(), expected, "{actual}");
+    }
+    let settled = devices.sync(1);
+    assert_eq!((settled.uploaded, settled.skipped), (0, 0));
+}
