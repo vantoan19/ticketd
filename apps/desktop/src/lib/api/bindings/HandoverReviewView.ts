@@ -8,16 +8,16 @@ import type { PartVersion } from "./PartVersion";
 /**
  * The review as core builds it, with who gets it in words and what is written so far.
  */
-export type HandoverReviewView = { 
+export type HandoverReviewView = {
 /**
  * Why Continue would be refused as things stand.
  */
-blocker?: HandoverRefusal, to: HandoverParty, draft: string, draft_revision: number, handover_id: string, chat_id: string, destination: HandoverTarget, 
+blocker?: HandoverRefusal, to: HandoverParty, draft: string, draft_revision: number, handover_id: string, chat_id: string, destination: HandoverTarget,
 /**
  * The destination had a session in this Chat before. It starts fresh all the
  * same, and gets what happened since.
  */
-returning: boolean, folder: string, 
+returning: boolean, folder: string,
 /**
  * In the order they are sent.
  */

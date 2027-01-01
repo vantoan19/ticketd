@@ -8,19 +8,19 @@ import type { Problem } from "./Problem";
 /**
  * A Harness to switch to, from what is already known of it: nothing is started to ask.
  */
-export type HandoverHarness = { to: HandoverParty, blocker?: HandoverRefusal, 
+export type HandoverHarness = { to: HandoverParty, blocker?: HandoverRefusal,
 /**
  * What keeps it from being used on this computer, as New Chat words it.
  */
-needs?: Problem, 
+needs?: Problem,
 /**
  * Everything but the one `to` names must be chosen on purpose.
  */
-permissions: Array<PermissionChoice>, 
+permissions: Array<PermissionChoice>,
 /**
  * Absent when there is room left.
  */
-usage?: HandoverUsage, 
+usage?: HandoverUsage,
 /**
  * What the person should know before they choose it, in sentences.
  */

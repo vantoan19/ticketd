@@ -7,11 +7,11 @@ import type { HandoverStopFacts } from "./HandoverStopFacts";
 /**
  * Who the Chat is with now and who could take over.
  */
-export type HandoverChoices = { from: HandoverParty, agents: Array<HandoverChoice>, 
+export type HandoverChoices = { from: HandoverParty, agents: Array<HandoverChoice>,
 /**
  * The other Harnesses this Chat can switch to, with whoever is responsible.
  */
-harnesses: Array<HandoverHarness>, 
+harnesses: Array<HandoverHarness>,
 /**
  * Messages waiting in the Queue.
  */

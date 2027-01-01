@@ -46,11 +46,11 @@ waiting_replies?: Array<WaitingReplyView>,
 /**
  * The Agent responsible for a Chat that was handed over.
  */
-agent_name?: string, 
+agent_name?: string,
 /**
  * They are on another Harness than their profile names, in this Chat only.
  */
-for_this_chat_only?: boolean, 
+for_this_chat_only?: boolean,
 /**
  * The earlier Chat and message this Chat branched from.
  */

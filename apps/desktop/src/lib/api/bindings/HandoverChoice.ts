@@ -3,16 +3,16 @@ import type { HandoverParty } from "./HandoverParty";
 import type { HandoverRefusal } from "./HandoverRefusal";
 import type { Problem } from "./Problem";
 
-export type HandoverChoice = { to: HandoverParty, 
+export type HandoverChoice = { to: HandoverParty,
 /**
  * Why this one cannot be chosen now.
  */
-blocker?: HandoverRefusal, 
+blocker?: HandoverRefusal,
 /**
  * What keeps their Harness from being used on this computer, when it is not the
  * Chat's own.
  */
-needs?: Problem, 
+needs?: Problem,
 /**
  * What the person should know before they choose it, in sentences.
  */

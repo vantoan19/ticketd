@@ -4,11 +4,11 @@ import type { ContextSectionKind } from "./ContextSectionKind";
 /**
  * One part of what will be sent.
  */
-export type HandoverSection = { id: string, 
+export type HandoverSection = { id: string,
 /**
  * Changes whenever the content does.
  */
-version: string, kind: ContextSectionKind, title: string, body: string, 
+version: string, kind: ContextSectionKind, title: string, body: string,
 /**
  * Whether the person may leave it out.
  */

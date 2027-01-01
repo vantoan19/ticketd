@@ -14,12 +14,12 @@ id: string, chat_id: string,
 /**
  * The Agent this Chat was started for on this ticket, on its main agent's row.
  */
-started_agent_id?: string, 
+started_agent_id?: string,
 /**
  * The Agent a handed over Chat belongs to, on its main agent's row while they are
  * the one at work.
  */
-agent_name?: string, 
+agent_name?: string,
 /**
  * They are on another Harness than their profile names, in this Chat only.
  */
