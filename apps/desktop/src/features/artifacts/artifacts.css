@@ -170,6 +170,13 @@
 }
 
 @container artifact-library (width <= 220px) {
+  /* Keep the full heading when the navigation button shares this row. */
+  .ui-pane-header[data-leading] .artifacts-count {
+    display: none;
+  }
+  .ui-pane-header-actions {
+    gap: 0;
+  }
   .artifacts-search {
     gap: 4px;
     padding-inline-end: 4px;

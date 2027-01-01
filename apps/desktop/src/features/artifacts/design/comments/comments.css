@@ -673,7 +673,6 @@
 }
 [data-who-list] {
   width: 296px;
-  max-height: min(480px, var(--radix-dropdown-menu-content-available-height));
 }
 [data-who-list] [role="menuitem"]:has(.design-who-row) {
   min-height: 50px;
