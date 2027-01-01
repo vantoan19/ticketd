@@ -557,6 +557,7 @@ export type BridgeCommand =
   | "s3_profiles"
   | "s3_sign_in"
   | "save_artifact"
+  | "save_design_picture"
   | "save_document"
   | "save_github_repository"
   | "save_restore_point"

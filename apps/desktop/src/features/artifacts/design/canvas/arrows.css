@@ -1,0 +1,28 @@
+/* Where screens lead: thin lines between them, the same width at every zoom. */
+.design-arrows {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+.design-arrows path {
+  fill: none;
+  stroke: var(--control-boundary);
+  stroke-width: 1.25px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.design-arrows [data-kind="far"] path {
+  stroke: var(--foreground);
+}
+.design-canvas[data-open] .design-arrows {
+  opacity: 0.35;
+}
+/* So far out that the tips would lie over the screens. */
+.design-canvas[data-tiny] .design-arrows {
+  display: none;
+}

@@ -204,7 +204,10 @@ function listed(
   const taken = new Set<string>();
   const rects = new Map(screens.map((each) => [each.id, each]));
   const members = groups.map((group) => {
-    const ids = group.ids.filter((id) => rects.has(id) && !taken.has(id));
+    // A flow may show a screen twice; it is listed once.
+    const ids = [...new Set(group.ids)].filter(
+      (id) => rects.has(id) && !taken.has(id),
+    );
     for (const id of ids) taken.add(id);
     return { ...group, rects: ids.map((id) => rects.get(id)!) };
   });

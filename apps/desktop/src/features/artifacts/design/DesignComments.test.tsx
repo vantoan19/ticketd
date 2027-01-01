@@ -313,6 +313,9 @@ async function comment() {
     { key: "Enter" },
   );
   fireEvent.click(await screen.findByRole("menuitem", { name: "Comment" }));
+  // The menu writes about the whole screen; these tests go on to a part.
+  fireEvent.keyDown(await screen.findByRole("dialog"), { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 }
 
 /** At the screen, choose the Pay button with the keys and open its box. */
@@ -735,6 +738,17 @@ describe("comments on a Design", () => {
       within(box).getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" })
         .value,
     ).toBe("Say the total");
+  });
+
+  it("shows no waiting pin on an earlier version", async () => {
+    mocked = true;
+    const at = backend([waits({})]);
+    open(marks(), true);
+    await screen.findByRole("button", { name: "More for Payment" });
+    await waitFor(() => expect(at.sent("design_waiting")).not.toHaveLength(0));
+    expect(
+      screen.queryByRole("button", { name: /Waits for Send$/ }),
+    ).toBeNull();
   });
 
   it("says in the box that a note is not sent", async () => {

@@ -1,4 +1,12 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -199,6 +207,7 @@ export function ArtifactLibrary({
   onAdd,
   onNewDesign,
   onOpen,
+  scrollRef,
 }: {
   list: PagedState<ArtifactList>;
   /** What is being written or was left unfinished, among what matches. */
@@ -216,6 +225,8 @@ export function ArtifactLibrary({
   onAdd: () => void;
   onNewDesign: () => void;
   onOpen: (id: string) => void;
+  /** Where the list is scrolled to, kept while it is away. */
+  scrollRef: RefObject<number>;
 }) {
   const today = useNowSelector((now) => startOfLocalDay(new Date(now)));
   const [filtering, setFiltering] = useState(false);
@@ -249,6 +260,11 @@ export function ArtifactLibrary({
     filters.changed_since !== null ||
     filters.changed_until !== null;
   const sentinel = useRef<HTMLDivElement>(null);
+  // The list comes back where it was, after the whole window had its place.
+  const ledger = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (ledger.current) ledger.current.scrollTop = scrollRef.current;
+  }, [scrollRef]);
   useEffect(() => {
     const element = sentinel.current;
     if (!element || !more || loadingMore) return;
@@ -258,7 +274,7 @@ export function ArtifactLibrary({
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [more, loadingMore, showMore]);
+  }, [more, loadingMore, showMore, gallery]);
   const chosen = selectedAttempt ?? selected;
   const current = rows.some((row) => row.key === chosen)
     ? chosen
@@ -481,7 +497,13 @@ export function ArtifactLibrary({
           </Button>
         </div>
       )}
+      {/* New for each view: a kept row height of one is wrong in the other. */}
       <div
+        key={gallery ? "gallery" : "list"}
+        ref={ledger}
+        onScroll={(event) => {
+          scrollRef.current = event.currentTarget.scrollTop;
+        }}
         className="artifacts-ledger"
         data-gallery={gallery || undefined}
         data-long={isLongLibrary(total) || undefined}

@@ -23,6 +23,7 @@ const PASSIVE_DOCUMENT_CSP: &str = "default-src 'none'; style-src 'unsafe-inline
 const BRIDGE: &str = include_str!("bridge.js");
 const ANCHOR: &str = include_str!("anchor.js");
 const WORDS: &str = include_str!("words.js");
+const PARTS: &str = include_str!("parts.js");
 const FAILURE_BRIDGE: &str = r#"({ parentOrigin, scope, nonce }) => {
   if (parent === self || parent !== top || !location.pathname.startsWith(scope)) return;
   const path = decodeURIComponent(location.pathname.slice(scope.length));
@@ -69,7 +70,7 @@ impl HtmlResponse {
                 String::new()
             };
             format!(
-                "<script>document.currentScript?.remove();(function(config){{{ANCHOR};{words}({BRIDGE})(config)}})({config});</script>"
+                "<script>document.currentScript?.remove();(function(config){{{ANCHOR};{PARTS};{words}({BRIDGE})(config)}})({config});</script>"
             )
         };
         let unavailable_config = config.to_string().replace('<', r"\u003c");

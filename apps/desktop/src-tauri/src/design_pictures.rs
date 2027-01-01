@@ -3,6 +3,7 @@
 //! What an Agent looks at is drawn by the same windows, after what a person waits for.
 
 use std::collections::VecDeque;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -44,10 +45,12 @@ pub(crate) enum DesignPicture {
     Unavailable,
 }
 
+const PNG_URL: &str = "data:image/png;base64,";
+
 fn ready(png: &[u8]) -> DesignPicture {
     let data = base64::engine::general_purpose::STANDARD.encode(png);
     DesignPicture::Ready {
-        url: format!("data:image/png;base64,{data}"),
+        url: format!("{PNG_URL}{data}"),
     }
 }
 
@@ -178,9 +181,14 @@ impl Pictures {
     }
 }
 
+/// How large the first page of a Design without a list is drawn.
+const PAGE_VIEWPORT: (u32, u32) = (1280, 800);
+
 /// The screen a version's list names, or its first: what to draw and how large.
+/// Without a usable list, the version's first `page`.
 fn job(
     status: ArtifactDesignStatus,
+    page: Option<String>,
     artifact: String,
     version: String,
     screen: Option<&str>,
@@ -188,7 +196,24 @@ fn job(
     dark: bool,
 ) -> Option<Job> {
     let ArtifactDesignStatus::Ready { design } = status else {
-        return None;
+        // No screen can be named, only the Design's picture.
+        let file = page.filter(|_| screen.is_none())?;
+        return Some(Job {
+            artifact,
+            version,
+            key: DesignPictureKey {
+                // No screen of a list has an empty ID.
+                screen: String::new(),
+                viewport: PAGE_VIEWPORT,
+                width: width.clamp(*WIDTHS.start(), *WIDTHS.end()),
+                dark,
+            },
+            destination: DesignDestination {
+                file,
+                query: String::new(),
+                hash: String::new(),
+            },
+        });
     };
     let (screen, destination) = match screen {
         None => {
@@ -259,6 +284,7 @@ pub(crate) fn address(session: &PreviewSession, at: &DesignDestination) -> Optio
 /// The picture of one screen of one exact version: now when it is kept, otherwise
 /// when it has been drawn.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // Named IPC fields and the injected handles.
 pub(crate) async fn design_picture(
     app: AppHandle,
     artifact_id: String,
@@ -266,6 +292,7 @@ pub(crate) async fn design_picture(
     screen: Option<String>,
     width: u32,
     dark: bool,
+    stored: Option<bool>,
 ) -> Result<DesignPicture, BridgeFailure> {
     if !cfg!(any(target_os = "macos", windows)) {
         return Ok(DesignPicture::Unavailable);
@@ -273,8 +300,13 @@ pub(crate) async fn design_picture(
     let found = blocking(move || {
         let workspace = open_workspace()?;
         let status = workspace.artifact_design(&artifact_id, Some(&version_id))?;
+        let page = match status {
+            ArtifactDesignStatus::Ready { .. } => None,
+            _ => workspace.design_first_page(&artifact_id, &version_id)?,
+        };
         let Some(job) = job(
             status,
+            page,
             artifact_id,
             version_id,
             screen.as_deref(),
@@ -294,6 +326,10 @@ pub(crate) async fn design_picture(
         (Some(job), None) => job,
         (None, None) => return Ok(DesignPicture::Unavailable),
     };
+    // Walking past a version draws nothing: it is asked for again where you stop.
+    if stored == Some(true) {
+        return Ok(DesignPicture::Later);
+    }
     let (answer, drawn) = oneshot::channel();
     if !add_work(&app, |queue| queue.ask(job, answer)) {
         return Ok(DesignPicture::Later);
@@ -492,13 +528,56 @@ async fn take(
     }
 }
 
-command_family![design_picture];
+/// Writes that picture to a file the person chose. `false` when there is none.
+#[tauri::command]
+pub(crate) async fn save_design_picture(
+    app: AppHandle,
+    artifact_id: String,
+    version_id: String,
+    screen: Option<String>,
+    width: u32,
+    dark: bool,
+    destination: String,
+) -> Result<bool, BridgeFailure> {
+    let picture = design_picture(app, artifact_id, version_id, screen, width, dark, None).await?;
+    let DesignPicture::Ready { url } = picture else {
+        return Ok(false);
+    };
+    blocking(move || write_picture(&url, destination.as_ref()))
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .ok_or_else(|| BridgeFailure::plain("Could not save the picture."))?;
+    Ok(true)
+}
+
+fn write_picture(url: &str, destination: &Path) -> std::io::Result<()> {
+    let png = url
+        .strip_prefix(PNG_URL)
+        .and_then(|data| base64::engine::general_purpose::STANDARD.decode(data).ok())
+        .ok_or(std::io::ErrorKind::InvalidData)?;
+    std::fs::write(destination, png)
+}
+
+command_family![design_picture, save_design_picture];
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::panic)]
 
     use super::*;
+
+    #[test]
+    fn a_saved_picture_is_the_picture_that_was_drawn() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("Payment.png");
+
+        write_picture(&format!("{PNG_URL}cGF5"), &file).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"pay");
+
+        assert!(write_picture("https://example.com", &file).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"pay");
+    }
 
     fn wanted(screen: &str) -> Job {
         Job {
@@ -516,6 +595,25 @@ mod tests {
                 hash: screen.into(),
             },
         }
+    }
+
+    #[test]
+    fn a_design_without_a_list_is_pictured_by_its_first_page() {
+        let drawn = |screen: Option<&str>| {
+            job(
+                ArtifactDesignStatus::None,
+                Some("index.html".into()),
+                "artifact".into(),
+                "version".into(),
+                screen,
+                640,
+                false,
+            )
+        };
+        let picture = drawn(None).unwrap();
+        assert_eq!(picture.destination.file, "index.html");
+        assert_eq!(picture.key.viewport, (1280, 800));
+        assert!(drawn(Some("pay")).is_none());
     }
 
     #[test]

@@ -1,5 +1,6 @@
 /** The field's place at the bottom of the canvas, and the sheet above it. */
 import { useContext, useEffect } from "react";
+import { useChangesLine } from "../changes/use-changes-line";
 import { BesideChatContext } from "./beside";
 import { CommentField } from "./CommentField";
 import { CommentsContext } from "./context";
@@ -68,6 +69,7 @@ export function FieldSlot() {
     useOnTheWayLine(),
     // what the last request brought (T-UB1201, T-UB1205)
     useAskedLine(),
+    useChangesLine(),
   ];
   const line = lines.find(Boolean);
   // Said under that line: it is about where the words go, not about what happened.
