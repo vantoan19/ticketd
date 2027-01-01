@@ -21,6 +21,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { clickedPreview, type WorkingFile } from "./chat-file-tabs";
 import { FailureState } from "@/components/ui/failure-alert";
+import { EmptyState } from "@/components/ui/empty-state";
+import { draftOf } from "./drafts";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenu,
@@ -32,7 +34,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
-import { ArrowUpRight, ChevronDown, Package } from "@/lib/icons";
+import { ArrowUpRight, ChevronDown, File, Package } from "@/lib/icons";
 import { withoutVerbatim } from "@/lib/paths";
 import type { HtmlStageCommands } from "@/features/attachments/HtmlStage";
 import { openHtmlFindShortcut } from "@/features/attachments/html-preview-keys";
@@ -849,9 +851,11 @@ function LocalImageStage({
 function WorkingFileStage({
   chatId,
   tab,
+  onShowDraft,
 }: {
   chatId: string;
   tab: WorkingFile;
+  onShowDraft?: (() => void) | undefined;
 }) {
   const client = useChatClient();
   const { path, title, line, jumpId } = tab;
@@ -952,9 +956,31 @@ function WorkingFileStage({
         <PreviewLoading />
       ) : "failure" in result ? (
         result.missing ? (
-          <FileUnavailable>
-            {title} is no longer in this folder.
-          </FileUnavailable>
+          <EmptyState
+            anchor="center"
+            icon={<File aria-hidden />}
+            title="File no longer available"
+            description="The original file was removed or moved."
+            action={
+              onShowDraft && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    if (
+                      draftOf(client, chatId).appendText(
+                        `Please share ${title} again.`,
+                      )
+                    )
+                      onShowDraft();
+                  }}
+                >
+                  Ask for it again
+                </Button>
+              )
+            }
+          />
         ) : current &&
           "error" in current &&
           current.error instanceof ChatError &&
@@ -1055,6 +1081,7 @@ export const ChatFileStage = memo(function ChatFileStage({
   active = true,
   working = false,
   canReview = true,
+  onShowDraft,
   quickLook,
   readingPosition,
 }: {
@@ -1063,6 +1090,7 @@ export const ChatFileStage = memo(function ChatFileStage({
   active?: boolean;
   working?: boolean;
   canReview?: boolean;
+  onShowDraft?: (() => void) | undefined;
   quickLook?: boolean | undefined;
   readingPosition?: Ref<QuickLookReadingPosition> | undefined;
 }) {
@@ -1073,6 +1101,7 @@ export const ChatFileStage = memo(function ChatFileStage({
           key={tab.key + ":" + ((tab as WorkingFile)[clickedPreview]?.id ?? "")}
           chatId={chatId}
           tab={tab}
+          onShowDraft={canReview ? onShowDraft : undefined}
         />
       );
     case "attachment":

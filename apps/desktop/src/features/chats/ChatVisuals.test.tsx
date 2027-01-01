@@ -686,9 +686,24 @@ test("a Read Step opens a working file tab with external open or a missing-file 
     within(panel).getByRole("tab", { name: "old.ts", selected: true }),
   ).toBeTruthy();
   expect(
-    await within(panel).findByText("old.ts is no longer in this folder."),
+    await within(panel).findByText("File no longer available"),
   ).toBeTruthy();
   expect(preview).toHaveBeenCalledWith("explored-gone-file", "old.ts");
+  const composer = document.querySelector<HTMLTextAreaElement>(
+    ".chat-composer textarea",
+  )!;
+  await user.type(composer, "Also show the test.");
+  const send = vi.spyOn(client, "send");
+  await user.click(
+    within(panel).getByRole("button", { name: "Ask for it again" }),
+  );
+  await waitFor(() =>
+    expect(composer.value).toBe(
+      "Also show the test.\n\nPlease share old.ts again.",
+    ),
+  );
+  expect(document.activeElement).toBe(composer);
+  expect(send).not.toHaveBeenCalled();
   await user.click(within(panel).getByRole("button", { name: "File actions" }));
   const external = await screen.findByRole("menuitem", {
     name: "Open externally",

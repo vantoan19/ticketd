@@ -129,14 +129,10 @@ test("a clicked file belongs to this Chat and disappears from saved tab state", 
   const saved = JSON.stringify(tab);
   expect(saved).not.toContain("Private working notes");
   show(JSON.parse(saved) as OwnerTab, client);
-  expect(
-    await screen.findByText("review.txt is no longer in this folder."),
-  ).toBeTruthy();
+  expect(await screen.findByText("File no longer available")).toBeTruthy();
   cleanup();
   show({ ...tab, path: "C:/Temp/changed.txt" }, client);
-  expect(
-    await screen.findByText("review.txt is no longer in this folder."),
-  ).toBeTruthy();
+  expect(await screen.findByText("File no longer available")).toBeTruthy();
   expect(clicked).not.toHaveBeenCalled();
 });
 
@@ -280,7 +276,7 @@ test("a working file's missing state stays in its preview", async () => {
     },
   );
   expect(
-    await screen.findByText("stall.ts is no longer in this folder."),
+    await screen.findByText("The original file was removed or moved."),
   ).toBeTruthy();
   expect(screen.queryByText(/couldn.t open/i)).toBeNull();
 });
