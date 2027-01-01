@@ -11,7 +11,7 @@ import {
   type Workflow,
 } from "@/lib/api/workflow-contract";
 import type { SourceEntry } from "@/lib/api/sources";
-import { ticketStatuses, type TicketStatus } from "@/lib/statuses";
+import { ticketStatuses } from "@/lib/statuses";
 import {
   statusChoices,
   statusColumnsFor,
@@ -59,7 +59,8 @@ export function ticketWorkflowColumns(
 }
 
 /**
- * The ticket's named statuses or built-in kinds, filtered by its source.
+ * Menu choices for the ticket's Workflow. The Board shows source-owned choices disabled.
+ * A waiting ticket can only leave Needs info through Answer, Cancel, or Duplicate.
  */
 export function ticketStatusOptions(
   ticket: BrowseTicket,
@@ -67,25 +68,20 @@ export function ticketStatusOptions(
   workspaceStatuses: readonly ProjectStatusColumn[],
   workflows?: readonly Workflow[],
 ): readonly BoardColumnSpec[] {
-  const waiting = ticket.project_status?.id === NEEDS_INFO_STATUS_ID;
-  const kinds = ticketStatusChoices(ticket).filter(
-    (kind) => !waiting || kind === "Canceled" || kind === "Duplicate",
-  );
+  if (ticket.project_status?.id === NEEDS_INFO_STATUS_ID) {
+    const allowed = ticketStatusChoices(ticket);
+    return statusChoices(undefined).filter(
+      ({ kind }) =>
+        (kind === "Canceled" || kind === "Duplicate") && allowed.includes(kind),
+    );
+  }
   const statuses = ticketWorkflowColumns(
     ticket,
     projects,
     workspaceStatuses,
     workflows,
   );
-  if (waiting || !statuses?.length)
-    return kinds.map((kind) => ({
-      id: kind,
-      kind: kind as TicketStatus,
-      name: kind,
-    }));
-  return statusChoices(statuses, ticket.status).filter(({ kind }) =>
-    kinds.includes(kind),
-  );
+  return statusChoices(statuses, ticket.status);
 }
 
 /** The source of a ticket the provider currently owns; null for local tickets. */
