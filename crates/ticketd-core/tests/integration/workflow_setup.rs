@@ -1120,6 +1120,43 @@ fn one_project_copy_preserves_the_step_and_is_independent_of_workspace_edits() {
             .name,
         "Intake"
     );
+    let added = workspace
+        .create_ticket_with_patch("After the copy", Some(&studio.id), None, patch(Some("Bug")))
+        .unwrap();
+    let draft = workspace
+        .change_ticket(
+            &studio_bug.reference,
+            TicketPatch {
+                project_status: Some("Fixing".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_ne!(draft.place.unwrap().step.id, BUG_FIX);
+    let undo = workspace
+        .undo_setup("undo-studio-copy", &applied.change)
+        .unwrap();
+    assert_eq!(undo.skipped_tickets, vec![studio_bug.reference.clone()]);
+    assert_eq!(
+        workspace
+            .show_ticket(&studio_bug.reference)
+            .unwrap()
+            .place
+            .unwrap()
+            .step
+            .id,
+        BUG_FIX
+    );
+    assert_eq!(
+        workspace
+            .show_ticket(&added.reference)
+            .unwrap()
+            .place
+            .unwrap()
+            .step
+            .id,
+        BUG_QUEUE
+    );
 }
 
 #[test]
@@ -1160,6 +1197,20 @@ fn project_override_previews_trashed_tickets_and_undo_skips_a_later_move() {
     assert_eq!(preview.affected_tickets, 3);
     request.basis = Some(preview.basis);
     let written = applied(
+    let export = workspace.export().unwrap();
+    assert_eq!(export["format_version"], 3);
+    let overrides: serde_json::Value = serde_json::from_str(
+        export["ticket_types"][0]["projects"].as_str().unwrap(),
+    ).unwrap();
+    assert_eq!(overrides[&studio.id], everyday);
+    assert!(export.get("project_workflow_copy_bases").is_none());
+    let backup = dir.path().join("with-project-override.zip");
+    workspace.backup(&backup).unwrap();
+    let restored = dir.path().join("override-restored.sqlite3");
+    Workspace::restore(&restored, &backup).unwrap();
+    let restored = Workspace::open(restored).unwrap();
+    assert!(restored.show_ticket(&first.reference).unwrap().place.is_none());
+    assert_eq!(restored.workflow_setup().unwrap().follows, written.setup.follows);
         workspace
             .change_setup("confirm-override", &request)
             .unwrap(),
@@ -1304,4 +1355,70 @@ fn offline_project_copies_share_an_ancestor_in_both_sync_orders() {
         }
         assert_eq!(copy_ids[0], copy_ids[1]);
     }
+}
+
+#[test]
+fn overrides_merge_per_project_and_the_new_policy_is_format_25() {
+    use crate::support::sync_desks::Devices;
+    use ticketd_core::sync::remote::{RemoteKey, RemoteKind};
+
+    let mut peers = Devices::new(&["Studio", "Road", "Home"]);
+    let checkout = tempfile::tempdir().unwrap();
+    let studio = peers.workspaces[0]
+        .create_project("Studio", checkout.path().to_str().unwrap())
+        .unwrap();
+    let road_path = checkout.path().join("road");
+    std::fs::create_dir(&road_path).unwrap();
+    let road = peers.workspaces[0]
+        .create_project("Road", road_path.to_str().unwrap())
+        .unwrap();
+    configure_bug_workflow(&mut peers.workspaces[0]);
+    let source = ticketd_core::ProjectStatusSource::BuiltIn;
+    for project in [&studio, &road] {
+        let preview = peers.workspaces[0]
+            .preview_project_status_source(&project.id, source)
+            .unwrap();
+        peers.workspaces[0]
+            .change_project_status_source(&project.id, source, &preview)
+            .unwrap();
+    }
+    peers.sync(0);
+    peers.sync(1);
+    peers.sync(2);
+    for (peer, project) in [(0, &studio), (1, &road)] {
+        let request = setup_request(serde_json::json!([
+            { "kind": "follow_in_project", "project": project.id, "ticket_type": "Bug",
+              "choice": { "kind": "own" } }
+        ]));
+        applied(
+            peers.workspaces[peer]
+                .change_setup("local-override", &request)
+                .unwrap(),
+        );
+    }
+    for peer in [0, 1, 2, 0, 1] {
+        assert_eq!(peers.sync(peer).conflicts, 0);
+    }
+    let bug = peers.workspaces[2].ticket_type("Bug").unwrap();
+    let type_file = peers
+        .desks
+        .file(&RemoteKey::new(RemoteKind::TicketType, &bug.id));
+    let type_text = std::str::from_utf8(&type_file.1).unwrap();
+    for project in [&studio, &road] {
+        assert!(type_text.contains(&format!("in_{}: \"own\"", project.id)));
+        let project_file = peers
+            .desks
+            .file(&RemoteKey::new(RemoteKind::Project, &project.id));
+        let project_text = std::str::from_utf8(&project_file.1).unwrap();
+        assert!(project_text.contains("\nformat: 25\n"));
+        assert!(project_text.contains("\ntyped_tickets: \"types\"\n"));
+        let ticket = peers.workspaces[2]
+            .create_ticket_with_patch("Local bug", Some(&project.id), None, patch(Some("Bug")))
+            .unwrap();
+        assert!(ticket.place.is_none());
+    }
+    let elsewhere = peers.workspaces[2]
+        .create_ticket_with_patch("Workspace bug", None, None, patch(Some("Bug")))
+        .unwrap();
+    assert_eq!(elsewhere.place.unwrap().workflow.id, FIXING);
 }

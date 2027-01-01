@@ -1,14 +1,55 @@
 use std::io::Write;
 
-use ticketd_core::{Ticket, Workspace, sync::SyncDevice};
+use serde::Serialize;
+use ticketd_core::{Ticket, TicketType, WorkflowFollow, Workspace, sync::SyncDevice};
 
 use crate::{TypesCommand, WorkflowsCommand, output};
+
+#[derive(Serialize)]
+struct ScopedType<'a> {
+    #[serde(flatten)]
+    definition: &'a TicketType,
+    follows: &'a WorkflowFollow,
+}
 
 pub(crate) fn run(
     command: Option<TypesCommand>,
     workspace: &Workspace,
+    project: Option<&str>,
     output: &mut impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(project) = project {
+        let project = workspace.show_project(project)?;
+        let setup = workspace.workflow_setup()?;
+        let scoped = |definition: &TicketType| {
+            setup.follows.iter().find(|follow| {
+                follow.project_id.as_deref() == Some(&project.id)
+                    && follow.ticket_type_id.as_deref() == Some(&definition.id)
+            })
+        };
+        if let Some(TypesCommand::Show { name }) = command {
+            let definition = workspace.ticket_type(&name)?;
+            let follows = scoped(&definition).ok_or("The Project Workflow changed. Try again.")?;
+            return output::write_json(
+                output,
+                &ScopedType {
+                    definition: &definition,
+                    follows,
+                },
+            );
+        }
+        let types = setup
+            .ticket_types
+            .iter()
+            .filter_map(|definition| {
+                scoped(definition).map(|follows| ScopedType {
+                    definition,
+                    follows,
+                })
+            })
+            .collect::<Vec<_>>();
+        return output::write_json(output, &types);
+    }
     if let Some(TypesCommand::Show { name }) = command {
         return output::write_json(output, &workspace.ticket_type(&name)?);
     }

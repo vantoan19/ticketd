@@ -289,7 +289,7 @@ pub(super) fn live<'a>(
         .ok_or_else(|| validation("that Workflow is no longer available"))
 }
 
-pub(super) fn copy_step_id(workflow: &str, source: &str) -> String {
+pub(crate) fn copy_step_id(workflow: &str, source: &str) -> String {
     Uuid::new_v5(
         &Uuid::NAMESPACE_OID,
         format!("workflow-step:{workflow}:{source}").as_bytes(),

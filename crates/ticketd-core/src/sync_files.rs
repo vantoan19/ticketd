@@ -5437,13 +5437,16 @@ impl Apply<'_> {
         let scope_applied =
             record.kind != SyncKind::Document || self.write_document_scope(&current.fields)?;
         let (schema, _) = shape(Block::Record(record.kind), LATEST_FILE_FORMAT);
-        // Field values are not in the schema: each has its own name.
+        // Per-field values and Project Workflow choices extend the fixed schema.
         let values: BTreeSet<&str> = current
             .fields
             .keys()
             .chain(record.fields.keys())
             .map(String::as_str)
-            .filter(|name| field_id(name).is_some())
+            .filter(|name| {
+                field_id(name).is_some()
+                    || project_workflow_field(Block::Record(record.kind), name).is_some()
+            })
             .collect();
         const STATUS: [&str; 4] = ["status", PROJECT_STATUS, "project", TICKET_TYPE];
         let ticket = record.kind == SyncKind::Ticket;

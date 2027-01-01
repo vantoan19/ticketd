@@ -60,7 +60,7 @@ export function SettingsWorkflow({
   onInitialStatusEditConsumed?: (() => void) | undefined;
 }) {
   const [tab, setTab] = useState<WorkflowTab>(initialTab);
-  const [projectId, setProjectId] = useState<string>();
+  const [projectId, setProjectId] = useState<string | null>();
   const [everydayOpen, setEverydayOpen] = useState(
     initialStatusEdit !== undefined ||
       initialDestination?.id === EVERYDAY_WORKFLOW_ID,
@@ -76,8 +76,6 @@ export function SettingsWorkflow({
   const [workspaceStatusEdit, setWorkspaceStatusEdit] =
     useState(initialStatusEdit);
   const active = projects.filter(({ archived }) => !archived);
-  const project = active.find(({ id }) => id === projectId);
-  const workspaceWorkflows = tab === "statuses" && !project;
   const setup = useWorkflowSetup(tab === "statuses").value;
   const [keptOpen, setKeptOpen] = useState(false);
   const [scope, setScope] = useState<{
@@ -85,6 +83,13 @@ export function SettingsWorkflow({
     operation?: SetupOperation;
   }>();
   const workflows = setup?.workflows ?? [];
+  const destinationProject = initialDestination?.id
+    ? workflows.find(({ id }) => id === initialDestination.id)?.project_id
+    : null;
+  const effectiveProjectId =
+    projectId === undefined ? destinationProject : projectId;
+  const project = active.find(({ id }) => id === effectiveProjectId);
+  const workspaceWorkflows = tab === "statuses" && !project;
   const [namedId, setNamedId] = useState(initialDestination?.id);
   const [dialog, setDialog] = useState<WorkflowDialog>();
   const [adding, setAdding] = useState(false);
@@ -127,14 +132,14 @@ export function SettingsWorkflow({
       if (scroller) scroller.scrollTop = 0;
       root?.querySelector("h1")?.focus({ preventScroll: true });
     }
-    if (directory && returning.current) {
+    if ((directory || projectDirectory) && returning.current) {
       returning.current = false;
       if (scroller) scroller.scrollTop = returnScroll.current;
       (everydayOpener.current ?? root?.querySelector("h1"))?.focus({
         preventScroll: true,
       });
     }
-  }, [directory, everyday, named]);
+  }, [directory, everyday, named, projectDirectory]);
   const sharing = projects.filter(
     ({ status_source }) => status_source === "workspace",
   );
@@ -322,7 +327,7 @@ export function SettingsWorkflow({
     <div
       className="wf-settings"
       ref={shell}
-      data-directory={directory || undefined}
+      data-directory={directory || projectDirectory || undefined}
     >
       <SettingsPage
         {...sectionMeta("workflow")}
@@ -333,6 +338,11 @@ export function SettingsWorkflow({
             <WorkflowName
               key={named.id}
               workflow={named}
+              displayName={
+                named.project_id && project
+                  ? `${project.name}’s own ${named.name}`
+                  : named.name
+              }
               operation={{ ...operation, apply: scopedApply }}
             />
           ) : everyday ? (
@@ -450,7 +460,7 @@ export function SettingsWorkflow({
               setNamedId(undefined);
               setAdding(false);
               setKeptOpen(false);
-              setProjectId(id);
+              setProjectId(id ?? null);
             }}
           />
         }
@@ -504,6 +514,8 @@ export function SettingsWorkflow({
             project={project}
             setup={setup}
             counts={counts?.steps}
+            opener={everydayOpener}
+            restoreOpenerFor={returningId}
             onOpen={openEditor}
             onCopy={(workflow) => setScope({ workflow })}
             onRestore={(workflow) => {
@@ -511,7 +523,7 @@ export function SettingsWorkflow({
                 restoreWorkspace({
                   name:
                     workflows.find(({ id }) => id === workflow.copy_of)?.name ??
-                    workflow.name,
+                    "workflows",
                   workflow: workflow.copy_of,
                 });
             }}
@@ -519,28 +531,23 @@ export function SettingsWorkflow({
             onOpenKept={() => setKeptOpen(true)}
           />
         ) : named ? (
-          <>
-            {project && (
-              <p className="wf-directory-note">
-                Counts show tickets in {project.name}.
-              </p>
-            )}
-            <NamedWorkflowEditor
-              key={named.id}
-              workflow={named}
-              projects={projects}
-              counts={counts?.steps}
-              view={view}
-              adding={adding}
-              onAdding={setAdding}
-              operation={{ ...operation, apply: scopedApply }}
-              initiallyOpen={
-                named.id === initialDestination?.id
-                  ? initialDestination.step
-                  : undefined
-              }
-            />
-          </>
+          <NamedWorkflowEditor
+            key={named.id}
+            workflow={named}
+            projects={projects}
+            counts={counts?.steps}
+            countScope={project?.name}
+            scopePending={!!scope}
+            view={view}
+            adding={adding}
+            onAdding={setAdding}
+            operation={{ ...operation, apply: scopedApply }}
+            initiallyOpen={
+              named.id === initialDestination?.id
+                ? initialDestination.step
+                : undefined
+            }
+          />
         ) : tab === "statuses" ? (
           <div className="auto-editor wf-settings-status-flow">
             <StatusFlow
@@ -561,7 +568,7 @@ export function SettingsWorkflow({
               onWorkspaceStatuses={(intent) => {
                 setWorkspaceStatusEdit(intent);
                 setEverydayOpen(true);
-                setProjectId(undefined);
+                setProjectId(null);
               }}
             />
           </div>
@@ -573,7 +580,7 @@ export function SettingsWorkflow({
             initialField={project ? undefined : workspaceField}
             onWorkspaceFields={(field) => {
               setWorkspaceField(field);
-              setProjectId(undefined);
+              setProjectId(null);
             }}
           />
         )}

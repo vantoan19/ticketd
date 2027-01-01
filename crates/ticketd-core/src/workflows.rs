@@ -16,8 +16,8 @@ use crate::format::{
 mod definitions;
 mod placement;
 mod project;
-pub(crate) use definitions::EVERYDAY as EVERYDAY_ID;
 use definitions::{EVERYDAY, WorkflowWrite};
+pub(crate) use definitions::{EVERYDAY as EVERYDAY_ID, copy_step_id};
 pub use definitions::{MappingGroup, StatusChoice, StepEntries, Workflow, WorkflowStep};
 pub(crate) use project::first_copy_record;
 pub use project::{ProjectTypeChoice, ProjectWorkflowEdit, WorkflowFollow};
@@ -1527,11 +1527,22 @@ fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupA
             project::store_policy(connection, &written.id, &written.after)?;
         }
         for copy in &copy_bases {
-            project::remember_copy_base(connection, copy)?;
+            let before = workflows
+                .iter()
+                .find(|written| written.after.workflow.id == copy.workflow.id)
+                .and_then(|written| written.before.as_ref());
+            // Keep the actual wire record before the Project's first edit. The
+            // definitions and the edits still commit or roll back together.
+            definitions::store(connection, before, copy)?;
+            project::remember_copy_base(connection, &copy.workflow)?;
         }
         for workflow in &mut workflows {
             placement::transfer_deleted_start(workflow, &preview.mappings, &request.moves);
-            definitions::store(connection, workflow.before.as_ref(), &workflow.after)?;
+            let before = copy_bases
+                .iter()
+                .find(|copy| copy.workflow.id == workflow.after.workflow.id)
+                .or(workflow.before.as_ref());
+            definitions::store(connection, before, &workflow.after)?;
         }
         for change in &types {
             store_type(connection, &change.after)?;
@@ -1650,6 +1661,22 @@ fn undo_setup(connection: &Connection, change: &str) -> Result<SetupUndone, Erro
     else {
         return Err(validation("this is a ticket change, not a setup change"));
     };
+    let affected_projects = projects
+        .iter()
+        .map(|written| written.id.clone())
+        .chain(
+            workflows
+                .iter()
+                .filter_map(|written| written.after.workflow.project_id.clone()),
+        )
+        .chain(types.iter().flat_map(|written| {
+            let before = written
+                .before
+                .iter()
+                .flat_map(|before| before.projects.keys());
+            written.after.projects.keys().chain(before).cloned()
+        }))
+        .collect::<std::collections::BTreeSet<_>>();
     with_setup_actor(connection, || {
         if !projects.is_empty() {
             let current = project::policies(connection)?;
@@ -1746,6 +1773,7 @@ fn undo_setup(connection: &Connection, change: &str) -> Result<SetupUndone, Erro
             }
         }
         let (restored, skipped) = undo_assignments(connection, tickets)?;
+        project::carry_later_tickets(connection, &affected_projects)?;
         for (id, previous) in paused {
             match crate::automations::load_definition(connection, &id) {
                 Ok(current) if current == previous => {

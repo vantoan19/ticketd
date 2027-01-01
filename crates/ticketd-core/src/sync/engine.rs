@@ -4232,13 +4232,14 @@ impl Workspace {
                 && local.as_ref().is_some_and(|record| {
                     record.fields.get("trashed") == Some(&SyncValue::Flag(true))
                 });
-            let prior_status_source = (kind == SyncKind::Project)
-                .then(|| {
-                    local
-                        .as_ref()
-                        .map(|record| record.fields.get(PROJECT_STATUS_SOURCE).cloned())
-                })
-                .flatten();
+            let prior_status_policy = if kind == SyncKind::Project {
+                local.as_ref().map(|record| (
+                    record.fields.get(PROJECT_STATUS_SOURCE).cloned(),
+                    record.fields.get("typed_tickets").cloned(),
+                ))
+            } else {
+                None
+            };
             let (mut merged, conflicts) = match local {
                 Some(local) => {
                     if legacy_github_id
@@ -4383,8 +4384,9 @@ impl Workspace {
                 }
             }
             if kind != SyncKind::Project
-                || (!known_absent && prior_status_source.as_ref().is_some_and(|before| {
-                    before.as_ref() != merged.fields.get(PROJECT_STATUS_SOURCE)
+                || (!known_absent && prior_status_policy.as_ref().is_some_and(|(source, typed)| {
+                    source.as_ref() != merged.fields.get(PROJECT_STATUS_SOURCE)
+                        || typed.as_ref() != merged.fields.get("typed_tickets")
                 }))
             {
                 if let Some(pending) = merge_ctx.deferred_status_settle {

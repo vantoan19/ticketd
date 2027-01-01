@@ -966,16 +966,53 @@ pub(crate) fn carried_for_type(
     type_id: Option<&str>,
     kind: Status,
 ) -> Result<Option<String>, Error> {
-    let name = match from {
-        Some(from) => connection
-            .prepare_cached("SELECT name FROM project_statuses WHERE id = ?1")?
-            .query_row([from], |row| row.get::<_, String>(0))
-            .optional()?,
-        None => None,
+    let source = from
+        .map(|from| {
+            connection
+                .prepare_cached("SELECT name, project_id FROM project_statuses WHERE id = ?1")?
+                .query_row([from], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+                })
+                .optional()
+        })
+        .transpose()?
+        .flatten();
+    let owner = owner_for_type(connection, project, type_id)?;
+    let own = rows(connection, owner.as_deref())?;
+    if let Some(from) = from {
+        if belongs_in(&own, from, kind) {
+            return Ok(Some(from.to_owned()));
+        }
+        if type_id.is_some()
+            && let (Some((_, Some(source_owner))), Some(target)) = (&source, owner.as_deref())
+        {
+            let (is_copy, is_original): (bool, bool) = connection
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM workflows WHERE id = ?2 AND copy_of = ?1),
+                            EXISTS(SELECT 1 FROM workflows WHERE id = ?1 AND copy_of = ?2)",
+                )?
+                .query_row(params![source_owner, target], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })?;
+            let carried = if is_copy {
+                let id = crate::workflows::copy_step_id(target, from);
+                own.iter().find(|row| row.id == id && row.kind == kind)
+            } else if is_original {
+                own.iter().find(|row| {
+                    row.kind == kind
+                        && crate::workflows::copy_step_id(source_owner, &row.id) == from
+                })
+            } else {
+                None
+            };
+            if let Some(carried) = carried {
+                return Ok(Some(carried.id.clone()));
+            }
+        }
     }
-    .unwrap_or_else(|| kind.to_string())
-    .to_lowercase();
-    let own = rows_for_type(connection, project, type_id)?;
+    let name = source
+        .map_or_else(|| kind.to_string(), |(name, _)| name)
+        .to_lowercase();
     Ok(source_choice::carried_row(&own, from, &name, kind).map(|row| row.id.clone()))
 }
 

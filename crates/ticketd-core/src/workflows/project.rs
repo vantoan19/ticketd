@@ -306,61 +306,68 @@ pub(super) fn follows(
 
 pub(super) fn remember_copy_base(
     connection: &Connection,
-    base: &definitions::StoredWorkflow,
+    workflow: &Workflow,
 ) -> Result<(), Error> {
-    use crate::sync_files::{SyncKind, SyncRecord, SyncValue};
+    use crate::sync_files::{SyncKind, find_record};
+    let records = std::iter::once((SyncKind::Workflow, workflow.id.as_str())).chain(
+        workflow
+            .steps
+            .iter()
+            .map(|step| (SyncKind::ProjectStatus, step.id.as_str())),
+    );
+    let mut insert = connection.prepare_cached(
+        "INSERT INTO project_workflow_copy_bases (id, record) VALUES (?1, ?2)
+         ON CONFLICT(id) DO UPDATE SET record = excluded.record",
+    )?;
+    for (kind, id) in records {
+        let record = find_record(connection, kind, id)?
+            .ok_or_else(|| validation("the Workflow copy could not be read"))?;
+        insert.execute(params![id, serde_json::to_string(&record)?])?;
+    }
+    Ok(())
+}
 
-    let workflow = &base.workflow;
-    let text = |text: &str| SyncValue::Text(text.into());
-    let mut fields = BTreeMap::from([
-        ("name".into(), text(&workflow.name)),
-        ("trashed".into(), SyncValue::Flag(false)),
-    ]);
-    for (field, value) in [
-        (
-            "about",
-            Some(workflow.about.as_str()).filter(|text| !text.is_empty()),
-        ),
-        ("project", workflow.project_id.as_deref()),
-        ("copy_of", workflow.copy_of.as_deref()),
-    ] {
-        if let Some(value) = value {
-            fields.insert(field.into(), text(value));
-        }
+/// Keep later status choices when the Project definition reverting under them
+/// makes the stored ID unusable. Carry its meaning without undoing their change.
+pub(super) fn carry_later_tickets(
+    connection: &Connection,
+    projects: &std::collections::BTreeSet<String>,
+) -> Result<(), Error> {
+    if projects.is_empty() {
+        return Ok(());
     }
-    if base.position != 0 {
-        fields.insert("position".into(), text(&base.position.to_string()));
-    }
-    let remember = |kind, id: &str, fields| -> Result<(), Error> {
-        let record = SyncRecord {
-            kind,
-            id: id.into(),
-            fields,
-            parts: Vec::new(),
+    let owner = statuses::owner_sql_for_type("t.project_id", "t.type_id");
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT {ASSIGNMENT_COLUMNS}
+         FROM tickets t
+         JOIN project_statuses s ON s.id = t.project_status_id
+         WHERE t.project_id IN (SELECT value FROM json_each(?1))
+           AND s.project_id IS NOT char(1)
+           AND (s.project_id IS NOT {owner} OR s.kind <> t.status OR s.trashed = 1)",
+    ))?;
+    let tickets = statement
+        .query_map([serde_json::to_string(projects)?], assignment)?
+        .collect::<Result<Vec<_>, _>>()?;
+    for ticket in tickets {
+        let Some(mut destination) = ticket.position.clone() else {
+            continue;
         };
-        connection
-            .prepare_cached(
-                "INSERT INTO project_workflow_copy_bases (id, record) VALUES (?1, ?2)
-                 ON CONFLICT(id) DO UPDATE SET record = excluded.record",
-            )?
-            .execute(params![id, serde_json::to_string(&record)?])?;
-        Ok(())
-    };
-    remember(SyncKind::Workflow, &workflow.id, fields)?;
-    for (position, step) in workflow.steps.iter().enumerate() {
-        let mut fields = BTreeMap::from([
-            ("workflow".into(), text(&workflow.id)),
-            ("name".into(), text(&step.name)),
-            ("status_kind".into(), text(&step.kind.to_string())),
-            ("color".into(), text(step.color.as_str())),
-            ("position".into(), text(&position.to_string())),
-            ("default".into(), SyncValue::Flag(step.default)),
-            ("trashed".into(), SyncValue::Flag(false)),
-        ]);
-        if step.start {
-            fields.insert("start".into(), SyncValue::Flag(true));
-        }
-        remember(SyncKind::ProjectStatus, &step.id, fields)?;
+        let old = destination.step.take();
+        destination.step = statuses::carried_for_type(
+            connection,
+            old.as_deref(),
+            destination.project.as_deref(),
+            destination.type_id.as_deref(),
+            destination.kind,
+        )?;
+        placement::write(
+            connection,
+            &ticket,
+            ticket.chosen.as_deref(),
+            &destination,
+            old.as_deref(),
+            None,
+        )?;
     }
     Ok(())
 }

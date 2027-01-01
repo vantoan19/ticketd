@@ -42,7 +42,8 @@ export function ProjectWorkflowScopeDialog({
       ) : (
         <RadioGroup.Root
           aria-label="Who should this change apply to?"
-          className="grid gap-2"
+          orientation="vertical"
+          className="grid rounded-lg border"
           value={choice}
           onValueChange={setChoice}
         >
@@ -61,10 +62,20 @@ export function ProjectWorkflowScopeDialog({
             <RadioGroup.Item
               key={id}
               value={id}
-              className="grid gap-1 rounded-md border px-3 py-2 text-start focus-visible:outline-2 data-[state=checked]:border-ring"
+              className="flex items-center gap-4 rounded-sm px-4 py-3 text-start focus-visible:outline-2"
             >
-              <span>{label}</span>
-              <span className="text-muted-foreground">{description}</span>
+              <span
+                aria-hidden="true"
+                className="flex size-4 shrink-0 items-center justify-center rounded-full border border-muted-foreground"
+              >
+                <RadioGroup.Indicator className="flex size-4 items-center justify-center rounded-full bg-foreground">
+                  <span className="size-1 rounded-full bg-background" />
+                </RadioGroup.Indicator>
+              </span>
+              <span className="grid gap-1">
+                <span className="font-medium">{label}</span>
+                <span className="text-muted-foreground">{description}</span>
+              </span>
             </RadioGroup.Item>
           ))}
         </RadioGroup.Root>
