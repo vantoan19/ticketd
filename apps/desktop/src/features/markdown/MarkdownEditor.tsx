@@ -1238,6 +1238,8 @@ export interface MarkdownEditorProps {
   controlsHidden?: boolean;
   /** Whether the controls offer an Insert attachment action. */
   showAttachmentButton?: boolean;
+  /** Explanation shown on file capture when this host cannot keep attachments. */
+  attachmentCaptureUnavailable?: string;
   /** Escape with nothing open inside the editor: finish editing. */
   onEscape?: () => void;
   /** Recovery owner to explain independent Undo protection in attachment usage. */
@@ -1274,6 +1276,7 @@ export function MarkdownEditor({
   tabTools = false,
   controlsHidden = false,
   showAttachmentButton = true,
+  attachmentCaptureUnavailable,
   onEscape,
   recoveryOwner = label,
   attachmentTicketReference = null,
@@ -1285,6 +1288,7 @@ export function MarkdownEditor({
   // window; the editor only stops saying its content is protected.
   const recoveryError = useDraftRecoveryError();
   const statusLine = useStatusLine();
+  const offerAttachment = showAttachmentButton && !attachmentCaptureUnavailable;
   const [historyOwner] = useState(
     () => `undo:${recoveryOwner}:${crypto.randomUUID()}`,
   );
@@ -1569,6 +1573,10 @@ export function MarkdownEditor({
     point?: { x: number; y: number },
   ) {
     if (!sources.length || readOnly) return;
+    if (attachmentCaptureUnavailable) {
+      statusLine.show({ message: attachmentCaptureUnavailable });
+      return;
+    }
     if (point && Number.isFinite(point.x) && Number.isFinite(point.y)) {
       if (source) {
         const view = sourceEditor.current?.view;
@@ -1974,7 +1982,7 @@ export function MarkdownEditor({
         <DesktopIcon name="FileCodeCorner" />
       </IconButton>
     ));
-  const attach = !readOnly && showAttachmentButton && (
+  const attach = !readOnly && offerAttachment && (
     <IconButton
       type="button"
       label="Insert attachment"
@@ -2030,6 +2038,11 @@ export function MarkdownEditor({
       aria-label={label}
       onPasteCapture={(event) => {
         if (readOnly) return;
+        if (
+          attachmentCaptureUnavailable &&
+          event.clipboardData.getData("text/plain")
+        )
+          return;
         const screenshots = Array.from(event.clipboardData.items ?? [])
           .filter(
             (item) => item.kind === "file" && item.type.startsWith("image/"),
@@ -2210,7 +2223,7 @@ export function MarkdownEditor({
               <SessionFormatting
                 floating={chrome === "floating"}
                 tab={tabTools}
-                onAttach={showAttachmentButton ? beginAttachment : undefined}
+                onAttach={offerAttachment ? beginAttachment : undefined}
                 more={moreItems}
                 onMenuOpenChange={captureExport}
               />,
@@ -2371,7 +2384,7 @@ export function MarkdownEditor({
         />
       )}
       {markdownExport.element}
-      {dropFailure && (
+      {dropFailure && !attachmentCaptureUnavailable && (
         <Alert tone="error" size="compact" role="alert">
           <AlertDescription>{dropFailure}</AlertDescription>
         </Alert>
