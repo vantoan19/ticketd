@@ -288,6 +288,84 @@ fn a_ticket_moved_into_a_status_deleted_elsewhere_takes_the_default() {
     }
 }
 
+#[test]
+fn a_stranded_status_keeps_a_pending_ticket_type_removal() {
+    use std::io::Cursor;
+
+    let mut two = two();
+    two.add(0, "Drafting", Status::InProgress);
+    let reference = two.ticket(0, "Film the reel");
+    two.change(0, &reference, named("Drafting"));
+    two.settle(FIRST);
+    let id = two.devices.workspaces[0]
+        .show_ticket(&reference)
+        .unwrap()
+        .id;
+    let key = RemoteKey::new(RemoteKind::Ticket, &id);
+    let (_, untyped) = two.devices.desks.file(&key);
+    let mut typed = SyncRecord::parse(std::str::from_utf8(&untyped).unwrap()).unwrap();
+    typed.fields.insert(
+        "type".into(),
+        SyncValue::Text("00000000-0000-4000-8000-000000000001".into()),
+    );
+    let write_record = |two: &Two, key: &RemoteKey, record: &SyncRecord| {
+        let (version, _) = two.devices.desks.file(key);
+        two.devices
+            .remote
+            .write(
+                &two.devices.folder,
+                key,
+                &record.display_name(),
+                Some(&version),
+                &mut Cursor::new(record.to_markdown()),
+            )
+            .unwrap();
+    };
+    write_record(&two, &key, &typed);
+    two.settle(FIRST);
+
+    two.change(
+        0,
+        &reference,
+        TicketPatch {
+            title: Some("Film the opening".into()),
+            ..Default::default()
+        },
+    );
+    two.devices
+        .remote
+        .write_unseen_before_next_update(&key, &untyped);
+    two.devices.sync(0);
+
+    let status_id = two
+        .own(0)
+        .into_iter()
+        .find(|status| status.name == "Drafting")
+        .unwrap()
+        .id
+        .unwrap();
+    let status_key = RemoteKey::new(RemoteKind::ProjectStatus, &status_id);
+    let (_, content) = two.devices.desks.file(&status_key);
+    let mut trashed = SyncRecord::parse(std::str::from_utf8(&content).unwrap()).unwrap();
+    trashed
+        .fields
+        .insert("trashed".into(), SyncValue::Flag(true));
+    write_record(&two, &status_key, &trashed);
+
+    two.devices.sync(0);
+    assert_eq!(
+        two.shown(0, &reference),
+        is(Status::InProgress, "In progress")
+    );
+    let (_, content) = two.devices.desks.file(&key);
+    let published = SyncRecord::parse(std::str::from_utf8(&content).unwrap()).unwrap();
+    assert!(!published.fields.contains_key("type"));
+    assert_eq!(
+        published.fields["title"],
+        SyncValue::Text("Film the opening".into())
+    );
+}
+
 /// One desktop moves a ticket to another Project while the other puts it into a status of
 /// the Project it left.
 #[test]

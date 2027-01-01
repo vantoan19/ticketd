@@ -28,6 +28,8 @@ import { applyTokens, instantTokens, rootTokens } from "@/test/motion-tokens";
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => bridge);
 
+const SEND_BACK_LABEL = "Ask for a change · In progress";
+
 const review: Ticket = {
   id: "review",
   reference: "T-KQ1",
@@ -396,7 +398,7 @@ test("a delayed Undo reply leaves the newer review decision visible", async () =
     { target: { value: "Feedback for the new review." } },
   );
   fireEvent.click(
-    reviewCard.getByRole("button", { name: /^Ask for a change/ }),
+    await reviewCard.findByRole("button", { name: SEND_BACK_LABEL }),
   );
   await screen.findByRole("region", { name: "Change requested" });
   holdRefresh = true;
@@ -1506,7 +1508,9 @@ test("Ask for a change keeps its draft after Escape and reopening, then sends an
   });
   expect(document.activeElement).toBe(field);
   expect(field.getAttribute("placeholder")).toBe("What needs to change?");
-  expect(screen.getByText("Moves the ticket to In progress")).toBeTruthy();
+  expect(
+    await screen.findByText("Moves the ticket to In progress"),
+  ).toBeTruthy();
   fireEvent.change(field, { target: { value: "Handle a narrow window." } });
   fireEvent.keyDown(field, { key: "Escape" });
   const sendBack = screen.getByRole("button", { name: /^Ask for a change/ });
@@ -1523,6 +1527,7 @@ test("Ask for a change keeps its draft after Escape and reopening, then sends an
     name: "What needs to change?",
   });
   expect(reopened.value).toBe("Handle a narrow window.");
+  await screen.findByRole("button", { name: SEND_BACK_LABEL });
   fireEvent.keyDown(reopened, {
     key: "Enter",
     [isMacPlatform() ? "metaKey" : "ctrlKey"]: true,
@@ -1572,6 +1577,7 @@ test("Next to review keeps focus when motion resumes after a keyboard Ask for a 
       name: "What needs to change?",
     });
     fireEvent.change(field, { target: { value: "Please verify the retry." } });
+    await screen.findByRole("button", { name: SEND_BACK_LABEL });
     fireEvent.keyDown(field, {
       key: "Enter",
       [isMacPlatform() ? "metaKey" : "ctrlKey"]: true,
@@ -1599,7 +1605,7 @@ test("a failed Ask for a change keeps the draft and Retry repeats the same write
     name: "What needs to change?",
   });
   fireEvent.change(field, { target: { value: "Add one more example." } });
-  fireEvent.click(screen.getByRole("button", { name: /^Ask for a change/ }));
+  fireEvent.click(await screen.findByRole("button", { name: SEND_BACK_LABEL }));
   const retry = await screen.findByRole("button", { name: "Retry" });
   expect(field.value).toBe("Add one more example.");
   writeFailure = null;
@@ -1634,7 +1640,7 @@ test("Retry keeps the original review queue when a committed Ask for a change no
   );
   const field = screen.getByRole("textbox", { name: "What needs to change?" });
   fireEvent.change(field, { target: { value: "Add one more example." } });
-  fireEvent.click(screen.getByRole("button", { name: /^Ask for a change/ }));
+  fireEvent.click(await screen.findByRole("button", { name: SEND_BACK_LABEL }));
   const retry = await screen.findByRole("button", { name: "Retry" });
   fireEvent.change(field, { target: { value: "Add one more example. " } });
   fireEvent.click(retry);
@@ -1661,7 +1667,7 @@ test("Retry sends the edited Ask for a change draft with a new request ID", asyn
   );
   const field = screen.getByRole("textbox", { name: "What needs to change?" });
   fireEvent.change(field, { target: { value: "First reason" } });
-  fireEvent.click(screen.getByRole("button", { name: /^Ask for a change/ }));
+  fireEvent.click(await screen.findByRole("button", { name: SEND_BACK_LABEL }));
   const retry = await screen.findByRole("button", { name: "Retry" });
   fireEvent.change(field, { target: { value: "Revised reason" } });
 
@@ -1689,7 +1695,7 @@ test("Retry does not send the older saved Ask for a change note when the edited 
     name: "What needs to change?",
   });
   fireEvent.change(field, { target: { value: "First reason" } });
-  fireEvent.click(screen.getByRole("button", { name: /^Ask for a change/ }));
+  fireEvent.click(await screen.findByRole("button", { name: SEND_BACK_LABEL }));
   const retry = await screen.findByRole("button", { name: "Retry" });
 
   const storage = vi
@@ -1734,8 +1740,9 @@ test("Ask for a change refreshes a ticket that left review without posting its d
     name: "What needs to change?",
   });
   fireEvent.change(field, { target: { value: "Use a shorter title." } });
+  const submit = await screen.findByRole("button", { name: SEND_BACK_LABEL });
   ticket = { ...ticket, status: "In progress" };
-  fireEvent.click(screen.getByRole("button", { name: /^Ask for a change/ }));
+  fireEvent.click(submit);
   const latest = await screen.findByRole("region", { name: "Latest update" });
   expect(within(latest).getByText("Implemented the rail.")).toBeTruthy();
   expect(screen.queryByRole("region", { name: "Change requested" })).toBeNull();
@@ -1745,18 +1752,17 @@ test.each(["Move to Done", "Ask for a change"])(
   "%s does not decide a newer review the person did not see",
   async (action) => {
     open();
-    const button = await screen.findByRole("button", { name: action });
+    let button = await screen.findByRole("button", { name: action });
     if (action === "Ask for a change") {
       fireEvent.click(button);
       fireEvent.change(
         screen.getByRole("textbox", { name: "What needs to change?" }),
         { target: { value: "A change requested in the earlier review." } },
       );
+      button = await screen.findByRole("button", { name: SEND_BACK_LABEL });
     }
     ticket = { ...ticket, title: "A new review", status_history_number: 10 };
-    fireEvent.click(
-      screen.getByRole("button", { name: new RegExp(`^${action}`) }),
-    );
+    fireEvent.click(button);
 
     expect(await screen.findByText(/It changed elsewhere/)).toBeTruthy();
     expect(ticket.status).toBe("In review");
@@ -1781,7 +1787,7 @@ test("a saved Ask for a change note can be submitted in a new review with a new 
       name: "What needs to change?",
     }).value,
   ).toBe(brief);
-  fireEvent.click(screen.getByRole("button", { name: /^Ask for a change/ }));
+  fireEvent.click(await screen.findByRole("button", { name: SEND_BACK_LABEL }));
   await screen.findByRole("region", { name: "Change requested" });
   const write = bridge.invoke.mock.calls.find(
     ([command]) => command === "send_back",
@@ -1814,7 +1820,7 @@ test("Retry does not show an older Ask for a change as a decision in the current
     screen.getByRole("textbox", { name: "What needs to change?" }),
     { target: { value: "Feedback for the previous review." } },
   );
-  fireEvent.click(screen.getByRole("button", { name: /^Ask for a change/ }));
+  fireEvent.click(await screen.findByRole("button", { name: SEND_BACK_LABEL }));
   fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
   expect(await screen.findByText(/It changed elsewhere/)).toBeTruthy();
   const writes = bridge.invoke.mock.calls.filter(
@@ -1929,7 +1935,7 @@ test("Ask for a change retries a failed Chat handoff without writing the review 
       target: { value: "Handle a narrow window." },
     },
   );
-  fireEvent.click(screen.getByRole("button", { name: /^Ask for a change/ }));
+  fireEvent.click(await screen.findByRole("button", { name: SEND_BACK_LABEL }));
 
   const card = within(
     await screen.findByRole("region", { name: "Change requested" }),
@@ -1985,7 +1991,7 @@ test("Undo restores the review when Chat delivery cannot be confirmed", async ()
     screen.getByRole("textbox", { name: "What needs to change?" }),
     { target: { value: "Handle a narrow window." } },
   );
-  fireEvent.click(screen.getByRole("button", { name: /^Ask for a change/ }));
+  fireEvent.click(await screen.findByRole("button", { name: SEND_BACK_LABEL }));
   fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
 
   expect(
