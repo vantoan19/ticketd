@@ -1652,7 +1652,8 @@ impl Workspace {
         artifact_id: &str,
         version_id: &str,
     ) -> Result<Vec<DesignScreen>, Error> {
-        Ok(match self.artifact_design(artifact_id, Some(version_id))? {
+        let version = self.artifact(artifact_id, Some(version_id))?.version;
+        Ok(match self.design_or_page(&version) {
             ArtifactDesignStatus::Ready { design } => design.screens,
             _ => Vec::new(),
         })
