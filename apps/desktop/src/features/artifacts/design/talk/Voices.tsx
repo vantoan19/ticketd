@@ -1,4 +1,5 @@
 /** Your words at the right, an Agent's at the left with name and mark. */
+import { RunningTime } from "../../writing/RunningTime";
 import type { ReactNode } from "react";
 import {
   DesktopIcon,
@@ -42,6 +43,7 @@ export function Theirs({
   onOpen,
   children,
   doing,
+  since,
 }: {
   by: string;
   agentId?: string | null;
@@ -52,6 +54,8 @@ export function Theirs({
   children?: ReactNode;
   /** What it is doing now, while it works. */
   doing?: string | undefined;
+  /** When that began: how long it has run is said at the right. */
+  since?: string | null | undefined;
 }) {
   const agents = useAgents(!!agentId);
   const agent = agents?.find((each) => each.id === agentId);
@@ -81,6 +85,12 @@ export function Theirs({
           </>
         )}
         {at && !doing && <Time value={at} format="compact" />}
+        {doing && since && (
+          // Read once with the words, not every second.
+          <span aria-hidden="true">
+            <RunningTime since={since} />
+          </span>
+        )}
       </div>
       {children}
     </div>

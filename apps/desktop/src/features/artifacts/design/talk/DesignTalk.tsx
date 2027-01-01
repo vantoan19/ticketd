@@ -215,6 +215,18 @@ function Conversation({
     measure();
   }, [versionId, page, loaded, loadOlder, measure]);
 
+  // The field below grows and shrinks: who reads the end keeps reading it.
+  useLayoutEffect(() => {
+    const element = scroll.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (place.current.atEnd) element.scrollTop = element.scrollHeight;
+    });
+    observer.observe(element);
+    if (element.firstElementChild) observer.observe(element.firstElementChild);
+    return () => observer.disconnect();
+  }, []);
+
   // A pin opened on the canvas brings its words into sight.
   useLayoutEffect(() => {
     if (!current) return;

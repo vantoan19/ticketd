@@ -101,9 +101,10 @@ function Answer({
         agentId={answer.agent_id}
         harness={answer.harness}
         doing={now?.words ?? "is working"}
+        since={now?.since}
         onOpen={open}
       >
-        {now && (
+        {now?.stop && (
           <div className="talk-answers">
             <Button
               type="button"
@@ -130,9 +131,9 @@ function Answer({
       at={null}
       onOpen={open}
     >
-      {(text || replies.length > 0) && (
+      {/* Said about a comment stands by its pin, and over the rest. */}
+      {replies.length > 0 && (
         <div className="talk-words">
-          {text && <Words chatId={message.chat_id} source={text} />}
           {replies.map((pin) => (
             <p className="talk-on" key={pin.discussion_id}>
               {(message.pins.length > 1 || text) && <Sign pin={pin} />}
@@ -141,7 +142,17 @@ function Answer({
           ))}
         </div>
       )}
+      {text && !replies.length && (
+        <div className="talk-words">
+          <Words chatId={message.chat_id} source={text} />
+        </div>
+      )}
       {change && <Shots change={change} pins={message.pins} />}
+      {text && replies.length > 0 && (
+        <div className="talk-words">
+          <Words chatId={message.chat_id} source={text} />
+        </div>
+      )}
       {question && <Question question={question} current={current} />}
     </Theirs>
   );

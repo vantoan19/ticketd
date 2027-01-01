@@ -33,6 +33,17 @@
   border: 1px solid var(--hairline);
   box-shadow: none;
 }
+/* The column is narrow: your words get their own row, over who answers. */
+.design-talk .design-field-row {
+  flex-wrap: wrap;
+}
+.design-talk .design-field-row textarea {
+  flex: 1 0 100%;
+  order: -1;
+}
+.design-talk .design-field-row > [data-field-send] {
+  margin-left: auto;
+}
 .design-talk
   .discussion-foot:not(:has(.design-field-host > *, .artifact-discussion-old)) {
   display: none;
@@ -130,7 +141,8 @@ button.talk-chapter:is(:hover, [aria-current]) {
   gap: 6px;
   max-width: 86%;
   padding: 8px 12px;
-  border-radius: 12px 12px 4px 12px;
+  border-radius: var(--radius-panel) var(--radius-panel) var(--radius-segment)
+    var(--radius-panel);
   background: var(--accent);
   color: var(--foreground);
   font-size: var(--text-row);
@@ -205,7 +217,7 @@ button.talk-chapter:is(:hover, [aria-current]) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.talk-by > time {
+.talk-by > :is(time, [aria-hidden]:not(.talk-spin)) {
   flex: none;
   margin-left: auto;
   font-variant-numeric: tabular-nums;
@@ -216,12 +228,7 @@ button.talk-chapter:is(:hover, [aria-current]) {
   border: 1.5px solid var(--border);
   border-top-color: var(--foreground);
   border-radius: 50%;
-  animation: talk-spin 0.9s linear infinite;
-}
-@keyframes talk-spin {
-  to {
-    rotate: 1turn;
-  }
+  animation: var(--animate-spin);
 }
 .talk-face {
   position: absolute;
@@ -385,7 +392,7 @@ button.talk-chapter:is(:hover, [aria-current]) {
   display: block;
   height: calc(434px * var(--s));
   overflow: hidden;
-  border-radius: 6px;
+  border-radius: var(--radius-segment);
   background: var(--card);
   box-shadow: 0 0 0 1px var(--sheet-ring);
 }

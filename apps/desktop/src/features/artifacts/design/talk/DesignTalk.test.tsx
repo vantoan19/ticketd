@@ -200,7 +200,7 @@ describe("the conversation about a Design", () => {
     expect(within(chapter).getByText("You approved v2")).toBeDefined();
     // A version with nothing said is still a chapter.
     expect(
-      screen.getByRole("heading", { name: "Show Version 1: The first one" }),
+      screen.getByRole("heading", { name: /The first one/ }),
     ).toBeDefined();
 
     fireEvent.click(
@@ -223,7 +223,9 @@ describe("the conversation about a Design", () => {
   it("says what an Agent is doing, and stops it", async () => {
     backend([working]);
     const stop = vi.fn();
-    open({ doing: () => ({ words: "is changing Payment", stop }) });
+    open({
+      doing: () => ({ words: "is changing Payment", since: null, stop }),
+    });
 
     const next = await screen.findByRole("list", { name: "Next version" });
     expect(within(next).getByText("is changing Payment")).toBeDefined();

@@ -13,6 +13,7 @@ import { keepDesignPlace, type DesignLastPlace } from "../last-place";
 import { PreviewDiscussionContext, type AtWork } from "../preview-discussion";
 import { DesignBoard, type DesignBoardProps } from "./canvas/DesignBoard";
 import { PicturePaneContext } from "./canvas/picture-pane";
+import { BesideChatContext } from "./comments/beside";
 import { CommentsContext } from "./comments/context";
 import { HandContext } from "./hand/context";
 import { useHand } from "./hand/use-hand";
@@ -361,6 +362,9 @@ function Viewed({
 function ReportWork({ report }: { report: (atWork: AtWork) => void }) {
   const work = useContext(WorkContext);
   const actions = useActions(work);
+  const comments = useContext(CommentsContext);
+  const inChat = !!useContext(BesideChatContext);
+  const fieldStops = inChat ? undefined : comments?.send.working?.chat_id;
   const jobs = (work?.jobs ?? []).filter((job) => busy(phaseOf(job)));
   const atWork = new Map(
     jobs.map((job) => [
@@ -370,12 +374,14 @@ function ReportWork({ report }: { report: (atWork: AtWork) => void }) {
           phaseOf(job) === "asks"
             ? "needs you"
             : `is changing ${about(job, work!.titles)}`,
-        stop: () => void actions.stop(job),
+        since: job.since,
+        stop:
+          job.chat_id === fieldStops ? undefined : () => void actions.stop(job),
       },
     ]),
   );
   const key = JSON.stringify(
-    [...atWork].map(([chat, each]) => [chat, each.words]),
+    [...atWork].map(([chat, each]) => [chat, each.words, !!each.stop]),
   );
   const told = useRef("");
   useEffect(() => {

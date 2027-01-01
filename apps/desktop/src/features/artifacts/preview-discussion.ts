@@ -1,6 +1,7 @@
 /** What the open discussion draws on the preview, and what it learns about it. */
 import { createContext, type ReactNode } from "react";
 import type { DesignQuestion } from "@/lib/api/design-questions";
+import type { WorkJob } from "./design/work/context";
 import type { HtmlPlacing } from "@/features/attachments/HtmlStage";
 import type { PdfPlacing } from "@/features/attachments/PdfStage";
 import type { MediaPlacing } from "@/features/discussions/media-player";
@@ -54,7 +55,15 @@ export type PreviewFacts = {
 };
 
 /** What an Agent does now, by the Chat it does it in. */
-export type AtWork = ReadonlyMap<string, { words: string; stop: () => void }>;
+export type AtWork = ReadonlyMap<
+  string,
+  {
+    words: string;
+    since: WorkJob["since"];
+    /** Absent where the field under the conversation has Stop itself. */
+    stop: (() => void) | undefined;
+  }
+>;
 
 export type Answerer = (
   question: DesignQuestion,
