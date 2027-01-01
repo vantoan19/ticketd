@@ -73,6 +73,7 @@ export function TagConversionOffer({
   fallbackFocus: () => HTMLElement | null;
 }) {
   const reviewButton = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
   const [group, setGroup] = useState<string | null>(null);
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -81,7 +82,7 @@ export function TagConversionOffer({
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [moves, setMoves] = useState<StatusMoves>({});
   const [changed, setChanged] = useState(false);
-  const vocabulary = useRead(ticketTagVocabularyRead, group ? null : skip).value;
+  const vocabulary = useRead(ticketTagVocabularyRead, open ? null : skip).value;
   const rows = preview?.tag_conversion?.tags ?? [];
   const decisions = rows.map((row) => edits[row.tag_id] ?? row.decision);
   const choices = rows.flatMap((row, index) => {
@@ -122,6 +123,7 @@ export function TagConversionOffer({
 
   function loadReview(nextGroup: string) {
     setGroup(nextGroup);
+    setOpen(true);
     setPreview(null);
     setChanged(false);
     return run("review the Type tags", async () => {
@@ -166,7 +168,7 @@ export function TagConversionOffer({
         showReview(answer, true);
         return;
       }
-      setGroup(null);
+      setOpen(false);
       onApplied(answer, count);
     });
   }
@@ -187,13 +189,13 @@ export function TagConversionOffer({
         <Alert presentation="callout" role="status" className="tag-conversion-offer">
           <div className="tag-conversion-offer-layout">
             <Tag size={16} />
-            <AlertDescription>
+            <p className="tag-conversion-offer-text">
               Your tag group <strong>{offer.group_name}</strong> already sorts{" "}
               {plural(offer.ticket_count, "ticket")}.{" "}
               {offer.tag_count === 1
                 ? "Its tag can become a ticket type."
                 : `Its ${offer.tag_count} tags can become ticket types.`}
-            </AlertDescription>
+            </p>
             <Button ref={reviewButton} size="sm" variant="outline" onClick={() => void loadReview(offer.group_name)}>
               Review…
             </Button>
@@ -202,16 +204,13 @@ export function TagConversionOffer({
       )}
       {group && (
         <DialogShell
-          open
-          onOpenChange={(open) => {
-            if (!open) setGroup(null);
-          }}
+          open={open}
+          onOpenChange={setOpen}
           resolveReturnFocus={() => reviewButton.current ?? fallbackFocus()}
           title={`Turn your ${group} tags into ticket types?`}
           primaryLabel={preview ? (rows.length ? submitLabel : null) : failure ? "Retry review" : "Review…"}
           blockedReason={blockedReason}
           busy={busy}
-          showClose={false}
           onSubmit={submit}
           error={failure && <FailureAlert failure={failure} size="compact" />}
         >
@@ -327,7 +326,7 @@ function ConversionRow({
           }}
         >
           <SelectTrigger size="compact" className="w-full" aria-label={`${row.name} becomes`}>
-            <SelectValue placeholder="Choose…" />
+            <SelectValue placeholder={<><TagChoiceIcon size="small" color="orange" />Choose…</>} />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="new_type">New ticket type</SelectItem>

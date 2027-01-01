@@ -1,5 +1,12 @@
-.tag-conversion-offer {
-  margin-block-end: 16px;
+.tag-conversion-offer[data-slot="alert"] {
+  margin-block: -8px 16px;
+  padding: 10px 12px 10px 14px;
+}
+
+.tag-conversion-offer-text {
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 
 .tag-conversion-offer-layout {
