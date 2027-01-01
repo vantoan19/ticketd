@@ -1207,6 +1207,10 @@ fn set_assignment(
         .map_or((previous, previous.step.as_deref()), |move_| {
             (&move_.destination, move_.source_status.as_deref())
         });
+    if destination.kind != previous.kind {
+        let ticket = crate::read_ticket(connection, &assignment.reference)?;
+        crate::source::guard_change(connection, &ticket, None, None, destination.kind)?;
+    }
     placement::write(
         connection,
         &assignment,
