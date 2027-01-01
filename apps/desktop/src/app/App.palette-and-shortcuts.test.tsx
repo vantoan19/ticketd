@@ -800,8 +800,13 @@ test.each([
     "p",
     "Project",
     "Next project",
-    "change_ticket",
-    { patch: { project_id: "project-next" } },
+    "change_tickets",
+    {
+      request: {
+        tickets: ["T-FV1"],
+        to: { kind: "project", id: "project-next" },
+      },
+    },
   ],
   ["l", "Plan", "Next Plan", "set_plan", { plan: "plan-next" }],
   ["t", "Tags", "polish", "add_tag", { tag: "polish" }],
@@ -816,6 +821,14 @@ test.each([
     bridge.invoke.mockImplementation(
       (name: string, args?: { reference?: string; id?: string }) => {
         if (name === "find_tickets") return [current];
+        if (name === "change_tickets")
+          return {
+            kind: "applied",
+            change: "project-move",
+            tickets: [{ ...current, project_id: "project-next" }],
+          };
+        if (name === "undo_change_tickets")
+          return { tickets: [current], skipped_tickets: [] };
         if (
           name === "show_ticket" ||
           name === "change_ticket" ||
@@ -862,17 +875,30 @@ test.each([
     const undo = await screen.findByRole("button", { name: "Undo" });
     expect(bridge.invoke).toHaveBeenCalledWith(
       command,
-      expect.objectContaining({ reference: "T-FV1", ...expected }),
+      expect.objectContaining(
+        command === "change_tickets"
+          ? { requestId: expect.any(String), ...expected }
+          : { reference: "T-FV1", ...expected },
+      ),
     );
     bridge.invoke.mockClear();
     fireEvent.click(undo);
-    const undoCommand = command === "add_tag" ? "remove_tag" : command;
-    await vi.waitFor(() =>
-      expect(bridge.invoke).toHaveBeenCalledWith(
-        undoCommand,
-        expect.objectContaining({ reference: "T-FV1" }),
-      ),
-    );
+    if (command === "change_tickets") {
+      await vi.waitFor(() =>
+        expect(bridge.invoke).toHaveBeenCalledWith("undo_change_tickets", {
+          requestId: expect.any(String),
+          change: "project-move",
+        }),
+      );
+    } else {
+      const undoCommand = command === "add_tag" ? "remove_tag" : command;
+      await vi.waitFor(() =>
+        expect(bridge.invoke).toHaveBeenCalledWith(
+          undoCommand,
+          expect.objectContaining({ reference: "T-FV1" }),
+        ),
+      );
+    }
   },
 );
 
@@ -1992,8 +2018,13 @@ test.each([
     "Project",
     "Project",
     "Next project",
-    "change_ticket",
-    { patch: { project_id: "project-next" } },
+    "change_tickets",
+    {
+      request: {
+        tickets: ["T-FV1"],
+        to: { kind: "project", id: "project-next" },
+      },
+    },
   ],
   ["Plan", "Plan", "Next Plan", "set_plan", { plan: "plan-next" }],
   ["Tags", "Tags", "polish", "add_tag", { tag: "polish" }],
@@ -2007,6 +2038,12 @@ test.each([
     });
     bridge.invoke.mockImplementation((name: string, args?: object) => {
       if (name === "find_tickets") return [current];
+      if (name === "change_tickets")
+        return {
+          kind: "applied",
+          change: "project-move",
+          tickets: [{ ...current, project_id: "project-next" }],
+        };
       if (
         ["show_ticket", "change_ticket", "set_plan", "add_tag"].includes(name)
       )
@@ -2054,7 +2091,11 @@ test.each([
     await vi.waitFor(() =>
       expect(bridge.invoke).toHaveBeenCalledWith(
         command,
-        expect.objectContaining({ reference: "T-FV1", ...expected }),
+        expect.objectContaining(
+          command === "change_tickets"
+            ? { requestId: expect.any(String), ...expected }
+            : { reference: "T-FV1", ...expected },
+        ),
       ),
     );
     expect(await screen.findByRole("button", { name: "Undo" })).toBeTruthy();
@@ -2423,7 +2464,7 @@ test.each(["project", "Plan"])(
         command: string,
         args?: {
           reference?: string;
-          patch?: { project_id?: string };
+          request?: { to: { id: string | null } };
           plan?: string;
         },
       ) => {
@@ -2450,11 +2491,17 @@ test.each(["project", "Plan"])(
           ];
         if (command === "count_tickets")
           return counted({ todo: included ? 1 : 0 });
-        if (command === "change_ticket" || command === "set_plan") {
-          current =
-            property === "project"
-              ? { ...current, project_id: args?.patch?.project_id ?? null }
-              : { ...current, plan_id: args?.plan ?? null };
+        if (command === "change_tickets") {
+          current = { ...current, project_id: args?.request?.to.id ?? null };
+          included = false;
+          return {
+            kind: "applied",
+            change: "project-move",
+            tickets: [current],
+          };
+        }
+        if (command === "set_plan") {
+          current = { ...current, plan_id: args?.plan ?? null };
           included = false;
           return current;
         }

@@ -3,7 +3,8 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { TestReads } from "@/lib/workspace-reads/testing";
-import { TicketMoveReview, useTicketMoveController } from "./TicketMoveReview";
+import { TicketMoveReview } from "./TicketMoveReview";
+import { useTicketMoveController } from "./ticket-move-controller";
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));

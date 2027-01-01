@@ -552,6 +552,7 @@ test("the type picker previews fields while keeping the sample ticket's values",
     description: "",
     instructions: "",
     agent_id: null,
+    workflow_id: null,
   };
   typeTags = [];
   groups = [];

@@ -150,6 +150,59 @@ fn check_ignored<'a>(
     Ok(git.stdout)
 }
 
+/// Windows Git can treat a junction as a directory. Only let its worktree
+/// status inspect a checkout when every junction is under an ignored
+/// directory that Git can prune and nothing tracked passes through it.
+#[cfg(windows)]
+pub(super) fn junctions_are_ignored(
+    root: &Path,
+    junctions: &[std::path::PathBuf],
+) -> io::Result<bool> {
+    let mut parents = Vec::with_capacity(junctions.len());
+    let mut names = Vec::with_capacity(junctions.len());
+    for junction in junctions {
+        let Some(name) = git_path(junction) else {
+            return Ok(false);
+        };
+        names.push(name.into_owned());
+        let chain = junction
+            .ancestors()
+            .skip(1)
+            .take_while(|parent| !parent.as_os_str().is_empty())
+            .map(|parent| git_path(parent).map(Cow::into_owned))
+            .collect::<Option<Vec<_>>>();
+        let Some(chain) = chain else {
+            return Ok(false);
+        };
+        parents.push(chain);
+    }
+    let candidates: HashSet<_> = parents.iter().flatten().map(Vec::as_slice).collect();
+    let stdout = check_ignored(root, candidates)?;
+    let ignored: HashSet<_> = nul_paths(&stdout)
+        .filter_map(|path| path.strip_prefix(b"./"))
+        .collect();
+    if !parents.iter().all(|chain| {
+        chain
+            .iter()
+            .any(|parent| ignored.contains(parent.as_slice()))
+    }) {
+        return Ok(false);
+    }
+
+    let tracked = TrackedPaths::read(root)?;
+    Ok(names.iter_mut().all(|junction| {
+        if tracked.ignore_case {
+            junction.make_ascii_lowercase();
+        }
+        !nul_paths(&tracked.raw).any(|path| {
+            path == junction.as_slice()
+                || path
+                    .strip_prefix(junction.as_slice())
+                    .is_some_and(|rest| rest.starts_with(b"/"))
+        })
+    }))
+}
+
 fn ancestor_dirs(path: &[u8]) -> impl Iterator<Item = &[u8]> {
     path.iter()
         .enumerate()

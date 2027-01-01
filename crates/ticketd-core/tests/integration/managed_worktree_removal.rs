@@ -479,7 +479,7 @@ fn removal_recovers_after_git_succeeds_before_the_receipt_is_saved() {
     );
 }
 
-fn removal_fixture(temp: &TempDir) -> (Workspace, std::path::PathBuf, ManagedWorktree) {
+pub(super) fn removal_fixture(temp: &TempDir) -> (Workspace, std::path::PathBuf, ManagedWorktree) {
     let source = temp.path().join("removal-source");
     repository(&source);
     let mut workspace = Workspace::open(temp.path().join("removal.sqlite3")).unwrap();
@@ -1408,11 +1408,15 @@ fn existing_worktree_ownership_follows_the_original_chat_after_upgrade() {
     let legacy = rusqlite::Connection::open(&db).unwrap();
     legacy
         .execute_batch(
-            "DROP INDEX managed_worktrees_single_owner;
+            "DROP INDEX managed_worktrees_storage_inventory;
+         DROP INDEX chats_storage_managed_folder;
+         DROP TABLE disk_storage_measurements;
+         DROP INDEX managed_worktrees_single_owner;
          ALTER TABLE managed_worktrees DROP COLUMN owner_id;
          ALTER TABLE managed_worktrees DROP COLUMN owner_kind;
          ALTER TABLE managed_worktrees DROP COLUMN owner_root;
-         DELETE FROM workspace_migrations WHERE id = 'managed-worktrees-owners';",
+         DELETE FROM workspace_migrations
+           WHERE id IN ('managed-worktrees-owners', 'disk-storage-inventory');",
         )
         .unwrap();
     drop(legacy);
@@ -1429,6 +1433,15 @@ fn existing_worktree_ownership_follows_the_original_chat_after_upgrade() {
     assert_eq!(
         upgraded.managed_worktrees().unwrap(),
         std::slice::from_ref(&checkout)
+    );
+    let inventory = upgraded.storage().unwrap();
+    assert_eq!(
+        inventory.rows[0].item,
+        ticketd_core::StorageItem::Worktree(checkout.id)
+    );
+    assert_eq!(
+        Some(inventory.rows[0].owner.as_str()),
+        chat.title.as_deref()
     );
     assert_eq!(git(&checkout.path, &["rev-parse", "HEAD"]), commit);
 }

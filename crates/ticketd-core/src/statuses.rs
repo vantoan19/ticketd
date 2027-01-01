@@ -235,9 +235,11 @@ pub(crate) fn hydrate_refs(
     hydrate_typed_refs(connection, &pairs)
 }
 
+type TypedStatusKey<'a> = (Option<&'a str>, Option<&'a str>, Status, Option<&'a str>);
+
 pub(crate) fn hydrate_typed_refs(
     connection: &Connection,
-    items: &[(Option<&str>, Option<&str>, Status, Option<&str>)],
+    items: &[TypedStatusKey<'_>],
 ) -> Result<Vec<Option<ProjectStatusRef>>, Error> {
     if items.is_empty() {
         return Ok(Vec::new());
