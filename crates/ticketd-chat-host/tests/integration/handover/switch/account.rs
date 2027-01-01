@@ -202,3 +202,54 @@ async fn returning_to_system_codex_under_another_login_starts_a_fresh_guest() {
     );
     assert_eq!(h.codex.opens().last().unwrap().session, SessionStart::New);
 }
+
+#[tokio::test(start_paused = true)]
+async fn waiting_handoff_to_claude_holds_for_a_changed_or_missing_identity() {
+    for next in [Some("claude-a"), Some("claude-b"), None] {
+        let h = Three::new("codex");
+        h.claude.set_usage_identity(Some("claude-a"));
+        h.f.send("Finish the current task.").await;
+        let running = h.takes("codex").await;
+        let request = opening(
+            &h,
+            HandoverTo {
+                harness: Some("claude-code".into()),
+                ..HandoverTo::default()
+            },
+            HandoverTiming::AfterTurn,
+        );
+        let row = h.f.host.send_handover(request.clone()).await.unwrap();
+        assert_eq!(row.phase, HandoverPhase::Waiting);
+        h.claude.set_usage_identity(next);
+        assert_eq!(h.f.host.send_handover(request).await.unwrap().id, row.id);
+        h.ends("codex", running).await;
+        h.f.host.check_handover(&h.f.chat).await.unwrap();
+        settle(&h.f.host).await;
+
+        if next == Some("claude-a") {
+            assert_eq!(submissions(&h.claude).len(), 1);
+            continue;
+        }
+        assert!(submissions(&h.claude).is_empty());
+        assert_eq!(
+            h.f.core().chat_handover(&row.id).unwrap().waits,
+            Some(HandoverWait::Changed)
+        );
+        if next.is_none() {
+            h.f.host.start_handover(&row.id).await.unwrap();
+            h.f.host.check_handover(&h.f.chat).await.unwrap();
+            settle(&h.f.host).await;
+            assert!(submissions(&h.claude).is_empty());
+            assert_eq!(
+                h.f.core().chat_handover(&row.id).unwrap().waits,
+                Some(HandoverWait::Changed)
+            );
+        }
+
+        h.claude.set_usage_identity(Some("claude-b"));
+        h.f.host.start_handover(&row.id).await.unwrap();
+        h.f.host.check_handover(&h.f.chat).await.unwrap();
+        settle(&h.f.host).await;
+        assert_eq!(submissions(&h.claude).len(), 1);
+    }
+}
