@@ -20,6 +20,8 @@ export type OpenBox = {
   start: DraftStart;
   /** Why a change is asked for here and cannot be written in place. */
   why?: string;
+  /** Opened from elsewhere, so the canvas goes to its screen. */
+  travel?: boolean;
 };
 
 export type CanvasComments = {
@@ -39,7 +41,7 @@ export type CanvasComments = {
   /** Reads what waits again. */
   reload: () => void;
   /** Opens what a pin stands for: a comment that waits, or what was said. */
-  openPin: (discussionId: string) => void;
+  openPin: (discussionId: string, travel?: boolean) => void;
   /** The comments behind one pin, while their list is open. */
   listing: { items: PinItem[]; name: string | null } | null;
   list: (items: PinItem[]) => void;

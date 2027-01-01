@@ -59,7 +59,9 @@ export function useQuestionLine() {
       }
     >
       <span className="sr-only">{question.asked_by} asks: </span>
-      {linked(question, screen, () => comments.openPin(question.discussion_id))}
+      {linked(question, screen, () =>
+        comments.openPin(question.discussion_id, true),
+      )}
     </FieldLine>
   );
 }

@@ -1,6 +1,7 @@
 /** The open box and the outline of its part, on the canvas in canvas units. */
 import {
   memo,
+  useRef,
   useContext,
   useEffect,
   useState,
@@ -10,6 +11,7 @@ import { createPortal } from "react-dom";
 import { useBackLayer } from "@/lib/back-layers";
 import { designWaiting } from "@/lib/api/design-waiting";
 import type { PlacedScreen } from "../canvas/arrange";
+import { CanvasContext } from "../canvas/canvas-context";
 import { CommentBox } from "./CommentBox";
 import { CommentsContext, type CanvasComments, type OpenBox } from "./context";
 import { PartOutline } from "./PartOutline";
@@ -47,6 +49,12 @@ function Box({
   const small = useSmallWindow();
   const { close, send } = comments;
   useBackLayer(true, close);
+  // A box opened from the line takes the canvas to its screen.
+  const goTo = useRef(useContext(CanvasContext)?.open);
+  const target = open.travel ? open.destination.id : null;
+  useEffect(() => {
+    if (target) goTo.current?.(target);
+  }, [target]);
   // A press anywhere else on the canvas closes the box; its words wait.
   useEffect(() => {
     const press = (event: PointerEvent) => {

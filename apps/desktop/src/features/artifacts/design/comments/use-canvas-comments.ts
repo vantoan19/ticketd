@@ -166,7 +166,12 @@ export function useCanvasComments({
   );
 
   const openAt = useCallback(
-    (place: DesignPlace, start: OpenBox["start"], thread?: string) => {
+    (
+      place: DesignPlace,
+      start: OpenBox["start"],
+      thread?: string,
+      travel?: boolean,
+    ) => {
       const destination = destinations?.get(placeDestination(place));
       if (!destination) return;
       setRemoved(null);
@@ -177,6 +182,7 @@ export function useCanvasComments({
         place,
         start,
         ...(thread && { thread }),
+        ...(travel && { travel }),
       });
     },
     [destinations],
@@ -200,7 +206,7 @@ export function useCanvasComments({
   );
   const close = useCallback(() => setOpen(null), []);
   const unlist = useCallback(() => setListing(null), []);
-  const openPin = (id: string) => {
+  const openPin = (id: string, travel?: boolean) => {
     const mine = waiting.find((each) => each.discussion_id === id);
     if (mine && !mine.reply) return show(mine);
     const pin = marks?.pins.find(
@@ -221,6 +227,7 @@ export function useCanvasComments({
         ...(mine && { revision: mine.revision }),
       },
       id,
+      travel,
     );
   };
   const list = (items: PinItem[]) => {
