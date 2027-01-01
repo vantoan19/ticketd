@@ -13,7 +13,9 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 use serde::{Deserialize, Serialize};
 
 use super::{Sent, sent_rows, states, work::turn_of};
-use crate::chats::addressing::{continued_turns, final_words, turns_answering};
+use crate::chats::addressing::{
+    ParticipantKey, continued_turns, final_words, turns_answering,
+};
 use crate::format::{Storage, named::Migration};
 use crate::{
     AgentRequestState, ArtifactType, ChatTurnState, DesignQuestion, Error, FileRevisionRef,
@@ -161,6 +163,8 @@ pub struct DesignTalkMessage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DesignTalkAnswer {
     pub by: String,
+    /// The saved Agent that answers; none for the Chat's own harness.
+    pub agent_id: Option<String>,
     /// The harness that answers, for its mark.
     pub harness: String,
     /// The last words of the turn.
@@ -795,12 +799,18 @@ impl Workspace {
                     .map(|version| self.talk_change(artifact_id, version))
                     .transpose()?;
                 let harness = chat.map_or_else(String::new, |chat| chat.harness.clone());
+                let agent_id = said
+                    .sent
+                    .as_ref()
+                    .and_then(|sent| sent.sent_to.as_deref())
+                    .map(|to| ParticipantKey::parse(to).agent_id.to_owned());
                 let by = match said.sent.as_ref().filter(|_| !said.mention) {
                     Some(sent) => self.answerer_name(sent)?,
                     None => self.harness_name(&harness),
                 };
                 Some(DesignTalkAnswer {
                     by,
+                    agent_id,
                     harness,
                     text: text.filter(|_| !trashed),
                     change,

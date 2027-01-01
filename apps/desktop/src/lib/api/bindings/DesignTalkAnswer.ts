@@ -4,6 +4,10 @@ import type { DesignTalkChange } from "./DesignTalkChange";
 
 export type DesignTalkAnswer = { by: string, 
 /**
+ * The saved Agent that answers; none for the Chat's own harness.
+ */
+agent_id: string | null, 
+/**
  * The harness that answers, for its mark.
  */
 harness: string, 

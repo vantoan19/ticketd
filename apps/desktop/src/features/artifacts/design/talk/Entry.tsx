@@ -1,0 +1,251 @@
+/** One entry of the conversation. */
+import { ChatMarkdown } from "@/features/chats/ChatMarkdown";
+import type {
+  TalkAnswer,
+  TalkEntry,
+  TalkMessage,
+} from "@/lib/api/design-conversation";
+import { useTalkActions, whereIn } from "./actions";
+import { Shots } from "./Shots";
+import { Mine, Pinned, Sign, TalkEvent, Theirs } from "./Voices";
+
+/** An Agent's words, drawn as the Chat draws them. */
+function Words({ chatId, source }: { chatId: string; source: string }) {
+  const { openChat } = useTalkActions();
+  return (
+    <ChatMarkdown
+      chatId={chatId}
+      folder=""
+      source={source}
+      onOpen={() => openChat(chatId, null)}
+    />
+  );
+}
+
+function From({ message }: { message: TalkMessage }) {
+  const { openChat } = useTalkActions();
+  if (message.request_id === null)
+    return (
+      <button
+        type="button"
+        onClick={() => openChat(message.chat_id, message.message_id)}
+      >
+        In Chat{message.chat_title && ` · ${message.chat_title}`}
+      </button>
+    );
+  if (message.about && !message.pins.length) {
+    const where = whereIn(message.about.locator);
+    if (where.length) return <>On {where.join(" · ")}</>;
+  }
+  return null;
+}
+
+/** What an Agent is doing now, in the words the canvas uses. */
+export type Doing = (chatId: string) => string | undefined;
+
+function Answer({
+  message,
+  answer,
+  doing,
+  current,
+}: {
+  message: TalkMessage;
+  answer: TalkAnswer;
+  doing: Doing;
+  current: string | null;
+}) {
+  const { openChat } = useTalkActions();
+  const open = () => openChat(message.chat_id, message.message_id);
+  if (message.state === "working")
+    return (
+      <Theirs
+        by={answer.by}
+        agentId={answer.agent_id}
+        harness={answer.harness}
+        doing={doing(message.chat_id) ?? "is working"}
+        onOpen={open}
+      />
+    );
+  const replies = message.pins.filter((pin) => pin.reply);
+  const { text, change, question } = answer;
+  if (!text && !change && !replies.length && !question) return null;
+  return (
+    <Theirs
+      by={answer.by}
+      agentId={answer.agent_id}
+      harness={answer.harness}
+      at={null}
+      onOpen={open}
+    >
+      {(text || replies.length > 0) && (
+        <div className="talk-words">
+          {text && <Words chatId={message.chat_id} source={text} />}
+          {replies.map((pin) => (
+            <p className="talk-on" key={pin.discussion_id}>
+              {(message.pins.length > 1 || text) && <Sign pin={pin} />}
+              <span>{pin.reply}</span>
+            </p>
+          ))}
+        </div>
+      )}
+      {change && <Shots change={change} pins={message.pins} />}
+      {question && (
+        <div
+          className="talk-words"
+          aria-current={current === question.discussion_id || undefined}
+        >
+          <p>{question.question}</p>
+        </div>
+      )}
+    </Theirs>
+  );
+}
+
+function Message({
+  message,
+  doing,
+  current,
+}: {
+  message: TalkMessage;
+  doing: Doing;
+  current: string | null;
+}) {
+  const more = message.pins.flatMap((pin) => pin.more);
+  const from =
+    message.request_id === null || (message.about && !message.pins.length) ? (
+      <From message={message} />
+    ) : undefined;
+  return (
+    <>
+      <Mine from={from}>
+        {message.trashed ? (
+          <p className="talk-quiet">
+            Its words are in a Chat that is in the Trash.
+          </p>
+        ) : (
+          message.words &&
+          (message.request_id === null ? (
+            <Words chatId={message.chat_id} source={message.words} />
+          ) : (
+            <p className="talk-plain">{message.words}</p>
+          ))
+        )}
+        {message.pins.map((pin) => (
+          <Pinned
+            key={pin.discussion_id}
+            pin={pin}
+            current={current === pin.discussion_id}
+          />
+        ))}
+      </Mine>
+      {message.state === "waiting" && (
+        <p className="talk-quiet talk-right">Waits its turn</p>
+      )}
+      {message.state === "unconfirmed" && (
+        <p className="talk-quiet talk-right">
+          Not certain that it arrived. Decide in the Chat.
+        </p>
+      )}
+      {message.answer && (
+        <Answer
+          message={message}
+          answer={message.answer}
+          doing={doing}
+          current={current}
+        />
+      )}
+      {message.state === "stopped" && !message.answer?.change && (
+        <TalkEvent icon="Square">
+          You stopped {message.answer?.by ?? "the Agent"}. Nothing was changed.
+        </TalkEvent>
+      )}
+      {message.state === "unanswered" && (
+        <TalkEvent icon="CircleAlert">
+          {message.answer?.by ?? "The Agent"} did not finish. Open its Chat.
+        </TalkEvent>
+      )}
+      {more.map((reply, index) =>
+        reply.by ? (
+          <Theirs key={index} by={reply.by} at={reply.at}>
+            <div className="talk-words">
+              <p>{reply.text}</p>
+            </div>
+          </Theirs>
+        ) : (
+          <Mine key={index}>
+            <p className="talk-plain">{reply.text}</p>
+          </Mine>
+        ),
+      )}
+    </>
+  );
+}
+
+export function Entry({
+  entry,
+  doing,
+  current,
+}: {
+  entry: TalkEntry;
+  doing: Doing;
+  /** The comment that is open on the canvas. */
+  current: string | null;
+}) {
+  const { versionNumber } = useTalkActions();
+  const { body } = entry;
+  const number = entry.version_id && versionNumber(entry.version_id);
+  switch (body.kind) {
+    case "chapter":
+      return null;
+    case "approved":
+      return (
+        <TalkEvent icon="CheckCheck">
+          {body.by ?? "You"} approved v{number}
+        </TalkEvent>
+      );
+    case "restored":
+      return (
+        <TalkEvent icon="History">
+          {body.by ?? "You"} restored
+          {body.from === null ? " an earlier version" : ` v${body.from}`}
+        </TalkEvent>
+      );
+    case "message":
+      return <Message message={body.message} doing={doing} current={current} />;
+    case "comment": {
+      const { pin, by, question } = body.comment;
+      return (
+        <>
+          {by ? (
+            <Theirs by={by} at={entry.at}>
+              <div className="talk-words">
+                {question ? (
+                  <p>{question.question}</p>
+                ) : (
+                  <Pinned pin={pin} current={current === pin.discussion_id} />
+                )}
+              </div>
+            </Theirs>
+          ) : (
+            <Mine note>
+              <Pinned pin={pin} current={current === pin.discussion_id} />
+            </Mine>
+          )}
+          {pin.more.map((reply, index) =>
+            reply.by ? (
+              <Theirs key={index} by={reply.by} at={reply.at}>
+                <div className="talk-words">
+                  <p>{reply.text}</p>
+                </div>
+              </Theirs>
+            ) : (
+              <Mine key={index}>
+                <p className="talk-plain">{reply.text}</p>
+              </Mine>
+            ),
+          )}
+        </>
+      );
+    }
+  }
+}
