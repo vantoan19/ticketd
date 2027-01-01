@@ -22,7 +22,7 @@ variant: string | null,
  * Readable text for a step without targets: the command, the tool, or what
  * ticketd did.
  */
-target: string, targets: Array<StepTarget>, omitted_files?: OmittedFilesView,
+target: string, targets: Array<StepTarget>, omitted_files?: OmittedFilesView, pictures?: Array<{ id: string; kind: 'screenshot' | 'opened_image' | 'tool_image'; width: number | null; height: number | null; source: 'inline' }>,
 /**
  * The command without its shell wrappers, for a command step.
  */
