@@ -1,5 +1,7 @@
 /* Ticket types retain their chosen color in properties and menus. */
-[data-ticket-type-mark] .ticket-tag-marker[data-tag-color][data-artwork] > svg[data-glyph] {
+[data-ticket-type-mark]
+  .ticket-tag-marker[data-tag-color][data-artwork]
+  > svg[data-glyph] {
   color: var(--ticket-tag-mark, var(--muted-foreground));
 }
 
