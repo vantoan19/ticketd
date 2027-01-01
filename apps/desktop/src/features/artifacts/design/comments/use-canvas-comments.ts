@@ -34,7 +34,8 @@ function pinsWith(
     const key = isDesignPlace(pin.locator) ? partKey(pin.locator) : pin.id;
     // Threads of two versions can stand on one part: one pin that counts both.
     const there = pins.get(key);
-    const also = pin.current || !!pin.items?.some((item) => item.id === current);
+    const also =
+      pin.current || !!pin.items?.some((item) => item.id === current);
     pins.set(
       key,
       there
@@ -153,8 +154,10 @@ export function useCanvasComments({
   design,
   marks,
   old,
+  name,
 }: {
   artifactId: string;
+  name?: string | undefined;
   versionId: string;
   member: string | undefined;
   design: ArtifactDesign | null;
@@ -165,7 +168,7 @@ export function useCanvasComments({
   // Read only where comments are, and only for a Design that has a canvas.
   const read = marks && design ? artifactId : null;
   const { waiting, reload } = useWaiting(read);
-  const send = useSend(read, versionId);
+  const send = useSend(read, versionId, name);
   const questions = useDesignQuestions(read);
   const [open, setOpen] = useState<OpenBox | null>(null);
   const [removed, setRemoved] = useState<DesignWaiting | null>(null);
@@ -343,8 +346,7 @@ export function useCanvasComments({
         ...pin,
         working,
         // A reply shows as unread with the version, or when the turn is over.
-        fresh:
-          !working && !!pin.items?.some((item) => fresh.isFresh(item.id)),
+        fresh: !working && !!pin.items?.some((item) => fresh.isFresh(item.id)),
       };
     }),
     open: openPin,

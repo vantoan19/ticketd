@@ -299,6 +299,7 @@ function open(given: PlaceMarks, old = false) {
         <PreviewDiscussionContext.Provider value={{ onFacts, marks: given }}>
           <DesignViewer
             artifactId="a"
+            name="Checkout"
             versionId="v"
             member="index.html"
             old={old}
@@ -714,6 +715,7 @@ describe("comments on a Design", () => {
     await waitFor(() =>
       expect(document.querySelectorAll('[role="menu"]')).toHaveLength(1),
     );
+    screen.getByText("Chats about Checkout");
   });
 
   it("sends every waiting comment together, but no note", async () => {

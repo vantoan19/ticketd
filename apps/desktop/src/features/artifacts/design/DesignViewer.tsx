@@ -42,6 +42,8 @@ import "./changes/changes.css";
 
 export type DesignViewerProps = {
   artifactId: string;
+  /** What the Design is called. */
+  name?: string | undefined;
   versionId: string;
   /** The ordinary preview, shown for a version with no usable list of screens. */
   fallback?: ReactNode;
@@ -124,6 +126,7 @@ const titlesOf = (design: ArtifactDesign | null) =>
 
 function Viewed({
   artifactId,
+  name,
   versionId,
   fallback,
   incomplete = false,
@@ -230,6 +233,7 @@ function Viewed({
     design: hand.design ?? soloDesign ?? null,
     marks: moved,
     old,
+    name,
   });
   const { choices, reviewing } = hand.actions;
   const design = hand.design;

@@ -48,7 +48,10 @@ export function WhoAnswers({
   const inBox = !!note;
   const list = found?.list ?? [];
   const groups: [string, Answerer[]][] = [
-    ["Chats about this Design", list.filter((each) => each.kind === "chat")],
+    [
+      `Chats about ${send.name ?? "this Design"}`,
+      list.filter((each) => each.kind === "chat"),
+    ],
     ["New Chat", list.filter((each) => each.kind !== "chat")],
   ];
   const name = note?.checked ? "Only a note" : (row?.name ?? "Who answers");

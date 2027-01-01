@@ -116,7 +116,12 @@ function usual(found: DesignAnswerers): Answerer | null {
   return usable.find((row) => row.harness === last) ?? usable[0] ?? null;
 }
 
-export function useSend(artifactId: string | null, versionId: string) {
+export function useSend(
+  artifactId: string | null,
+  versionId: string,
+  /** The Design's name. */
+  name?: string,
+) {
   // The field's list and a box's list open apart, never together.
   const [menu, setMenu] = useState(false);
   const [boxMenu, setBoxMenu] = useState(false);
@@ -224,6 +229,7 @@ export function useSend(artifactId: string | null, versionId: string) {
   };
 
   return {
+    name,
     found,
     /** The row on the chooser, also one that cannot answer now. */
     row,
