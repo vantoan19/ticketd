@@ -198,6 +198,12 @@
 .design-screen-page > .design-page:not([data-drawn]) {
   opacity: 0;
 }
+/* A drawn page stands on white paper as in a browser, in both themes: one with
+   no background of its own would show the loading bars through. */
+.design-screen-page > .design-page[data-drawn] {
+  background: var(--screen-paper);
+  color-scheme: light;
+}
 .design-screen-blank {
   display: grid;
   place-content: center;
