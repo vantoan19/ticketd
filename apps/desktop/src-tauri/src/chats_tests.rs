@@ -12605,6 +12605,7 @@ async fn a_send_from_a_design_takes_its_picture_into_the_chat_that_exists() {
 async fn a_send_from_a_design_takes_its_picture_into_a_new_chat() {
     let f = Fixture::new().await;
     let input = with_a_sketch(&sketched_design(&f), None);
+    let artifact_id = input.artifact_id.clone();
 
     let first = f.chats.send_design_changes(input.clone()).await.unwrap();
     settle().await;
@@ -12614,6 +12615,23 @@ async fn a_send_from_a_design_takes_its_picture_into_a_new_chat() {
 
     assert_eq!(again, first);
     assert_sketch_went(&f, &first.chat_id);
+    // The Design's conversation names what went along.
+    let talk = f
+        .core()
+        .design_conversation(&ticketd_core::DesignTalkQuery {
+            artifact_id,
+            ..Default::default()
+        })
+        .unwrap();
+    let named: Vec<_> = talk
+        .entries
+        .into_iter()
+        .filter_map(|entry| match entry.body {
+            ticketd_core::DesignTalkBody::Message { message } => Some(message.attachments),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(named, [["sketch.txt"]]);
 }
 
 #[tokio::test(start_paused = true)]

@@ -4,7 +4,12 @@ import { WorkMarks } from "../work/WorkMarks";
 import { WorkNotice } from "../work/WorkNotice";
 import { TimeLinePlace } from "./TimeLinePlace";
 
-const besideName = (id: string) => <WorkMarks screen={id} />;
+const besideName = (id: string) => (
+  <>
+    <WorkMarks screen={id} />
+    {SLOTS.besideName?.(id)}
+  </>
+);
 
 /** One object for every Design, so that no screen draws again for it. */
 export const DESIGN_SLOTS: CanvasSlots = {

@@ -1,8 +1,10 @@
-/** The field's place at the bottom of the canvas, and the sheet above it. */
+/** The field's place: at the bottom of the canvas, or at the end of the conversation. */
 import { useContext, useEffect, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { PreviewDiscussionContext } from "../../preview-discussion";
+import { TIGHT } from "../canvas/camera";
 import { useChangesLine } from "../changes/use-changes-line";
+import { useElementSize } from "../use-design";
 import { BesideChatContext } from "./beside";
 import { CommentField } from "./CommentField";
 import { CommentsContext } from "./context";
@@ -22,7 +24,6 @@ export function FieldSlot() {
   const comments = useContext(CommentsContext);
   const inChat = !!useContext(BesideChatContext);
   const sendAll = comments?.sendAll;
-  const sheet = comments?.setSheet;
   // One field, moved between the canvas and the conversation with all it holds.
   const place = useContext(PreviewDiscussionContext)?.fieldPlace ?? null;
   const [host] = useState(() => {
@@ -41,6 +42,8 @@ export function FieldSlot() {
     return () => host.remove();
   }, [target, place, host]);
   const viewer = own?.closest(".design-viewer") ?? null;
+  const { width } = useElementSize(viewer as HTMLElement | null);
+  const tight = !place && width > 0 && width < TIGHT;
   // Letters typed on the canvas are words for the field.
   useEffect(() => {
     const letters = (event: KeyboardEvent) => {
@@ -82,12 +85,12 @@ export function FieldSlot() {
     useFailedLine(),
     // who was chosen cannot answer
     useCannotAnswerLine(),
-    // your own unsaved edits (T-AX750)
+    // your own unsaved edits
     useHandLine(),
-    // an Agent works, asks or was stopped (T-UB1206, T-AX747)
+    // an Agent works, asks or was stopped
     useWorkLine(),
     useOnTheWayLine(),
-    // what the last request brought (T-UB1201, T-UB1205)
+    // what the last request brought
     useAskedLine(),
     changes,
   ];
@@ -106,13 +109,17 @@ export function FieldSlot() {
       {!below && line}
       {comments && newChat}
       {comments && (
-        <CommentField inChat={inChat} comments={comments} viewer={viewer} />
+        <CommentField
+          tight={tight}
+          inChat={inChat}
+          comments={comments}
+          viewer={viewer}
+        />
       )}
     </>
   );
   return (
     <div className="design-foot">
-      {comments && <div className="design-sheet" ref={sheet} />}
       <div ref={setOwn} className="design-field" data-float="" data-box-part="">
         {below}
       </div>

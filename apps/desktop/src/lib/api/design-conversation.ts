@@ -38,6 +38,7 @@ const pageSchema = lazySchema(() => {
     request_id: z.string().nullable(),
     words: z.string().nullable(),
     trashed: z.boolean(),
+    attachments: z.array(z.string()),
     pins: z.array(pin),
     about: fileRevisionSchema.nullable(),
     state: z

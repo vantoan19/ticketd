@@ -44,7 +44,10 @@ export function useDesignPicture(
     { discardWhenUnused },
   );
   // Who asks only for what is drawn does not wait for the rest.
-  const later = picture.value?.status === "later" && !of?.stored;
+  // A File that cannot be read here may come back, so it is asked for again.
+  const later =
+    (picture.value?.status === "later" || picture.value?.status === "absent") &&
+    !of?.stored;
   const [asked, setAsked] = useState(0);
   const retry = picture.retry;
   useEffect(() => {
@@ -73,13 +76,17 @@ export function useDesignPicture(
       status === "unsupported" ||
       status === "stuck" ||
       status === "leaves" ||
+      status === "absent" ||
       (!picture.value && picture.failure !== null),
     /**
-     * Why there never will be one: the computer, or a page that stops responding or
-     * leaves by itself.
+     * Why there is none: the computer, a page that stops responding or leaves by
+     * itself, a File.
      */
     why:
-      status === "unsupported" || status === "stuck" || status === "leaves"
+      status === "unsupported" ||
+      status === "stuck" ||
+      status === "leaves" ||
+      status === "absent"
         ? status
         : null,
   };

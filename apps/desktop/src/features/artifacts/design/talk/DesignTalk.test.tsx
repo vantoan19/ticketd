@@ -60,6 +60,7 @@ const message = entry("m:1", "v2", {
     request_id: "send",
     words: "Both on Payment.",
     trashed: false,
+    attachments: ["sketch.png"],
     pins: [
       {
         discussion_id: "c1",
@@ -196,6 +197,10 @@ describe("the conversation about a Design", () => {
       name: "Version 2: Bigger total",
     });
     expect(within(chapter).getByText("Both on Payment.")).toBeDefined();
+    fireEvent.click(
+      within(chapter).getByRole("button", { name: "With sketch.png" }),
+    );
+    expect(actions.openChat).toHaveBeenCalledWith("chat", "1");
     expect(within(chapter).getByText("It is twice the size.")).toBeDefined();
     expect(within(chapter).getByText("You approved v2")).toBeDefined();
     // A version with nothing said is still a chapter.

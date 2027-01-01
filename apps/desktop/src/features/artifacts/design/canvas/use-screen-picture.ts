@@ -38,7 +38,9 @@ export function useScreenPicture(
       wanted = false;
     };
   }, [url]);
-  // The picture of another version does not stand in for one that is not there.
-  if ((!width || missing) && decoded !== null) setDecoded(null);
+  // A picture stays until the next one is there. Walking past a version draws
+  // none, and there the picture of another version does not stand in.
+  const gone = missing && (unavailable || !!source?.stored);
+  if ((!width || gone) && decoded !== null) setDecoded(null);
   return { url: width ? decoded : null, unavailable, why, warning };
 }
