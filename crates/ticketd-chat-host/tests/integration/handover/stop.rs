@@ -146,6 +146,12 @@ async fn stop_and_review_stops_the_turn_and_reviews_once_what_it_started_ended()
     assert_eq!(f.ended(), Some(OutgoingEnd::Stopped));
     assert_eq!(f.closes(), 1);
     assert_eq!(f.sent(), ["first"]);
+
+    // Cancelling the handoff never undoes its Stop: nothing starts again by itself.
+    f.cancel(&handover).await;
+    assert_eq!(f.sent(), ["first"]);
+    assert_eq!(f.task_stops(), 1);
+    assert!(f.core().chat(&f.chat).unwrap().queue_paused);
 }
 
 #[tokio::test(start_paused = true)]
