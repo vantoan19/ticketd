@@ -192,7 +192,12 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
             {ready && none ? (
               <>
                 <DesktopIcon name="Frame" />
-                <span className="design-screen-words" data-keep-size="">
+                <span
+                  className="design-screen-words"
+                  data-keep-size=""
+                  // A sentence wraps inside its screen, however far away.
+                  style={{ maxWidth: `calc(${item.size.width}px / var(--k))` }}
+                >
                   {none}
                 </span>
               </>
