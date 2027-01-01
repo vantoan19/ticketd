@@ -256,11 +256,14 @@ fn another_computer_without_the_chat_reads_each_version_its_note_and_the_synced_
         .workspace
         .sync_upload_workspace(&remote, "Designs")
         .unwrap();
+    sent.desk.workspace.sync_now(&remote).unwrap();
     let folder = remote.folders().unwrap().remove(0).id;
     let there = tempfile::tempdir().unwrap();
     let mut reader = Workspace::open(there.path().join("workspace.sqlite3")).unwrap();
     connect(&mut reader, "Reader desktop");
-    let (other, _) = reader.sync_download_workspace(&remote, &folder).unwrap();
+    let (mut other, _) = reader.sync_download_workspace(&remote, &folder).unwrap();
+    let status = other.sync_now(&remote).unwrap();
+    assert_eq!(status.recovery, None, "{:?}", status.recovery_message);
 
     let query = DesignTalkQuery {
         artifact_id: sent.design.id.clone(),
