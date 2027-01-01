@@ -22,6 +22,12 @@ pub(super) fn show_ticket(reference: String) -> Result<ShownTicket, BridgeFailur
         .map_err(BridgeFailure::from)
 }
 
+#[tauri::command]
+fn record_ticket_opened(reference: String) -> Result<(), BridgeFailure> {
+    open_workspace()?.record_ticket_opened(&reference, chrono::Utc::now())?;
+    Ok(())
+}
+
 #[derive(serde::Serialize)]
 #[serde(untagged)]
 enum TicketPage {
@@ -551,6 +557,7 @@ fn set_parent(reference: String, parent: Option<String>) -> Result<Ticket, Bridg
 
 command_family![
     show_ticket: blocking,
+    record_ticket_opened: blocking,
     search_tickets: blocking,
     find_tickets_with_updates: blocking,
     find_ticket_rows: blocking,

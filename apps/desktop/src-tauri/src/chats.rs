@@ -163,6 +163,7 @@ impl From<ticketd_core::Error> for ChatFailure {
             error,
             ticketd_core::Error::ProjectArchived(_)
                 | ticketd_core::Error::WorktreeSelectionRequired
+                | ticketd_core::Error::WorktreeDiskNearlyFull { .. }
         ) || error.kind() == ticketd_core::FailureKind::WorkspaceLocked
         {
             return Self {

@@ -38,6 +38,8 @@ const storageRowSchema = lazySchema(() =>
     last_file_edit: z.iso.datetime({ offset: true }).nullable(),
     reclaimable_bytes: z.number().nonnegative(),
     blocker: storageBlockerSchema.nullable(),
+    keep: z.boolean(),
+    cleanup_at: z.iso.datetime({ offset: true }).nullable(),
   }),
 );
 
@@ -117,6 +119,11 @@ export const storageApi = {
   async measure(items: StorageItem[]) {
     return storageSnapshotSchema.parse(
       await invoke("storage_measure", { items }),
+    );
+  },
+  async keep(id: string, keep: boolean) {
+    return storageSnapshotSchema.parse(
+      await invoke("storage_keep", { id, keep }),
     );
   },
   async review(items: StorageItem[], depth: StorageDepth) {

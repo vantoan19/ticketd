@@ -96,6 +96,7 @@ export function WorktreeStorage() {
   const opener = useRef<string | null>(null);
   const fallbacks = useRef<string[]>([]);
   const openingReview = useRef(false);
+  const changingKeep = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const free = useRef<HTMLButtonElement>(null);
   const measurementRun = useRef(0);
@@ -144,6 +145,28 @@ export function WorktreeStorage() {
       current = false;
     };
   }, [refresh]);
+
+  async function keepWorktree(row: StorageRow) {
+    // A measurement requested before this write might still return the old row.
+    changingKeep.current = true;
+    measurementRun.current += 1;
+    try {
+      const updated = await storageApi.keep(row.item.id, !row.keep);
+      setSnapshot(updated);
+      setAnnouncement(
+        row.keep ? "Automatic cleanup enabled." : "Worktree kept.",
+      );
+      refreshStorage();
+    } catch (reason) {
+      setPending(false);
+      setFailure(
+        describeFailure(
+          reason,
+          row.keep ? "allow automatic cleanup" : "keep the worktree",
+        ),
+      );
+    }
+  }
 
   function refreshStorage() {
     setPending(true);
@@ -320,13 +343,19 @@ export function WorktreeStorage() {
                   blocker === "moved" ||
                   blocker === "unverified" ||
                   blocker === "removed";
-                const state = blocker
-                  ? folderState[blocker]
-                  : row.measured_at
-                    ? "Can be removed"
-                    : pending
-                      ? "Measuring…"
-                      : "Size unavailable";
+                let state = pending ? "Measuring…" : "Size unavailable";
+                if (blocker) state = folderState[blocker];
+                else if (row.keep) state = "Kept";
+                else if (row.cleanup_at) {
+                  const date = new Date(row.cleanup_at).toLocaleDateString(
+                    undefined,
+                    {
+                      month: "long",
+                      day: "numeric",
+                    },
+                  );
+                  state = `Goes on ${date}`;
+                } else if (row.measured_at) state = "Can be removed";
                 return (
                   <tr key={key} role="row">
                     <th scope="row" role="rowheader">
@@ -380,6 +409,10 @@ export function WorktreeStorage() {
                               if (openingReview.current) {
                                 event.preventDefault();
                                 openingReview.current = false;
+                              } else if (changingKeep.current) {
+                                event.preventDefault();
+                                changingKeep.current = false;
+                                rowActions.current.get(key)?.focus();
                               }
                             }}
                           >
@@ -397,11 +430,22 @@ export function WorktreeStorage() {
                             </DropdownMenuItem>
                             <DropdownMenuSeparator />
                             {row.item.kind === "worktree" && (
-                              <DropdownMenuItem
-                                onSelect={() => openReview(row, "build_files")}
-                              >
-                                Remove build files
-                              </DropdownMenuItem>
+                              <>
+                                <DropdownMenuItem
+                                  onSelect={() => void keepWorktree(row)}
+                                >
+                                  {row.keep
+                                    ? "Allow automatic cleanup"
+                                    : "Keep"}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  onSelect={() =>
+                                    openReview(row, "build_files")
+                                  }
+                                >
+                                  Remove build files
+                                </DropdownMenuItem>
+                              </>
                             )}
                             <DropdownMenuItem
                               variant="destructive"

@@ -289,7 +289,7 @@ fn retire_incomplete_registration(
     publish_directory(admin, &debris.join("worktree"))
 }
 
-pub(super) fn clear_original_registration(
+pub(in crate::managed_worktrees) fn clear_original_registration(
     stored: &StoredWorktree,
     claim: &ManagedWorktreeRemovalClaim,
     reference: &str,
@@ -380,7 +380,9 @@ fn run_mutation(
     Ok(())
 }
 
-pub(super) fn recovery_branch(stored: &StoredWorktree) -> Result<(String, String), Error> {
+pub(in crate::managed_worktrees) fn recovery_branch(
+    stored: &StoredWorktree,
+) -> Result<(String, String), Error> {
     let branch = branch_to_restore(stored)?;
     if matches!(stored.hooks(), Hooks::Off) && branch != stored.worktree.branch {
         return Err(error(format!(

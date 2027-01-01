@@ -218,7 +218,7 @@ mod native {
         Ok(child_directory(&parent, &name, &root_mount(&parent)?)?.is_some())
     }
 
-    pub(super) fn remove_tree(root: &Path, relative: &Path) -> io::Result<()> {
+    pub(super) fn remove_tree(root: &Path, relative: &Path, checkout: bool) -> io::Result<()> {
         let (parent, name) = super::parent_and_name(root)?;
         let parent = File::from(fs::open(parent, DIRECTORY_FLAGS, Mode::empty())?);
         let name = CString::new(name.as_bytes())?;
@@ -230,7 +230,7 @@ mod native {
         while let Some(component) = names.next() {
             let name = CString::new(component.as_bytes())?;
             if names.peek().is_none() {
-                return remove_child_tree(&directory, &name, &mount);
+                return remove_child_tree(&directory, &name, &mount, checkout);
             }
             directory = child_directory(&directory, &name, &mount)?
                 .ok_or_else(|| io::Error::other("the folder crosses a mount"))?;
@@ -238,7 +238,12 @@ mod native {
         Err(io::Error::other("expected a child folder"))
     }
 
-    fn remove_child_tree(parent: &File, name: &CStr, mount: &Mount) -> io::Result<()> {
+    fn remove_child_tree(
+        parent: &File,
+        name: &CStr,
+        mount: &Mount,
+        checkout: bool,
+    ) -> io::Result<()> {
         let dir = child_directory(parent, name, mount)?
             .ok_or_else(|| io::Error::other("the folder crosses a mount"))?;
         for entry in Dir::read_from(&dir)? {
@@ -247,11 +252,14 @@ mod native {
             if matches!(name.to_bytes(), b"." | b"..") {
                 continue;
             }
-            if name.to_bytes().eq_ignore_ascii_case(b".git") {
+            let entry = classify(&dir, name, mount)?;
+            if name.to_bytes().eq_ignore_ascii_case(b".git")
+                && !(checkout && name.to_bytes() == b".git" && matches!(entry, Entry::File { .. }))
+            {
                 return Err(io::Error::other("nested Git metadata appeared"));
             }
-            match classify(&dir, name, mount)? {
-                Entry::Directory => remove_child_tree(&dir, name, mount)?,
+            match entry {
+                Entry::Directory => remove_child_tree(&dir, name, mount, false)?,
                 Entry::File { .. } | Entry::Link(_) => fs::unlinkat(&dir, name, AtFlags::empty())?,
                 _ => return Err(io::Error::other("an unsupported filesystem entry appeared")),
             }
@@ -506,7 +514,7 @@ mod native {
         Ok(volume(parent)? == volume(root)?)
     }
 
-    pub(super) fn remove_tree(root: &Path, relative: &Path) -> io::Result<()> {
+    pub(super) fn remove_tree(root: &Path, relative: &Path, _checkout: bool) -> io::Result<()> {
         let (parent, _) = super::parent_and_name(root)?;
         let _parent = open_directory(parent)?;
         let _root = open_directory(root)?;
@@ -754,6 +762,15 @@ pub(crate) fn is_on_parent_mount(root: &Path) -> io::Result<bool> {
 
 /// Removes a reviewed child without following links during traversal.
 pub(crate) fn remove_tree(root: &Path, relative: &Path) -> io::Result<()> {
+    remove_child(root, relative, false)
+}
+
+/// Removes a retired checkout, allowing only its one top-level Git link.
+pub(crate) fn remove_retired_checkout(root: &Path, name: &str) -> io::Result<()> {
+    remove_child(root, Path::new(name), true)
+}
+
+fn remove_child(root: &Path, relative: &Path, checkout: bool) -> io::Result<()> {
     if relative.as_os_str().is_empty()
         || relative
             .components()
@@ -761,5 +778,5 @@ pub(crate) fn remove_tree(root: &Path, relative: &Path) -> io::Result<()> {
     {
         return Err(io::Error::other("expected a relative child folder"));
     }
-    native::remove_tree(root, relative)
+    native::remove_tree(root, relative, checkout)
 }

@@ -309,6 +309,8 @@ test("Storage renders saved sizes while measurement is still pending", async () 
         measured_at: "2027-01-01T00:00:00Z",
         last_file_edit: null,
         reclaimable_bytes: 1024,
+        keep: false,
+        cleanup_at: null,
         blocker: null,
       },
     ],
@@ -353,6 +355,8 @@ function storageTestRows() {
       measured_at: "2027-01-01T00:00:00Z",
       last_file_edit: "2027-01-01T00:00:00Z",
       reclaimable_bytes: 1024,
+      keep: false,
+      cleanup_at: null,
       blocker: "ignored_files",
     },
     {
@@ -364,6 +368,8 @@ function storageTestRows() {
       measured_at: "2027-01-01T00:00:00Z",
       last_file_edit: null,
       reclaimable_bytes: 1024,
+      keep: false,
+      cleanup_at: null,
       blocker: null,
     },
   ];
@@ -383,6 +389,8 @@ test("Storage reviews selected folders together and explains why one stayed", as
     measured_at: "2027-01-01T00:00:00Z",
     last_file_edit: null,
     reclaimable_bytes: 0,
+    keep: false,
+    cleanup_at: null,
     blocker: "active_use",
   };
   const rows = [...storageTestRows(), activeRow];
@@ -633,4 +641,61 @@ test("Storage returns focus to Worktrees when the last folder is removed", async
   ).toBeTruthy();
   const heading = screen.getByRole("heading", { name: "Worktrees" });
   await waitFor(() => expect(document.activeElement).toBe(heading));
+});
+
+test("Storage shows the cleanup day and Keep survives reopening Settings", async () => {
+  const date = new Date(2027, 0, 8, 12).toISOString();
+  let row: { cleanup_at: string | null; blocker: null } & Omit<
+    ReturnType<typeof storageTestRows>[number],
+    "cleanup_at" | "blocker"
+  > = { ...storageTestRows()[0], cleanup_at: date, blocker: null };
+  const snapshot = () => ({
+    rows: [row],
+    bytes: 4096,
+    reclaimable_bytes: 4096,
+    unmeasured: 0,
+  });
+  vi.mocked(invoke).mockImplementation((command, args) => {
+    if (command === "storage_keep") {
+      const { keep } = args as { keep: boolean };
+      row = { ...row, keep, cleanup_at: keep ? null : date };
+    }
+    if (
+      command === "storage_snapshot" ||
+      command === "storage_measure" ||
+      command === "storage_keep"
+    ) {
+      return Promise.resolve(snapshot());
+    }
+    return Promise.resolve({ kind: "local" });
+  });
+  const first = render(
+    <SettingsView selected="files" onRestore={async () => {}} />,
+  );
+  expect(await screen.findByText("Goes on January 8")).toBeTruthy();
+  const openActions = async () => {
+    const opener = await screen.findByRole("button", {
+      name: /^Actions for T-AX4/,
+    });
+    opener.focus();
+    fireEvent.keyDown(opener, { key: "Enter" });
+    return opener;
+  };
+  const opener = await openActions();
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Keep" }));
+  expect(await screen.findByText("Kept")).toBeTruthy();
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+  expect(invoke).toHaveBeenCalledWith("storage_keep", {
+    id: checkoutItem.id,
+    keep: true,
+  });
+
+  first.unmount();
+  render(<SettingsView selected="files" onRestore={async () => {}} />);
+  expect(await screen.findByText("Kept")).toBeTruthy();
+  await openActions();
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Allow automatic cleanup" }),
+  );
+  expect(await screen.findByText("Goes on January 8")).toBeTruthy();
 });

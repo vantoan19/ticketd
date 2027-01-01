@@ -83,7 +83,14 @@ impl Workspace {
             return Ok(PreparedWorktree::NotYet(WorktreePrepareBlocker::NoGit));
         }
 
-        let worktree = self.prepare_owned_worktree(owner, id, &source, options)?;
+        let worktree = match self.prepare_owned_worktree(owner, id, &source, options) {
+            Err(Error::WorktreeDiskNearlyFull { free }) => {
+                return Ok(PreparedWorktree::NotYet(
+                    WorktreePrepareBlocker::DiskNearlyFull { free },
+                ));
+            }
+            result => result?,
+        };
         let claim = self.claim_managed_worktree_removal(worktree.id)?;
         let stored = self.verified_agent_worktree(worktree.id, &claim)?;
         if stored.owner.as_ref() != Some(owner) || stored.worktree.project_id != project.id {

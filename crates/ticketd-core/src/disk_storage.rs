@@ -1,9 +1,11 @@
 //! Device-local folders that ticketd created and can safely reclaim.
 
+mod cleanup;
 mod inventory;
 mod migration;
 mod scratch;
 
+pub(crate) use cleanup::{CleanupEligibility, WorktreeSpaceProbe, format_free_space};
 pub(crate) use inventory::Inspection;
 pub use inventory::{StorageRow, StorageSnapshot};
 pub(crate) use scratch::scratch_id;
@@ -16,16 +18,45 @@ use crate::{Error, Workspace, WorktreeRemovalBlocker};
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
-    migrations: &[Migration {
-        id: "disk-storage-inventory",
-        requires: &["managed-worktrees-owners"],
-        apply: migration::migrate,
-        tables: &[Table::omitted(
-            "disk_storage_measurements",
-            "last measured sizes and reclaimable space on this computer",
-            Unchanged,
-        )],
-    }],
+    migrations: &[
+        Migration {
+            id: "disk-storage-inventory",
+            requires: &["managed-worktrees-owners"],
+            apply: migration::migrate,
+            tables: &[Table::omitted(
+                "disk_storage_measurements",
+                "last measured sizes and reclaimable space on this computer",
+                Unchanged,
+            )],
+        },
+        Migration {
+            id: "disk-storage-cleanup",
+            requires: &["disk-storage-inventory"],
+            apply: migration::migrate_cleanup,
+            tables: &[
+                Table::omitted(
+                    "disk_storage_ticket_times",
+                    "local Ticket finish and open times",
+                    Unchanged,
+                ),
+                Table::omitted(
+                    "disk_storage_plan_times",
+                    "local Plan completion times",
+                    Unchanged,
+                ),
+                Table::omitted(
+                    "disk_storage_worktree_preferences",
+                    "worktrees kept on this computer",
+                    Unchanged,
+                ),
+                Table::omitted(
+                    "disk_storage_cleanup_pass",
+                    "local cleanup throttle",
+                    Unchanged,
+                ),
+            ],
+        },
+    ],
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]

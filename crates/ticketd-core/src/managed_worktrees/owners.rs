@@ -152,18 +152,21 @@ impl Workspace {
         }
         let root = self.worktree_root()?;
         let _lock = Self::lock_worktree_creation(&root)?;
-        let stored = if owner.one_worktree()
+        let (stored, space_checked) = if owner.one_worktree()
             && let Some(stored) = self.worktree_for_single_owner(owner)?
         {
-            stored
+            (stored, false)
         } else if let Some(stored) = self.stored_worktree(id)? {
             if stored.owner.as_ref() != Some(owner) {
                 return Err(Error::RequestConflict(id.to_string()));
             }
             stored.match_request(source, owner.ticket_id(), options)?;
-            stored
+            (stored, false)
         } else {
-            self.reserve_worktree(&root, id, source, owner.ticket_id(), options, Some(owner))?
+            (
+                self.reserve_worktree(&root, id, source, owner.ticket_id(), options, Some(owner))?,
+                true,
+            )
         };
         if self
             .registered_worktree_source(source)?
@@ -171,7 +174,7 @@ impl Workspace {
         {
             return Err(error("the saved worktree belongs to another Project"));
         }
-        self.ensure_worktree_checkout(&root, stored)
+        self.ensure_worktree_checkout(&root, stored, space_checked)
     }
 
     pub(super) fn validate_new_worktree_owner(

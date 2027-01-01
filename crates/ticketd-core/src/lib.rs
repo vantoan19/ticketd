@@ -552,6 +552,8 @@ pub enum Error {
     ChatSubmissionUnresolved(String),
     #[error("worktree: {0}")]
     Worktree(String),
+    #[error("This computer has {} left. Creating a worktree needs 5 GB.", disk_storage::format_free_space(*free))]
+    WorktreeDiskNearlyFull { free: u64 },
     #[error("Select this checkout from Worktrees, or choose another folder.")]
     WorktreeSelectionRequired,
     #[error("invalid Chat record: {0}")]
@@ -1451,6 +1453,7 @@ impl<'a> OpenOptions<'a> {
 pub struct Workspace {
     connection: Connection,
     chat_write_budget: Option<write_scope::ChatWriteBudget>,
+    worktree_space_probe: Option<disk_storage::WorktreeSpaceProbe>,
     keys: keys::Keys,
     acting_local_person: bool,
     clean_upload_watermark: Option<sync::engine::CleanUploadWatermark>,
@@ -1826,6 +1829,7 @@ impl Workspace {
                         connection,
                         keys,
                         chat_write_budget: None,
+                        worktree_space_probe: None,
                         acting_local_person: false,
                         clean_upload_watermark: None,
                         clean_attachment_sync: None,
