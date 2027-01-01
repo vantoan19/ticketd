@@ -139,6 +139,9 @@ enum Draw {
     Fresh,
     Asked,
     Served,
+    /// One of its documents was not answered with its page, or a request was too large
+    /// to read, so what the window shows is not the screen.
+    Refused,
 }
 
 const CLEAR_SITE_DATA: &[u8] = b"Clear-Site-Data: \"cookies\", \"storage\"\r\n\r\n";
@@ -428,12 +431,13 @@ impl PreviewHost {
 
     /// Whether the document of this draw was answered with its page.
     pub(crate) fn document_served(&self, token: &str) -> bool {
-        self.server(token).is_some_and(|server| {
-            server
-                .draw
-                .lock()
-                .is_ok_and(|draw| matches!(*draw, Draw::Served))
-        })
+        self.server(token).is_some_and(|server| server.served())
+    }
+
+    /// [`Self::document_served`] for the window, which asks once the page has drawn.
+    pub(crate) fn served_check(&self, token: &str) -> Box<dyn Fn() -> bool + Send + Sync> {
+        let server = self.server(token);
+        Box::new(move || server.as_ref().is_some_and(|server| server.served()))
     }
 
     /// The files the preview's pages asked for and it did not give, since last asked.
@@ -634,6 +638,21 @@ impl Server {
         }
     }
 
+    fn served(&self) -> bool {
+        self.draw
+            .lock()
+            .is_ok_and(|draw| matches!(*draw, Draw::Served))
+    }
+
+    /// The picture being drawn, if one is, is not of its screen.
+    fn refuse_draw(&self) {
+        if let Ok(mut draw) = self.draw.lock()
+            && !matches!(*draw, Draw::Idle)
+        {
+            *draw = Draw::Refused;
+        }
+    }
+
     /// Restart the idle time of a preview that has not ended.
     fn touch(&self) -> bool {
         self.lease.send_if_modified(|activity| {
@@ -659,20 +678,31 @@ impl Server {
 
     async fn respond(&self, mut stream: TcpStream) -> io::Result<()> {
         let deadline = Instant::now() + REQUEST_TIMEOUT;
-        let Some(head) = read_head(&mut stream).await? else {
-            return response(
-                &mut stream,
-                StatusCode::BAD_REQUEST,
-                ResponseBody::Empty,
-                false,
-            )
-            .await;
+        let head = match read_head(&mut stream).await {
+            Ok(Some(head)) => head,
+            Err(error) if error.kind() != io::ErrorKind::FileTooLarge => return Err(error),
+            unread => {
+                // Cookies make every request of a page too large, its document's too.
+                if unread.is_err() {
+                    self.refuse_draw();
+                }
+                return response(
+                    &mut stream,
+                    StatusCode::BAD_REQUEST,
+                    ResponseBody::Empty,
+                    false,
+                )
+                .await;
+            }
         };
         let request = match parse_request(&head, &self.host, &self.token) {
             Ok(request) => request,
             Err(status) => return response(&mut stream, status, ResponseBody::Empty, true).await,
         };
         if !self.touch() {
+            if request.document {
+                self.refuse_draw();
+            }
             return response(
                 &mut stream,
                 StatusCode::NOT_FOUND,
@@ -712,10 +742,17 @@ impl Server {
                     }
                     fresh
                 });
+            // What was asked for before this document was for the page before it.
+            if drawn && let Ok(mut missing) = self.missing.lock() {
+                missing.clear();
+            }
             let asked = self.top_level.then(|| request.path.clone());
             let result = blocking(move || (read(&request.path), permit)).await;
             if let Ok((Ok(checked), _permit)) = result {
-                if clear && let Ok(mut draw) = self.draw.lock() {
+                if clear
+                    && let Ok(mut draw) = self.draw.lock()
+                    && matches!(*draw, Draw::Asked)
+                {
                     *draw = Draw::Served;
                 }
                 if let Some(delivery) = checked.delivery {
@@ -754,6 +791,9 @@ impl Server {
                     send(&mut stream, &headers, parts).await
                 }
             } else if known_page && !ended() {
+                if drawn {
+                    self.refuse_draw();
+                }
                 response(
                     &mut stream,
                     StatusCode::UNPROCESSABLE_ENTITY,
@@ -762,6 +802,9 @@ impl Server {
                 )
                 .await
             } else {
+                if drawn {
+                    self.refuse_draw();
+                }
                 if let Some(asked) = asked
                     && let Ok(mut missing) = self.missing.lock()
                     && missing.len() < MISSING
@@ -814,7 +857,7 @@ async fn read_head(stream: &mut TcpStream) -> io::Result<Option<Vec<u8>>> {
             return Ok(Some(head));
         }
     }
-    Ok(None)
+    Err(io::ErrorKind::FileTooLarge.into())
 }
 
 struct Request<'a> {
