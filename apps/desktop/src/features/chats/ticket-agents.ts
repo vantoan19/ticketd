@@ -62,13 +62,26 @@ export const ticketAgentsSchema = g.array(ticketAgentSchema);
 
 /** A saved Agent's name, with the model and Harness as fallbacks. */
 export const agentName = (
-  agent: Pick<TicketAgent, "agent_name" | "model" | "harness_name"> & {
-    started_agent_name?: string | null | undefined;
-  },
-) =>
-  agent.agent_name ??
-  agent.started_agent_name ??
-  (agent.model?.trim() || agent.harness_name);
+  agent: Pick<
+    TicketAgent,
+    "agent_name" | "model" | "harness_name" | "sub_agent" | "work"
+  > & { started_agent_name?: string | null | undefined },
+) => {
+  // An interrupted main attempt retains its Turn's Harness. The Agent and
+  // model fields refer to the live session, which may have changed since then.
+  if (
+    agent.work?.unidentified_sub_agent ||
+    (agent.work?.state === "interrupted" && !agent.sub_agent)
+  ) {
+    return agent.harness_name;
+  }
+
+  return (
+    agent.agent_name ??
+    agent.started_agent_name ??
+    (agent.model?.trim() || agent.harness_name)
+  );
+};
 
 const EMPTY_LIVE_AGENTS: TicketAgent[] = [];
 export const EMPTY_AGENTS: readonly TicketAgent[] = EMPTY_LIVE_AGENTS;

@@ -249,27 +249,35 @@ test("while a Turn runs the message waits above the box, and Edit brings it back
   expect(line(/Reviewer takes over/)).toBeTruthy();
 });
 
-test("Take over now explains stopped work and retained changes on keyboard focus", async () => {
-  const { user } = await open({
-    handover: handoverSituation("queued", {
-      would_stop: {
-        turn: true,
-        sub_agents: 1,
-        background_tasks: 2,
-        advice: 2,
-        stay_running: 0,
-      },
-    }),
-  });
-  const takeOver = await screen.findByRole("button", { name: "Take over now" });
-  screen.getByRole("button", { name: "Edit in the message box" }).focus();
-  await user.tab({ shift: true });
+test.each([
+  [1, "Withdraws an unanswered Advice question."],
+  [2, "Withdraws 2 unanswered Advice questions."],
+])(
+  "Take over now explains stopped work with %i Advice questions on keyboard focus",
+  async (advice, withdrawal) => {
+    const { user } = await open({
+      handover: handoverSituation("queued", {
+        would_stop: {
+          turn: true,
+          sub_agents: 1,
+          background_tasks: 2,
+          advice,
+          stay_running: 0,
+        },
+      }),
+    });
+    const takeOver = await screen.findByRole("button", {
+      name: "Take over now",
+    });
+    screen.getByRole("button", { name: "Edit in the message box" }).focus();
+    await user.tab({ shift: true });
 
-  expect(document.activeElement).toBe(takeOver);
-  expect((await screen.findByRole("tooltip")).textContent).toBe(
-    "Stops Builder, a Sub-agent and 2 commands first. Withdraws 2 unanswered Advice questions. Edits and changes already made in outside services stay.",
-  );
-});
+    expect(document.activeElement).toBe(takeOver);
+    expect((await screen.findByRole("tooltip")).textContent).toBe(
+      `Stops Builder, a Sub-agent and 2 commands first. ${withdrawal} Edits and changes already made in outside services stay.`,
+    );
+  },
+);
 
 test("a message made too long holds Send until it is shortened", async () => {
   const LIMIT = 20;
