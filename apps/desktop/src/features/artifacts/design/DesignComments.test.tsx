@@ -519,6 +519,8 @@ describe("asking in the field on a Design", () => {
     enter(words);
     expect(at.sent("design_send")).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Remove big.txt" }));
+    // What is typed is kept by Design, and the next test starts with none.
+    fireEvent.change(words, { target: { value: "" } });
   });
 
   it("sends typed words along with what waits", async () => {
