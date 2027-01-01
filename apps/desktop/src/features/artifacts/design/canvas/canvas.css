@@ -143,33 +143,39 @@
 .design-screen[data-busy] .design-screen-page > :is(img, .design-page) {
   opacity: 0.5;
 }
-.design-screen[data-busy] .design-screen-page::after {
-  content: "";
+/* The sheen that runs over it: a wider box that slides, clipped to the page. */
+.design-screen-sheen {
   position: absolute;
   inset: 0;
   z-index: 1;
+  overflow: hidden;
   border-radius: inherit;
-  background: linear-gradient(
-      100deg,
-      transparent 34%,
-      color-mix(in srgb, var(--screen-paper) 85%, transparent) 50%,
-      transparent 66%
-    )
-    0 0 / 260% 100% no-repeat;
   pointer-events: none;
+}
+.design-screen-sheen::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 260%;
+  background: linear-gradient(
+    100deg,
+    transparent 34%,
+    color-mix(in srgb, var(--screen-paper) 85%, transparent) 50%,
+    transparent 66%
+  );
   animation: design-screen-sheen var(--dur-shimmer) linear infinite;
 }
-.design-canvas[data-moving]
-  .design-screen[data-busy]
-  .design-screen-page::after {
+.design-canvas[data-moving] .design-screen-sheen::before {
   animation-play-state: paused;
 }
 @keyframes design-screen-sheen {
   from {
-    background-position: 130% 0;
+    transform: translateX(-80%);
   }
   to {
-    background-position: -30% 0;
+    transform: translateX(18.46%);
   }
 }
 .design-screen[data-busy] .design-screen-name {
@@ -191,6 +197,12 @@
 }
 .design-screen-page > .design-page:not([data-drawn]) {
   opacity: 0;
+}
+/* A drawn page stands on white paper as in a browser, in both themes: one with
+   no background of its own would show the loading bars through. */
+.design-screen-page > .design-page[data-drawn] {
+  background: var(--screen-paper);
+  color-scheme: light;
 }
 .design-screen-blank {
   display: grid;
@@ -357,8 +369,21 @@
 .design-note {
   /* Never larger than the words fit into the note's box at (arrange.ts). */
   --note-scale: min(var(--k), var(--note-fit));
+  /* What its place leaves, up to the next screen's name and the next title. */
+  --note-avail: min(
+    var(--note-room),
+    var(--note-under) - (var(--name-need) + 4px) * var(--k),
+    var(--note-under-title) - var(--title-need)
+  );
   width: calc(100% / var(--note-scale));
-  max-height: calc(var(--note-room, 100000px) / var(--note-scale));
+  max-height: calc(var(--note-avail) / var(--note-scale));
+  /* With no room for a line it is not drawn; else only its shadow leaves it. */
+  clip-path: inset(
+    calc(
+      clamp(0px, 30px * var(--note-scale) - var(--note-avail), 0.01px) *
+        1000000 - 30px
+    )
+  );
   overflow: hidden;
   padding: 12px 14px;
   border-radius: var(--radius);
@@ -438,12 +463,68 @@
   overflow-wrap: anywhere;
 }
 
+/*
+ * What stands between two rows gives way in one order: screens, their names,
+ * section titles, notes, "Missing ...". `arrange.ts` says how much room each
+ * has, in canvas units; here that is only compared with its size on the glass.
+ */
+/* How far over its screen a name's words reach, in its 30px or 21px strip. */
+.design-canvas {
+  --name-need: 24px;
+}
+.design-canvas[data-small] {
+  --name-need: 19px;
+}
+:is(.design-section-title, .design-note) {
+  /*
+   * In canvas units, as plain numbers. A title stands 32px over its place and is
+   * 32px high at a scale of 1. Where its room is less it comes closer and gets
+   * smaller, down to an 18px line on the glass.
+   */
+  --title-off: max(
+    var(--k) * 26,
+    min(var(--k) * 32, var(--title-above) - var(--k) * 18)
+  );
+  --title-scale: max(
+    var(--k) * 0.5625,
+    min(
+      max(1.834, var(--k) * 0.75),
+      (var(--title-above) - var(--title-off)) / 32
+    )
+  );
+  /* From a title's place up to its top. */
+  --title-need: calc(1px * (var(--title-off) + 32 * var(--title-scale)));
+}
+.design-canvas[data-small] :is(.design-section-title, .design-note) {
+  --title-off: calc(var(--k) * 21);
+  --title-scale: var(--k);
+  /* An 18px line, drawn at the screen's size. */
+  --title-need: calc(39px * var(--k));
+}
+.design-screen-name,
+.design-screen-end {
+  clip-path: inset(
+    calc(
+      clamp(0px, var(--name-need) * var(--k) - var(--above), 0.01px) * 1000000 -
+        12px
+    )
+  );
+}
 /* Canvas text is drawn at a step of the type scale and scaled to size. */
 .design-section-title {
-  --title-scale: max(1.834, calc(var(--k) * 0.75));
   position: absolute;
   margin: 0;
-  translate: 0 calc(-100% - 32px * var(--k));
+  /* It shows only while it has its whole height under the row above. */
+  clip-path: inset(
+    calc(
+      clamp(0px, var(--title-need) - 1px * var(--title-above), 0.01px) *
+        1000000 - 12px
+    )
+  );
+  max-width: calc((var(--title-across) - 24px * var(--k)) / var(--title-scale));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  translate: 0 calc(-100% - 1px * var(--title-off));
   scale: var(--title-scale);
   transform-origin: 0 100%;
   background: var(--desk);
@@ -458,6 +539,12 @@
 .design-canvas[data-open] .design-section-title {
   opacity: 0.35;
 }
+/* What is being written or has the keys is shown wherever it stands. */
+.design-canvas
+  :is(.design-section-title, .design-note):is(:focus, :focus-within) {
+  max-width: none;
+  clip-path: none;
+}
 /* From far away names and titles step back. */
 .design-canvas[data-small] :is(.design-screen-name, .design-screen-end) {
   height: 21px;
@@ -465,15 +552,10 @@
   line-height: var(--text-caption-line);
 }
 .design-canvas[data-small] .design-section-title {
-  translate: 0 calc(-100% - 19px * var(--k));
-  scale: var(--k);
   box-shadow: none;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   letter-spacing: 0;
-}
-.design-canvas[data-tiny] .design-section-title {
-  visibility: hidden;
 }
 .design-canvas[data-small] .design-screen-name {
   overflow: hidden;
@@ -487,6 +569,7 @@
 .design-canvas[data-small]:not([data-open])
   .design-screen-name[data-numbered]
   + .design-screen-end {
+  --name-need: 13px;
   height: 13px;
 }
 /* Its menu is hidden here, so a name has that room. */
@@ -814,14 +897,28 @@
   flex: 0 1000 auto;
   min-width: 0;
 }
-/* Beside a Chat the path is quieter than the tab over it (canvas v9). */
+/*
+ * The path beside a Chat (canvas v9): the Design's name is strong while all its
+ * screens are in view, and steps back once one of them is open.
+ */
 .artifact-tab-bar:has(> .design-path) > .artifact-tab-title {
   height: 28px;
   padding-inline: 6px;
-  color: var(--muted-foreground);
+  color: var(--foreground);
   font-size: var(--text-row);
   line-height: var(--text-row-line);
+  font-weight: 500;
+}
+.artifact-tab:has(.design-canvas[data-open])
+  .artifact-tab-bar
+  > .artifact-tab-title {
+  color: var(--muted-foreground);
   font-weight: 400;
+}
+.artifact-tab:has(.design-canvas[data-open])
+  .artifact-tab-bar
+  > button.artifact-tab-title:hover {
+  color: var(--foreground);
 }
 .artifact-tab-bar [data-path-list] {
   height: 28px;

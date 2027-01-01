@@ -414,10 +414,14 @@ describe("asking in the field on a Design", () => {
           words: "Make the total bigger",
           chat_id: "maker",
           agent_id: null,
-          // A Design of one screen is open at that screen.
+          // A Design of one screen is at that screen, so the words are about it.
           looking: expect.objectContaining({
             spot: expect.objectContaining({
-              locator: expect.objectContaining({ screen: "payment" }),
+              member: "index.html",
+              locator: expect.objectContaining({
+                screen: "payment",
+                selector: null,
+              }),
             }),
           }),
         }),
@@ -685,6 +689,40 @@ describe("an answer without a new version", () => {
         "The card fields already have labels. No new version was saved.",
       ),
     );
+  });
+
+  it("leaves a save that waits for the person to its notice", async () => {
+    backend([], {
+      requests: [
+        {
+          request_id: "r-same",
+          chat_id: "maker",
+          message_id: "m1",
+          version_id: "v",
+          state: "answered",
+          paused: false,
+          result: null,
+          waiting_version: 4,
+          comments: [
+            { discussion_id: "d9", reply_entry_id: "e1", general: true },
+          ],
+          ask: true,
+          answered_by: "Zed",
+          harness: "zed",
+          agent_id: null,
+          note: null,
+          answer: "A newer version was saved first.",
+          changed: [],
+        },
+      ],
+    });
+    mocked = true;
+    open(marks());
+
+    // The Sends are read with the field, so they are here when it is.
+    await field();
+    await new Promise((done) => setTimeout(done, 50));
+    expect(screen.queryByText(/No new version was saved/)).toBeNull();
   });
 });
 

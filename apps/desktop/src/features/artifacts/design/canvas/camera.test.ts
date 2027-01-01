@@ -39,6 +39,15 @@ describe("the camera over a Design", () => {
     expect(view.x + (2740 / 2) * view.z).toBeCloseTo(590.5);
   });
 
+  it("starts everything below a notice at the top, and leaves one screen be", () => {
+    const noticed = { ...size, noticed: true };
+    const topOf = (view: { y: number; z: number }) =>
+      view.y + (titles[0]!.y - 120) * view.z;
+    // Room for the notice's 74px and its gap, and for the title's own reach.
+    expect(topOf(fitAll(screens, titles, noticed))).toBeGreaterThanOrEqual(112);
+    expect(openView(screens[4]!, noticed)).toEqual(openView(screens[4]!, size));
+  });
+
   it("opens a screen whole, at 93% here, and calls it the one you are at", () => {
     const view = openView(screens[4]!, size);
     expect(Math.round(view.z * 100)).toBe(93);

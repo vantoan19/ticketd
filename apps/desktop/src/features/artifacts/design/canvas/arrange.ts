@@ -4,8 +4,17 @@ import type { DesignNote } from "@/lib/api/bindings/DesignNote";
 import { destinationsOf, lanesOf, OTHER_LANE } from "../design-model";
 
 export type Rect = { x: number; y: number; width: number; height: number };
-export type PlacedScreen = Rect & { id: string };
-export type PlacedTitle = { id: string; title: string; x: number; y: number };
+/** `above`: how far up the screen over it ends, which its name has to fit in. */
+export type PlacedScreen = Rect & { id: string; above?: number };
+export type PlacedTitle = {
+  id: string;
+  title: string;
+  x: number;
+  y: number;
+  /** How far up the screen over it ends, and how far on the next title starts. */
+  above?: number;
+  across?: number;
+};
 export type PlacedNote = Rect & {
   id: string;
   text: string;
@@ -13,6 +22,10 @@ export type PlacedNote = Rect & {
   fit: number;
   /** The height it may not pass: only where its place leaves it less. */
   room?: number;
+  /** How far down the next screen stands, whose name it keeps clear. */
+  under?: number;
+  /** And the next title. */
+  underTitle?: number;
 };
 
 const GAP = 80;
@@ -129,6 +142,82 @@ function boxed(
   return width === note.width
     ? note
     : { ...note, width, height: noteHeight(note.text, width, LARGEST) };
+}
+
+/** Titles this near in height share a line. */
+const SAME_LINE = 200;
+
+const beside = (a: Rect, b: { x: number; width: number }) =>
+  a.x < b.x + b.width && b.x < a.x + a.width;
+
+/** The least of some distances, or none. */
+const least = (distances: number[]) =>
+  distances.length ? Math.min(...distances) : undefined;
+
+/**
+ * What stands between two rows gives way in one order: screens, their names,
+ * section titles, notes. Each is told once how much room it has; the canvas only
+ * compares that with its size on the glass at the zoom it is drawn at
+ * (canvas.css).
+ */
+function roomed(
+  screens: PlacedScreen[],
+  titles: PlacedTitle[],
+  notes: PlacedNote[],
+) {
+  return {
+    screens: screens.map((screen) => {
+      const above = least(
+        screens
+          .filter((other) => other.y < screen.y && beside(other, screen))
+          .map((other) => screen.y - other.y - other.height),
+      );
+      return above === undefined ? screen : { ...screen, above };
+    }),
+    titles: titles.map((title) => {
+      const across = least(
+        titles
+          .filter(
+            (other) =>
+              other.x > title.x && Math.abs(other.y - title.y) < SAME_LINE,
+          )
+          .map((other) => other.x - title.x),
+      );
+      const column = { x: title.x, width: across ?? Infinity };
+      const above = least(
+        screens
+          .filter((screen) => screen.y < title.y && beside(screen, column))
+          .map((screen) => title.y - screen.y - screen.height),
+      );
+      return {
+        ...title,
+        ...(above !== undefined && { above }),
+        ...(across !== undefined && { across }),
+      };
+    }),
+    notes: notes.map((note) => {
+      const below = (y: number) => y > note.y;
+      const under = least(
+        screens
+          .filter((screen) => below(screen.y) && beside(screen, note))
+          .map((screen) => screen.y - note.y),
+      );
+      const underTitle = least(
+        titles
+          .filter(
+            (title) =>
+              below(title.y) &&
+              beside(note, { x: title.x, width: TITLE_REACH }),
+          )
+          .map((title) => title.y - note.y),
+      );
+      return {
+        ...note,
+        ...(under !== undefined && { under }),
+        ...(underTitle !== undefined && { underTitle }),
+      };
+    }),
+  };
 }
 
 type Section = { title: string; ids: string[] };
@@ -252,10 +341,12 @@ export function arrange(
   );
 
   return {
-    screens,
-    titles,
-    notes: notes.map((note) =>
-      placed.has(note.id) ? boxed(note, screens, titles, notes) : note,
+    ...roomed(
+      screens,
+      titles,
+      notes.map((note) =>
+        placed.has(note.id) ? boxed(note, screens, titles, notes) : note,
+      ),
     ),
     sections: listed(design, page, screens, titles),
   };
