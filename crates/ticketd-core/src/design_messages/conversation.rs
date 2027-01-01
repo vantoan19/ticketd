@@ -766,8 +766,8 @@ impl Workspace {
                 words = comments.first().map(|(_, words)| words.clone());
             }
             Some(sent) if sent.ask => {
-                if let Some((comment, _)) = comments.first() {
-                    about = self.talk_pinned(&sent.request_id, &comment.discussion_id)?;
+                if !sent.new {
+                    about = Some(self.ask_looked(sent)?.pinned);
                 }
             }
             Some(sent) => {

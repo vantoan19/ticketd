@@ -55,6 +55,7 @@ import {
 } from "./place-label";
 import { SendToChatDialog } from "./SendToChatDialog";
 import { useAsking } from "./use-asking";
+import { useDesignRequests } from "./design-states";
 import { placeOn, useMoves } from "../design/changes/pin-moves";
 import { DesignTalk } from "../design/talk/DesignTalk";
 import { useOpenCount } from "../design/talk/use-open-count";
@@ -296,8 +297,27 @@ export function useArtifactDiscussions({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [back, goalVersion, goalMember]);
 
+  const questions = useDesignQuestions(asTalk ? artifactId : null);
+  const { found: requests } = useDesignRequests(
+    asTalk ? artifactId : null,
+    active,
+  );
+  // Older Sends may have saved an anchor for words typed into the field.
+  const askedIds = new Set(questions.map((question) => question.discussion_id));
+  const typedIds = new Set(
+    (requests?.requests ?? []).flatMap((request) =>
+      request.ask
+        ? request.comments
+            .map((comment) => comment.discussion_id)
+            .filter((id) => !askedIds.has(id))
+        : [],
+    ),
+  );
   const groups = placesOf(items);
-  const pinned = groups.flatMap((group) => {
+  const pinGroups = typedIds.size
+    ? placesOf(items.filter((item) => !typedIds.has(item.id)))
+    : groups;
+  const pinned = pinGroups.flatMap((group) => {
     const shown = group.open.filter(onScreen);
     return shown.length
       ? [{ group, first: shown[0]!, count: shown.length, shown }]
@@ -306,7 +326,7 @@ export function useArtifactDiscussions({
   // Open comments of earlier versions, which the Design may find a home for on this one.
   const older =
     exact === "design"
-      ? groups.flatMap((group) => {
+      ? pinGroups.flatMap((group) => {
           const earlier = group.open.filter((item) => {
             const file = item.file;
             const spot = file?.pinned.artifact;
@@ -581,9 +601,6 @@ export function useArtifactDiscussions({
   };
 
   // While the Discussion is closed, its button says that an Agent asks you.
-  const questions = useDesignQuestions(
-    view?.artifact_type === "design" ? view.id : null,
-  );
   const asks = open ? null : spokenQuestion(questions, null);
   // A Design's button and its Discussion say the same number.
   const openCount = useOpenCount(

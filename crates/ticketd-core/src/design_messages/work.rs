@@ -197,7 +197,12 @@ impl Workspace {
             let mut screens = Vec::new();
             for (comment, said) in sent.comments(&self.connection)? {
                 words.push(said);
-                let (pinned, _) = self.carried_comment(&sent.request_id, &comment.discussion_id)?;
+                let pinned = if sent.ask && !sent.answer && !sent.new {
+                    Some(self.ask_looked(&sent)?.pinned)
+                } else {
+                    self.carried_comment(&sent.request_id, &comment.discussion_id)?
+                        .0
+                };
                 screens.extend(pinned.and_then(|pinned| screen_of(&pinned.locator)));
                 comments.push(comment.discussion_id);
             }

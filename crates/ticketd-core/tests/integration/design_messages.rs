@@ -13,9 +13,9 @@ use ticketd_core::{
     ArtifactAttemptState, ArtifactPin, ArtifactRevision, ArtifactSource, ArtifactType,
     ChatAttachmentContent, ChatObservation, ChatOwner, ChatSubmissionIntent, ChatTurnOrigin,
     ChatTurnStarter, ChatTurnState, DesignAnswer, DesignChanges, DesignCommand, DesignDraft,
-    DesignLookPages, DesignOpened, DesignOutcome, DesignRequest, DesignSpot, DesignWorkJob,
-    DiscussionSource, Error, FileLocator, NewArtifact, NewArtifactMember, NewChat, RunsWith,
-    Workspace,
+    DesignLookPages, DesignLooking, DesignOpened, DesignOutcome, DesignRequest, DesignSpot,
+    DesignWorkJob, DiscussionSource, Error, FileLocator, NewArtifact, NewArtifactMember, NewChat,
+    RunsWith, Workspace,
 };
 use zip::{ZipWriter, write::SimpleFileOptions};
 
@@ -410,6 +410,15 @@ fn delivered_with_comments(
         version_id: design.version.id.clone(),
         discussion_ids: comments,
         words: typed.map(str::to_owned),
+        looking: typed
+            .filter(|_| *at != FileLocator::Whole)
+            .map(|_| DesignLooking {
+                spot: Some(DesignSpot {
+                    member: "bag.html".into(),
+                    locator: at.clone(),
+                }),
+                ..DesignLooking::default()
+            }),
         ..DesignChanges::default()
     };
     desk.workspace
@@ -907,6 +916,38 @@ fn words_typed_on_the_canvas_are_a_comment_that_closes_with_the_answer() {
     assert_eq!(request.state, AgentRequestState::Answered);
     assert_eq!(request.result.unwrap().number, Some(2));
     assert_eq!(sent.desk.open_comments(&sent.design), 0);
+}
+
+#[test]
+fn words_about_a_selected_part_keep_the_context_without_taking_a_pin_number() {
+    let at = on_a_part("bag");
+    let mut sent = delivered_at(Some("Let people pay later"), false, &at);
+    let workspace = &mut sent.desk.workspace;
+    let discussion = workspace
+        .discussion(&sent.comment, 10, 0)
+        .unwrap()
+        .discussion;
+    assert_eq!(discussion.file.unwrap().pinned.locator, FileLocator::Whole);
+
+    let context = workspace
+        .design_message_context(&sent.desk.chat, &sent.message)
+        .unwrap()
+        .unwrap();
+    assert!(context.contains("at 39,422 px"), "{context}");
+
+    let real_comment = workspace
+        .start_artifact_discussion(
+            &sent.design.id,
+            &sent.design.version.id,
+            "bag.html",
+            &at,
+            "Make the button larger",
+            None,
+        )
+        .unwrap();
+    let numbers = workspace.design_comment_numbers(&sent.design.id).unwrap();
+    assert!(!numbers.contains_key(&sent.comment));
+    assert_eq!(numbers[&real_comment.id], 1);
 }
 
 #[test]

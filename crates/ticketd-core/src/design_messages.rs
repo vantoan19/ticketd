@@ -170,7 +170,7 @@ pub struct DesignLooking {
     pub all: bool,
 }
 
-/// A record's `looking`: where the Ask's comment is pinned, and what was in sight.
+/// A record's `looking`: what was selected and what was in sight.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Looked {
     pinned: FileRevisionRef,
@@ -1018,12 +1018,13 @@ fn share_ask(conn: &Connection, request_id: &str) -> Result<(), Error> {
         return Ok(());
     };
     if !crate::discussions::exists(conn, &discussion_id)? {
-        let looked: Looked = serde_json::from_str(&looking)?;
+        let Looked { mut pinned, .. } = serde_json::from_str(&looking)?;
+        pinned.locator = FileLocator::Whole;
         crate::discussions::artifacts::publish_comment(
             conn,
             &discussion_id,
             &artifact_id,
-            Some(&looked.pinned),
+            Some(&pinned),
             &words,
         )?;
     }
@@ -2165,14 +2166,18 @@ impl Workspace {
         })
     }
 
-    /// What an Ask says about what the person had in front of them, and how to answer.
-    fn ask_context(&self, sent: &Sent) -> Result<String, Error> {
+    fn ask_looked(&self, sent: &Sent) -> Result<Looked, Error> {
         let looking: String = self.connection.query_row(
             "SELECT looking FROM design_messages WHERE request_id = ?1 AND artifact_id = ?2",
             [&sent.request_id, &sent.artifact_id],
             |row| row.get(0),
         )?;
-        let looked: Looked = serde_json::from_str(&looking)?;
+        Ok(serde_json::from_str(&looking)?)
+    }
+
+    /// What an Ask says about what the person had in front of them, and how to answer.
+    fn ask_context(&self, sent: &Sent) -> Result<String, Error> {
+        let looked = self.ask_looked(sent)?;
         let id = &sent.artifact_id;
         let mut text = format!("\nIn sight: {}.", looked.line());
         if matches!(looked.pinned.locator, FileLocator::Design { .. })
