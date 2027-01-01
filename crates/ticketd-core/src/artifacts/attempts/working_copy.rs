@@ -142,6 +142,21 @@ fn read_copy_record(scratchpad: &Path, key: &str) -> Option<Record> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
 
+/// The Designs and New Designs a scratchpad keeps a record of, readable or not.
+fn copy_keys(scratchpad: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(scratchpad) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let key = name.to_str()?.strip_prefix(PREFIX)?.strip_suffix(RECORD)?;
+            Some(key.to_owned())
+        })
+        .collect()
+}
+
 /// Put `bytes` at `folder/name`, replacing a link itself and never writing through one.
 pub(super) fn put(folder: &Path, name: &str, bytes: &mut impl Read) -> io::Result<()> {
     let mut file = tempfile::Builder::new()
@@ -344,6 +359,9 @@ impl Workspace {
         }
         fs::create_dir_all(&folder)?;
         let _files = self.attachment_backup_lock()?;
+        let mut kept = read_copy_record(scratchpad, artifact_id).unwrap_or_default();
+        kept.attempt = String::new();
+        kept.disputed.clear();
         if let Some(converted) = self.converted_canvas(version)? {
             // Only what is not there yet: the folder may hold the Agent's own words.
             let list = (ARTIFACT_DESIGN_MEMBER.to_owned(), "list", converted.list);
@@ -351,12 +369,14 @@ impl Workspace {
                 if fs::symlink_metadata(folder.join(&name)).is_err() {
                     put(&folder, &name, &mut bytes.as_slice())?;
                 }
+                let digest = backup_archive::digest(&mut bytes.as_slice())?;
+                if path_digest(&folder.join(&name)).as_ref() == Some(&digest) {
+                    kept.files.insert(name, digest);
+                }
             }
+            write_record(scratchpad, artifact_id, &kept)?;
             return Ok((folder, None));
         }
-        let mut kept = read_copy_record(scratchpad, artifact_id).unwrap_or_default();
-        kept.attempt = String::new();
-        kept.disputed.clear();
         let mut left = Vec::new();
         for member in &version.members {
             let path = folder.join(&member.name);
@@ -981,18 +1001,13 @@ impl Workspace {
 
     /// The attempts that have a working copy in this scratchpad and can still take work.
     fn design_copies(&self, scratchpad: &Path) -> Vec<(String, Record)> {
-        let Ok(entries) = fs::read_dir(scratchpad) else {
-            return Vec::new();
-        };
-        entries
-            .flatten()
-            .filter_map(|entry| {
-                let name = entry.file_name();
-                let key = name.to_str()?.strip_prefix(PREFIX)?.strip_suffix(RECORD)?;
-                let record = read_copy_record(scratchpad, key)?;
+        copy_keys(scratchpad)
+            .into_iter()
+            .filter_map(|key| {
+                let record = read_copy_record(scratchpad, &key)?;
                 let attempt = read_record(&self.connection, &record.attempt).ok()?.attempt;
                 (attempt.state != ArtifactAttemptState::Finished && self::key(&attempt) == key)
-                    .then(|| (key.to_owned(), record))
+                    .then_some((key, record))
             })
             .collect()
     }
@@ -1014,9 +1029,12 @@ impl Workspace {
         }
     }
 
-    /// Whether a working copy holds something that is saved nowhere else.
+    /// Whether a working copy holds something that is saved nowhere else, whatever became
+    /// of the version it was filled from.
     pub fn design_copies_hold_unsaved_work(&self, scratchpad: &Path) -> bool {
-        self.design_copies(scratchpad).iter().any(|(key, record)| {
+        copy_keys(scratchpad).iter().any(|key| {
+            // A record that cannot be read vouches for no file.
+            let record = read_copy_record(scratchpad, key).unwrap_or_default();
             let Ok(entries) = fs::read_dir(copy_folder(scratchpad, key)) else {
                 // Cleared already, or unreadable: then removing it could lose work.
                 return copy_folder(scratchpad, key).exists();

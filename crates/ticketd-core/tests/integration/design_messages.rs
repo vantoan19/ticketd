@@ -4,6 +4,7 @@
 #![allow(clippy::panic, clippy::unwrap_used)] // Test setup and assertions.
 
 use std::fs;
+use std::io::Write as _;
 use std::path::PathBuf;
 
 use ticketd_core::app_channel::AppCaller;
@@ -15,6 +16,7 @@ use ticketd_core::{
     DesignOutcome, DesignRequest, DesignWorkJob, DiscussionSource, Error, FileLocator, NewArtifact,
     NewArtifactMember, NewChat, RunsWith, Workspace,
 };
+use zip::{ZipWriter, write::SimpleFileOptions};
 
 pub(crate) struct Desk {
     pub(crate) dir: tempfile::TempDir,
@@ -1037,4 +1039,83 @@ fn a_version_that_waits_for_the_person_takes_nothing_more_from_the_folder() {
         fs::read_to_string(opened.folder.join("bag.html")).unwrap(),
         "<p>never seen</p>"
     );
+    assert!(
+        sent.desk
+            .workspace
+            .design_copies_hold_unsaved_work(&sent.scratchpad)
+    );
+}
+
+#[test]
+fn a_change_made_after_the_save_keeps_the_folder() {
+    let mut sent = sent();
+    sent.change_and_save("1");
+    let unsaved = |sent: &Sent| {
+        sent.desk
+            .workspace
+            .design_copies_hold_unsaved_work(&sent.scratchpad)
+    };
+    assert!(!unsaved(&sent));
+    let folder = sent.open("1").folder;
+
+    fs::write(folder.join("bag.html"), "<p>after the save</p>").unwrap();
+
+    assert!(unsaved(&sent));
+}
+
+#[test]
+fn a_change_in_the_view_of_an_imported_canvas_keeps_the_folder() {
+    let mut sent = sent();
+    let path = sent.desk.dir.path().join("board.zip");
+    let mut zip = ZipWriter::new(fs::File::create(&path).unwrap());
+    let canvas = r#"{"v":3,"pages":[{"id":"main","name":"Checkout"}],
+        "boards":{"Home.dc.html":{"x":0,"y":0,"w":800,"h":600,"title":"Home","page":"main"}},
+        "order":["Home.dc.html"]}"#;
+    for (name, bytes) in [
+        ("project/canvas.json", canvas),
+        ("project/Home.dc.html", "<x-dc><p>Home</p></x-dc>"),
+    ] {
+        zip.start_file(name, SimpleFileOptions::default()).unwrap();
+        zip.write_all(bytes.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
+    let imported = sent
+        .desk
+        .workspace
+        .save_artifact(
+            "imported",
+            NewArtifact {
+                title: "Board".into(),
+                summary: None,
+                artifact_type: ArtifactType::Design,
+                members: vec![NewArtifactMember {
+                    name: Some("board.zip".into()),
+                    role: "canvas".into(),
+                    source: ArtifactSource::Path(path),
+                }],
+                primary: None,
+                agent: None,
+                alternative_of: None,
+                note: None,
+            },
+        )
+        .unwrap();
+    // No message of the turn came from this Design, so the folder is only for reading.
+    let command = DesignCommand::Open {
+        design: imported.id,
+        new: None,
+    };
+    let DesignAnswer::Open(opened) = sent.command("1", command).unwrap() else {
+        panic!("expected the Design");
+    };
+    let unsaved = |sent: &Sent| {
+        sent.desk
+            .workspace
+            .design_copies_hold_unsaved_work(&sent.scratchpad)
+    };
+    assert!(!unsaved(&sent));
+
+    fs::write(opened.folder.join("Home.dc.html"), "<x-dc>mine</x-dc>").unwrap();
+
+    assert!(unsaved(&sent));
 }
