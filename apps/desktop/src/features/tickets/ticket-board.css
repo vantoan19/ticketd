@@ -83,11 +83,17 @@
   margin: 0;
   white-space: nowrap;
 }
-/* Beside the title and count, the refusal gives way before the title wraps. */
+/* Leave room for the refusal alongside a named column while dragging. */
 .board-column-refused {
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.ticket-board[data-own-statuses]
+  .board-column-header:has(.board-column-refused)
+  > [aria-label$="matching tickets"] {
+  display: none;
 }
 .board-column-actions {
   display: flex;

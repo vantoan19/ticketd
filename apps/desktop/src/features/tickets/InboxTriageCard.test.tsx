@@ -685,7 +685,7 @@ test("T-UB731: In review entry keeps Move to Done as the main button while block
   ).toBeNull();
 });
 
-test("6D slim review triage strips Open checks prose from the preview summary", async () => {
+test("the review preview lists open checks separately from the summary", async () => {
   const report: LatestUpdate = {
     activity_id: "upd-open-checks",
     brief: {
@@ -720,7 +720,12 @@ test("6D slim review triage strips Open checks prose from the preview summary", 
   expect(
     await screen.findByText(/Implemented the tray framing and focus ring\./),
   ).toBeTruthy();
-  expect(screen.queryByText(/Verify macOS build/)).toBeNull();
+  expect(
+    within(screen.getByRole("list", { name: "Open checks" })).getByText(
+      "Verify macOS build",
+    ),
+  ).toBeTruthy();
+  expect(screen.getAllByText("Verify macOS build")).toHaveLength(1);
 });
 
 test("a report that could not load says why and is announced", async () => {

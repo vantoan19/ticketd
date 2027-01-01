@@ -98,10 +98,36 @@ fn board_scope(connection: &Connection, filter: &TicketFilter) -> Result<BoardSt
 }
 
 pub(crate) fn board_layout(
+    workspace: &Workspace,
     connection: &Connection,
     filter: &TicketFilter,
 ) -> Result<BoardStatusLayout, Error> {
-    let scope = board_scope(connection, filter)?;
+    let mut scope = board_scope(connection, filter)?;
+    if scope == BoardStatusScope::Kinds
+        && filter.project.is_none()
+        && (!filter.tags.is_empty() || !filter.tag_ids.is_empty() || !filter.tag_groups.is_empty())
+    {
+        let mut tagged = filter.clone();
+        tagged.status = None;
+        tagged.project_statuses.clear();
+        tagged.board_unmapped_status = false;
+        tagged.query.clear();
+        tagged.availability = None;
+        tagged.family = None;
+        tagged.source = None;
+        tagged.fields.clear();
+        tagged.sort = None;
+        let (conditions, values) = workspace.filter_conditions(&tagged)?;
+        let outside: bool = connection
+            .prepare_cached(&format!(
+                "SELECT EXISTS (SELECT 1 FROM tickets t WHERE t.trashed = 0{conditions} AND {})",
+                outside_workspace_sql()
+            ))?
+            .query_row(params_from_iter(values), |row| row.get(0))?;
+        if !outside {
+            scope = BoardStatusScope::Workspace;
+        }
+    }
     let owner = match scope {
         BoardStatusScope::Workspace => None,
         BoardStatusScope::Project => filter.project.as_deref(),
@@ -471,10 +497,10 @@ impl Workspace {
         })
     }
 
-    /// Status groups for an entire view, independent of its page and non-scope filters.
+    /// Status groups for the Project, Plan and tag scope, independent of its page.
     pub fn board_status_layout(&self, filter: &TicketFilter) -> Result<BoardStatusLayout, Error> {
         crate::read_scope::run(&self.connection, |connection| {
-            board_layout(connection, filter)
+            board_layout(self, connection, filter)
         })
     }
 
@@ -493,7 +519,7 @@ impl Workspace {
         filter: &TicketFilter,
     ) -> Result<BoardStatusSummary, Error> {
         self.read(|workspace| {
-            let layout = board_layout(&workspace.connection, filter)?;
+            let layout = board_layout(workspace, &workspace.connection, filter)?;
             let mut project_statuses = BTreeMap::new();
             if layout.columns.is_empty() {
                 let counts = workspace.count_tickets(filter)?;

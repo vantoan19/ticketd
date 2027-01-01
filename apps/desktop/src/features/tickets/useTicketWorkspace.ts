@@ -219,7 +219,7 @@ function tagCriteria(
   for (const name of names) {
     const id = definitions?.find((tag) => tag.name === name)?.id;
     if (id) tagIds.push(id);
-    else unmatchedNames.push(name);
+    else if (definitions === undefined) unmatchedNames.push(name);
   }
   return {
     tags: unmatchedNames,
@@ -369,6 +369,38 @@ export function useTicketWorkspace(
   const resetPaging = useCallback(() => setPages(1), []);
   const [plan, setPlanFilter] = useState("");
   const [statusKept, setStatusFilter] = useState("");
+  const [tags, setTagsFilter] = useState("");
+  const [groupChoices, setTagGroupChoices] = useState<TicketTagGroupFilter[]>(
+    [],
+  );
+  const sharedVocabulary = useRead(ticketTagVocabularyRead, null).value;
+  const tagVocabulary = useMemo(
+    () => tagVocabularyForCollection(sharedVocabulary, "tickets"),
+    [sharedVocabulary],
+  );
+  const tagGroups = useMemo(() => {
+    if (!tagVocabulary || !groupChoices.length) return groupChoices;
+    // A workspace edit can remove a group or move one of its choices.
+    return groupChoices.flatMap((choice) => {
+      if (!tagVocabulary.groups.some(({ id }) => id === choice.group_id))
+        return [];
+      const ids = choice.tag_ids.filter((id) =>
+        tagVocabulary.tags.some(
+          (tag) => tag.id === id && tag.group_id === choice.group_id,
+        ),
+      );
+      return ids.length || choice.include_empty
+        ? [{ ...choice, tag_ids: ids }]
+        : [];
+    });
+  }, [groupChoices, tagVocabulary]);
+  const tagDefinitions = tags ? tagVocabulary?.tags : undefined;
+  const tagFilters = useMemo(
+    () => tagCriteria(tags, tagGroups, tagDefinitions),
+    [tags, tagGroups, tagDefinitions],
+  );
+  const activePlan =
+    plan && (!plansKnown || plans.some(({ id }) => id === plan)) ? plan : "";
   const broadStatusScope = navigation.kind !== "trash" && filter === "all";
   const statusNeedsScope =
     Boolean(statusKept) && !ticketStatuses.some((kind) => kind === statusKept);
@@ -394,7 +426,9 @@ export function useTicketWorkspace(
     broadStatusScope && Boolean(workspaceStatusCatalog.value?.length);
   const boardStatusLayout = useRead(
     boardStatusLayoutRead,
-    readsBoardLayout ? statusLayoutFilter(plan) : skip,
+    readsBoardLayout
+      ? { ...statusLayoutFilter(activePlan), ...tagFilters }
+      : skip,
   );
   const needsWorkspaceCatalog =
     readsWorkspaceCatalog && workspaceStatusCatalog.value === undefined;
@@ -438,43 +472,14 @@ export function useTicketWorkspace(
       ? (localStatusName ??
         workspaceStatusCatalog.value?.find(({ id }) => id === statusKept)?.name)
       : undefined;
-  const statusFilter =
-    status ||
-    (!statusScopeReady || needsWorkspaceCatalog || savedStatusName
-      ? statusKept
-      : "");
+  const statusFilter = statusKept;
   const statusMissing =
     statusScopeReady && statusFilter && !status
       ? {
-          name: savedStatusName ?? "Saved status",
-          reason: "Unavailable in this view",
+          name: savedStatusName ?? "Status",
+          reason: savedStatusName ? "Unavailable in this view" : "Deleted",
         }
       : undefined;
-  const [tags, setTagsFilter] = useState("");
-  const [groupChoices, setTagGroupChoices] = useState<TicketTagGroupFilter[]>(
-    [],
-  );
-  const sharedVocabulary = useRead(ticketTagVocabularyRead, null).value;
-  const tagVocabulary = useMemo(
-    () => tagVocabularyForCollection(sharedVocabulary, "tickets"),
-    [sharedVocabulary],
-  );
-  const tagGroups = useMemo(() => {
-    if (!tagVocabulary || !groupChoices.length) return groupChoices;
-    // A workspace edit can remove a group or move one of its choices.
-    return groupChoices.flatMap((choice) => {
-      if (!tagVocabulary.groups.some(({ id }) => id === choice.group_id))
-        return [];
-      const ids = choice.tag_ids.filter((id) =>
-        tagVocabulary.tags.some(
-          (tag) => tag.id === id && tag.group_id === choice.group_id,
-        ),
-      );
-      return ids.length || choice.include_empty
-        ? [{ ...choice, tag_ids: ids }]
-        : [];
-    });
-  }, [groupChoices, tagVocabulary]);
   const [availability, setAvailabilityFilter] = useState("");
   const [family, setFamilyFilter] = useState("");
   const [fieldChoices, setFieldChoiceState] = useState<FieldChoice[]>([]);
@@ -975,11 +980,6 @@ export function useTicketWorkspace(
   const layout = trash
     ? "list"
     : (navigation.plan && planLayout) || ticketLayout;
-  const tagDefinitions = tags ? tagVocabulary?.tags : undefined;
-  const tagFilters = useMemo(
-    () => tagCriteria(tags, tagGroups, tagDefinitions),
-    [tags, tagGroups, tagDefinitions],
-  );
   const workspaceFields = useContext(WorkspaceFieldColumns);
   const missingField = useCallback(
     (id: string) =>
@@ -1033,7 +1033,7 @@ export function useTicketWorkspace(
       query,
       project: filter === "all" || filter === "unlinked" ? null : filter,
       unlinked: filter === "unlinked",
-      plan: plan || null,
+      plan: activePlan || null,
       ...statusCriteria(status),
       ...tagFilters,
       availability: availability || null,
@@ -1050,7 +1050,7 @@ export function useTicketWorkspace(
     [
       query,
       filter,
-      plan,
+      activePlan,
       status,
       tagFilters,
       availability,
@@ -2079,6 +2079,7 @@ export function useTicketWorkspace(
     columnSource,
     statusFilter,
     statusMissing,
+    tagGroupSelections: groupChoices,
     statusLayout: {
       ready: layoutReady,
       failure: layoutFailure,

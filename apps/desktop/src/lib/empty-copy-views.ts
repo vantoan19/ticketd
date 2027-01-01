@@ -12,7 +12,8 @@ import {
 const VIEW_COPY = {
   "ticket-tag-groups": {
     title: "No groups yet",
-    sentence: "Such as Type: bug, design or enhancement.",
+    sentence:
+      "For example, use a Type group for Bug, Design and Enhancement tags.",
   },
   "workspace-first-run": {
     title: "Your workspace is ready",

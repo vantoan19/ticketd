@@ -567,6 +567,9 @@ export function FieldsStudio({
   const everywhere = groups.length
     ? ` ${ENGLISH_LIST.format(groups)} ${groups.length === 1 ? "is" : "are"} ${project ? "in every Project" : "available on every ticket"}.`
     : "";
+  const sampleProject = sample
+    ? projects.find(({ id }) => id === sample.project_id)
+    : project;
   const status = (sample?.status ?? "In progress") as TicketStatus;
   const slot =
     drag &&
@@ -597,16 +600,12 @@ export function FieldsStudio({
               <dl className="wf-fixed">
                 <dt>Status</dt>
                 <dd>
-                  {sample?.project_status ? (
-                    <span
-                      className="wf-tone"
-                      data-color={sample.project_status.color}
-                    >
-                      <StatusIcon status={status} size={14} decorative />
-                    </span>
-                  ) : (
-                    <StatusIcon status={status} size={14} decorative />
-                  )}
+                  <StatusIcon
+                    status={status}
+                    own={sample?.project_status}
+                    size={14}
+                    decorative
+                  />
                   {sample?.project_status?.name ?? status}
                 </dd>
                 {sampleTypes.length > 0 && (
@@ -619,12 +618,15 @@ export function FieldsStudio({
                 )}
                 <dt>Project</dt>
                 <dd>
-                  {project && (
+                  {sampleProject && (
                     <ProjectIcon
-                      project={{ id: project.id, title: project.name }}
+                      project={{
+                        id: sampleProject.id,
+                        title: sampleProject.name,
+                      }}
                     />
                   )}
-                  {project?.name ?? "No project"}
+                  {sampleProject?.name ?? "No project"}
                 </dd>
                 {plan && (
                   <>
@@ -861,7 +863,7 @@ export function FieldsStudio({
             >
               <div className="board-card-container">
                 <span className="board-card-status wf-card-status">
-                  <StatusIcon status={status} decorative />
+                  <StatusIcon status={status} own={sample?.project_status} />
                 </span>
                 <Button variant="card" size="card" asChild>
                   <div>

@@ -1033,6 +1033,7 @@ fn linked_ticket(
             .map(status_name)
             .transpose()?
             .unwrap_or_default(),
+        project_status: None,
         id,
         reference,
         title,
@@ -1041,34 +1042,29 @@ fn linked_ticket(
 
 fn ticket_links(
     workspace: &Workspace,
-    chat_id: &str,
+    chat: &Chat,
     prefetched: Option<Vec<ChatListTicket>>,
 ) -> Result<Vec<LinkedRecord>, ticketd_core::Error> {
-    if let Some(tickets) = prefetched {
-        return tickets
+    let tickets = match prefetched {
+        Some(tickets) => tickets,
+        None => workspace
+            .chat_list_tickets(std::slice::from_ref(chat))?
             .into_iter()
-            .map(|ticket| {
-                Ok(LinkedRecord::Ticket {
-                    id: ticket.id,
-                    reference: ticket.reference,
-                    title: ticket.title,
-                    status: status_name(ticket.status)?,
-                })
+            .flatten()
+            .collect(),
+    };
+    tickets
+        .into_iter()
+        .map(|ticket| {
+            Ok(LinkedRecord::Ticket {
+                id: ticket.id,
+                reference: ticket.reference,
+                title: ticket.title,
+                status: status_name(ticket.status)?,
+                project_status: ticket.project_status,
             })
-            .collect();
-    }
-    let mut links = Vec::new();
-    for record in workspace.chat_linked_records(chat_id)? {
-        if let (ChatLinkKind::Ticket, Some(reference)) = (record.kind, record.reference) {
-            links.push(linked_ticket(
-                workspace,
-                record.id,
-                reference,
-                record.title,
-            )?);
-        }
-    }
-    Ok(links)
+        })
+        .collect()
 }
 
 fn links_from_records(
@@ -1098,6 +1094,7 @@ fn links_from_records(
                         reference: ticket.reference.clone(),
                         title: ticket.title.clone(),
                         status: status_name(ticket.status)?,
+                        project_status: ticket.project_status.clone(),
                     }
                 } else {
                     linked_ticket(
@@ -1383,7 +1380,7 @@ fn list_surroundings(
         inputs.folder_available,
         inputs.first_line,
     )?;
-    let links = ticket_links(workspace, &chat.id, inputs.tickets)?;
+    let links = ticket_links(workspace, chat, inputs.tickets)?;
     let queue = if matches!(live.problem, Some(ChatProblem::DispatchRefused { .. })) {
         visible_queue(workspace.chat_queue(&chat.id)?, live)
     } else {
@@ -7410,6 +7407,7 @@ impl Chats {
             for ticket in workspace.active_tickets(4)? {
                 found.push(LinkedRecord::Ticket {
                     status: status_name(ticket.status)?,
+                    project_status: ticket.project_status,
                     id: ticket.id,
                     reference: ticket.reference,
                     title: ticket.title,
@@ -7432,6 +7430,7 @@ impl Chats {
         for ticket in tickets {
             found.push(LinkedRecord::Ticket {
                 status: status_name(ticket.status)?,
+                project_status: ticket.project_status,
                 id: ticket.id,
                 reference: ticket.reference,
                 title: ticket.title,

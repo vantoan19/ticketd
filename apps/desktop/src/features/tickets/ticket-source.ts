@@ -15,8 +15,12 @@ import {
 } from "./board-columns";
 
 /** External choices come from the core; retained provenance does not imply ownership. */
-export function ticketStatusChoices(ticket: BrowseTicket): readonly string[] {
-  return externalSource(ticket)?.status_choices ?? ticketStatuses;
+export function ticketStatusChoices(
+  ticket: Pick<BrowseTicket, "source">,
+): readonly string[] {
+  return ticket.source?.ownership === "external"
+    ? ticket.source.status_choices
+    : ticketStatuses;
 }
 
 /**

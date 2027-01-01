@@ -175,7 +175,9 @@ export function NewChat({
   draftId = NEW_CHAT,
   home,
   compose,
+  suggestions,
 }: {
+  suggestions?: readonly Suggestion[];
   projects?: readonly Project[] | undefined;
   /** This first message starts a saved Agent's Home Chat, with its "Runs with". */
   home?: HomeProfile & {
@@ -1667,6 +1669,7 @@ export function NewChat({
               )}
             {!inTab && typed.trim() === "" && !saving && !harnessProblem && (
               <Suggestions
+                supplied={suggestions}
                 folder={folder}
                 linked={links.flatMap((record) =>
                   record.kind === "ticket" ? [record.id] : [],

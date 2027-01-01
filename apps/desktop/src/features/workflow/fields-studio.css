@@ -268,8 +268,9 @@
   --board-reference-inset: 22px;
   content-visibility: visible;
 }
-.wf-board .ui-button-card {
+.wf-board .ui-button.ui-button-card {
   height: auto;
+  padding: 12px 14px;
   cursor: default;
 }
 .board-card-status.wf-card-status {

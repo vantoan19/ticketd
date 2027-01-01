@@ -445,7 +445,7 @@ function NameBox({
   );
 }
 
-function Options({
+export function Options({
   field,
   shared,
   onAdd,
