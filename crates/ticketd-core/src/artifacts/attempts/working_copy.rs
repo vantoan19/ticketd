@@ -343,10 +343,14 @@ impl Workspace {
         let _files = self.attachment_backup_lock()?;
         if let Some(converted) = self.converted_canvas(version)? {
             // Only what is not there yet: the folder may hold the Agent's own words.
-            let list = (ARTIFACT_DESIGN_MEMBER.to_owned(), "list", converted.list);
-            for (name, _, bytes) in converted.files.into_iter().chain([list]) {
-                if fs::symlink_metadata(folder.join(&name)).is_err() {
-                    put(&folder, &name, &mut bytes.as_slice())?;
+            let list = (ARTIFACT_DESIGN_MEMBER, &converted.list);
+            let files = converted.files.iter();
+            for (name, bytes) in files
+                .map(|(name, _, bytes)| (name.as_str(), bytes))
+                .chain([list])
+            {
+                if fs::symlink_metadata(folder.join(name)).is_err() {
+                    put(&folder, name, &mut bytes.as_slice())?;
                 }
             }
             return Ok((folder, None));
@@ -811,7 +815,7 @@ impl Workspace {
                             let role = saved.get(name).map_or_else(
                                 || {
                                     if name == ARTIFACT_DESIGN_MEMBER {
-                                        DESIGN_ROLE.to_owned()
+                                        design::DESIGN_ROLE.to_owned()
                                     } else if matches!(extension(name).as_str(), "html" | "htm") {
                                         "page".to_owned()
                                     } else {

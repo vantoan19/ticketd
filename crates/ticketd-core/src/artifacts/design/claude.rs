@@ -672,6 +672,10 @@ pub(crate) struct Converted {
     /// Name, role and contents, the list of screens aside.
     pub files: Vec<(String, &'static str, Vec<u8>)>,
     pub list: Vec<u8>,
+    /// The new name of every screen's page, by its path among the files.
+    pub names: BTreeMap<String, String>,
+    /// The page that opens first: the first screen's.
+    pub first: Option<String>,
 }
 
 /// A plain name for `path` that no other file of the version took.
@@ -884,6 +888,13 @@ pub(crate) fn convert(
         texts.insert(path, text);
     }
 
+    let names: BTreeMap<String, String> = canvas
+        .boards()
+        .iter()
+        .filter_map(|board| Some((board.clone(), renaming.names.get(board)?.clone())))
+        .collect();
+    let first = canvas.boards().first().and_then(|board| names.get(board));
+    let first = first.cloned();
     let files = renaming
         .names
         .iter()
@@ -909,6 +920,8 @@ pub(crate) fn convert(
         .collect();
     Converted {
         files,
-        list: canvas.list(|board| renaming.names.get(board).cloned()),
+        list: canvas.list(|board| names.get(board).cloned()),
+        names,
+        first,
     }
 }

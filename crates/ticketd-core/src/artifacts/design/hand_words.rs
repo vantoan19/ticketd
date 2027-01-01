@@ -1,20 +1,17 @@
 //! The words of a Design's pages changed by hand: whether a text the person points at can
 //! be changed in place, and the pages a draft's text edits make of a version's.
 
-use std::{collections::BTreeMap, io::Read as _};
+use std::collections::BTreeMap;
 
 use serde::Serialize;
 
 use super::{
     ArtifactDesignStatus, DesignDestination, DesignEdit, WordsRefused,
     controls::{find_property, plain},
+    hand_files::HandFiles,
     words::{collapsed, find_words, with_words},
 };
-use crate::artifacts::ArtifactMember;
 use crate::{Error, Workspace};
-
-/// A larger page is not edited by hand.
-const PAGE_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Whether a text of a screen can be changed in place.
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -108,27 +105,24 @@ impl Workspace {
             return Ok(elsewhere);
         }
         let file = &destination.file;
-        let members = self
-            .artifact(artifact_id, Some(version_id))?
-            .version
-            .members;
-        let Some(member) = members.iter().find(|member| &member.name == file) else {
+        let files = self.hand_files(artifact_id, version_id)?;
+        let Some(digest) = files.digest(file) else {
             return Ok(elsewhere);
         };
         let steps = self
             .design_hand(artifact_id)?
             .filter(|hand| hand.version_id == version_id)
             .map_or_else(Vec::new, |hand| hand.steps);
-        let pages = self.worded_pages(&members, &steps)?;
-        let bytes = match pages.get(file) {
-            Some(bytes) => bytes.clone(),
-            None => self.page_bytes(member)?,
+        let mut pages = self.worded_pages(&files, &steps)?;
+        let bytes = match pages.remove(file) {
+            Some(bytes) => bytes,
+            None => files.page(self, file)?.unwrap_or_default(),
         };
         Ok(match find_words(&bytes, words, Some(address)) {
             Err(why) => DesignWords::Refused { why },
             Ok(_) => DesignWords::Editable {
                 file: file.clone(),
-                digest: member.sha256.clone(),
+                digest,
                 also: shown
                     .iter()
                     .filter(|(id, _, other)| *id != screen && other.file == *file)
@@ -142,7 +136,7 @@ impl Workspace {
     /// one of them cannot be made.
     pub(super) fn worded_pages(
         &self,
-        members: &[ArtifactMember],
+        files: &HandFiles,
         steps: &[Vec<DesignEdit>],
     ) -> Result<Pages, Error> {
         let mut pages = Pages::new();
@@ -153,27 +147,16 @@ impl Workspace {
                 }
                 _ => continue,
             };
-            let member = members
-                .iter()
-                .find(|member| &member.name == file && &member.sha256 == digest)
-                .ok_or_else(|| refused("the screen's file was changed in the meantime"))?;
+            let gone = || refused("the screen's file was changed in the meantime");
+            if files.digest(file).as_ref() != Some(digest) {
+                return Err(gone());
+            }
             let page = match pages.remove(file) {
                 Some(page) => page,
-                None => self.page_bytes(member)?,
+                None => files.page(self, file)?.ok_or_else(gone)?,
             };
             pages.insert(file.clone(), changed(&page, edit)?);
         }
         Ok(pages)
-    }
-
-    pub(super) fn page_bytes(&self, member: &ArtifactMember) -> Result<Vec<u8>, Error> {
-        if member.size_bytes > PAGE_BYTES {
-            return Err(refused("this page is too large to change by hand"));
-        }
-        let mut bytes = Vec::new();
-        self.open_member(member)?
-            .take(PAGE_BYTES)
-            .read_to_end(&mut bytes)?;
-        Ok(bytes)
     }
 }

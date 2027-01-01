@@ -55,7 +55,6 @@ use crate::{
 
 /// Marks a File folder that only an attempt holds, so upload recovery leaves it alone.
 const ATTEMPT_MARKER: &str = ".ticketd-artifact-attempt";
-const DESIGN_ROLE: &str = "design";
 const UNIT_LIMIT: usize = 40;
 /// The part of a type that is counted rather than named.
 const COUNTED_PART: &str = "";
@@ -1229,7 +1228,7 @@ impl Workspace {
                     .iter()
                     .find(|member| member.name == ARTIFACT_DESIGN_MEMBER)
             })
-            .map_or(DESIGN_ROLE, |member| member.role.as_str())
+            .map_or(design::DESIGN_ROLE, |member| member.role.as_str())
             .to_owned();
         let manifest = new
             .design
@@ -1252,13 +1251,14 @@ impl Workspace {
             .map(|converted| {
                 let list = (
                     ARTIFACT_DESIGN_MEMBER.to_owned(),
-                    DESIGN_ROLE,
-                    converted.list,
+                    design::DESIGN_ROLE,
+                    converted.list.clone(),
                 );
                 let list = manifest.is_none().then_some(list);
                 let members = converted
                     .files
-                    .into_iter()
+                    .iter()
+                    .cloned()
                     .chain(list)
                     .map(|(name, role, bytes)| {
                         let path = staging.path().join(&name);

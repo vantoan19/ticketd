@@ -6,14 +6,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    ARTIFACT_DESIGN_MEMBER, CombineChoice, CombineSide, DesignEdit, DesignPosition, DesignThing,
+    CombineChoice, CombineSide, DesignEdit, DesignPosition, DesignThing,
     controls::find_property,
     draft::{apply_one, check, position_of, string, value},
+    hand_files::HandFiles,
     hand_words::{Pages, changed},
     list, parse,
     words::{address_of, find_words, words_at},
 };
-use crate::artifacts::ArtifactMember;
 use crate::{Error, Workspace};
 
 pub(super) type Decisions = BTreeMap<String, CombineSide>;
@@ -45,7 +45,7 @@ struct Shown {
 /// The newer version while the edits go onto it, one after another.
 struct Onto<'a> {
     workspace: &'a Workspace,
-    members: Vec<ArtifactMember>,
+    of: HandFiles,
     list: String,
     /// Of the version the draft was started on, for the names of what is gone.
     was: String,
@@ -150,20 +150,20 @@ impl Onto<'_> {
         }
     }
 
-    fn page(&self, file: &str) -> Result<Option<(&ArtifactMember, Vec<u8>)>, Error> {
-        let Some(member) = self.members.iter().find(|member| member.name == file) else {
+    /// A page of the newer version with the edits made to it so far.
+    fn page(&self, file: &str) -> Result<Option<(String, Vec<u8>)>, Error> {
+        let Some(digest) = self.of.digest(file) else {
             return Ok(None);
         };
-        let bytes = match self.pages.get(file) {
-            Some(bytes) => bytes.clone(),
-            // Too large, or its File was removed: as good as gone.
-            None => match self.workspace.page_bytes(member) {
-                Ok(bytes) => bytes,
-                Err(Error::Artifact(_)) => return Ok(None),
-                Err(error) => return Err(error),
-            },
-        };
-        Ok(Some((member, bytes)))
+        if let Some(bytes) = self.pages.get(file) {
+            return Ok(Some((digest, bytes.clone())));
+        }
+        // Too large, or its File was removed: as good as gone.
+        match self.of.page(self.workspace, file) {
+            Ok(bytes) => Ok(bytes.map(|bytes| (digest, bytes))),
+            Err(Error::Artifact(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     /// The file that shows `screen` now, which may be another than the edit was made in.
@@ -171,9 +171,9 @@ impl Onto<'_> {
         let Some(file) = self.files.get(screen) else {
             return Ok(None);
         };
-        Ok(self.page(file)?.map(|(member, page)| Shown {
+        Ok(self.page(file)?.map(|(digest, page)| Shown {
             file: file.clone(),
-            digest: member.sha256.clone(),
+            digest,
             page,
         }))
     }
@@ -526,19 +526,18 @@ impl Workspace {
         steps: &[Vec<DesignEdit>],
         decisions: &Decisions,
     ) -> Result<Carried, Error> {
-        let members = self
-            .artifact(artifact_id, Some(onto_version))?
-            .version
-            .members;
-        let listed = |version: &str| -> Result<String, Error> {
-            // A version without a list has nothing the edits could go onto.
-            match self.design_list_text(artifact_id, version) {
-                Ok((text, _)) => Ok(text),
-                Err(Error::Artifact(_)) => Ok("{}".into()),
-                Err(error) => Err(error),
-            }
+        let of = self.hand_files(artifact_id, onto_version)?;
+        // A version without a list has nothing the edits could go onto.
+        let listed = |files: &HandFiles| match files.list(self) {
+            Err(Error::Artifact(_)) => Ok("{}".into()),
+            listed => listed,
         };
-        let list = listed(onto_version)?;
+        let list = listed(&of)?;
+        // Only for the names of what is gone, so the draft reads without it.
+        let was = self
+            .hand_files(artifact_id, from_version)
+            .and_then(|files| listed(&files))
+            .unwrap_or_else(|_: Error| "{}".into());
         let files = parse(list.as_bytes(), None, &Default::default()).map_or_else(
             |_| BTreeMap::new(),
             |design| {
@@ -546,7 +545,7 @@ impl Workspace {
                 let states = design.states.into_iter().map(|s| (s.id, s.destination));
                 screens
                     .chain(states)
-                    .map(|(id, to)| (id, to.file))
+                    .map(|(id, to)| (id, of.known_as(to.file)))
                     .collect()
             },
         );
@@ -554,20 +553,13 @@ impl Workspace {
             workspace: self,
             list,
             files,
-            // Only for the names of what is gone, so the draft reads without it.
-            was: listed(from_version).unwrap_or_else(|_| "{}".into()),
-            members,
+            of,
+            was,
             pages: Pages::new(),
             decisions,
             words_were: BTreeMap::new(),
             buttons: BTreeSet::new(),
         };
-        debug_assert!(
-            onto.members
-                .iter()
-                .any(|m| m.name == ARTIFACT_DESIGN_MEMBER)
-                || onto.list == "{}"
-        );
         let all: Vec<&DesignEdit> = steps.iter().flatten().collect();
         let mut at = 0;
         let mut carried = Carried {

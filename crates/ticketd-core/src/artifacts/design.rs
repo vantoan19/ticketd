@@ -9,6 +9,7 @@ pub(crate) mod combine;
 mod controls;
 pub(crate) mod draft;
 mod hand_carry;
+mod hand_files;
 mod hand_words;
 pub(crate) mod list;
 mod read;
@@ -24,6 +25,7 @@ pub use words::WordsRefused;
 use std::{
     collections::{HashMap, HashSet},
     io::Read,
+    sync::{Arc, Mutex},
 };
 
 use serde::{Deserialize, Serialize};
@@ -34,6 +36,8 @@ use crate::{Error, Workspace};
 /// The member name that declares a Design's destinations.
 pub const ARTIFACT_DESIGN_MEMBER: &str = "ticketd-design.json";
 
+/// The role of a Design's list of screens.
+pub(super) const DESIGN_ROLE: &str = "design";
 pub(super) const MANIFEST_BYTES: u64 = 256 * 1024;
 
 /// Where a preview goes to show a screen or a state. `file` is a page of the version,
@@ -317,7 +321,7 @@ impl Workspace {
     pub(crate) fn converted_canvas(
         &self,
         version: &ArtifactVersion,
-    ) -> Result<Option<claude::Converted>, Error> {
+    ) -> Result<Option<Arc<claude::Converted>>, Error> {
         if version
             .members
             .iter()
@@ -325,21 +329,41 @@ impl Workspace {
         {
             return Ok(None);
         }
-        let Some(zip) = self.claude_zip(version)? else {
+        let Some(of_zip) = self.claude_zip_digest(version)? else {
             return Ok(None);
         };
         let limit = self.attachment_upload_limit()?;
-        Ok(zip.canvas().map(|canvas| {
-            claude::convert(
+        let key = (of_zip, limit);
+        if let Ok(kept) = CONVERTED.lock()
+            && let Some((_, converted)) = kept.iter().find(|(other, _)| *other == key)
+        {
+            return Ok(Some(converted.clone()));
+        }
+        let Some(zip) = self.claude_zip(version)? else {
+            return Ok(None);
+        };
+        let converted = zip.canvas().map(|canvas| {
+            Arc::new(claude::convert(
                 canvas,
                 &zip.names(),
                 limit,
                 &mut |path| zip.read(path),
                 ARTIFACT_DESIGN_MEMBER,
-            )
-        }))
+            ))
+        });
+        if let (Some(converted), Ok(mut kept)) = (&converted, CONVERTED.lock()) {
+            kept.insert(0, (key, converted.clone()));
+            kept.truncate(CONVERSIONS_KEPT);
+        }
+        Ok(converted)
     }
 }
+
+/// Converting reads a whole ZIP, and a draft of edits by hand is read at every step, so
+/// the last conversions are kept: by the ZIP's contents and the upload limit.
+static CONVERTED: Mutex<Vec<Conversion>> = Mutex::new(Vec::new());
+type Conversion = ((String, u64), Arc<claude::Converted>);
+const CONVERSIONS_KEPT: usize = 2;
 
 /// What each screen lacks, reading each file once.
 fn missing(
