@@ -271,7 +271,7 @@ export function useCamera(
 
   // The first view, and what you look at staying in the middle when the room
   // changes.
-  const sized = useRef({ width: 0, height: 0 });
+  const sized = useRef<Size>({ width: 0, height: 0 });
   const shownPage = useRef(page);
   // Which screens, not where: arranging one by hand does not move the view.
   const laid = screens
@@ -286,12 +286,16 @@ export function useCamera(
     drawn.current = { version, screens };
     if (!measured) return;
     const was = sized.current;
-    const resized = was.width !== size.width || was.height !== size.height;
+    // What stands on the canvas changes the room as much as its own size does.
+    const resized =
+      was.width !== size.width ||
+      was.height !== size.height ||
+      was.talking !== size.talking;
     const same = room.current === `${panel}\n${laid}`;
     room.current = `${panel}\n${laid}`;
     const now = current.current;
     if (now && before.version !== version && shownPage.current === page) {
-      sized.current = { width: size.width, height: size.height };
+      sized.current = size;
       // Where each version put its screens may differ: hold on to the one in
       // front of you, so that it does not move on the glass.
       const { view } = now;
@@ -323,7 +327,7 @@ export function useCamera(
     if (!now || shownPage.current !== page) {
       shownPage.current = page;
       from.current = null;
-      sized.current = { width: size.width, height: size.height };
+      sized.current = size;
       const { screens } = scene.current;
       const known = start && screens.some((s) => s.id === start);
       if (!now && resume && (!start || known)) {
@@ -333,7 +337,7 @@ export function useCamera(
       } else if (known) openScreen(start, false);
       else fit(false);
     } else if (resized) {
-      sized.current = { width: size.width, height: size.height };
+      sized.current = size;
       if (now.here) openScreen(now.here, false);
       else if (fitted.current) fit(false);
       else

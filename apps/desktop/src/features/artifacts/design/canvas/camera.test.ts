@@ -164,6 +164,13 @@ describe("the open screen in a small window (canvas v9 at 480 by 600)", () => {
     expect(view.y + row[1]!.height * view.z).toBeLessThanOrEqual(520 - 129);
   });
 
+  it("stands at 97% with the conversation open, which holds the field", () => {
+    const canvas = { width: 780, height: 820, talking: true };
+    const view = openView(row[1]!, canvas, row);
+    expect(Math.round(view.z * 100)).toBe(97);
+    expect(view.x + (row[1]!.x + 195) * view.z).toBeCloseTo(390);
+  });
+
   it("takes the room of the field beside a Chat, which has only the line", () => {
     const view = openView(row[1]!, { ...window, besideChat: true }, row);
     expect(Math.round(view.z * 100)).toBe(56);

@@ -20,7 +20,10 @@ import type { HtmlPreviewSession } from "@/lib/api/attachments";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import { closeBackLayer, LAYER, useBackLayer } from "@/lib/back-layers";
 import type { DesignLastPlace } from "../../last-place";
-import type { PlaceMarks } from "../../preview-discussion";
+import {
+  PreviewDiscussionContext,
+  type PlaceMarks,
+} from "../../preview-discussion";
 import { commentsOn, designPlace } from "../design-comments";
 import {
   destinationsOf,
@@ -192,9 +195,10 @@ export function DesignBoard({
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const measured = useElementSize(root);
   const besideChat = !!useContext(BesideChatContext);
+  const talking = !!useContext(PreviewDiscussionContext)?.fieldPlace;
   const size = useMemo(
-    () => ({ ...measured, besideChat }),
-    [measured, besideChat],
+    () => ({ ...measured, besideChat, talking }),
+    [measured, besideChat, talking],
   );
   const linked = screen && destinations.has(screen) ? screen : null;
   const [left] = useState(() => (screen || picture ? undefined : resume));
