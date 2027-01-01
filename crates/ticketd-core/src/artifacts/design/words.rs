@@ -396,7 +396,9 @@ impl Page {
                 let mut all = read.attributes.iter();
                 all.find(|(key, _)| key == wanted).map(|(_, value)| *value)
             };
-            if templates == 0 && let Some(style) = attribute("style") {
+            if templates == 0
+                && let Some(style) = attribute("style")
+            {
                 page.style_attributes.push(style.to_owned());
             }
             page.close_implied(&mut open, name);

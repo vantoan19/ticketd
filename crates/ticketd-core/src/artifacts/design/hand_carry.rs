@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 
 use super::{
     ARTIFACT_DESIGN_MEMBER, CombineChoice, CombineSide, DesignEdit, DesignPosition, DesignThing,
-    draft::{apply_one, position_of, string, value},
     controls::find_property,
+    draft::{apply_one, position_of, string, value},
     hand_words::{Pages, changed},
     list,
     words::{address_of, find_words, words_at},

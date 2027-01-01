@@ -64,6 +64,19 @@ Work in your scratchpad folder, not in the Project.
   ],
   "notes": [
     { "id": "test", "text": "Try it with shoppers.", "section": "checkout" }
+  ],
+  "controls": [
+    {
+      "id": "pay-height",
+      "title": "Height",
+      "screen": "pay",
+      "part": "Pay button",
+      "variable": "--pay-height",
+      "kind": "length",
+      "min": 40,
+      "max": 64,
+      "step": 4
+    }
   ]
 }
 ```
@@ -80,6 +93,13 @@ Work in your scratchpad folder, not in the Project.
   states) and plain-text `notes` in a `section`. A `page` named on a screen
   covers its states and section. A `position` such as `{"x":0,"y":0}` fixes a
   top left corner; ticketd arranges the rest.
+
+`controls` are values the person turns without asking, such as a spacing, a size
+or a brand color. Offer two or three with sensible limits, not for text or whole
+layouts. Each changes one custom property that the screen's page defines once, in
+its own `<style>` on `:root`, such as `:root { --pay-height: 48px }`. `kind` is
+`length` or `number` with `min`, `max` and `step`; `color` with 2 to 8 `choices`;
+or `choice` with 2 to 6 `choices`, each a `value` and a `title`.
 
 ## The pages
 

@@ -134,7 +134,7 @@ what it meant before.
 | `pages`    | list                         | `id`, `title`. Without it there is one page and nothing shows its name                             |
 | `sections` | list                         | `id`, `title`, and `screens` (screen and state IDs in reading order) or a `position`, or both      |
 | `notes`    | list                         | `id`, `text` (plain, line breaks allowed), optional `width` (160 to 800), `position` or `section`  |
-| `controls` | list                         | Reserved for controls a person can change. Ignored until then                                      |
+| `controls` | list                         | Controls a person can turn: see the amendment below                                                |
 
 Without a `page`, a thing stands on the page of the section that names it. A state
 that no section names stands on its screen's page. A section stands on the page of
@@ -164,3 +164,28 @@ An older ticketd ignores the fields it does not know and arranges the screens
 itself. Whoever writes a list later changes the text that is there and never writes
 it from ticketd's own types, so fields and entries it does not know stay in their
 order. IDs of pages, sections and notes each have their own set.
+
+## Amendment, 2027-01-01: controls a person turns
+
+An Agent may offer a few controls for a screen:
+
+```json
+{ "id": "pay-fill", "title": "Fill", "screen": "payment", "part": "Pay button",
+  "variable": "--pay-fill", "kind": "color", "choices": ["#1f6f43", "#1d4ed8"] }
+```
+
+- `screen` names a screen or a state; `part` is what a person calls the thing changed.
+- `kind` is `length` or `number`, with `min`, `max` and `step`; `color`, with 2 to 8
+  hex, `rgb()`, `hsl()` or `oklch()` choices, each a string or a `value` and `title`;
+  or `choice`, with 2 to 6 `value` and `title` pairs whose values are a word, a number,
+  a length or a color. There is no free text and no expression.
+- A screen has at most 6 controls and a Design 60. A bad one leaves out only itself.
+
+A control changes **exactly one CSS custom property that the screen's own page defines
+once**, as a declaration of a plain `:root` or `html` rule in a `<style>` of the file,
+not under a media query, not `!important`, and not again in any other style of that
+file. Anything else is "Not found on this screen". Linked style sheets are not read.
+So the value in the file is the whole truth: a browser, an Agent and an older ticketd
+show the page as it is without knowing about controls, and a change replaces only the
+bytes of that value. Only a value of the control's kind is read from or written into a
+page.

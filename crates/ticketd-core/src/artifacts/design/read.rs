@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{Map, Value, value::RawValue};
 
 use super::{
-    ArtifactDesign, DesignControl, DesignDestination, DesignFlow, DesignList, DesignNote, DesignOmission,
-    DesignPage, DesignPosition, DesignScreen, DesignSection, DesignState,
+    ArtifactDesign, DesignControl, DesignDestination, DesignFlow, DesignList, DesignNote,
+    DesignOmission, DesignPage, DesignPosition, DesignScreen, DesignSection, DesignState,
     controls::{self, MAX_CONTROLS, MAX_PER_SCREEN},
     problem,
 };
@@ -754,7 +754,10 @@ pub(super) fn read(
                     "Keep the ones a person will want to try.",
                 ));
             }
-            if others.clone().any(|other| other.variable == control.variable) {
+            if others
+                .clone()
+                .any(|other| other.variable == control.variable)
+            {
                 return Err(fault(
                     "changes the same property as an earlier control.",
                     "Give each control a property of its own.",

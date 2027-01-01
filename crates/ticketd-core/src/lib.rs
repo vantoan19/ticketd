@@ -42,8 +42,8 @@ pub use artifacts::{
     ArtifactAttemptFinish, ArtifactAttemptPart, ArtifactAttemptReason, ArtifactAttemptState,
     ArtifactAttemptTarget, ArtifactCombined, ArtifactCombinedSave, ArtifactDesign,
     ArtifactDesignStatus, CombineChoice, CombineSide, DesignControl, DesignControlChoice,
-    DesignControlKind, DesignControlValue, DesignDestination, DesignEdit, DesignFlow,
-    DesignHand, DesignHandSave, DesignList, DesignNote, DesignOmission, DesignPage, DesignPosition,
+    DesignControlKind, DesignControlValue, DesignDestination, DesignEdit, DesignFlow, DesignHand,
+    DesignHandSave, DesignList, DesignNote, DesignOmission, DesignPage, DesignPosition,
     DesignScreen, DesignSection, DesignState, DesignThing, DesignWords, NewArtifactAttempt,
     WordsRefused,
 };

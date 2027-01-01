@@ -58,7 +58,7 @@
 }
 
 .design-swatches svg {
-  filter: drop-shadow(0 0 2px rgb(0 0 0 / 70%));
+  filter: drop-shadow(0 0 2px color-mix(in srgb, black 70%, transparent));
 }
 
 .design-tweak-missing {

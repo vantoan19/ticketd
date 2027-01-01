@@ -43,9 +43,10 @@ pub use attempts::{
 };
 pub use design::{
     ARTIFACT_DESIGN_MEMBER, ArtifactDesign, ArtifactDesignStatus, CombineChoice, CombineSide,
-    DesignControl, DesignControlChoice, DesignControlKind, DesignControlValue, DesignDestination, DesignEdit, DesignFlow, DesignHand, DesignHandSave, DesignList, DesignNote,
-    DesignOmission, DesignPage, DesignPosition, DesignScreen, DesignSection, DesignState,
-    DesignThing, DesignWords, WordsRefused,
+    DesignControl, DesignControlChoice, DesignControlKind, DesignControlValue, DesignDestination,
+    DesignEdit, DesignFlow, DesignHand, DesignHandSave, DesignList, DesignNote, DesignOmission,
+    DesignPage, DesignPosition, DesignScreen, DesignSection, DesignState, DesignThing, DesignWords,
+    WordsRefused,
 };
 pub use release::{
     ArtifactCleanup, ArtifactCleanupStatus, ArtifactKeptMember, ArtifactProtection,

@@ -137,7 +137,7 @@ impl Desk {
         assert!(matches!(saved, DesignHandSave::Saved { .. }));
     }
 
-    fn agent_saves(&mut self, page: &str) {
+    fn agent_saves(&mut self, request: &str, page: &str) {
         let members = vec![
             member(self.dir.path(), "pay.html", page),
             member(self.dir.path(), "ticketd-design.json", LIST),
@@ -145,7 +145,7 @@ impl Desk {
         let expected = self.current().version.id;
         self.workspace
             .revise_artifact(
-                page,
+                request,
                 &self.design.id,
                 ArtifactRevision {
                     expected_version_id: expected,
@@ -255,11 +255,11 @@ fn a_value_goes_along_to_a_newer_version_or_the_person_decides() {
     desk.keep(edit).unwrap();
 
     // Something else changed.
-    desk.agent_saves(&PAGE.replace(">Pay<", ">Pay now<"));
+    desk.agent_saves("agent-0", &PAGE.replace(">Pay<", ">Pay now<"));
     assert!(desk.hand().unwrap().choices.is_empty());
 
     // The same value changed.
-    desk.agent_saves(&PAGE.replace("48px", "44px"));
+    desk.agent_saves("agent-1", &PAGE.replace("48px", "44px"));
     let choice = desk.hand().unwrap().choices.remove(0);
     assert_eq!(
         (
@@ -273,12 +273,12 @@ fn a_value_goes_along_to_a_newer_version_or_the_person_decides() {
     );
 
     // Its target is gone.
-    desk.agent_saves(&PAGE.replace("--pay-height: 48px;", ""));
+    desk.agent_saves("agent-2", &PAGE.replace("--pay-height: 48px;", ""));
     let choice = desk.hand().unwrap().choices.remove(0);
     assert!(!choice.can_yours);
     assert_eq!(choice.theirs, "");
 
-    desk.agent_saves(&PAGE.replace("48px", "40px"));
+    desk.agent_saves("agent-3", &PAGE.replace("48px", "40px"));
     let choice = desk.hand().unwrap().choices.remove(0);
     desk.workspace
         .decide_design_hand(&desk.design.id, &choice.id, CombineSide::Yours)

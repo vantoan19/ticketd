@@ -474,19 +474,40 @@ mod tests {
     #[test]
     fn a_property_is_found_only_where_it_stands_once_for_the_whole_page() {
         for (page, found) in [
-            ("<style>:root { --h: 40px; color: red }</style>", Some("40px")),
-            ("<style>/* --h: 1px */\nhtml,:root{--h:#fff}</style>", Some("#fff")),
-            ("<style>:root{a:url(\";}\");--h : 2rem }</style>", Some("2rem")),
-            ("<style>:root{--h:40px}</style><style>.b{--h:44px}</style>", None),
+            (
+                "<style>:root { --h: 40px; color: red }</style>",
+                Some("40px"),
+            ),
+            (
+                "<style>/* --h: 1px */\nhtml,:root{--h:#fff}</style>",
+                Some("#fff"),
+            ),
+            (
+                "<style>:root{a:url(\";}\");--h : 2rem }</style>",
+                Some("2rem"),
+            ),
+            (
+                "<style>:root{--h:40px}</style><style>.b{--h:44px}</style>",
+                None,
+            ),
             ("<style>.b { --h: 40px }</style>", None),
-            ("<style>@media (min-width: 1px) { :root { --h: 40px } }</style>", None),
+            (
+                "<style>@media (min-width: 1px) { :root { --h: 40px } }</style>",
+                None,
+            ),
             ("<style media=\"print\">:root { --h: 40px }</style>", None),
             ("<style>:root{--h:40px !important}</style>", None),
-            ("<style>:root{--h: /* a */ 40px /* tall */}</style>", Some("40px")),
+            (
+                "<style>:root{--h: /* a */ 40px /* tall */}</style>",
+                Some("40px"),
+            ),
             ("<style>:root{--h:4/**/0px}</style>", None),
             ("<style>:root{--h:40px}</style><b style=\"--h: 2px\">", None),
             ("<p>:root { --h: 40px }</p>", None),
-            ("<style>:root { --hh: 40px; height: var(--h) }</style>", None),
+            (
+                "<style>:root { --hh: 40px; height: var(--h) }</style>",
+                None,
+            ),
         ] {
             assert_eq!(value(page), found, "{page}");
         }
