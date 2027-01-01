@@ -9,6 +9,7 @@ pub(crate) mod combine;
 mod controls;
 pub(crate) mod draft;
 mod hand_carry;
+mod hand_files;
 mod hand_words;
 pub(crate) mod list;
 mod read;
@@ -24,6 +25,7 @@ pub use words::WordsRefused;
 use std::{
     collections::{HashMap, HashSet},
     io::Read,
+    sync::{Arc, Mutex},
 };
 
 use serde::{Deserialize, Serialize};
@@ -34,6 +36,8 @@ use crate::{Error, Workspace};
 /// The member name that declares a Design's destinations.
 pub const ARTIFACT_DESIGN_MEMBER: &str = "ticketd-design.json";
 
+/// The role of a Design's list of screens.
+pub(super) const DESIGN_ROLE: &str = "design";
 pub(super) const MANIFEST_BYTES: u64 = 256 * 1024;
 
 /// Where a preview goes to show a screen or a state. `file` is a page of the version,
@@ -250,27 +254,7 @@ impl Workspace {
                 .map(|member| member.name.as_str())
                 .collect();
             let mut design = parse(&bytes, Some(&self.version_pages(version)?), &removed)?;
-            // Only a converted canvas carries ticketd's script.
-            if version
-                .members
-                .iter()
-                .any(|member| member.name == claude::RUNTIME_NAME)
-            {
-                design.missing = missing(
-                    None,
-                    &design,
-                    &|path| version.members.iter().any(|member| member.name == path),
-                    &mut |path| {
-                        let member = version.members.iter().find(|member| member.name == path)?;
-                        let mut bytes = Vec::new();
-                        self.open_member(member)
-                            .ok()?
-                            .read_to_end(&mut bytes)
-                            .ok()?;
-                        Some(bytes)
-                    },
-                );
-            }
+            design.missing = self.converted_lacks(&version.members, &design);
             Ok(design)
         };
         match checked() {
@@ -317,7 +301,7 @@ impl Workspace {
     pub(crate) fn converted_canvas(
         &self,
         version: &ArtifactVersion,
-    ) -> Result<Option<claude::Converted>, Error> {
+    ) -> Result<Option<Arc<claude::Converted>>, Error> {
         if version
             .members
             .iter()
@@ -325,19 +309,162 @@ impl Workspace {
         {
             return Ok(None);
         }
+        let Some(of_zip) = self.claude_zip_digest(version)? else {
+            return Ok(None);
+        };
+        let limit = self.attachment_upload_limit()?;
+        let key = (of_zip, limit);
+        if let Ok(kept) = CONVERTED.lock()
+            && let Some((_, converted)) = kept.iter().find(|(other, _)| *other == key)
+        {
+            return Ok(Some(converted.clone()));
+        }
         let Some(zip) = self.claude_zip(version)? else {
             return Ok(None);
         };
-        Ok(zip.canvas().map(|canvas| {
-            claude::convert(
+        let converted = zip.canvas().map(|canvas| {
+            Arc::new(claude::convert(
                 canvas,
-                &|path| zip.has(path),
+                &zip.names(),
+                limit,
                 &mut |path| zip.read(path),
                 ARTIFACT_DESIGN_MEMBER,
-            )
-        }))
+            ))
+        });
+        if let (Some(converted), Ok(mut kept)) = (&converted, CONVERTED.lock()) {
+            kept.insert(0, (key, converted.clone()));
+            kept.truncate(CONVERSIONS_KEPT);
+        }
+        Ok(converted)
     }
 }
+
+impl Workspace {
+    /// What the screens of a converted canvas lack, from the Files that hold it. Only a
+    /// converted canvas carries ticketd's script. A screen whose page is not among the
+    /// Files is still to be written and lacks nothing yet.
+    pub(super) fn converted_lacks(
+        &self,
+        members: &[super::ArtifactMember],
+        design: &ArtifactDesign,
+    ) -> Option<Vec<DesignMissing>> {
+        let member = |path: &str| members.iter().find(|member| member.name == path);
+        member(claude::RUNTIME_NAME)?;
+        let mut written = design.clone();
+        written
+            .screens
+            .retain(|screen| member(&screen.destination.file).is_some());
+        missing(
+            None,
+            &written,
+            &|path| member(path).is_some(),
+            &mut |path| {
+                let mut bytes = Vec::new();
+                self.open_attempt_member(member(path)?)
+                    .ok()?
+                    .read_to_end(&mut bytes)
+                    .ok()?;
+                Some(bytes)
+            },
+        )
+    }
+}
+
+/// Where a version's list of screens comes from. A Design of one page needs none of
+/// its own: it is the one screen the canvas shows it as, and its first change writes
+/// that down, as an imported canvas is converted by its first change (ADR 0066).
+pub(crate) enum VersionList {
+    Own(String),
+    Canvas(Arc<claude::Converted>),
+    Page(String),
+}
+
+impl VersionList {
+    pub(crate) fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Own(text) | Self::Page(text) => text.as_bytes(),
+            Self::Canvas(canvas) => &canvas.list,
+        }
+    }
+}
+
+/// The ID of the one screen of a page without a list: the window's comments carry it.
+const PAGE_SCREEN: &str = "page";
+
+impl Workspace {
+    /// The list of screens of a Design's version; none where it has several pages, or
+    /// none at all, and no list. Every reader of a version's list asks here.
+    pub(crate) fn version_list(
+        &self,
+        version: &ArtifactVersion,
+    ) -> Result<Option<VersionList>, Error> {
+        if let Some(member) = version
+            .members
+            .iter()
+            .find(|member| member.name == ARTIFACT_DESIGN_MEMBER)
+        {
+            if member.size_bytes > MANIFEST_BYTES {
+                return Err(problem("is larger than 256 KiB"));
+            }
+            let mut bytes = Vec::new();
+            self.open_member(member)?
+                .take(MANIFEST_BYTES)
+                .read_to_end(&mut bytes)?;
+            let text = String::from_utf8(bytes).map_err(|_| problem("is not UTF-8 text"))?;
+            return Ok(Some(VersionList::Own(text)));
+        }
+        if let Some(canvas) = self.converted_canvas(version)? {
+            return Ok(Some(VersionList::Canvas(canvas)));
+        }
+        self.page_list(version)
+    }
+
+    fn page_list(&self, version: &ArtifactVersion) -> Result<Option<VersionList>, Error> {
+        let mut pages = version
+            .members
+            .iter()
+            .filter(|member| crate::attachment_previews::is_html_name(&member.name));
+        let (Some(page), None) = (pages.next(), pages.next()) else {
+            return Ok(None);
+        };
+        let title: String = self
+            .connection
+            .prepare_cached(
+                "SELECT a.title FROM artifacts a
+                 JOIN artifact_versions v ON v.artifact_id = a.id WHERE v.id = ?1",
+            )?
+            .query_row([&version.id], |row| row.get(0))?;
+        let list = serde_json::json!({ "screens": [{
+            "id": PAGE_SCREEN,
+            "title": title.chars().take(read::TITLE_LIMIT).collect::<String>().trim(),
+            "size": { "width": 1280, "height": 800 },
+            "file": page.name,
+        }] });
+        Ok(Some(VersionList::Page(serde_json::to_string_pretty(
+            &list,
+        )?)))
+    }
+
+    /// The design of a version as the canvas draws it, that of a single page too.
+    pub(crate) fn design_or_page(&self, version: &ArtifactVersion) -> ArtifactDesignStatus {
+        match self.version_design(version) {
+            ArtifactDesignStatus::None => match self.page_list(version) {
+                Ok(Some(list)) => parse(list.bytes(), None, &Default::default())
+                    .map_or(ArtifactDesignStatus::None, |design| {
+                        ArtifactDesignStatus::Ready { design }
+                    }),
+                _ => ArtifactDesignStatus::None,
+            },
+            status => status,
+        }
+    }
+}
+
+/// Converting reads a whole ZIP, and a draft of edits by hand is read at every step, so
+/// the last conversions are kept: by the ZIP's contents and the upload limit.
+static CONVERTED: Mutex<Vec<Conversion>> = Mutex::new(Vec::new());
+type Conversion = ((String, u64), Arc<claude::Converted>);
+const CONVERSIONS_KEPT: usize = 2;
 
 /// What each screen lacks, reading each file once.
 fn missing(

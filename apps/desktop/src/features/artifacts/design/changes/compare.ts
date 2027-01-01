@@ -73,11 +73,21 @@ const kindOf = (name: string) =>
     name,
   )?.[0] ?? "";
 
+/** Whether only the address says that `part` is the one the pin was made on. */
+export const reworded = (place: DesignPlace, part: HtmlPreviewElement) =>
+  nameOf(part) !== place.words;
+
 /**
  * Where a pin's part is on this page: the only part of its kind with its words, else
  * the part of its kind at its address while no other has those words. Else none.
+ * `was` is the page the pin was made on: words that stood there belong to their own
+ * part, so a neighbour that moved up does not take the pin.
  */
-export function partFor(place: DesignPlace, parts: HtmlPreviewElement[]) {
+export function partFor(
+  place: DesignPlace,
+  parts: HtmlPreviewElement[],
+  was: HtmlPreviewElement[] = [],
+) {
   if (!place.selector || !place.words) return null;
   const named = parts.filter(
     (part) => nameOf(part) === place.words && part.control === place.control,
@@ -86,6 +96,10 @@ export function partFor(place: DesignPlace, parts: HtmlPreviewElement[]) {
   const there = parts.find((part) => part.selector === place.selector);
   if (!there || there.control !== place.control) return null;
   if (kindOf(nameOf(there)) !== kindOf(place.words)) return null;
+  if (!reworded(place, there)) return there;
   // Several with the same words: only the one at the address can be told apart.
-  return named.length && nameOf(there) !== place.words ? null : there;
+  const taken = was.some(
+    (part) => nameOf(part) === nameOf(there) && part.control === there.control,
+  );
+  return named.length || taken ? null : there;
 }

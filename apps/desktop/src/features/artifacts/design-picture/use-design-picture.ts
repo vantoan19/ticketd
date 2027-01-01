@@ -66,15 +66,27 @@ export function useDesignPicture(
     /** Answered that there is none. */
     missing: !!picture.value && picture.value.status !== "ready",
     url: picture.value?.status === "ready" ? picture.value.url : null,
+    /** Why the picture was not written to disk. */
+    warning:
+      picture.value?.status === "ready"
+        ? (picture.value.warning ?? null)
+        : null,
     unavailable:
       status === "unavailable" ||
       status === "unsupported" ||
       status === "stuck" ||
+      status === "leaves" ||
       status === "absent" ||
       (!picture.value && picture.failure !== null),
-    /** Why there is none: the computer, a page that stops responding, a File. */
+    /**
+     * Why there is none: the computer, a page that stops responding or leaves by
+     * itself, a File.
+     */
     why:
-      status === "unsupported" || status === "stuck" || status === "absent"
+      status === "unsupported" ||
+      status === "stuck" ||
+      status === "leaves" ||
+      status === "absent"
         ? status
         : null,
   };

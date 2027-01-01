@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
@@ -15,8 +15,10 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { useRead, useWrote } from "@/lib/workspace-reads";
+import type { CanvasSlots } from "../design/canvas/canvas-context";
 import { DesignBoard } from "../design/canvas/DesignBoard";
 import type { FrameState } from "../design/design-model";
+import { WritingMark } from "../design/work/WorkMarks";
 import { DiscardDialog, NewerDialog } from "./AttemptDialogs";
 import { AttemptStrip } from "./AttemptStrip";
 import { NewerDesign } from "./NewerDesign";
@@ -227,6 +229,22 @@ function useScreensBefore({
   return read;
 }
 
+/** The Agent's mark beside the screen it writes now, as on any other Design. */
+function useWritingMarks(
+  { chat_id, agent, design }: ArtifactAttemptDetail,
+  writing: string | undefined,
+) {
+  return useMemo<CanvasSlots | undefined>(() => {
+    if (!chat_id || !writing) return;
+    const states = design!.states.filter((each) => each.screen === writing);
+    const marked = new Set([writing, ...states.map((each) => each.id)]);
+    return {
+      besideName: (id) =>
+        marked.has(id) ? <WritingMark chatId={chat_id} agent={agent} /> : null,
+    };
+  }, [chat_id, agent, design, writing]);
+}
+
 /** Every declared screen in its place, over a preview of those that arrived. */
 function Places({
   detail,
@@ -252,6 +270,10 @@ function Places({
   const had = useScreensBefore(detail);
   const screenOf = (id: string) =>
     design.states.find((state) => state.id === id)?.screen ?? id;
+  const slots = useWritingMarks(
+    detail,
+    detail.state === "writing" ? detail.missing[0] : undefined,
+  );
   const stateOf = (id: string): FrameState => {
     const screen = screenOf(id);
     if (preview.screens.has(screen)) return "ready";
@@ -272,6 +294,7 @@ function Places({
         />
       )}
       <DesignBoard
+        slots={slots}
         design={design}
         session={preview.session}
         frameStateOf={stateOf}

@@ -7,7 +7,9 @@ export type HandLineState =
   /** What you changed, with Undo and Save version. */
   | { kind: "draft"; words: string }
   | { kind: "saved"; number: number }
-  | { kind: "failed"; words: string };
+  | { kind: "failed"; words: string }
+  /** The draft cannot be read, so all there is to do is to let it go. */
+  | { kind: "unreadable"; words: string };
 
 export type HandActions = {
   line: HandLineState | null;

@@ -819,7 +819,7 @@ fn the_message_says_which_part_and_screen_each_comment_is_about() {
     assert_eq!(
         text,
         "Make these 4 changes to Checkout v1:\n1. Too small (Pay, Bag)\n2. Too busy (Bag)\n\
-         3. Too empty (an area of Bag)\n4. Too slow"
+         3. Too empty (an area of Bag)\n- Too slow"
     );
     desk.workspace
         .save_chat_input(Some("send"), &desk.chat, &text)
@@ -839,8 +839,8 @@ fn the_message_says_which_part_and_screen_each_comment_is_about() {
         desk.workspace
             .design_changes_message("again", &changes)
             .unwrap(),
-        "Make these 3 changes to Checkout v1:\n1. Too busy (Bag)\n\
-         2. Too empty (an area of Bag)\n3. Too slow"
+        "Make these 3 changes to Checkout v1:\n2. Too busy (Bag)\n\
+         3. Too empty (an area of Bag)\n- Too slow"
     );
 }
 

@@ -243,7 +243,12 @@ export function DesignBoard({
   const [entries, setEntries] = useState(false);
   // An imported canvas's missing files are said once the entries are.
   const [missingSaid, setMissingSaid] = useState(!design.missing?.length);
-  const lacking = !leftOut && !missingSaid;
+  const lacking = !leftOut && !missingSaid && !!design.missing?.length;
+  /** What the camera frames the Design in: a notice takes the top of it. */
+  const framed = useMemo(
+    () => ({ ...size, noticed: leftOut || lacking }),
+    [size, leftOut, lacking],
+  );
   const missing = useMemo(
     () => new Map(design.missing?.map((each) => [each.screen, each])),
     [design],
@@ -268,7 +273,7 @@ export function DesignBoard({
   const camera = useCamera(
     laid.screens,
     laid.titles,
-    size,
+    framed,
     shownAt.target,
     // The entries of what was left out take the search's place and its room.
     panel || entriesOpen || reserve ? PANEL_ROOM : 0,
@@ -396,13 +401,25 @@ export function DesignBoard({
     },
     [version],
   );
+  // Said once, until closed.
+  const [warning, setWarning] = useState<{
+    words: string;
+    closed: boolean;
+  } | null>(null);
+  const warn = useCallback(
+    (words: string) =>
+      setWarning((now) =>
+        now?.words === words ? now : { words, closed: false },
+      ),
+    [setWarning],
+  );
+  const warned = !!warning && !warning.closed;
   const unpictured =
     !pictures || Object.values(arrived).includes("unsupported");
 
   // Screens that arrived while you look: all stay in view if all were, and each
   // carries a dot until you open it.
   const known = useRef<Set<string> | null>(null);
-  const showingAll = useRef(false);
   const [unseen, setUnseen] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
     const before = known.current;
@@ -411,11 +428,9 @@ export function DesignBoard({
     const added = [...destinations.keys()].filter((id) => !before.has(id));
     if (!added.length) return;
     setUnseen((now) => new Set([...now, ...added]));
-    if (showingAll.current) camera.fit();
+    // Asked of the camera now: a click just made is not drawn yet.
+    if (!camera.canShowAll()) camera.fit();
   }, [destinations, pictures?.stored, camera]);
-  useEffect(() => {
-    showingAll.current = !camera.canShowAll();
-  });
   if (here && unseen.has(here))
     setUnseen(new Set([...unseen].filter((id) => id !== here)));
   const rest = camera.rest;
@@ -534,6 +549,7 @@ export function DesignBoard({
     pictures,
     slots,
     report: reportPicture,
+    warn,
     open: (id) => open(id),
     play: playable ? startPlay : undefined,
     move: arranging.move,
@@ -583,6 +599,7 @@ export function DesignBoard({
       slots,
       missing,
       report: reportPicture,
+      warn,
       words,
       watch: camera.watch,
       open: (id) => latest.current.open(id),
@@ -601,6 +618,7 @@ export function DesignBoard({
       slots,
       missing,
       reportPicture,
+      warn,
       can.play,
       can.comment,
       can.move,
@@ -858,9 +876,16 @@ export function DesignBoard({
             onClose={() => setMissingSaid(true)}
           />
         )}
+        {warned && !leftOut && !lacking && !play && (
+          <CanvasNotice
+            sentence={warning.words}
+            onClose={() => setWarning({ ...warning, closed: true })}
+          />
+        )}
         {!leftOut &&
           !reserve &&
           !lacking &&
+          !warned &&
           !picture &&
           slow &&
           waiting &&

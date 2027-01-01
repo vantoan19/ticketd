@@ -95,6 +95,8 @@ export function useCamera(
   const from = useRef<View | null>(null);
   const fitted = useRef(true);
   const flight = useRef(0);
+  /** A move the app makes is under way. */
+  const flying = useRef(false);
   /** The screen you were at that another version did not have. */
   const missed = useRef<string | null>(null);
   const scene = useRef({ screens, titles, size, panel, notes, still });
@@ -140,6 +142,7 @@ export function useCamera(
   const move = useCallback(
     (view: View) => {
       flight.current += 1;
+      flying.current = false;
       missed.current = null;
       const { screens, size } = scene.current;
       put(view, located(view, screens, size));
@@ -152,6 +155,7 @@ export function useCamera(
       const run = ++flight.current;
       missed.current = null;
       const begin = current.current?.view;
+      flying.current = !(!glide || !begin || calm());
       if (!glide || !begin || calm()) return put(to, here);
       const ease = springEase();
       const since = performance.now();
@@ -160,6 +164,7 @@ export function useCamera(
         const t = (performance.now() - since) / FLIGHT_MS;
         put(t >= 1 ? to : between(begin, to, ease(t)), here);
         if (t < 1) requestAnimationFrame(step);
+        else flying.current = false;
       };
       step();
     },
@@ -320,8 +325,13 @@ export function useCamera(
       const wanted = now.here ?? missed.current;
       const here = wanted && at.has(wanted) ? wanted : null;
       flight.current += 1;
+      const under = flying.current;
+      flying.current = false;
       put(kept, here);
       missed.current = here ? null : wanted;
+      // A click's way to its screen goes on, to where the screen stands now.
+      if (under && here) openScreen(here);
+      else if (under && fitted.current) fit();
       return;
     }
     if (!now || shownPage.current !== page) {

@@ -10,7 +10,7 @@ const PARTS = 10_000;
 
 export const restZoom = (view: string) => (parseFloat(view) || 100) / 100;
 
-export type PinItem = { id: string; words: string };
+export type PinItem = { id: string; words: string; number?: number };
 
 export function clusterPins(pins: PlaceMark[], screen: Size, zoom: number) {
   const groups: {
@@ -61,13 +61,13 @@ export function clusterPins(pins: PlaceMark[], screen: Size, zoom: number) {
       asker: marks.length === 1 ? first.asker : undefined,
       text: count > 1 ? count : first.number,
       label:
-        marks.length === 1 && first.asker
+        (marks.length === 1 && first.asker
           ? `${first.asker} asks${words ? ` about ${words}` : ""}`
-          : (marks.length > 1
-              ? `${count} comments here`
-              : `Comment ${first.number} on ${words || "a region"}${
-                  count > 1 ? `, ${count} open` : ""
-                }`) + (waits ? ". Waits for Send" : ""),
+          : marks.length > 1
+            ? `${count} comments here`
+            : `Comment ${first.number} on ${words || "a region"}${
+                count > 1 ? `, ${count} open` : ""
+              }`) + (waits ? ". Waits for Send" : ""),
     };
   });
 }

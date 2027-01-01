@@ -6,11 +6,16 @@ import type { ValidatedWire } from "./validated-wire";
 
 const pictureSchema = lazySchema(() =>
   z.discriminatedUnion("status", [
-    z.object({ status: z.literal("ready"), url: z.string() }),
+    z.object({
+      status: z.literal("ready"),
+      url: z.string(),
+      warning: z.string().optional(),
+    }),
     z.object({ status: z.literal("later") }),
     z.object({ status: z.literal("unavailable") }),
     z.object({ status: z.literal("unsupported") }),
     z.object({ status: z.literal("stuck") }),
+    z.object({ status: z.literal("leaves") }),
     z.object({ status: z.literal("absent") }),
   ]),
 );

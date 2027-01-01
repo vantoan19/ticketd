@@ -47,6 +47,18 @@ export function useHandLine() {
       </FieldLine>
     );
   }
+  if (line.kind === "unreadable")
+    return (
+      <FieldLine
+        actions={
+          <Button variant="outline" size="control" onClick={hand.discard}>
+            Discard
+          </Button>
+        }
+      >
+        {line.words}
+      </FieldLine>
+    );
   return (
     <FieldLine>
       {line.kind === "saved" ? `Saved as v${line.number}.` : line.words}

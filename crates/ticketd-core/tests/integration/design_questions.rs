@@ -118,6 +118,30 @@ fn a_question_is_a_discussion_that_anyone_can_read_and_only_one_stands_at_a_time
     sent.ask("1", second).unwrap();
 }
 
+/// Yours count on without a gap, and answering it moves none.
+#[test]
+fn a_question_takes_no_comment_number() {
+    let mut sent = sent();
+    sent.change_and_save("1");
+    let command = sent.question(None, None, "ask");
+    let asked = sent.ask("1", command).unwrap();
+    let numbered = |sent: &Sent| {
+        sent.desk
+            .workspace
+            .design_comment_numbers(&sent.design.id)
+            .unwrap()
+            .contains_key(&asked.comment)
+    };
+    assert!(!numbered(&sent));
+
+    sent.desk
+        .workspace
+        .set_discussion_resolved(&asked.comment, true)
+        .unwrap();
+
+    assert!(!numbered(&sent));
+}
+
 #[test]
 fn a_question_waits_until_the_work_is_saved_and_the_turn_is_running() {
     let mut sent = sent();

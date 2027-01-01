@@ -21,6 +21,7 @@ import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { ChatClientContext } from "@/features/chats/client";
 import { createHostChatClient } from "@/features/chats/host-client";
 import { discussions } from "@/lib/api/discussions";
+import type { DesignRequest } from "@/lib/api/design-requests";
 import { NO_ATTACHMENTS } from "@/features/chats/composer-attachments";
 import { ComposerDraft } from "@/features/chats/drafts";
 import { DesignViewer } from "./DesignViewer";
@@ -395,7 +396,7 @@ describe("what a new version changed", () => {
               harness: "codex",
               agent_id: null,
               answer: null,
-            },
+            } satisfies DesignRequest,
           ],
           maker: null,
           at_work: false,
@@ -470,7 +471,7 @@ describe("what a new version changed", () => {
               harness: "codex",
               agent_id: null,
               answer: null,
-            },
+            } satisfies DesignRequest,
           ],
           maker: null,
           at_work: false,
@@ -488,6 +489,7 @@ describe("what a new version changed", () => {
           number: 1,
           count: 2,
           current: false,
+          versionId: "v1",
           versionNumber: 1,
           ids: ["one", "two"],
           items: [
@@ -536,7 +538,11 @@ describe("what a new version changed", () => {
   });
 
   it("is past once a later request has ended without a version", async () => {
-    const request = (id: string, state: string, number: number | null) => ({
+    const request = (
+      id: string,
+      state: DesignRequest["state"],
+      number: number | null,
+    ): DesignRequest => ({
       request_id: id,
       chat_id: "c",
       message_id: id,
@@ -591,7 +597,7 @@ describe("what a new version changed", () => {
       harness: "codex",
       agent_id: null,
       answer: null,
-    });
+    } satisfies DesignRequest);
     act(() => signal.change());
 
     await waitFor(() =>
@@ -634,13 +640,15 @@ describe("what a new version changed", () => {
         answered_by: "Codex",
         harness: "codex",
         agent_id: null,
-      },
+        answer: null,
+      } satisfies DesignRequest,
     ]);
     const pinned = (id: string, number: number, words: string) => ({
       id,
       number,
       count: 1,
       current: false,
+      versionId: "v1",
       versionNumber: 1,
       ids: [id],
       items: [{ id, words }],
@@ -693,6 +701,7 @@ describe("what a new version changed", () => {
       number: 1,
       count: 1,
       current: false,
+      versionId: "v1",
       versionNumber: 1,
       ids: ["stayed"],
       items: [{ id: "stayed", words: "What about four digits?" }],

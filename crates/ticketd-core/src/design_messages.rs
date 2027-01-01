@@ -1108,13 +1108,6 @@ fn counted(comments: usize) -> String {
     }
 }
 
-fn numbered<'a>(words: impl Iterator<Item = &'a String>) -> String {
-    words
-        .enumerate()
-        .map(|(position, words)| format!("\n{}. {words}", position + 1))
-        .collect()
-}
-
 /// The part and screen of a place, as the canvas names them: none for the whole Design.
 fn about(locator: &FileLocator) -> Option<String> {
     let FileLocator::Design {
@@ -1137,42 +1130,51 @@ fn about(locator: &FileLocator) -> Option<String> {
 }
 
 /// A sent message without the comments closed since: what was typed stays, and the
-/// list is written again from its own lines. `all` are the words of every comment it
-/// listed, `kept` which of them stay. A message that has no list is kept.
-fn without_closed(text: String, all: &[String], kept: &[bool]) -> String {
-    if kept.iter().all(|&kept| kept) {
+/// list keeps the lines of the others, each under its own number. `listed` are the
+/// words of every comment it listed, and whether that one stays. A message that has
+/// no list, such as typed words, is kept.
+fn without_closed(text: String, listed: &[(String, bool)]) -> String {
+    if listed.iter().all(|(_, kept)| *kept) {
         return text;
     }
-    shorter(&text, all, kept).unwrap_or(text)
+    shorter(&text, listed).unwrap_or(text)
 }
 
-fn shorter(text: &str, all: &[String], kept: &[bool]) -> Option<String> {
-    let header = format!("Make {}", counted(all.len()));
+fn shorter(text: &str, listed: &[(String, bool)]) -> Option<String> {
+    let header = format!("Make {}", counted(listed.len()));
     let (typed, rest) = text.rsplit_once(&header)?;
-    // Where each line starts; behind its words a line may say more.
-    let mut marks: Vec<(usize, usize)> = Vec::new();
-    for (position, words) in all.iter().enumerate() {
-        let from = marks.last().map_or(0, |&(_, words_at)| words_at);
-        let number = format!("\n{}. ", position + 1);
-        let at = from + rest[from..].find(&format!("{number}{words}"))?;
-        marks.push((at, at + number.len()));
+    let mut marks = Vec::new();
+    let mut from = 0;
+    for (words, _) in listed {
+        let (mark, end) = line_of(rest, from, words)?;
+        marks.push(mark);
+        from = end;
     }
-    let lines: Vec<String> = marks
+    let head = &rest[..*marks.first()?];
+    let lines: String = marks
         .iter()
         .enumerate()
-        .map(|(position, &(_, start))| {
-            let end = marks.get(position + 1).map_or(rest.len(), |&(at, _)| at);
-            rest[start..end].to_owned()
-        })
-        .zip(kept)
-        .filter_map(|(line, &kept)| kept.then_some(line))
+        .filter(|&(position, _)| listed[position].1)
+        .map(|(position, &at)| &rest[at..marks.get(position + 1).copied().unwrap_or(rest.len())])
         .collect();
-    let (head, _) = rest.split_at(marks.first()?.0);
-    let count = counted(lines.len());
-    Some(format!(
-        "{typed}Make {count}{head}{}",
-        numbered(lines.iter())
-    ))
+    let count = counted(listed.iter().filter(|(_, kept)| *kept).count());
+    Some(format!("{typed}Make {count}{head}{lines}"))
+}
+
+/// Where the line that begins with `words` starts and where those words end, from
+/// `from` on. A line starts with its comment's number, or with a dash.
+fn line_of(text: &str, from: usize, words: &str) -> Option<(usize, usize)> {
+    text[from..].match_indices(words).find_map(|(at, _)| {
+        let before = &text[..from + at];
+        let mark = before.strip_suffix("\n- ").or_else(|| {
+            let number = before.strip_suffix(". ")?;
+            let start = number.trim_end_matches(|each: char| each.is_ascii_digit());
+            start
+                .strip_suffix('\n')
+                .filter(|_| start.len() < number.len())
+        })?;
+        Some((mark.len(), from + at + words.len()))
+    })
 }
 
 /// A place of a Design in words an Agent can use: pixels of the screen where the list
@@ -1519,12 +1521,12 @@ impl Workspace {
             .into_iter()
             .map(|(id, _)| id)
             .collect();
-        let (all, kept): (Vec<String>, Vec<bool>) = source
+        let listed: Vec<(String, bool)> = source
             .comments(&self.connection)?
             .into_iter()
             .map(|(comment, words)| (words, left.contains(&comment.discussion_id)))
-            .unzip();
-        Ok((without_closed(text, &all, &kept), files))
+            .collect();
+        Ok((without_closed(text, &listed), files))
     }
 
     /// The files of the message that `changes` sends again; none for a fresh Send, whose
@@ -1845,7 +1847,13 @@ impl Workspace {
             "Make {count} to {} v{}:",
             artifact.title, artifact.version.number
         ));
-        text.push_str(&numbered(lines.iter()));
+        let numbers = crate::design_waiting::numbers(&self.connection, &changes.artifact_id)?;
+        for ((id, _), line) in comments.iter().zip(&lines) {
+            match numbers.get(id) {
+                Some(number) => text.push_str(&format!("\n{number}. {line}")),
+                None => text.push_str(&format!("\n- {line}")),
+            }
+        }
         Ok(text)
     }
 
@@ -2109,11 +2117,15 @@ impl Workspace {
             }
             let screens = self.listed_screens(id, &sent.version_id)?;
             text.push_str("\nThey ask for these changes:");
+            let numbers = crate::design_waiting::numbers(&self.connection, id)?;
             for (comment, words) in sent.comments(&self.connection)? {
                 let discussion = &comment.discussion_id;
                 let (pinned, thread) = self.carried_comment(&sent.request_id, discussion)?;
                 let Some(pinned) = pinned else { continue };
                 text.push_str(&format!("\n\nComment {discussion}"));
+                if let Some(number) = numbers.get(discussion) {
+                    text.push_str(&format!(" (number {number})"));
+                }
                 if let Some(place) = place(&screens, &pinned) {
                     text.push_str(&format!(" on {place}"));
                 }
@@ -2141,7 +2153,8 @@ impl Workspace {
         artifact_id: &str,
         version_id: &str,
     ) -> Result<Vec<DesignScreen>, Error> {
-        Ok(match self.artifact_design(artifact_id, Some(version_id))? {
+        let version = self.artifact(artifact_id, Some(version_id))?.version;
+        Ok(match self.design_or_page(&version) {
             ArtifactDesignStatus::Ready { design } => design.screens,
             ArtifactDesignStatus::None | ArtifactDesignStatus::Invalid { .. } => Vec::new(),
         })

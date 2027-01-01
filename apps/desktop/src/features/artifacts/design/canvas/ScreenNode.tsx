@@ -132,7 +132,7 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
     item.id,
     data.width,
   );
-  const { unavailable, why } = picture;
+  const { unavailable, why, warning } = picture;
   // A picture holds the version's page, so it is not shown over a changed one.
   const outdated = data.texts.length + data.values.length > 0;
   const url = outdated ? null : picture.url;
@@ -167,7 +167,7 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
           );
         }
       : undefined;
-  const { report } = canvas;
+  const { report, warn } = canvas;
   const pictured = url !== null;
   const aboutId = useId();
   // What a screen reader hears after the name.
@@ -187,15 +187,24 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
         unavailable ? "unavailable" : pictured ? "ready" : "none",
       );
   }, [report, item.id, unavailable, why, pictured]);
-  // A page that hangs would stop all of ticketd, so only the person runs it.
-  const stuck = why === "stuck";
-  const none = stuck
-    ? "This page stopped responding. Play still runs it."
-    : why === "absent"
+  useEffect(() => {
+    if (warning) warn?.(warning);
+  }, [warn, warning]);
+  // A page that hangs would stop all of ticketd, and one that leaves by itself
+  // would go on doing so, so only the person runs them.
+  const heldBack =
+    why === "stuck"
+      ? "This page stopped responding. Play still runs it."
+      : why === "leaves"
+        ? "This page leaves by itself. Play still runs it."
+        : null;
+  const none =
+    heldBack ??
+    (why === "absent"
       ? "Not available on this computer"
       : unavailable && why === null
         ? "No picture of this screen."
-        : null;
+        : null);
   const body = (
     <div
       className="design-screen"
@@ -298,7 +307,7 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
             )}
           </span>
         )}
-        {data.live && ready && !stuck && session && (
+        {data.live && ready && !heldBack && session && (
           <LivePage
             key={data.liveKey}
             session={session}
@@ -306,6 +315,7 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
             onFrame={setFrame}
           />
         )}
+        {changing && <i className="design-screen-sheen" aria-hidden="true" />}
         <button
           type="button"
           className="design-screen-pick"
@@ -351,7 +361,8 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
             onLeave={canvas.comment.leave}
           />
         )}
-        {marks && ready && (
+        {/* A screen an Agent draws keeps its comments while its new page opens. */}
+        {marks && (ready || (data.handed && state === "loading")) && (
           <DesignPins
             pins={marks.pins}
             destination={item}
