@@ -15,7 +15,7 @@ import {
   useDesignRequests,
 } from "../../discussion/design-states";
 import type { PinItem } from "./pins";
-import { toSend, useSend } from "./use-send";
+import { leaving, toSend, useSend } from "./use-send";
 import { takePictures } from "./pictures";
 import { useDesignQuestions } from "../questions/use-questions";
 import type { DesignQuestion } from "@/lib/api/design-questions";
@@ -353,13 +353,36 @@ export function useCanvasComments({
             partKey(each.locator) === partKey(open.place),
         )?.discussion_id ??
       null);
+  // A sent comment stops waiting before its Discussion is listed: it stands until then.
+  const [stood, setStood] = useState<DesignWaiting[]>([]);
+  const listed = new Set(
+    marks?.pins.flatMap((pin) => [
+      pin.id,
+      ...(pin.items ?? []).map((item) => item.id),
+    ]),
+  );
+  const onPins = [
+    ...waiting,
+    ...stood.filter(
+      (each) =>
+        leaving.has(each.discussion_id) &&
+        !waiting.some((one) => one.discussion_id === each.discussion_id),
+    ),
+  ].filter((each) => each.reply || !listed.has(each.discussion_id));
+  // A reply's pin is its thread's, which is listed already.
+  const kept = onPins.filter((each) => !each.reply);
+  if (
+    kept.length !== stood.length ||
+    kept.some((each, index) => each !== stood[index])
+  )
+    setStood(kept);
   const merged: PlaceMarks | undefined = marks && {
     ...marks,
     // An earlier version takes no words, so nothing waits on it.
     pins: askedPins(
       pinsWith(
         marks.pins,
-        old ? [] : waiting,
+        old ? [] : onPins,
         current,
         open && !current ? open.place : null,
         marks.places ?? 0,
