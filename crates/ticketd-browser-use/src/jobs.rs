@@ -2,7 +2,7 @@
 //! once, what each is asked, and what was answered.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
     pin::Pin,
     sync::{
@@ -455,16 +455,20 @@ struct Registry {
     shown: HashMap<Uuid, Arc<Vec<Vec<u8>>>>,
 }
 
-/// The sites that the person was asked about in one Turn of an agent. A site's cell stays empty while
-/// its question is open.
+/// What the person was asked about in one Turn of an agent. A site's cell stays empty while its question
+/// is open.
 #[derive(Default)]
 struct Asked {
     turn: u64,
     sites: Vec<(Site, Arc<OnceCell<Verdict>>)>,
+    /// The pictures that the person said no to, by their browser and number.
+    not_kept: HashSet<(Uuid, u32)>,
 }
 
 struct Kept {
     id: Uuid,
+    /// The browser that the request found.
+    job: Option<Uuid>,
     action: BrowserAction,
     answer: Pending,
 }
@@ -774,13 +778,7 @@ impl Registry {
         Some(kept.answer.clone())
     }
 
-    /// Where the person's answer about `site` in this Turn is, or will be.
-    fn question(
-        &mut self,
-        owner: &Owner,
-        turn: u64,
-        site: &Site,
-    ) -> Result<Arc<OnceCell<Verdict>>, Refused> {
+    fn asked_in(&mut self, owner: &Owner, turn: u64) -> Result<&mut Asked, Refused> {
         let asked = self.asked.entry(owner.clone()).or_default();
         if turn < asked.turn {
             return Err(Ended::TurnOver.told());
@@ -788,9 +786,20 @@ impl Registry {
         if turn > asked.turn {
             *asked = Asked {
                 turn,
-                sites: Vec::new(),
+                ..Asked::default()
             };
         }
+        Ok(asked)
+    }
+
+    /// Where the person's answer about `site` in this Turn is, or will be.
+    fn question(
+        &mut self,
+        owner: &Owner,
+        turn: u64,
+        site: &Site,
+    ) -> Result<Arc<OnceCell<Verdict>>, Refused> {
+        let asked = self.asked_in(owner, turn)?;
         if let Some((_, cell)) = asked.sites.iter().find(|(known, _)| known == site) {
             return Ok(Arc::clone(cell));
         }
@@ -827,6 +836,7 @@ impl Registry {
         id: Uuid,
         action: &BrowserAction,
     ) -> Result<(Pending, bool), Refused> {
+        let job = self.jobs.get(owner).map(|job| job.id);
         let answers = self.answers.entry(owner.clone()).or_default();
         if let Some(kept) = answers.iter().find(|kept| kept.id == id) {
             return if kept.action == *action {
@@ -838,19 +848,28 @@ impl Registry {
                 ))
             };
         }
+        // An agent whose command was cut short asks again, while the person still looks at the question. Each
+        // browser numbers its pictures from 1, so the same words mean another picture in the next one.
+        let keeps = matches!(action, BrowserAction::Keep { .. });
+        let same = |kept: &&Kept| kept.job == job && kept.action == *action;
+        let open = (answers.iter().filter(same))
+            .find(|kept| keeps && kept.answer.told.borrow().is_none())
+            .map(|kept| kept.answer.clone());
+        let is_new = open.is_none();
+        let answer = open.unwrap_or_else(|| Pending {
+            keeps,
+            ..Pending::default()
+        });
         if answers.len() == KEPT_ANSWERS {
             answers.pop_front();
         }
-        let answer = Pending {
-            keeps: matches!(action, BrowserAction::Keep { .. }),
-            ..Pending::default()
-        };
         answers.push_back(Kept {
             id,
+            job,
             action: action.clone(),
             answer: answer.clone(),
         });
-        Ok((answer, true))
+        Ok((answer, is_new))
     }
 
     /// Whether the person's yes for this one task still stands.
@@ -1228,7 +1247,7 @@ impl Inner {
         name: Option<String>,
         asking: &AtomicU8,
     ) -> Result<String, Refused> {
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         numbers.retain(|number| seen.insert(*number));
         if numbers.is_empty() {
             return Err(Refused::new(
@@ -1238,6 +1257,23 @@ impl Inner {
         }
         let names = file_names(name.as_deref(), job.site().origin(), &numbers)?;
         let holding = permit.run(|| job.keeping())??;
+        let (owner, turn) = (owner(&permit.who), permit.who.turn);
+        let asked: Vec<_> = numbers.iter().map(|&number| (job.id, number)).collect();
+        let said_no: Vec<String> = {
+            let mut registry = self.registry();
+            let not_kept = &registry.asked_in(&owner, turn)?.not_kept;
+            let no = asked.iter().filter(|picture| not_kept.contains(picture));
+            no.map(|(_, number)| number.to_string()).collect()
+        };
+        if !said_no.is_empty() {
+            let said_no = said_no.join(" and ");
+            return Err(Refused::new(
+                "not_kept",
+                format!(
+                    "The person said not to keep picture {said_no}. Nothing was asked and nothing was saved. Leave it out, and don't add it another way."
+                ),
+            ));
+        }
         let reading = Arc::clone(job);
         let pictures = tokio::task::spawn_blocking(move || {
             numbers
@@ -1271,6 +1307,10 @@ impl Inner {
         self.registry().shown.remove(&request);
         let pictures = Arc::unwrap_or_clone(pictures);
         if !answer? {
+            self.registry()
+                .asked_in(&owner, turn)?
+                .not_kept
+                .extend(asked);
             return Err(Refused::new(
                 "not_kept",
                 "The person said not to keep them. Nothing was saved. Don't ask again and don't add them another way.",
@@ -1294,7 +1334,11 @@ impl Inner {
                 Err(refused) => {
                     return Err(Refused::new(
                         refused.code,
-                        format!("Only {} saved. {}", kept.join(", "), refused.why),
+                        format!(
+                            "Saved as Files: {}. Then it failed: {}",
+                            kept.join(", "),
+                            refused.why
+                        ),
                     ));
                 }
             }

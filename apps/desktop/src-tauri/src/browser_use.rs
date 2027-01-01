@@ -120,7 +120,8 @@ impl Asker for InTurn {
             .ok_or_else(|| no_question(&ReadError::APPROVAL_UNAVAILABLE))?;
         // A record that isn't there is told before anybody is asked.
         let on = on.clone();
-        let record = in_workspace(move |workspace| record_name(workspace, &on)).await?;
+        let record =
+            in_workspace(move |workspace| record_name(workspace, &on).map_err(not_saved)).await?;
         let question = KeepQuestion {
             asker: self.name().await,
             origin: site.to_owned(),
@@ -203,23 +204,37 @@ fn no_question(error: &ReadError) -> Refused {
     Refused::new(error.code, format!("{} {}", error.why, error.next))
 }
 
-/// Runs `work` on the Workspace, away from the runtime.
+/// Runs `work` on the Workspace, away from the runtime. Its error says what became of the picture.
 async fn in_workspace<T: Send + 'static>(
-    work: impl FnOnce(&mut Workspace) -> Result<T, ticketd_core::Error> + Send + 'static,
+    work: impl FnOnce(&mut Workspace) -> Result<T, String> + Send + 'static,
 ) -> Result<T, Refused> {
-    let done = tokio::task::spawn_blocking(move || work(&mut *crate::open_workspace()?)).await;
-    let failed = |why: &dyn std::fmt::Display| {
-        Refused::new("not_saved", format!("Nothing was saved: {why}"))
-    };
-    done.map_err(|error| failed(&error))?
-        .map_err(|error| failed(&error))
+    let done = tokio::task::spawn_blocking(move || {
+        work(&mut *crate::open_workspace().map_err(not_saved)?)
+    });
+    done.await
+        .unwrap_or_else(|error| {
+            tracing::error!(%error, "keeping a picture of an agent's browser failed");
+            Err(
+                "ticketd failed in the middle. Look at the record's Files before you ask again."
+                    .to_owned(),
+            )
+        })
+        .map_err(|why| Refused::new("not_saved", why))
 }
 
-/// The record as the person reads it in the question.
+fn not_saved(why: ticketd_core::Error) -> String {
+    format!("The picture was not saved: {why}")
+}
+
+/// The record as the person reads it in the question. One that takes no File is refused here, before
+/// anybody is asked.
 fn record_name(workspace: &mut Workspace, on: &KeepOn) -> Result<String, ticketd_core::Error> {
     Ok(match on {
         KeepOn::Ticket(reference) => {
             let ticket = workspace.show_ticket(reference)?;
+            if ticket.trashed {
+                return Err(ticketd_core::Error::Trashed(ticket.reference));
+            }
             format!("{} {}", ticket.reference, ticket.title)
         }
         KeepOn::Plan(id) => {
@@ -237,7 +252,14 @@ fn save_picture(
     name: &str,
     png: &[u8],
     on: &KeepOn,
-) -> Result<String, ticketd_core::Error> {
+) -> Result<String, String> {
+    let destination = workspace
+        .begin_attachment_upload(request_id, None)
+        .map_err(not_saved)?;
+    let in_drive = matches!(
+        destination,
+        ticketd_core::AttachmentUploadDestination::GoogleDrive { .. }
+    );
     // The File takes its name from the path. The path is part of the request, so it comes from the
     // request ID: the same one again is then the same request.
     let folder = std::env::temp_dir().join(format!("ticketd-{}", request_id.replace(':', "-")));
@@ -246,20 +268,36 @@ fn save_picture(
         .and_then(|()| std::fs::write(&path, png))
         .map_err(ticketd_core::Error::from)
         .and_then(|()| {
-            let destination = workspace.begin_attachment_upload(request_id, None)?;
             let path = path.to_string_lossy().into_owned();
             workspace.store_attachment(request_id, destination, path, None)
         });
     let _ = std::fs::remove_dir_all(&folder);
-    let file = stored?;
-    match on {
-        KeepOn::Ticket(reference) => {
-            workspace.set_ticket_attachment(reference, &file.id, true)?;
+    let file = stored.map_err(|error| {
+        if in_drive {
+            // A lost answer doesn't say whether the picture arrived.
+            format!("The upload to Drive did not finish: {error}. Tell the person, and don't ask again before they looked there.")
+        } else {
+            not_saved(error)
         }
-        KeepOn::Plan(id) => {
-            workspace.set_plan_attachment(id, &file.id, true)?;
-        }
-    }
+    })?;
+    let (linked, record) = match on {
+        KeepOn::Ticket(reference) => (
+            workspace
+                .set_ticket_attachment(reference, &file.id, true)
+                .map(drop),
+            reference.clone(),
+        ),
+        KeepOn::Plan(id) => (
+            workspace.set_plan_attachment(id, &file.id, true).map(drop),
+            format!("--plan {id}"),
+        ),
+    };
+    linked.map_err(|error| {
+        format!(
+            "The picture is saved as File {}, but not on its record: {error}. Don't keep it again: `ticketd attachment link {} {record}` puts it there.",
+            file.id, file.id
+        )
+    })?;
     Ok(file.id)
 }
 
@@ -972,6 +1010,24 @@ mod tests {
         let linked = workspace.ticket_attachments(&ticket.reference).unwrap();
         assert_eq!(linked.len(), 1);
         assert_eq!(linked[0].display_name, "Save.png");
+
+        // Nobody is asked about a ticket in Trash. One that goes there while the question is open gets no
+        // File, and the agent hears which one is there.
+        workspace
+            .set_trashed(&ticket.reference, true, None)
+            .unwrap();
+        record_name(&mut workspace, &on).unwrap_err();
+        let late = format!("browser-keep:{}:0", Uuid::new_v4());
+        let why = save_picture(&mut workspace, &late, "Late.png", b"late", &on).unwrap_err();
+        let files = workspace.attachments(10, 0).unwrap();
+        let late = files.iter().find(|file| file.display_name == "Late.png");
+        let link = format!(
+            "ticketd attachment link {} {}",
+            late.unwrap().id,
+            ticket.reference
+        );
+        assert!(why.contains(&link), "{why}");
+        assert!(!why.contains("not saved"), "{why}");
     }
 
     #[test]

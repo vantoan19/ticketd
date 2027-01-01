@@ -224,6 +224,8 @@ struct Agent {
     keeping: Arc<Mutex<Option<Uuid>>>,
     /// The name and record of each File.
     kept: Arc<Mutex<Vec<(String, KeepOn)>>>,
+    /// While it is set, no File gets finished.
+    stuck: Arc<AtomicBool>,
 }
 
 impl Agent {
@@ -243,6 +245,7 @@ impl Agent {
             keeps: Arc::default(),
             keeping: Arc::default(),
             kept: Arc::default(),
+            stuck: Arc::default(),
         }
     }
 
@@ -312,6 +315,9 @@ impl Asker for Agent {
         on: &KeepOn,
     ) -> Result<String, Refused> {
         assert!(png.starts_with(b"\x89PNG"));
+        while self.stuck.load(Ordering::Relaxed) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         let mut kept = self.kept.lock().unwrap();
         kept.push((name, on.clone()));
         Ok(format!("file-{}", kept.len()))
@@ -2560,19 +2566,16 @@ async fn pictured() -> (Desk, Agent, PathBuf) {
         .send_modify(|allowed| allowed.sites[0].pictures = true);
     let agent = Agent::new("chat", 1);
     assert_eq!(desk.ask(&agent, desk.open("/issues/42")).await.code, None);
-    let shot = desk
-        .ask(
-            &agent,
-            BrowserAction::Screenshot {
-                part: None,
-                scale: 1,
-            },
-        )
-        .await;
+    let shot = desk.ask(&agent, PICTURE).await;
     assert_eq!(shot.code, None);
     let file = shot.text.split("File: ").nth(1).unwrap().trim().into();
     (desk, agent, file)
 }
+
+const PICTURE: BrowserAction = BrowserAction::Screenshot {
+    part: None,
+    scale: 1,
+};
 
 fn keep(pictures: &[u32]) -> BrowserAction {
     BrowserAction::Keep {
@@ -2590,10 +2593,6 @@ async fn a_picture_becomes_a_file_only_on_a_yes_and_once_for_one_request() {
     assert_eq!(unknown.code, Some("no_picture"));
     assert_eq!(agent.questions(), 0);
 
-    agent.keeps.send_replace(Some(false));
-    assert_eq!(desk.ask(&agent, keep(&[1])).await.code, Some("not_kept"));
-    assert!(agent.kept.lock().unwrap().is_empty());
-
     agent.keeps.send_replace(Some(true));
     let id = Uuid::new_v4();
     let first = desk.jobs.answer(agent.clone(), id, keep(&[1, 1])).await;
@@ -2603,10 +2602,108 @@ async fn a_picture_becomes_a_file_only_on_a_yes_and_once_for_one_request() {
         desk.jobs.answer(agent.clone(), id, keep(&[1, 1])).await,
         first
     );
+    assert_eq!(agent.questions(), 1);
+    {
+        let kept = agent.kept.lock().unwrap();
+        assert_eq!(kept.len(), 1);
+        assert!(kept[0].0.ends_with("picture 1.png"), "{}", kept[0].0);
+    }
+
+    // A no stays for the Turn, whatever else the agent then says about the picture.
+    agent.keeps.send_replace(Some(false));
+    assert_eq!(desk.ask(&agent, keep(&[1])).await.code, Some("not_kept"));
+    agent.keeps.send_replace(Some(true));
+    let other = BrowserAction::Keep {
+        pictures: vec![1],
+        on: KeepOn::Plan("a-plan".to_owned()),
+        name: Some("Another name".to_owned()),
+    };
+    assert_eq!(desk.ask(&agent, other).await.code, Some("not_kept"));
+    // It is a no to this one, not to the next.
+    assert_eq!(desk.ask(&agent, PICTURE).await.code, None);
+    let both = desk.ask(&agent, keep(&[1, 2])).await;
+    assert_eq!(both.code, Some("not_kept"));
+    assert!(both.text.contains("keep picture 1."), "{}", both.text);
     assert_eq!(agent.questions(), 2);
-    let kept = agent.kept.lock().unwrap();
-    assert_eq!(kept.len(), 1);
-    assert!(kept[0].0.ends_with("picture 1.png"), "{}", kept[0].0);
+    assert_eq!(agent.kept.lock().unwrap().len(), 1);
+    assert_eq!(desk.ask(&agent, keep(&[2])).await.code, None);
+    assert_eq!(agent.questions(), 3);
+}
+
+/// An agent app can end the command before the person has answered.
+#[tokio::test]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn asking_again_for_the_same_picture_is_the_same_question() {
+    let (desk, agent, _) = pictured().await;
+    let asked = || async {
+        while agent.questions() == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let again = Uuid::new_v4();
+    let (first, second, ()) = tokio::join!(
+        desk.ask(&agent, keep(&[1])),
+        async {
+            asked().await;
+            desk.jobs.answer(agent.clone(), again, keep(&[1])).await
+        },
+        async {
+            asked().await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            agent.keeps.send_replace(Some(true));
+        }
+    );
+    assert_eq!(first.code, None, "{}", first.text);
+    assert_eq!(second, first);
+    // Each of the two can read its answer.
+    let result = desk.ask(&agent, BrowserAction::Result { id: again }).await;
+    assert_eq!(result, first);
+    assert_eq!(agent.questions(), 1);
+    assert_eq!(agent.kept.lock().unwrap().len(), 1);
+}
+
+/// Every browser numbers its pictures from 1.
+#[tokio::test]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn a_yes_for_one_browsers_picture_is_none_for_the_next_ones() {
+    let (desk, agent, _) = pictured().await;
+    let other = Site::start().await;
+    desk.allow(&other.origin);
+    desk.allowed
+        .send_modify(|allowed| allowed.sites[1].pictures = true);
+    agent.keeps.send_replace(Some(true));
+    agent.stuck.store(true, Ordering::Relaxed);
+    let asked = async |times| {
+        let asked = async {
+            while agent.questions() < times {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(20), asked).await
+    };
+    let (first, second, _) = tokio::join!(
+        desk.ask(&agent, keep(&[1])),
+        async {
+            asked(1).await.unwrap();
+            let open = BrowserAction::Open {
+                address: format!("{}/issues/43", other.origin),
+                purpose: "Read another issue".to_owned(),
+                record: None,
+                confirm: false,
+            };
+            assert_eq!(desk.ask(&agent, open).await.code, None);
+            assert_eq!(desk.ask(&agent, PICTURE).await.code, None);
+            desk.ask(&agent, keep(&[1])).await
+        },
+        async {
+            let _ = asked(2).await;
+            agent.stuck.store(false, Ordering::Relaxed);
+        }
+    );
+    assert_eq!((first.code, second.code), (None, None));
+    assert_ne!(first.text, second.text);
+    assert_eq!(agent.questions(), 2);
+    assert_eq!(agent.kept.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
