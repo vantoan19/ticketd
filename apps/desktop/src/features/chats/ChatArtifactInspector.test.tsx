@@ -1637,9 +1637,9 @@ test.each([
     });
     await user.clear(edit);
     await user.type(edit, "Handle pragma errors.");
-    await user.click(screen.getByRole("button", { name: "Save", exact: true }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
     await user.clear(composer);
-    await user.click(screen.getByRole("button", { name: "Send", exact: true }));
+    await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(sendSpy).toHaveBeenCalledTimes(1));
     expect(sendSpy.mock.calls[0]?.[1]).toBe(
       [
