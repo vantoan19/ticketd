@@ -65,16 +65,27 @@ export function framed(
   };
 }
 
+const nameOf = (part: HtmlPreviewElement) => part.name ?? part.words;
+
+/** The sort of part a name says it is, as the page's script words it. */
+const kindOf = (name: string) =>
+  /^(Button|Field|Option|Picture|Box)$| (button|field|option|link|card)$|^Title “|^“/.exec(
+    name,
+  )?.[0] ?? "";
+
 /**
- * The one part on this page that a pin's address and words fit, or none when there
- * is no such part or more than one.
+ * Where a pin's part is on this page: the only part of its kind with its words, else
+ * the part of its kind at its address while no other has those words. Else none.
  */
 export function partFor(place: DesignPlace, parts: HtmlPreviewElement[]) {
   if (!place.selector || !place.words) return null;
   const named = parts.filter(
-    (part) => (part.name ?? part.words) === place.words,
+    (part) => nameOf(part) === place.words && part.control === place.control,
   );
-  const there = named.find((part) => part.selector === place.selector);
-  if (there) return there;
-  return named.length === 1 ? named[0]! : null;
+  if (named.length === 1) return named[0]!;
+  const there = parts.find((part) => part.selector === place.selector);
+  if (!there || there.control !== place.control) return null;
+  if (kindOf(nameOf(there)) !== kindOf(place.words)) return null;
+  // Several with the same words: only the one at the address can be told apart.
+  return named.length && nameOf(there) !== place.words ? null : there;
 }

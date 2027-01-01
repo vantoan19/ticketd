@@ -96,20 +96,28 @@ export function PinProbe({
 }) {
   useMoves();
   const destinations = useMemo(() => destinationsOf(design), [design]);
-  const waiting = (pins ?? []).flatMap(({ id, locator }) =>
+  const unknown = (pins ?? []).flatMap(({ id, locator }) =>
     isDesignPlace(locator) && placeOn(versionId, id) === undefined
       ? [{ id, place: locator, on: placeDestination(locator) }]
       : [],
   );
+  const waiting = unknown.filter(({ place }) => place.selector);
+  // An area or a whole screen has no part to look for: it stays with its screen.
+  const areas = unknown.filter(
+    ({ place, on }) => !place.selector && destinations.has(on),
+  );
   const next = waiting.find((each) => destinations.has(each.on));
   // A screen that is gone takes its comments with it: they stay where they were.
-  const lost = waiting
+  const lost = unknown
     .filter((each) => !destinations.has(each.on))
     .map((each) => each.id)
     .join("\n");
   useEffect(() => {
     if (lost) for (const id of lost.split("\n")) keepPlace(versionId, id, null);
   }, [lost, versionId]);
+  useEffect(() => {
+    for (const { id, place } of areas) keepPlace(versionId, id, place);
+  });
   if (!next) return null;
   const destination = destinations.get(next.on)!;
   return (
