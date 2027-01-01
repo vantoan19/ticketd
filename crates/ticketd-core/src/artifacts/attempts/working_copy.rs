@@ -674,7 +674,7 @@ impl Workspace {
                 continue;
             }
             let last = kept.files.get(name);
-            if last == Some(&found.sha256) {
+            if member.is_some() && last == Some(&found.sha256) {
                 // The Agent did not touch it; the saved work moved on.
                 continue;
             }
@@ -690,7 +690,7 @@ impl Workspace {
                     && texts.iter().any(|text| text.contains(name.as_str()))
             {
                 changed.insert(name);
-            } else {
+            } else if last != Some(&found.sha256) {
                 kept.ignored.insert(name.clone(), found.sha256.clone());
                 copy.unknown.push(name.clone());
             }
