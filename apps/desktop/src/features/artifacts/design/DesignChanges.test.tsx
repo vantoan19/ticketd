@@ -219,7 +219,13 @@ describe("what a new version changed", () => {
     expect(before.hasAttribute("data-shown")).toBe(false);
     fireEvent.click(screen.getByRole("radio", { name: "Before" }));
     expect(before.hasAttribute("data-shown")).toBe(true);
+    // The version shown stands beside the screen's name.
+    const name = document.querySelector<HTMLElement>(
+      '[data-screen="payment"] .design-screen-name',
+    )!;
+    within(name).getByText(`v${changes.base_number}`);
     fireEvent.click(screen.getByRole("radio", { name: "Now" }));
+    expect(within(name).queryByText(`v${changes.base_number}`)).toBeNull();
     expect(screen.getByLabelText("Payment, before")).toBe(before);
     expect(before.hasAttribute("data-shown")).toBe(false);
   });

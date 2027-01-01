@@ -55,9 +55,6 @@ export type CanvasComments = {
   old: boolean;
   /** How the request that carries each comment stands. */
   states: ReadonlyMap<string, CommentState> | null;
-  /** Where the box goes as a sheet in a small window. */
-  sheet: HTMLElement | null;
-  setSheet: (element: HTMLElement | null) => void;
   show: (waiting: DesignWaiting) => boolean;
   close: () => void;
   /** Starts the open box again with `words`, saying `why` it takes them. */

@@ -6,6 +6,7 @@
  * zooms and a drag moves you wherever it starts.
  */
 import {
+  type CSSProperties,
   Fragment,
   useEffect,
   useLayoutEffect,
@@ -88,7 +89,15 @@ function TitleNode({ data }: NodeProps<TitleNodeType>) {
   );
 }
 
-type NoteNodeType = Node<{ text: string; editing: Editing | null }, "note">;
+type NoteNodeType = Node<
+  {
+    text: string;
+    fit: number;
+    room: number | undefined;
+    editing: Editing | null;
+  },
+  "note"
+>;
 
 /** Text only, never read as HTML. Focus is how it is selected. */
 function NoteNode({ data }: NodeProps<NoteNodeType>) {
@@ -96,6 +105,12 @@ function NoteNode({ data }: NodeProps<NoteNodeType>) {
     <div
       className="design-note"
       data-keep-size="k"
+      style={
+        {
+          "--note-fit": data.fit,
+          "--note-room": data.room && `${data.room}px`,
+        } as CSSProperties
+      }
       role="note"
       aria-label={`Note: ${data.text}`}
       tabIndex={0}
@@ -409,6 +424,8 @@ export function CanvasSurface({
             height: note.height,
             data: {
               text: note.text,
+              fit: note.fit,
+              room: note.room,
               editing:
                 hand.editing?.node === `note:${note.id}` ? hand.editing : null,
             },

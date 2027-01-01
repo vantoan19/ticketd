@@ -105,8 +105,7 @@ export function useSeat(
     return () => sized.disconnect();
   }, [element]);
   useLayoutEffect(() => {
-    // In the sheet of a small window the box stands where the sheet is.
-    if (!element || element.closest(".design-sheet")) return;
+    if (!element) return;
     const put = (x: number, y: number) => {
       element.style.setProperty("left", `${x}px`);
       element.style.setProperty("top", `${y}px`);

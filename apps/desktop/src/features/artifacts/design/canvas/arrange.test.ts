@@ -179,6 +179,29 @@ describe("the arrangement of a Design's screens", () => {
     expect(laid.screens.map((each) => each.id).sort()).toEqual(["a", "b", "c"]);
   });
 
+  it("keeps a placed note inside the room it was given", () => {
+    // As an imported canvas has it: long words above a row of screens.
+    const words = "A long line about this screen. ".repeat(20);
+    const laid = arrange(
+      of({
+        screens: [at("below", 0, 400), at("beside", 500, 0)],
+        notes: [
+          { ...note("n", null, { x: 0, y: 0 }), text: words, width: 800 },
+        ],
+      }),
+    );
+    const [placed] = laid.notes;
+    for (const each of laid.screens) expect(overlap(placed!, each)).toBe(false);
+    // The letters shrink so that the words still fit that box.
+    expect(placed!.fit).toBeLessThan(2.77);
+    expect(placed!.fit).toBeGreaterThan(0);
+  });
+
+  it("lets a note with room of its own keep its largest letters", () => {
+    const laid = arrange(of({ notes: [note("n", null, { x: 0, y: 0 })] }));
+    expect(laid.notes[0]!.fit).toBe(2.77);
+  });
+
   it("starts the rows of a lone placed title right under it", () => {
     const laid = arrange(
       of({
