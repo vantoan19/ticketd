@@ -327,7 +327,9 @@ async fn a_change_being_sent_is_waited_for_and_never_stopped() {
         )
         .unwrap();
 
-    assert_eq!(f.waits_for().await, []);
+    // Nothing tells the Chat: it looks again by itself.
+    tokio::time::sleep(std::time::Duration::from_secs(31)).await;
+    settle(&f.host).await;
     assert_eq!(f.row_phase(&handover), HandoverPhase::Review);
 }
 
@@ -379,4 +381,17 @@ async fn a_sub_agent_that_is_still_starting_cannot_be_stopped_by_itself() {
             .await
             .contains(&(OutstandingKind::SubAgent, false))
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_handoff_left_waiting_by_a_cancelled_quit_goes_on() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    let handover = f.begin().await;
+
+    f.host.quit().await;
+    f.host.cancel_quit();
+    settle(&f.host).await;
+
+    assert_eq!(f.row_phase(&handover), HandoverPhase::Review);
 }

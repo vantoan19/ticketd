@@ -267,6 +267,17 @@ impl Workspace {
         })
     }
 
+    /// A held message goes only when the person sends it from where it is held.
+    pub fn require_not_held_chat_input(&self, message_id: &str) -> Result<(), Error> {
+        if held_ids(&self.connection, &[message_id])?.is_empty() {
+            return Ok(());
+        }
+        Err(Error::Chat(
+            "This message was held when the Chat changed hands. Send it from the held messages."
+                .to_owned(),
+        ))
+    }
+
     /// Puts one held message back at the end of the Queue, for `to` (an Agent's ID) or
     /// for whoever is responsible now. It sends nothing. Repeating the command returns
     /// the same message.

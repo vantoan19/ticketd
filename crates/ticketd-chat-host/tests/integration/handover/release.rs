@@ -253,6 +253,25 @@ async fn a_message_lost_with_the_program_blocks_until_it_is_set_aside() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn setting_the_last_message_aside_opens_the_review_by_itself() {
+    let f = Fixture::new(FakeAdapter::claude());
+    let message = f.send("first").await;
+    let handover = f.begin().await;
+    f.fake.lose_process().await;
+    settle(&f.host).await;
+
+    // As the desktop does.
+    f.core()
+        .discard_uncertain_chat_submission(&f.chat, &message.id)
+        .unwrap();
+    f.host.notify_changed(&f.chat).await.unwrap();
+    settle(&f.host).await;
+
+    let row = f.core().chat_handover(&handover.id).unwrap();
+    assert_eq!(row.phase, HandoverPhase::Review);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_turn_lost_with_its_program_does_not_block_and_is_reported() {
     let f = Fixture::new(FakeAdapter::codex());
     f.send("first").await;

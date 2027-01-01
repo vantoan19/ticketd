@@ -458,7 +458,10 @@ impl Workspace {
     }
 
     pub fn begin_planning_turn(&mut self, chat: &str) -> Result<String, Error> {
-        self.in_immediate_write(|workspace| begin_planning_turn_in(&workspace.connection, chat))
+        self.in_immediate_write(|workspace| {
+            crate::chats::handover::require_unheld(&workspace.connection, chat)?;
+            begin_planning_turn_in(&workspace.connection, chat)
+        })
     }
 
     pub fn latest_planning_turn(&self, day: NaiveDate) -> Result<Option<PlanningTurn>, Error> {

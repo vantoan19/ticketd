@@ -285,6 +285,28 @@ async fn a_stop_in_review_leaves_the_review() {
     settle(&f.host).await;
 
     assert_eq!(f.row(&handover.id).phase, HandoverPhase::Review);
+
+    // Stop pressed twice, with the first one's save still on its way.
+    let writer = rusqlite::Connection::open(&f.path).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    // SQLite waits by the wall clock, so this part does too.
+    tokio::time::resume();
+    let stop = || {
+        let (host, chat) = (f.host.clone(), f.chat.clone());
+        tokio::spawn(async move { host.stop(&chat).await })
+    };
+    let first = stop();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(f.live().await.saving);
+    let second = stop();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    writer.execute_batch("ROLLBACK").unwrap();
+    first.await.unwrap().unwrap();
+    second.await.unwrap().unwrap();
+    tokio::time::pause();
+    settle(&f.host).await;
+
+    assert_eq!(f.row(&handover.id).phase, HandoverPhase::Review);
 }
 
 #[tokio::test(start_paused = true)]

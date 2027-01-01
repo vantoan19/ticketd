@@ -187,6 +187,19 @@ impl Chats {
                 return Ok(String::new());
             }
             self.check_agent_app(&harness)?;
+            // Nothing plans in a Chat that is changing hands. The weekday plan asks again
+            // on its next tick, without a word, and is not done for the day.
+            if let Some(pending) = workspace.open_chat_handover(&chat.id)? {
+                if automatic {
+                    return Ok(String::new());
+                }
+                return Err(ChatFailure {
+                    code: "chat_handover_pending",
+                    message: ticketd_core::Error::ChatHandoverPending(pending.id).to_string(),
+                    prepared_worktree: None,
+                    restart_at: None,
+                });
+            }
             std::fs::create_dir_all(&chat.execution_folder)
                 .map_err(|error| failed(error.to_string()))?;
 

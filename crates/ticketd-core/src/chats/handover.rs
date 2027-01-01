@@ -507,7 +507,7 @@ fn open(connection: &Connection, chat_id: &str) -> Result<Option<ChatHandover>, 
 }
 
 /// Refuses whatever would start or feed a Turn in a held Chat.
-pub(super) fn require_unheld(connection: &Connection, chat_id: &str) -> Result<(), Error> {
+pub(crate) fn require_unheld(connection: &Connection, chat_id: &str) -> Result<(), Error> {
     match open(connection, chat_id)? {
         Some(pending) => Err(Error::ChatHandoverPending(pending.id)),
         None => Ok(()),

@@ -43,6 +43,8 @@ pub(super) struct HandoverOpening {
     /// The submission that carries it, once recorded. From then the saved delivery
     /// evidence says what happened.
     pub(super) attempt: Option<String>,
+    /// The Chat's Stops when the person continued.
+    pub(super) stop_epoch: u64,
     reason: Option<String>,
     chat_id: String,
     lifecycle: Arc<HostLifecycle>,
@@ -113,7 +115,7 @@ pub(super) struct Watch {
     /// about the sub-agents that run beside it, which end when the Harness says so.
     pub(super) leaves_helpers: bool,
     /// How much was saved, and whether the Chat was quiet, when last compared.
-    seen: Option<(u64, bool)>,
+    pub(super) seen: Option<(u64, bool)>,
 }
 
 impl Supervisor {
@@ -133,6 +135,7 @@ impl Supervisor {
                 handover_id: request.handover_id,
                 message_id: request.message_id,
                 attempt: None,
+                stop_epoch: request.stop_epoch,
                 reason: None,
                 chat_id: self.chat_id.clone(),
                 lifecycle: Arc::clone(&self.lifecycle),
@@ -208,7 +211,18 @@ impl Supervisor {
                 self.queue_read_retry_at = Some(Instant::now() + QUEUE_READ_RETRY);
             }
             // Does nothing once the attempt is recorded.
-            _ => self.fail_opening("ticketd could not send the message."),
+            _ => {
+                let stops = self.lifecycle.advice_stops().epoch(&self.chat_id);
+                if self
+                    .handover
+                    .opening
+                    .as_ref()
+                    .is_some_and(|opening| opening.stop_epoch != stops)
+                {
+                    self.end_opening(STOPPED_BEFORE_SENT);
+                }
+                self.fail_opening("ticketd could not send the message.");
+            }
         }
     }
 
@@ -288,6 +302,11 @@ impl Supervisor {
                 let _ = reply.send(Err(refused));
                 None
             }
+            // A planning prompt would be saved into the held Chat's Queue.
+            Command::SendUnattended { reply, .. } => {
+                let _ = reply.send(Err(refused));
+                None
+            }
             Command::SendSubAgent { reply, .. } => {
                 let _ = reply.send(Err(refused));
                 None
@@ -310,7 +329,7 @@ impl Supervisor {
             return;
         };
         drop(stops);
-        if !self.held_idle() && self.handover.opens_for.as_ref() != Some(&handover) {
+        if self.working() && self.handover.opens_for.as_ref() != Some(&handover) {
             self.lifecycle
                 .handovers
                 .person_stopped(&self.chat_id, &handover);
@@ -478,19 +497,22 @@ impl Supervisor {
         Ok(left)
     }
 
-    /// Held, and nothing this task watches still runs.
+    /// Held, and nothing this task watches still runs or is being saved.
     pub(super) fn held_idle(&self) -> bool {
-        self.held()
-            && self.active.is_none()
-            && self.opening.is_none()
-            && self.dispatching.is_none()
-            && self.unconfirmed_start.is_none()
-            && self.sub_agents.is_empty()
-            && !self.has_pending_sub_agent_start()
-            && self.sub_agents.grace_deadline().is_none()
-            && self.background_tasks.is_empty()
-            && !self.saving()
-            && !self.opening_waits()
+        self.held() && !self.working() && !self.saving()
+    }
+
+    /// Whether anything this task watches still runs or has yet to go out.
+    fn working(&self) -> bool {
+        self.active.is_some()
+            || self.opening.is_some()
+            || self.dispatching.is_some()
+            || self.unconfirmed_start.is_some()
+            || !self.sub_agents.is_empty()
+            || self.has_pending_sub_agent_start()
+            || self.sub_agents.grace_deadline().is_some()
+            || !self.background_tasks.is_empty()
+            || self.opening_waits()
     }
 
     /// Refused before anything is written, when what only this task holds would be lost.

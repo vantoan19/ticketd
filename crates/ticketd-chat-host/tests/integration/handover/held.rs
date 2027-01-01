@@ -107,11 +107,18 @@ async fn nothing_but_the_person_sends_a_held_message() {
     h.f.resume_queue().await;
     h.assert_still_held("Resume").await;
 
-    // Resend is for a delivery nothing confirmed; asked of a held message it sends
-    // nothing.
-    let _ = h.f.host.resend(&chat, &message).await;
-    h.assert_still_held("Resend").await;
+    // Resend is for a delivery nothing confirmed; asked of a held message it says
+    // where to send it from, and changes nothing.
     h.f.resume_queue().await;
+    let refused = h.f.host.resend(&chat, &message).await.unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("Send it from the held messages."),
+        "{refused}"
+    );
+    assert!(!h.f.core().chat(&chat).unwrap().queue_paused);
+    h.assert_still_held("Resend").await;
 
     ticketd_chat_host::test_hooks::restart_after_limit(&h.f.host, &chat)
         .await

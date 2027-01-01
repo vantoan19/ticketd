@@ -608,6 +608,23 @@ async fn quitting_while_the_destination_opens_leaves_the_review_after_the_next_s
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_destination_that_starts_too_late_gives_the_chat_back_by_itself() {
+    let (h, id) = Handoff::reviewing().await;
+    let open = h.to.hold_next_open();
+    h.continue_with(&id, "Check duplicate charges.").await;
+    tokio::time::sleep(Duration::from_secs(46)).await;
+    settle(&h.f.host).await;
+    assert_eq!(h.row(&id).phase, HandoverPhase::Starting);
+
+    open.send(()).unwrap();
+    settle(&h.f.host).await;
+
+    assert!(h.received().is_empty());
+    h.assert_given_back(&id, "did not finish starting in time.")
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_unconfirmed_destination_exit_keeps_the_handoff_starting_until_checked_again() {
     let (h, id) = Handoff::reviewing().await;
     h.to.script_submit(SubmitReply::Reject("Not today.".into()));

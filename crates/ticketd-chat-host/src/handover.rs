@@ -10,6 +10,7 @@ use ticketd_core::{
     HandoverTiming, HandoverTo, Workspace,
 };
 use tokio::sync::mpsc;
+use tokio::task::AbortHandle;
 
 use crate::host::WeakChatHost;
 use crate::host::{HostLifecycle, is_refusal};
@@ -351,9 +352,7 @@ impl ChatHost {
 
     /// One step from the saved row. The caller holds the Chat's handover turn.
     async fn step_handover(&self, chat_id: &str) -> Result<Release, HostError> {
-        if self.inner_lifecycle().handovers.stale().contains(chat_id) {
-            self.replace_given_back(chat_id).await?;
-        }
+        self.replace_stale(chat_id).await?;
         let chat = chat_id.to_owned();
         let open = self
             .route_io(move |host| Ok(host.workspace()?.open_chat_handover(&chat)?))
@@ -432,6 +431,14 @@ impl ChatHost {
         }
     }
 
+    /// Nothing moves a Chat whose supervisor may still belong to the other side.
+    async fn replace_stale(&self, chat_id: &str) -> Result<(), HostError> {
+        if self.inner_lifecycle().handovers.stale().contains(chat_id) {
+            self.replace_given_back(chat_id).await?;
+        }
+        Ok(())
+    }
+
     async fn replace_given_back(&self, chat_id: &str) -> Result<(), HostError> {
         // Not a refusal: a supervisor that is busy now is asked again.
         self.replace_supervisor(chat_id)
@@ -473,11 +480,17 @@ impl ChatHost {
         };
         let host = self.downgrade();
         runtime.spawn(async move {
+            // One loop per Chat: newer news replaces an older one that only waits. A
+            // step runs in a task of its own, so this cuts nothing in half.
+            let mut looking = HashMap::<String, AbortHandle>::new();
             while let Some(chat) = receive.recv().await {
                 if host.upgrade().is_none() {
                     return;
                 }
-                tokio::spawn(step_until_answered(host.clone(), chat));
+                let task = tokio::spawn(step_until_answered(host.clone(), chat.clone()));
+                if let Some(older) = looking.insert(chat, task.abort_handle()) {
+                    older.abort();
+                }
             }
         });
     }
@@ -562,6 +575,7 @@ impl ChatHost {
         }
         self.sync_hold(chat_id).await;
         self.tell_supervisor(chat_id).await;
+        self.inner_lifecycle().handovers.look_at(chat_id);
     }
 
     /// Releases the hold. The Queue stays paused.
@@ -575,11 +589,14 @@ impl ChatHost {
                 .route_io(move |host| Ok(host.workspace()?.chat_handover(&lookup)?.chat_id))
                 .await?;
             let _turn = host.handover_turns().take(&chat).await;
+            host.replace_stale(&chat).await?;
             let cancelled = host
                 .route_io(move |host| Ok(host.workspace()?.cancel_chat_handover(&id)?))
                 .await;
             host.sync_hold(&chat).await;
             host.tell_supervisor(&chat).await;
+            // A row that could not be read back is read again.
+            host.inner_lifecycle().handovers.look_at(&chat);
             cancelled
         })
         .await
@@ -617,8 +634,8 @@ impl ChatHost {
     }
 }
 
-/// Takes the Chat's next step, and takes it again after a failure that may pass: no
-/// news would follow to signal it. The pauses keep no host alive.
+/// Takes the Chat's next step, and takes it again after a failure that may pass, or
+/// while all it waits for can end without any news. The pauses keep no host alive.
 async fn step_until_answered(host: WeakChatHost, chat_id: String) {
     let mut pause = Duration::from_secs(1);
     loop {
@@ -628,6 +645,7 @@ async fn step_until_answered(host: WeakChatHost, chat_id: String) {
         let step = strong.check_handover(&chat_id).await;
         drop(strong);
         match step {
+            Ok(left) if ends_unsaid(&left) => {}
             Ok(_) | Err(HostError::Quitting | HostError::Restoring) => return,
             Err(HostError::Core(error)) if is_refusal(&error) => return,
             Err(_) => tracing::debug!("a handoff could not take its next step"),
@@ -635,4 +653,20 @@ async fn step_until_answered(host: WeakChatHost, chat_id: String) {
         tokio::time::sleep(pause).await;
         pause = (pause * 2).min(LONGEST_RETRY_PAUSE);
     }
+}
+
+/// Whether everything still waited for can end elsewhere: a message set aside, a
+/// service change, a late start, a program closed later. The end of a Turn, a
+/// sub-agent or a background task is news by itself.
+fn ends_unsaid(left: &Release) -> bool {
+    !left.outstanding.is_empty()
+        && left.outstanding.iter().all(|work| {
+            matches!(
+                work.kind,
+                OutstandingKind::Message
+                    | OutstandingKind::ServiceChange
+                    | OutstandingKind::Saving
+                    | OutstandingKind::Program
+            )
+        })
 }

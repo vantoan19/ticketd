@@ -2983,6 +2983,7 @@ impl Supervisor {
                 if core.chat(&lookup_chat)?.trashed {
                     return Err(Error::ChatTrashed(lookup_chat));
                 }
+                core.require_not_held_chat_input(&lookup_message)?;
                 Ok(linked_context
                     && core.chat_input_requires_link_context(&lookup_chat, &lookup_message)?)
             })
@@ -4616,7 +4617,7 @@ impl Supervisor {
             .opening
             .as_ref()
             .filter(|opening| opening.attempt.is_none() && opening.message_id == message_id)
-            .map(|opening| opening.handover_id.clone());
+            .map(|opening| (opening.handover_id.clone(), opening.stop_epoch));
         let reviewed = handover.is_some();
         let carries_context = starts_turn
             && !reviewed
@@ -4695,10 +4696,10 @@ impl Supervisor {
                     lead,
                     starts_turn,
                     session,
-                    None,
+                    handover.as_ref().map(|(_, stop_epoch)| *stop_epoch),
                 );
                 let chat_admission = match &handover {
-                    Some(handover) => chat_admission.map(|input| input.for_handover(handover)),
+                    Some((handover, _)) => chat_admission.map(|input| input.for_handover(handover)),
                     None => chat_admission,
                 };
                 if chat_admission.is_none() {
@@ -5118,7 +5119,8 @@ impl Supervisor {
             self.queue_probe_needed = true;
         }
         match done {
-            Done::OpenCleanupComplete => {}
+            // A late start is gone: nothing was saved for it, so the handoff is told.
+            Done::OpenCleanupComplete => self.handover.seen = None,
             Done::HistoryRead {
                 cursor,
                 committed,

@@ -7,8 +7,8 @@ use rusqlite::params;
 use ticketd_core::today::{PlanningHelper, TodayAction, TodayBucket, TodayDelegation, TodayTarget};
 use ticketd_core::{
     BeginHandover, ChatDispatch, ChatObservation, ChatSubmissionIntent, ChatTurnState,
-    ContextSectionKind, ContinueHandover, HandoverBlockerCode, HandoverPhase, HandoverReview,
-    HandoverTiming, HandoverTo, NewChat, WriteRequest, WriteResult,
+    ContextSectionKind, ContinueHandover, Error, HandoverBlockerCode, HandoverPhase,
+    HandoverReview, HandoverTiming, HandoverTo, NewChat, WriteRequest, WriteResult,
 };
 
 use crate::chat_handover_continue::{Fixture, acknowledged, ended, fixture, started};
@@ -435,6 +435,51 @@ fn the_opening_of_a_handoff_in_a_planning_chat_is_a_planning_turn() {
     assert_eq!(f.phase(&id), HandoverPhase::Review);
     let draft = f.workspace.chat_handover(&id).unwrap().draft;
     assert_eq!(draft, "Check duplicate charges.");
+}
+
+#[test]
+fn planning_asked_for_during_a_handoff_is_refused_at_once() {
+    let mut f = fixture();
+    f.said(None, "Plan the week", "first");
+    plans(
+        &f,
+        &f.chat,
+        &PlanningHelper::App {
+            id: "claude-code".into(),
+        },
+    );
+    let id = begin(&mut f, HandoverTiming::Now).unwrap();
+    f.released(&id);
+    let messages = |f: &Fixture| -> i64 {
+        f.database()
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM chat_messages)
+                      + (SELECT COUNT(*) FROM today_planning_messages)",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    let before = messages(&f);
+
+    let chat = f.chat.clone();
+    let plan = f.workspace.begin_planning_turn(&chat);
+    assert!(
+        matches!(&plan, Err(Error::ChatHandoverPending(pending)) if *pending == id),
+        "{plan:?}"
+    );
+    let written = f
+        .workspace
+        .begin_planning_message(&chat, "Move the review to Friday.", true);
+    assert!(
+        matches!(&written, Err(Error::ChatHandoverPending(pending)) if *pending == id),
+        "{written:?}"
+    );
+    assert_eq!(messages(&f), before);
+    assert_eq!(f.workspace.working_planning_turn(&chat).unwrap(), None);
+
+    f.workspace.cancel_chat_handover(&id).unwrap();
+    f.workspace.begin_planning_turn(&chat).unwrap();
 }
 
 #[test]

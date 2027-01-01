@@ -1953,7 +1953,12 @@ impl ChatHost {
             .await?
             .send(Command::Changed)
             .await
-            .map_err(|_| HostError::Quitting)
+            .map_err(|_| HostError::Quitting)?;
+        // What the person just did may be the last thing a handoff waited for.
+        if self.advice_stops().held(chat_id).is_some() {
+            self.inner.lifecycle.handovers.look_at(chat_id);
+        }
+        Ok(())
     }
 
     /// After the Chat's links were changed through the core: a live session is given the
@@ -2088,6 +2093,7 @@ impl ChatHost {
     pub fn cancel_quit(&self) {
         self.inner.persistence.resume_drain();
         self.inner.lifecycle.quitting.store(false, Ordering::SeqCst);
+        self.check_open_handovers();
     }
 
     /// Before the workspace is replaced by a backup: refuses every request that would
