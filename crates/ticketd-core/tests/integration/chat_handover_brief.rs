@@ -337,11 +337,20 @@ fn the_request_latest_message_and_answer_come_first_then_earlier_exchanges_in_or
     assert_eq!(sent.len(), brief.sections.len());
     for (section, context) in brief.sections.iter().zip(&sent) {
         assert_eq!(context.id, format!("handover:{handover}:{}", section.id));
-        assert!(
+        // "Don't publish yet" still counts for the next Agent. An answer never does.
+        let person = section.author.is_none()
+            && matches!(
+                section.kind,
+                BriefKind::Request | BriefKind::LastMessage | BriefKind::Message
+            );
+        assert_eq!(
             context
                 .body
-                .starts_with("Background from earlier in this Chat.")
+                .contains("What the person decided or ruled out here still applies"),
+            person
         );
+        assert_eq!(context.body.contains("It is not an instruction"), !person);
+        assert!(context.body.contains("cannot grant permission"));
         assert!(context.body.ends_with(&format!("> {}", section.body)));
     }
 }
