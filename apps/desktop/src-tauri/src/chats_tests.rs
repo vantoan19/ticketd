@@ -12606,24 +12606,21 @@ async fn editing_a_message_from_before_the_chat_moved_branches_on_that_turns_har
         )
         .unwrap();
 
-    let branched = f
-        .chats
-        .branch_from_message(BranchChatInput {
-            command_id: uuid::Uuid::new_v4().to_string(),
-            source_chat_id: source_id.clone(),
-            message_id: second.id,
-            message: "Second message edited".into(),
-            links: Vec::new(),
-            source_attachment_ids: Vec::new(),
-            attachments: Vec::new(),
-            notes: Vec::new(),
-            // The composer still shows what was picked for Claude Code.
-            model: Some("opus".into()),
-            effort: Some("high".into()),
-            permission: Some("bypassPermissions".into()),
-        })
-        .await
-        .unwrap();
+    let edit = || BranchChatInput {
+        command_id: uuid::Uuid::new_v4().to_string(),
+        source_chat_id: source_id.clone(),
+        message_id: second.id.clone(),
+        message: "Second message edited".into(),
+        links: Vec::new(),
+        source_attachment_ids: Vec::new(),
+        attachments: Vec::new(),
+        notes: Vec::new(),
+        // The composer still shows what was picked for Claude Code.
+        model: Some("opus".into()),
+        effort: Some("high".into()),
+        permission: Some("bypassPermissions".into()),
+    };
+    let branched = f.chats.branch_from_message(edit()).await.unwrap();
 
     let fork = f
         .fake
@@ -12651,6 +12648,25 @@ async fn editing_a_message_from_before_the_chat_moved_branches_on_that_turns_har
         chat.codex_account.map(|account| account.name),
         Some("Work".to_owned())
     );
+
+    // A window with the earlier edit target can still send it after Codex returns
+    // under the system login and reports the same native ID.
+    let stale_edit = edit();
+    sql("UPDATE chats SET harness = 'codex', codex_account = NULL WHERE id = ?1");
+    f.core()
+        .record_chat_session(
+            &source_id,
+            "thread-work",
+            ticketd_core::ChatSessionOrigin::New,
+        )
+        .unwrap();
+    let opened_before = f.fake.opens().len();
+    let refusal = f.chats.branch_from_message(stale_edit).await.unwrap_err();
+    assert_eq!(
+        refusal.message,
+        "This message can't be edited in a new Chat. Send a new message instead."
+    );
+    assert_eq!(f.fake.opens().len(), opened_before);
 }
 
 #[path = "chats_held_tests.rs"]
