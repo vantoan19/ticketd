@@ -482,6 +482,45 @@ test("Start sends the displayed wait revision and ignores a second click in flig
   ]);
 });
 
+test("reviewing a changed account offers Edit and preserves the waiting message", async () => {
+  const notice =
+    "Edit the message to review the account and choose access again.";
+  const takeBackHandover = vi.fn(async () => ({
+    chat_id: "c1",
+    text: WAITING_HANDOFF.message,
+    to: { agent_id: "mock-reviewer" },
+    attachments: [],
+    left_out: [],
+    edits: [],
+  }));
+  const { user } = await open(
+    {
+      handover: {
+        ...WAITING_HANDOFF,
+        phase: "review",
+        waits: {
+          why: "account_review",
+          sentence: notice,
+          revision: "review-login",
+        },
+      },
+    },
+    { client: { takeBackHandover } },
+  );
+
+  expect(screen.getByText(notice)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Start Reviewer" })).toBeNull();
+  await user.click(
+    screen.getByRole("button", { name: "Edit in the message box" }),
+  );
+  expect(takeBackHandover).toHaveBeenCalledExactlyOnceWith(WAITING_HANDOFF.id);
+  await waitFor(() =>
+    expect(screen.getByRole("textbox").textContent).toContain(
+      WAITING_HANDOFF.message,
+    ),
+  );
+});
+
 test("an unconfirmed exit leaves the message editable and removable", async () => {
   const checkHandover = vi.fn(async () => ({ outstanding: [] }));
   const startHandover = vi.fn(async () => {});
