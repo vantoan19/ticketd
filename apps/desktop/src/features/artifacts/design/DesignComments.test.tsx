@@ -144,13 +144,16 @@ function backend(
     if (command === "design_sent_lines") return [];
     if (command === "agent_list") return [];
     if (command === "design_send") return { chat_id: "maker" };
+    if (command === "discussion_thread") return thread(args.id as string);
     if (command === "design_waiting_keep") {
       const draft = args.draft as Record<string, unknown>;
-      const spot = draft.spot as { member: string; locator: unknown };
+      // A reply names no place of its own.
+      const spot = draft.spot as { member: string; locator: unknown } | null;
       const row = waits({
         discussion_id: draft.discussion_id ?? "new",
         words: draft.words,
-        locator: spot.locator,
+        locator: spot?.locator ?? place,
+        reply: !spot,
         revision: Number(draft.revision) + 1,
       });
       const at = kept.findIndex(
@@ -207,6 +210,54 @@ function waits(patch: Record<string, unknown>): Record<string, unknown> {
     ...patch,
   };
 }
+
+/** A sent comment with the Agent's words for it. */
+function thread(id: string) {
+  const entry = (patch: Record<string, unknown>) => ({
+    id: "e1",
+    discussion_id: id,
+    parent_id: null,
+    body: "This button is too small.",
+    editing_agent: null,
+    created_at: "2027-01-01T08:00:00Z",
+    updated_at: "2027-01-01T08:00:00Z",
+    ...patch,
+  });
+  return {
+    discussion: {
+      id,
+      source: { kind: "artifact", id: "a" },
+      anchor: null,
+      file: null,
+      anchor_state: { state: "whole" },
+      resolved_at: null,
+      created_at: "2027-01-01T08:00:00Z",
+      updated_at: "2027-01-01T08:00:00Z",
+      entry_count: 2,
+      first_entry: entry({}),
+      outcomes: [],
+    },
+    entries: [
+      entry({}),
+      entry({
+        id: "e2",
+        body: "It is now full width.",
+        editing_agent: "Codex",
+      }),
+    ],
+    next_offset: null,
+  };
+}
+
+/** A shared pin on the Pay button, as the Discussion gives it. */
+const sentPin = (id: string, words: string) => ({
+  id,
+  number: 1,
+  count: 1,
+  current: false,
+  locator: place as never,
+  items: [{ id, words }],
+});
 
 function open(given: PlaceMarks, old = false) {
   if (!mocked) backend();
@@ -460,6 +511,20 @@ describe("comments on a Design", () => {
     ).toEqual(["elements-request"]);
   });
 
+  it("marks the pin of the comment being written, once its words are kept", async () => {
+    backend();
+    mocked = true;
+    open(marks());
+    const { words } = await boxOnPay();
+
+    fireEvent.change(words, { target: { value: "Make it wider" } });
+
+    const pin = await screen.findByRole("button", {
+      name: "Comment 1 on Pay $54.00 button. Waits for Send",
+    });
+    await waitFor(() => expect(pin.getAttribute("aria-current")).toBe("true"));
+  });
+
   it("keeps the words however the box closes, and undoes the bin", async () => {
     const at = backend();
     mocked = true;
@@ -587,7 +652,102 @@ describe("comments on a Design", () => {
         name: "Comment 1 on Pay $54.00, 2 open",
       }),
     );
-    expect(given.open).toHaveBeenCalledWith("d1");
+    // The thread opens beside the part, not the panel.
+    await screen.findByRole("dialog", { name: "Comment on Pay $54.00" });
+    expect(given.open).not.toHaveBeenCalled();
     screen.getByLabelText("2 open comments");
+  });
+
+  it("marks an area by dragging on the open screen, and Escape ends the drag", async () => {
+    open(marks());
+    await comment();
+    const { surface } = await answer();
+    const drag = (to: number) => {
+      fireEvent.pointerDown(surface, { button: 0, clientX: 20, clientY: 300 });
+      fireEvent.pointerMove(surface, { clientX: to, clientY: to + 280 });
+    };
+
+    drag(200);
+    fireEvent.keyDown(surface, { key: "Escape" });
+    fireEvent.pointerUp(surface, { clientX: 200, clientY: 480 });
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    drag(200);
+    fireEvent.pointerUp(surface, { clientX: 200, clientY: 480 });
+    await screen.findByRole("dialog", { name: "Comment on Area" });
+  });
+
+  it("answers from the thread beside a sent pin, and the reply waits", async () => {
+    const at = backend();
+    mocked = true;
+    const given = marks({ pins: [sentPin("d1", "This button is too small.")] });
+    open(given);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Comment 1 on Pay $54.00 button",
+      }),
+    );
+    const box = await screen.findByRole("dialog", {
+      name: "Comment on Pay $54.00 button",
+    });
+    await within(box).findByText("It is now full width.");
+    expect(within(box).queryByRole("button", { name: "Add" })).toBeNull();
+
+    const reply = await within(box).findByRole("textbox", { name: "Reply" });
+    fireEvent.change(reply, { target: { value: "Say the total too" } });
+    fireEvent.keyDown(reply, { key: "Enter" });
+
+    await waitFor(() =>
+      expect(at.sent("design_waiting_keep").at(-1)).toEqual({
+        draft: expect.objectContaining({
+          discussion_id: "d1",
+          spot: null,
+          words: "Say the total too",
+        }),
+      }),
+    );
+    expect(given.open).not.toHaveBeenCalled();
+    expect(at.sent("design_send")).toEqual([]);
+  });
+
+  it("stands pins that would cover each other as one, and lists their comments", async () => {
+    mocked = true;
+    backend([
+      waits({ discussion_id: "w1", words: "Make it wider" }),
+      waits({ discussion_id: "w2", words: "Say the total" }),
+    ]);
+    open(marks());
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Comment 1 on Pay $54.00 button, 2 open. Waits for Send",
+      }),
+    );
+    const list = await screen.findByRole("region", {
+      name: "2 comments on Pay $54.00 button",
+    });
+    fireEvent.click(
+      within(list).getByRole("button", { name: /Say the total/ }),
+    );
+    const box = await screen.findByRole("dialog", {
+      name: "Comment on Pay $54.00 button",
+    });
+    expect(
+      within(box).getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" })
+        .value,
+    ).toBe("Say the total");
+  });
+
+  it("says in the box that a note is not sent", async () => {
+    mocked = true;
+    backend([waits({ note: true })]);
+    open(marks());
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Comment 1 on Pay $54.00 button. Waits for Send",
+      }),
+    );
+    const box = await screen.findByRole("dialog");
+    within(box).getByText("Nobody answers. It stays on the design.");
+    expect(within(box).queryByRole("button", { name: /^Send/ })).toBeNull();
   });
 });

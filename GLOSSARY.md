@@ -142,6 +142,8 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Working copy** is the files of a **Design** attempt as ordinary files in one Chat's Agent scratchpad. ticketd saves what changes there into the attempt; the folder itself keeps nothing.
 
+**Edit by hand** is a person moving a screen, or writing a note or a section title, on a **Design**'s canvas. The edits wait as one draft on this computer, on the **Artifact version** they started from, until the person saves them as a version.
+
 **Design picture** is a still picture of one screen of one **Artifact version**, taken on this computer and kept there as a cache. It stands in wherever the screen is not running. An Agent can ask for pictures of screens into its scratchpad, with the faults ticketd found on them.
 
 **Version note** is one optional line saved with an **Artifact version**, saying what it changes. It never changes.
@@ -275,6 +277,8 @@ A **tick** records completion of a to-do on a particular day.
 **Adviser** is the Agent asked for **Advice**. It sees only the question and the source material the person approved, and cannot ask anyone else.
 
 **Lead** is the Agent that asked for **Advice**, and stays responsible for the published reply. It is a role in that exchange, not the Harness's **Main agent**.
+
+**Draft of edits by hand** is the list of small edits a person made to a **Design** (a moved screen, a title, a note, a few words) and has not saved as an **Artifact version**. It belongs to this computer, and is put on top of a newer version rather than lost.
 
 **Waiting comment** is a comment on a Design that was typed and not yet sent or added as a note. It belongs to this computer and this person; it has the ID its **Discussion** will have.
 

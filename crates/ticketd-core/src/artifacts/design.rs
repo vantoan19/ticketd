@@ -5,11 +5,18 @@
 
 mod changes;
 pub(crate) mod combine;
+pub(crate) mod draft;
+mod hand_carry;
+mod hand_words;
 pub(crate) mod list;
 mod read;
+pub(crate) mod words;
 
 pub use changes::{DesignGoneScreen, DesignVersionChanges};
 pub use combine::{CombineChoice, CombineSide};
+pub use draft::{DesignEdit, DesignHand, DesignHandSave, DesignThing};
+pub use hand_words::DesignWords;
+pub use words::WordsRefused;
 
 use std::{collections::HashSet, io::Read};
 

@@ -13,6 +13,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
 import type { PlaceMarks } from "../../preview-discussion";
+import type { DesignTextEdit } from "@/lib/api/design-hand";
 import { CommentSurface, type Target } from "../CommentSurface";
 import { DesignPins } from "../DesignPins";
 import {
@@ -20,6 +21,7 @@ import {
   type Destination,
   type FrameState,
 } from "../design-model";
+import { ScreenWords } from "../hand/ScreenWords";
 import { CanvasContext } from "./canvas-context";
 import { useScreenPicture } from "./use-screen-picture";
 
@@ -38,6 +40,8 @@ export type ScreenData = {
   comments: number;
   commenting: boolean;
   marks: PlaceMarks | undefined;
+  /** The draft's changes to the words of this screen's page. */
+  texts: readonly DesignTextEdit[];
 };
 export type ScreenNodeType = Node<ScreenData, "screen">;
 
@@ -92,11 +96,15 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
   const { item, here, state, session, comments, marks } = data;
   const canvas = useContext(CanvasContext)!;
   const ready = state === "ready";
-  const { url, unavailable } = useScreenPicture(
+  const picture = useScreenPicture(
     ready ? canvas.pictures : null,
     item.id,
     data.width,
   );
+  const { unavailable } = picture;
+  // A picture holds the version's words, so it is not shown over changed ones.
+  const outdated = data.texts.length > 0;
+  const url = outdated ? null : picture.url;
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
   const frameRef = useMemo(() => ({ current: frame }), [frame]);
   const { report } = canvas;
@@ -159,6 +167,12 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
                   Comment
                 </DropdownMenuItem>
               )}
+              {canvas.move && (
+                <DropdownMenuItem onSelect={() => canvas.move!(item.id)}>
+                  <DesktopIcon name="Move" />
+                  Move
+                </DropdownMenuItem>
+              )}
               {canvas.play && (
                 <DropdownMenuItem onSelect={() => canvas.play!(item.id)}>
                   <DesktopIcon name="Play" />
@@ -174,9 +188,14 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
         data-frame={ready ? undefined : state}
       >
         {url && <img src={url} alt="" draggable={false} />}
-        {!url && (
+        {/* A live page stands on the paper by itself. */}
+        {!url && !(outdated && data.live) && (
           <span className="design-screen-blank">
-            {state === "ready" || state === "loading" ? (
+            {outdated && !data.live ? (
+              <span className="design-screen-words" data-keep-size="">
+                Text changed
+              </span>
+            ) : state === "ready" || state === "loading" ? (
               <>
                 <i />
                 <i />
@@ -210,8 +229,20 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
           aria-label={item.title}
           aria-current={here || undefined}
         />
+        {data.live && ready && session && frame && canvas.words && (
+          <ScreenWords
+            session={session}
+            frame={frame}
+            item={item}
+            here={here}
+            texts={data.texts}
+            board={canvas.words}
+          />
+        )}
         {data.commenting && here && session && frame && (
           <CommentSurface
+            // New words on the page: its parts are asked for again.
+            key={data.texts.map((text) => text.to).join("\n")}
             session={session}
             destination={item}
             frame={frameRef}
@@ -222,7 +253,7 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
         {marks && ready && (
           <DesignPins
             pins={marks.pins}
-            destination={item.id}
+            destination={item}
             onOpen={marks.open}
           />
         )}
