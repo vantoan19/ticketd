@@ -10,13 +10,14 @@
 pub(crate) mod handover;
 mod replies;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
 use replies::{AFTER_REPLY, LATE, RESUMED, UNREAD, touched_sql};
 pub use replies::{ReplyStanding, WaitingReply};
 
 use crate::chats::addressing::{ParticipantKey, SettledStatus, quoted, settled_statuses};
+use crate::chats::{log, trim};
 use crate::participation::{profile_section, saved_input};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -154,6 +155,13 @@ pub struct AdviceDispatch {
     pub chat_id: String,
     pub command_id: String,
     pub question: String,
+}
+
+/// What the host needs to act on after saving an Advice settlement.
+#[derive(Debug, Default)]
+pub struct AdviceSettlement {
+    pub advisers_to_stop: Vec<String>,
+    pub leads_with_answers: BTreeSet<String>,
 }
 
 /// A lead's question to save in its Chat again, as `command_id`.
@@ -772,10 +780,12 @@ impl Workspace {
     }
 
     /// Record what came of each open request: an answer, a failure, a timeout, or the end
-    /// of the lead's own Turn without one. Returns the adviser Chats to stop.
-    pub fn settle_advice(&mut self, now_ms: i64) -> Result<Vec<String>, Error> {
+    /// of the lead's own Turn without one. Returns the adviser Chats to stop and the
+    /// lead Chats whose views should be refreshed.
+    pub fn settle_advice(&mut self, now_ms: i64) -> Result<AdviceSettlement, Error> {
         struct OpenAdvice {
             id: String,
+            lead_chat_id: String,
             attempt: u32,
             chat_id: Option<String>,
             deadline_ms: i64,
@@ -785,7 +795,7 @@ impl Workspace {
         self.in_immediate_write(|workspace| {
             let rows: Vec<OpenAdvice> = {
                 let mut statement = workspace.connection.prepare_cached(
-                    "SELECT r.id, r.attempt, a.chat_id, a.deadline_ms,
+                    "SELECT r.id, r.lead_chat_id, r.attempt, a.chat_id, a.deadline_ms,
                             EXISTS(SELECT 1 FROM chat_turns
                                    WHERE id = r.lead_turn_id AND state IN ('failed', 'interrupted')),
                             CASE WHEN ro.outcome IS NOT NULL
@@ -802,17 +812,19 @@ impl Workspace {
                     .query_map([], |row| {
                         Ok(OpenAdvice {
                             id: row.get(0)?,
-                            attempt: row.get(1)?,
-                            chat_id: row.get(2)?,
-                            deadline_ms: row.get::<_, Option<i64>>(3)?.unwrap_or_default(),
-                            lead_stopped: row.get(4)?,
-                            sent: row.get(5)?,
+                            lead_chat_id: row.get(1)?,
+                            attempt: row.get(2)?,
+                            chat_id: row.get(3)?,
+                            deadline_ms: row.get::<_, Option<i64>>(4)?.unwrap_or_default(),
+                            lead_stopped: row.get(5)?,
+                            sent: row.get(6)?,
                         })
                     })?
                     .collect::<Result<_, _>>()?
             };
+            let mut settlement = AdviceSettlement::default();
             if rows.is_empty() {
-                return Ok(Vec::new());
+                return Ok(settlement);
             }
             let mut status_slots: Vec<usize> = Vec::new();
             let mut status_pairs: Vec<(&str, &str)> = Vec::new();
@@ -834,7 +846,6 @@ impl Workspace {
                     statuses[idx] = Some(status);
                 }
             }
-            let mut stop = Vec::new();
             for (row, status) in rows.into_iter().zip(statuses) {
                 // While the adviser's Chat changes hands, the end of the outgoing Turn
                 // says nothing yet. The deadline runs on.
@@ -844,7 +855,7 @@ impl Workspace {
                 };
                 if row.lead_stopped && row.attempt == 1 {
                     workspace.set_advice_state(&row.id, AdviceState::Cancelled)?;
-                    stop.extend(row.chat_id);
+                    settlement.advisers_to_stop.extend(row.chat_id);
                     continue;
                 }
                 match status {
@@ -855,6 +866,7 @@ impl Workspace {
                             match workspace.chat_settled_result(chat_id, message) {
                                 Ok(ChatSettledResult::Answered { text, .. }) => {
                                     workspace.save_advice_answer(&row.id, &text)?;
+                                    settlement.leads_with_answers.insert(row.lead_chat_id);
                                 }
                                 Ok(
                                     ChatSettledResult::Unanswered { .. }
@@ -867,7 +879,7 @@ impl Workspace {
                                     if now_ms >= row.deadline_ms {
                                         workspace
                                             .set_advice_state(&row.id, AdviceState::TimedOut)?;
-                                        stop.extend(row.chat_id);
+                                        settlement.advisers_to_stop.extend(row.chat_id);
                                     }
                                 }
                                 Err(error) => return Err(error),
@@ -884,12 +896,18 @@ impl Workspace {
                     Some(_) | None => {
                         if row.chat_id.is_some() && now_ms >= row.deadline_ms {
                             workspace.set_advice_state(&row.id, AdviceState::TimedOut)?;
-                            stop.extend(row.chat_id);
+                            settlement.advisers_to_stop.extend(row.chat_id);
                         }
                     }
                 }
             }
-            Ok(stop)
+            // A late answer can change what the person sees even if the lead's
+            // current Turn is quiet. Put that change on the lead's own feed.
+            for chat_id in &settlement.leads_with_answers {
+                log(&workspace.connection, chat_id, "chat", chat_id)?;
+                trim(&workspace.connection, chat_id)?;
+            }
+            Ok(settlement)
         })
     }
 

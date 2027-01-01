@@ -1,5 +1,6 @@
 //! A private reply that waits, through the window's own state and command.
 
+use ticketd_chat_host::AdviceCoordinator;
 use ticketd_core::{
     ADVICE_TIMEOUT_MS, AgentChanges, AgentHarness, ChatObservation, ChatOwner, ChatSessionOrigin,
     ChatSubmissionIntent, HandoverTiming, NewAdvice, RunsWith,
@@ -120,12 +121,11 @@ impl Fixture {
             ],
         )
         .unwrap();
-        core.settle_advice(1).unwrap();
     }
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_waiting_reply_is_shown_without_its_text_until_the_person_reads_it() {
+async fn an_open_chat_announces_a_late_private_reply_without_its_text() {
     let f = Fixture::new().await;
     let security = f.saved_agent("Security", &[]);
     let builder = f.saved_agent("Builder", &[&security]);
@@ -164,15 +164,34 @@ async fn a_waiting_reply_is_shown_without_its_text_until_the_person_reads_it() {
     f.turn_ends("turn-2").await;
 
     let second = f.waits_for_the_turn(&id, &reviewer, "review").await;
-    f.answers();
-    let (held, seen) = f.open(&id).await;
-    let chat = &held.snapshot.chat;
+    // Opening should not itself wake the lead's feed with a read-position write.
+    f.core().mark_chat_seen(&id).unwrap();
+    let (opened, seen) = f.open(&id).await;
+    let chat = &opened.snapshot.chat;
     assert!(chat.waiting_replies.is_empty());
-    let replies = &chat.handover.as_ref().unwrap().replies;
-    assert_eq!(replies.len(), 1);
-    assert_eq!(replies[0].standing, ReplyStandingView::Held);
-    let shown = serde_json::to_string(&held.snapshot).unwrap();
-    assert!(!shown.contains("ANSWER-MARKER"), "{shown}");
+    assert!(chat.handover.as_ref().unwrap().replies.is_empty());
+
+    let submissions = f.submitted();
+    // The lead's current Turn stays quiet while the adviser answers its earlier Turn.
+    f.answers();
+    let host = f.chats.host_async().await.unwrap();
+    AdviceCoordinator::new(host, f.chats.open_workspace.clone(), Arc::new(|| 1))
+        .tick()
+        .await
+        .unwrap();
+    let waiting = f.core().chat_waiting_replies(&id).unwrap();
+    let [reply] = waiting.as_slice() else {
+        panic!("{waiting:?}");
+    };
+    assert_eq!(reply.standing, ticketd_core::ReplyStanding::Held);
+    wait_until("the open Chat announces the held reply", || {
+        seen.lock().unwrap().iter().any(|change| {
+            change["kind"] == "chat"
+                && change["chat"]["handover"]["replies"][0]["standing"]["kind"] == "held"
+        })
+    })
+    .await;
+    assert_eq!(f.submitted(), submissions);
 
     // After a Cancel it is Builder's again.
     f.chats.cancel_handover(&second).await.unwrap();

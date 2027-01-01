@@ -323,7 +323,11 @@ impl AdviceCoordinator {
     pub async fn tick(&self) -> Result<(), HostError> {
         self.save_stops().await?;
         let now = (self.clock)();
-        for chat in self.core(move |core| core.settle_advice(now)).await? {
+        let settlement = self.core(move |core| core.settle_advice(now)).await?;
+        for lead in settlement.leads_with_answers {
+            self.host.notify_history_changed(&lead).await;
+        }
+        for chat in settlement.advisers_to_stop {
             self.host.stop_one(&chat).await?;
         }
         let host = self.host.clone();

@@ -241,6 +241,7 @@ pub(crate) enum Command {
     /// End, handing over what is still waiting. Answers `None` when a program of its
     /// own stops it from ending.
     Retire(oneshot::Sender<Option<Retired>>),
+    HistoryChanged,
     Changed,
     #[cfg(test)]
     StallNextClaimedWrite(Box<dyn FnOnce() + Send + Sync>),
@@ -1508,6 +1509,7 @@ impl Supervisor {
             | Command::PrepareQueueEdit { .. }
             | Command::Trash(_)
             | Command::ChangeSetting { .. }
+            | Command::HistoryChanged
             | Command::Shutdown(..) => false,
             Command::Send { .. }
             | Command::ScheduleSaved { .. }
@@ -1866,7 +1868,7 @@ impl Supervisor {
             }
             #[cfg(test)]
             Command::BeforeNextNoteWrite(hook) => self.journal.before_note_write = Some(hook),
-            Command::Shutdown(..) => {}
+            Command::HistoryChanged | Command::Shutdown(..) => {}
         }
     }
 

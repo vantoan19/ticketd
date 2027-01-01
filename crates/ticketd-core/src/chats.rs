@@ -1903,7 +1903,7 @@ pub(crate) fn log(
     Ok(connection.last_insert_rowid())
 }
 
-fn trim(connection: &Connection, chat_id: &str) -> Result<(), Error> {
+pub(crate) fn trim(connection: &Connection, chat_id: &str) -> Result<(), Error> {
     let (min_seq, max_seq): (Option<i64>, Option<i64>) = connection
         .prepare_cached(
             "SELECT (SELECT sequence FROM chat_changes WHERE chat_id = ?1 ORDER BY sequence ASC LIMIT 1),
