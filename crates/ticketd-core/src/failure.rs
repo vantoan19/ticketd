@@ -236,6 +236,7 @@ impl Error {
             Self::SyncReviewChanged => "sync_review_changed",
             Self::TagBecameGroupChoice => "tag_became_group_choice",
             Self::TicketChanged(_) => "ticket_changed",
+            Self::TicketType(_) => "ticket_type",
             Self::TicketTagGroupNameTaken(_) => "ticket_tag_group_name_taken",
             Self::TicketTagGroupNotFound => "ticket_tag_group_not_found",
             Self::TicketTagGroupOrderChanged => "ticket_tag_group_order_changed",
@@ -463,6 +464,7 @@ impl Error {
             | Self::InvalidTicketTagImage
             | Self::TicketTagGroupNameTaken(_)
             | Self::TicketTagNameTaken(_)
+            | Self::TicketType(_)
             | Self::InvalidTicketTagMoveChoices
             | Self::InvalidTicketTagMove
             | Self::InvalidToday(_)
