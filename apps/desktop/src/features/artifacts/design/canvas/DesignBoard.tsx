@@ -508,6 +508,7 @@ export function DesignBoard({
           // Escape closes a column first, then the screen.
           leave: () => {
             if (picking) leaveComment();
+            else if (comments?.open) comments.close();
             else if (!closeBackLayer(LAYER.column)) goAll();
           },
         }

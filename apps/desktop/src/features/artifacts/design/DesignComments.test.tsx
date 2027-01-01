@@ -609,6 +609,74 @@ describe("comments on a Design", () => {
     });
   });
 
+  it("lets a click made before the page answered take the part it hit", async () => {
+    open(marks());
+    await comment();
+    const surface = await screen.findByRole("application", {
+      name: /^Comment on Payment/,
+    });
+    const frame = document.querySelector("iframe")!;
+    const post = vi.spyOn(frame.contentWindow!, "postMessage");
+    fireEvent.pointerDown(surface, { button: 0, clientX: 100, clientY: 580 });
+    fireEvent.pointerUp(surface, { clientX: 100, clientY: 580 });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const sent = post.mock.calls.at(-1)![0] as { requestId: number };
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: frame.contentWindow,
+          origin,
+          data: {
+            type: "elements",
+            nonce: secret,
+            requestId: sent.requestId,
+            items: [pay],
+          },
+        }),
+      );
+    });
+    await screen.findByRole("dialog", {
+      name: "Comment on Pay $54.00 button",
+    });
+  });
+
+  it("takes the whole screen where the page never answers", async () => {
+    open(marks());
+    await comment();
+    const surface = await screen.findByRole("application", {
+      name: /^Comment on Payment/,
+    });
+    fireEvent.pointerDown(surface, { button: 0, clientX: 100, clientY: 580 });
+    fireEvent.pointerUp(surface, { clientX: 100, clientY: 580 });
+    await screen.findByRole(
+      "dialog",
+      { name: "Comment on Whole screen" },
+      { timeout: 2_000 },
+    );
+  });
+
+  it.each(["Enter", "Escape"])(
+    "gives the keys back to the open screen when %s closes the box",
+    async (key) => {
+      open(marks());
+      const { words } = await boxOnPay();
+      fireEvent.change(words, { target: { value: "Wider" } });
+      fireEvent.keyDown(words, { key });
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      const surface = screen.getByRole("application", { name: /^Comment on/ });
+      await waitFor(() => expect(document.activeElement).toBe(surface));
+    },
+  );
+
+  it("closes the box before it leaves the screen, also with Escape on the screen", async () => {
+    open(marks());
+    await boxOnPay();
+    const surface = screen.getByRole("application", { name: /^Comment on/ });
+    fireEvent.keyDown(surface, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    screen.getByRole("application", { name: /^Comment on Payment/ });
+  });
+
   it("goes back to all screens with Escape", async () => {
     open(marks());
     await comment();
