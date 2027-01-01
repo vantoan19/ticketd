@@ -743,7 +743,7 @@ describe("comments on a Design, a slide and cells", () => {
 
     await waitFor(() =>
       expect(screen.getByRole("radio", { name: /^Open/ }).textContent).toBe(
-        "Open3",
+        "Open 3",
       ),
     );
   });
