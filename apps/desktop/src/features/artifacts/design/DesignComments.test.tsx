@@ -702,6 +702,18 @@ describe("comments on a Design", () => {
     }
   });
 
+  it("stands the pin to come beside the part while its first words are written", async () => {
+    backend();
+    mocked = true;
+    open(marks());
+    await boxOnPay();
+
+    const pin = screen.getByRole("button", {
+      name: "Comment 1 on Pay $54.00 button",
+    });
+    expect(pin.getAttribute("aria-current")).toBe("true");
+  });
+
   it("marks the pin of the comment being written, once its words are kept", async () => {
     backend();
     mocked = true;
