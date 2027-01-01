@@ -808,8 +808,11 @@ export function useArtifactDiscussions({
         )
       }
       doing={(chatId) => atWork.get(chatId)}
-      answer={async (question, words) =>
-        (await answerer.current?.(question, words)) ?? false
+      answer={
+        closed
+          ? undefined
+          : async (question, words) =>
+              (await answerer.current?.(question, words)) ?? false
       }
       numberOf={(id) => numbers.get(id)}
       footer={
