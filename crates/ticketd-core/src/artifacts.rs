@@ -43,7 +43,7 @@ pub use attempts::{
 };
 pub use design::{
     ARTIFACT_DESIGN_MEMBER, ArtifactDesign, ArtifactDesignStatus, CombineChoice, CombineSide,
-    DesignDestination, DesignEdit, DesignFlow, DesignHand, DesignHandSave, DesignList, DesignNote,
+    DesignControl, DesignControlChoice, DesignControlKind, DesignControlValue, DesignDestination, DesignEdit, DesignFlow, DesignHand, DesignHandSave, DesignList, DesignNote,
     DesignOmission, DesignPage, DesignPosition, DesignScreen, DesignSection, DesignState,
     DesignThing, DesignWords, WordsRefused,
 };

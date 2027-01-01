@@ -164,12 +164,15 @@ struct Element {
 }
 
 /// The body of a page as far as its text goes. Element 0 is the body itself.
-struct Page {
+pub(super) struct Page {
     elements: Vec<Element>,
     runs: Vec<Run>,
     /// From here on, the browser may have built another tree than the tags say.
     unsure_from: Option<usize>,
-    other_encoding: bool,
+    pub(super) other_encoding: bool,
+    /// The contents of each `<style>`, and whether it only holds for some media.
+    pub(super) styles: Vec<(Range<usize>, bool)>,
+    pub(super) style_attributes: Vec<String>,
 }
 
 const VOID: [&str; 14] = [
@@ -329,7 +332,7 @@ fn past(text: &str, from: usize, end: &str) -> usize {
 }
 
 impl Page {
-    fn read(text: &str) -> Page {
+    pub(super) fn read(text: &str) -> Page {
         let mut page = Page {
             elements: vec![Element {
                 name: "body".into(),
@@ -339,6 +342,8 @@ impl Page {
             runs: Vec::new(),
             unsure_from: None,
             other_encoding: false,
+            styles: Vec::new(),
+            style_attributes: Vec::new(),
         };
         let mut open: Vec<usize> = Vec::new();
         // Inside a template, which holds no text of the page.
@@ -387,6 +392,13 @@ impl Page {
                 continue;
             }
             page.note_encoding(&read);
+            let attribute = |wanted: &str| {
+                let mut all = read.attributes.iter();
+                all.find(|(key, _)| key == wanted).map(|(_, value)| *value)
+            };
+            if templates == 0 && let Some(style) = attribute("style") {
+                page.style_attributes.push(style.to_owned());
+            }
             page.close_implied(&mut open, name);
             let parent = open.last().copied().unwrap_or(0);
             page.elements.push(Element {
@@ -400,6 +412,11 @@ impl Page {
             });
             if RAW.contains(&name) && foreign == 0 {
                 let stop = raw_end(text, end, name);
+                if name == "style" && templates == 0 {
+                    let conditional = attribute("media")
+                        .is_some_and(|media| !matches!(media.trim(), "" | "all" | "screen"));
+                    page.styles.push((end..stop, conditional));
+                }
                 at = tag(text, stop).map_or(text.len(), |tag| tag.end);
                 text_from = at;
                 continue;

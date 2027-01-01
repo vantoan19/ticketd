@@ -4,6 +4,7 @@
 //! the HTML, and an entry that does not check out is left out and named (ADR 0066).
 
 pub(crate) mod combine;
+mod controls;
 pub(crate) mod draft;
 mod hand_carry;
 mod hand_words;
@@ -12,6 +13,7 @@ mod read;
 pub(crate) mod words;
 
 pub use combine::{CombineChoice, CombineSide};
+pub use controls::{DesignControl, DesignControlChoice, DesignControlKind, DesignControlValue};
 pub use draft::{DesignEdit, DesignHand, DesignHandSave, DesignThing};
 pub use hand_words::DesignWords;
 pub use words::WordsRefused;
@@ -124,6 +126,7 @@ pub enum DesignList {
     Pages,
     Sections,
     Notes,
+    Controls,
 }
 
 /// What of the list is not used, and how to fix it.
@@ -159,6 +162,8 @@ pub struct ArtifactDesign {
     pub sections: Vec<DesignSection>,
     #[serde(default)]
     pub notes: Vec<DesignNote>,
+    #[serde(default)]
+    pub controls: Vec<DesignControl>,
     #[serde(default)]
     pub omitted: Vec<DesignOmission>,
 }

@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use super::{
     ArtifactDesignStatus, DesignDestination, DesignEdit, WordsRefused,
+    controls::{find_property, plain},
     words::{find_words, with_words},
 };
 use crate::artifacts::ArtifactMember;
@@ -39,6 +40,35 @@ fn refused(why: &str) -> Error {
 
 /// The pages the text edits of `steps` changed, by member name.
 pub(super) type Pages = BTreeMap<String, Vec<u8>>;
+
+/// `page` with one edit of its words or of a value made in it.
+pub(super) fn changed(page: &[u8], edit: &DesignEdit) -> Result<Vec<u8>, Error> {
+    match edit {
+        DesignEdit::Text {
+            from, to, address, ..
+        } => {
+            let at = find_words(page, from, Some(address))
+                .map_err(|_| refused("these words were changed in the meantime"))?;
+            let to = to.split_whitespace().collect::<Vec<_>>().join(" ");
+            if to.is_empty() {
+                return Err(refused("a text cannot be left empty"));
+            }
+            Ok(with_words(page, at, &to))
+        }
+        DesignEdit::Value {
+            variable, from, to, ..
+        } => {
+            let at = find_property(page, variable)
+                .filter(|at| page[at.clone()] == *from.as_bytes())
+                .ok_or_else(|| refused("this value was changed in the meantime"))?;
+            if !plain(to) {
+                return Err(refused("this is not a value a page can be given"));
+            }
+            Ok(with_words(page, at, to))
+        }
+        _ => Ok(page.to_vec()),
+    }
+}
 
 impl Workspace {
     /// Can `words`, shown at `address` on `screen`, be changed in place? Asked before
@@ -117,16 +147,11 @@ impl Workspace {
     ) -> Result<Pages, Error> {
         let mut pages = Pages::new();
         for edit in steps.iter().flatten() {
-            let DesignEdit::Text {
-                file,
-                from,
-                to,
-                address,
-                digest,
-                ..
-            } = edit
-            else {
-                continue;
+            let (file, digest) = match edit {
+                DesignEdit::Text { file, digest, .. } | DesignEdit::Value { file, digest, .. } => {
+                    (file, digest)
+                }
+                _ => continue,
             };
             let member = members
                 .iter()
@@ -136,13 +161,7 @@ impl Workspace {
                 Some(page) => page,
                 None => self.page_bytes(member)?,
             };
-            let at = find_words(&page, from, Some(address))
-                .map_err(|_| refused("these words were changed in the meantime"))?;
-            let to = to.split_whitespace().collect::<Vec<_>>().join(" ");
-            if to.is_empty() {
-                return Err(refused("a text cannot be left empty"));
-            }
-            pages.insert(file.clone(), with_words(&page, at, &to));
+            pages.insert(file.clone(), changed(&page, edit)?);
         }
         Ok(pages)
     }
