@@ -199,17 +199,30 @@ describe("a Design on its canvas", () => {
         .transform;
     fireEvent.wheel(canvas(), { deltaX: 40, deltaY: 30 });
     const before = { view: view(), zoom: zoom() };
+    // The pointer rests on the middle of a screen beside the middle of the view.
+    const pixels = (element: Element) =>
+      (element as HTMLElement).style.transform.match(/-?[\d.]+/g)!.map(Number);
+    const [x, y, z] = pixels(document.querySelector(".react-flow__viewport")!);
+    const [left, top] = pixels(
+      document
+        .querySelector('[data-screen="s5"]')!
+        .closest(".react-flow__node")!,
+    );
+    const pointer = {
+      clientX: x! + (left! + 170) * z!,
+      clientY: y! + (top! + 324) * z!,
+    };
     // One zoom in several steps, as fingers or a wheel make it.
     for (let step = 0; step < 8; step++)
       fireEvent.wheel(canvas(), {
         deltaY: -100,
         ctrlKey: true,
-        clientX: 500,
-        clientY: 400,
+        ...pointer,
       });
     // From too far out to be at a screen to close enough.
     expect(before.zoom).toBeLessThan(50);
     expect(zoom()).toBeGreaterThanOrEqual(50);
+    expect(openScreens()).toEqual(["s5"]);
     fireEvent.keyDown(canvas(), { key: "Escape" });
     expect(view()).toBe(before.view);
   });
