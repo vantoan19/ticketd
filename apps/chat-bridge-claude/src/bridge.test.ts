@@ -844,6 +844,59 @@ describe("rate_limit_event", () => {
 });
 
 describe("open", () => {
+  it.each([
+    ["a@example.test", false],
+    ["b@example.test", false],
+    [undefined, false],
+    [undefined, true],
+  ])(
+    "reports the opened session's account (%s, signed out: %s) before reporting initialization",
+    async (email, signedOut) => {
+      const preflight = {
+        email: "a@example.test",
+        subscriptionType: "Claude Max",
+        tokenSource: "oauth",
+      };
+      const opened = signedOut
+        ? { tokenSource: "none" }
+        : { tokenSource: "oauth", ...(email !== undefined && { email }) };
+      let sendAccount!: (account: typeof opened) => void;
+      const answer = new Promise<typeof opened>((resolve) => {
+        sendAccount = resolve;
+      });
+      const queryAccount = vi.fn(() => answer);
+      const h = harness(undefined, (fake) =>
+        Object.assign(fake, {
+          accountInfo:
+            fake.options.cwd === CWD ? queryAccount : async () => preflight,
+        }),
+      );
+      await h.send({
+        cmd: "probe",
+        claude_executable: CLAUDE,
+        include_usage: true,
+        include_rate_limits: false,
+      });
+      expect(h.named("probe")).toMatchObject([
+        { usage: { account: preflight.email } },
+      ]);
+
+      const fake = await h.open(1, { read_opening_account: true });
+      expect(h.queries).toHaveLength(2);
+      expect(fake.options.settingSources).toEqual(["user", "project", "local"]);
+      expect(queryAccount).toHaveBeenCalledOnce();
+      expect(h.named("session_initialized")).toHaveLength(0);
+      sendAccount(opened);
+      await settle();
+
+      expect(h.named("session_initialized")).toMatchObject([
+        { opening_account: { email: email ?? null, signed_out: signedOut } },
+      ]);
+      expect(h.named("input_handed_to_sdk")).toHaveLength(0);
+      expect(h.diagnostics).toEqual([]);
+    },
+  );
+
   it("opens a new session with New Chat's picks", async () => {
     const h = harness();
     const fake = await h.open(1, {

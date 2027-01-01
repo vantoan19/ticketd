@@ -90,6 +90,8 @@ export const commandSchema = z.discriminatedUnion("cmd", [
       model: z.string().min(1).optional(),
       effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
       permission_mode: permissionMode.optional(),
+      /** Verify the account of the session that will receive a handoff. */
+      read_opening_account: z.boolean().optional(),
       /** A saved Agent's session: Claude Code's auto memory is neither read nor written. */
       isolate_memory: z.boolean().optional(),
       /**
@@ -359,6 +361,8 @@ type EventBody =
       generation: number;
       claude_code_version: string | null;
       models: ModelOption[];
+      /** Private to the host's opening check. */
+      opening_account?: { email: string | null; signed_out: boolean };
       /** The slash commands Claude Code lists for the session, in its order. */
       commands: CommandOption[];
     }

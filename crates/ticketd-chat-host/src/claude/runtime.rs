@@ -23,6 +23,7 @@ use crate::connection::{
     Abandon, Connection as HarnessConnection, EventDelivery, MAX_FRAME_BYTES, NextFrame,
     PendingCalls, Protocol, ReplyFailure, WriteFailure, read_protocol, wait_for_reply,
 };
+use crate::handover::account::{CLAUDE_ACCOUNT_CHANGED, OPENING_ACCOUNT, OpeningAccount};
 use crate::install::parse_version;
 use crate::stdio::{Io, Line, opening_worktree_use};
 use crate::{
@@ -516,6 +517,10 @@ impl Connection {
             "cwd": request.working_directory.to_string_lossy(),
             "claude_executable": claude.to_string_lossy(),
         });
+        let approved_account = OPENING_ACCOUNT.try_with(Clone::clone).ok().flatten();
+        if matches!(approved_account, Some(OpeningAccount::ClaudeCode { .. })) {
+            open["read_opening_account"] = json!(true);
+        }
         if request.isolate_memory {
             open["isolate_memory"] = json!(true);
         }
@@ -608,6 +613,9 @@ impl Connection {
         let outcome = self.call(|_| Ok((open, Kind::Open))).await;
         match outcome {
             CallOutcome::Event(event) if event["event"] == "session_initialized" => {
+                if let Some(OpeningAccount::ClaudeCode { identity }) = approved_account {
+                    verify_opening_account(&event["opening_account"], identity.as_deref())?;
+                }
                 Ok(capabilities)
             }
             CallOutcome::Event(event) => Err(open_problem(&event, resuming)),
@@ -1209,6 +1217,35 @@ pub(super) fn record_reopen_with(
 
 /// The effort levels the bridge's `open` accepts.
 const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+
+/// The SDK account observation stays on the private wire. Compare only the
+/// device-local identity used by the earlier Claude Code probe.
+fn verify_opening_account(account: &Value, expected: Option<&str>) -> Result<(), Problem> {
+    let (kind, message) = match account["signed_out"].as_bool() {
+        Some(true) => (
+            ProblemKind::LoginRequired,
+            "Sign in to Claude Code for this Chat's folder, then start again.",
+        ),
+        Some(false)
+            if expected.is_none_or(|expected| {
+                account["email"]
+                    .as_str()
+                    .map(crate::device_usage_identity)
+                    .as_deref()
+                    == Some(expected)
+            }) =>
+        {
+            return Ok(());
+        }
+        _ => (ProblemKind::Other, CLAUDE_ACCOUNT_CHANGED),
+    };
+    Err(Problem {
+        kind,
+        message: message.to_owned(),
+        detail: None,
+        resets_at: None,
+    })
+}
 
 fn open_problem(event: &Value, resuming: bool) -> Problem {
     let message = reason(&event["error"]["message"]);

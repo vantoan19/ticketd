@@ -3365,7 +3365,7 @@ impl Supervisor {
             .handover
             .opening
             .as_ref()
-            .and_then(|opening| opening.approved_codex_account.clone());
+            .and_then(|opening| opening.approved_account.clone());
         let start_claimed = Arc::new(AtomicBool::new(false));
         let worker_start = start_claimed.clone();
         let (done, chat_id) = (self.done.clone(), chat.id.clone());
@@ -3530,7 +3530,7 @@ impl Supervisor {
                     },
                 );
                 request.secret = session.as_ref().map(|session| session.secret);
-                let opening = crate::handover::account::OPENING_CODEX_ACCOUNT
+                let opening = crate::handover::account::OPENING_ACCOUNT
                     .scope(approved_account, adapter.open(request));
                 let opening = crate::stdio::OPENING_WORKTREE.scope(worker_use.clone(), opening);
                 let result = crate::stdio::OPENING_CHAT_MARKS.scope(marks, opening).await;
