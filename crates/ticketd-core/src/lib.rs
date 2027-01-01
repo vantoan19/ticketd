@@ -249,7 +249,7 @@ pub use statuses::{
 mod search;
 pub use search::{
     ActiveTicket, Availability, BoardCardImage, PrerequisiteCounts, SourcePill, TicketFilter,
-    TicketOrder, TicketRow, TicketTagGroupFilter,
+    TicketOrder, TicketRow, TicketTagGroupFilter, TicketTypeCount, TicketTypeFilter,
 };
 mod sync_files;
 pub use sync_files::{MissingTarget, SyncKind, SyncPart, SyncPartKind, SyncRecord, SyncValue};
@@ -1017,6 +1017,10 @@ pub struct Ticket {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub type_instructions: Option<String>,
+    /// The named Workflow and current status for a ticket with Workflow-owned steps.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<TicketPlace>,
     /// The values of its fields, left out when it has none.
     #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -2255,6 +2259,7 @@ fn ticket_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Ticket> {
         assigned_agent: None,
         ticket_type: None,
         type_instructions: None,
+        place: None,
         fields: Vec::new(),
         status_history_number: None,
         body: row.get(4)?,
@@ -2284,9 +2289,11 @@ mod ticket_change;
 pub use ticket_change::{PlanTicketMove, SendBackOutcome, TicketChange};
 mod workflows;
 pub use workflows::{
-    AppliedSetup, ChangeTicketsRequest, ChangedTickets, SetupAnswer, SetupChange, SetupPreview,
-    SetupRequest, SetupUndone, TicketType, TicketTypeRef, TypeEntries, UndoneTickets,
-    WorkflowCounts, WorkflowSetup,
+    AppliedSetup, ChangeTicketsRequest, ChangedTickets, MappingGroup, ReviewedTicketsAnswer,
+    ReviewedTicketsRequest, SetupAnswer, SetupChange, SetupPreview, SetupRequest, SetupUndone,
+    StatusChoice, StepEntries, TicketDestination, TicketPlace, TicketType, TicketTypeName,
+    TicketTypeRef, TypeEntries, UndoneTickets, Workflow, WorkflowCounts, WorkflowRef,
+    WorkflowSetup, WorkflowStep,
 };
 
 /// Isolated home directory for `perf-lab` builds (`TICKETD_PERF_HOME`), returning

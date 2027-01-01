@@ -1062,6 +1062,14 @@ enum Command {
         #[command(subcommand)]
         command: Option<TypesCommand>,
     },
+    /// List Workflows or read one with `workflows show NAME`
+    Workflows {
+        /// Scope the list to this Project
+        #[arg(long, global = true)]
+        project: Option<String>,
+        #[command(subcommand)]
+        command: Option<WorkflowsCommand>,
+    },
     /// Create a ticket with a title
     Create {
         title: String,
@@ -1758,6 +1766,12 @@ struct FindArgs {
     /// Include tickets with no assigned Agent
     #[arg(long)]
     no_assigned_agent: bool,
+    /// Match any of these ticket types by name or ID
+    #[arg(long = "type", value_name = "NAME_OR_ID")]
+    ticket_types: Vec<String>,
+    /// Include tickets without a type
+    #[arg(long)]
+    no_type: bool,
     /// Order by updated, created or a field. Times start with the latest, fields with the
     /// first value, and tickets without one come last
     #[arg(long, value_name = "NAME")]
@@ -1797,6 +1811,19 @@ impl FindArgs {
             .tag_filter
             .tag_group_filters(workspace, TagCollection::Tickets)?;
         let status = self.status;
+        let ticket_types = if !self.ticket_types.is_empty() || self.no_type {
+            let ids = self
+                .ticket_types
+                .iter()
+                .map(|name| workspace.ticket_type(name).map(|kind| kind.id))
+                .collect::<Result<Vec<_>, _>>()?;
+            Some(ticketd_core::TicketTypeFilter {
+                ids,
+                include_empty: self.no_type,
+            })
+        } else {
+            None
+        };
         let mut filter = TicketFilter {
             query,
             project: self.project,
@@ -1804,6 +1831,7 @@ impl FindArgs {
             plan: self.plan,
             tags: self.tag_filter.tag,
             tag_groups,
+            ticket_types,
             availability: self.availability.map(|a| match a {
                 AvailabilityArg::Ready => Availability::Ready,
                 AvailabilityArg::Blocked => Availability::Blocked,
@@ -1987,6 +2015,12 @@ enum ProposalCommand {
 #[derive(Subcommand)]
 enum TypesCommand {
     /// Show a ticket type by name or ID, including its description and instructions
+    Show { name: String },
+}
+
+#[derive(Subcommand)]
+enum WorkflowsCommand {
+    /// Show a Workflow by name or ID, including its statuses and start
     Show { name: String },
 }
 
@@ -3141,6 +3175,7 @@ impl Command {
             Self::List { .. }
                 | Self::Show { .. }
                 | Self::Types { .. }
+                | Self::Workflows { .. }
                 | Self::Search { .. }
                 | Self::Context { .. }
                 | Self::Graph { .. }
@@ -3443,6 +3478,8 @@ fn parse_hot_find(rest: &[&str], expect_query: bool) -> Option<Command> {
     let mut plan = None;
     let mut status = None;
     let mut tag = Vec::new();
+    let mut ticket_types = Vec::new();
+    let mut no_type = false;
     let mut availability = None;
     let mut family = None;
     let mut source = None;
@@ -3477,6 +3514,11 @@ fn parse_hot_find(rest: &[&str], expect_query: bool) -> Option<Command> {
                     let val = take_opt_value(inline, rest, &mut i, false)?;
                     tag.push(val.to_owned());
                 }
+                "--type" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    ticket_types.push(val.to_owned());
+                }
+                "--no-type" => set_flag_once(&mut no_type, inline)?,
                 "--availability" => {
                     let val = take_opt_value(inline, rest, &mut i, false)?;
                     let parsed = match val {
@@ -3544,6 +3586,8 @@ fn parse_hot_find(rest: &[&str], expect_query: bool) -> Option<Command> {
         no_field_value: Vec::new(),
         assigned_agent: Vec::new(),
         no_assigned_agent: false,
+        ticket_types,
+        no_type,
         sort,
         reverse,
         limit: limit.unwrap_or(50),
@@ -4009,6 +4053,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 | Command::List { .. }
                 | Command::Search { .. }
                 | Command::Types { .. }
+                | Command::Workflows { .. }
                 | Command::Show { .. },
             ) => conversation,
             _ => false,
@@ -5671,6 +5716,9 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         },
         Command::Types { command } => {
             return ticket_types::run(command, &workspace, output);
+        }
+        Command::Workflows { project, command } => {
+            return ticket_types::workflows(command, &workspace, project.as_deref(), output);
         }
         Command::Show { reference, text } => {
             let ticket = workspace.show_ticket(&reference)?;

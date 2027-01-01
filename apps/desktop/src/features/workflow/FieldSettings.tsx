@@ -282,7 +282,8 @@ export function FieldPlacement({
   keptSample: string | null;
   onEdit: (edit: Pick<FieldEdit, "onCards" | "types">) => void;
 }) {
-  const rest = field.kept - (keptSample ? 1 : 0);
+  const keptCount = Math.max(field.kept, keptSample ? 1 : 0);
+  const rest = keptCount - (keptSample ? 1 : 0);
   const who = [keptSample, rest > 0 && plural(rest, "other ticket")]
     .filter(Boolean)
     .join(" and ");
@@ -350,7 +351,7 @@ export function FieldPlacement({
             </DropdownMenuContent>
           </DropdownMenu>
           {who && (
-            <small>{`${who} ${field.kept === 1 ? "has a value and keeps it." : "have a value and keep it."}`}</small>
+            <small>{`${who} ${keptCount === 1 ? "has a value and keeps it." : "have a value and keep it."}`}</small>
           )}
         </div>
       )}

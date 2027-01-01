@@ -3,4 +3,4 @@
 /**
  * How a result set is ordered before paging.
  */
-export type TicketOrder = "Newest" | "Workflow";
+export type TicketOrder = "Newest" | "Workflow" | "Type";

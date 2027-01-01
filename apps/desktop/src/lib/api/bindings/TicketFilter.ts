@@ -6,6 +6,7 @@ import type { TicketFieldFilter } from "./TicketFieldFilter";
 import type { TicketOrder } from "./TicketOrder";
 import type { TicketSort } from "./TicketSort";
 import type { TicketTagGroupFilter } from "./TicketTagGroupFilter";
+import type { TicketTypeFilter } from "./TicketTypeFilter";
 
 export type TicketFilter = { query: string, project: string | null, unlinked: boolean,
 /**
@@ -23,7 +24,7 @@ project_statuses: Array<string>, tags: Array<string>,
 /**
  * Individual tag identities remain valid across membership and appearance changes.
  */
-tag_ids: Array<string>, tag_groups: Array<TicketTagGroupFilter>, availability: Availability | null, family: string | null,
+tag_ids: Array<string>, tag_groups: Array<TicketTagGroupFilter>, ticket_types?: TicketTypeFilter, availability: Availability | null, family: string | null,
 /**
  * Only externally owned tickets of one provider, or only local ones.
  */

@@ -1,4 +1,5 @@
-import { TicketTypeMark } from "@/features/ticket-types/TicketTypeMark";
+import { TicketTypeDisclosure } from "@/features/ticket-types/TicketTypeDisclosure";
+import { useTicketTypeDescriptions } from "@/features/ticket-types/use-ticket-type-descriptions";
 import {
   isBoardColumnUnavailable,
   readBoardScroll,
@@ -149,7 +150,11 @@ const BOARD_PAGE = 50;
  * opens them. Which columns are folded is kept in memory for the session.
  */
 const FOLDED_BY_DEFAULT = new Set(["Canceled", "Duplicate"]);
-const BoardTagDisplay = createContext(ticketTagDisplay());
+const BoardMarkers = createContext<
+  ReturnType<typeof ticketTagDisplay> & {
+    typeDescriptions: ReadonlyMap<string, string>;
+  }
+>({ ...ticketTagDisplay(), typeDescriptions: new Map() });
 const NO_AGENTS: readonly TicketAgent[] = [];
 const EMPTY_ANIMATE = {};
 type BoardHighlight =
@@ -265,6 +270,13 @@ export function TicketBoard({
       column.tickets.some((ticket) => ticket.tags.length > 0),
     ),
   );
+  const typeDescriptions = useTicketTypeDescriptions(
+    visible && boardTickets.some(({ ticket_type }) => !!ticket_type),
+  );
+  const markers = useMemo(
+    () => ({ ...tagDisplay, typeDescriptions }),
+    [tagDisplay, typeDescriptions],
+  );
   // One message stands in for the Board when not a single column could be read.
   const allFailed =
     workspace.board.columns.length > 0 &&
@@ -276,6 +288,7 @@ export function TicketBoard({
     workspace.query ||
     workspace.tags ||
     workspace.tagGroups.length ||
+    workspace.typeFilterActive ||
     workspace.family ||
     workspace.plan !== workspace.navigation.plan ||
     workspace.availability,
@@ -710,7 +723,7 @@ export function TicketBoard({
       </div>
     );
   return (
-    <BoardTagDisplay value={tagDisplay}>
+    <BoardMarkers value={markers}>
       {reviewed?.kind === "Duplicate" && statusAction.review && (
         <Duplicates
           ticket={statusAction.review.ticket}
@@ -1343,7 +1356,7 @@ export function TicketBoard({
       {narrowed && (
         <p className="board-summary">Counts reflect current filters.</p>
       )}
-    </BoardTagDisplay>
+    </BoardMarkers>
   );
 }
 
@@ -1612,7 +1625,8 @@ const BoardCard = memo(function BoardCard({
   const [looking, setLooking] = useState(false);
   const [statusMenuMounted, setStatusMenuMounted] = useState(false);
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
-  const { tagsFor, primaryHasIcons } = useContext(BoardTagDisplay);
+  const { tagsFor, primaryHasIcons, typeDescriptions } =
+    useContext(BoardMarkers);
   const tags = useMemo(() => tagsFor(ticket.tags), [tagsFor, ticket.tags]);
   const primary = tags[0]?.primary ? tags[0] : undefined;
   const describedPrimary =
@@ -1779,7 +1793,7 @@ const BoardCard = memo(function BoardCard({
                 )
               )}
               {ticket.ticket_type && (
-                <TicketTypeMark type={ticket.ticket_type} />
+                <span className="sr-only">{ticket.ticket_type.name}</span>
               )}
               <SourcePill ticket={ticket} />
               {saving}
@@ -1900,6 +1914,15 @@ const BoardCard = memo(function BoardCard({
               tag={primary}
               iconSurface="board"
               disclosure={copy ? "none" : "focus"}
+            />
+          </span>
+        )}
+        {ticket.ticket_type && (
+          <span className="board-card-type">
+            <TicketTypeDisclosure
+              type={ticket.ticket_type}
+              description={typeDescriptions.get(ticket.ticket_type.id)}
+              decorative={copy}
             />
           </span>
         )}

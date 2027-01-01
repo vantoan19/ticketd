@@ -76,6 +76,7 @@ export const RotateCw = glyph("RotateCw");
 export const ScrollText = glyph("ScrollText");
 export const Search = glyph("Search");
 export const SearchX = glyph("SearchX");
+export const Shapes = glyph("Shapes");
 export const SlidersHorizontal = glyph("SlidersHorizontal");
 export const Star = glyph("Star");
 export const Tag = glyph("Tag");

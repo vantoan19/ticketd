@@ -1,3 +1,4 @@
+import { ticketPlaceSchema } from "./workflow-contract";
 import { ticketTypeRefSchema } from "./ticket-type-ref";
 import { projectStatusRefSchema } from "./project-status-ref";
 import { latestUpdateSchema } from "./progress";
@@ -183,6 +184,7 @@ export const ticketSchema = lazySchema(() =>
   g.object({
     assigned_agent: assignedAgentSchema.optional(),
     ticket_type: ticketTypeRefSchema.optional(),
+    place: ticketPlaceSchema.nullish(),
     type_instructions: g.string().optional(),
     fields: g.array(fieldValueSchema).optional(),
     id: g.string(),
@@ -340,6 +342,7 @@ const ticketRowSchema = lazySchema(() =>
   ticketMetadataSchema.extend({
     assigned_agent: ticketSchema.shape.assigned_agent,
     ticket_type: ticketSchema.shape.ticket_type,
+    place: ticketSchema.shape.place,
     fields: ticketSchema.shape.fields,
     /** What a list sorted by a field ends this row with. */
     sort_value: g.string().optional(),
@@ -392,6 +395,10 @@ export type TicketTagGroupFilter = {
   tag_ids: string[];
   include_empty: boolean;
 };
+export type TicketTypeFilter = {
+  ids: string[];
+  include_empty: boolean;
+};
 export type FindFilter = {
   query: string;
   project: string | null;
@@ -407,6 +414,7 @@ export type FindFilter = {
   tags: string[];
   tag_ids?: string[];
   tag_groups?: TicketTagGroupFilter[];
+  ticket_types?: TicketTypeFilter;
   availability: string | null;
   family: string | null;
   /** Only tickets a provider owns, or only local ones; null for all. */
@@ -416,7 +424,7 @@ export type FindFilter = {
   /** The order within `order`; unset is newest first. */
   sort?: TicketSort;
   /** "Workflow" pages through In progress, In review, Todo, Done, Canceled, Duplicate. */
-  order?: "Newest" | "Workflow";
+  order?: "Newest" | "Workflow" | "Type";
   limit: number;
   offset: number;
 };
@@ -440,6 +448,14 @@ export const statusCountsSchema = lazySchema(() =>
     project_statuses: g.record(g.string(), g.number()).optional(),
     unmapped_statuses: kindCountsSchema.optional(),
     layout: boardStatusLayoutSchema.optional(),
+    ticket_types: g
+      .array(
+        g.object({
+          ticket_type: ticketTypeRefSchema.nullable(),
+          count: g.number().int().nonnegative(),
+        }),
+      )
+      .optional(),
     ...kindCountsSchema.shape,
     /** Every ticket of the result, summed by the core. */
     total: g.number().int().nonnegative(),

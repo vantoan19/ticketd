@@ -1,6 +1,9 @@
+import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
+import type { WorkflowSetup } from "@/lib/api/ticket-types";
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import {
   memo,
+  type ComponentProps,
   use,
   useCallback,
   useEffect,
@@ -72,6 +75,7 @@ import {
 import {
   scheduleText,
   statusText,
+  typeText,
 } from "@/features/automations/automation-text";
 import { WorkspaceStatusColumns } from "@/features/tickets/workspace-statuses";
 import {
@@ -135,10 +139,12 @@ const PANEL_STYLE = {
 
 /** What starts an Automation, as its list row says it. */
 function startedBy(
-  trigger: Automation["trigger"],
+  automation: Automation,
   projects: Project[],
   workspaceStatuses: readonly ProjectStatusColumn[] | undefined,
+  workflow: WorkflowSetup | undefined,
 ) {
+  const { trigger } = automation;
   if (!trigger) return "no trigger yet";
   if (trigger.kind === "tag_added" || trigger.kind === "tag_removed") {
     const tag = trigger.tag.trim();
@@ -149,8 +155,12 @@ function startedBy(
   if (trigger.kind === "by_hand") return "By hand";
   if (trigger.kind === "status_changed")
     return trigger.to
-      ? `Status → ${statusText(trigger.to, trigger.to_project_status, projects, workspaceStatuses)}`
+      ? `Status → ${statusText(trigger.to, trigger.to_project_status, projects, workspaceStatuses, automation.deleted_statuses)}`
       : "no status yet";
+  if (trigger.kind === "ticket_type_changed")
+    return trigger.to
+      ? `Type → ${typeText(trigger.to, workflow)}`
+      : "no ticket type yet";
   return ROW_TRIGGERS[trigger.kind];
 }
 
@@ -213,6 +223,7 @@ const AutomationRow = memo(function AutomationRow({
   selected,
   projects,
   workspaceStatuses,
+  workflow,
   roving,
   onOpen,
   onSetEnabled,
@@ -226,6 +237,7 @@ const AutomationRow = memo(function AutomationRow({
   selected: boolean;
   projects: Project[];
   workspaceStatuses: readonly ProjectStatusColumn[] | undefined;
+  workflow: WorkflowSetup | undefined;
   roving: GroupedListItemProps;
   onOpen: (id: string) => void;
   onSetEnabled: (automation: Automation, enabled: boolean) => void;
@@ -293,7 +305,7 @@ const AutomationRow = memo(function AutomationRow({
             </span>
             <span className="chat-row-sub">
               <span>
-                {startedBy(automation.trigger, projects, workspaceStatuses)}
+                {startedBy(automation, projects, workspaceStatuses, workflow)}
               </span>
               {problem ? (
                 <Tooltip overflowOnly content={problem}>
@@ -315,12 +327,21 @@ const AutomationRow = memo(function AutomationRow({
  * switches between Automations, Agents and Runs. An Automation or an agent
  * opens beside the list and is edited in place; a run opens on its own view.
  */
+export function WorkspaceAutomationsView(
+  props: Omit<ComponentProps<typeof AutomationsView>, "workflow">,
+) {
+  const workflow = useWorkflowSetup().value;
+  return <AutomationsView {...props} workflow={workflow} />;
+}
+
 export function AutomationsView({
+  workflow,
   openRun,
   onRunOpened,
   openAutomation: asking,
   onAutomationOpened,
 }: {
+  workflow?: WorkflowSetup | undefined;
   /** An Automation to open, asked for from a status it starts at. */
   openAutomation?: { id: string; key: number } | null;
   onAutomationOpened?: () => void;
@@ -807,6 +828,7 @@ export function AutomationsView({
         selected={automation.id === openId}
         projects={projects}
         workspaceStatuses={workspaceStatuses}
+        workflow={workflow}
         roving={automationFocus.item(automation.id)}
         onOpen={onOpenRow}
         onSetEnabled={onSetRowEnabled}
@@ -1013,6 +1035,7 @@ export function AutomationsView({
     />
   ) : openAutomation ? (
     <AutomationEditor
+      workflow={workflow}
       key={openAutomation.id}
       automation={openAutomation}
       agents={agents ?? []}
@@ -1038,6 +1061,7 @@ export function AutomationsView({
     />
   ) : listedRun ? (
     <RunView
+      workflow={workflow}
       key={listedRun}
       id={listedRun}
       automationName={

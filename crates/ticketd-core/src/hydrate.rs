@@ -31,6 +31,7 @@ pub(crate) struct TablePresence {
     pub(crate) ticket_tags: bool,
     pub(crate) ticket_attachments: bool,
     pub(crate) activities: bool,
+    pub(crate) ticket_types: bool,
 }
 
 impl TablePresence {
@@ -47,7 +48,8 @@ impl TablePresence {
                         EXISTS(SELECT 1 FROM publication_attempts),
                         EXISTS(SELECT 1 FROM ticket_tags),
                         EXISTS(SELECT 1 FROM ticket_attachments),
-                        EXISTS(SELECT 1 FROM activities)",
+                        EXISTS(SELECT 1 FROM activities),
+                        EXISTS(SELECT 1 FROM ticket_types WHERE trashed = 0)",
             )?
             .query_row([], |row| {
                 Ok(Self {
@@ -62,6 +64,7 @@ impl TablePresence {
                     ticket_tags: row.get(8)?,
                     ticket_attachments: row.get(9)?,
                     activities: row.get(10)?,
+                    ticket_types: row.get(11)?,
                 })
             })?)
     }
@@ -402,7 +405,7 @@ pub(crate) fn inlined_meta_sql(alias: &str, presence: TablePresence) -> (String,
          (SELECT MAX(h.number) FROM ticket_history h WHERE h.ticket_id = {alias}.id AND h.kind = 'status'), \
          {status_col}, {}, {sourced_sql}, {publishing_sql}, {}",
         crate::assigned_agent::ref_sql(alias),
-        crate::workflows::ref_sql(alias),
+        crate::workflows::list_ref_sql(alias, presence.ticket_types),
     );
     (cols, activity_join)
 }
@@ -555,12 +558,16 @@ pub(crate) fn hydrate_inlined_with_presence(
             .map(|(ticket, flag)| {
                 (
                     ticket.project_id.as_deref(),
+                    ticket
+                        .ticket_type
+                        .as_ref()
+                        .map(|ticket_type| ticket_type.id.as_str()),
                     ticket.status,
                     flag.project_status_id.as_deref(),
                 )
             })
             .collect();
-        let refs = crate::statuses::hydrate_refs(connection, &keys)?;
+        let refs = crate::statuses::hydrate_typed_refs(connection, &keys)?;
         for (ticket, status_ref) in tickets.iter_mut().zip(refs) {
             ticket.project_status = status_ref;
         }
@@ -681,12 +688,16 @@ pub(crate) fn hydrate_with_presence(
             .map(|(ticket, stored)| {
                 (
                     ticket.project_id.as_deref(),
+                    ticket
+                        .ticket_type
+                        .as_ref()
+                        .map(|ticket_type| ticket_type.id.as_str()),
                     ticket.status,
                     stored.as_deref(),
                 )
             })
             .collect();
-        let refs = crate::statuses::hydrate_refs(connection, &keys)?;
+        let refs = crate::statuses::hydrate_typed_refs(connection, &keys)?;
         for (ticket, status_ref) in tickets.iter_mut().zip(refs) {
             ticket.project_status = status_ref;
         }
@@ -1006,6 +1017,7 @@ pub(crate) fn one(connection: &Connection, reference: &str) -> Result<Ticket, Er
         })
         .optional()?;
     let (mut ticket, flags) = found.ok_or_else(|| Error::NotFound(reference.to_owned()))?;
+    ticket.place = crate::workflows::ticket_place(connection, &ticket)?;
     if flags.has_tags {
         let mut stmt = connection.prepare_cached(
             "SELECT tag_name FROM ticket_tags WHERE ticket_id = ?1 ORDER BY tag_name",

@@ -8,4 +8,4 @@ export type StepChange = { "action": "add_tag", tag: string, } | { "action": "re
 /**
  * One Project's status, by ID. `status` is then its kind.
  */
-project_status?: string, } | { "action": "post_update", text: string, };
+project_status?: string, } | { "action": "set_ticket_type", ticket_type: string, } | { "action": "post_update", text: string, };

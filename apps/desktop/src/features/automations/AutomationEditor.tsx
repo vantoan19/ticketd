@@ -1,10 +1,12 @@
 import { useWorkspaceChange } from "@/lib/workspace-change";
+import type { WorkflowSetup } from "@/lib/api/ticket-types";
 import { useSources } from "@/features/settings/sources/use-sources";
 import {
   useEffect,
   useEffectEvent,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -100,6 +102,7 @@ const NEW_TRIGGERS: Record<TriggerChoice, AutomationTrigger> = {
   ticket_created: { kind: "ticket_created" },
   ticket_updated: { kind: "ticket_updated" },
   status_changed: { kind: "status_changed", to: null, from: null },
+  ticket_type_changed: { kind: "ticket_type_changed", to: null },
   tag_added: { kind: "tag_added", tag: "" },
   tag_removed: { kind: "tag_removed", tag: "" },
   activity_created: { kind: "activity_created" },
@@ -169,6 +172,7 @@ type AgentOpening = NewAgentOpening | { kind: "existing"; id: string };
  * takes a definition changed elsewhere unless that would lose an edit.
  */
 export function AutomationEditor({
+  workflow,
   automation,
   agents,
   expanded,
@@ -191,6 +195,7 @@ export function AutomationEditor({
   onFail,
   onRead,
 }: {
+  workflow?: WorkflowSetup | undefined;
   automation: Automation;
   agents: AutomationAgent[];
   expanded: boolean;
@@ -234,6 +239,10 @@ export function AutomationEditor({
   onRead: ReportRead;
 }) {
   const { entries: sources } = useSources();
+  const names = useMemo(
+    () => ({ workflow, deletedStatuses: automation.deleted_statuses }),
+    [workflow, automation.deleted_statuses],
+  );
   const headingId = useId();
   const section = useRef<HTMLElement>(null);
   const [draft, setDraft] = useState(() => definitionOf(automation));
@@ -546,6 +555,7 @@ export function AutomationEditor({
   if (openRun)
     return (
       <RunView
+        workflow={workflow}
         key={openRun}
         id={openRun}
         automationName={title}
@@ -581,12 +591,14 @@ export function AutomationEditor({
       >
         <TriggerFields
           trigger={trigger}
+          names={names}
           projects={projects}
           conditions={draft.conditions}
           onChange={(next) => change({ trigger: next })}
         />
         {automation.has_ticket && (
           <ConditionRows
+            workflow={workflow}
             conditions={draft.conditions}
             projects={projects}
             onChange={(conditions) => change({ conditions })}
@@ -642,6 +654,7 @@ export function AutomationEditor({
         onDelete={() => setDeletingStep(step.id)}
       >
         <ChangeTicketFields
+          names={names}
           change={step.change ?? { action: "add_tag", tag: "" }}
           automationName={title}
           projects={projects}
@@ -681,6 +694,7 @@ export function AutomationEditor({
         onDelete={() => setDeletingStep(step.id)}
       >
         <IfFields
+          names={names}
           checks={step.checks}
           projects={projects}
           conditions={draft.conditions}
@@ -729,6 +743,7 @@ export function AutomationEditor({
               agent: (id) =>
                 agents.find((agent) => agent.id === id)?.name ?? id,
               projects,
+              workflow,
             }}
           />
           {left > 0 && (
@@ -817,6 +832,7 @@ export function AutomationEditor({
         <div className="flow-body" data-panel={panel ? undefined : "none"}>
           <FlowCanvas
             definition={draft}
+            names={names}
             problems={automation.problems}
             agents={agents}
             projects={projects}
@@ -825,7 +841,7 @@ export function AutomationEditor({
             only={
               // Kept, but not asked, while nothing starts it from a ticket.
               automation.has_ticket
-                ? conditionsLine(draft.conditions, projects, sources)
+                ? conditionsLine(draft.conditions, projects, sources, workflow)
                 : undefined
             }
             onSelect={setSelected}

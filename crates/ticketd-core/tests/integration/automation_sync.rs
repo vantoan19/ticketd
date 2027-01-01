@@ -844,7 +844,7 @@ fn a_file_that_would_make_a_broken_agent_or_automation_is_rejected_and_changes_n
             "the steps of an automation: every step needs an id",
         ),
         (
-            automation_file.replace("\"schema_version\": 1", "\"schema_version\": 3"),
+            automation_file.replace("\"schema_version\": 1", "\"schema_version\": 4"),
             "a newer ticketd wrote the steps of this Automation",
         ),
     ];
@@ -1213,7 +1213,7 @@ fn an_unreadable_automation_definition_holds_local_edits_at_any_file_format() {
         let saved = String::from_utf8(devices.desks.file(&key).1).unwrap();
         let future = saved
             .replace("format: 1\n", &format!("format: {format}\n"))
-            .replace("\"schema_version\": 1", "\"schema_version\": 3")
+            .replace("\"schema_version\": 1", "\"schema_version\": 4")
             .replace("\"run_agent\"", "\"future_action\"");
         assert!(future.contains("future_action"));
         write_automation_file(&devices, &key, &future);
@@ -1321,7 +1321,7 @@ fn automation_changed_during_upload() -> (Devices, RemoteKey, String, String) {
     let saved = String::from_utf8(devices.desks.file(&key).1).unwrap();
     let future = saved
         .replace("format: 1\n", "format: 25\n")
-        .replace("\"schema_version\": 1", "\"schema_version\": 3")
+        .replace("\"schema_version\": 1", "\"schema_version\": 4")
         .replace("\"run_agent\"", "\"future_action\"");
     assert!(future.contains("future_action"));
     devices
@@ -1354,7 +1354,7 @@ fn check_displaced_definition_retry(fault: RemoteError, recovery: SyncRecovery) 
     let (id, agent) = devices.shared_automation();
     let key = RemoteKey::new(RemoteKind::Automation, &id);
     let saved = String::from_utf8(devices.desks.file(&key).1).unwrap();
-    let future = saved.replace("\"schema_version\": 1", "\"schema_version\": 3");
+    let future = saved.replace("\"schema_version\": 1", "\"schema_version\": 4");
     devices
         .remote
         .write_unseen_before_next_update(&key, future.as_bytes());
@@ -1382,7 +1382,7 @@ fn a_readable_revision_supersedes_interrupted_recovery_on_reopen() {
     let (id, agent) = devices.shared_automation();
     let key = RemoteKey::new(RemoteKind::Automation, &id);
     let saved = String::from_utf8(devices.desks.file(&key).1).unwrap();
-    let future = saved.replace("\"schema_version\": 1", "\"schema_version\": 3");
+    let future = saved.replace("\"schema_version\": 1", "\"schema_version\": 4");
     devices
         .remote
         .write_unseen_before_next_update(&key, future.as_bytes());
@@ -1436,7 +1436,7 @@ fn check_second_racing_revision(interruption: RecoveryInterruption) {
     let (id, agent) = devices.shared_automation();
     let key = RemoteKey::new(RemoteKind::Automation, &id);
     let saved = String::from_utf8(devices.desks.file(&key).1).unwrap();
-    let future = saved.replace("\"schema_version\": 1", "\"schema_version\": 3");
+    let future = saved.replace("\"schema_version\": 1", "\"schema_version\": 4");
     let repaired = saved.replace("\"tag\": \"bug\"", "\"tag\": \"regression\"");
     devices
         .remote
@@ -1494,4 +1494,130 @@ fn check_second_racing_revision(interruption: RecoveryInterruption) {
     let merged = String::from_utf8(devices.desks.file(&key).1).unwrap();
     assert!(merged.contains("Rename while syncing"), "{merged}");
     assert!(merged.contains("\"tag\": \"regression\""), "{merged}");
+}
+
+fn save_bug_type(workspace: &mut Workspace) -> String {
+    use ticketd_core::{SetupAnswer, SetupChange, SetupRequest, TypeEntries};
+    let mut request = SetupRequest {
+        changes: vec![SetupChange::SaveType {
+            id: None,
+            entries: TypeEntries {
+                name: Some("Bug".into()),
+                ..TypeEntries::default()
+            },
+        }],
+        basis: None,
+    };
+    request.basis = Some(workspace.preview_setup(&request).unwrap().basis);
+    assert!(matches!(
+        workspace.change_setup("bug", &request).unwrap(),
+        SetupAnswer::Applied(_)
+    ));
+    workspace.ticket_type("Bug").unwrap().id
+}
+
+fn watch_bug_type(bug: &str) -> AutomationDefinition {
+    use ticketd_core::{Condition, NotifyTarget};
+    AutomationDefinition {
+        name: "Notify on Bug".into(),
+        trigger: Some(Trigger::TicketTypeChanged {
+            to: Some(bug.to_owned()),
+        }),
+        conditions: vec![Condition::TicketType {
+            any_of: vec![bug.to_owned()],
+        }],
+        steps: vec![Step {
+            id: "tell".into(),
+            action: StepAction::Notify {
+                text: "Bug assigned".into(),
+                opens: NotifyTarget::Ticket,
+                on_failure: None,
+            },
+        }],
+    }
+}
+
+#[test]
+fn a_type_automation_uses_schema_three_and_waits_for_its_type() {
+    let (_dir, mut source) = plain_workspace();
+    let (_other_dir, mut other) = plain_workspace();
+    let bug = save_bug_type(&mut source);
+    let definition = watch_bug_type(&bug);
+    let made = source.create_automation(definition.clone()).unwrap();
+    let record = source
+        .export_sync_record(SyncKind::Automation, &made.id)
+        .unwrap();
+    let markdown = record.to_markdown();
+    assert!(markdown.contains("format: 25\n"));
+    assert!(markdown.contains("\"schema_version\": 3"));
+    let received = SyncRecord::parse(&markdown).unwrap();
+    let waiting = other.apply_sync_record(&received).unwrap();
+    assert_eq!(waiting[0].id, bug);
+    assert!(other.automations().unwrap().is_empty());
+    other
+        .apply_sync_record(
+            &source
+                .export_sync_record(SyncKind::TicketType, &bug)
+                .unwrap(),
+        )
+        .unwrap();
+    assert!(other.apply_sync_record(&received).unwrap().is_empty());
+    let arrived = other.automation(&made.id).unwrap();
+    assert_eq!(arrived.definition, definition);
+    assert!(!arrived.enabled);
+    assert!(arrived.problems.is_empty());
+}
+
+#[test]
+fn setting_a_type_starts_its_automation_here_and_never_on_the_receiving_device() {
+    use ticketd_core::{TicketPatch, WorkspaceActor, WorkspaceEventType};
+
+    let mut devices = devices();
+    let bug = save_bug_type(&mut devices.workspaces[0]);
+    let automation = devices.workspaces[0]
+        .create_automation(watch_bug_type(&bug))
+        .unwrap();
+    let ticket = devices.workspaces[0]
+        .create_ticket("Print machine jams")
+        .unwrap();
+    devices.settle();
+
+    for workspace in &mut devices.workspaces {
+        workspace
+            .set_automation_enabled(&automation.id, true)
+            .unwrap();
+    }
+    let before = devices.workspaces[1].workspace_event_head().unwrap();
+    devices.workspaces[0]
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                ticket_type: Some(Some(bug.clone())),
+                ..TicketPatch::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(devices.workspaces[0].queue_automation_runs().unwrap(), 1);
+    devices.settle();
+
+    let other = &mut devices.workspaces[1];
+    assert_eq!(
+        other
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .ticket_type
+            .unwrap()
+            .id,
+        bug
+    );
+    let received = other.workspace_events_after(before, 10).unwrap();
+    assert!(
+        received
+            .iter()
+            .any(|event| event.kind == WorkspaceEventType::TicketUpdated
+                && event.actor == WorkspaceActor::WorkspaceSync
+                && event.ticket_id == ticket.id)
+    );
+    assert_eq!(other.queue_automation_runs().unwrap(), 0);
+    assert!(other.automation_runs(&automation.id).unwrap().is_empty());
 }

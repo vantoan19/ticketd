@@ -520,11 +520,11 @@ pub(crate) fn one(connection: &Connection, id: &str) -> Result<AutomationRun, Er
 }
 
 fn facts(connection: &Connection, ticket_id: &str) -> Result<TicketFacts, Error> {
-    let project_id = connection
-        .prepare_cached("SELECT project_id FROM tickets WHERE id = ?1")?
-        .query_row([ticket_id], |row| row.get(0))
+    let (project_id, ticket_type) = connection
+        .prepare_cached("SELECT project_id, type_id FROM tickets WHERE id = ?1")?
+        .query_row([ticket_id], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?
-        .flatten();
+        .unwrap_or_default();
     let mut statement =
         connection.prepare_cached("SELECT tag_name FROM ticket_tags WHERE ticket_id = ?1")?;
     let tags = statement
@@ -542,6 +542,7 @@ fn facts(connection: &Connection, ticket_id: &str) -> Result<TicketFacts, Error>
         .unwrap_or_else(|| LOCAL_SOURCE.to_owned());
     Ok(TicketFacts {
         project_id,
+        ticket_type,
         source,
         tags,
     })
@@ -863,7 +864,9 @@ impl Workspace {
                         Err(Error::InvalidAutomation(_)) => continue,
                         Err(error) => return Err(error),
                     };
-                    automations.push((automation_id, cursor, definition));
+                    if !crate::automations::has_unavailable_type(transaction, &definition)? {
+                        automations.push((automation_id, cursor, definition));
+                    }
                 }
             }
             let Some(min_cursor) = automations.iter().map(|(_, cursor, _)| *cursor).min() else {

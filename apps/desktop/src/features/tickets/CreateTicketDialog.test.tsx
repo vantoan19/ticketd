@@ -1177,3 +1177,180 @@ test("only current search results can become draft blockers", async () => {
     vi.useRealTimers();
   }
 });
+
+test("new ticket keeps type field values across recovery and submits them with the ticket after clearing its type and Project", async () => {
+  recoveryBridge({ failFirstRelease: false });
+  const fallback = answers.invoke.getMockImplementation();
+  answers.invoke.mockImplementation(async (command, args) =>
+    command === "workflow_setup"
+      ? {
+          ticket_types: [
+            {
+              id: "bug",
+              name: "Bug",
+              color: "red",
+              icon: "Bug",
+              about: "",
+              description: "",
+              agent_id: null,
+              instructions: "",
+            },
+          ],
+        }
+      : fallback?.(command, args),
+  );
+  const create = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("The response was lost"))
+    .mockResolvedValue("T-AX1");
+  const project: Project = {
+    id: "studio",
+    name: "Studio",
+    path: "",
+    paths: [],
+    fields: [
+      {
+        id: "shade",
+        name: "Shade",
+        type: "text",
+        on_cards: false,
+        types: ["bug"],
+        position: 0,
+        options: [],
+      },
+      {
+        id: "confirmed",
+        name: "Confirmed",
+        type: "checkbox",
+        on_cards: false,
+        types: ["bug"],
+        position: 1,
+        options: [],
+      },
+    ],
+  };
+  const view = () => (
+    <DraftRecoveryProvider>
+      <Harness
+        create={create}
+        navigation={{ project: "studio", plan: "" }}
+        projects={[project]}
+      />
+    </DraftRecoveryProvider>
+  );
+  const first = render(view());
+  fireEvent.change(await screen.findByRole("textbox", { name: "Title" }), {
+    target: { value: "Fix print colors" },
+  });
+  expect(screen.queryByRole("button", { name: "Shade: Empty" })).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "Type: No type" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Bug" }));
+  fireEvent.click(screen.getByRole("button", { name: "Shade: Empty" }));
+  const field = await screen.findByRole("textbox", { name: "Shade" });
+  fireEvent.change(field, { target: { value: "Blue" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  fireEvent.click(screen.getByRole("button", { name: "Confirmed: Empty" }));
+  fireEvent.click(await screen.findByRole("option", { name: "No" }));
+  await waitFor(() =>
+    expect(
+      answers.invoke.mock.calls.some(
+        ([command, args]) =>
+          command === "retain_draft" &&
+          JSON.stringify(args).includes('"confirmed":false'),
+      ),
+    ).toBe(true),
+  );
+  first.unmount();
+
+  render(view());
+  expect(
+    await screen.findByRole("button", { name: "Shade: Blue" }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Type: Bug" }));
+  fireEvent.click(await screen.findByRole("option", { name: "No type" }));
+  fireEvent.click(screen.getByRole("button", { name: "Project: Studio" }));
+  fireEvent.click(await screen.findByRole("option", { name: "No project" }));
+  fireEvent.click(screen.getByRole("button", { name: "Shade: Blue" }));
+  const kept = await screen.findByRole("textbox", { name: "Shade" });
+  expect(kept).toHaveProperty("value", "Blue");
+  fireEvent.change(kept, { target: { value: "" } });
+  fireEvent.keyDown(kept, { key: "Enter" });
+  fireEvent.click(screen.getByRole("button", { name: "Create ticket" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Retry safely" }));
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+  expect(create.mock.calls[0]?.[3]).toBeNull();
+  expect(create.mock.calls[0]?.[12]).toEqual({ shade: null, confirmed: false });
+  expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
+});
+
+test("a new typed ticket shows and writes the configured workflow start", async () => {
+  const fallback = answers.invoke.getMockImplementation();
+  answers.invoke.mockImplementation(async (command, args) =>
+    command === "workflow_setup"
+      ? {
+          ticket_types: [
+            {
+              id: "bug",
+              name: "Bug",
+              icon: "Bug",
+              color: "red",
+              workflow_id: "fixing",
+              about: "",
+              description: "",
+              agent_id: null,
+              instructions: "",
+            },
+          ],
+          workflows: [
+            {
+              id: "fixing",
+              name: "Bug Fixing",
+              about: "",
+              project_id: null,
+              copy_of: null,
+              steps: [
+                {
+                  id: "new",
+                  name: "New",
+                  kind: "Todo",
+                  color: "neutral",
+                  default: true,
+                  start: false,
+                },
+                {
+                  id: "triage",
+                  name: "Needs triage",
+                  kind: "In progress",
+                  color: "orange",
+                  default: true,
+                  start: true,
+                },
+                {
+                  id: "done",
+                  name: "Fixed",
+                  kind: "Done",
+                  color: "green",
+                  default: true,
+                  start: false,
+                },
+              ],
+            },
+          ],
+        }
+      : fallback?.(command, args),
+  );
+  const create = vi.fn().mockResolvedValue("T-KQ1");
+  render(<Harness create={create} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Type: No type" }));
+  fireEvent.click(screen.getByRole("option", { name: "Bug" }));
+  expect(
+    screen.getByRole("button", { name: "Status: Needs triage" }),
+  ).toBeTruthy();
+  fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
+    target: { value: "Missing attachment" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Create ticket" }));
+  await waitFor(() => expect(create).toHaveBeenCalledOnce());
+  expect(create.mock.calls[0]?.[2]).toBe("In progress");
+  expect(create.mock.calls[0]?.slice(9, 12)).toEqual([[], "triage", "bug"]);
+});

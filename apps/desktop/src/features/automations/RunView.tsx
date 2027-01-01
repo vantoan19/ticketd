@@ -1,3 +1,4 @@
+import type { WorkflowSetup } from "@/lib/api/ticket-types";
 import { useWorkspaceStatusColumns } from "@/features/tickets/workspace-statuses";
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import { useSources } from "@/features/settings/sources/use-sources";
@@ -105,6 +106,7 @@ function stepsEnded(
  * one can be run again, which makes a new run and opens it.
  */
 export function RunView({
+  workflow,
   id,
   automationName,
   agents,
@@ -119,6 +121,7 @@ export function RunView({
   onRead,
 }: {
   id: string;
+  workflow?: WorkflowSetup | undefined;
   automationName: string;
   agents: AutomationAgent[];
   expanded: boolean;
@@ -523,10 +526,12 @@ export function RunView({
             run={run}
             agents={agents}
             projects={projects}
+            workflow={workflow}
             only={conditionsLine(
               run.definition.conditions,
               projects ?? [],
               sources,
+              workflow,
             )}
             selected={(timeline && selected) || null}
             onSelect={select}

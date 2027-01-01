@@ -52,7 +52,7 @@ const PENDING_PAGE: usize = 50;
 /// a higher number is not rewritten from here.
 pub(super) const SHARED_FORMAT: u64 = 1;
 /// The `sync_files.kind` values of records, as opposed to the shared files.
-const RECORDS: &str = "('ticket', 'document', 'board', 'note', 'plan', 'project', 'project_status', 'ticket_type', 'ticket_field', 'ticket_field_option', 'project_field', 'automation_agent', 'automation', 'agent_memory', 'ticket_tag_layout', 'ticket_tag_appearance', 'attachment_tags', 'artifact', 'record_origin', 'discussion')";
+const RECORDS: &str = "('ticket', 'document', 'board', 'note', 'plan', 'project', 'project_status', 'workflow', 'ticket_type', 'ticket_field', 'ticket_field_option', 'project_field', 'automation_agent', 'automation', 'agent_memory', 'ticket_tag_layout', 'ticket_tag_appearance', 'attachment_tags', 'artifact', 'record_origin', 'discussion')";
 
 pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     connection.execute_batch(
@@ -551,6 +551,9 @@ struct RegisteredDevice {
     /// Missing on devices that read format 24 or earlier.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reads: Option<i64>,
+    /// Format 25 was readable before Workflows and their steps could be stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    named_workflows: Option<bool>,
     /// What a newer ticketd keeps here, written back as it was read.
     #[serde(flatten)]
     other: BTreeMap<String, serde_json::Value>,
@@ -609,14 +612,27 @@ fn peer_devices(
 pub(crate) fn workflow_compatibility_devices(
     connection: &Connection,
 ) -> Result<(Vec<SyncDevice>, Vec<SyncDevice>), Error> {
+    incompatible_devices(connection, |device| {
+        device.reads.unwrap_or(24) < crate::sync_files::FILE_FORMAT_WITH_WORKFLOWS
+    })
+}
+
+pub(crate) fn named_workflow_compatibility_devices(
+    connection: &Connection,
+) -> Result<(Vec<SyncDevice>, Vec<SyncDevice>), Error> {
+    incompatible_devices(connection, |device| device.named_workflows != Some(true))
+}
+
+fn incompatible_devices(
+    connection: &Connection,
+    incompatible: impl Fn(&RegisteredDevice) -> bool,
+) -> Result<(Vec<SyncDevice>, Vec<SyncDevice>), Error> {
     let state = state(connection)?;
     if state.folder.is_none() {
         return Ok((Vec::new(), Vec::new()));
     }
     let registry = cached_registry(connection)?;
-    let peers = peer_devices(&registry, state.device_id.as_deref(), |device| {
-        device.reads.unwrap_or(24) < crate::sync_files::FILE_FORMAT_WITH_WORKFLOWS
-    });
+    let peers = peer_devices(&registry, state.device_id.as_deref(), incompatible);
     let cutoff = chrono::Utc::now() - chrono::Duration::days(30);
     Ok(peers.into_iter().partition(|device| {
         device
@@ -1100,6 +1116,8 @@ named_pending_records! {
         "SELECT NULL, name FROM projects WHERE id = ?1",
     ProjectStatus("project_status", "d.id IN (SELECT id FROM project_statuses)") =>
         "SELECT NULL, name FROM project_statuses WHERE id = ?1",
+    Workflow("workflow", "d.id IN (SELECT id FROM workflows)") =>
+        "SELECT NULL, name FROM workflows WHERE id = ?1",
     TicketType("ticket_type", "d.id IN (SELECT id FROM ticket_types)") =>
         "SELECT NULL, name FROM ticket_types WHERE id = ?1",
     TicketField("ticket_field", "d.id IN (SELECT id FROM ticket_fields)") =>
@@ -2389,11 +2407,13 @@ impl Workspace {
                     && device.code == code
                     && device.run.as_ref() == Some(&token)
                     && device.reads == Some(LATEST_FILE_FORMAT)
+                    && device.named_workflows == Some(true)
                 {
                     return false;
                 }
                 device.run = Some(token.clone());
                 device.reads = Some(LATEST_FILE_FORMAT);
+                device.named_workflows = Some(true);
                 device.name.clone_from(&name);
                 let before = std::mem::replace(&mut device.code, code.clone());
                 if !before.is_empty() && before != code {

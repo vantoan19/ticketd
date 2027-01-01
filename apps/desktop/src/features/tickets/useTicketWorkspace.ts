@@ -43,12 +43,14 @@ import { WorkspaceFieldColumns } from "./workspace-fields";
 import { useBoardStatus } from "./useBoardStatus";
 import {
   client,
+  type FieldInput,
   type FindFilter,
   type Project,
   type StatusCounts,
   type BrowseTicket,
   type Ticket,
   type TicketTagGroupFilter,
+  type TicketTypeFilter,
 } from "@/lib/api/client";
 import {
   sourcesClient,
@@ -63,6 +65,7 @@ import {
   usePreferences,
 } from "@/lib/preferences";
 import { describeFailure } from "@/lib/api/describe-failure";
+import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import {
   skip,
@@ -309,7 +312,7 @@ export function useTicketWorkspace(
 ) {
   const places = memory?.places;
   const active = memory?.active ?? true;
-  const { ticketLayout } = usePreferences();
+  const { ticketLayout, ticketGrouping } = usePreferences();
   const projectsState = useRead(projectsRead, undefined);
   const plansState = useRead(plansRead, undefined);
   const projects = projectsState.value ?? EMPTY_PROJECTS;
@@ -395,6 +398,19 @@ export function useTicketWorkspace(
   const [tags, setTagsFilter] = useState("");
   const [groupChoices, setTagGroupChoices] = useState<TicketTagGroupFilter[]>(
     [],
+  );
+  const [typeFilter, setTypeFilterState] = useState<TicketTypeFilter>();
+  const [typeControlsOpen, setTypeControlsOpen] = useState(false);
+  const types = useWorkflowSetup(
+    active &&
+      navigation.kind !== "trash" &&
+      Boolean(typeControlsOpen || typeFilter || ticketGrouping === "type"),
+  ).value?.ticket_types;
+  const typeFilterActive = Boolean(
+    typeFilter?.include_empty ||
+    typeFilter?.ids.some(
+      (id) => !types || types.some((type) => type.id === id),
+    ),
   );
   const sharedVocabulary = useRead(ticketTagVocabularyRead, null).value;
   const tagVocabulary = useMemo(
@@ -726,6 +742,10 @@ export function useTicketWorkspace(
     () => wrapFilterSetter(setTagGroupChoices),
     [wrapFilterSetter],
   );
+  const setTypeFilter = useMemo(
+    () => wrapFilterSetter(setTypeFilterState),
+    [wrapFilterSetter],
+  );
   const setAvailability = useMemo(
     () => wrapFilterSetter(setAvailabilityFilter),
     [wrapFilterSetter],
@@ -789,6 +809,7 @@ export function useTicketWorkspace(
       availability,
       tags,
       tagGroups: groupChoices,
+      ...(typeFilter && { typeFilter }),
       family,
       source,
       // Kept only when there is one, so a place without field filters is as before.
@@ -801,6 +822,7 @@ export function useTicketWorkspace(
     availability,
     tags,
     groupChoices,
+    typeFilter,
     family,
     source,
     fieldChoices,
@@ -816,6 +838,7 @@ export function useTicketWorkspace(
       availability,
       tags,
       tagGroups: groupChoices,
+      ...(typeFilter && { typeFilter }),
       family,
       source,
     };
@@ -853,6 +876,7 @@ export function useTicketWorkspace(
     availability,
     tags,
     groupChoices,
+    typeFilter,
     family,
     source,
     selected,
@@ -965,6 +989,7 @@ export function useTicketWorkspace(
     setAvailabilityFilter(filters.availability);
     setTagsFilter(filters.tags);
     setTagGroupChoices(filters.tagGroups);
+    setTypeFilterState(filters.typeFilter);
     setFamilyFilter(filters.family);
     setFieldChoiceState(filters.fieldChoices ?? []);
     setSourceFilter(filters.source);
@@ -1071,6 +1096,7 @@ export function useTicketWorkspace(
       plan: activePlan || null,
       ...statusCriteria(status),
       ...tagFilters,
+      ...(typeFilter && { ticket_types: typeFilter }),
       availability: availability || null,
       family: family || null,
       source: sourceCriterion(source),
@@ -1088,6 +1114,7 @@ export function useTicketWorkspace(
       activePlan,
       status,
       tagFilters,
+      typeFilter,
       availability,
       family,
       source,
@@ -1095,6 +1122,19 @@ export function useTicketWorkspace(
       sortBy,
       sortDescending,
     ],
+  );
+  const canGroupByType = layout === "list" && !trash && !!types?.length;
+  const groupedByType = canGroupByType && ticketGrouping === "type";
+  function setGrouping(next: "status" | "type") {
+    if (!setPreference("ticketGrouping", next))
+      setError(
+        "Couldn't remember how tickets are grouped. This window can't store preferences right now.",
+      );
+    resetPaging();
+  }
+  const listFilterArgs = useMemo<FindFilter>(
+    () => (groupedByType ? { ...filterArgs, order: "Type" } : filterArgs),
+    [filterArgs, groupedByType],
   );
   const boardLimits = useCallback(() => parts.current.board?.limits, []);
   const boardActive =
@@ -1223,13 +1263,15 @@ export function useTicketWorkspace(
     clearReveal,
   ]);
   const listArgs = useMemo<TicketListArgs>(
-    () => (trash ? { trash: true } : { trash: false, filter: filterArgs }),
-    [trash, filterArgs],
+    () => (trash ? { trash: true } : { trash: false, filter: listFilterArgs }),
+    [trash, listFilterArgs],
   );
   // What the scope alone would list, so a filtered list can say "N of M".
-  const unfiltered = useMemo<FindFilter>(
-    () => ({
-      ...filterArgs,
+  const unfiltered = useMemo<FindFilter>(() => {
+    const scope = { ...filterArgs };
+    delete scope.ticket_types;
+    return {
+      ...scope,
       query: "",
       plan: scopePlan || null,
       status: scopeKind === "progress" ? "In progress" : null,
@@ -1241,14 +1283,17 @@ export function useTicketWorkspace(
       availability: scopeKind === "ready" ? "Ready" : null,
       family: null,
       order: "Workflow",
-    }),
-    [filterArgs, scopePlan, scopeKind],
-  );
+    };
+  }, [filterArgs, scopePlan, scopeKind]);
   const scoped = useMemo(
     () =>
       JSON.stringify({ ...unfiltered, order: 0 }) ===
-      JSON.stringify({ ...filterArgs, order: 0 }),
-    [unfiltered, filterArgs],
+      JSON.stringify({
+        ...filterArgs,
+        order: 0,
+        ...(!typeFilterActive && { ticket_types: undefined }),
+      }),
+    [unfiltered, filterArgs, typeFilterActive],
   );
   // Only a saved named status needs its scope resolved before querying the list.
   const listActive =
@@ -1261,7 +1306,7 @@ export function useTicketWorkspace(
   });
   const statusCountsState = useRead(
     statusCountsRead,
-    trash || !listActive ? skip : filterArgs,
+    trash || !listActive ? skip : listFilterArgs,
     { keepPreviousData: true },
   );
   const showAvailabilityCounts =
@@ -1694,6 +1739,7 @@ export function useTicketWorkspace(
     blockers: string[] = [],
     projectStatus?: string,
     ticketType?: string,
+    fieldValues?: Record<string, FieldInput>,
   ) {
     const ticket = await client.createTicket(
       title,
@@ -1706,7 +1752,8 @@ export function useTicketWorkspace(
       requestId,
       blockers,
       projectStatus,
-      ...(ticketType ? ([ticketType] as const) : []),
+      ticketType || undefined,
+      fieldValues,
     );
     // The new Ticket is known at once; reads catch up behind it.
     const reported = wrote({ ticket });
@@ -1757,6 +1804,23 @@ export function useTicketWorkspace(
     const index = tickets.findIndex((item) => item.reference === reference);
     const ticket = tickets[index];
     if (!ticket) return null;
+    if (groupedByType) {
+      const type = ticket.ticket_type;
+      const group = tickets.filter((item) => item.ticket_type?.id === type?.id);
+      const count =
+        counts?.ticket_types?.find(
+          ({ ticket_type }) => ticket_type?.id === type?.id,
+        )?.count ?? 0;
+      return {
+        index: index + 1,
+        total,
+        statusGroup: {
+          status: type?.name ?? "No type",
+          index: group.findIndex((item) => item.reference === reference) + 1,
+          total: Math.max(group.length, count),
+        },
+      };
+    }
     const column = columnById(columnSource, columnSource.columnOf(ticket));
     const group = tickets.filter(
       (item) => columnSource.columnOf(item) === column.id,
@@ -1860,6 +1924,7 @@ export function useTicketWorkspace(
     setAvailabilityFilter(navigation.kind === "ready" ? "Ready" : "");
     setTagsFilter("");
     setTagGroupChoices([]);
+    setTypeFilterState(undefined);
     setFamilyFilter("");
     setFieldChoiceState([]);
     setPages(1);
@@ -2012,6 +2077,7 @@ export function useTicketWorkspace(
       ["availability", { availability: kept.availability || null }],
       ["tags", tagCriteria(kept.tags, [], definitions)],
       ["tagGroups", tagCriteria("", groups, undefined)],
+      ["typeFilter", kept.typeFilter ? { ticket_types: kept.typeFilter } : {}],
       ["family", { family: kept.family || null }],
       [
         "fieldChoices",
@@ -2123,6 +2189,11 @@ export function useTicketWorkspace(
     statusFilter,
     statusMissing,
     tagGroupSelections: groupChoices,
+    types,
+    setTypeControlsOpen,
+    typeFilter,
+    typeFilterActive,
+    setTypeFilter,
     statusLayout: {
       ready: layoutReady,
       failure: layoutFailure,
@@ -2200,6 +2271,9 @@ export function useTicketWorkspace(
     counts,
     scopeTotal,
     total,
+    canGroupByType,
+    groupedByType,
+    setGrouping,
     grouped: !trash && !query,
     position,
     positionFor,

@@ -23,6 +23,7 @@ const preferencesSchema = g.object({
   /** Open a file beside the list or at full width. */
   openFiles: g.enum(["split", "expanded"]).catch("split"),
   ticketLayout: g.enum(["list", "board"]).catch("list"),
+  ticketGrouping: g.enum(["status", "type"]).optional().catch(undefined),
   /** Which Plans have their List’s Done group open on this computer. */
   planListDone: g.record(g.string(), g.boolean()).catch({}),
   /** The newest Plan activity seen in Overview, saved on this computer. */

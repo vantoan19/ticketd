@@ -776,6 +776,7 @@ fn source_import_refresh_and_publication_keep_type_choices_local() {
                     },
                 }],
                 basis: None,
+                moves: Default::default(),
             },
         )
         .unwrap();

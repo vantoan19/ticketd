@@ -13,6 +13,11 @@ use crate::format::{
     ChangeToken::{Moves, Unchanged},
     Storage, Table,
 };
+mod definitions;
+mod placement;
+use definitions::{EVERYDAY, WorkflowWrite};
+pub use definitions::{MappingGroup, StatusChoice, StepEntries, Workflow, WorkflowStep};
+
 use crate::sync::SyncDevice;
 use crate::{
     Error, Ticket, TicketPatch, TicketTagColor, Workspace, events, history, read_scope,
@@ -38,7 +43,12 @@ pub(crate) const STORAGE: Storage = Storage {
             ),
             Table::omitted("workflow_undo", "device-local receipts for Undo of ticket types and setup", Unchanged),
         ],
-    }],
+    }, Migration {
+        id: "ticket-types.effective-events",
+        requires: &["ticket-types"],
+        apply: migrate_effective_events,
+        tables: &[],
+    }, definitions::MIGRATION],
 };
 
 fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
@@ -64,6 +74,22 @@ fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
              INSERT INTO workspace_events (type, ticket_id, previous, current, actor)
              SELECT 'ticket.updated', NEW.id,
                  json_object('ticket_type', OLD.chosen_type), json_object('ticket_type', NEW.chosen_type),
+                 CASE (SELECT applying FROM sync_capture) WHEN 1 THEN 'workspace_sync' ELSE 'person' END;
+         END;",
+    )?;
+    Ok(())
+}
+
+fn migrate_effective_events(connection: &Transaction<'_>) -> Result<(), Error> {
+    // A definition resolving on arrival is a projection change. Only a write that
+    // changes the chosen and effective type is a ticket change.
+    connection.execute_batch(
+        "DROP TRIGGER IF EXISTS workspace_event_ticket_type;
+         CREATE TRIGGER workspace_event_ticket_type AFTER UPDATE OF chosen_type ON tickets
+         WHEN OLD.chosen_type IS NOT NEW.chosen_type AND OLD.type_id IS NOT NEW.type_id BEGIN
+             INSERT INTO workspace_events (type, ticket_id, previous, current, actor)
+             SELECT 'ticket.updated', NEW.id,
+                 json_object('ticket_type', OLD.type_id), json_object('ticket_type', NEW.type_id),
                  CASE (SELECT applying FROM sync_capture) WHEN 1 THEN 'workspace_sync' ELSE 'person' END;
          END;",
     )?;
@@ -97,6 +123,8 @@ pub struct TicketType {
     pub description: String,
     pub agent_id: Option<String>,
     pub instructions: String,
+    #[serde(default)]
+    pub workflow_id: Option<String>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -134,12 +162,26 @@ pub struct TypeEntries {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkflowSetup {
     pub ticket_types: Vec<TicketType>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional = nullable))]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deleted_ticket_types: Vec<TicketTypeName>,
+    #[serde(default)]
+    pub workflows: Vec<Workflow>,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TicketTypeName {
+    pub id: String,
+    pub name: String,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkflowCounts {
     pub ticket_types: BTreeMap<String, u32>,
+    #[serde(default)]
+    pub steps: BTreeMap<String, u32>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -157,6 +199,32 @@ pub enum SetupChange {
         id: String,
         field_ids: Vec<String>,
     },
+    SaveWorkflow {
+        id: Option<String>,
+        from: Option<String>,
+        name: Option<String>,
+        about: Option<String>,
+    },
+    DeleteWorkflow {
+        id: String,
+        types_follow: Option<String>,
+    },
+    Follow {
+        ticket_type: String,
+        workflow: Option<String>,
+    },
+    SaveStep {
+        workflow: String,
+        id: Option<String>,
+        entries: StepEntries,
+    },
+    DeleteStep {
+        id: String,
+    },
+    OrderSteps {
+        workflow: String,
+        steps: Vec<String>,
+    },
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -165,6 +233,9 @@ pub enum SetupChange {
 pub struct SetupRequest {
     pub changes: Vec<SetupChange>,
     pub basis: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub moves: BTreeMap<String, String>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -172,8 +243,17 @@ pub struct SetupRequest {
 pub struct SetupPreview {
     pub basis: String,
     pub affected_tickets: u32,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub affected_automations: Option<u32>,
     pub older_devices: Vec<SyncDevice>,
     pub inactive_devices: Vec<SyncDevice>,
+    #[serde(default)]
+    pub requires_review: bool,
+    #[serde(default)]
+    pub mappings: Vec<MappingGroup>,
+    #[serde(default)]
+    pub automations_paused: u32,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -210,6 +290,37 @@ pub struct ChangeTicketsRequest {
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewedTicketsRequest {
+    pub tickets: Vec<String>,
+    pub to: TicketDestination,
+    pub basis: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub moves: BTreeMap<String, String>,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+pub enum TicketDestination {
+    Type(Option<String>),
+    Project(Option<String>),
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ReviewedTicketsAnswer {
+    Applied(ChangedTickets),
+    Asks {
+        basis: String,
+        mappings: Vec<MappingGroup>,
+    },
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangedTickets {
     pub change: String,
     pub tickets: Vec<Ticket>,
@@ -222,8 +333,7 @@ pub struct UndoneTickets {
     pub skipped_tickets: Vec<String>,
 }
 
-const TYPE_COLUMNS: &str =
-    "id, key, name, about, icon, color, position, description, agent_id, instructions, trashed";
+const TYPE_COLUMNS: &str = "id, key, name, about, icon, color, position, description, agent_id, instructions, trashed, workflow_id";
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct StoredType {
@@ -244,6 +354,7 @@ fn stored_type(row: &Row<'_>) -> rusqlite::Result<StoredType> {
             description: row.get(7)?,
             agent_id: row.get(8)?,
             instructions: row.get(9)?,
+            workflow_id: row.get(11)?,
         },
         key: row.get(1)?,
         position: row.get(6)?,
@@ -318,6 +429,14 @@ pub(crate) fn ref_sql(row: &str) -> String {
     )
 }
 
+pub(crate) fn list_ref_sql(row: &str, has_types: bool) -> String {
+    if has_types {
+        ref_sql(row)
+    } else {
+        "NULL".to_owned()
+    }
+}
+
 pub(crate) fn instructions_sql(row: &str) -> String {
     format!(
         "CASE WHEN {row}.type_id IS NOT NULL THEN
@@ -327,11 +446,18 @@ pub(crate) fn instructions_sql(row: &str) -> String {
 }
 
 pub(crate) fn setup(connection: &Connection) -> Result<WorkflowSetup, Error> {
+    let (deleted, live): (Vec<_>, Vec<_>) = read_types(connection)?
+        .into_iter()
+        .partition(|stored| stored.trashed);
     Ok(WorkflowSetup {
-        ticket_types: read_types(connection)?
+        ticket_types: live.into_iter().map(|stored| stored.ticket_type).collect(),
+        workflows: definitions::ordered_live(definitions::read(connection)?),
+        deleted_ticket_types: deleted
             .into_iter()
-            .filter(|stored| !stored.trashed)
-            .map(|stored| stored.ticket_type)
+            .map(|stored| TicketTypeName {
+                id: stored.ticket_type.id,
+                name: stored.ticket_type.name,
+            })
             .collect(),
     })
 }
@@ -400,6 +526,7 @@ fn save_type(
                 description: String::new(),
                 agent_id: None,
                 instructions: String::new(),
+                workflow_id: None,
             },
             key,
             position,
@@ -446,15 +573,16 @@ fn store_type(connection: &Connection, stored: &StoredType) -> Result<(), Error>
     let ticket_type = &stored.ticket_type;
     connection.prepare_cached(
         "INSERT INTO ticket_types
-            (id, key, name, about, icon, color, position, description, agent_id, instructions, trashed)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            (id, key, name, about, icon, color, position, description, agent_id, instructions, trashed, workflow_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
          ON CONFLICT(id) DO UPDATE SET name=excluded.name, about=excluded.about, icon=excluded.icon,
              color=excluded.color, position=excluded.position, description=excluded.description,
-             agent_id=excluded.agent_id, instructions=excluded.instructions, trashed=excluded.trashed"
+             agent_id=excluded.agent_id, instructions=excluded.instructions, trashed=excluded.trashed,
+             workflow_id=excluded.workflow_id"
     )?.execute(params![
         ticket_type.id, stored.key, ticket_type.name, ticket_type.about, ticket_type.icon,
         ticket_type.color.as_str(), stored.position, ticket_type.description, ticket_type.agent_id,
-        ticket_type.instructions, stored.trashed,
+        ticket_type.instructions, stored.trashed, ticket_type.workflow_id,
     ])?;
     Ok(())
 }
@@ -472,6 +600,10 @@ struct Assignment {
     chosen: Option<String>,
     type_history: Option<i64>,
     status_history: Option<i64>,
+    #[serde(default)]
+    project_history: Option<i64>,
+    #[serde(default)]
+    position: Option<placement::Position>,
 }
 
 fn assignment(row: &Row<'_>) -> rusqlite::Result<Assignment> {
@@ -481,21 +613,27 @@ fn assignment(row: &Row<'_>) -> rusqlite::Result<Assignment> {
         chosen: row.get(2)?,
         type_history: row.get(3)?,
         status_history: row.get(4)?,
+        project_history: row.get(5)?,
+        position: Some(placement::Position {
+            project: row.get(6)?,
+            type_id: row.get(7)?,
+            kind: row.get::<_, String>(8)?.parse().map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    8,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+            })?,
+            step: row.get(9)?,
+        }),
     })
 }
 
 const ASSIGNMENT_COLUMNS: &str = "t.id, t.reference, t.chosen_type,
     (SELECT MAX(h.number) FROM ticket_history h WHERE h.ticket_id = t.id AND h.kind = 'type'),
-    (SELECT MAX(h.number) FROM ticket_history h WHERE h.ticket_id = t.id AND h.kind = 'status')";
-
-fn assigned(connection: &Connection, id: &str) -> Result<Vec<Assignment>, Error> {
-    Ok(connection
-        .prepare_cached(&format!(
-            "SELECT {ASSIGNMENT_COLUMNS} FROM tickets t WHERE t.chosen_type = ?1 ORDER BY t.id"
-        ))?
-        .query_map([id], assignment)?
-        .collect::<Result<_, _>>()?)
-}
+    (SELECT MAX(h.number) FROM ticket_history h WHERE h.ticket_id = t.id AND h.kind = 'status'),
+    (SELECT MAX(h.number) FROM ticket_history h WHERE h.ticket_id = t.id AND h.kind = 'project'),
+    t.project_id, t.type_id, t.status, t.project_status_id";
 
 fn ticket_assignment(connection: &Connection, id: &str) -> Result<Assignment, Error> {
     Ok(connection
@@ -505,11 +643,15 @@ fn ticket_assignment(connection: &Connection, id: &str) -> Result<Assignment, Er
         .query_row([id], assignment)?)
 }
 
+type PausedAutomations = Vec<(String, crate::AutomationDefinition)>;
+
 struct SetupPlan {
     preview: SetupPreview,
     types: Vec<TypeWrite>,
-    tickets: Vec<Assignment>,
+    tickets: Vec<placement::Move>,
     fields: Vec<FieldPlacement>,
+    paused: PausedAutomations,
+    workflows: Vec<WorkflowWrite>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -528,9 +670,18 @@ fn plan_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupPl
         .map(|kind| (kind.ticket_type.id.clone(), kind))
         .collect();
     let mut after = before.clone();
+    let before_workflows = definitions::read(connection)?;
+    let mut after_workflows = before_workflows.clone();
+    let seed = request
+        .basis
+        .as_deref()
+        .and_then(|basis| basis.split_once('.'))
+        .and_then(|(seed, _)| Uuid::parse_str(seed).ok())
+        .unwrap_or_else(Uuid::new_v4)
+        .to_string();
     let mut changed = HashSet::new();
     let mut field_requests = BTreeMap::new();
-    for change in &request.changes {
+    for (index, change) in request.changes.iter().enumerate() {
         let id = match change {
             SetupChange::SaveType { id, entries } => {
                 save_type(connection, &mut after, id.as_deref(), entries)?
@@ -551,14 +702,161 @@ fn plan_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupPl
                 }
                 continue;
             }
+            SetupChange::SaveWorkflow {
+                id,
+                from,
+                name,
+                about,
+            } => {
+                definitions::save(
+                    &mut after_workflows,
+                    id.as_deref(),
+                    from.as_deref(),
+                    name.as_deref(),
+                    about.as_deref(),
+                    &seed,
+                    index,
+                )?;
+                continue;
+            }
+            SetupChange::Follow {
+                ticket_type,
+                workflow,
+            } => {
+                if let Some(workflow) = workflow.as_deref().filter(|id| *id != EVERYDAY) {
+                    definitions::live(&after_workflows, workflow)?;
+                }
+                let key = name_key(ticket_type);
+                let mut candidates = after.values_mut().filter(|stored| {
+                    !stored.trashed
+                        && (stored.ticket_type.id == *ticket_type
+                            || name_key(&stored.ticket_type.name) == key)
+                });
+                let target = candidates
+                    .next()
+                    .ok_or_else(|| validation("that ticket type is no longer available"))?;
+                if candidates.next().is_some() {
+                    return Err(validation("more than one ticket type has this name"));
+                }
+                target.ticket_type.workflow_id = workflow.clone().filter(|id| id != EVERYDAY);
+                changed.insert(target.ticket_type.id.clone());
+                continue;
+            }
+            SetupChange::DeleteWorkflow { id, types_follow } => {
+                if id == EVERYDAY {
+                    return Err(validation("Everyday cannot be deleted"));
+                }
+                let replacement = types_follow.clone().filter(|other| other != EVERYDAY);
+                if let Some(other) = &replacement {
+                    if other == id {
+                        return Err(validation("choose another Workflow for these types"));
+                    }
+                    definitions::live(&after_workflows, other)?;
+                }
+                let workflow = after_workflows
+                    .get_mut(id)
+                    .filter(|stored| !stored.trashed)
+                    .ok_or_else(|| validation("that Workflow is no longer available"))?;
+                workflow.trashed = true;
+                workflow.workflow.steps.clear();
+                for stored in after.values_mut().filter(|stored| {
+                    !stored.trashed && stored.ticket_type.workflow_id.as_ref() == Some(id)
+                }) {
+                    stored.ticket_type.workflow_id.clone_from(&replacement);
+                    changed.insert(stored.ticket_type.id.clone());
+                }
+                continue;
+            }
+            SetupChange::SaveStep {
+                workflow,
+                id,
+                entries,
+            } => {
+                definitions::save_step(
+                    &mut after_workflows,
+                    workflow,
+                    id.as_deref(),
+                    entries,
+                    &seed,
+                    index,
+                )?;
+                continue;
+            }
+            SetupChange::DeleteStep { id } => {
+                definitions::delete_step(&mut after_workflows, id)?;
+                continue;
+            }
+            SetupChange::OrderSteps { workflow, steps } => {
+                definitions::order_steps(&mut after_workflows, workflow, steps)?;
+                continue;
+            }
         };
         if !changed.insert(id) {
             return Err(validation("change each ticket type once per setup request"));
         }
     }
     let fields = plan_fields(connection, &after, field_requests)?;
+    let mut workflow_writes = Vec::new();
+    for (id, next) in &after_workflows {
+        let previous = before_workflows.get(id);
+        if previous == Some(next) {
+            continue;
+        }
+        let had_done = previous.is_some_and(|stored| {
+            stored
+                .workflow
+                .steps
+                .iter()
+                .any(|step| step.kind == crate::Status::Done)
+        });
+        let has_done = next
+            .workflow
+            .steps
+            .iter()
+            .any(|step| step.kind == crate::Status::Done);
+        if !next.trashed && had_done && !has_done {
+            return Err(validation(format!(
+                "{:?} needs a Done status",
+                next.workflow.name
+            )));
+        }
+        workflow_writes.push(WorkflowWrite {
+            before: previous.cloned(),
+            after: next.clone(),
+        });
+    }
+    for ticket_type in after.values().filter(|stored| !stored.trashed) {
+        if let Some(id) = &ticket_type.ticket_type.workflow_id
+            && (before
+                .get(&ticket_type.ticket_type.id)
+                .is_none_or(|old| old.ticket_type.workflow_id.as_ref() != Some(id))
+                || before_workflows.get(id) != after_workflows.get(id))
+        {
+            let workflow = &definitions::live(&after_workflows, id)?.workflow;
+            if !workflow
+                .steps
+                .iter()
+                .any(|step| step.kind == crate::Status::Done)
+                || !workflow
+                    .steps
+                    .iter()
+                    .any(|step| definitions::is_open(step.kind))
+            {
+                return Err(validation(format!(
+                    "{:?} needs a Done status and an open start before a type can follow it",
+                    workflow.name
+                )));
+            }
+        }
+    }
+    let moves = placement::plan_setup(
+        connection,
+        &before_workflows,
+        &after_workflows,
+        &before,
+        &after,
+    )?;
     let mut types = Vec::new();
-    let mut tickets = Vec::new();
     for (id, next) in after {
         if !changed.contains(&id) {
             continue;
@@ -567,33 +865,92 @@ fn plan_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupPl
         if previous == Some(&next) {
             continue;
         }
-        if next.trashed {
-            tickets.extend(assigned(connection, &id)?);
-        }
         types.push(TypeWrite {
             before: previous.cloned(),
             after: next,
         });
     }
+    let mut pausing = std::collections::BTreeSet::new();
+    for change in &workflow_writes {
+        if let Some(before) = &change.before {
+            for removed in before.workflow.steps.iter().filter(|step| {
+                !change
+                    .after
+                    .workflow
+                    .steps
+                    .iter()
+                    .any(|remaining| remaining.id == step.id)
+            }) {
+                pausing.extend(crate::automations::enabled_using_status(
+                    connection,
+                    &removed.id,
+                )?);
+            }
+        }
+    }
+    let removed_types = types
+        .iter()
+        .filter(|change| change.after.trashed)
+        .map(|change| change.after.ticket_type.id.as_str())
+        .collect::<HashSet<_>>();
+    let type_automations = crate::automations::enabled_using_types(connection, &removed_types)?;
+    let affected_automations =
+        (!type_automations.is_empty()).then(|| count(type_automations.len()));
+    let automations_paused = count(pausing.len());
+    let mut paused = BTreeMap::from_iter(type_automations);
+    for id in pausing {
+        if let std::collections::btree_map::Entry::Vacant(entry) = paused.entry(id) {
+            let definition = crate::automations::load_definition(connection, entry.key())?;
+            entry.insert(definition);
+        }
+    }
+    let paused = paused.into_iter().collect::<PausedAutomations>();
     let first = before.values().all(|stored| stored.trashed)
         && types.iter().any(|change| !change.after.trashed);
-    let (older_devices, inactive_devices) = if first {
+    let first_workflow = before_workflows
+        .values()
+        .all(|stored| stored.workflow.id == EVERYDAY || stored.trashed)
+        && workflow_writes
+            .iter()
+            .any(|written| written.after.workflow.id != EVERYDAY && !written.after.trashed);
+    let (older_devices, inactive_devices) = if first_workflow {
+        crate::sync::setup::named_workflow_compatibility_devices(connection)?
+    } else if first {
         crate::sync::setup::workflow_compatibility_devices(connection)?
     } else {
         (Vec::new(), Vec::new())
     };
-    let reviewed =
-        serde_json::to_vec(&(&types, &tickets, &fields, &older_devices, &inactive_devices))?;
+    let requires_review = types.iter().any(|change| change.after.trashed)
+        || workflow_writes.iter().any(|change| change.after.trashed)
+        || !moves.groups.is_empty()
+        || !older_devices.is_empty()
+        || !inactive_devices.is_empty();
+    let reviewed = serde_json::to_vec(&(
+        &types,
+        &moves.tickets,
+        &moves.groups,
+        &fields,
+        &workflow_writes,
+        &paused,
+        &older_devices,
+        &inactive_devices,
+    ))?;
     Ok(SetupPlan {
         preview: SetupPreview {
-            basis: format!("{:x}", Sha256::digest(reviewed)),
-            affected_tickets: count(tickets.len()),
+            basis: format!("{seed}.{:x}", Sha256::digest(reviewed)),
+            affected_tickets: count(moves.tickets.len()),
+            affected_automations,
             older_devices,
             inactive_devices,
+            requires_review,
+            mappings: moves.groups,
+            automations_paused,
         },
         types,
-        tickets,
+        tickets: moves.tickets,
         fields,
+        paused,
+        workflows: workflow_writes,
     })
 }
 
@@ -696,6 +1053,21 @@ pub(crate) fn apply_type_defaults(
     patch: &mut TicketPatch,
 ) -> Result<(), Error> {
     let ticket_type = resolve(connection, type_name)?;
+    if patch.status.is_none()
+        && patch.project_status.is_none()
+        && let Some(workflow) = &ticket_type.workflow_id
+    {
+        let project = patch.project_id.as_ref().unwrap_or(&created.project_id);
+        let owner =
+            crate::statuses::owner_for_type(connection, project.as_deref(), Some(&ticket_type.id))?;
+        if owner.as_ref() == Some(workflow) {
+            let steps = placement::owner_steps(connection, Some(workflow))?;
+            if let Some(start) = placement::start(&steps) {
+                patch.status = Some(start.kind);
+                patch.project_status = Some(start.id.clone());
+            }
+        }
+    }
     if patch.body.as_deref().unwrap_or(&created.body).is_empty()
         && !ticket_type.description.is_empty()
     {
@@ -711,28 +1083,131 @@ pub(crate) fn apply_type_defaults(
     Ok(())
 }
 
-pub(crate) fn change_assignment(
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkflowRef {
+    pub id: String,
+    pub name: String,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TicketPlace {
+    pub workflow: WorkflowRef,
+    pub step: WorkflowStep,
+    pub ticket_type: Option<TicketTypeRef>,
+}
+
+pub(crate) fn ticket_place(
     connection: &Connection,
-    ticket_id: &str,
-    patch: &TicketPatch,
-) -> Result<bool, Error> {
-    let Some(choice) = &patch.ticket_type else {
-        return Ok(false);
+    ticket: &Ticket,
+) -> Result<Option<TicketPlace>, Error> {
+    let Some(ticket_type) = &ticket.ticket_type else {
+        return Ok(None);
     };
-    let old: Option<String> = connection
-        .prepare_cached("SELECT chosen_type FROM tickets WHERE id = ?1")?
-        .query_row([ticket_id], |row| row.get(0))?;
-    let next = choice
-        .as_deref()
-        .map(|name| resolve(connection, name))
-        .transpose()?;
-    set_assignment(
+    let owner = crate::statuses::owner_for_type(
         connection,
-        ticket_id,
-        old.as_deref(),
-        next.as_ref().map(|kind| kind.id.as_str()),
+        ticket.project_id.as_deref(),
+        Some(&ticket_type.id),
+    )?;
+    let Some(id) = owner else {
+        return Ok(None);
+    };
+    let name: Option<String> = connection
+        .prepare_cached("SELECT name FROM workflows WHERE id = ?1 AND trashed = 0")?
+        .query_row([&id], |row| row.get(0))
+        .optional()?;
+    let Some(name) = name else {
+        return Ok(None);
+    };
+    let mut steps = placement::owner_steps(connection, Some(&id))?;
+    definitions::display_defaults(&mut steps);
+    let step = ticket
+        .project_status
+        .as_ref()
+        .and_then(|shown| {
+            steps
+                .iter()
+                .find(|step| step.id == shown.id && step.kind == ticket.status)
+        })
+        .or_else(|| placement::step_for_kind(&steps, ticket.status))
+        .cloned()
+        .unwrap_or_else(|| {
+            definitions::virtual_steps()
+                .into_iter()
+                .find(|step| step.kind == ticket.status)
+                .unwrap_or_else(|| WorkflowStep {
+                    id: definitions::builtin_id(ticket.status),
+                    name: ticket.status.to_string(),
+                    kind: ticket.status,
+                    color: TicketTagColor::Neutral,
+                    default: true,
+                    start: false,
+                })
+        });
+    Ok(Some(TicketPlace {
+        workflow: WorkflowRef { id, name },
+        step,
+        ticket_type: Some(ticket_type.clone()),
+    }))
+}
+
+pub(crate) fn target_type(
+    connection: &Connection,
+    stored_type_id: Option<&str>,
+    patch: &TicketPatch,
+) -> Result<Option<String>, Error> {
+    match &patch.ticket_type {
+        Some(choice) => Ok(choice
+            .as_deref()
+            .map(|name| resolve(connection, name))
+            .transpose()?
+            .map(|ticket_type| ticket_type.id)),
+        None => Ok(stored_type_id.map(str::to_owned)),
+    }
+}
+
+pub(crate) fn change_home(
+    connection: &Connection,
+    ticket: &Ticket,
+    patch: &TicketPatch,
+    type_id: Option<String>,
+    requested: Option<(crate::Status, Option<&str>)>,
+) -> Result<Option<bool>, Error> {
+    let project = patch.project_id.as_ref().unwrap_or(&ticket.project_id);
+    let before = ticket_assignment(connection, &ticket.id)?;
+    let chosen = if patch.ticket_type.is_some() {
+        type_id.clone()
+    } else {
+        before.chosen.clone()
+    };
+    let Some(moved) = placement::plan_home(
+        connection,
+        before,
+        project.clone(),
+        chosen,
+        type_id,
+        requested,
+        None,
+    )?
+    else {
+        return Ok(None);
+    };
+    crate::source::guard_change(connection, ticket, None, None, moved.destination.kind)?;
+    let changed = moved.before.position.as_ref().is_some_and(|before| {
+        before.kind != moved.destination.kind
+            || (before.step != moved.destination.step
+                && moved.source_status != moved.destination.step)
+    });
+    placement::write(
+        connection,
+        &moved.before,
+        moved.chosen.as_deref(),
+        &moved.destination,
+        moved.source_status.as_deref(),
         patch.editing_agent.as_deref(),
-    )
+    )?;
+    Ok(Some(changed))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -748,6 +1223,10 @@ enum Undo {
         types: Vec<TypeWrite>,
         tickets: Vec<AssignmentWrite>,
         fields: Vec<FieldPlacement>,
+        #[serde(default)]
+        paused: PausedAutomations,
+        #[serde(default)]
+        workflows: Vec<WorkflowWrite>,
     },
     Tickets {
         tickets: Vec<AssignmentWrite>,
@@ -789,14 +1268,22 @@ fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupA
         types,
         tickets,
         fields,
+        paused,
+        mut workflows,
     } = plan_setup(connection, request)?;
-    let delete = types.iter().any(|change| change.after.trashed);
-    let warn = !preview.older_devices.is_empty() || !preview.inactive_devices.is_empty();
-    if (request.basis.is_some() || delete || warn) && request.basis.as_ref() != Some(&preview.basis)
+    if (request.basis.is_some() || preview.requires_review)
+        && request.basis.as_ref() != Some(&preview.basis)
     {
         return Ok(SetupAnswer::Review(preview));
     }
     with_setup_actor(connection, || {
+        for (id, _) in &paused {
+            crate::automations::switch_off(connection, id)?;
+        }
+        for workflow in &mut workflows {
+            placement::transfer_deleted_start(workflow, &preview.mappings, &request.moves);
+            definitions::store(connection, workflow.before.as_ref(), &workflow.after)?;
+        }
         for change in &types {
             store_type(connection, &change.after)?;
             let was_live = change.before.as_ref().is_some_and(|kind| !kind.trashed);
@@ -812,10 +1299,21 @@ fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupA
             )?;
         }
         let mut assignments = Vec::with_capacity(tickets.len());
-        for before in tickets {
-            set_assignment(connection, &before.id, before.chosen.as_deref(), None, None)?;
-            let after = ticket_assignment(connection, &before.id)?;
-            assignments.push(AssignmentWrite { before, after });
+        for mut moved in tickets {
+            placement::apply_choice(&mut moved, &preview.mappings, &request.moves)?;
+            placement::write(
+                connection,
+                &moved.before,
+                moved.chosen.as_deref(),
+                &moved.destination,
+                moved.source_status.as_deref(),
+                None,
+            )?;
+            let after = ticket_assignment(connection, &moved.before.id)?;
+            assignments.push(AssignmentWrite {
+                before: moved.before,
+                after,
+            });
         }
         let change = remember(
             connection,
@@ -823,6 +1321,8 @@ fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupA
                 types,
                 tickets: assignments,
                 fields,
+                paused,
+                workflows,
             },
         )?;
         Ok(SetupAnswer::Applied(AppliedSetup {
@@ -852,17 +1352,32 @@ fn undo_assignments(
         if current.chosen != written.after.chosen
             || current.type_history != written.after.type_history
             || current.status_history != written.after.status_history
+            || (written.after.position.is_some() && current.position != written.after.position)
+            || (written.after.position.is_some()
+                && current.project_history != written.after.project_history)
             || (written.before.chosen.is_some() && !previous_live)
         {
             skipped.push(current.reference);
         } else {
-            set_assignment(
-                connection,
-                &current.id,
-                current.chosen.as_deref(),
-                written.before.chosen.as_deref(),
-                None,
-            )?;
+            if let Some(previous) = written.before.position.as_ref() {
+                let (_, shown) = crate::statuses::of_ticket(connection, &current.id)?;
+                placement::write(
+                    connection,
+                    &current,
+                    written.before.chosen.as_deref(),
+                    previous,
+                    shown.as_deref(),
+                    None,
+                )?;
+            } else {
+                set_assignment(
+                    connection,
+                    &current.id,
+                    current.chosen.as_deref(),
+                    written.before.chosen.as_deref(),
+                    None,
+                )?;
+            }
             restored.push(current.reference);
         }
     }
@@ -874,11 +1389,33 @@ fn undo_setup(connection: &Connection, change: &str) -> Result<SetupUndone, Erro
         types,
         tickets,
         fields,
+        paused,
+        workflows,
     } = take_undo(connection, change)?
     else {
         return Err(validation("this is a ticket change, not a setup change"));
     };
     with_setup_actor(connection, || {
+        if !workflows.is_empty() {
+            let current = definitions::read(connection)?;
+            for written in &workflows {
+                if current.get(&written.after.workflow.id) != Some(&written.after) {
+                    return Err(validation(format!(
+                        "{} changed since this edit",
+                        written.after.workflow.name
+                    )));
+                }
+            }
+            for written in workflows {
+                let before = written.before.unwrap_or_else(|| {
+                    let mut removed = written.after.clone();
+                    removed.trashed = true;
+                    removed.workflow.steps.clear();
+                    removed
+                });
+                definitions::store(connection, Some(&written.after), &before)?;
+            }
+        }
         let mut live: Vec<_> = read_types(connection)?
             .into_iter()
             .filter(|stored| !stored.trashed)
@@ -925,6 +1462,14 @@ fn undo_setup(connection: &Connection, change: &str) -> Result<SetupUndone, Erro
                 )?;
             }
         }
+        let removed = types
+            .iter()
+            .filter(|write| write.before.as_ref().is_none_or(|before| before.trashed))
+            .map(|write| write.after.ticket_type.id.as_str())
+            .collect();
+        for (id, _) in crate::automations::enabled_using_types(connection, &removed)? {
+            crate::automations::switch_off(connection, &id)?;
+        }
         for written in types {
             let after = written.after;
             let before = written.before.unwrap_or_else(|| StoredType {
@@ -937,6 +1482,15 @@ fn undo_setup(connection: &Connection, change: &str) -> Result<SetupUndone, Erro
             }
         }
         let (restored, skipped) = undo_assignments(connection, tickets)?;
+        for (id, previous) in paused {
+            match crate::automations::load_definition(connection, &id) {
+                Ok(current) if current == previous => {
+                    crate::automations::switch_on_again(connection, &id)?
+                }
+                Ok(_) | Err(Error::AutomationNotFound(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
         Ok(SetupUndone {
             setup: setup(connection)?,
             restored_tickets: count(restored.len()),
@@ -953,11 +1507,49 @@ pub(crate) fn refresh_effective_type(
     live: bool,
 ) -> Result<(), Error> {
     let effective = live.then_some(id);
-    connection
-        .prepare_cached(
-            "UPDATE tickets SET type_id = ?2 WHERE chosen_type = ?1 AND type_id IS NOT ?2",
-        )?
-        .execute(params![id, effective])?;
+    let mut stmt = connection.prepare_cached(
+        "SELECT id, project_id, status, project_status_id FROM tickets
+          WHERE chosen_type = ?1 AND type_id IS NOT ?2",
+    )?;
+    let tickets = stmt
+        .query_map(params![id, effective], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (ticket, project, kind, status) in tickets {
+        let kind: crate::Status = kind.parse()?;
+        let remains_valid = match status.as_deref() {
+            Some(step) => crate::statuses::belongs_for_type(
+                connection,
+                step,
+                project.as_deref(),
+                effective,
+                kind,
+            )?,
+            None => true,
+        };
+        let step = if remains_valid {
+            status
+        } else {
+            crate::statuses::carried_for_type(
+                connection,
+                status.as_deref(),
+                project.as_deref(),
+                effective,
+                kind,
+            )?
+        };
+        connection
+            .prepare_cached(
+                "UPDATE tickets SET type_id = ?2, project_status_id = ?3 WHERE id = ?1",
+            )?
+            .execute(params![ticket, effective, step])?;
+    }
     Ok(())
 }
 
@@ -999,6 +1591,97 @@ fn change_tickets(
     }
     let change = remember(connection, &Undo::Tickets { tickets: written })?;
     Ok(ChangedTickets { change, tickets })
+}
+
+fn reviewed_change_tickets(
+    connection: &write_scope::WriteScope<'_>,
+    request: &ReviewedTicketsRequest,
+) -> Result<ReviewedTicketsAnswer, Error> {
+    if request.tickets.is_empty() || request.tickets.len() > 100 {
+        return Err(validation("select 1 to 100 tickets"));
+    }
+    let target_type = match &request.to {
+        TicketDestination::Type(Some(name)) => Some(resolve(connection, name)?.id),
+        TicketDestination::Type(None) | TicketDestination::Project(_) => None,
+    };
+    if let TicketDestination::Project(Some(project)) = &request.to {
+        crate::projects::ensure_active_id(connection, project)?;
+    }
+    let mut groups = BTreeMap::new();
+    let mut unique = HashSet::new();
+    let mut planned = Vec::with_capacity(request.tickets.len());
+    let deadline = ticket_change::Deadline::from_now();
+    for reference in &request.tickets {
+        deadline.check()?;
+        let ticket = crate::read_ticket(connection, reference)?;
+        if ticket.trashed {
+            return Err(Error::Trashed(ticket.reference));
+        }
+        if !unique.insert(ticket.id.clone()) {
+            continue;
+        }
+        let before = ticket_assignment(connection, &ticket.id)?;
+        let (project, chosen, effective) = match &request.to {
+            TicketDestination::Type(_) => (
+                ticket.project_id.clone(),
+                target_type.clone(),
+                target_type.clone(),
+            ),
+            TicketDestination::Project(project) => (
+                project.clone(),
+                before.chosen.clone(),
+                ticket.ticket_type.as_ref().map(|type_| type_.id.clone()),
+            ),
+        };
+        let moved = placement::plan_home(
+            connection,
+            before,
+            project,
+            chosen,
+            effective,
+            None,
+            Some(&mut groups),
+        )?;
+        planned.push((ticket, moved));
+    }
+    let mappings: Vec<_> = groups.into_values().collect();
+    let reviewed = serde_json::to_vec(&(
+        &mappings,
+        planned
+            .iter()
+            .filter_map(|(_, moved)| moved.as_ref())
+            .collect::<Vec<_>>(),
+    ))?;
+    let basis = format!("{:x}", Sha256::digest(reviewed));
+    if (!mappings.is_empty() || request.basis.is_some()) && request.basis.as_ref() != Some(&basis) {
+        return Ok(ReviewedTicketsAnswer::Asks { basis, mappings });
+    }
+    let mut written = Vec::new();
+    let mut tickets = Vec::new();
+    for (ticket, moved) in planned {
+        if let Some(mut moved) = moved {
+            placement::apply_choice(&mut moved, &mappings, &request.moves)?;
+            crate::source::guard_change(connection, &ticket, None, None, moved.destination.kind)?;
+            placement::write(
+                connection,
+                &moved.before,
+                moved.chosen.as_deref(),
+                &moved.destination,
+                moved.source_status.as_deref(),
+                None,
+            )?;
+            written.push(AssignmentWrite {
+                after: ticket_assignment(connection, &ticket.id)?,
+                before: moved.before,
+            });
+        }
+        tickets.push(crate::read_ticket(connection, &ticket.reference)?);
+    }
+    let change = remember(connection, &Undo::Tickets { tickets: written })?;
+    Ok(ReviewedTicketsAnswer::Applied(ChangedTickets {
+        change,
+        tickets,
+    }))
 }
 
 fn undo_change_tickets(connection: &Connection, change: &str) -> Result<UndoneTickets, Error> {
@@ -1045,6 +1728,43 @@ impl Workspace {
         read_scope::run(&self.connection, setup)
     }
 
+    pub fn named_workflow_compatibility_devices(
+        &self,
+    ) -> Result<(Vec<SyncDevice>, Vec<SyncDevice>), Error> {
+        read_scope::run(
+            &self.connection,
+            crate::sync::setup::named_workflow_compatibility_devices,
+        )
+    }
+
+    pub fn workflows(&self, project: Option<&str>) -> Result<Vec<Workflow>, Error> {
+        read_scope::run(&self.connection, |connection| {
+            if let Some(project) = project {
+                let name: String = connection
+                    .prepare_cached("SELECT name FROM projects WHERE id = ?1")?
+                    .query_row([project], |row| row.get(0))
+                    .optional()?
+                    .ok_or_else(|| Error::ProjectNotFound(project.to_owned()))?;
+                if let Some(owner) = crate::statuses::owner_of(connection, Some(project))? {
+                    let mut steps = placement::owner_steps(connection, Some(&owner))?;
+                    if steps.is_empty() {
+                        steps = definitions::virtual_steps();
+                    }
+                    definitions::display_defaults(&mut steps);
+                    return Ok(vec![Workflow {
+                        id: project.to_owned(),
+                        name,
+                        about: String::new(),
+                        project_id: Some(project.to_owned()),
+                        copy_of: None,
+                        steps,
+                    }]);
+                }
+            }
+            Ok(definitions::ordered_live(definitions::read(connection)?))
+        })
+    }
+
     pub fn ticket_type(&self, name: &str) -> Result<TicketType, Error> {
         read_scope::run(&self.connection, |connection| resolve(connection, name))
     }
@@ -1059,7 +1779,52 @@ impl Workspace {
                 )?
                 .query_map([project], |row| Ok((row.get(0)?, row.get(1)?)))?
                 .collect::<Result<_, _>>()?;
-            Ok(WorkflowCounts { ticket_types })
+            let (sql, values) = match project {
+                Some(project) => ("SELECT project_id, type_id, status, project_status_id, count(*)
+                    FROM tickets WHERE trashed = 0 AND project_id = ?1
+                    GROUP BY project_id, type_id, status, project_status_id", Some(project)),
+                None => ("SELECT project_id, type_id, status, project_status_id, count(*)
+                    FROM tickets WHERE trashed = 0 GROUP BY project_id, type_id, status, project_status_id", None),
+            };
+            let mut statement = connection.prepare_cached(sql)?;
+            let mut rows = statement.query(rusqlite::params_from_iter(values))?;
+            let mut resolved = std::collections::HashMap::new();
+            let mut definitions = std::collections::HashMap::new();
+            let mut steps = BTreeMap::<String, u32>::new();
+            while let Some(row) = rows.next()? {
+                let pair: (Option<String>, Option<String>) = (row.get(0)?, row.get(1)?);
+                let owner = match resolved.entry(pair) {
+                    std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        let (project, ticket_type) = entry.key();
+                        let owner = crate::statuses::owner_for_type(
+                            connection,
+                            project.as_deref(),
+                            ticket_type.as_deref(),
+                        )?;
+                        entry.insert(owner)
+                    }
+                };
+                let owned = match definitions.entry(owner.clone()) {
+                    std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        let owned = placement::owner_steps(connection, entry.key().as_deref())?;
+                        entry.insert(owned)
+                    }
+                };
+                let kind: crate::Status = row.get::<_, String>(2)?.parse()?;
+                let stored: Option<String> = row.get(3)?;
+                let id = stored
+                    .or_else(|| placement::step_for_kind(owned, kind).map(|step| step.id.clone()))
+                    .unwrap_or_else(|| definitions::builtin_id(kind));
+                let count: u32 = row.get(4)?;
+                let total = steps.entry(id).or_default();
+                *total = total.saturating_add(count);
+            }
+            Ok(WorkflowCounts {
+                ticket_types,
+                steps,
+            })
         })
     }
 
@@ -1104,6 +1869,20 @@ impl Workspace {
             "change_tickets",
             request,
             |connection| change_tickets(connection, request),
+        )
+    }
+
+    pub fn reviewed_change_tickets(
+        &mut self,
+        request_id: &str,
+        request: &ReviewedTicketsRequest,
+    ) -> Result<ReviewedTicketsAnswer, Error> {
+        replayable(
+            &self.connection,
+            request_id,
+            "reviewed_change_tickets",
+            request,
+            |connection| reviewed_change_tickets(connection, request),
         )
     }
 

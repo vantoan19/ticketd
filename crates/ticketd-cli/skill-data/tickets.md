@@ -15,6 +15,8 @@ family, source, and availability. Use `--unlinked` for tickets with no project.
 Neither command infers a project from the working directory. Search is a literal
 substring over saved ticket titles, bodies, and authored Activities, with ASCII
 case-insensitive matching. An empty query applies only the filters, like `list`.
+Repeat `--type NAME_OR_ID` to include any of those ticket types. Add `--no-type`
+to include tickets without a type as well. Each other filter still applies.
 Normal results exclude trash. Use `--limit` from 1 to 100 (default 50). Values
 outside that range fail argument validation. For the next page, advance
 `--offset` by the number returned. Stop when a page is empty.
@@ -150,6 +152,25 @@ the choices.
 Before working on a typed ticket, read `type_instructions` from
 `ticketd show T-KQ1`. The JSON also includes `ticket_type` when the ticket has
 one. For plain text, use `ticketd show T-KQ1 --text`.
+
+## Workflows
+
+```sh
+ticketd workflows
+ticketd workflows show "Bug Fixing"
+ticketd workflows --project PROJECT_ID
+ticketd change T-KQ1 --status "Fixing"
+```
+
+Everyday contains the Workspace's original statuses. A type can follow a named
+Workflow. A Project that keeps private or built-in statuses uses those first.
+Create and edit named Workflows in Settings → Workflow. The list command names
+known computers that need an update before you create a named Workflow.
+
+After changing a type or Project, read the returned ticket's status. Commands
+pick the closest suitable status. For a ticket following a named Workflow the
+JSON includes `place.workflow` and `place.step`. A command setting In review
+still works in a Workflow without a status of that kind.
 
 ## Workspace and Project statuses
 

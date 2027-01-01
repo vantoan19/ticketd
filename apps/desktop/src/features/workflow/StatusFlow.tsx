@@ -1,7 +1,6 @@
 /** The statuses as steps on a line, their tickets under them, and every rule of the line. */
 import { LayoutGroup, m } from "motion/react";
 import {
-  memo,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -27,16 +26,9 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { StepPanel } from "@/features/automations/StepPanel";
 import "@/features/automations/automations.css";
-import { StatusIcon } from "@/features/tickets/StatusIcon";
-import "@/features/tickets/status-glyph.css";
 import type { Automation } from "@/features/automations/client";
 import { toFailure } from "@/lib/api/bridge-failure";
-import {
-  client as ticketClient,
-  type BrowseTicket,
-  type FindFilter,
-  type Project,
-} from "@/lib/api/client";
+import type { Project } from "@/lib/api/client";
 import {
   projectStatusSourceClient,
   type ProjectStatusSource,
@@ -54,10 +46,11 @@ import type { TicketTagColor } from "@/lib/api/ticket-tag-groups";
 import { plural } from "@/lib/format";
 import { enterTransition, exitTransition, spring } from "@/lib/motion-tokens";
 import type { TicketStatus } from "@/lib/statuses";
-import { fillRead, read, skip } from "@/lib/workspace-reads";
+import { fillRead } from "@/lib/workspace-reads";
 import { useRead } from "@/lib/workspace-reads/use-read";
 import { useWrote } from "@/lib/workspace-reads/use-wrote";
 import { aside, dragFrom, landing, moved } from "./drag";
+import { WorkflowColumn } from "./WorkflowColumn";
 import "./workflow.css";
 import { NameInput } from "./NameInput";
 import {
@@ -78,18 +71,8 @@ import {
 
 /** Colors a new status takes, calm ones first. */
 const NEXT: TicketTagColor[] = ["teal", "orange", "purple", "green", "yellow"];
-/** How many of a step's tickets show under it. */
-const SHOWN = 6;
-const EMPTY_TICKETS: readonly BrowseTicket[] = [];
 const EMPTY_STEP_STARTS: readonly Automation[] = [];
 const EMPTY_PROJECT_NAMES: ReadonlyMap<string, string> = new Map();
-
-const statusColumnPreviewRead = read({
-  key: "workflow-status-preview",
-  call: ({ filter }: { name: string; filter: FindFilter }) =>
-    ticketClient.findTicketRowPage(filter).then((page) => page.rows),
-  failure: ({ name }) => `load ${name} tickets`,
-});
 
 /** A new status that has no name yet; it is not saved. */
 type Draft = {
@@ -113,6 +96,8 @@ type Drag = {
 };
 type PendingIntent = { intent: StatusFlowIntent; copied: boolean };
 
+export type WorkflowView = "list" | "board";
+
 export function StatusFlow({
   project,
   projects,
@@ -120,6 +105,7 @@ export function StatusFlow({
   initialIntent,
   onIntentConsumed,
   showOwnership = false,
+  view = "board",
   onWorkspaceStatuses,
 }: {
   project?: Project | undefined;
@@ -127,6 +113,7 @@ export function StatusFlow({
   /** The status to show open, asked for from its Board column. */
   opened?: string | undefined;
   showOwnership?: boolean;
+  view?: WorkflowView;
   initialIntent?: StatusFlowIntent | undefined;
   onIntentConsumed?: (() => void) | undefined;
   onWorkspaceStatuses?: (intent?: StatusFlowIntent) => void;
@@ -958,6 +945,7 @@ export function StatusFlow({
             className="wf-flow"
             style={{ "--wf-steps": steps.length } as CSSProperties}
             data-dragging={drag ? "" : undefined}
+            data-view={view}
             aria-label={
               project
                 ? `Statuses of ${project.name}, in order`
@@ -1080,18 +1068,20 @@ export function StatusFlow({
                             onAdd: (does) => start(item, does),
                           })}
                       />
-                      <Column
-                        project={projectId}
-                        projectNameById={projectNameById}
-                        step={item.key === draft?.key ? null : item}
-                        arriving={
-                          isTarget
-                            ? steps.find(({ key }) => key === going.key)!
-                            : null
-                        }
-                        gone={isLeaving}
-                        glide={glide}
-                      />
+                      {view === "board" && (
+                        <WorkflowColumn
+                          project={projectId}
+                          projectNameById={projectNameById}
+                          step={item.key === draft?.key ? null : item}
+                          arriving={
+                            isTarget
+                              ? steps.find(({ key }) => key === going.key)!
+                              : null
+                          }
+                          gone={isLeaving}
+                          glide={glide}
+                        />
+                      )}
                     </div>
                   </m.li>
                 );
@@ -1334,95 +1324,3 @@ const KindLine = ({
     <span className="wf-count">{count}</span>
   </span>
 );
-
-/** A step's first tickets, read with a small preview limit. */
-const Column = memo(function Column({
-  project,
-  projectNameById,
-  step,
-  arriving,
-  gone,
-  glide,
-}: {
-  project: string | null;
-  projectNameById: ReadonlyMap<string, string>;
-  step: Step | null;
-  /** A status about to be deleted whose tickets would come here. */
-  arriving: Step | null;
-  /** This status is about to be deleted: its tickets show where they would go. */
-  gone: boolean;
-  glide: number;
-}) {
-  const own = useColumnTickets(project, step);
-  const coming = useColumnTickets(project, arriving);
-  const rows = gone
-    ? []
-    : [
-        ...own.map((ticket) => ({ ticket, moving: false })),
-        ...coming.map((ticket) => ({ ticket, moving: true })),
-      ];
-  const total = gone ? 0 : (step?.tickets ?? 0) + (arriving?.tickets ?? 0);
-  return (
-    <div className="wf-column" aria-hidden="true">
-      {rows.slice(0, SHOWN).map(({ ticket, moving }) => (
-        <m.div
-          key={ticket.reference}
-          layoutId={`wf-${ticket.reference}`}
-          layoutDependency={`${moving}${glide}`}
-          transition={spring("glide")}
-          className="wf-ticket"
-          data-moving={moving || undefined}
-        >
-          <span>
-            <StatusIcon
-              status={(step ?? arriving)!.kind}
-              size={14}
-              decorative
-            />
-            {ticket.reference}
-            {project === null && ticket.project_id && (
-              <span className="truncate">
-                {projectNameById.get(ticket.project_id)}
-              </span>
-            )}
-          </span>
-          {ticket.title}
-        </m.div>
-      ))}
-      {total > SHOWN && <span className="wf-more">{total - SHOWN} more</span>}
-    </div>
-  );
-});
-
-function useColumnTickets(project: string | null, step: Step | null) {
-  const board: FindFilter = {
-    query: "",
-    project,
-    unlinked: false,
-    plan: null,
-    status: null,
-    tags: [],
-    availability: null,
-    family: null,
-    order: "Workflow",
-    limit: SHOWN,
-    offset: 0,
-  };
-  return (
-    useRead(
-      statusColumnPreviewRead,
-      step
-        ? {
-            name: step.name,
-            filter: step.id
-              ? { ...board, project_statuses: [step.id] }
-              : {
-                  ...board,
-                  status: step.kind,
-                  ...(project === null && { workspace_status_scope: true }),
-                },
-          }
-        : skip,
-    ).value ?? EMPTY_TICKETS
-  );
-}
