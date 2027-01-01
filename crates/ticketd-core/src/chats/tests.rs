@@ -289,7 +289,7 @@ fn a_chat_list_keeps_an_auto_link_while_the_shell_step_finishes() {
 #[test]
 fn a_chat_creation_receipt_with_only_start_picks_still_replays() {
     let directory = tempfile::tempdir().unwrap();
-    let mut workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
+    let workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
     let new_chat = NewChat {
         title: Some("First message".into()),
         harness: "codex".into(),
