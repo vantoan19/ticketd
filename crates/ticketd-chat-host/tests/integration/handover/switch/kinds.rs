@@ -426,23 +426,31 @@ async fn a_chat_started_for_an_agent_can_be_handed_over_but_not_only_switched() 
 
 #[tokio::test(start_paused = true)]
 async fn an_active_planning_chat_can_hand_off_after_its_planning_result_settles() {
-    let h = Three::new("codex");
-    h.sql(
+    const PRIVATE: &str = "SYNTHETIC-HELPER-PREFERENCES";
+    const REQUEST: &str = "Plan my week.";
+    let mut h = Three::new("codex");
+    let helper = h.agent("Planner", "codex", PRIVATE);
+    let reviewer = h.agent("Reviewer", "claude-code", "REVIEWER");
+    let helper_json = serde_json::json!({ "kind": "agent", "id": helper });
+    h.sql(&format!(
         "INSERT INTO today_planning_chats (chat_id, day, helper)
-         VALUES ('{chat}', '2999-01-01', '{\"kind\":\"app\",\"id\":\"codex\"}')",
-    );
+         VALUES ('{{chat}}', '2999-01-01', '{helper_json}')",
+    ));
     let mut core = h.f.core();
-    let claim = core.begin_planning_turn(&h.f.chat).unwrap();
+    let claim = core
+        .begin_planning_message(&h.f.chat, REQUEST, true)
+        .unwrap();
+    core.prepare_chat_input(&claim, &h.f.chat, Some(&helper), &[])
+        .unwrap();
     let mut running = tokio::spawn({
         let (host, chat, claim) = (h.f.host.clone(), h.f.chat.clone(), claim.clone());
         async move {
-            host.run_unattended(
-                &chat,
-                "Plan my week.",
-                planning(claim),
-                Duration::from_secs(600),
-            )
-            .await
+            let prompt =
+                format!("Person’s request: {REQUEST}\nSaved helper preferences: {PRIVATE}");
+            let mut settings = planning(claim);
+            settings.agent = Some(helper);
+            host.run_unattended(&chat, &prompt, settings, Duration::from_secs(600))
+                .await
         }
     });
     tokio::select! {
@@ -456,10 +464,7 @@ async fn an_active_planning_chat_can_hand_off_after_its_planning_result_settles(
                 BeginHandover {
                     request_id: "planning-handoff".into(),
                     chat_id: h.f.chat.clone(),
-                    to: HandoverTo {
-                        harness: Some("claude-code".into()),
-                        ..HandoverTo::default()
-                    },
+                    to: to(&reviewer, None),
                     timing: HandoverTiming::AfterTurn,
                     cancel_restart: None,
                 },
@@ -486,14 +491,34 @@ async fn an_active_planning_chat_can_hand_off_after_its_planning_result_settles(
     );
     h.works("claude-code", "Tomorrow is planned.").await;
     assert_eq!(h.phase(&waiting.id), HandoverPhase::Accepted);
-    assert_eq!(submissions(&h.claude).len(), 1);
+    let sent = submissions(&h.claude);
+    assert_eq!(sent.len(), 1);
+    let opening_words = words(&sent[0]);
+    assert!(opening_words.contains(REQUEST), "{opening_words}");
+    assert!(!opening_words.contains(PRIVATE));
     assert_eq!(
         h.claude.opens()[0].settings.permission.as_deref(),
         Some("default")
     );
-    assert_ne!(
-        core.handover_planning_turn(&h.f.chat).unwrap().as_deref(),
-        Some(claim.as_str())
-    );
-    assert!(core.handover_planning_turn(&h.f.chat).unwrap().is_some());
+    let opening = core.handover_planning_turn(&h.f.chat).unwrap().unwrap();
+    assert_ne!(opening, claim);
+    core.finish_planning_turn(&opening, "finished").unwrap();
+
+    let follow_up = core.begin_planning_turn(&h.f.chat).unwrap();
+    let mut following = tokio::spawn({
+        let (host, chat) = (h.f.host.clone(), h.f.chat.clone());
+        async move {
+            let mut settings = planning(follow_up);
+            settings.agent = Some(reviewer);
+            host.run_unattended(&chat, "And Friday?", settings, Duration::from_secs(600))
+                .await
+        }
+    });
+    tokio::select! {
+        () = h.claude.wait_for_submissions(2) => {}
+        ended = &mut following => panic!("the follow-up ended early: {ended:?}"),
+    }
+    assert!(!words(&submissions(&h.claude)[1]).contains(PRIVATE));
+    h.works("claude-code", "Friday is planned.").await;
+    assert_eq!(following.await.unwrap().unwrap(), TurnEnd::Finished);
 }

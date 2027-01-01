@@ -442,15 +442,42 @@ fn the_review_says_how_the_outgoing_side_ended() {
 
 #[test]
 fn a_repeated_send_compares_the_original_choices_after_take_over_and_claim() {
-    use ticketd_core::{AgentChanges, AgentHarness, RunsWith};
+    use ticketd_core::{
+        AgentChanges, AgentHarness, ChatStartPicks, CodexAccount, NewChat, RunsWith,
+    };
 
     let mut f = fixture();
+    let account = CodexAccount {
+        id: uuid::Uuid::new_v4(),
+        name: "Work".into(),
+        recovery: None,
+    };
+    f.chat = f
+        .workspace
+        .create_chat_for_first_message(
+            "new",
+            NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: f.dir.path().to_string_lossy().into_owned(),
+                folder_managed: false,
+                links: vec![],
+            },
+            ChatStartPicks {
+                codex_account: Some(&account),
+                ..ChatStartPicks::default()
+            },
+            "Review the checkout.",
+            &[],
+        )
+        .unwrap()
+        .id;
     f.workspace
         .update_agent(
             &f.reviewer,
             AgentChanges {
                 runs_with: Some(RunsWith {
-                    harness: AgentHarness::ClaudeCode,
+                    harness: AgentHarness::Codex,
                     model: Some("review-model".into()),
                 }),
                 ..AgentChanges::default()
@@ -467,6 +494,7 @@ fn a_repeated_send_compares_the_original_choices_after_take_over_and_claim() {
     let opening = claim(&mut f, &id, "opening");
     let claimed = f.workspace.chat_handover(&id).unwrap();
     assert_eq!(claimed.to.model.as_deref(), Some("review-model"));
+    assert_eq!(claimed.to.account_id, Some(account.id.to_string()));
     assert_eq!(
         f.workspace.send_chat_handover(&sent).unwrap().message_id,
         Some(opening),
@@ -522,4 +550,96 @@ fn the_access_list_keeps_records_and_desktop_metadata_as_they_were_at_send() {
     let snapshot = snapshot.unwrap();
     assert!(snapshot.records.is_empty());
     assert!(snapshot.desktop.terminals.is_none());
+}
+
+#[test]
+fn planning_handoffs_include_only_the_persons_words_from_planning_prompts() {
+    const PRIVATE: &str = "Synthetic private helper preferences";
+    for authored in [None, Some("Arrange a checkout review.")] {
+        let mut f = fixture();
+        let db = rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+        db.execute(
+            "INSERT INTO today_planning_chats (chat_id, day, helper) VALUES (?1, '2999-01-01', ?2)",
+            rusqlite::params![
+                f.chat,
+                serde_json::json!({ "kind": "agent", "id": f.security }).to_string()
+            ],
+        )
+        .unwrap();
+        let plan = match authored {
+            Some(words) => f
+                .workspace
+                .begin_planning_message(&f.chat, words, true)
+                .unwrap(),
+            None => f.workspace.begin_planning_turn(&f.chat).unwrap(),
+        };
+        let prompt = format!(
+            "Planning instructions. {}\nSaved helper. {PRIVATE}",
+            authored.unwrap_or("")
+        );
+        let input = f
+            .workspace
+            .save_planning_prompt(&f.chat, &plan, &prompt)
+            .unwrap();
+        f.workspace
+            .record_chat_submission(
+                &f.chat,
+                &input.id,
+                "planning-attempt",
+                ChatSubmissionIntent::NewTurn,
+            )
+            .unwrap();
+        f.observe(vec![
+            identified("planning-program"),
+            started("t"),
+            ChatObservation::SubmissionProcessing {
+                attempt_id: "planning-attempt".into(),
+                turn_id: "t".into(),
+            },
+        ]);
+
+        let preview = f
+            .workspace
+            .preview_chat_handover(&f.chat, &to_agent(&f.reviewer), &[], WORDS)
+            .unwrap();
+        let offered = preview
+            .brief
+            .sections
+            .iter()
+            .map(|part| part.body.as_str())
+            .collect::<Vec<_>>();
+        assert!(
+            offered.iter().all(|text| !text.contains(PRIVATE)),
+            "{offered:?}"
+        );
+        if let Some(words) = authored {
+            assert!(offered.contains(&words), "{offered:?}");
+        } else {
+            assert!(
+                offered
+                    .iter()
+                    .all(|text| !text.contains("Planning instructions.")),
+                "{offered:?}"
+            );
+        }
+
+        let id = send(&mut f, "one");
+        f.workspace.finish_planning_turn(&plan, "finished").unwrap();
+        released(&mut f, &id);
+        claim(&mut f, &id, "open");
+        let sent = f.workspace.chat_handover_sent(&id).unwrap();
+        assert!(
+            sent.iter().all(|part| !part.text.contains(PRIVATE)),
+            "{sent:?}"
+        );
+        if let Some(words) = authored {
+            assert!(sent.iter().any(|part| part.text == words), "{sent:?}");
+        } else {
+            assert!(
+                sent.iter()
+                    .all(|part| !part.text.contains("Planning instructions.")),
+                "{sent:?}"
+            );
+        }
+    }
 }

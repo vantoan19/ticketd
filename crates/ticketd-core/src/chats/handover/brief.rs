@@ -406,7 +406,8 @@ impl Chat<'_> {
             return Ok(Vec::new());
         }
         let mut statement = self.connection.prepare_cached(&format!(
-            "SELECT m.id, m.position, m.created_at, m.text, {TAKEN_BY} FROM chat_messages m
+            "SELECT m.id, m.position, m.created_at, {PERSON_WORDS}, {TAKEN_BY}
+             FROM chat_messages m {PLANNING_INPUTS}
              WHERE m.chat_id = ?1 AND m.position > ?2 AND m.position <= ?3 AND {RECEIVED}
              ORDER BY m.position LIMIT ?4"
         ))?;
@@ -435,7 +436,8 @@ impl Chat<'_> {
         let found: Option<(i64, String, String, Option<String>)> = self
             .connection
             .prepare_cached(&format!(
-                "SELECT m.position, m.created_at, m.text, {TAKEN_BY} FROM chat_messages m
+                "SELECT m.position, m.created_at, {PERSON_WORDS}, {TAKEN_BY}
+                 FROM chat_messages m {PLANNING_INPUTS}
                  WHERE m.id = ?2 AND m.chat_id = ?1 AND m.position > ?3 AND {RECEIVED}"
             ))?
             .query_row(params![self.id, id, after], |row| {
@@ -733,9 +735,24 @@ impl Chat<'_> {
 const TAKEN_BY: &str = "(SELECT a.turn_id FROM chat_submission_attempts a
     WHERE a.message_id = m.id AND a.turn_id IS NOT NULL ORDER BY a.rowid DESC LIMIT 1)";
 
+// Today sends generated instructions to the helper, potentially including its
+// private profile. The matching receipt identifies the stored prompt; only the
+// person's authored planning message is eligible to become an excerpt.
+const PLANNING_INPUTS: &str = "LEFT JOIN (
+    SELECT json_extract(r.outcome, '$') AS message_id, p.message
+    FROM today_planning_turns t
+    JOIN request_outcomes r ON r.id = t.id
+    LEFT JOIN today_planning_messages p ON p.turn_id = t.id
+    WHERE t.chat_id = ?1 AND json_extract(r.request, '$.chat_id') = t.chat_id
+        AND json_extract(r.request, '$.operation') = 'save_chat_input'
+) planning ON planning.message_id = m.id";
+
+const PERSON_WORDS: &str = "COALESCE(planning.message, m.text)";
+
 /// The one rule for which messages of the person may be offered.
 const RECEIVED: &str = "m.role = 'user' AND m.sub_agent_id IS NULL AND m.complete = 1
     AND trim(m.text) <> ''
+    AND (planning.message_id IS NULL OR planning.message IS NOT NULL)
     AND EXISTS (SELECT 1 FROM chat_submission_attempts a WHERE a.message_id = m.id
         AND (a.delivery = 'acknowledged' OR a.turn_id IS NOT NULL))
     AND NOT EXISTS (SELECT 1 FROM chat_submission_attempts a WHERE a.message_id = m.id

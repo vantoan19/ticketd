@@ -3185,6 +3185,32 @@ async fn an_automation_command_identifies_the_saved_agent_and_run() {
         }
     });
     settle(&fixture.host).await;
+    let request = crate::settle::sent_with(
+        ticketd_core::BeginHandover {
+            request_id: "automation-handoff".to_owned(),
+            chat_id: chat_id.clone(),
+            to: ticketd_core::HandoverTo {
+                harness: Some("claude-code".to_owned()),
+                ..Default::default()
+            },
+            timing: ticketd_core::HandoverTiming::AfterTurn,
+            cancel_restart: None,
+        },
+        "Continue this task.",
+    );
+    let refused = fixture.host.send_handover(request).await.unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("An Automation is running this Chat")
+    );
+    assert!(
+        fixture
+            .core()
+            .open_chat_handover(&chat_id)
+            .unwrap()
+            .is_none()
+    );
     let proof = fixture.fake.opens()[0].secret;
     let caller = fixture.host.admit_caller(proof, &claims).unwrap();
     assert_eq!(caller.identity().chat_id, chat_id);
