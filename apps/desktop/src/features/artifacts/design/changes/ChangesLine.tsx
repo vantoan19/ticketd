@@ -13,6 +13,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { discussions } from "@/lib/api/discussions";
 import { PreviewDiscussionContext } from "../../preview-discussion";
 import { CanvasContext } from "../canvas/canvas-context";
+import { BesideChatContext } from "../comments/beside";
 import { BroughtLine } from "./BroughtLine";
 import type { Changes } from "./context";
 import { inSight } from "./use-changes";
@@ -155,6 +156,8 @@ function Resolve({
 }
 
 export function ChangesLine({ changes }: { changes: Changes }) {
+  // Beside a Chat the canvas is narrow: comments are resolved at their pins.
+  const beside = !!useContext(BesideChatContext);
   // The line leads to what changed, or compares what is already in sight.
   const seen = useSeen(changes);
   const comparable = !!changes.old && seen;
@@ -162,7 +165,7 @@ export function ChangesLine({ changes }: { changes: Changes }) {
   const controls = (
     <>
       {comparable && <BeforeNow changes={changes} />}
-      <Resolve changes={changes} onFailed={setFailed} />
+      {!beside && <Resolve changes={changes} onFailed={setFailed} />}
       <IconButton label="Hide" size="icon-compact" onClick={changes.hide}>
         <DesktopIcon name="X" />
       </IconButton>
@@ -170,7 +173,7 @@ export function ChangesLine({ changes }: { changes: Changes }) {
   );
   // With the Discussion open the words stand there: only the controls stay here.
   if (useContext(PreviewDiscussionContext)?.fieldPlace)
-    return comparable || changes.answered.length ? (
+    return comparable || (!beside && changes.answered.length) ? (
       <div role="status" className="design-line" data-bare="">
         {failed && <p>Not resolved. Try again.</p>}
         {controls}
@@ -178,6 +181,7 @@ export function ChangesLine({ changes }: { changes: Changes }) {
     ) : null;
   return (
     <BroughtLine
+      short={beside}
       by={changes.by}
       // No count and no list before every screen is compared.
       words={

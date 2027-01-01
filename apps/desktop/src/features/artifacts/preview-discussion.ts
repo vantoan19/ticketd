@@ -27,11 +27,13 @@ export type PlaceMark = {
   /** An Agent asks there; its mark stands in place of the number. */
   asker?: string;
   /** Each comment there, for a list when there are several. */
-  items?: { id: string; words: string }[];
+  items?: { id: string; words: string; number?: number }[];
 };
 
 /** An open comment made on an earlier version of the member on screen. */
 export type OlderPin = PlaceMark & {
+  /** The version it was made on. */
+  versionId: string;
   versionNumber: number;
   /** The comments there. */
   ids: string[];
@@ -43,8 +45,6 @@ export type PlaceMarks = {
   pins: PlaceMark[];
   /** Comments of earlier versions, which may be at home on this one too. */
   older?: OlderPin[] | undefined;
-  /** How many places already have a number, also those with no pin here. */
-  places?: number;
   /** Reads the comments at a pin. */
   open: (id: string) => void;
   /** Comments on a picked place, or moves the waiting comment there. */

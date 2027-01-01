@@ -1,6 +1,7 @@
 /**
  * Looks for the parts that earlier comments were made on. It opens one page of this
- * version at a time, out of sight, until every comment has its answer.
+ * version at a time, out of sight, until every comment has its answer. Where only the
+ * address would tell, it also reads the page the comment was made on.
  */
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import {
@@ -12,8 +13,9 @@ import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import type { OlderPin } from "../../preview-discussion";
 import { placeDestination, type DesignPlace } from "../design-comments";
 import { destinationsOf, frameSource, type Destination } from "../design-model";
+import { useDesignPreview } from "../use-design";
 import { isDesignPlace } from "../comments/part";
-import { partFor } from "./compare";
+import { partFor, reworded } from "./compare";
 import { keepPlace, placeOn, useMoves } from "./pin-moves";
 
 const SETTLE_MS = 300;
@@ -83,22 +85,68 @@ function Probe({
   );
 }
 
+/** The page a comment was made on, as far as it can still be read. */
+function Before({
+  artifactId,
+  versionId,
+  on,
+  onParts,
+}: {
+  artifactId: string;
+  versionId: string;
+  on: string;
+  onParts: (parts: HtmlPreviewElement[]) => void;
+}) {
+  const { preview } = useDesignPreview(artifactId, versionId);
+  const here = preview.state === "open" && preview.versionId === versionId;
+  const design =
+    here && preview.status.status === "ready" ? preview.status.design : null;
+  const destination = design && destinationsOf(design).get(on);
+  const session = here ? preview.session : null;
+  // Without its page there is only the address to go by.
+  const unreadable =
+    preview.state === "failed" ||
+    (here && preview.status.status !== "ready") ||
+    (!!design && !destination);
+  const none = useEffectEvent(() => onParts([]));
+  useEffect(() => {
+    if (unreadable) none();
+  }, [unreadable]);
+  if (!session || !destination) return null;
+  return (
+    <Probe session={session} destination={destination} onParts={onParts} />
+  );
+}
+
 export function PinProbe({
+  artifactId,
   versionId,
   design,
   session,
   pins,
 }: {
+  artifactId: string;
   versionId: string;
   design: ArtifactDesign;
   session: HtmlPreviewSession;
-  pins: Pick<OlderPin, "id" | "locator">[] | undefined;
+  pins: Pick<OlderPin, "id" | "locator" | "versionId">[] | undefined;
 }) {
   useMoves();
+  /** The parts of pages comments were made on, by version and page. */
+  const [was, setWas] = useState<Record<string, HtmlPreviewElement[]>>({});
+  /** The comment whose own page is needed before it has an answer. */
+  const [asking, setAsking] = useState<{ version: string; on: string }>();
   const destinations = useMemo(() => destinationsOf(design), [design]);
-  const unknown = (pins ?? []).flatMap(({ id, locator }) =>
-    isDesignPlace(locator) && placeOn(versionId, id) === undefined
-      ? [{ id, place: locator, on: placeDestination(locator) }]
+  const unknown = (pins ?? []).flatMap((pin) =>
+    isDesignPlace(pin.locator) && placeOn(versionId, pin.id) === undefined
+      ? [
+          {
+            id: pin.id,
+            place: pin.locator,
+            on: placeDestination(pin.locator),
+            made: pin.versionId,
+          },
+        ]
       : [],
   );
   const waiting = unknown.filter(({ place }) => place.selector);
@@ -119,6 +167,21 @@ export function PinProbe({
     for (const { id, place } of areas) keepPlace(versionId, id, place);
   });
   if (!next) return null;
+  if (asking && asking.on === next.on && !was[`${asking.version}/${next.on}`])
+    return (
+      <Before
+        key={`${asking.version}/${asking.on}`}
+        artifactId={artifactId}
+        versionId={asking.version}
+        on={asking.on}
+        onParts={(parts) =>
+          setWas((now) => ({
+            ...now,
+            [`${asking.version}/${asking.on}`]: parts,
+          }))
+        }
+      />
+    );
   const destination = destinations.get(next.on)!;
   return (
     <Probe
@@ -127,7 +190,12 @@ export function PinProbe({
       destination={destination}
       onParts={(parts) => {
         for (const each of waiting.filter(({ on: at }) => at === next.on)) {
-          const part = partFor(each.place, parts);
+          const before = was[`${each.made}/${each.on}`];
+          const part = partFor(each.place, parts, before);
+          if (part && !before && reworded(each.place, part)) {
+            setAsking({ version: each.made, on: each.on });
+            continue;
+          }
           keepPlace(
             versionId,
             each.id,

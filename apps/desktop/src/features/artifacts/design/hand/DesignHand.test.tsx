@@ -42,7 +42,7 @@ const design = {
 type Edit = { kind: string; [key: string]: unknown };
 
 /** The desktop, keeping one draft as core would. */
-function backend({ steps = [] as Edit[][] } = {}) {
+function backend({ steps = [] as Edit[][], unreadable = false } = {}) {
   const kept: Edit[][] = [...steps];
   const calls: { command: string; input: Record<string, unknown> }[] = [];
   const hand = () =>
@@ -53,6 +53,9 @@ function backend({ steps = [] as Edit[][] } = {}) {
           version_number: 1,
           carried_from: null,
           choices: [],
+          by: null,
+          was: {},
+          buttons: [],
           steps: [...kept],
           redo: false,
         }
@@ -65,7 +68,10 @@ function backend({ steps = [] as Edit[][] } = {}) {
     if (command === "open_artifact_preview") return session;
     if (command === "design_picture")
       return { status: "ready", url: "data:image/png;base64,AAAA" };
-    if (command === "design_hand") return hand();
+    if (command === "design_hand") {
+      if (unreadable && kept.length) throw new Error("no");
+      return hand();
+    }
     if (command === "design_hand_keep") {
       kept.push(given.edits as Edit[]);
       return hand();
@@ -251,6 +257,17 @@ describe("arranging a Design by hand", () => {
       text: "Ask five shoppers",
     });
     screen.getByRole("note", { name: "Note: Ask five shoppers" });
+  });
+
+  it("can always let go of edits that cannot be read", async () => {
+    const { sent } = backend({ steps: [[pin("Bag", 5)]], unreadable: true });
+    await open();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
+
+    await waitFor(() => expect(sent("design_hand_discard")).toHaveLength(1));
+    await editable();
+    expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();
   });
 
   it("edits nothing on an earlier version", async () => {

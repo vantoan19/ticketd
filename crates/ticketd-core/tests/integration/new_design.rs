@@ -25,6 +25,15 @@ pub(super) struct Start {
     turns: u32,
 }
 
+fn start_named(title: &str) -> Start {
+    let mut start = start();
+    start
+        .workspace
+        .set_chat_title(&start.chat, Some(title))
+        .unwrap();
+    start
+}
+
 /// A Chat about a ticket, opened by New Design, with nothing said yet.
 pub(super) fn start() -> Start {
     let dir = tempfile::tempdir().unwrap();
@@ -233,6 +242,21 @@ fn the_first_save_makes_the_design_with_the_records_of_the_chat() {
     fs::write(opened.folder.join("card.html"), "<p>Bigger</p>").unwrap();
     let second = start.save(&turn, &saved.artifact_id, "again");
     assert_eq!(second.version.unwrap().number, 2);
+}
+
+#[test]
+fn a_chat_started_with_new_design_takes_its_name() {
+    let mut start = start();
+    let turn = start.says("I want people to buy gift cards");
+    start.open_new(&turn).unwrap();
+    let title = |start: &Start| start.workspace.chat(&start.chat).unwrap().title;
+    assert_eq!(title(&start).as_deref(), Some("Gift cards"));
+
+    // A title the person gave stays.
+    let mut start = start_named("Presents");
+    let turn = start.says("I want people to buy gift cards");
+    start.open_new(&turn).unwrap();
+    assert_eq!(title(&start).as_deref(), Some("Presents"));
 }
 
 #[test]

@@ -1052,8 +1052,10 @@ describe("a Design with one page and no list", () => {
     vi.restoreAllMocks();
   });
 
+  const asked: string[] = [];
   const listless = (served: string[]) =>
     mockIPC((command) => {
+      asked.push(command);
       if (command === "artifact_design") return { status: "none" };
       if (command === "open_artifact_preview")
         return { ...session, pages: served };
@@ -1080,6 +1082,8 @@ describe("a Design with one page and no list", () => {
     expect(openScreens()).toEqual(["page"]);
     screen.getByRole("button", { name: "Screens: Gift card" });
     screen.getByRole("button", { name: "Play" });
+    // Its words are changed by hand, so its draft is read.
+    expect(asked).toContain("design_hand");
     vi.useRealTimers();
   });
 

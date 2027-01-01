@@ -375,18 +375,33 @@ impl Workspace {
         kept.disputed.clear();
         if let Some(converted) = self.converted_canvas(version)? {
             // Only what is not there yet: the folder may hold the Agent's own words.
-            let list = (ARTIFACT_DESIGN_MEMBER.to_owned(), "list", converted.list);
-            for (name, _, bytes) in converted.files.into_iter().chain([list]) {
-                if fs::symlink_metadata(folder.join(&name)).is_err() {
-                    put(&folder, &name, &mut bytes.as_slice())?;
+            let list = (ARTIFACT_DESIGN_MEMBER, &converted.list);
+            let files = converted.files.iter();
+            for (name, bytes) in files
+                .map(|(name, _, bytes)| (name.as_str(), bytes))
+                .chain([list])
+            {
+                if fs::symlink_metadata(folder.join(name)).is_err() {
+                    put(&folder, name, &mut bytes.as_slice())?;
                 }
                 let digest = backup_archive::digest(&mut bytes.as_slice())?;
-                if path_digest(&folder.join(&name)).as_ref() == Some(&digest) {
-                    kept.files.insert(name, digest);
+                if path_digest(&folder.join(name)).as_ref() == Some(&digest) {
+                    kept.files.insert(name.to_owned(), digest);
                 }
             }
             write_record(scratchpad, artifact_id, &kept)?;
             return Ok((folder, None));
+        }
+        if let Some(design::VersionList::Page(list)) = self.version_list(version)? {
+            // The list a single page gets by itself, kept as one of ticketd's own Files.
+            let path = folder.join(ARTIFACT_DESIGN_MEMBER);
+            if fs::symlink_metadata(&path).is_err() {
+                put(&folder, ARTIFACT_DESIGN_MEMBER, &mut list.as_bytes())?;
+            }
+            let digest = backup_archive::digest(&mut list.as_bytes())?;
+            if path_digest(&path).as_ref() == Some(&digest) {
+                kept.files.insert(ARTIFACT_DESIGN_MEMBER.to_owned(), digest);
+            }
         }
         let mut left = Vec::new();
         for member in &version.members {
@@ -926,7 +941,7 @@ impl Workspace {
                             let role = saved.get(name).map_or_else(
                                 || {
                                     if name == ARTIFACT_DESIGN_MEMBER {
-                                        DESIGN_ROLE.to_owned()
+                                        design::DESIGN_ROLE.to_owned()
                                     } else if matches!(extension(name).as_str(), "html" | "htm") {
                                         "page".to_owned()
                                     } else {

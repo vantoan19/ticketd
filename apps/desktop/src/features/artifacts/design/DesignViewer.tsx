@@ -195,7 +195,8 @@ function Viewed({
   const hand = useHand({
     artifactId,
     versionId: drawn,
-    design: saved,
+    // A single page takes words; its first save writes its list.
+    design: saved ?? (alone ? (soloDesign ?? null) : null),
     old,
   });
   const board = useMemo(
@@ -250,7 +251,11 @@ function Viewed({
     asked?.at && place === undefined
       ? [
           ...(discussion?.marks?.older ?? []),
-          { id: asked.id, locator: asked.at.locator },
+          {
+            id: asked.id,
+            locator: asked.at.locator,
+            versionId: asked.at.versionId,
+          },
         ]
       : discussion?.marks?.older;
   const comments = useCanvasComments({
@@ -430,8 +435,7 @@ function Viewed({
       version={drawn}
       old={old}
       design={shown}
-      // A single page without a list takes no edits by hand.
-      hand={listed ? board : undefined}
+      hand={board}
       session={session}
       // Without a list there are no screen pictures to ask for.
       pictures={listed ? pictures : null}
@@ -468,6 +472,7 @@ function Viewed({
           {discussion?.onDoing && <ReportWork report={discussion.onDoing} />}
           {session && listed && (
             <PinProbe
+              artifactId={artifactId}
               versionId={drawn}
               design={(status as { design: ArtifactDesign }).design}
               session={session}
