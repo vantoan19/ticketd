@@ -5549,6 +5549,8 @@ impl Supervisor {
             DispatchOutcome::NotSent(refusal) => {
                 let detail = if stopped {
                     "You stopped it before it was sent.".to_owned()
+                } else if refusal == Refusal::SystemCodexAccountChanged {
+                    crate::handover::account::ACCOUNT_CHANGED.to_owned()
                 } else {
                     refusal.reason().to_owned()
                 };

@@ -732,11 +732,12 @@ async fn a_switch_waits_through_a_restart_and_is_sent_once() {
 async fn system_codex_switch_waits_if_the_approved_login_changes() {
     use ticketd_chat_host::{HarnessAdapter, Inspection, LoginState};
 
-    for (next, signed_out) in [
-        (Some("account-a"), false),
-        (Some("account-b"), false),
-        (None, true),
-        (None, false),
+    for (next, signed_out, stop_before_end) in [
+        (Some("account-a"), false, false),
+        (Some("account-b"), false, false),
+        (Some("account-b"), false, true),
+        (None, true, false),
+        (None, false, false),
     ] {
         let mut h = Three::new("claude-code");
         h.codex.set_usage_identity(Some("account-a"));
@@ -768,10 +769,23 @@ async fn system_codex_switch_waits_if_the_approved_login_changes() {
         }
         // Retrying Send cannot authorize the new account.
         assert_eq!(h.f.host.send_handover(sent).await.unwrap().id, id);
+        if stop_before_end {
+            h.f.host.stop(&h.f.chat).await.unwrap();
+        }
         h.ends("claude-code", running).await;
         h.f.host.check_handover(&h.f.chat).await.unwrap();
         settle(&h.f.host).await;
 
+        if stop_before_end {
+            assert_eq!(
+                h.f.core().chat_handover(&id).unwrap().waits,
+                Some(HandoverWait::Stopped),
+            );
+            // Starting after Stop does not approve a different login.
+            h.f.host.start_handover(&id).await.unwrap();
+            h.f.host.check_handover(&h.f.chat).await.unwrap();
+            settle(&h.f.host).await;
+        }
         if next == Some("account-a") {
             assert_eq!(submissions(&h.codex).len(), 1);
             continue;

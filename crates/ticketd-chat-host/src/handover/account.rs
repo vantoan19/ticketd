@@ -32,6 +32,14 @@ impl AccountApprovals {
             .insert(chat.to_owned(), (handover.to_owned(), account));
     }
 
+    pub(super) fn contains(&self, chat: &str, handover: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(chat)
+            .is_some_and(|(id, _)| id == handover)
+    }
+
     pub(super) fn retain(&self, chat: &str, handover: Option<&str>) {
         let mut approvals = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if approvals
