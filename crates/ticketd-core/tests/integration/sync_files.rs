@@ -24,11 +24,12 @@ fn export_all(workspace: &Workspace) -> Vec<(String, String)> {
     files
 }
 
-/// Applies files in the given order, then once more for records whose targets arrived later.
+/// A reversed import can wait first for a type, then for the ticket that names it.
 #[allow(clippy::unwrap_used)] // Test setup; a failure here fails the test.
 fn import_all(workspace: &mut Workspace, files: &[(String, String)]) {
-    for round in 0..2 {
-        let mut missing = Vec::new();
+    let mut missing = Vec::new();
+    for _ in 0..3 {
+        missing.clear();
         for (path, text) in files {
             let record = SyncRecord::parse(text).unwrap();
             missing.extend(
@@ -39,10 +40,11 @@ fn import_all(workspace: &mut Workspace, files: &[(String, String)]) {
                     .map(|target| (path.clone(), target)),
             );
         }
-        if round == 1 {
-            assert_eq!(missing, []);
+        if missing.is_empty() {
+            return;
         }
     }
+    assert_eq!(missing, []);
 }
 
 #[test]
@@ -222,13 +224,23 @@ fn populated(directory: &tempfile::TempDir) -> Workspace {
 #[test]
 fn every_record_kind_round_trips_into_an_empty_workspace() {
     let directory = tempfile::tempdir().unwrap();
-    let source = populated(&directory);
+    let mut source = populated(&directory);
+    super::ticket_type_sync::create_type(&mut source, "Bug", ticketd_core::TypeEntries::default());
+    source
+        .change_ticket(
+            "T-KQ1",
+            TicketPatch {
+                ticket_type: Some(Some("Bug".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
     let files = export_all(&source);
     assert_eq!(
         SyncKind::ALL.map(|kind| source.sync_record_ids(kind).unwrap().len()),
         // Vocabulary, Agents and Automations round-trip in their own integration tests.
         [
-            0, 0, 0, 0, 1, 0, 0, 0, 0, 3, 1, 0, 1, 1, 0, 4, 0, 0, 10, 0, 0, 0, 0
+            0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 3, 1, 0, 1, 1, 0, 4, 0, 0, 10, 0, 0, 0, 0
         ]
     );
 
@@ -246,6 +258,7 @@ fn every_record_kind_round_trips_into_an_empty_workspace() {
     // The imported Workspace works through the ordinary interface.
     let ticket = reversed.show_ticket("T-KQ1").unwrap();
     assert_eq!(ticket.status, Status::InReview);
+    assert_eq!(ticket.ticket_type.unwrap().name, "Bug");
     assert_eq!(ticket.children[0].reference, "T-KQ4");
     assert_eq!(
         reversed.show_ticket("T-KQ2").unwrap().prerequisites.len(),
@@ -1136,7 +1149,12 @@ fn format_25_reader_keeps_workflow_fields_when_it_edits_existing_records() {
     devices.sync(0);
     devices.sync(1);
 
-    let chosen = "00000000-0000-4000-8000-000000000001";
+    let chosen = super::ticket_type_sync::create_type(
+        &mut devices.workspaces[0],
+        "Bug",
+        ticketd_core::TypeEntries::default(),
+    );
+    devices.sync(0);
     let outcome = "00000000-0000-4000-8000-000000000002";
     let extensions = [
         (
@@ -1267,4 +1285,25 @@ fn format_25_reader_keeps_workflow_fields_when_it_edits_existing_records() {
     }
     let settled = devices.sync(1);
     assert_eq!((settled.uploaded, settled.skipped), (0, 0));
+}
+
+#[test]
+fn format_25_recognizes_ticket_type_definitions() {
+    let file = "\
+---
+kind: ticket_type
+format: 25
+id: 9b039683-8cdf-569c-be97-460352feba4b
+key: bug
+name: Bug
+color: neutral
+position: \"0\"
+---
+";
+    let definition = SyncRecord::parse(file).unwrap();
+    assert_eq!(
+        SyncRecord::parse(&definition.to_markdown()).unwrap(),
+        definition
+    );
+    assert!(definition.to_markdown().contains("format: 25"));
 }

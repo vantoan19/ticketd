@@ -9,12 +9,13 @@ import type { RelatedTicket } from "./RelatedTicket";
 import type { SourcePill } from "./SourcePill";
 import type { Status } from "./Status";
 import type { TicketFieldValue } from "./TicketFieldValue";
+import type { TicketTypeRef } from "./TicketTypeRef";
 
 /**
  * A ticket as a list or board row shows it: its own values without the body, and
  * what the row says about its relationships. The detail pane reads the whole Ticket.
  */
-export type TicketRow = { id: string, local_number: number, reference: string, title: string, status: Status, project_status?: ProjectStatusRef, assigned_agent?: AssignedAgent,
+export type TicketRow = { id: string, local_number: number, reference: string, title: string, status: Status, project_status?: ProjectStatusRef, assigned_agent?: AssignedAgent, ticket_type?: TicketTypeRef,
 /**
  * The values of its fields, left out when it has none.
  */

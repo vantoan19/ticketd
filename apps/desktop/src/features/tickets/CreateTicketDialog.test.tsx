@@ -203,6 +203,96 @@ test("editor modes and toolbar actions never create a ticket; explicit submissio
   expect(screen.getByText(/Draft restored/)).toBeTruthy();
 });
 
+test("picking and clearing a ticket type keeps a person's description in a projectless draft", async () => {
+  const fallback = answers.invoke.getMockImplementation();
+  answers.invoke.mockImplementation(async (command, args) =>
+    command === "workflow_setup"
+      ? {
+          ticket_types: [
+            {
+              id: "bug",
+              name: "Bug",
+              icon: "Bug",
+              color: "red",
+              about: "",
+              description: "Steps to reproduce",
+              agent_id: null,
+              instructions: "",
+            },
+          ],
+        }
+      : fallback?.(command, args),
+  );
+  const create = vi.fn().mockResolvedValue("T-KQ1");
+  render(<Harness create={create} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Type: No type" }));
+  fireEvent.click(screen.getByRole("option", { name: "Bug" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Edit Markdown source" }),
+  );
+  const source = screen.getByRole("textbox", { name: "Description source" });
+  expect(source).toHaveProperty("value", "Steps to reproduce");
+  fireEvent.change(source, { target: { value: "What I saw" } });
+  fireEvent.click(screen.getByRole("button", { name: "Type: Bug" }));
+  fireEvent.click(screen.getByRole("option", { name: "No type" }));
+  expect(source).toHaveProperty("value", "What I saw");
+  fireEvent.click(screen.getByRole("button", { name: "Type: No type" }));
+  fireEvent.click(screen.getByRole("option", { name: "Bug" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
+    target: { value: "Missing attachment" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Create ticket" }));
+  await waitFor(() => expect(create).toHaveBeenCalledOnce());
+  expect(create.mock.calls[0]?.[1]).toBe("What I saw");
+  expect(create.mock.calls[0]?.[3]).toBeNull();
+  expect(create.mock.calls[0]?.[11]).toBe("bug");
+});
+
+test("a stale new ticket type releases the draft so another type can be chosen", async () => {
+  const originalType = {
+    id: "bug",
+    name: "Bug",
+    icon: "bug",
+    color: "red",
+    about: "",
+    description: "Steps to reproduce",
+    agent_id: null,
+    instructions: "",
+  };
+  let types = [originalType];
+  const fallback = answers.invoke.getMockImplementation();
+  answers.invoke.mockImplementation(async (command, args) =>
+    command === "workflow_setup"
+      ? { ticket_types: types }
+      : fallback?.(command, args),
+  );
+  const create = vi
+    .fn()
+    .mockImplementationOnce(async () => {
+      types = [];
+      throw { code: "ticket_type", message: 'Unknown ticket type "bug".' };
+    })
+    .mockResolvedValueOnce("T-KQ1");
+  render(<Harness create={create} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Type: No type" }));
+  fireEvent.click(screen.getByRole("option", { name: "Bug" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
+    target: { value: "Report" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Create ticket" }));
+  const unavailable = await screen.findByRole("button", {
+    name: "Type: Unavailable type",
+  });
+  expect(unavailable).toHaveProperty("disabled", false);
+  fireEvent.click(unavailable);
+  fireEvent.click(screen.getByRole("option", { name: "No type" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create ticket" }));
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+  expect(create.mock.calls[1]?.[1]).toBe("");
+  expect(create.mock.calls[1]?.[11]).toBeUndefined();
+  expect(create.mock.calls[1]?.[7]).not.toBe(create.mock.calls[0]?.[7]);
+});
+
 test("the empty description says what to write and that Markdown works", async () => {
   render(<Harness create={vi.fn()} />);
   const editor = await screen.findByRole("textbox", {

@@ -43,3 +43,9 @@ test("a discussion's passage and comments are named in review", () => {
     ),
   ).toBe("Comment: text");
 });
+
+test("a competing Ticket Type assignment names the field in Needs review", () => {
+  expect(
+    conflictLabel("ticket", { field: "type", section: null }, new Date()),
+  ).toBe("Ticket type");
+});

@@ -11,7 +11,8 @@ import { afterEach, expect, test, vi } from "vitest";
 import { CheckCheck, FileText, Paperclip } from "lucide-react";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { StatusLineRegion } from "@/components/ui/status-line";
-import type { Project, Ticket } from "@/lib/api/client";
+import { client, type Project, type Ticket } from "@/lib/api/client";
+import { ticketTypesClient } from "@/lib/api/ticket-types";
 import type { Plan } from "@/lib/api/plans";
 import { TestOpenTicket } from "./open-ticket/testing";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -25,7 +26,14 @@ window.ResizeObserver ??= class {
 };
 Element.prototype.scrollIntoView ??= () => {};
 
-afterEach(cleanup);
+const invoke = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  invoke.mockReset();
+});
 
 function makeTicket(overrides: Partial<Ticket> = {}): Ticket {
   return {
@@ -72,6 +80,59 @@ const projects: Project[] = [
 const plans: Plan[] = [
   { id: "pl1", name: "Q3", archived: false } as unknown as Plan,
 ];
+
+test("a projectless ticket can clear its type without replacing its description", async () => {
+  const bug = { id: "bug", name: "Bug", icon: "bug", color: "red" } as const;
+  const original = makeTicket({ ticket_type: bug, body: "My own description" });
+  const cleared = makeTicket({ body: original.body });
+  let current = original;
+  vi.spyOn(client, "showTicket").mockImplementation(async () => current);
+  invoke.mockImplementation(async (command) =>
+    command === "workflow_setup"
+      ? {
+          ticket_types: [
+            {
+              ...bug,
+              about: "",
+              description: "Steps to reproduce",
+              agent_id: null,
+              instructions: "",
+            },
+          ],
+        }
+      : null,
+  );
+  const change = vi
+    .spyOn(ticketTypesClient, "changeTickets")
+    .mockImplementation(async () => {
+      current = cleared;
+      return { change: "type-change", tickets: [cleared] };
+    });
+  render(
+    <TestOpenTicket ticket={original}>
+      <StatusLineRegion>
+        <TicketContextLine
+          projects={[]}
+          plans={[]}
+          work={makeWork(original)}
+          select={vi.fn()}
+          onOpenSubtickets={vi.fn()}
+        />
+      </StatusLineRegion>
+    </TestOpenTicket>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "Type: Bug" }));
+  fireEvent.click(await screen.findByRole("option", { name: "No type" }));
+  expect(
+    await screen.findByRole("button", { name: "Type: No type" }),
+  ).toBeTruthy();
+  expect(change).toHaveBeenCalledExactlyOnceWith(expect.any(String), {
+    tickets: [original.reference],
+    ticket_type: null,
+  });
+  expect(current.body).toBe("My own description");
+});
 
 test("Add ticket property menu gives every row a leading icon and uses DropdownMenuShortcut instead of raw Kbd", async () => {
   const openLink = vi.fn();

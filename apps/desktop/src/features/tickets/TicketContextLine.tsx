@@ -53,6 +53,8 @@ import { BlockerList } from "./BlockerList";
 import { RailRow, TicketRailToggle } from "./RailSection";
 import { StatusIcon } from "./StatusIcon";
 import { TicketCommandPicker } from "./TicketCommandPicker";
+import { TicketTypeProperty } from "./TicketTypeProperty";
+import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
 import { statusWord } from "@/lib/statuses";
 import { LinkedChats } from "@/features/chats/LinkedChats";
 import { useLinkedChats } from "@/features/chats/chat-contexts";
@@ -371,6 +373,7 @@ export function TicketContextLine({
   const [propertiesOpen, setPropertiesOpen] = useState(true);
   const propertiesId = useId();
   const readOnly = ticket.trashed;
+  const ticketTypes = useWorkflowSetup().value?.ticket_types ?? [];
   const picker = { ticket, projects, plans, refresh: changed };
   const picking = useAgentPicking();
   const [allFields, setAllFields] = useState(false);
@@ -393,8 +396,9 @@ export function TicketContextLine({
   // The type has its own property; the other tags keep the Tags row.
   const tagged = tagsFor(ticket.tags);
   const types = tagged.filter((tag) => tag.group === "Type");
+  const hasTicketTypes = ticketTypes.length > 0 || !!ticket.ticket_type;
   const otherTags = tagged
-    .filter((tag) => tag.group !== "Type")
+    .filter((tag) => hasTicketTypes || tag.group !== "Type")
     .map((tag) => tag.name);
   const chips: ReactElement[] = [];
   const addRow = (label: string, control: ReactElement, tone?: "muted") => {
@@ -441,7 +445,9 @@ export function TicketContextLine({
       }
     />,
   );
-  if (types.length > 0) {
+  if (hasTicketTypes) {
+    addRow("Type", <TicketTypeProperty types={ticketTypes} rail={rail} />);
+  } else if (types.length > 0) {
     addRow(
       "Type",
       <span className="ticket-type-value">

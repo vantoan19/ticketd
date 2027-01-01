@@ -91,6 +91,7 @@ fn the_reference_names_current_records_and_how_to_fetch_them_without_their_conte
         "Follow the Chat's agent guide",
         "`--agent codex`",
         "- Ticket T-KQ1 \"First title\": `ticketd show T-KQ1`",
+        "Before working on a ticket, read its current `type_instructions` in `ticketd show` when present.",
         &format!(
             "- Document \"Design notes\": `ticketd document show {}`",
             document.id

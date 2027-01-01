@@ -34,6 +34,7 @@ pub enum RecordKind {
     Plan,
     Project,
     ProjectStatus,
+    TicketType,
     Attachment,
     Automation,
     AutomationAgent,
@@ -63,6 +64,7 @@ impl RecordKind {
             Self::Plan => "plan",
             Self::Project => "project",
             Self::ProjectStatus => "project_status",
+            Self::TicketType => "ticket_type",
             Self::Attachment => "attachment",
             Self::Automation => "automation",
             Self::AutomationAgent => "automation_agent",
@@ -98,6 +100,7 @@ impl FromSql for RecordKind {
             "automation_agent" => Ok(Self::AutomationAgent),
             "agent_memory" => Ok(Self::AgentMemory),
             "project_status" => Ok(Self::ProjectStatus),
+            "ticket_type" => Ok(Self::TicketType),
             "ticket_field" => Ok(Self::TicketField),
             "ticket_field_option" => Ok(Self::TicketFieldOption),
             "project_field" => Ok(Self::ProjectField),
@@ -360,6 +363,22 @@ pub(crate) fn migrate_project_status_capture(connection: &Connection) -> Result<
     Ok(())
 }
 
+/// Type definitions travel separately. Only the explicit choice on a ticket travels.
+pub(crate) fn migrate_workflow_capture(connection: &Connection) -> Result<(), Error> {
+    if !crate::format::defer_fresh_triggers_active_on(connection)? {
+        super::engine::adopt_workflow_type_choices(connection)?;
+    }
+    migrate_unchanged_tickets(connection)?;
+    let mut sql = String::new();
+    append_capture_table_sql(&mut sql, "ticket_types", RecordKind::TicketType, "id");
+    if crate::format::defer_fresh_triggers_active_on(connection)? {
+        crate::format::defer_sync_capture_ddl(connection, "ticket_types", &sql)?;
+        return Ok(());
+    }
+    connection.execute_batch(&sql)?;
+    Ok(())
+}
+
 /// Fields are never deleted, only trashed. A value has no file of its own: it travels in
 /// its ticket's.
 pub(crate) fn migrate_field_capture(connection: &Connection) -> Result<(), Error> {
@@ -433,6 +452,7 @@ pub(crate) fn migrate_unchanged_tickets(connection: &Connection) -> Result<(), E
     let mut statement = connection.prepare("SELECT name FROM pragma_table_info('tickets')")?;
     let changed = statement
         .query_map([], |row| row.get::<_, String>(0))?
+        .filter(|column| !matches!(column, Ok(column) if column == "type_id"))
         .map(|column| column.map(|column| format!("OLD.\"{column}\" IS NOT NEW.\"{column}\"")))
         .collect::<Result<Vec<_>, _>>()?
         .join(" OR ");
@@ -489,6 +509,7 @@ pub(crate) fn append_deferred_sql(
         let mut statement = connection.prepare("SELECT name FROM pragma_table_info('tickets')")?;
         let changed = statement
             .query_map([], |row| row.get::<_, String>(0))?
+            .filter(|column| !matches!(column, Ok(column) if column == "type_id"))
             .map(|column| column.map(|column| format!("OLD.\"{column}\" IS NOT NEW.\"{column}\"")))
             .collect::<Result<Vec<_>, _>>()?
             .join(" OR ");

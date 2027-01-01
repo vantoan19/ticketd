@@ -7,6 +7,7 @@ type Lookups = {
   project: (id: string) => string | undefined;
   plan: (id: string) => string | undefined;
   source?: (id: string) => string;
+  ticketType?: (id: string) => string | undefined;
   /** What a field holds; unknown once no Project has it. */
   fieldType?: (id: string) => FieldType | undefined;
 };
@@ -55,7 +56,13 @@ export function historySentence(entry: Entry, lookups: Lookups): string {
     entry.kind,
     named(entry.from_value, entry.from_agent, entry.from_project_status),
     named(entry.to_value, entry.to_agent, entry.to_project_status),
-    lookups,
+    entry.kind === "type"
+      ? {
+          ...lookups,
+          ticketType: (id) =>
+            id === entry.from_value ? entry.from_type : entry.to_type,
+        }
+      : lookups,
   );
 }
 
@@ -81,6 +88,15 @@ export function describeChange(
         : to
           ? `Project set to ${name(to)}`
           : `Removed from project ${name(from)}`;
+    }
+    case "type": {
+      const name = (id: string) =>
+        lookups.ticketType?.(id) ?? "an unavailable type";
+      return !to
+        ? "Ticket type cleared"
+        : from
+          ? `Ticket type changed from ${name(from)} to ${name(to)}`
+          : `Ticket type set to ${name(to)}`;
     }
     case "assigned_agent":
       return from && to
@@ -215,6 +231,7 @@ export function changeSummary(changes: Entry[]): string {
     }
     if (kind === "plan") return "Plan";
     if (kind === "assigned_agent") return "Agent";
+    if (kind === "type") return "ticket type";
     if (kind.startsWith("field:"))
       return (
         changes.find((entry) => entry.kind === kind)?.field?.name ?? "field"

@@ -8,7 +8,7 @@ import { fieldWords } from "@/features/tickets/fields";
 import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
 import { TicketTagPill } from "@/features/tickets/TicketTagPill";
 import type { AssignedAgent, FieldValue } from "@/lib/api/client";
-import type { TicketTag } from "@/lib/api/ticket-tag-groups";
+import { placementNames, type PlacementType } from "./field-types";
 
 /** What a row shows for a field: a value, or the Agent. */
 export type Shown =
@@ -72,24 +72,25 @@ export function ShownValue({
   );
 }
 
-/** The ticket types a field is for, by name. */
 export function TypeNames({
-  names,
+  values,
   types,
 }: {
-  names: readonly string[];
-  types: readonly TicketTag[];
+  values: readonly string[];
+  types: readonly PlacementType[];
 }) {
   const icon =
-    names.length === 1
-      ? types.find(({ name }) => name === names[0])?.icon
+    values.length === 1
+      ? types.find(({ value }) => value === values[0])?.icon
       : null;
   const glyph = icon?.kind === "builtin" ? tagGlyphIcon(icon.glyph) : undefined;
   return (
     <>
       {glyph && <DesktopIcon name={glyph} size={14} />}
       <span className="truncate">
-        {names.length > 2 ? `${names.length} types` : names.join(", ")}
+        {values.length > 2
+          ? `${values.length} types`
+          : placementNames(values, types).join(", ")}
       </span>
     </>
   );

@@ -28,6 +28,10 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Ticket**: A unit of work describing an intended outcome, optionally linked to one Project and one Plan. A parent ticket keeps its own outcome rather than acting only as a container. _Avoid_: issue, task.
 
+**Ticket type**: What kind of work a ticket is, such as Bug or Feature. A ticket has one type or none. The type chooses the ticket's **Workflow**, the fields it shows, its **Starting description** and what Agents read about it. Types belong to the Workspace. _Avoid_: issue type, category, Type tag.
+
+**Starting description**: The text a **Ticket type** puts into the empty description of a new ticket. _Avoid_: ticket template, form.
+
 **Open Ticket**: The Ticket currently shown in the detail pane; says nothing about its status or external issue state.
 
 **Ticket status**: The name a ticket shows for its status kind. A Workspace or Project can supply that name. Otherwise the ticket shows the built-in name. Status changes never cascade automatically to related tickets.
@@ -44,7 +48,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Workspace field**: A field available across the Workspace, including on tickets without a Project. Making a Project field a Workspace field keeps its identity, options and values.
 
-**Field placement**: Where a field appears, whether it shows on cards and which ticket types offer it. A Project can change each setting independently or leave a Workspace field out while keeping its saved values.
+**Field placement**: Where a field appears, whether it shows on cards and which **Ticket types** ask for it. A Project can change each setting independently or leave a Workspace field out while keeping its saved values.
 
 **Default status**: The status a ticket gets when something names only its kind, drawn from the ticket's current workflow.
 

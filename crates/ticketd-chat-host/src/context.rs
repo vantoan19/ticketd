@@ -140,6 +140,14 @@ fn append_linked_records(text: &mut String, records: &[ChatLinkedRecord]) {
             ),
         };
     }
+    if records
+        .iter()
+        .any(|record| record.kind == ChatLinkKind::Ticket)
+    {
+        text.push_str(
+            "\nBefore working on a ticket, read its current `type_instructions` in `ticketd show` when present.\n",
+        );
+    }
     text.push_str(
         "\nLinks are context only. Keep working in the current folder and follow its instructions.\n",
     );

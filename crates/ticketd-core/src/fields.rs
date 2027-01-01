@@ -1636,15 +1636,18 @@ fn populate_field_details(
                    FROM json_each(?1)
              ),
              scoped_tickets AS MATERIALIZED (
-                 SELECT id, assigned_agent_id FROM tickets
+                 SELECT id, assigned_agent_id, type_id FROM tickets
                   WHERE project_id = ?2 AND trashed = 0
              )
              SELECT f.id,
                     COUNT(*),
                     CASE WHEN f.types = '[]' THEN 0 ELSE SUM(
                         CASE WHEN NOT EXISTS (
-                            SELECT 1 FROM ticket_tags g JOIN json_each(f.types) y
-                              ON y.value = g.tag_name WHERE g.ticket_id = t.id
+                            SELECT 1 FROM json_each(f.types) y
+                             WHERE y.value = t.type_id OR EXISTS (
+                                 SELECT 1 FROM ticket_tags g
+                                  WHERE g.ticket_id = t.id AND g.tag_name = y.value
+                             )
                         ) THEN 1 ELSE 0 END
                     ) END
                FROM scoped_tickets t
@@ -1668,8 +1671,11 @@ fn populate_field_details(
                     COUNT(*),
                     CASE WHEN f.types = '[]' THEN 0 ELSE SUM(
                         CASE WHEN NOT EXISTS (
-                            SELECT 1 FROM ticket_tags g JOIN json_each(f.types) y
-                              ON y.value = g.tag_name WHERE g.ticket_id = t.id
+                            SELECT 1 FROM json_each(f.types) y
+                             WHERE y.value = t.type_id OR EXISTS (
+                                 SELECT 1 FROM ticket_tags g
+                                  WHERE g.ticket_id = t.id AND g.tag_name = y.value
+                             )
                         ) THEN 1 ELSE 0 END
                     ) END
                FROM target_fields f
@@ -1689,8 +1695,11 @@ fn populate_field_details(
                     COUNT(*),
                     CASE WHEN f.types = '[]' THEN 0 ELSE SUM(
                         CASE WHEN NOT EXISTS (
-                            SELECT 1 FROM ticket_tags g JOIN json_each(f.types) y
-                              ON y.value = g.tag_name WHERE g.ticket_id = t.id
+                            SELECT 1 FROM json_each(f.types) y
+                             WHERE y.value = t.type_id OR EXISTS (
+                                 SELECT 1 FROM ticket_tags g
+                                  WHERE g.ticket_id = t.id AND g.tag_name = y.value
+                             )
                         ) THEN 1 ELSE 0 END
                     ) END
                FROM ticket_field_values v
@@ -1714,8 +1723,11 @@ fn populate_field_details(
                     COUNT(*),
                     CASE WHEN f.types = '[]' THEN 0 ELSE SUM(
                         CASE WHEN NOT EXISTS (
-                            SELECT 1 FROM ticket_tags g JOIN json_each(f.types) y
-                              ON y.value = g.tag_name WHERE g.ticket_id = t.id
+                            SELECT 1 FROM json_each(f.types) y
+                             WHERE y.value = t.type_id OR EXISTS (
+                                 SELECT 1 FROM ticket_tags g
+                                  WHERE g.ticket_id = t.id AND g.tag_name = y.value
+                             )
                         ) THEN 1 ELSE 0 END
                     ) END
                FROM target_fields f
@@ -2066,24 +2078,64 @@ fn valid_types(
         )?
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
+    let ticket_types = crate::workflows::setup(connection)?.ticket_types;
     let mut wanted = Vec::new();
     for given in types {
         let name = given.trim().to_lowercase();
-        if !known.contains(&name) && !kept.contains(&name) {
-            return Err(Error::TicketField(format!(
-                "'{given}' is not a ticket type; the tags of the Type group are: {}",
-                if known.is_empty() {
-                    "none".into()
-                } else {
-                    known.join(", ")
-                }
-            )));
+        if known.contains(&name) || kept.contains(&name) {
+            wanted.push(name);
+            continue;
         }
-        wanted.push(name);
+        if let Some(ticket_type) = ticket_types.iter().find(|kind| kind.id == name) {
+            wanted.push(ticket_type.id.clone());
+            continue;
+        }
+        if !ticket_types.is_empty() {
+            wanted.push(crate::workflows::resolve(connection, given)?.id);
+            continue;
+        }
+        return Err(Error::TicketField(format!(
+            "'{given}' is not a ticket type; the tags of the Type group are: {}",
+            if known.is_empty() {
+                "none".into()
+            } else {
+                known.join(", ")
+            }
+        )));
     }
     wanted.sort();
     wanted.dedup();
     Ok(serde_json::to_string(&wanted)?)
+}
+
+pub(crate) fn workspace_type_placements(
+    connection: &Connection,
+) -> Result<BTreeMap<String, Vec<String>>, Error> {
+    let mut statement = connection.prepare_cached(
+        "SELECT p.field_id, p.types FROM project_fields p
+           JOIN ticket_fields f ON p.field_id = f.id
+          WHERE p.workspace = 1 AND p.trashed = 0 AND f.type <> 'agent'",
+    )?;
+    let fields = statement.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    fields
+        .map(|row| {
+            let (id, types) = row?;
+            Ok((id, serde_json::from_str(&types)?))
+        })
+        .collect()
+}
+
+pub(crate) fn set_workspace_type_placement(
+    connection: &Connection,
+    field: &str,
+    types: &[String],
+) -> Result<(), Error> {
+    connection.prepare_cached(
+        "UPDATE project_fields SET types = ?2 WHERE workspace = 1 AND trashed = 0 AND field_id = ?1"
+    )?.execute(params![field, serde_json::to_string(types)?])?;
+    Ok(())
 }
 
 /// The position beside another field.

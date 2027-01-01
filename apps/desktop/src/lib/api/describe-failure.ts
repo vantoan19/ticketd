@@ -99,6 +99,7 @@ function plainCause(
     case "project_checkout_required":
     case "worktree_selection_required":
     case "source_repository_not_listed":
+    case "ticket_type":
       return sentence(message);
     case "damaged_upload": {
       // The core names the upload by its ID (a UUID, never user content).
@@ -271,6 +272,7 @@ function nextStep(code: ReportedFailureCode): FailureDescription["action"] {
     case "publication_unresolved":
       return "reload";
     case "cycle":
+    case "ticket_type":
     case "not_found":
     case "publication_mismatch":
     case "worktree_selection_required":

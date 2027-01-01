@@ -501,6 +501,9 @@ pub enum Error {
     /// A name that no saved Agent has, or that more than one has.
     #[error("{0}")]
     AssignedAgent(String),
+    /// An invalid ticket type, or a refused change to its setup.
+    #[error("{0}")]
+    TicketType(String),
     #[error("ticket '{0}' was changed elsewhere since it was loaded")]
     TicketChanged(String),
     #[error("document '{0}' was changed elsewhere since it was loaded")]
@@ -1002,6 +1005,12 @@ pub struct Ticket {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assigned_agent: Option<AssignedAgent>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket_type: Option<TicketTypeRef>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub type_instructions: Option<String>,
     /// The values of its fields, left out when it has none.
     #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1096,6 +1105,14 @@ pub struct TicketPatch {
         deserialize_with = "deserialize_project_patch"
     )]
     pub expected_assigned_agent: Option<Option<String>>,
+    /// A ticket type by name or ID; null clears it.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_project_patch"
+    )]
+    pub ticket_type: Option<Option<String>>,
     #[cfg_attr(
         feature = "desktop-bindings",
         ts(
@@ -1149,6 +1166,8 @@ struct PatchInput {
     assigned_agent: Option<Option<String>>,
     #[serde(default, deserialize_with = "deserialize_project_patch")]
     expected_assigned_agent: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_project_patch")]
+    ticket_type: Option<Option<String>>,
     #[serde(default)]
     fields: std::collections::BTreeMap<String, serde_json::Value>,
     #[serde(default)]
@@ -1188,6 +1207,7 @@ impl TryFrom<PatchInput> for TicketPatch {
             expected_project_status: input.expected_project_status,
             assigned_agent: input.assigned_agent,
             expected_assigned_agent: input.expected_assigned_agent,
+            ticket_type: input.ticket_type,
             fields: input.fields,
             expected_fields: input.expected_fields,
             editing_agent: input.editing_agent,
@@ -2227,6 +2247,8 @@ fn ticket_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Ticket> {
         })?,
         project_status: None,
         assigned_agent: None,
+        ticket_type: None,
+        type_instructions: None,
         fields: Vec::new(),
         status_history_number: None,
         body: row.get(4)?,
@@ -2254,6 +2276,12 @@ use migration_guard::MigrationGuard;
 pub use migration_guard::test_workspace_env;
 mod ticket_change;
 pub use ticket_change::{PlanTicketMove, SendBackOutcome, TicketChange};
+mod workflows;
+pub use workflows::{
+    AppliedSetup, ChangeTicketsRequest, ChangedTickets, SetupAnswer, SetupChange, SetupPreview,
+    SetupRequest, SetupUndone, TicketType, TicketTypeRef, TypeEntries, UndoneTickets,
+    WorkflowCounts, WorkflowSetup,
+};
 
 /// Isolated home directory for `perf-lab` builds (`TICKETD_PERF_HOME`), returning
 /// `None` if unset or blank.

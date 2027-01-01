@@ -132,6 +132,25 @@ handle or ID, and `--clear-assigned-agent` removes it. JSON writes take
 with the Agent's name and whether it is still available. Assigning starts no
 work by itself: `--agent` still names who makes the change.
 
+## Ticket types
+
+```sh
+ticketd types
+ticketd types show Bug
+ticketd create "Fix the sign-in error" --type Bug
+ticketd change T-KQ1 --type Bug
+ticketd change T-KQ1 --clear-type
+```
+
+Choose a Workspace ticket type by name or ID. Add and edit definitions in
+Settings → Ticket types. A type may supply the starting description and default
+Agent on creation. Assigning an Agent starts no work. An unknown type name lists
+the choices.
+
+Before working on a typed ticket, read `type_instructions` from
+`ticketd show T-KQ1`. The JSON also includes `ticket_type` when the ticket has
+one. For plain text, use `ticketd show T-KQ1 --text`.
+
 ## Workspace and Project statuses
 
 The Workspace owns the named statuses of tickets without a Project and Projects
@@ -219,10 +238,12 @@ In `write` and `batch` JSON, `"fields": {"Budget": 1200, "Publish date": null}`
 sets and empties values by field name or ID, and `expected_fields` of the same
 shape refuses a change based on older values. A date is a calendar day as
 `YYYY-MM-DD`, a link is `http`, `https` or `ticketd://`, a number has at most 15
-significant digits, and a checkbox takes `true` or `false`. `--types` names tags
-of the Type group; it says where the app offers the field and never blocks a
-value. A value stays when the ticket's type or Project changes. `delete` prints
-how many tickets use the field, keeps their values and `restore` brings them back.
+significant digits, and a checkbox takes `true` or `false`. For `--types`, use a
+ticket type name or ID. Existing tags of the Type group also work. If a tag and
+a type share a name, use the type's ID. This choice controls where the app
+offers the field. A value stays when the ticket's type or Project changes.
+`delete` prints how many tickets use the field and keeps their values.
+`restore` brings them back.
 A choice takes an option's name or ID. Repeat `--field` once per option of a
 multiple choice; in JSON give a list. Output has `{id, name, color}`. Projects
 that use one field share its options: add it to another project by leaving out

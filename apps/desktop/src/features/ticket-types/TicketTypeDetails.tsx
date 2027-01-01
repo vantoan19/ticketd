@@ -1,0 +1,414 @@
+import { useId, useRef, useState } from "react";
+import { RadioGroup } from "radix-ui";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { FailureAlert } from "@/components/ui/failure-alert";
+import { IconButton } from "@/components/ui/icon-button";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+import { Tooltip } from "@/components/ui/tooltip";
+import { agentsRead } from "@/features/agents/reads";
+import { LazyMarkdownEditor } from "@/features/markdown/LazyMarkdownEditor";
+import { Ellipsis, Layers, Trash2, Workflow } from "@/features/settings/icons";
+import { SettingsDrillIn } from "@/features/settings/layout/SettingsDrillIn";
+import {
+  SettingsList,
+  SettingsRow,
+} from "@/features/settings/layout/SettingsList";
+import { SettingsSection } from "@/features/settings/layout/SettingsSection";
+import { TagIconPicker } from "@/features/settings/tags/TagIconPicker";
+import { FIELD_ICONS } from "@/features/tickets/field-look";
+import { projectFieldsRead } from "@/features/workflow/fields-read";
+import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
+import { ticketTagColors } from "@/lib/api/ticket-tag-groups";
+import type { TicketType, TypeEntries } from "@/lib/api/ticket-types";
+import { useRead } from "@/lib/workspace-reads";
+
+type Save = (entries: TypeEntries) => Promise<void>;
+const noDefault = "none";
+
+function useSaveAction<T>(save: (value: T) => Promise<void>) {
+  const pending = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [failure, setFailure] = useState<FailureDescription | null>(null);
+  async function commit(value: T) {
+    if (pending.current) return false;
+    pending.current = true;
+    setSaving(true);
+    setFailure(null);
+    try {
+      await save(value);
+      return true;
+    } catch (reason) {
+      setFailure(describeFailure(reason, "save the ticket type"));
+      return false;
+    } finally {
+      pending.current = false;
+      setSaving(false);
+    }
+  }
+  return { commit, saving, failure };
+}
+
+function TypeText({
+  label,
+  caption,
+  value,
+  kind = "short",
+  required = false,
+  onSave,
+}: {
+  label: string;
+  caption?: string;
+  value: string;
+  kind?: "short" | "instructions" | "markdown";
+  required?: boolean;
+  onSave: (text: string) => Promise<void>;
+}) {
+  const id = useId();
+  const [draft, setDraft] = useState<string | null>(null);
+  const [pendingMarkdown, setPendingMarkdown] = useState(false);
+  const { commit, saving, failure } = useSaveAction(onSave);
+  const input = draft ?? value;
+  const text = kind === "short" ? input.trim() : input;
+  const changed = text !== value;
+  const valid = !required || !!text;
+  const save = async () => {
+    if (!valid) return;
+    if (!changed || (await commit(text))) {
+      setDraft((current) => (current === draft ? null : current));
+    }
+  };
+  const textField = {
+    id,
+    value: input,
+    required,
+    "aria-invalid": !valid || undefined,
+    onChange: (
+      event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
+    ) => setDraft(event.target.value),
+    onBlur: () => {
+      if (changed) void save();
+    },
+  };
+
+  return (
+    <SettingsRow
+      variant="stacked"
+      title={kind === "markdown" ? label : <label htmlFor={id}>{label}</label>}
+      description={caption}
+    >
+      {kind === "markdown" ? (
+        <LazyMarkdownEditor
+          label={label}
+          value={input}
+          onChange={setDraft}
+          onPendingChange={setPendingMarkdown}
+          chrome="compact"
+          showAttachmentButton={false}
+          placeholder="Write a starting description…"
+          contentClassName="min-h-32"
+        />
+      ) : kind === "instructions" ? (
+        <Textarea {...textField} rows={4} />
+      ) : (
+        <Input
+          {...textField}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              void save();
+            }
+          }}
+        />
+      )}
+      {(failure || (kind === "markdown" && (changed || pendingMarkdown))) && (
+        <div className="mt-2 flex justify-end">
+          <Button
+            size="sm"
+            busy={saving}
+            disabled={!valid || pendingMarkdown}
+            onClick={() => void save()}
+          >
+            Save changes
+          </Button>
+        </div>
+      )}
+      {failure && <FailureAlert failure={failure} size="compact" />}
+    </SettingsRow>
+  );
+}
+
+export function TicketTypeDetails({
+  type,
+  onBack,
+  onDelete,
+  onSave,
+  onSaveFields,
+  onOpenWorkflow,
+}: {
+  type: TicketType;
+  onBack: () => void;
+  onDelete: () => void;
+  onSave: Save;
+  onSaveFields: (ids: string[]) => Promise<void>;
+  onOpenWorkflow?: () => void;
+}) {
+  const agents = useRead(agentsRead, null);
+  const look = useSaveAction(onSave);
+  const fields = useRead(projectFieldsRead, null);
+  const placements = useSaveAction(onSaveFields);
+  const selectedFields =
+    fields.value
+      ?.filter((field) => field.types.includes(type.id))
+      .map(({ id }) => id) ?? [];
+
+  const defaultAgent = useSaveAction(onSave);
+  const icon = type.icon
+    ? { kind: "builtin" as const, glyph: type.icon }
+    : null;
+  const missingAgent =
+    type.agent_id &&
+    agents.value &&
+    !agents.value.some(({ id }) => id === type.agent_id);
+
+  return (
+    <SettingsDrillIn
+      parent="ticket-types"
+      icon={Layers}
+      label={type.name}
+      lede={type.about}
+      iconContent={
+        <TagChoiceIcon
+          color={type.color}
+          icon={icon}
+          size="tile"
+          glyphSize={20}
+        />
+      }
+      scrollTitleIntoView
+      onBack={onBack}
+      endSlot={
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <IconButton label={`More for ${type.name}`} size="sm">
+              <Ellipsis />
+            </IconButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem variant="destructive" onSelect={onDelete}>
+              <Trash2 />
+              Delete type…
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      }
+    >
+      <SettingsSection title="Workflow">
+        <SettingsList>
+          <SettingsRow
+            leading={<Workflow />}
+            title="Workspace workflow"
+            description="Tickets still follow the statuses set for their Project or Workspace."
+            {...(onOpenWorkflow && {
+              onOpen: onOpenWorkflow,
+              openLabel: "Open Workflow",
+              openText: "Open",
+            })}
+          />
+        </SettingsList>
+      </SettingsSection>
+
+      <SettingsSection title={`New ${type.name} tickets`}>
+        <SettingsList>
+          <TypeText
+            label="Description starts with"
+            caption={`Fills in when you choose ${type.name} in New ticket. You can still write anything.`}
+            kind="markdown"
+            value={type.description}
+            onSave={(description) => onSave({ description })}
+          />
+        </SettingsList>
+      </SettingsSection>
+
+      <SettingsSection title="Fields it asks for">
+        {fields.failure && (
+          <FailureAlert
+            failure={fields.failure}
+            onRetry={() => void fields.retry()}
+            size="compact"
+          />
+        )}
+        {placements.failure && (
+          <FailureAlert failure={placements.failure} size="compact" />
+        )}
+        {fields.value &&
+          (fields.value.length ? (
+            <SettingsList>
+              {fields.value.map((field) => (
+                <SettingsRow
+                  key={field.id}
+                  tight
+                  title={field.name}
+                  leading={<DesktopIcon name={FIELD_ICONS[field.type]} />}
+                  trailing={
+                    <Switch
+                      size="compact"
+                      aria-label={`${type.name} has ${field.name}`}
+                      checked={selectedFields.includes(field.id)}
+                      disabled={placements.saving}
+                      onCheckedChange={(checked) => {
+                        const next = checked
+                          ? [...selectedFields, field.id]
+                          : selectedFields.filter((id) => id !== field.id);
+                        void placements.commit(next);
+                      }}
+                    />
+                  }
+                />
+              ))}
+            </SettingsList>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              There are no Workspace fields to choose.
+            </p>
+          ))}
+      </SettingsSection>
+
+      <SettingsSection title="Agents">
+        <SettingsList>
+          <SettingsRow
+            title="Default Agent"
+            description={`Assign an Agent to new ${type.name} tickets.`}
+            trailing={
+              <Select
+                value={type.agent_id ?? noDefault}
+                disabled={!agents.value || defaultAgent.saving}
+                onValueChange={(id) =>
+                  void defaultAgent.commit({
+                    agent_id: id === noDefault ? null : id,
+                  })
+                }
+              >
+                <SelectTrigger aria-label="Default Agent" size="sm">
+                  <SelectValue placeholder="No default Agent" />
+                </SelectTrigger>
+                <SelectContent align="end">
+                  <SelectItem value={noDefault}>No default Agent</SelectItem>
+                  {missingAgent && type.agent_id && (
+                    <SelectItem value={type.agent_id} disabled>
+                      Agent unavailable
+                    </SelectItem>
+                  )}
+                  {agents.value?.map((agent) => (
+                    <SelectItem value={agent.id} key={agent.id}>
+                      {agent.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            }
+          />
+          {agents.failure && (
+            <FailureAlert
+              failure={agents.failure}
+              onRetry={() => void agents.retry()}
+              size="compact"
+            />
+          )}
+          {defaultAgent.failure && (
+            <FailureAlert failure={defaultAgent.failure} size="compact" />
+          )}
+          <TypeText
+            label="How to work on it, and what to show you"
+            caption={`Every Agent reads this before it works on ${type.name} tickets or checks them.`}
+            kind="instructions"
+            value={type.instructions}
+            onSave={(instructions) => onSave({ instructions })}
+          />
+        </SettingsList>
+      </SettingsSection>
+
+      <SettingsSection title="Name and icon">
+        <SettingsList>
+          <TypeText
+            label="Name"
+            required
+            value={type.name}
+            onSave={(name) => onSave({ name })}
+          />
+          <SettingsRow
+            title="Icon"
+            trailing={
+              <TagIconPicker
+                tag={{ color: type.color, icon }}
+                disabled={false}
+                busy={look.saving}
+                onPick={(glyph) => void look.commit({ icon: glyph ?? "" })}
+              />
+            }
+          />
+          <SettingsRow
+            title="Color"
+            trailing={
+              <RadioGroup.Root
+                aria-label="Color"
+                aria-disabled={look.saving || undefined}
+                value={type.color}
+                onValueChange={(value) => {
+                  const color = ticketTagColors.find(
+                    (option) => option === value,
+                  );
+                  if (color) void look.commit({ color });
+                }}
+                className="flex flex-wrap gap-1"
+              >
+                {ticketTagColors.map((color) => {
+                  const label = color.charAt(0).toUpperCase() + color.slice(1);
+                  return (
+                    <Tooltip key={color} content={label}>
+                      <RadioGroup.Item
+                        value={color}
+                        onFocus={(event) => event.preventDefault()}
+                        aria-label={label}
+                        className="grid size-7 shrink-0 place-items-center rounded-full data-[state=checked]:inset-ring-2 data-[state=checked]:inset-ring-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                      >
+                        <TagChoiceIcon color={color} size="swatch" />
+                      </RadioGroup.Item>
+                    </Tooltip>
+                  );
+                })}
+              </RadioGroup.Root>
+            }
+          />
+          {look.failure && (
+            <FailureAlert failure={look.failure} size="compact" />
+          )}
+          <TypeText
+            label="Description"
+            value={type.about}
+            onSave={(about) => onSave({ about })}
+          />
+        </SettingsList>
+      </SettingsSection>
+    </SettingsDrillIn>
+  );
+}
