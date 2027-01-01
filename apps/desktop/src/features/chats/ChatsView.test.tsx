@@ -10879,13 +10879,14 @@ test("a lone completed browser Step keeps its words and reveals the original too
 test("a Chats row shows current plan work and samples newer Step words after 15 seconds", async () => {
   const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
   const chatId = "current-list-work";
-  const plan = inTurn({
+  const plan: TranscriptItem = {
     id: "plan",
     at,
+    turn_id: "t1",
     kind: "plan",
     state: "running",
     steps: [{ text: "Check checkout", status: "in_progress" }],
-  });
+  };
   const client = await open(
     one({ id: chatId, title: "Checkout", activity: "working" }, [
       youSaid,
@@ -10905,8 +10906,6 @@ test("a Chats row shows current plan work and samples newer Step words after 15 
   await act(async () => {
     client.push(chatId, {
       ...plan,
-      kind: "plan",
-      state: "running",
       steps: [{ text: "Check checkout", status: "completed" }],
     });
   });

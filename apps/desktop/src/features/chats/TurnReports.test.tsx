@@ -937,7 +937,7 @@ test("expands edit inline diff sub-cards with typographic minus and single-row w
     within(detailRegion).queryByRole("button", { name: "Open src/storage.rs" }),
   ).toBeNull();
 
-  const webStep = screen.getByRole("button", { name: /Searched/ });
+  const webStep = screen.getByRole("button", { name: /^Searched the web/ });
   fireEvent.click(webStep);
   const pills = document.querySelectorAll(".web-source-pill");
   expect(pills).toHaveLength(2);
@@ -1015,7 +1015,7 @@ test("turn actions bar offers Copy, Save as Document, and Quote alongside the ti
   }
 });
 
-test("context-injection-only turn omits empty Worked fold in standard density and reveals it in verbose", async () => {
+test("a lone context Step is hidden in standard density and shown directly in verbose", async () => {
   setTranscriptDetail("standard");
   try {
     await open({
@@ -1039,10 +1039,13 @@ test("context-injection-only turn omits empty Worked fold in standard density an
         { ...reply, turn_id: "turn-1" },
       ],
     });
+    const context = { name: "Injected workspace context" };
+    expect(screen.queryByRole("button", context)).toBeNull();
     expect(screen.queryByRole("button", { name: /Worked/ })).toBeNull();
 
     act(() => setTranscriptDetail("verbose"));
-    expect(screen.getByRole("button", { name: /Worked/ })).toBeTruthy();
+    expect(screen.getByRole("button", context)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Worked/ })).toBeNull();
   } finally {
     setTranscriptDetail("standard");
   }
