@@ -192,13 +192,13 @@ impl SessionPictures {
                     if input["media_type"] != "image/png" {
                         return None;
                     }
-                    let (png, thumbnail, width, height) = decode(data)?;
+                    let decoded = decode(data)?;
                     let entry = Entry {
                         session: self.session,
                         chat_id: self.chat_id.clone(),
                         id: id.clone(),
-                        png,
-                        thumbnail,
+                        png: decoded.png,
+                        thumbnail: decoded.thumbnail,
                     };
                     let mut cache = self
                         .pictures
@@ -213,7 +213,7 @@ impl SessionPictures {
                     }
                     cache.items.push_back(entry);
                     cache.bytes += bytes;
-                    Some((width, height))
+                    Some(decoded.dimensions)
                 });
                 StepPicture {
                     id,
@@ -227,7 +227,13 @@ impl SessionPictures {
     }
 }
 
-fn decode(data: &str) -> Option<(Vec<u8>, Option<Vec<u8>>, u32, u32)> {
+struct DecodedPicture {
+    png: Vec<u8>,
+    thumbnail: Option<Vec<u8>>,
+    dimensions: (u32, u32),
+}
+
+fn decode(data: &str) -> Option<DecodedPicture> {
     let png = STANDARD.decode(data).ok()?;
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_DIMENSION);
@@ -249,7 +255,11 @@ fn decode(data: &str) -> Option<(Vec<u8>, Option<Vec<u8>>, u32, u32)> {
     } else {
         None
     };
-    Some((png, thumbnail, width, height))
+    Some(DecodedPicture {
+        png,
+        thumbnail,
+        dimensions: (width, height),
+    })
 }
 
 #[cfg(test)]
