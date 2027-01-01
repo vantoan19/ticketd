@@ -798,7 +798,15 @@ export function useArtifactDiscussions({
       open={openCount}
       looking={closed || timeLine}
       changed={list.reloadKey}
-      onClose={found.close}
+      onClose={() => {
+        const field = fieldPlace?.querySelector("textarea");
+        if (field && !field.disabled) {
+          field.focus({ preventScroll: true });
+          found.hide();
+        } else {
+          found.close();
+        }
+      }}
       showVersion={(toVersion) => {
         if (narrow) found.close();
         onOpenVersion(view.id, toVersion);
