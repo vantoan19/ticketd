@@ -1377,7 +1377,8 @@ export const StepRow = memo(function StepRow({
   seen?: string | undefined;
 }) {
   const [manuallyOpen, setOpen] = useState(check?.failed ?? false);
-  const activeMatch = useContext(ChatSearchContext)?.active;
+  const search = useContext(ChatSearchContext);
+  const activeMatch = search?.active;
   const source = step.sourceKeys?.[0];
   const toolNameMatch =
     !check &&
@@ -1385,11 +1386,19 @@ export const StepRow = memo(function StepRow({
     activeMatch?.anchor === STEP_TOOL_SEARCH_PREFIX + source
       ? activeMatch
       : undefined;
-  const [dismissedMatch, setDismissedMatch] = useState<ChatSearchMatch>();
-  if (dismissedMatch && dismissedMatch !== toolNameMatch) {
-    setDismissedMatch(undefined);
+  const matchKey = toolNameMatch
+    ? JSON.stringify([
+        search?.query,
+        toolNameMatch.anchor,
+        toolNameMatch.occurrence,
+      ])
+    : undefined;
+  const [dismissedMatchKey, setDismissedMatchKey] = useState<string>();
+  if (dismissedMatchKey && dismissedMatchKey !== matchKey) {
+    setDismissedMatchKey(undefined);
   }
-  const open = manuallyOpen || Boolean(toolNameMatch && !dismissedMatch);
+  const open =
+    manuallyOpen || Boolean(matchKey && matchKey !== dismissedMatchKey);
   const reading = useReading();
   const id = useId();
   const described = useId();
@@ -1618,7 +1627,7 @@ export const StepRow = memo(function StepRow({
       onClick={(event) => {
         reading.keep(event.currentTarget, open ? undefined : id);
         setOpen(!open);
-        setDismissedMatch(open ? toolNameMatch : undefined);
+        setDismissedMatchKey(open ? matchKey : undefined);
       }}
     >
       {line}
