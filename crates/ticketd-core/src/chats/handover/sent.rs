@@ -3,7 +3,7 @@
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 
-use super::{BriefSource, ChatHandover, HandoverReview};
+use super::{BriefSource, ChatHandover, HandoverAccessSnapshot, HandoverReview};
 use crate::{Error, Workspace};
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -81,19 +81,32 @@ impl Workspace {
 
     /// What was sent with the handover's message. Empty before it is claimed.
     pub fn chat_handover_sent(&self, handover_id: &str) -> Result<Vec<HandoverSent>, Error> {
+        self.chat_handover_sent_details(handover_id)
+            .map(|(sections, _)| sections)
+    }
+
+    /// Reads the excerpts and the access list recorded at Send. Older handoffs may
+    /// have an excerpt list without a snapshot.
+    pub fn chat_handover_sent_details(
+        &self,
+        handover_id: &str,
+    ) -> Result<(Vec<HandoverSent>, Option<HandoverAccessSnapshot>), Error> {
         crate::read_scope::run(&self.connection, |connection| {
-            let listed: Option<String> = connection
+            let (listed, access): (Option<String>, Option<String>) = connection
                 .query_row(
-                    "SELECT listed FROM chat_handovers WHERE id = ?1",
+                    "SELECT listed, access_snapshot FROM chat_handovers WHERE id = ?1",
                     [handover_id],
-                    |row| row.get(0),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?
-                .flatten();
-            Ok(match listed {
-                Some(listed) => serde_json::from_str(&listed)?,
-                None => Vec::new(),
-            })
+                .unwrap_or_default();
+            Ok((
+                listed
+                    .map(|json| serde_json::from_str(&json))
+                    .transpose()?
+                    .unwrap_or_default(),
+                access.map(|json| serde_json::from_str(&json)).transpose()?,
+            ))
         })
     }
 }

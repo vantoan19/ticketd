@@ -174,9 +174,19 @@ async fn a_sent_handoff_shows_its_message_and_files_and_comes_back_for_edit() {
         left_out: Vec::new(),
         edits: Vec::new(),
     };
-    let handover = f.chats.send_handover(send()).await.unwrap();
+    let handover = f
+        .chats
+        .send_handover(send(), Default::default())
+        .await
+        .unwrap();
     // The same press again is answered with what was saved.
-    assert_eq!(f.chats.send_handover(send()).await.unwrap(), handover);
+    assert_eq!(
+        f.chats
+            .send_handover(send(), Default::default())
+            .await
+            .unwrap(),
+        handover
+    );
     f.chats
         .send(&id, "and the docs", SendMode::Queue)
         .await

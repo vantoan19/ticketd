@@ -33,7 +33,10 @@ mod send;
 mod sent;
 mod settle;
 
-pub use access::{HandoverAccess, HandoverFolder, HandoverService, HandoverWorktree};
+pub use access::{
+    HandoverAccess, HandoverAccessSnapshot, HandoverDesktopAccess, HandoverFolder, HandoverService,
+    HandoverServiceState, HandoverServiceView, HandoverTerminal, HandoverWorktree,
+};
 pub use brief::{
     BriefEdit, BriefKind, BriefOmission, BriefRoom, BriefSection, BriefSource, HandoverBrief,
     LeftOut,
@@ -53,18 +56,19 @@ pub(crate) use settle::{Evidence, settle_opening};
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
-    migrations: &[Migration {
-        id: "chats.handover",
-        requires: &["chats.dismiss-turn-attention"],
-        apply: |tx| {
-            crate::format::add_column_if_missing(
-                tx,
-                "chats",
-                "binding",
-                "INTEGER NOT NULL DEFAULT 0",
-            )?;
-            tx.execute_batch(
-                "CREATE TABLE chat_handovers (
+    migrations: &[
+        Migration {
+            id: "chats.handover",
+            requires: &["chats.dismiss-turn-attention"],
+            apply: |tx| {
+                crate::format::add_column_if_missing(
+                    tx,
+                    "chats",
+                    "binding",
+                    "INTEGER NOT NULL DEFAULT 0",
+                )?;
+                tx.execute_batch(
+                    "CREATE TABLE chat_handovers (
                     id TEXT NOT NULL PRIMARY KEY,
                     chat_id TEXT NOT NULL,
                     request_id TEXT NOT NULL UNIQUE,
@@ -152,33 +156,47 @@ pub(crate) const STORAGE: Storage = Storage {
                 CREATE INDEX chat_handover_files_handover
                     ON chat_handover_files(handover_id, position);
                 CREATE INDEX chat_handover_files_chat ON chat_handover_files(chat_id);",
-            )?;
-            Ok(())
+                )?;
+                Ok(())
+            },
+            tables: &[
+                Table::omitted(
+                    "chat_handovers",
+                    "device-local authority to change who does a Chat's work",
+                    Unchanged,
+                ),
+                Table::omitted(
+                    "chat_handover_briefs",
+                    "what the person changed in a pending change of who does a Chat's work",
+                    Unchanged,
+                ),
+                Table::omitted(
+                    "chat_handover_files",
+                    "device-local: files of the message waiting for the next Agent",
+                    Unchanged,
+                ),
+                Table::omitted(
+                    "chat_held_messages",
+                    "device-local: whom a waiting message was written for",
+                    Unchanged,
+                ),
+                super::CHATS_WITH_BINDING_TABLE,
+            ],
         },
-        tables: &[
-            Table::omitted(
-                "chat_handovers",
-                "device-local authority to change who does a Chat's work",
-                Unchanged,
-            ),
-            Table::omitted(
-                "chat_handover_briefs",
-                "what the person changed in a pending change of who does a Chat's work",
-                Unchanged,
-            ),
-            Table::omitted(
-                "chat_handover_files",
-                "device-local: files of the message waiting for the next Agent",
-                Unchanged,
-            ),
-            Table::omitted(
-                "chat_held_messages",
-                "device-local: whom a waiting message was written for",
-                Unchanged,
-            ),
-            super::CHATS_WITH_BINDING_TABLE,
-        ],
-    }],
+        Migration {
+            id: "chats.handover-access-history",
+            requires: &["chats.handover"],
+            apply: |tx| {
+                crate::format::add_column_if_missing(
+                    tx,
+                    "chat_handovers",
+                    "access_snapshot",
+                    "TEXT",
+                )
+            },
+            tables: &[],
+        },
+    ],
 };
 
 /// Where a handover stands. The last three are settled.
@@ -749,17 +767,17 @@ impl Workspace {
         let chat_id = request.chat_id.as_str();
         let to = &request.to;
         if let Some(saved) = read_one(connection, "request_id = ?1", [&request.request_id])? {
+            let picked: Option<String> = connection.query_row(
+                "SELECT picked FROM chat_handovers WHERE id = ?1",
+                [&saved.id],
+                |row| row.get(0),
+            )?;
+            let picked: Option<HandoverTo> = picked
+                .map(|picked| serde_json::from_str(&picked))
+                .transpose()?;
             let same = saved.chat_id == request.chat_id
                 && saved.timing == request.timing
-                && saved.to.agent_id == to.agent_id
-                && to
-                    .harness
-                    .as_ref()
-                    .is_none_or(|harness| *harness == saved.to.harness)
-                && saved.to.account_id == to.account_id
-                && saved.to.model == to.model
-                && saved.to.effort == to.effort
-                && saved.to.permission == to.permission
+                && picked.as_ref().is_some_and(|picked| picked == to)
                 && agreed_restart(connection, &saved.id)? == request.cancel_restart;
             return if same {
                 Ok(saved)

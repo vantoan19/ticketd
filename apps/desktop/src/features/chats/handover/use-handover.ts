@@ -261,8 +261,8 @@ export function useHandoverChoices(
 }
 
 /**
- * What the picked one would get. Read when the pick or an edit changes, and when
- * `signal` does (the Chat, a link, a tool choice, a terminal): never on a key.
+ * What the picked one would get. The draft words select matching memories, so
+ * a change reads again after typing pauses.
  */
 export function useHandoverPreview(
   chatId: string,
@@ -274,6 +274,8 @@ export function useHandoverPreview(
   const [read, setRead] = useState<{
     chatId: string;
     to: string;
+    signal: unknown;
+    refreshing?: boolean;
     preview?: HandoverPreview;
     failure?: unknown;
   }>();
@@ -288,21 +290,19 @@ export function useHandoverPreview(
     const draft = draftOf(client, chat_id);
     let current = true;
     let later: number | undefined;
-    /** The words of the last reading, and the room it found. */
-    let read = "";
-    let room: HandoverPreview["room"] | undefined;
+    let revision = 0;
     const ask = () => {
       // The words are read as they are now.
       const { text } = draft.snapshot();
-      read = text;
+      const askedRevision = revision;
       void client.previewHandover?.({ chat_id, to, edits, text }).then(
         (preview) => {
-          if (!current) return;
-          room = preview.room;
-          setRead({ chatId: chat_id, to: key, preview });
+          if (!current || revision !== askedRevision) return;
+          setRead({ chatId: chat_id, to: key, signal, preview });
         },
         (failure: unknown) => {
-          if (current) setRead({ chatId: chat_id, to: key, failure });
+          if (current && revision === askedRevision)
+            setRead({ chatId: chat_id, to: key, signal, failure });
         },
       );
     };
@@ -312,18 +312,18 @@ export function useHandoverPreview(
     };
     // Somebody new is read at once; typing into a part waits for a pause.
     soon(edits.some((each) => each.action === "text") ? 300 : 0);
-    // Typing a message asks nothing, unless the words decide whether it fits:
-    // too long as last read, or grown past what was left.
     let typed = draft.snapshot().text;
     const stop = draft.subscribe(() => {
       const { text } = draft.snapshot();
       if (text === typed) return;
       typed = text;
-      if (
-        room &&
-        (room.over || room.used - read.length + text.length > room.limit)
-      )
-        soon(300);
+      revision += 1;
+      setRead((last) =>
+        last?.chatId === chat_id && last.to === key && !last.refreshing
+          ? { ...last, refreshing: true }
+          : last,
+      );
+      soon(300);
     });
     return () => {
       current = false;
@@ -337,5 +337,9 @@ export function useHandoverPreview(
   return {
     preview: own ? read.preview : undefined,
     failure: own ? read.failure : undefined,
+    refreshing: Boolean(
+      client.previewHandover &&
+      (!own || read.refreshing || read.signal !== signal),
+    ),
   };
 }

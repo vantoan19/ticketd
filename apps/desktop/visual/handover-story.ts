@@ -577,15 +577,18 @@ const other = (
   ],
 });
 
-export function client(main: MockChat) {
+export function client(main: MockChat, signedOut?: string) {
   return createMockChatClient({
     now: new Date().toISOString(),
     options: OPTIONS,
     harnesses: [
-      { id: "claude-code", name: "Claude Code", status: "ready" },
-      { id: "codex", name: "Codex", status: "ready" },
-      { id: "antigravity", name: "Antigravity", status: "ready" },
-    ],
+      { id: "claude-code", name: "Claude Code" },
+      { id: "codex", name: "Codex" },
+      { id: "antigravity", name: "Antigravity" },
+    ].map((harness) => ({
+      ...harness,
+      status: harness.id === signedOut ? "not_signed_in" : "ready",
+    })),
     chats: [
       main,
       other(

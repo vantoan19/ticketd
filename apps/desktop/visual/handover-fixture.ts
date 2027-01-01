@@ -522,7 +522,10 @@ const main: MockChat = {
   }),
 };
 
-const mock = story.client(main);
+const mock = story.client(
+  main,
+  scene.waiting?.waits?.why === "sign_in" ? to.harness.id : undefined,
+);
 const from = taken;
 const pick = scene.pick;
 
@@ -694,27 +697,30 @@ mock.previewHandover = async (input) => {
     access: story.access(),
   });
 };
-mock.handoverSent = async () => [
-  ...story.excerpts(false, false).map((one) => ({
-    id: one.id,
-    label: one.title,
-    text: one.body,
-    source:
-      one.kind === "result" || one.kind === "effect"
-        ? `Recorded ${clock(one.at!)}`
-        : `${one.author ?? "You"}, ${clock(one.at!)}`,
-  })),
-  {
-    id: "records",
-    label: "Linked records",
-    text: "T-CK42, Safer checkout, Payment rules",
-  },
-  ...story.always(party("reviewer")).map((one) => ({
-    id: one.id,
-    label: one.title,
-    text: one.body,
-  })),
-];
+mock.handoverSent = async () => ({
+  access: story.access(),
+  sections: [
+    ...story.excerpts(false, false).map((one) => ({
+      id: one.id,
+      label: one.title,
+      text: one.body,
+      source:
+        one.kind === "result" || one.kind === "effect"
+          ? `Recorded ${clock(one.at!)}`
+          : `${one.author ?? "You"}, ${clock(one.at!)}`,
+    })),
+    {
+      id: "records",
+      label: "Linked records",
+      text: "T-CK42, Safer checkout, Payment rules",
+    },
+    ...story.always(party("reviewer")).map((one) => ({
+      id: one.id,
+      label: one.title,
+      text: one.body,
+    })),
+  ],
+});
 
 function clock(time: string) {
   return new Date(time).toLocaleTimeString("en-GB", {

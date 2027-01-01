@@ -2,6 +2,7 @@
 import {
   useEffect,
   useRef,
+  useState,
   useSyncExternalStore,
   type ReactNode,
   type RefObject,
@@ -22,6 +23,10 @@ import type { ChatAttachmentInput } from "@/features/chats/composer-attachments"
 import type { ComposerDraft } from "@/features/chats/drafts";
 import type { HandoverPreviewSection } from "@/features/chats/handover/commands";
 import { destinationChat } from "@/features/chats/handover/destination-chat";
+import {
+  useHarnessStore,
+  useHarnessTarget,
+} from "@/features/chats/harness-store";
 import { Gets } from "@/features/chats/handover/Gets";
 import type { HandoverParty } from "@/features/chats/handover/party";
 import {
@@ -46,6 +51,7 @@ import {
 import { useHarnessModels } from "@/features/chats/handover/use-harness-models";
 import { turnRuns, type ComposerControls } from "@/features/chats/model";
 import type { AgentChoice } from "@/features/chats/recipient";
+import { subscribeAnyOwnerTerminals } from "@/features/tabs/terminal/use-owner-terminals";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 
@@ -109,14 +115,45 @@ export function useChatHandover({
   }, [pickedTo, messageBox]);
 
   const workspace = useWorkspaceChange();
-  const { preview, failure } = useHandoverPreview(
+  const [terminalRevision, setTerminalRevision] = useState(0);
+  const picking = Boolean(pick);
+  useEffect(() => {
+    if (!picking) return;
+    return subscribeAnyOwnerTerminals((owner) => {
+      if (
+        (owner.kind === "chat" && owner.id === id) ||
+        chat.links.some(
+          (link) => link.kind === owner.kind && link.id === owner.id,
+        )
+      )
+        setTerminalRevision((revision) => revision + 1);
+    });
+  }, [chat.links, id, picking]);
+  const { preview, failure, refreshing } = useHandoverPreview(
     id,
     pick,
-    `${workspace} ${running} ${JSON.stringify(chat.links)}`,
+    `${workspace} ${terminalRevision} ${running} ${JSON.stringify(chat.links)}`,
   );
 
   const to: HandoverParty | undefined = held?.to ?? pick?.to;
   const options = useHarnessModels(to ? [to.harness.id] : []);
+  const signInHarness =
+    held?.waits?.why === "sign_in" && held.to.harness.id !== "codex"
+      ? held.to.harness.id
+      : undefined;
+  const harnessStore = useHarnessStore();
+  const readiness = useHarnessTarget(signInHarness);
+  useEffect(() => {
+    if (signInHarness)
+      void harnessStore
+        .refreshTarget(signInHarness, undefined, { force: true })
+        .catch(() => {});
+  }, [harnessStore, signInHarness]);
+  const signedIn =
+    !readiness?.refreshing &&
+    readiness?.status?.usable &&
+    (readiness.status.status === "ready" ||
+      readiness.status.status === "not_subscription");
 
   const edit = (handoverId: string) => {
     if (!held) return;
@@ -178,6 +215,7 @@ export function useChatHandover({
             chat={chat}
             name={name}
             preview={preview}
+            refreshing={refreshing}
             pick={pick}
             onKeep={destination.keep}
             onEdit={destination.edit}
@@ -195,6 +233,7 @@ export function useChatHandover({
   let queue: ReactNode;
   if (held) {
     const words = waitingWords(held, {
+      signedIn,
       folder: chat.folder.name,
       guest: Boolean(
         answering && held.from.agent && answering.id !== held.from.agent.id,

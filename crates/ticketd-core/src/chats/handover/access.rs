@@ -2,22 +2,24 @@
 //! any of it is sent. It is read with the functions that later answer the Agent, so
 //! the list and the answers cannot differ.
 
-use serde::Serialize;
+use rusqlite::params;
+use serde::{Deserialize, Serialize};
 
+use super::ChatHandover;
 use super::review::{fingerprint, pending};
 use crate::chats::read_chat;
 use crate::connector_calls::{ConnectorToolKey, ToolChoice, ToolKindChoices, policy};
 use crate::{Chat, ChatLinkedRecord, Error, Workspace};
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandoverWorktree {
     pub path: String,
     pub branch: String,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandoverFolder {
     pub path: String,
     // The worktree this folder is, when ticketd manages it.
@@ -45,12 +47,76 @@ pub struct HandoverAccess {
     pub version: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HandoverTerminal {
+    pub id: String,
+    pub title: String,
+    pub shell_name: String,
+    pub running: bool,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HandoverServiceView {
+    pub connector: String,
+    pub name: String,
+    pub state: HandoverServiceState,
+    pub choices: ToolKindChoices,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HandoverServiceState {
+    Ready,
+    // Calls to it fail until the person signs in again.
+    SignedOut,
+    // Calls to it fail for another reason, such as a locked keychain.
+    Unavailable,
+}
+
+/// Desktop metadata collected through the same readers as the preview. An
+/// unavailable lookup is recorded as None even after the send.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct HandoverDesktopAccess {
+    pub terminals: Option<Vec<HandoverTerminal>>,
+    pub services: Option<Vec<HandoverServiceView>>,
+}
+
+/// Device-local history for the person. This grants no access to the tools or records.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HandoverAccessSnapshot {
+    pub folder: HandoverFolder,
+    pub records: Vec<ChatLinkedRecord>,
+    pub desktop: HandoverDesktopAccess,
+}
+
 impl Workspace {
     pub fn chat_handover_access(&self, handover_id: &str) -> Result<HandoverAccess, Error> {
         self.read(|workspace| {
             let handover = pending(workspace, handover_id)?;
             workspace.access_of(&read_chat(&workspace.connection, &handover.chat_id)?)
         })
+    }
+
+    pub(super) fn save_handover_access(
+        &self,
+        handover: &ChatHandover,
+        desktop: HandoverDesktopAccess,
+    ) -> Result<(), Error> {
+        let chat = read_chat(&self.connection, &handover.chat_id)?;
+        let access = self.access_of(&chat)?;
+        let snapshot = HandoverAccessSnapshot {
+            folder: access.folder,
+            records: access.records,
+            desktop,
+        };
+        self.connection.execute(
+            "UPDATE chat_handovers SET access_snapshot = ?2 WHERE id = ?1",
+            params![handover.id, serde_json::to_string(&snapshot)?],
+        )?;
+        Ok(())
     }
 
     pub(super) fn access_of(&self, chat: &Chat) -> Result<HandoverAccess, Error> {

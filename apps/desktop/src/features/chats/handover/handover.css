@@ -204,8 +204,9 @@
 }
 .handover-reach > li {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 0 6px;
   min-width: 0;
   min-height: 24px;
   max-width: 100%;
@@ -224,7 +225,6 @@
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
-  white-space: nowrap;
 }
 .handover-over {
   margin: 0;
@@ -250,7 +250,15 @@
   line-height: var(--text-row-line);
   list-style: none;
 }
-.handover-sent > li {
+.handover-sent > ul {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.handover-sent > ul > li {
   display: flex;
   flex-direction: column;
 }

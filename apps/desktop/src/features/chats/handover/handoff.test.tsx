@@ -18,6 +18,7 @@ import {
   type ChatClient,
 } from "@/features/chats/client";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
+import { notifyOwnerTerminalsChanged } from "@/features/tabs/terminal/use-owner-terminals";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -268,4 +269,189 @@ test("a message made too long holds Send until it is shortened", async () => {
   await waitFor(() => expect(line(/characters too long/)).toBeNull());
   enter();
   await waitFor(() => expect(sendHandover).toHaveBeenCalledTimes(1));
+});
+
+test("the preview follows new words and ignores a late answer for an older draft", async () => {
+  const plain = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+  });
+  let releaseOutdated: () => void = () => {};
+  const outdated = new Promise<void>((resolve) => {
+    releaseOutdated = resolve;
+  });
+  const preview = vi.fn<NonNullable<ChatClient["previewHandover"]>>(
+    async (input) => {
+      if (input.text === "Check charges") await outdated;
+      const result = await plain.previewHandover!(input);
+      const fact =
+        input.text === "Check refund"
+          ? "Refunds are retried."
+          : "Charges are batched.";
+      const first = result.sections[0]!;
+      return {
+        ...result,
+        sections: input.text
+          ? [
+              { ...first, id: "memory:match", title: "Saved fact", body: fact },
+              ...result.sections,
+            ]
+          : result.sections,
+      };
+    },
+  );
+  const { user, pickReviewer, write } = await open({ preview });
+  await pickReviewer();
+  await waitFor(() =>
+    expect(preview).toHaveBeenCalledWith(expect.objectContaining({ text: "" })),
+  );
+  write("Check charges");
+  await waitFor(() =>
+    expect(preview).toHaveBeenCalledWith(
+      expect.objectContaining({ text: "Check charges" }),
+    ),
+  );
+  const oldReply = preview.mock.results.at(-1)?.value;
+  write("Check refund");
+  await user.click(screen.getByRole("button", { name: "What Reviewer gets" }));
+  expect(await screen.findByText("Refunds are retried.")).toBeTruthy();
+  await act(async () => {
+    releaseOutdated();
+    await oldReply;
+  });
+  expect(screen.getByText("Refunds are retried.")).toBeTruthy();
+  expect(screen.queryByText("Charges are batched.")).toBeNull();
+});
+
+test("the preview identifies different service choices and checks it could not make", async () => {
+  const plain = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+  });
+  const { user, pickReviewer } = await open({
+    preview: async (input) => {
+      const result = await plain.previewHandover!(input);
+      return {
+        ...result,
+        access: {
+          folder: null,
+          records: null,
+          terminals: null,
+          services: [
+            {
+              connector: "mail",
+              name: "Mail",
+              state: "signed_out",
+              choices: {
+                read: "allow",
+                send: "ask",
+                change: null,
+                delete: "block",
+              },
+            },
+          ],
+          unknown: [
+            {
+              kind: "harness_tools",
+              sentence: "Harness tools could not be checked.",
+            },
+          ],
+        },
+      };
+    },
+  });
+  await pickReviewer();
+  await user.click(screen.getByRole("button", { name: "What Reviewer gets" }));
+  const access = await screen.findByRole("region", {
+    name: "Reviewer can also open",
+  });
+  expect(access.textContent).toContain(
+    "Read: Allow · Send: Ask · Delete: Block",
+  );
+  expect(access.textContent).toContain("Signed out");
+  expect(access.textContent).toContain(
+    "Couldn’t check folder, linked records or terminals.",
+  );
+  expect(access.textContent).toContain("Harness tools could not be checked.");
+});
+
+test("opening the preview while a new draft is checked does not show the old facts", async () => {
+  const plain = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+  });
+  let refreshed: () => void = () => {};
+  const waiting = new Promise<void>((resolve) => {
+    refreshed = resolve;
+  });
+  const preview = vi.fn<NonNullable<ChatClient["previewHandover"]>>(
+    async (input) => {
+      if (input.text) await waiting;
+      const result = await plain.previewHandover!(input);
+      const first = result.sections[0]!;
+      return {
+        ...result,
+        sections: [
+          {
+            ...first,
+            id: "memory:match",
+            body: input.text ? "New matching fact." : "Old matching fact.",
+          },
+          ...result.sections,
+        ],
+      };
+    },
+  );
+  const { user, pickReviewer, write } = await open({ preview });
+  await pickReviewer();
+  await user.click(screen.getByRole("button", { name: "What Reviewer gets" }));
+  await screen.findByText("Old matching fact.", {}, { timeout: 2000 });
+  await user.keyboard("{Escape}");
+
+  write("Check the refunds.");
+  await user.click(screen.getByRole("button", { name: "What Reviewer gets" }));
+  expect(screen.getByText("Refreshing preview…")).toBeTruthy();
+  expect(screen.queryByText("Old matching fact.")).toBeNull();
+  await act(async () => {
+    refreshed();
+  });
+  expect(
+    await screen.findByText("New matching fact.", {}, { timeout: 2000 }),
+  ).toBeTruthy();
+});
+
+test("a terminal that becomes visible refreshes the open access list", async () => {
+  const plain = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+  });
+  let visible = false;
+  const { user, pickReviewer } = await open({
+    preview: async (input) => {
+      const result = await plain.previewHandover!(input);
+      return {
+        ...result,
+        access: {
+          ...result.access,
+          terminals: visible
+            ? [
+                {
+                  id: "term",
+                  title: "Retry logs",
+                  shell_name: "sh",
+                  running: true,
+                },
+              ]
+            : [],
+        },
+      };
+    },
+  });
+  await pickReviewer();
+  await user.click(screen.getByRole("button", { name: "What Reviewer gets" }));
+  await screen.findByRole("region", { name: "Reviewer can also open" });
+  expect(screen.queryByText("Retry logs")).toBeNull();
+  act(() => {
+    visible = true;
+    notifyOwnerTerminalsChanged({ kind: "chat", id: "c1" });
+  });
+  expect(
+    await screen.findByText("Retry logs", {}, { timeout: 2000 }),
+  ).toBeTruthy();
 });

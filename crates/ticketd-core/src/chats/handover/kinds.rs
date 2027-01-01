@@ -13,7 +13,6 @@ use crate::harnesses::{HarnessDescriptor, descriptor};
 use crate::participation::handover::{self, KindPart, Owed, Successor};
 use crate::today::{
     TodayWork, planning_chat, planning_day_passed, planning_handed_over, planning_helper_taken,
-    working_planning_turn,
 };
 use crate::{Error, Workspace};
 
@@ -384,12 +383,6 @@ fn planning_refusal(connection: &Connection, chat: &Chat) -> Result<Option<&'sta
     }
     if planning_day_passed(connection, &chat.id)? {
         return Ok(Some("This planning Chat is for a day that has passed."));
-    }
-    // Only Antigravity plans in a Turn the person can stop and hand over.
-    if chat.harness != "antigravity" && working_planning_turn(connection, &chat.id)?.is_some() {
-        return Ok(Some(
-            "Planning is still working. Hand off when it has finished.",
-        ));
     }
     Ok(None)
 }

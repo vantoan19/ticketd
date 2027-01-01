@@ -4,12 +4,12 @@ use std::sync::Arc;
 
 use tauri::State;
 use ticketd_connectors::reads::ReadBroker;
-use ticketd_core::HandoverSent;
+use ticketd_core::HandoverDesktopAccess;
 
 use crate::chat_commands::ChatBridge;
 use crate::chats::{
-    ChatFailure, HandoverCheck, HandoverChoices, HandoverPreviewView, HandoverSetAside,
-    HandoverTakenBack, PreviewHandoverInput, SendHandoverInput, SendHeldInput,
+    ChatFailure, HandoverCheck, HandoverChoices, HandoverPreviewView, HandoverSentView,
+    HandoverSetAside, HandoverTakenBack, PreviewHandoverInput, SendHandoverInput, SendHeldInput,
 };
 use crate::command_dispatch::blocking;
 use crate::handover_access;
@@ -32,31 +32,51 @@ async fn preview_chat_handover(
     broker: State<'_, Arc<ReadBroker>>,
     input: PreviewHandoverInput,
 ) -> Outcome<HandoverPreviewView> {
-    let (registry, broker) = (Arc::clone(&terminals), Arc::clone(&broker));
-    let chat_id = input.chat_id.clone();
-    // A list that can't be read at all says it could not be checked.
-    let (terminals, services) = blocking(move || {
-        let services = handover_access::services(&broker);
-        let open = registry.open_workspace_fn();
-        (
-            handover_access::terminals(&open, &registry, &chat_id),
-            services,
-        )
-    })
-    .await
-    .unwrap_or_default();
+    let access = desktop_access(
+        Arc::clone(&terminals),
+        Arc::clone(&broker),
+        input.chat_id.clone(),
+    )
+    .await;
     bridge
         .chats()
-        .preview_handover(input, terminals, services)
+        .preview_handover(input, access.terminals, access.services)
         .await
 }
 
 #[tauri::command]
 async fn send_chat_handover(
     bridge: State<'_, ChatBridge>,
+    terminals: State<'_, Arc<TerminalRegistry>>,
+    broker: State<'_, Arc<ReadBroker>>,
     input: SendHandoverInput,
 ) -> Outcome<String> {
-    bridge.chats().send_handover(input).await
+    let access = desktop_access(
+        Arc::clone(&terminals),
+        Arc::clone(&broker),
+        input.chat_id.clone(),
+    )
+    .await;
+    bridge.chats().send_handover(input, access).await
+}
+
+async fn desktop_access(
+    registry: Arc<TerminalRegistry>,
+    broker: Arc<ReadBroker>,
+    chat_id: String,
+) -> HandoverDesktopAccess {
+    // A list that can't be read at all says it could not be checked.
+    blocking(move || {
+        let services = handover_access::services(&broker);
+        let open = registry.open_workspace_fn();
+        let terminals = handover_access::terminals(&open, &registry, &chat_id);
+        HandoverDesktopAccess {
+            services,
+            terminals,
+        }
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// Stops the outgoing Turn instead of waiting for it to end.
@@ -67,8 +87,15 @@ async fn take_over_chat_now(bridge: State<'_, ChatBridge>, handover_id: String) 
 
 /// The person's click on a waiting message. Clicking twice sends once.
 #[tauri::command]
-async fn start_chat_handover(bridge: State<'_, ChatBridge>, handover_id: String) -> Outcome<()> {
-    bridge.chats().start_handover(&handover_id).await
+async fn start_chat_handover(
+    bridge: State<'_, ChatBridge>,
+    terminals: State<'_, Arc<TerminalRegistry>>,
+    broker: State<'_, Arc<ReadBroker>>,
+    handover_id: String,
+) -> Outcome<()> {
+    let chat_id = bridge.chats().handover_chat_id(handover_id.clone()).await?;
+    let access = desktop_access(Arc::clone(&terminals), Arc::clone(&broker), chat_id).await;
+    bridge.chats().start_handover(&handover_id, access).await
 }
 
 /// For Edit: cancels the handoff and returns its message.
@@ -84,7 +111,7 @@ async fn take_back_chat_handover(
 async fn chat_handover_sent(
     bridge: State<'_, ChatBridge>,
     handover_id: String,
-) -> Outcome<Vec<HandoverSent>> {
+) -> Outcome<HandoverSentView> {
     bridge.chats().handover_sent(handover_id).await
 }
 

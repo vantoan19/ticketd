@@ -6,9 +6,11 @@
 use serde::Serialize;
 use ticketd_connectors::reads::{ChatService, ReadBroker};
 use ticketd_core::{
-    ChatLinkKind, HandoverAccess, HandoverFolder, connector_calls::ToolKindChoices,
+    ChatLinkKind, ChatLinkedRecord, HandoverAccess, HandoverAccessSnapshot, HandoverDesktopAccess,
+    HandoverFolder, HandoverServiceState, connector_calls::ToolKindChoices,
     connector_setup::PluginConnectorStatus,
 };
+pub(crate) use ticketd_core::{HandoverServiceView, HandoverTerminal};
 
 use crate::terminal::TerminalRegistry;
 use crate::terminal::ipc::resolve_allowed_owners;
@@ -38,35 +40,6 @@ pub(crate) struct HandoverAccessRecord {
     // Only tickets have one.
     pub reference: Option<String>,
     pub title: String,
-}
-
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Serialize)]
-pub(crate) struct HandoverTerminal {
-    pub id: String,
-    pub title: String,
-    pub shell_name: String,
-    pub running: bool,
-}
-
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Serialize)]
-pub(crate) struct HandoverServiceView {
-    pub connector: String,
-    pub name: String,
-    pub state: HandoverServiceState,
-    pub choices: ToolKindChoices,
-}
-
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum HandoverServiceState {
-    Ready,
-    // Calls to it fail until the person signs in again.
-    SignedOut,
-    // Calls to it fail for another reason, such as a locked keychain.
-    Unavailable,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -132,28 +105,47 @@ pub(crate) fn view(
     services: Option<Vec<HandoverServiceView>>,
 ) -> HandoverAccessView {
     let (folder, records) = match access {
-        Some(access) => (
-            Some(access.folder),
-            Some(
-                access
-                    .records
-                    .into_iter()
-                    .map(|record| HandoverAccessRecord {
-                        kind: record.kind,
-                        id: record.id,
-                        reference: record.reference,
-                        title: record.title,
-                    })
-                    .collect(),
-            ),
-        ),
+        Some(access) => (Some(access.folder), Some(access.records)),
         None => (None, None),
     };
-    HandoverAccessView {
+    access_view(
         folder,
         records,
-        terminals,
-        services,
+        HandoverDesktopAccess {
+            terminals,
+            services,
+        },
+    )
+}
+
+pub(crate) fn snapshot_view(snapshot: HandoverAccessSnapshot) -> HandoverAccessView {
+    access_view(
+        Some(snapshot.folder),
+        Some(snapshot.records),
+        snapshot.desktop,
+    )
+}
+
+fn access_view(
+    folder: Option<HandoverFolder>,
+    records: Option<Vec<ChatLinkedRecord>>,
+    desktop: HandoverDesktopAccess,
+) -> HandoverAccessView {
+    HandoverAccessView {
+        folder,
+        records: records.map(|records| {
+            records
+                .into_iter()
+                .map(|record| HandoverAccessRecord {
+                    kind: record.kind,
+                    id: record.id,
+                    reference: record.reference,
+                    title: record.title,
+                })
+                .collect()
+        }),
+        terminals: desktop.terminals,
+        services: desktop.services,
         unknown: UNKNOWN
             .map(|(kind, sentence)| HandoverUnknown { kind, sentence })
             .into(),

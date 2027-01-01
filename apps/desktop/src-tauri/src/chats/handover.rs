@@ -8,8 +8,9 @@ use ticketd_chat_host::{ChatHost, ChatLive, HarnessTarget, HarnessUsage, UsageSc
 use ticketd_core::harnesses::{PermissionChoice, descriptor};
 use ticketd_core::{
     AdviceState, Agent, BeginHandover, BriefEdit, BriefOmission, BriefRoom, BriefSection,
-    BriefSource, CodexAccount, HandoverBlocker, HandoverBlockerCode, HandoverGroup, HandoverPhase,
-    HandoverSection, HandoverSent, HandoverTiming, HandoverTo, SendHandover, TakenBack, Workspace,
+    BriefSource, CodexAccount, HandoverBlocker, HandoverBlockerCode, HandoverDesktopAccess,
+    HandoverGroup, HandoverPhase, HandoverSection, HandoverSent, HandoverTiming, HandoverTo,
+    SendHandover, TakenBack, Workspace,
 };
 use uuid::Uuid;
 
@@ -354,6 +355,13 @@ pub struct HandoverPreviewView {
     pub needs: Option<chat_view::Problem>,
     /// What the destination can still open, sent or not.
     pub access: HandoverAccessView,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Serialize)]
+pub struct HandoverSentView {
+    pub sections: Vec<HandoverSent>,
+    pub access: Option<HandoverAccessView>,
 }
 
 /// A sent message brought back for Edit.
@@ -767,6 +775,7 @@ fn send_request(
         left_out,
         edits,
         account,
+        desktop_access: HandoverDesktopAccess::default(),
     })
 }
 
@@ -924,11 +933,12 @@ impl Chats {
     pub(crate) async fn send_handover(
         self: &Arc<Self>,
         input: SendHandoverInput,
+        desktop_access: HandoverDesktopAccess,
     ) -> Outcome<String> {
         let host = self.host_async().await?;
         let known = self.known_harnesses(&host);
         let chats = Arc::clone(self);
-        let request = self
+        let mut request = self
             .handover_work(move |workspace, _| {
                 send_request(workspace, input, &known, &|id| {
                     cached_local_codex_accounts(&chats.codex_accounts)
@@ -936,6 +946,7 @@ impl Chats {
                 })
             })
             .await?;
+        request.desktop_access = desktop_access;
         let chat_id = request.begin.chat_id.clone();
         let sent = host.send_handover(request).await?;
         Self::told(&chat_id, &host).await;
@@ -949,9 +960,20 @@ impl Chats {
         Ok(())
     }
 
-    pub(crate) async fn start_handover(self: &Arc<Self>, handover_id: &str) -> Outcome<()> {
+    pub(crate) async fn handover_chat_id(self: &Arc<Self>, handover_id: String) -> Outcome<String> {
+        self.handover_work(move |workspace, _| Ok(workspace.chat_handover(&handover_id)?.chat_id))
+            .await
+    }
+
+    pub(crate) async fn start_handover(
+        self: &Arc<Self>,
+        handover_id: &str,
+        desktop_access: HandoverDesktopAccess,
+    ) -> Outcome<()> {
         let host = self.host_async().await?;
-        let started = host.start_handover(handover_id).await?;
+        let started = host
+            .start_handover_with_access(handover_id, desktop_access)
+            .await?;
         Self::told(&started.chat_id, &host).await;
         Ok(())
     }
@@ -969,9 +991,15 @@ impl Chats {
     pub(crate) async fn handover_sent(
         self: &Arc<Self>,
         handover_id: String,
-    ) -> Outcome<Vec<HandoverSent>> {
-        self.handover_work(move |workspace, _| Ok(workspace.chat_handover_sent(&handover_id)?))
-            .await
+    ) -> Outcome<HandoverSentView> {
+        self.handover_work(move |workspace, _| {
+            let (sections, access) = workspace.chat_handover_sent_details(&handover_id)?;
+            Ok(HandoverSentView {
+                sections,
+                access: access.map(handover_access::snapshot_view),
+            })
+        })
+        .await
     }
 
     /// A handoff sent with its message, as the window sends one.
@@ -988,17 +1016,20 @@ impl Chats {
             timing,
             cancel_restart,
         } = input;
-        self.send_handover(SendHandoverInput {
-            request_id,
-            chat_id,
-            to,
-            timing,
-            cancel_restart,
-            text: text.into(),
-            attachments: Vec::new(),
-            left_out: Vec::new(),
-            edits: Vec::new(),
-        })
+        self.send_handover(
+            SendHandoverInput {
+                request_id,
+                chat_id,
+                to,
+                timing,
+                cancel_restart,
+                text: text.into(),
+                attachments: Vec::new(),
+                left_out: Vec::new(),
+                edits: Vec::new(),
+            },
+            HandoverDesktopAccess::default(),
+        )
         .await
     }
     pub(crate) async fn check_handover(self: &Arc<Self>, chat_id: &str) -> Outcome<HandoverCheck> {

@@ -66,6 +66,7 @@ fn handed_over(waiting: &str) -> (Fixture, String) {
             left_out: Vec::new(),
             edits: Vec::new(),
             account: None,
+            desktop_access: Default::default(),
         })
         .unwrap()
         .id;

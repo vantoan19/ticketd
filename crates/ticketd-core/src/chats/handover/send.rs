@@ -9,7 +9,8 @@ use uuid::Uuid;
 
 use super::{
     BeginHandover, BriefEdit, ChatHandover, ContinueHandover, HandoverAccess, HandoverBrief,
-    HandoverPhase, HandoverReview, HandoverTiming, HandoverTo, PartVersion, brief, draft, kinds,
+    HandoverDesktopAccess, HandoverPhase, HandoverReview, HandoverTiming, HandoverTo, PartVersion,
+    brief, draft, kinds,
     review::{fingerprint, pending},
 };
 use crate::chats::{
@@ -53,6 +54,8 @@ pub struct SendHandover {
     pub edits: Vec<BriefEdit>,
     /// The destination's sign-in, when it isn't the Chat's own.
     pub account: Option<CodexAccount>,
+    /// Observed access information to retain for the person reading the history.
+    pub desktop_access: HandoverDesktopAccess,
 }
 
 /// What a destination would get for a handover that does not exist yet.
@@ -137,13 +140,23 @@ pub(super) fn hold(
 }
 
 /// What the words, files and choices of a repeated request must match.
-fn sent_fingerprint(request: &SendHandover) -> Result<String, Error> {
+fn sent_fingerprints(request: &SendHandover) -> Result<(String, String), Error> {
     let files = request
         .files
         .iter()
         .map(|file| Ok((file.name(), file.media_type(), fingerprint(&file.bytes())?)))
         .collect::<Result<Vec<_>, Error>>()?;
-    fingerprint(&(
+    let begin = &request.begin;
+    let contents = (&request.text, &files, &request.left_out, &request.edits);
+    let sent = fingerprint(&(
+        &begin.chat_id,
+        &begin.to,
+        begin.timing,
+        &begin.cancel_restart,
+        contents,
+    ))?;
+    // Earlier sends recorded these fields separately and used the resolved account.
+    let legacy = fingerprint(&(
         &request.text,
         files,
         &request.left_out,
@@ -152,7 +165,8 @@ fn sent_fingerprint(request: &SendHandover) -> Result<String, Error> {
             .account
             .as_ref()
             .map(|account| account.id.to_string()),
-    ))
+    ))?;
+    Ok((format!("v2:{sent}"), legacy))
 }
 
 pub(super) fn require_words(word: &str, text: &str, files: bool) -> Result<(), Error> {
@@ -173,24 +187,27 @@ impl Workspace {
     /// when it is refused. Repeating the request returns the row.
     pub fn send_chat_handover(&mut self, request: &SendHandover) -> Result<ChatHandover, Error> {
         require_words("handoff", &request.text, !request.files.is_empty())?;
-        let sent = sent_fingerprint(request)?;
+        let (sent, legacy) = sent_fingerprints(request)?;
         self.in_immediate_write(|workspace| {
-            let earlier: Option<Option<String>> = workspace
-                .connection
-                .query_row(
-                    "SELECT sent FROM chat_handovers WHERE request_id = ?1",
-                    [&request.begin.request_id],
+            if let Some(saved) = super::read_one(
+                &workspace.connection,
+                "request_id = ?1",
+                [&request.begin.request_id],
+            )? {
+                let earlier: Option<String> = workspace.connection.query_row(
+                    "SELECT sent FROM chat_handovers WHERE id = ?1",
+                    [&saved.id],
                     |row| row.get(0),
-                )
-                .optional()?;
-            let handover = workspace.hold_chat(&request.begin, None, false)?;
-            if let Some(earlier) = earlier {
-                return if earlier.as_deref() == Some(sent.as_str()) {
-                    Ok(handover)
-                } else {
-                    Err(Error::RequestConflict(request.begin.request_id.clone()))
+                )?;
+                return match earlier.as_deref() {
+                    Some(earlier) if earlier == sent => Ok(saved),
+                    Some(earlier) if earlier == legacy => {
+                        workspace.hold_chat(&request.begin, None, false)
+                    }
+                    _ => Err(Error::RequestConflict(request.begin.request_id.clone())),
                 };
             }
+            let handover = workspace.hold_chat(&request.begin, None, false)?;
             let id = handover.id.as_str();
             workspace.change_brief(&handover, &request.edits)?;
             let limit = crate::attachments::upload_limit(&workspace.connection)?;
@@ -239,6 +256,7 @@ impl Workspace {
                 return Err(invalid(message));
             }
             workspace.agree(&handover)?;
+            workspace.save_handover_access(&handover, request.desktop_access.clone())?;
             pending(workspace, id)
         })
     }
@@ -328,6 +346,14 @@ impl Workspace {
     /// and an end that is already known never makes it wait again. Repeating it, or
     /// asking after the message went on, returns the row.
     pub fn start_chat_handover(&mut self, id: &str) -> Result<ChatHandover, Error> {
+        self.start_chat_handover_with_access(id, HandoverDesktopAccess::default())
+    }
+
+    pub fn start_chat_handover_with_access(
+        &mut self,
+        id: &str,
+        desktop_access: HandoverDesktopAccess,
+    ) -> Result<ChatHandover, Error> {
         self.in_immediate_write(|workspace| {
             let handover = pending(workspace, id)?;
             match handover.phase {
@@ -346,6 +372,7 @@ impl Workspace {
             let handover = pending(workspace, id)?;
             // Gone work or a deleted Agent says so here, and the row keeps waiting.
             workspace.agree(&handover)?;
+            workspace.save_handover_access(&handover, desktop_access)?;
             log(&workspace.connection, chat_id, "chat", chat_id)?;
             trim(&workspace.connection, chat_id)?;
             pending(workspace, id)
