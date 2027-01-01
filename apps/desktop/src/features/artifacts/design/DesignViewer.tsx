@@ -413,6 +413,7 @@ function Viewed({
       design={proposed.design}
       session={proposed.session}
       pictures={null}
+      pictureOf={proposed.pictureOf}
       screen={proposed.screen}
       frameStateOf={() => (proposed.session ? "ready" : "loading")}
       incomplete={!proposed.session}

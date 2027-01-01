@@ -1,43 +1,51 @@
 import { useEffect, useState } from "react";
-import { useDesignPicture } from "../../design-picture/use-design-picture";
+import {
+  useDesignPicture,
+  type ScreenSource,
+  type VersionPictures,
+} from "../../design-picture/use-design-picture";
 
-export type PictureSource = {
-  artifactId: string;
-  versionId: string;
-  /** Only pictures already drawn, while the version is being walked past. */
-  stored?: boolean;
-};
+export type { ScreenSource };
+/** The pictures of a saved version. */
+export type PictureSource = VersionPictures;
+
+/** What stands for one screen, and whether its page runs when it is near. */
+export type ScreenPicture = { source: ScreenSource | null; runs: boolean };
 
 /**
  * The picture of one screen at one width, or none while `width` is null. A new
  * picture takes the old one's place only once it is decoded, so nothing blinks.
+ * Until the first one is there, `earlier` may stand in with what it already has.
  */
 export function useScreenPicture(
-  source: PictureSource | null,
+  source: ScreenSource | null,
   screen: string,
   width: number | null,
+  earlier: ScreenSource | null = null,
 ) {
+  const of = { screen, width: width ?? 0, discardWhenUnused: true };
+  // Pictures of screens out of sight are not kept in memory.
   const { url, unavailable, why, missing, warning } = useDesignPicture(
     width ? source : null,
-    {
-      screen,
-      width: width ?? 0,
-      // Pictures of screens out of sight are not kept in memory.
-      discardWhenUnused: true,
-    },
+    of,
   );
   const [decoded, setDecoded] = useState<string | null>(null);
+  const before = useDesignPicture(
+    width && !url && !decoded && !unavailable ? earlier : null,
+    of,
+  );
+  const next = url ?? before.url;
   useEffect(() => {
-    if (!url) return;
+    if (!next) return;
     let wanted = true;
-    const show = () => wanted && setDecoded(url);
+    const show = () => wanted && setDecoded(next);
     const image = new Image();
-    image.src = url;
+    image.src = next;
     void Promise.resolve(image.decode?.()).then(show, show);
     return () => {
       wanted = false;
     };
-  }, [url]);
+  }, [next]);
   // A picture stays until the next one is there. Walking past a version draws
   // none, and there the picture of another version does not stand in.
   const gone = missing && (unavailable || !!source?.stored);

@@ -129,6 +129,8 @@ function backend(
   held: { discussion_id: string; words: string }[] = [],
   /** One page and no list of screens. */
   listless = false,
+  /** What the two picture commands answer. */
+  picture: (command: string, screen: string) => unknown = () => null,
 ) {
   const sent: Record<string, unknown>[] = [];
   mockIPC((command, payload) => {
@@ -144,6 +146,17 @@ function backend(
         pages: ["index.html"],
       };
     if (command === "design_work") return { jobs };
+    if (command === "design_picture" || command === "design_draft_picture")
+      return picture(command, (payload as { screen: string }).screen);
+    if (command === "open_artifact_attempt_preview")
+      return {
+        url: `http://127.0.0.1:4000/p/${secret}/index.html`,
+        origin: "http://127.0.0.1:4000",
+        token: secret,
+        nonce: secret,
+        linkNonce: secret,
+        pages: ["index.html"],
+      };
     if (command === "artifact_attempt" && attempt) return attempt;
     if (command === "design_waiting") return [];
     if (command === "design_answerers")
@@ -238,6 +251,84 @@ describe("following an Agent on the canvas", () => {
 
     expect(await screen.findByText("Codex is drawing Pay later")).toBeDefined();
   });
+
+  it.each([
+    [
+      "the saved version's picture until there is one of the work",
+      "later",
+      "c2F2ZWQ=",
+    ],
+    ["the picture of the work once it is drawn", "ready", "d29yaw=="],
+  ])(
+    "shows a screen that was changed and not saved as %s",
+    async (_, status, png) => {
+      backend(
+        [job({ attempt_id: "attempt", handed: ["payment"] })],
+        {
+          id: "attempt",
+          artifact_id: "a",
+          artifact_type: "design",
+          title: "Checkout",
+          number: 2,
+          starting_version_id: "v",
+          state: "writing",
+          reason: null,
+          error: null,
+          error_code: null,
+          note: null,
+          agent: null,
+          chat_id: "chat",
+          started_at: "2026-12-22T10:00:00.000Z",
+          last_activity_at: "2026-12-22T10:00:00.000Z",
+          planned: 1,
+          done: 1,
+          unit: null,
+          missing: [],
+          version_id: null,
+          chat: null,
+          parts: [
+            {
+              screen: design.screens[0],
+              delivered: true,
+              files: ["index.html"],
+            },
+          ],
+          files: [
+            {
+              name: "index.html",
+              role: "page",
+              primary: true,
+              file_id: "new",
+              filename: "index.html",
+              size_bytes: 1,
+              locator: "new/index.html",
+              target: null,
+              missing: null,
+            },
+          ],
+          design,
+        },
+        [],
+        false,
+        (command) =>
+          command === "design_picture"
+            ? { status: "ready", url: "data:image/png;base64,c2F2ZWQ=" }
+            : status === "ready"
+              ? { status, url: "data:image/png;base64,d29yaw==" }
+              : { status },
+      );
+      const { client } = chats();
+      open(client);
+
+      await waitFor(() =>
+        expect(
+          document
+            .querySelector('[data-screen="payment"] img')
+            ?.getAttribute("src"),
+        ).toBe(`data:image/png;base64,${png}`),
+      );
+    },
+  );
 
   it("shows the work on a Design of one page without a list too", async () => {
     backend([job()], null, [], true);

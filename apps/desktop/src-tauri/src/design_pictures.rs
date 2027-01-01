@@ -21,6 +21,7 @@ use tokio::sync::{Notify, oneshot};
 use crate::{
     BridgeFailure,
     command_dispatch::blocking,
+    design_draft_pictures::{Draft, DraftViews, Drafts},
     html_preview::{PreviewHost, PreviewSession},
     open_workspace,
 };
@@ -64,7 +65,7 @@ pub(crate) enum DesignPicture {
 
 const PNG_URL: &str = "data:image/png;base64,";
 
-fn ready(png: &[u8], warning: Option<&str>) -> DesignPicture {
+pub(crate) fn ready(png: &[u8], warning: Option<&str>) -> DesignPicture {
     let data = base64::engine::general_purpose::STANDARD.encode(png);
     DesignPicture::Ready {
         url: format!("{PNG_URL}{data}"),
@@ -73,11 +74,13 @@ fn ready(png: &[u8], warning: Option<&str>) -> DesignPicture {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Job {
+pub(crate) struct Job {
     artifact: String,
-    version: String,
-    key: DesignPictureKey,
-    destination: DesignDestination,
+    pub(crate) version: String,
+    pub(crate) key: DesignPictureKey,
+    pub(crate) destination: DesignDestination,
+    /// Unfinished work, whose `version` names the screen's own Files.
+    pub(crate) draft: Option<Draft>,
 }
 
 type Answer = oneshot::Sender<DesignPicture>;
@@ -97,7 +100,7 @@ enum Work {
 /// What waits to be drawn. The picture asked for last is drawn first, since it is
 /// the one somebody is looking at now.
 #[derive(Default)]
-struct Queue {
+pub(crate) struct Queue {
     waiting: Vec<Job>,
     /// Who waits for each picture, the one being drawn included.
     asked: Vec<((String, DesignPictureKey), Vec<Answer>)>,
@@ -110,7 +113,7 @@ struct Queue {
 }
 
 impl Queue {
-    fn ask(&mut self, job: Job, answer: Answer) {
+    pub(crate) fn ask(&mut self, job: Job, answer: Answer) {
         let id = (job.version.clone(), job.key.clone());
         if let Some((_, answers)) = self.asked.iter_mut().find(|(asked, _)| *asked == id) {
             answers.push(answer);
@@ -168,7 +171,8 @@ impl Queue {
 pub(crate) struct Pictures {
     queue: Mutex<Queue>,
     more: Notify,
-    previews: PreviewHost,
+    pub(crate) previews: PreviewHost,
+    pub(crate) drafts: Drafts,
     /// How often the page of a version's screen hung or left by itself, until ticketd
     /// restarts.
     gave_up: Mutex<HashMap<(String, String), GaveUp>>,
@@ -202,6 +206,7 @@ impl Default for Pictures {
             queue: Mutex::default(),
             more: Notify::new(),
             previews: PreviewHost::for_pictures(),
+            drafts: Drafts::default(),
             gave_up: Mutex::default(),
             windows: AtomicUsize::new(0),
         }
@@ -218,7 +223,7 @@ impl Pictures {
     }
 
     /// What the screen gets instead, if its page is one that is not drawn again.
-    fn given_up(&self, job: &Job) -> Option<DesignPicture> {
+    pub(crate) fn given_up(&self, job: &Job) -> Option<DesignPicture> {
         let page = (job.version.clone(), job.key.screen.clone());
         self.gave_up().get(&page).copied().and_then(GaveUp::answer)
     }
@@ -253,6 +258,7 @@ impl Pictures {
         drop(queue);
         self.more.notify_waiters();
         self.previews.shutdown();
+        self.drafts.clear();
     }
 }
 
@@ -261,7 +267,7 @@ const PAGE_VIEWPORT: (u32, u32) = (1280, 800);
 
 /// The screen a version's list names, or its first: what to draw and how large.
 /// Without a usable list, the version's first `page`.
-fn job(
+pub(crate) fn job(
     status: ArtifactDesignStatus,
     page: Option<String>,
     artifact: String,
@@ -288,6 +294,7 @@ fn job(
                 query: String::new(),
                 hash: String::new(),
             },
+            draft: None,
         });
     };
     let (screen, destination) = match screen {
@@ -324,6 +331,7 @@ fn job(
             dark,
         },
         destination,
+        draft: None,
     })
 }
 
@@ -454,7 +462,7 @@ async fn open_pages<W: std::ops::Deref<Target = Workspace> + 'static>(
 }
 
 /// Puts work into the queue and sees that a window draws it. `false` as ticketd quits.
-fn add_work(app: &AppHandle, add: impl FnOnce(&mut Queue)) -> bool {
+pub(crate) fn add_work(app: &AppHandle, add: impl FnOnce(&mut Queue)) -> bool {
     let pictures = app.state::<Pictures>();
     let start = {
         let mut queue = pictures.queue();
@@ -500,6 +508,7 @@ async fn draw(app: AppHandle, number: usize) {
     let pictures = app.state::<Pictures>();
     let mut window = None;
     let mut versions: Vec<(String, PreviewSession, Arc<ArtifactHtmlSession>)> = Vec::new();
+    let mut unsaved = DraftViews::default();
     loop {
         let work = {
             let mut queue = pictures.queue();
@@ -521,6 +530,7 @@ async fn draw(app: AppHandle, number: usize) {
             }
             queue.windows -= 1;
             drop(queue);
+            unsaved.close(&pictures.previews);
             close(&pictures.previews, versions);
             return;
         };
@@ -530,9 +540,14 @@ async fn draw(app: AppHandle, number: usize) {
         }
         let second = match work {
             Work::Screen(job) => {
-                let taken = match &window {
-                    Some(window) => take(&pictures.previews, window, &mut versions, &job).await,
-                    None => Ok(DesignPicture::Later),
+                let taken = match (&window, &job.draft) {
+                    (Some(window), Some(draft)) => {
+                        unsaved.take(&pictures, window, &job, draft).await
+                    }
+                    (Some(window), None) => {
+                        take(&pictures.previews, window, &mut versions, &job).await
+                    }
+                    (None, _) => Ok(DesignPicture::Later),
                 };
                 let picture = match taken {
                     Ok(picture) => {
@@ -572,6 +587,7 @@ async fn draw(app: AppHandle, number: usize) {
             tauri::async_runtime::spawn(draw_second(app.clone(), number));
         }
     }
+    unsaved.close(&pictures.previews);
     close(&pictures.previews, versions);
 }
 
@@ -738,6 +754,7 @@ mod tests {
                 query: String::new(),
                 hash: screen.into(),
             },
+            draft: None,
         }
     }
 

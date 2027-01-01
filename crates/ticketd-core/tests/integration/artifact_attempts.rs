@@ -816,5 +816,8 @@ fn a_picture_of_unfinished_work_is_held_only_while_the_work_and_its_files_are_th
     assert_eq!(attempt.id, id);
     workspace.discard_artifact_attempt(&id).unwrap();
 
-    assert_eq!(session.while_unchanged(&workspace, || "held").unwrap(), None);
+    assert_eq!(
+        session.while_unchanged(&workspace, || "held").unwrap(),
+        None
+    );
 }

@@ -202,6 +202,25 @@ export function NewerDesign({
         shown: {
           design: combined.design,
           session: result.session,
+          pictureOf: (id: string) => {
+            const side = combined.whole[id];
+            const screen =
+              combined.design.states.find((state) => state.id === id)?.screen ??
+              id;
+            return {
+              source:
+                side === "theirs"
+                  ? { artifactId: view.id, versionId: view.current_version_id }
+                  : side === "yours"
+                    ? {
+                        attemptId: detail.id,
+                        contents: contents.get(screen) ?? "",
+                      }
+                    : null,
+              // One put together from both is nobody's picture.
+              runs: !side,
+            };
+          },
           screen: combined.choices.find((each) => each.screens.length)
             ?.screens[0],
         },

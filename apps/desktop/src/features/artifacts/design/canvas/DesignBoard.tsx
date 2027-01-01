@@ -66,7 +66,7 @@ import type { ScreenData } from "./ScreenNode";
 import { PicturePaneContext } from "./picture-pane";
 import { useCamera } from "./use-camera";
 import { useCanvasKeys } from "./use-canvas-keys";
-import type { PictureSource } from "./use-screen-picture";
+import type { PictureSource, ScreenPicture } from "./use-screen-picture";
 import type { Unfinished } from "../work/use-unfinished";
 import "./canvas.css";
 
@@ -74,7 +74,7 @@ import "./canvas.css";
 const NUMBERED = 18;
 /** Pictures come in these widths, so zooming does not ask for new ones all the time. */
 const WIDTHS = [200, 400, 800] as const;
-/** Live pages where there are no pictures to show instead. */
+/** No more pages run in the overview, whoever wrote them. */
 const MOST_LIVE = 4;
 /** Missing pictures are worth a word only after this long. */
 const SLOW_MS = 1_500;
@@ -95,8 +95,10 @@ export type DesignBoardProps = {
   old?: boolean | undefined;
   /** Absent while no screen has arrived to preview. */
   session: HtmlPreviewSession | null;
-  /** Where the pictures come from; null for work that has none yet. */
+  /** The saved version the pictures are of; null for work that is none. */
   pictures: PictureSource | null;
+  /** What stands for a screen that `pictures` does not show. */
+  pictureOf?: ((id: string) => ScreenPicture) | undefined;
   frameStateOf?: ((id: string) => FrameState) | undefined;
   /** Names the contents a live page draws; it stays loaded while this holds. */
   frameKeyOf?: ((id: string) => string) | undefined;
@@ -159,6 +161,7 @@ export function DesignBoard({
   old = false,
   session,
   pictures,
+  pictureOf,
   frameStateOf = allReady,
   frameKeyOf,
   incomplete,
@@ -414,8 +417,7 @@ export function DesignBoard({
     [version],
   );
   // Said once, until closed.
-  const unpictured =
-    !pictures || Object.values(arrived).includes("unsupported");
+  const unpictured = Object.values(arrived).includes("unsupported");
 
   // Screens that arrived while you look: all stay in view if all were, and each
   // carries a dot until you open it.
@@ -439,22 +441,45 @@ export function DesignBoard({
   const kept = rest ? visible(rest, laid.screens, size, 1) : null;
   const shown = rest ? visible(rest, laid.screens, size, 0) : null;
   const ready = (id: string) => frameStateOf(id) === "ready";
-  const live = new Set<string>(liveHere && ready(liveHere) ? [liveHere] : []);
-  if (unpictured && rest) {
-    const middle = (size.width / 2 - rest.x) / rest.z;
+  /** What stands for a screen, and whether its page runs when it is near. */
+  const standsFor = (id: string): ScreenPicture & { state: FrameState } => {
+    // What an Agent wrote and has not saved is drawn from what it handed over.
+    const made = handed?.stateOf(id);
+    if (made) return { source: handed!.draftOf(id), runs: true, state: made };
+    const state = frameStateOf(id);
+    const own = pictureOf?.(id) ?? { source: pictures, runs: !pictures };
+    return {
+      ...own,
+      // Only a draft is drawn before its page can be.
+      source:
+        state === "ready" || (own.source && "attemptId" in own.source)
+          ? own.source
+          : null,
+      state,
+    };
+  };
+  const live = new Set<string>(
+    liveHere && standsFor(liveHere).state === "ready" ? [liveHere] : [],
+  );
+  if (rest) {
+    const x = (size.width / 2 - rest.x) / rest.z;
+    const y = (size.height / 2 - rest.y) / rest.z;
+    const away = (each: PlacedScreen) =>
+      Math.hypot(each.x + each.width / 2 - x, each.y + each.height / 2 - y);
     const candidates = laid.screens
-      .filter((each) => shown!.has(each.id) && ready(each.id))
-      .sort(
-        (a, b) =>
-          Math.abs(a.x + a.width / 2 - middle) -
-          Math.abs(b.x + b.width / 2 - middle),
-      );
+      .filter((each) => {
+        if (!shown!.has(each.id)) return false;
+        const { state, runs } = standsFor(each.id);
+        return state === "ready" && (runs || unpictured);
+      })
+      .sort((a, b) => away(a) - away(b));
     for (const each of candidates) {
-      // Work still being written has nothing else to show.
-      if (pictures && live.size >= MOST_LIVE) break;
+      if (live.size >= MOST_LIVE) break;
       live.add(each.id);
     }
   }
+  /** Until its own is drawn, a changed screen shows the saved one's picture. */
+  const earlier = pictures ? { ...pictures, stored: true } : null;
 
   const widthOf = (id: string, width: number) => {
     if (!rest || !kept!.has(id)) return null;
@@ -517,6 +542,7 @@ export function DesignBoard({
   const dataOf = (id: string): ScreenData => {
     const item = destinations.get(id)!;
     const made = handed?.stateOf(id);
+    const { source, state } = standsFor(id);
     return {
       item,
       tab: id === keys.tabStop && !picture,
@@ -525,16 +551,17 @@ export function DesignBoard({
         large && item.screen.width * (rest?.z ?? 1) >= NUMBERED
           ? numberOf(id)
           : null,
-      // What the work changed has no picture yet, so its page draws.
-      width: made ? null : widthOf(id, item.screen.width),
-      live: made ? !!near?.has(id) : live.has(id),
+      width: widthOf(id, item.screen.width),
+      live: live.has(id),
+      source,
+      earlier: made ? earlier : null,
       handed: !!made,
       unseen: unseen.has(id),
       liveKey: made
         ? handed!.keyOf(id)
         : (frameKeyOf?.(id) ?? session?.token ?? ""),
       session: made ? handed!.session : session,
-      state: made ?? frameStateOf(id),
+      state,
       comments: commentsOn(marks?.pins, id),
       commenting,
       marks,

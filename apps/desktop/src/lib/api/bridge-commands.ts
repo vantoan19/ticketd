@@ -309,6 +309,7 @@ export type BridgeCommand =
   | "design_new_close"
   | "design_new_start"
   | "design_note_keep"
+  | "design_draft_picture"
   | "design_picture"
   | "design_answerers"
   | "design_conversation"
