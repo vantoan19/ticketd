@@ -888,3 +888,21 @@
   border-radius: var(--radius-pill);
   background: var(--status-unread);
 }
+
+/* At one screen the Design's name is the way back, so it steps back (canvas v9). */
+.artifacts-viewer:has(.design-canvas[data-open]) > .ui-pane-header .design-title {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.artifacts-viewer:has(.design-canvas[data-open]) > .ui-pane-header .design-title:hover {
+  color: var(--foreground);
+}
+/* In a narrow window the slash keeps its room before the title. */
+@container artifact-main (width < 600px) {
+  .artifacts-viewer
+    > .ui-pane-header:has(.design-path)
+    > .ui-pane-header-title
+    > [data-control] {
+    margin-inline-start: 0;
+  }
+}
