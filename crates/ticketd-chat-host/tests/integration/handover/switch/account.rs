@@ -253,3 +253,33 @@ async fn waiting_handoff_to_claude_holds_for_a_changed_or_missing_identity() {
         assert_eq!(submissions(&h.claude).len(), 1);
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn send_holds_the_draft_when_the_previewed_login_changes() {
+    use ticketd_chat_host::HandoverAccountReview;
+
+    for current in [Some("subscription-a"), Some("subscription-b"), None] {
+        let h = Three::new("claude-code");
+        // The desktop sends back the identity from the same observation as its account label.
+        let reviewed = HandoverAccountReview {
+            harness: "codex".into(),
+            identity: "subscription-a".into(),
+        };
+        h.codex.set_usage_identity(current);
+        let sent =
+            h.f.host
+                .send_handover_with_account_review(codex_switch(&h), Some(reviewed))
+                .await;
+        h.f.host.check_handover(&h.f.chat).await.unwrap();
+        settle(&h.f.host).await;
+
+        if current == Some("subscription-a") {
+            assert_eq!(h.phase(&sent.unwrap().id), HandoverPhase::Accepted);
+            assert_eq!(submissions(&h.codex).len(), 1);
+        } else {
+            assert!(sent.is_err());
+            assert!(h.codex.opens().is_empty());
+            assert!(h.f.core().open_chat_handover(&h.f.chat).unwrap().is_none());
+        }
+    }
+}
