@@ -95,6 +95,8 @@ function plainCause(
       return "It changed elsewhere since it was loaded. Nothing was overwritten.";
     case "project_archived":
       return message.trim();
+    case "disk_nearly_full":
+      return sentence(message);
     case "project_source_host_mismatch":
     case "project_checkout_required":
     case "worktree_selection_required":
@@ -284,6 +286,7 @@ function nextStep(code: ReportedFailureCode): FailureDescription["action"] {
     case "forbidden":
     case "drive_unconfigured":
     case "project_archived":
+    case "disk_nearly_full":
     case "project_source_host_mismatch":
     case "workspace_unreadable":
     case "installed_workspace_unavailable":

@@ -1408,7 +1408,16 @@ fn existing_worktree_ownership_follows_the_original_chat_after_upgrade() {
     let legacy = rusqlite::Connection::open(&db).unwrap();
     legacy
         .execute_batch(
-            "DROP INDEX managed_worktrees_storage_inventory;
+            "DROP VIEW disk_storage_worktree_policy;
+         DROP TRIGGER disk_storage_ticket_created;
+         DROP TRIGGER disk_storage_ticket_transition;
+         DROP TRIGGER disk_storage_plan_created;
+         DROP TRIGGER disk_storage_plan_archive;
+         DROP TABLE disk_storage_ticket_times;
+         DROP TABLE disk_storage_plan_times;
+         DROP TABLE disk_storage_worktree_preferences;
+         DROP TABLE disk_storage_cleanup_pass;
+         DROP INDEX managed_worktrees_storage_inventory;
          DROP INDEX chats_storage_managed_folder;
          DROP TABLE disk_storage_measurements;
          DROP INDEX managed_worktrees_single_owner;
@@ -1416,7 +1425,7 @@ fn existing_worktree_ownership_follows_the_original_chat_after_upgrade() {
          ALTER TABLE managed_worktrees DROP COLUMN owner_kind;
          ALTER TABLE managed_worktrees DROP COLUMN owner_root;
          DELETE FROM workspace_migrations
-           WHERE id IN ('managed-worktrees-owners', 'disk-storage-inventory');",
+           WHERE id IN ('managed-worktrees-owners', 'disk-storage-inventory', 'disk-storage-cleanup');",
         )
         .unwrap();
     drop(legacy);

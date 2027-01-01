@@ -125,6 +125,7 @@ function check(writeCommands) {
     "workspace_locked",
     "project_archived",
     "worktree_selection_required",
+    "disk_nearly_full",
   ];
   for (const [file, source] of files) {
     desktopCodes.push(

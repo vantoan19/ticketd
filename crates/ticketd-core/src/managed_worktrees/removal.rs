@@ -12,10 +12,17 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::{Creation, StoredWorktree, WorktreeAvailability, checked_git, error, resolve_commit};
+use super::{
+    Creation, ManagedWorktreeRemovalClaim, StoredWorktree, WorktreeAvailability, checked_git,
+    error,
+    recovery::{clear_original_registration, publish_directory, recovery_branch},
+    resolve_commit,
+};
 use crate::{
     Error, Workspace,
-    disk_storage::{Inspection, StorageDepth, StorageEntryReview, StorageFreed, StorageItem},
+    disk_storage::{
+        CleanupEligibility, Inspection, StorageDepth, StorageEntryReview, StorageFreed, StorageItem,
+    },
     git::{Hooks, command},
     worktree_storage::{
         self,
@@ -137,15 +144,16 @@ impl Workspace {
         review: &str,
         acknowledge_ignored: bool,
     ) -> Result<WorktreeRemovalOutcome, Error> {
-        self.remove_reviewed_worktree(id, review, acknowledge_ignored, false)
+        self.remove_reviewed_worktree(id, review, acknowledge_ignored, false, None)
     }
 
     fn remove_reviewed_worktree(
-        &mut self,
+        &self,
         id: Uuid,
         review: &str,
         acknowledge_ignored: bool,
         storage: bool,
+        cleanup: Option<&CleanupEligibility>,
     ) -> Result<WorktreeRemovalOutcome, Error> {
         let Ok(claim) = self.lock_managed_worktree_removal(id) else {
             return Ok(self
@@ -160,7 +168,12 @@ impl Workspace {
         if let Some(branch) = stored.creation.removed_branch.clone() {
             return Ok(WorktreeRemovalOutcome::Removed { branch });
         }
-        if let Some(branch) = self.finish_removal_if_absent(&mut stored)? {
+        let finished = if stored.creation.cleanup_staged {
+            self.finish_automatic_retirement(&mut stored, &claim)?
+        } else {
+            self.finish_removal_if_absent(&mut stored)?
+        };
+        if let Some(branch) = finished {
             return Ok(WorktreeRemovalOutcome::Removed { branch });
         }
         let (preview, git_review) =
@@ -173,6 +186,15 @@ impl Workspace {
         let Some(git_review) = git_review else {
             return Ok(WorktreeRemovalOutcome::ReviewAgain);
         };
+        if let Some(eligibility) = cleanup {
+            return self.retire_reviewed_worktree(
+                &mut stored,
+                &claim,
+                &git_review,
+                review,
+                eligibility,
+            );
+        }
         // Save intent before Git can remove the checkout or its administration data.
         let prior_intent = std::mem::replace(&mut stored.creation.removing_branch, preview.branch);
         let prior_commit = std::mem::replace(&mut stored.creation.removal_commit, preview.commit);
@@ -283,6 +305,124 @@ impl Workspace {
         })
     }
 
+    fn retire_reviewed_worktree(
+        &self,
+        stored: &mut StoredWorktree,
+        claim: &ManagedWorktreeRemovalClaim,
+        git: &GitReview,
+        fingerprint: &str,
+        eligibility: &CleanupEligibility,
+    ) -> Result<WorktreeRemovalOutcome, Error> {
+        let Ok((fresh, directories)) = worktree_review(stored, git, StorageDepth::Everything)
+        else {
+            return Ok(WorktreeRemovalOutcome::ReviewAgain);
+        };
+        if fresh.removal_depth != Some(StorageDepth::Everything)
+            || fresh.fingerprint.as_deref() != Some(fingerprint)
+            || git.reference.strip_prefix("refs/heads/") != Some(stored.worktree.branch.as_str())
+        {
+            return Ok(WorktreeRemovalOutcome::ReviewAgain);
+        }
+        let checkout = &stored.worktree.path;
+        let root = checkout
+            .parent()
+            .ok_or_else(|| error("the checkout has no storage root"))?;
+        let stage = root.join(cleanup_stage_name(stored.worktree.id));
+        if !absent(&stage)? {
+            return Err(error("the cleanup staging path is already occupied"));
+        }
+        stored.creation.removing_branch = Some(stored.worktree.branch.clone());
+        stored.creation.removal_commit = Some(git.commit.clone());
+        stored.creation.cleanup_staged = true;
+        self.save_removal_receipt(stored)?;
+        // Opening the Ticket, changing its completion, or setting Keep while
+        // we inspected the checkout invalidates this automatic review.
+        if self.cleanup_eligibility(stored.worktree.id)?.as_ref() != Some(eligibility) {
+            self.cancel_automatic_retirement(stored)?;
+            return Ok(WorktreeRemovalOutcome::ReviewAgain);
+        }
+
+        // Make the entire checkout disappear from its public path before any
+        // recursive deletion. An interruption can only leave bytes in staging.
+        if let Err(cause) = publish_directory(checkout, &stage) {
+            self.cancel_automatic_retirement(stored)?;
+            return Err(cause);
+        }
+        crate::backup_archive::sync_directory(root)?;
+        if !stored.creation.folder_identity.matches(&stage) {
+            return Err(error("the staged worktree identity changed"));
+        }
+        for directory in directories {
+            boundary::remove_tree(&stage, &directory)?;
+        }
+        Ok(match self.finish_automatic_retirement(stored, claim)? {
+            Some(branch) => WorktreeRemovalOutcome::Removed { branch },
+            None => WorktreeRemovalOutcome::ReviewAgain,
+        })
+    }
+
+    fn cancel_automatic_retirement(&self, stored: &mut StoredWorktree) -> Result<(), Error> {
+        stored.creation.cleanup_staged = false;
+        stored.creation.removing_branch = None;
+        stored.creation.removal_commit = None;
+        self.save_removal_receipt(stored)
+    }
+
+    pub(super) fn finish_automatic_retirement(
+        &self,
+        stored: &mut StoredWorktree,
+        claim: &ManagedWorktreeRemovalClaim,
+    ) -> Result<Option<String>, Error> {
+        let checkout = &stored.worktree.path;
+        let root = checkout
+            .parent()
+            .ok_or_else(|| error("the checkout has no storage root"))?;
+        let name = cleanup_stage_name(stored.worktree.id);
+        let stage = root.join(&name);
+        let stage_missing = absent(&stage)?;
+        if !absent(checkout)? {
+            if stage_missing && stored.worktree.still_at_original_folder(&stored.creation) {
+                self.cancel_automatic_retirement(stored)?;
+                return Ok(None);
+            }
+            return Err(error(
+                "the original path is occupied during worktree cleanup recovery",
+            ));
+        }
+        if !stored
+            .creation
+            .repository_identity
+            .matches(&stored.creation.repository)
+            || (!stage_missing
+                && (!stored.creation.folder_identity.matches(&stage)
+                    || stage.canonicalize()? != stage))
+        {
+            return Err(error(
+                "the cleanup staging path or original repository could not be verified",
+            ));
+        }
+
+        let (branch, _) = recovery_branch(stored)?;
+        if !self.removal_registration_absent(stored)? {
+            // With a verified, absent checkout, clear exactly its registration.
+            // This also refuses an unexpected ref, staged index, or Git operation.
+            clear_original_registration(stored, claim, &format!("refs/heads/{branch}"))?;
+        }
+        if !self.removal_registration_absent(stored)? || !absent(checkout)? {
+            return Err(error(
+                "the worktree's original path or registration changed during cleanup",
+            ));
+        }
+        if !stage_missing {
+            if !stored.creation.folder_identity.matches(&stage) {
+                return Err(error("the staged worktree identity changed"));
+            }
+            boundary::remove_retired_checkout(root, &name)?;
+            crate::backup_archive::sync_directory(root)?;
+        }
+        self.finish_removal_if_absent(stored)
+    }
+
     pub(crate) fn review_worktree_storage(
         &self,
         id: Uuid,
@@ -359,6 +499,16 @@ impl Workspace {
         depth: StorageDepth,
         fingerprint: &str,
     ) -> Result<StorageFreed, Error> {
+        self.apply_worktree_storage(id, depth, fingerprint, None)
+    }
+
+    pub(crate) fn apply_worktree_storage(
+        &self,
+        id: Uuid,
+        depth: StorageDepth,
+        fingerprint: &str,
+        cleanup: Option<&CleanupEligibility>,
+    ) -> Result<StorageFreed, Error> {
         let item = StorageItem::Worktree(id);
         if depth == StorageDepth::Everything {
             let review = self.review_worktree_storage(id, depth)?;
@@ -367,7 +517,7 @@ impl Workspace {
             }
             if review.removal_depth == Some(StorageDepth::Everything) {
                 return Ok(
-                    match self.remove_reviewed_worktree(id, fingerprint, true, true)? {
+                    match self.remove_reviewed_worktree(id, fingerprint, true, true, cleanup)? {
                         WorktreeRemovalOutcome::Removed { .. } => StorageFreed::Freed {
                             item,
                             bytes: review.bytes.unwrap_or_default(),
@@ -396,6 +546,7 @@ impl Workspace {
         };
         if review.removal_depth != Some(StorageDepth::BuildFiles)
             || review.fingerprint.as_deref() != Some(fingerprint)
+            || (cleanup.is_some() && self.cleanup_eligibility(id)?.as_ref() != cleanup)
         {
             return Ok(changed_storage_review(&review));
         }
@@ -432,11 +583,15 @@ impl Workspace {
         stored: &mut StoredWorktree,
     ) -> Result<(), Error> {
         if stored.creation.removing_branch.is_some()
-            && let Ok(_claim) = self.lock_managed_worktree_removal(stored.worktree.id)
+            && let Ok(claim) = self.lock_managed_worktree_removal(stored.worktree.id)
         {
             // The inventory record may predate an attempt that held this lock.
             *stored = self.removal_record(stored.worktree.id)?;
-            self.finish_removal_if_absent(stored)?;
+            if stored.creation.cleanup_staged {
+                self.finish_automatic_retirement(stored, &claim)?;
+            } else {
+                self.finish_removal_if_absent(stored)?;
+            }
         }
         Ok(())
     }
@@ -457,6 +612,7 @@ impl Workspace {
         }
         let branch = branch.clone();
         stored.creation.removing_branch = None;
+        stored.creation.cleanup_staged = false;
         stored.creation.removed_branch = Some(branch.clone());
         stored.creation.removed_at = Some(chrono::Utc::now());
         self.save_removal_receipt(stored)?;
@@ -559,6 +715,10 @@ impl Workspace {
         };
         Ok((preview, None))
     }
+}
+
+fn cleanup_stage_name(id: Uuid) -> String {
+    format!(".cleanup-{id}")
 }
 
 fn repo_git(creation: &Creation) -> io::Result<Command> {

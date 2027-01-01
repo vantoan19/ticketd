@@ -1719,6 +1719,19 @@ export function NewChat({
             {shownFailure && (
               <FailureAlert
                 size="compact"
+                actions={
+                  shownFailure.code === "disk_nearly_full" &&
+                  goToSettings && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => goToSettings("files")}
+                    >
+                      Open Storage
+                    </Button>
+                  )
+                }
                 failure={
                   pendingCreate?.failure &&
                   pendingCreate.preparedWorktree?.path === displayFolder

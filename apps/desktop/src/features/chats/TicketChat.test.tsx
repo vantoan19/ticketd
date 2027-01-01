@@ -9,6 +9,8 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChatClientContext, type LinkedRecord } from "@/features/chats/client";
+import { ChatError } from "@/features/chats/client-core";
+import { SettingsNavigation } from "@/lib/settings-navigation";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
 import { LinkedChats } from "@/features/chats/LinkedChats";
@@ -231,4 +233,62 @@ test("New Chat offers the ticket's worktree first and sends its stable identity"
     worktree_id: worktree.id,
   });
   expect(create.mock.calls[0]?.[0]).not.toHaveProperty("new_worktree");
+});
+
+test("New Chat from a ticket keeps the prompt and opens Storage when the worktree volume is low", async () => {
+  const project = { id: "p1", title: "Storefront" };
+  const client = createMockChatClient({ records: [ticket] });
+  client.projectCheckouts = [{ project, path: "/work/api" }];
+  vi.spyOn(client, "worktreeBranchChoices").mockResolvedValue({
+    default_ref: "refs/heads/main",
+    local_branches: ["main"],
+  });
+  const create = vi
+    .spyOn(client, "createChat")
+    .mockRejectedValue(
+      new ChatError(
+        "disk_nearly_full",
+        "This computer has 2 GB left. Creating a worktree needs 5 GB.",
+      ),
+    );
+  const settings = vi.fn();
+  render(
+    <SettingsNavigation.Provider value={settings}>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <LinkedChats
+            ticket={{ ...ticket, trashed: false }}
+            folder="/work/api"
+          />
+          <TestReads>
+            <ChatsView />
+          </TestReads>
+        </ChatProvider>
+      </ChatClientContext>
+    </SettingsNavigation.Provider>,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Chat about this ticket" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("checkbox", { name: "New worktree" }),
+  );
+  const send = await screen.findByRole<HTMLButtonElement>("button", {
+    name: "Start Chat",
+  });
+  await waitFor(() => expect(send.disabled).toBe(false));
+  fireEvent.click(send);
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("This computer has 2 GB left.");
+  expect(create.mock.calls[0]?.[0]).toMatchObject({
+    folder: "/work/api",
+    new_worktree: { base_ref: "refs/heads/main" },
+  });
+  expect(
+    screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Describe a task or ask a question",
+    }).value,
+  ).toBe("Work on T-KQ12: Login rate limits");
+  fireEvent.click(screen.getByRole("button", { name: "Open Storage" }));
+  expect(settings).toHaveBeenCalledWith("files");
 });

@@ -20,6 +20,8 @@ pub enum FailureKind {
     InstalledWorkspaceUnavailable,
     /// The disk holding the workspace or a remote storage is full.
     DiskFull,
+    /// The worktree volume is below the admission threshold after cleanup.
+    DiskNearlyFull,
     /// The named record or file does not exist.
     NotFound,
     /// The change would make a ticket depend on, duplicate or contain itself.
@@ -51,6 +53,7 @@ impl FailureKind {
             Self::WorkspaceLocked => "workspace_locked",
             Self::InstalledWorkspaceUnavailable => "installed_workspace_unavailable",
             Self::DiskFull => "disk_full",
+            Self::DiskNearlyFull => "disk_nearly_full",
             Self::NotFound => "not_found",
             Self::Cycle => "cycle",
             Self::Conflict => "conflict",
@@ -258,6 +261,7 @@ impl Error {
             Self::UploadLock { .. } => "upload_lock",
             Self::WorkspaceUnavailable { .. } => "workspace_unavailable",
             Self::Worktree(_) => "worktree",
+            Self::WorktreeDiskNearlyFull { .. } => "disk_nearly_full",
             Self::WorktreeSelectionRequired => "worktree_selection_required",
         }
     }
@@ -348,6 +352,7 @@ impl Error {
             Self::DamagedUpload { .. } => FailureKind::DamagedUpload,
             Self::ProjectArchived(_) => FailureKind::ProjectArchived,
             Self::WorktreeSelectionRequired => FailureKind::WorktreeSelectionRequired,
+            Self::WorktreeDiskNearlyFull { .. } => FailureKind::DiskNearlyFull,
             Self::TicketChanged(_)
             | Self::TicketTagGroupValueChanged(_)
             | Self::TagBecameGroupChoice

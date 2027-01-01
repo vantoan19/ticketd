@@ -5,7 +5,7 @@ use rusqlite::{Row, params};
 use serde::Serialize;
 use uuid::Uuid;
 
-use super::StorageItem;
+use super::{StorageItem, cleanup::cleanup_date};
 use crate::{Error, Workspace, WorktreeRemovalBlocker, managed_worktrees::error};
 
 #[derive(Debug, Serialize)]
@@ -27,6 +27,8 @@ pub struct StorageRow {
     pub last_file_edit: Option<DateTime<Utc>>,
     pub reclaimable_bytes: u64,
     pub blocker: Option<WorktreeRemovalBlocker>,
+    pub keep: bool,
+    pub cleanup_at: Option<DateTime<Utc>>,
 }
 
 pub(crate) struct Inspection {
@@ -57,6 +59,8 @@ struct Record {
     last_file_edit: Option<String>,
     reclaimable_bytes: u64,
     blocker: Option<String>,
+    keep: bool,
+    finished_since: Option<i64>,
 }
 
 impl Record {
@@ -71,6 +75,8 @@ impl Record {
             last_file_edit: row.get(6)?,
             reclaimable_bytes: row.get::<_, Option<u64>>(7)?.unwrap_or_default(),
             blocker: row.get(8)?,
+            keep: row.get(9)?,
+            finished_since: row.get(10)?,
         })
     }
 
@@ -104,6 +110,11 @@ impl Record {
                 .transpose()?,
             reclaimable_bytes: self.reclaimable_bytes,
             blocker,
+            keep: self.keep,
+            cleanup_at: self
+                .finished_since
+                .filter(|_| !self.keep)
+                .and_then(cleanup_date),
         })
     }
 }
@@ -121,8 +132,10 @@ impl Workspace {
                       WHEN 'delegate' THEN 'Delegated Agent'
                       ELSE COALESCE(c.title, 'Untitled Chat')
                     END,
-                    w.branch, w.path, m.bytes, m.measured_at, m.last_file_edit, m.reclaimable_bytes, m.blocker
+                    w.branch, w.path, m.bytes, m.measured_at, m.last_file_edit, m.reclaimable_bytes, m.blocker,
+                    policy.keep, policy.finished_since
                  FROM managed_worktrees w
+                 JOIN disk_storage_worktree_policy policy ON policy.id = w.id
                  LEFT JOIN tickets t ON w.owner_kind = 'ticket' AND t.id = w.owner_id
                  LEFT JOIN plans p ON w.owner_kind = 'plan' AND p.id = w.owner_id
                  LEFT JOIN chats c ON w.owner_kind = 'chat' AND c.id = w.owner_id
@@ -163,7 +176,7 @@ impl Workspace {
                   FROM local_chats
                 )
                 SELECT f.id, COALESCE(f.title, 'Untitled Chat'), NULL, f.path,
-                    m.bytes, m.measured_at, m.last_file_edit, m.reclaimable_bytes, m.blocker
+                    m.bytes, m.measured_at, m.last_file_edit, m.reclaimable_bytes, m.blocker, 0, NULL
                 FROM folders f
                 LEFT JOIN disk_storage_measurements m ON m.kind = 'chat_folder' AND m.id = f.id
                 WHERE f.position = 1 AND COALESCE(m.blocker, '') != json_quote('removed')
