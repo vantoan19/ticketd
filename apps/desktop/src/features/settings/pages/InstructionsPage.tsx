@@ -93,7 +93,7 @@ export function InstructionsPage({
       <SettingsSection
         title="By Project"
         headingRef={projectHeading}
-        caption="Tailor the Workflow guide or specific topics for one Project. Archived Projects stay read-only on the Projects page."
+        caption="Tailor the Agent guide or specific topics for one Project. Archived Projects stay read-only on the Projects page."
       >
         {projects.failure && (
           <FailureAlert

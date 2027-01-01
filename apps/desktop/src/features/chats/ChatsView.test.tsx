@@ -5857,17 +5857,17 @@ test("the header's Chat context names the guide it got and orders its action aft
   const panel = within(
     await screen.findByRole("dialog", { name: "Chat context" }),
   );
-  const guide = panel.getByRole("region", { name: "Workflow guide" });
+  const guide = panel.getByRole("region", { name: "Agent guide" });
   expect(within(guide).getByText("Everyday workflow")).toBeTruthy();
   expect(
-    within(guide).getByText("Workflow guide, sent with the first message."),
+    within(guide).getByText("Agent guide, sent with the first message."),
   ).toBeTruthy();
   expect(within(guide).queryByText(/^The guide changed since/)).toBeNull();
   expect(
     panel
       .getAllByRole("region")
       .map((region) => region.getAttribute("aria-label")),
-  ).toEqual(["Folder", "Harness", "Workflow guide"]);
+  ).toEqual(["Folder", "Harness", "Agent guide"]);
   expect(
     panel
       .getAllByRole("button")
@@ -5928,7 +5928,7 @@ test("the context count explains a changed guide and opens its current Document"
   );
   fireEvent.click(button(/^Context window:/));
   const panel = await screen.findByRole("dialog", { name: "Chat context" });
-  const guide = within(panel).getByRole("region", { name: "Workflow guide" });
+  const guide = within(panel).getByRole("region", { name: "Agent guide" });
   expect(within(guide).getByText("Everyday workflow")).toBeTruthy();
   expect(
     within(guide).getByText(
@@ -5936,7 +5936,7 @@ test("the context count explains a changed guide and opens its current Document"
     ),
   ).toBeTruthy();
   fireEvent.click(within(panel).getByRole("button", { name: "Open guide" }));
-  const editor = await screen.findByRole("dialog", { name: "Workflow guide" });
+  const editor = await screen.findByRole("dialog", { name: "Agent guide" });
   expect(invoke).toHaveBeenCalledWith("show_document", { id: "guide-1" });
   expect(within(editor).getByRole("textbox", { name: "Title" })).toHaveProperty(
     "value",
@@ -5958,7 +5958,7 @@ test.each([
     case: "no guide",
     guide: null,
     source: undefined,
-    text: "No workflow guide was active when this Chat started.",
+    text: "No agent guide was active when this Chat started.",
   },
   {
     case: "a Project No guide override",
@@ -5968,7 +5968,7 @@ test.each([
       project_id: "p1",
       project_name: "Billing",
     },
-    text: "No workflow guide was sent (turned off for Billing).",
+    text: "No agent guide was sent (turned off for Billing).",
   },
   {
     case: "an unavailable guide",
@@ -5998,7 +5998,7 @@ test.each([
       await screen.findByRole("dialog", { name: "Chat context" }),
     );
     expect(
-      within(panel.getByRole("region", { name: "Workflow guide" })).getByText(
+      within(panel.getByRole("region", { name: "Agent guide" })).getByText(
         text,
       ),
     ).toBeTruthy();
@@ -6006,7 +6006,7 @@ test.each([
   },
 );
 
-test("the Chat context labels a frozen Project workflow guide with its Project", async () => {
+test("the Chat context labels a frozen Project agent guide with its Project", async () => {
   await open(
     one({
       id: "c1",
@@ -6031,10 +6031,10 @@ test("the Chat context labels a frozen Project workflow guide with its Project",
   const panel = within(
     await screen.findByRole("dialog", { name: "Chat context" }),
   );
-  const guide = within(panel.getByRole("region", { name: "Workflow guide" }));
+  const guide = within(panel.getByRole("region", { name: "Agent guide" }));
   expect(guide.getByText("Billing workflow")).toBeTruthy();
   expect(
-    guide.getByText("Workflow guide for Billing, sent with the first message."),
+    guide.getByText("Agent guide for Billing, sent with the first message."),
   ).toBeTruthy();
 });
 
@@ -8369,7 +8369,7 @@ test.each([
     trigger.focus();
     await user.keyboard("{Enter}");
     const popover = await screen.findByRole("dialog", {
-      name: "Workflow guide",
+      name: "Agent guide",
     });
     await user.tab();
     expect(document.activeElement).toBe(
@@ -8400,11 +8400,11 @@ test("New Chat opens the active guide over the draft and restores focus when it 
   expect(composer(composerName)).toHaveProperty("value", "A draft to keep");
   trigger.focus();
   await user.keyboard("{Enter}");
-  const popover = await screen.findByRole("dialog", { name: "Workflow guide" });
+  const popover = await screen.findByRole("dialog", { name: "Agent guide" });
   expect(within(popover).getByText(workflowGuide.title)).toBeTruthy();
   expect(
     within(popover).getByText(
-      "Workflow guide, sent with your first message. It isn't shown in the Chat.",
+      "Agent guide, sent with your first message. It isn't shown in the Chat.",
     ),
   ).toBeTruthy();
   const instructions = within(popover).getByRole("button", {
@@ -8416,7 +8416,7 @@ test("New Chat opens the active guide over the draft and restores focus when it 
   await user.tab();
   expect(document.activeElement).toBe(edit);
   await user.keyboard("{Enter}");
-  const editor = await screen.findByRole("dialog", { name: "Workflow guide" });
+  const editor = await screen.findByRole("dialog", { name: "Agent guide" });
   expect(invoke).toHaveBeenCalledWith("show_document", {
     id: workflowGuide.id,
   });
@@ -8424,7 +8424,7 @@ test("New Chat opens the active guide over the draft and restores focus when it 
     "value",
     workflowGuide.title,
   );
-  expect(within(editor).getByText("Active workflow guide")).toBeTruthy();
+  expect(within(editor).getByText("Active agent guide")).toBeTruthy();
   expect(within(editor).getByText("Kept in Documents")).toBeTruthy();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -8972,7 +8972,7 @@ test("New Chat resolves the first-message guide again as Project links change", 
   await user.click(
     await screen.findByRole("button", { name: "Guide: None · Storefront" }),
   );
-  const popover = await screen.findByRole("dialog", { name: "Workflow guide" });
+  const popover = await screen.findByRole("dialog", { name: "Agent guide" });
   expect(
     within(popover).getByText("Storefront · Matched by linked Project"),
   ).toBeTruthy();

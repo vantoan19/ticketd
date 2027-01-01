@@ -114,7 +114,7 @@ export function WorkflowGuideSection({
       await wrote();
     } catch (reason) {
       setError({
-        failure: describeFailure(reason, "choose the workflow guide"),
+        failure: describeFailure(reason, "choose the agent guide"),
         retry: () => void choose(id, attemptId),
       });
     } finally {
@@ -137,7 +137,7 @@ export function WorkflowGuideSection({
 
   return (
     <SettingsSection
-      title="Workflow guide"
+      title="Agent guide"
       caption="How work moves: your ticket types, tags and reporting. Sent with the first message of every new Chat."
       actions={
         value &&
@@ -173,7 +173,7 @@ export function WorkflowGuideSection({
         />
       )}
       {read.status === "loading" && (
-        <SettingsList aria-busy="true" aria-label="Workflow guide">
+        <SettingsList aria-busy="true" aria-label="Agent guide">
           <SettingsRow title={<Skeleton className="h-4 w-36" />} />
         </SettingsList>
       )}
@@ -186,7 +186,7 @@ export function WorkflowGuideSection({
               </SettingsRowTile>
             }
             title={
-              active?.heading ?? (empty ? "No workflow guide yet" : "No guide")
+              active?.heading ?? (empty ? "No agent guide yet" : "No guide")
             }
             description={description}
             trailing={

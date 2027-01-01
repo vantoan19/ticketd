@@ -117,7 +117,7 @@ export function ProjectInstructionsEditor({
       !project.trashed_guide
     )
       return;
-    update("guide", "choose the Project’s Workflow guide", (requestId) =>
+    update("guide", "choose the Project’s Agent guide", (requestId) =>
       instructions.chooseProjectGuide(projectId, choice, requestId),
     );
   }
@@ -139,7 +139,7 @@ export function ProjectInstructionsEditor({
   }
 
   function openGuide(guide: DocumentSummary, opener: HTMLButtonElement) {
-    void run("guide", "open the Workflow guide", async () => {
+    void run("guide", "open the Agent guide", async () => {
       const document = await documents.show(guide.id);
       if (document.trashed || document.role?.kind !== "workflow_guide") {
         await read.retry();
@@ -278,7 +278,7 @@ export function ProjectInstructionsEditor({
       {project && (
         <>
           <SettingsSection
-            title="Workflow guide"
+            title="Agent guide"
             level={inline ? 4 : 2}
             caption={
               readOnly
@@ -305,9 +305,9 @@ export function ProjectInstructionsEditor({
         <DialogShell
           open
           title={
-            editor.document.heading || editor.document.title || "Workflow guide"
+            editor.document.heading || editor.document.title || "Agent guide"
           }
-          description={`Workflow guide for ${project.project_name}`}
+          description={`Agent guide for ${project.project_name}`}
           primaryLabel={null}
           blockedReason={null}
           cancelLabel="Close"

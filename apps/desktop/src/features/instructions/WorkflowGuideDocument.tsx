@@ -50,7 +50,7 @@ function WorkflowGuideMenuItem({
       onSelect={() => {
         const requestId = crypto.randomUUID();
         onAction(
-          active ? "stop using this workflow guide" : "use this workflow guide",
+          active ? "stop using this agent guide" : "use this agent guide",
           async () => {
             if (active) await instructions.stopGuide(id, requestId);
             else await instructions.chooseGuide(id, requestId);

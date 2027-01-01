@@ -90,8 +90,8 @@ export const DocumentRow = memo(function DocumentRow({
   const context =
     doc.role?.kind === "workflow_guide"
       ? activeGuide
-        ? "Active workflow guide"
-        : "Workflow guide"
+        ? "Active agent guide"
+        : "Agent guide"
       : doc.role?.kind === "instructions"
         ? doc.instruction_project
           ? `${doc.instruction_project.name}${doc.instruction_project.archived ? " (archived)" : ""} · ${instructionModeCopy(doc.instruction_mode ?? "append").state}`

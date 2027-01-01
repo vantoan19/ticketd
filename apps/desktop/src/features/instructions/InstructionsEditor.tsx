@@ -55,7 +55,7 @@ type Capture = NonNullable<
   ComponentProps<typeof DocumentEditor>["modalCapture"]
 >;
 
-/** Edits a saved workflow guide or topic Document in Capture from any view. */
+/** Edits a saved agent guide or topic Document in Capture from any view. */
 export function InstructionsEditor({
   document: original,
   activeGuideId,
@@ -138,7 +138,7 @@ export function InstructionsEditor({
   function choose(id: string, stop = false) {
     const requestId = crypto.randomUUID();
     void run(
-      stop ? "stop using this workflow guide" : "use this workflow guide",
+      stop ? "stop using this agent guide" : "use this agent guide",
       async () => {
         if (stop) await instructions.stopGuide(id, requestId);
         else await instructions.chooseGuide(id, requestId);
@@ -150,7 +150,7 @@ export function InstructionsEditor({
 
   function duplicate(id: string) {
     const requestId = crypto.randomUUID();
-    void run("duplicate the workflow guide", async () => {
+    void run("duplicate the agent guide", async () => {
       setCopy(await instructions.duplicateGuide(id, requestId));
     });
   }
@@ -170,7 +170,7 @@ export function InstructionsEditor({
           <IconButton
             ref={menuButton}
             type="button"
-            label={isTopic ? "Instructions actions" : "Workflow guide actions"}
+            label={isTopic ? "Instructions actions" : "Agent guide actions"}
             busy={busy || trashPendingId !== null}
           >
             <MoreHorizontal aria-hidden />
@@ -224,7 +224,7 @@ export function InstructionsEditor({
                       heading:
                         saved.title ??
                         saved.heading ??
-                        (isTopic ? "Instructions" : "Workflow guide"),
+                        (isTopic ? "Instructions" : "Agent guide"),
                       role: saved.role,
                     },
                     true,
@@ -261,7 +261,7 @@ export function InstructionsEditor({
       {...(openPlan && { onOpenPlan: openPlan })}
       {...(openTicket && { onOpenTicket: openTicket })}
       modalCapture={{
-        title: isTopic ? "Instructions" : "Workflow guide",
+        title: isTopic ? "Instructions" : "Agent guide",
         icon: BookOpenText,
         readOnlyTitle: isTopic,
         ...(newlyCreated && !copy && { newlyCreated }),
@@ -290,12 +290,12 @@ export function InstructionsEditor({
             (active ? (
               <span className="document-meta-part">
                 <StatusDot tone="positive" size={6} />
-                Active workflow guide
+                Active agent guide
               </span>
             ) : (
               (afterSave) => (
                 <span className="document-meta-part">
-                  Workflow guide
+                  Agent guide
                   <span className="text-(--disabled-foreground)" aria-hidden>
                     ·
                   </span>

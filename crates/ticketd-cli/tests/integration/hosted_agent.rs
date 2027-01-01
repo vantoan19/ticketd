@@ -158,7 +158,7 @@ fn the_commands_a_chat_offers_return_records_as_they_are_now() {
         concat!("ticketd CLI version: ", env!("CARGO_PKG_VERSION")),
         "Read the linked records before starting",
         "ticketd chat rename",
-        "Use the workflow guide sent with the Chat",
+        "Use the agent guide sent with the Chat",
         "ticketd work start TICKET",
         "ticketd change TICKET --status",
         "ticketd activity add TICKET",
