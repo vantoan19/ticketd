@@ -132,6 +132,10 @@ fn export_header(
         let name = serde_json::to_string(&status.name)?;
         entries.push_str(&format!("project_status: {name}\n"));
     }
+    if let Some(kind) = &ticket.ticket_type {
+        let name = serde_json::to_string(&kind.name)?;
+        entries.push_str(&format!("type: {name}\n"));
+    }
     if let Some(agent) = &ticket.assigned_agent
         && !agent.name.is_empty()
     {
