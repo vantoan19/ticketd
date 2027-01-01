@@ -1192,6 +1192,42 @@ describe("a comment the conversation leads to", () => {
   });
 });
 
+describe("the field when the Discussion closes", () => {
+  it.each([
+    ["you were writing", true],
+    ["you had left it", false],
+  ])("keeps the keys only if %s", async (_, writing) => {
+    backend();
+    mocked = true;
+    const given = marks();
+    const panel = document.createElement("div");
+    document.body.append(panel);
+    const drawn = (fieldPlace: HTMLElement | null) => (
+      <TestReads>
+        <ChatClientContext.Provider value={chats}>
+          <PreviewDiscussionContext.Provider
+            value={{ onFacts: vi.fn(), marks: given, fieldPlace }}
+          >
+            <DesignViewer artifactId="a" versionId="v" member="index.html" />
+          </PreviewDiscussionContext.Provider>
+        </ChatClientContext.Provider>
+      </TestReads>
+    );
+    const { rerender } = render(drawn(null));
+    const words = await screen.findByRole("textbox", { name: "Ask" });
+    words.focus();
+
+    // Opening it puts you in the field, at its end.
+    rerender(drawn(panel));
+    if (!writing) fireEvent.pointerDown(document.body);
+    (document.activeElement as HTMLElement).blur();
+    rerender(drawn(null));
+
+    expect(document.activeElement === words).toBe(writing);
+    panel.remove();
+  });
+});
+
 const question = {
   discussion_id: "q1",
   artifact_id: "a",
