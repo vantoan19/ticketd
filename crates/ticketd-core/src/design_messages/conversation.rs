@@ -149,6 +149,8 @@ pub struct DesignTalkMessage {
     pub words: Option<String>,
     /// The Chat is in the Trash, so the words stay there.
     pub trashed: bool,
+    /// The names of the pictures and other files that went along.
+    pub attachments: Vec<String>,
     pub pins: Vec<DesignTalkPin>,
     /// Where words typed on the canvas were pinned.
     pub about: Option<FileRevisionRef>,
@@ -817,7 +819,16 @@ impl Workspace {
             }
             None => None,
         };
+        let attachments = if trashed {
+            Vec::new()
+        } else {
+            crate::chats::attachments::list(conn, &said.message_id)?
+                .into_iter()
+                .map(|file| file.name)
+                .collect()
+        };
         Ok(DesignTalkMessage {
+            attachments,
             chat_id: said.chat_id.clone(),
             chat_title: chat.and_then(|chat| chat.title.clone()),
             message_id: Some(said.message_id.clone()),
