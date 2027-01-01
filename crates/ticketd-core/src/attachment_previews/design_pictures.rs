@@ -181,7 +181,8 @@ impl Workspace {
 
 impl ArtifactHtmlSession {
     /// Keeps a picture drawn from this session's pages. `false` when a File the
-    /// session reads was removed or its version released since it was opened.
+    /// session reads was removed or its version released since it was opened, or one
+    /// could not be read when a page asked for it.
     pub fn keep_picture(
         &self,
         workspace: &Workspace,
@@ -190,7 +191,7 @@ impl ArtifactHtmlSession {
     ) -> Result<bool, Error> {
         let folder = {
             let _guard = crate::write_scope::begin_immediate(&workspace.connection)?;
-            if self.ensure_unchanged(workspace).is_err() {
+            if self.lost_a_file() || self.ensure_unchanged(workspace).is_err() {
                 return Ok(false);
             }
             let folder = version_folder(&workspace.connection, self.version_id())?;

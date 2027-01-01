@@ -294,3 +294,29 @@ fn a_file_that_has_not_arrived_is_told_apart_from_one_that_is_not_there() {
     quarantined_elsewhere(&database, &saved.version.members[0].file_id);
     assert!(never(&workspace));
 }
+
+#[test]
+fn a_picture_is_not_kept_when_a_file_could_not_be_read_while_it_was_drawn() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&database).unwrap();
+    let (saved, style) = styled(&mut workspace, dir.path());
+    let stored = dir
+        .path()
+        .join("workspace.sqlite3.attachments")
+        .join(workspace.attachment(&style).unwrap().locator);
+    let (_, session) = workspace
+        .open_artifact_html_preview(&saved.id, &saved.version.id)
+        .unwrap();
+    session.read("index.html").unwrap();
+
+    // Gone for the moment the page asks for it, and back before the picture is kept.
+    let away = dir.path().join("away");
+    fs::rename(&stored, &away).unwrap();
+    assert!(session.read("look.css").is_err());
+    fs::rename(&away, &stored).unwrap();
+
+    let pay = key("pay", false);
+    assert!(!session.keep_picture(&workspace, &pay, b"bare").unwrap());
+    assert_eq!(kept(&workspace, &saved, &pay), None);
+}
