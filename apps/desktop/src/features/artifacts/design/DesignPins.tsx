@@ -44,6 +44,7 @@ export function DesignPins({
       data-waits={pin.waits || undefined}
       data-asks={pin.asker ? true : undefined}
       data-fresh={pin.fresh || undefined}
+      data-with={pin.working || undefined}
       aria-current={pin.current || undefined}
       aria-label={pin.label}
       style={{

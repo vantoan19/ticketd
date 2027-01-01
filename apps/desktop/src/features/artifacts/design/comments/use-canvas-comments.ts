@@ -323,10 +323,18 @@ export function useCanvasComments({
     pins: askedPins(
       pinsWith(marks.pins, old ? [] : waiting, current),
       questions,
-    ).map((pin) => ({
-      ...pin,
-      fresh: !!pin.items?.some((item) => fresh.isFresh(item.id)),
-    })),
+    ).map((pin) => {
+      const working = !!pin.items?.some(
+        (item) => fresh.states?.get(item.id)?.working,
+      );
+      return {
+        ...pin,
+        working,
+        // A reply shows as unread with the version, or when the turn is over.
+        fresh:
+          !working && !!pin.items?.some((item) => fresh.isFresh(item.id)),
+      };
+    }),
     open: openPin,
     pick: (locator) => {
       if (marks.relocating || !member || !isDesignPlace(locator))

@@ -12,6 +12,8 @@ export type CommentState = {
   words: string | null;
   /** Somebody works on it, so it is not sent again. */
   busy: boolean;
+  /** A turn works on it now and has saved no version yet. */
+  working: boolean;
   /** The reply that answers it, once there is one. */
   replyEntryId: string | null;
   /** The reply is the Agent's general answer, not one for this comment. */
@@ -58,6 +60,7 @@ export function commentStates(
           request.state === "waiting" ||
           request.state === "working" ||
           request.state === "unconfirmed",
+        working: request.state === "working" && !request.result,
         replyEntryId: comment.reply_entry_id,
         general: comment.general,
       });

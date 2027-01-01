@@ -1034,6 +1034,50 @@ describe("comments on a Design", () => {
 });
 
 /** What the Chat that made the Design asks about the Pay button. */
+/** A Send that carries `d1`, as the Workspace tells it. */
+const request = (patch: Record<string, unknown> = {}) => ({
+  request_id: "send",
+  chat_id: "maker",
+  message_id: "m",
+  version_id: "v",
+  state: "answered",
+  paused: false,
+  result: null,
+  waiting_version: null,
+  comments: [{ discussion_id: "d1", reply_entry_id: "e2", general: false }],
+  ask: false,
+  answered_by: "Codex",
+  harness: "codex",
+  agent_id: null,
+  note: null,
+  changed: [],
+  ...patch,
+});
+
+describe("a comment somebody works on", () => {
+  it("keeps the turning ring until the turn ends, also with a reply", async () => {
+    mocked = true;
+    backend([], { requests: [request({ state: "working" })] });
+    open(marks({ pins: [sentPin("d1", "This button is too small.")] }));
+    const pin = await screen.findByRole("button", {
+      name: "Comment 1 on Pay $54.00 button",
+    });
+    await waitFor(() => expect(pin.hasAttribute("data-with")).toBe(true));
+    expect(pin.hasAttribute("data-fresh")).toBe(false);
+  });
+
+  it("marks the reply as unread once the turn is over", async () => {
+    mocked = true;
+    backend([], { requests: [request()] });
+    open(marks({ pins: [sentPin("d1", "This button is too small.")] }));
+    const pin = await screen.findByRole("button", {
+      name: "Comment 1 on Pay $54.00 button",
+    });
+    await waitFor(() => expect(pin.hasAttribute("data-fresh")).toBe(true));
+    expect(pin.hasAttribute("data-with")).toBe(false);
+  });
+});
+
 const question = {
   discussion_id: "q1",
   artifact_id: "a",

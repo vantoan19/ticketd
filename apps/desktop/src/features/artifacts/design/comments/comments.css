@@ -169,6 +169,22 @@
     0 0 0 1.5px var(--tag-solid-foreground),
     0 2px 5px color-mix(in srgb, var(--tooltip) 22%, transparent);
 }
+/* With the Agent: a ring turns around it. */
+.design-canvas .design-anchor[data-with]::before {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border: 1.5px solid
+    color-mix(in srgb, var(--tag-purple-solid) 25%, transparent);
+  border-top-color: var(--tag-purple-solid);
+  border-radius: 50%;
+  animation: var(--animate-spin);
+}
+@media (prefers-reduced-motion: reduce) {
+  .design-canvas .design-anchor[data-with]::before {
+    animation: none;
+  }
+}
 /* Blue is what you have not read yet. */
 .design-canvas .design-anchor[data-fresh]::after {
   content: "";

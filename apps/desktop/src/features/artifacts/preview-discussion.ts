@@ -22,6 +22,8 @@ export type PlaceMark = {
   waits?: boolean;
   /** An Agent answered there and you have not read it. */
   fresh?: boolean;
+  /** A turn works on a comment there now. */
+  working?: boolean;
   /** An Agent asks there; its mark stands in place of the number. */
   asker?: string;
   /** Each comment there, for a list when there are several. */
