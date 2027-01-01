@@ -725,8 +725,10 @@ describe("comments on a Design", () => {
     mocked = true;
     open(marks());
 
-    const send = await screen.findByRole<HTMLButtonElement>("button", {
-      name: "Send 2",
+    // The number stands in its own button, not on Send.
+    await screen.findByRole("button", { name: "3 comments" });
+    const send = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Send",
     });
     // Who answers is read first.
     await waitFor(() => expect(send.disabled).toBe(false));

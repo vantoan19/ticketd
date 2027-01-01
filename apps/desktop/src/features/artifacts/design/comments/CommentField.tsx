@@ -210,7 +210,6 @@ export function CommentField({
             disabled={!ready}
           >
             {working ? "Queue" : "Send"}
-            {count > 1 && ` ${count}`}
             {working ? (
               <DesktopIcon name="ListPlus" size={14} />
             ) : (

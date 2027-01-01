@@ -543,7 +543,7 @@
 }
 .design-tray {
   display: grid;
-  padding: 4px 8px;
+  padding: 4px;
   border-bottom: 1px solid var(--hairline);
   max-height: 220px;
   overflow-y: auto;
@@ -554,7 +554,17 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px;
+  height: 28px;
+  padding: 0 2px 0 10px;
+}
+.design-tray li > svg {
+  flex: none;
+  color: var(--tag-purple-glyph);
+}
+.design-tray li > button:last-child:not(:first-of-type) {
+  width: 24px;
+  height: 24px;
+  color: var(--icon-foreground);
 }
 .design-tray li > button:first-of-type {
   flex: 1;
