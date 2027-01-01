@@ -10,7 +10,7 @@ const message = (changes: Partial<SendHandover> = {}): SendHandover => ({
   request_id: "r1",
   chat_id: "c1",
   to: { agent_id: "mock-reviewer" },
-  timing: "now",
+  timing: "after_turn",
   text: "Check the retry.",
   attachments: [],
   left_out: [],
@@ -38,7 +38,7 @@ describe("a handoff through the mock client", () => {
     const host = client();
     await host.send("c1", "Make the retry safe.", []);
     await host.queue("c1", "Publish the branch.", []);
-    const id = await host.sendHandover!(message({ timing: "after_turn" }));
+    const id = await host.sendHandover!(message());
     await host.send("c1", "Then the refunds.", []);
     expect((await chatOf(host)).handover).toMatchObject({
       phase: "waiting",

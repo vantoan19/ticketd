@@ -171,7 +171,7 @@ export function mockHandovers(host: HandoverHost) {
   };
   const partyOf = (chat: ChatState, to: HandoverTo) => {
     const all = choices(chat.id);
-    const choice = to.agent_id
+    const choice = !to.harness
       ? all.agents.find((one) => one.to.agent?.id === to.agent_id)
       : all.harnesses.find((one) => one.to.harness.id === to.harness);
     if (!choice || ("blocker" in choice && choice.blocker))

@@ -3,7 +3,7 @@
  * the Chat's message draft until the message is sent, when the host takes over.
  */
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { useChatClient } from "@/features/chats/client";
+import { useChatClient, type ChatClient } from "@/features/chats/client";
 import type { Token } from "@/features/chats/composer-mentions";
 import { draftOf, type ComposerDraft } from "@/features/chats/drafts";
 import type {
@@ -25,7 +25,10 @@ export interface HandoverPick {
   edits: readonly BriefEdit[];
 }
 
-type Settings = Pick<HandoverTo, "model" | "effort" | "permission">;
+export type HandoverSettings = Pick<
+  HandoverTo,
+  "model" | "effort" | "permission"
+>;
 
 class PickStore {
   private pick: HandoverPick | null = null;
@@ -54,18 +57,25 @@ function storeOf(draft: ComposerDraft) {
   return store;
 }
 
-/** Who a pick asks for: another Agent by itself, otherwise only another Harness. */
-const choiceFor = (to: HandoverParty, from: HandoverParty): HandoverTo =>
-  to.agent && to.agent.id !== from.agent?.id
-    ? { agent_id: to.agent.id }
-    : { harness: to.harness.id };
+/**
+ * Who a pick asks for: another Agent by itself, otherwise another Harness. An Agent's
+ * Chat names its Agent too: the host would read a Harness alone as dropping them.
+ */
+const choiceFor = (to: HandoverParty, from: HandoverParty): HandoverTo => {
+  if (to.agent && to.agent.id !== from.agent?.id)
+    return { agent_id: to.agent.id };
+  return {
+    ...(from.agent && { agent_id: from.agent.id }),
+    harness: to.harness.id,
+  };
+};
 
 /** Choosing somebody else keeps what still applies to them. */
 export function picked(
   previous: HandoverPick | null,
   to: HandoverParty,
   from: HandoverParty,
-  settings: Settings = {},
+  settings: HandoverSettings = {},
 ): HandoverPick {
   const kept =
     previous && previous.to.harness.id === to.harness.id ? previous.choice : {};
@@ -84,6 +94,21 @@ export function picked(
   };
 }
 
+/**
+ * Makes the next message of a Chat a handoff to `to`, from whoever has it now (`from`,
+ * as the choices say). Nothing reaches the host until the message is sent.
+ */
+export function pickHandover(
+  client: ChatClient,
+  chatId: string,
+  to: HandoverParty,
+  from: HandoverParty,
+  settings?: HandoverSettings,
+) {
+  const store = storeOf(draftOf(client, chatId));
+  store.set(picked(store.snapshot(), to, from, settings));
+}
+
 /** The pick of one Chat's message box, and what a person does with it. */
 export function useHandoverPick(chatId: string) {
   const client = useChatClient();
@@ -91,13 +116,13 @@ export function useHandoverPick(chatId: string) {
   const store = storeOf(draft);
   const pick = useSyncExternalStore(store.subscribe, store.snapshot);
   const choose = useCallback(
-    (to: HandoverParty, from: HandoverParty, settings?: Settings) =>
-      store.set(picked(store.snapshot(), to, from, settings)),
-    [store],
+    (to: HandoverParty, from: HandoverParty, settings?: HandoverSettings) =>
+      pickHandover(client, chatId, to, from, settings),
+    [client, chatId],
   );
   const clear = useCallback(() => store.set(null), [store]);
   const settle = useCallback(
-    (settings: Settings) =>
+    (settings: HandoverSettings) =>
       store.update((last) => ({
         ...last,
         choice: { ...last.choice, ...settings },
@@ -136,15 +161,17 @@ export function useHandoverPick(chatId: string) {
     async (
       text: string,
       attachments: { name: string; dataUrl: string }[],
-      now: { running: boolean; restartAt?: string | null | undefined },
+      restartAt?: string | null,
     ) => {
       const current = store.snapshot();
       if (!current || !client.sendHandover) return;
       const input = {
         chat_id: chatId,
         to: current.choice,
-        timing: now.running ? ("after_turn" as const) : ("now" as const),
-        ...(now.restartAt && { cancel_restart: now.restartAt }),
+        // A Turn can start or end before this arrives; it still goes at once when
+        // nothing runs.
+        timing: "after_turn" as const,
+        ...(restartAt && { cancel_restart: restartAt }),
         text,
         attachments,
         left_out: [...current.leftOut],

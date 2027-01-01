@@ -218,6 +218,7 @@ import {
   draftOf,
   type SaveResult,
 } from "@/features/chats/drafts";
+import { useHandoverPick } from "@/features/chats/handover/use-handover";
 import {
   clearQuotes,
   quoteDraft,
@@ -1474,6 +1475,19 @@ function Conversation({
   const question =
     shown?.request === "question" && shown.free_text ? shown : undefined;
   const draft = draftOf(client, id);
+  // Who the next message is for, picked here or by a card (`pickHandover`).
+  const destination = useHandoverPick(id);
+  // Choosing somebody puts the cursor in the box; changing their settings does not.
+  const pickedTo = destination.pick?.to;
+  const lastPickedTo = useRef(pickedTo);
+  useEffect(() => {
+    if (pickedTo === lastPickedTo.current) return;
+    lastPickedTo.current = pickedTo;
+    if (!pickedTo) return;
+    // After the menu that chose has given the focus back.
+    const focus = window.setTimeout(() => messageBox.current?.focus());
+    return () => window.clearTimeout(focus);
+  }, [pickedTo]);
   const [editingBranch, setEditingBranch] = useState<{
     messageId: string;
     draft: ComposerDraft;
