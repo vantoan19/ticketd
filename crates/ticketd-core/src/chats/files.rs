@@ -139,6 +139,24 @@ fn local_path_syntax(path: &Path) -> Result<PathBuf, Error> {
 fn open_local(path: &Path, directory: bool, _read: bool) -> io::Result<File> {
     use rustix::fs::{Mode, OFlags, open, openat};
 
+    // macOS gives applications temporary paths below /var. Recognize only the
+    // system aliases with their exact expected link targets.
+    let mut system_path = None;
+    for alias in ["/etc", "/tmp", "/var"] {
+        if let Ok(rest) = path.strip_prefix(alias) {
+            let expected = Path::new("/private").join(alias.trim_start_matches('/'));
+            let link = fs::read_link(alias)?;
+            if link != expected && link != Path::new("private").join(alias.trim_start_matches('/'))
+            {
+                return Err(io::Error::other(
+                    "The system folder no longer points to its expected location.",
+                ));
+            }
+            system_path = Some(expected.join(rest));
+            break;
+        }
+    }
+    let actual = system_path.as_deref().unwrap_or(path);
     // mount without a target lists the kernel mount table without opening the candidate.
     let mounts = Command::new("/sbin/mount").output()?;
     if !mounts.status.success() {
@@ -162,7 +180,7 @@ fn open_local(path: &Path, directory: bool, _read: bool) -> io::Result<File> {
         {
             continue;
         }
-        let target = path
+        let target = actual
             .to_str()
             .ok_or_else(|| io::Error::other("Unknown path spelling"))?;
         // APFS can resolve names case-insensitively. Refuse comparisons where
@@ -184,9 +202,10 @@ fn open_local(path: &Path, directory: bool, _read: bool) -> io::Result<File> {
         .union(OFlags::CLOEXEC);
     let mut at = open("/", DIRECTORY, Mode::empty())?;
     let descend = if directory {
-        path
+        actual
     } else {
-        path.parent()
+        actual
+            .parent()
             .ok_or_else(|| io::Error::other("missing parent folder"))?
     };
     for part in descend.components() {
@@ -197,7 +216,7 @@ fn open_local(path: &Path, directory: bool, _read: bool) -> io::Result<File> {
     if directory {
         return Ok(File::from(at));
     }
-    let name = path
+    let name = actual
         .file_name()
         .ok_or_else(|| io::Error::other("missing file name"))?;
     let checked = rustix::fs::statat(&at, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW)?;
