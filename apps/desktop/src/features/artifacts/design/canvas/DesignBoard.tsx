@@ -11,7 +11,6 @@ import {
   useReducer,
   useRef,
   useState,
-  type KeyboardEvent,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -19,7 +18,8 @@ import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
-import { useBackLayer } from "@/lib/back-layers";
+import { closeBackLayer, LAYER, useBackLayer } from "@/lib/back-layers";
+import type { DesignLastPlace } from "../../last-place";
 import type { PlaceMarks } from "../../preview-discussion";
 import { commentsOn, designPlace } from "../design-comments";
 import {
@@ -35,7 +35,7 @@ import { useHandCanvas, type HandBoard } from "../hand/use-hand-canvas";
 import { useElementSize } from "../use-design";
 import { arrange, type PlacedScreen } from "./arrange";
 import { ArrowLayer } from "./ArrowLayer";
-import { PANEL_ROOM, visible } from "./camera";
+import { PANEL_ROOM, visible, type Middle } from "./camera";
 import {
   CanvasContext,
   type CanvasActions,
@@ -45,6 +45,7 @@ import {
 import { CanvasSurface } from "./CanvasSurface";
 import { LeftOut } from "./LeftOut";
 import { PageMenu } from "./PageMenu";
+import { CommentsContext } from "../comments/context";
 import { CanvasNotice } from "./floats";
 import { CanvasHeaderContext } from "./header";
 import { TimeLineContext } from "../versions/context";
@@ -57,7 +58,9 @@ import {
   type ListSection,
 } from "./ScreenList";
 import type { ScreenData } from "./ScreenNode";
+import { PicturePaneContext } from "./picture-pane";
 import { useCamera } from "./use-camera";
+import { useCanvasKeys } from "./use-canvas-keys";
 import type { PictureSource } from "./use-screen-picture";
 import "./canvas.css";
 
@@ -106,6 +109,14 @@ export type DesignBoardProps = {
   page?: string | undefined;
   /** The page the person is at, in a Design with several. */
   onPage?: ((id: string) => void) | undefined;
+  /** Where the person was, when no screen is named. */
+  resume?:
+    | (Pick<DesignLastPlace, "screen" | "page"> & { view?: Middle | undefined })
+    | undefined;
+  /** Told each place the canvas comes to rest at. */
+  onStay?:
+    | ((place: Pick<DesignLastPlace, "screen" | "page" | "view">) => void)
+    | undefined;
   /** Comments on this version; absent where none are read. */
   marks?: PlaceMarks | undefined;
   slots?: CanvasSlots | undefined;
@@ -141,10 +152,17 @@ export function DesignBoard({
   onScreen,
   page: entryPage,
   onPage,
-  marks,
-  slots = NO_SLOTS,
-  hand,
+  resume,
+  onStay,
+  marks: allMarks,
+  slots: allSlots = NO_SLOTS,
+  hand: allHand,
 }: DesignBoardProps) {
+  // Beside the list it is only a picture: no tools, and nothing to do but open it.
+  const picture = useContext(PicturePaneContext);
+  const marks = picture ? undefined : allMarks;
+  const slots = picture ? NO_SLOTS : allSlots;
+  const hand = picture ? undefined : allHand;
   const destinations = useMemo(() => destinationsOf(design), [design]);
   const pages = useMemo(
     () => (design.pages.length ? design.pages.map(({ id }) => id) : [""]),
@@ -156,12 +174,16 @@ export function DesignBoard({
   );
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const size = useElementSize(root);
-  const start = screen && destinations.has(screen) ? screen : null;
+  const linked = screen && destinations.has(screen) ? screen : null;
+  const [left] = useState(() => (screen || picture ? undefined : resume));
+  const start =
+    linked ??
+    (left?.screen && destinations.has(left.screen) ? left.screen : null);
   // The page shown, and the screen to stand at when it comes.
   const [shownAt, setShownAt] = useState(() => ({
     page:
       (start && destinations.get(start)!.page) ??
-      pages.find((id) => id === entryPage) ??
+      pages.find((id) => id === (entryPage ?? left?.page)) ??
       pages[0]!,
     target: start,
   }));
@@ -188,7 +210,7 @@ export function DesignBoard({
   const large = destinations.size > SEARCHED;
   const [searching, setSearching] = useState<boolean | null>(null);
   // Said once per opening; closing it leaves the rest of the notices.
-  const [leftOut, setLeftOut] = useState(design.omitted.length > 0);
+  const [leftOut, setLeftOut] = useState(design.omitted.length > 0 && !picture);
   const [entries, setEntries] = useState(false);
   // Which pictures have arrived, for the notice about those that have not.
   const [arrived, setArrived] = useState<Record<string, PictureReport>>({});
@@ -203,7 +225,9 @@ export function DesignBoard({
   }
   const entriesOpen = leftOut && entries && !play;
   // A large Design opens with its search where there is room for both.
-  const panel = searching ?? (large && size.width >= ROOMY && !shownAt.target);
+  const panel =
+    !picture &&
+    (searching ?? (large && size.width >= ROOMY && !shownAt.target && !left));
   const camera = useCamera(
     laid.screens,
     laid.titles,
@@ -214,6 +238,11 @@ export function DesignBoard({
     laid.notes,
     page,
     version,
+    // The place is for the page it is on.
+    {
+      resume: page === shownAt.page && !playedPage ? left?.view : undefined,
+      still: !!picture,
+    },
   );
   const { here } = camera;
   const texts = useMemo(() => {
@@ -230,6 +259,22 @@ export function DesignBoard({
     camera,
     root,
   });
+  // Written when the camera rests, not as it flies to where it rests.
+  const stay = useRef(() => {});
+  useEffect(() => {
+    stay.current = () => {
+      if (picture) return;
+      onStay?.({
+        page: pages.length > 1 ? page : undefined,
+        screen: camera.here ?? undefined,
+        view: camera.place(),
+      });
+    };
+  });
+  const restAt = camera.rest;
+  useEffect(() => {
+    if (restAt) stay.current();
+  }, [restAt, page]);
   // At one screen it would lie over the one beside it. The entries of what was
   // left out stand in the same place, so only one of the two is open.
   const searchOpen = !entriesOpen && (searching ?? (panel && !here));
@@ -296,7 +341,7 @@ export function DesignBoard({
     if (at) report.current?.(at);
   }, [at]);
 
-  useBackLayer(!!here, camera.allScreens);
+  useBackLayer(!!here && !picture, camera.allScreens);
   useBackLayer(!!play, leavePlay);
   useBackLayer(picking, leaveComment);
 
@@ -341,12 +386,63 @@ export function DesignBoard({
     const needed = width * rest.z * (window.devicePixelRatio || 1);
     return WIDTHS.find((each) => each >= needed) ?? WIDTHS[2];
   };
+  const goAll = () => {
+    stop();
+    if (here) camera.allScreens();
+    else camera.fit();
+  };
+  const header = useContext(CanvasHeaderContext);
+  const timeLine = useContext(TimeLineContext);
+  const comments = useContext(CommentsContext);
+  const all = useRef(goAll);
+  useLayoutEffect(() => {
+    all.current = goAll;
+  });
+  const bindAll = header?.bindAll;
+  useEffect(() => {
+    bindAll?.(() => all.current());
+    return () => bindAll?.(null);
+  }, [bindAll]);
+
+  const keys = useCanvasKeys({
+    root,
+    path: header?.path ?? root,
+    screens: laid.screens,
+    reading: laid.sections.flatMap(({ ids }) => ids),
+    here,
+    play: !!play,
+    step: (forward) => dispatch({ type: forward ? "next" : "back" }),
+    dismiss: () => {
+      // The innermost first, one for each press.
+      if (picking) leaveComment();
+      else if (play) leavePlay();
+      else if (comments?.open) comments.close();
+      else if (comments?.listing) comments.unlist();
+      else if (entriesOpen) setEntries(false);
+      else if (searchOpen) {
+        closeSearch();
+        header?.path?.querySelector<HTMLElement>("[data-path-list]")?.focus();
+      } else if (timeLine?.open) timeLine.close();
+      else return false;
+      return true;
+    },
+    back: () => {
+      if (!camera.canShowAll()) return false;
+      goAll();
+      return true;
+    },
+    open: (id) => open(id),
+    reveal: camera.reveal,
+    fit: camera.fit,
+    zoomBy: camera.zoomBy,
+  });
   const order = new Map(reading.map((id, index) => [id, index]));
   const numberOf = (id: string) => String(order.get(id)! + 1).padStart(3, "0");
   const dataOf = (id: string): ScreenData => {
     const item = destinations.get(id)!;
     return {
       item,
+      tab: id === keys.tabStop && !picture,
       here: id === here,
       number:
         large && item.screen.width * (rest?.z ?? 1) >= NUMBERED
@@ -387,7 +483,11 @@ export function DesignBoard({
               ),
             );
           },
-          leave: () => (picking ? leaveComment() : goAll()),
+          // Escape closes a column first, then the screen.
+          leave: () => {
+            if (picking) leaveComment();
+            else if (!closeBackLayer(LAYER.column)) goAll();
+          },
         }
       : undefined,
   };
@@ -473,23 +573,6 @@ export function DesignBoard({
       root?.focus({ preventScroll: true });
   }, [root, searchOpen, entriesOpen, leftOut, playingNow, quiet]);
 
-  const goAll = () => {
-    stop();
-    if (here) camera.allScreens();
-    else camera.fit();
-  };
-  const header = useContext(CanvasHeaderContext);
-  const timeLine = useContext(TimeLineContext);
-  const all = useRef(goAll);
-  useLayoutEffect(() => {
-    all.current = goAll;
-  });
-  const bindAll = header?.bindAll;
-  useEffect(() => {
-    bindAll?.(() => all.current());
-    return () => bindAll?.(null);
-  }, [bindAll]);
-
   const name = (at && destinations.get(at)?.title) ?? "All screens";
   const trigger = (
     <Button
@@ -545,59 +628,6 @@ export function DesignBoard({
     />
   );
 
-  const onKeyDown = (event: KeyboardEvent) => {
-    const target = event.target as Element;
-    if (
-      event.defaultPrevented ||
-      target.closest("input, textarea, [role=menu], [contenteditable]")
-    )
-      return;
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
-    if (
-      (event.key === "ContextMenu" ||
-        (event.shiftKey && event.key === "F10")) &&
-      here &&
-      !play &&
-      target === event.currentTarget
-    ) {
-      // A clicked screen holds no focus in WebKit: the menu is the open one's.
-      const pick = [...root!.querySelectorAll<HTMLElement>("[data-screen]")]
-        .find((each) => each.dataset.screen === here)
-        ?.querySelector<HTMLElement>(".design-screen-pick");
-      pick?.focus({ preventScroll: true });
-      pick?.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "ContextMenu", bubbles: true }),
-      );
-      event.preventDefault();
-      return;
-    }
-    if (event.key === "Escape") {
-      if (picking) leaveComment();
-      else if (play) leavePlay();
-      else if (entriesOpen) setEntries(false);
-      else if (searchOpen) closeSearch();
-      else if (timeLine?.open) timeLine.close();
-      else if (camera.canShowAll()) goAll();
-      else return;
-    } else if (play) {
-      if (event.key === "ArrowRight") dispatch({ type: "next" });
-      else if (event.key === "ArrowLeft") dispatch({ type: "back" });
-      else return;
-    } else if (event.key === "0") camera.fit();
-    else if (event.key === "+" || event.key === "=") camera.zoomBy(1.25);
-    else if (event.key === "-") camera.zoomBy(0.8);
-    else if (
-      event.key === " " &&
-      // A screen's own button opens with Enter; Space is for moving.
-      (!target.closest("button") || target.closest("[data-screen]"))
-    )
-      setSpace(true);
-    else return;
-    event.preventDefault();
-    event.stopPropagation();
-  };
-  const [space, setSpace] = useState(false);
-
   const playing = play && destinations.get(play.id);
   return (
     <div
@@ -606,23 +636,20 @@ export function DesignBoard({
       // What an Ask names as selected.
       data-here={here ?? undefined}
       data-page={page}
+      data-picture={picture ? "" : undefined}
       // WebKit gives a clicked button no focus: this holds it, so the keys work.
       tabIndex={-1}
       onKeyDownCapture={arranging.onKey}
-      onKeyDown={onKeyDown}
-      onKeyUp={(event) => {
-        if (event.key !== " " || !space) return;
-        event.preventDefault();
-        setSpace(false);
-      }}
-      onBlur={() => setSpace(false)}
+      {...(!picture && keys.handlers)}
     >
       {header ? (
         <>
-          {header.path && createPortal(path, header.path)}
-          {header.actions && createPortal(playButton, header.actions)}
+          {!picture && header.path && createPortal(path, header.path)}
+          {!picture &&
+            header.actions &&
+            createPortal(playButton, header.actions)}
         </>
-      ) : (
+      ) : picture ? null : (
         <div className="design-own-head">
           {path}
           <span />
@@ -639,20 +666,23 @@ export function DesignBoard({
               titles={laid.titles}
               notes={laid.notes}
               dataOf={dataOf}
-              onSpace={space}
+              onSpace={keys.space}
               hand={arranging.surface}
+              onPicture={picture?.open}
               slots={{
                 ...slots,
-                between: [
-                  (screens: PlacedScreen[]) => (
-                    <ArrowLayer
-                      flows={design.flows}
-                      screens={screens}
-                      zoom={rest?.z ?? 1}
-                    />
-                  ),
-                  ...(slots.between ?? []),
-                ],
+                between: picture
+                  ? []
+                  : [
+                      (screens: PlacedScreen[]) => (
+                        <ArrowLayer
+                          flows={design.flows}
+                          screens={screens}
+                          zoom={rest?.z ?? 1}
+                        />
+                      ),
+                      ...(slots.between ?? []),
+                    ],
                 overRight: (
                   <>
                     {slots.overRight}
@@ -708,7 +738,7 @@ export function DesignBoard({
             onClose={() => setLeftOut(false)}
           />
         )}
-        {!leftOut && slow && waiting && !quiet && !play && (
+        {!leftOut && !picture && slow && waiting && !quiet && !play && (
           <CanvasNotice
             sentence={`${pictured} of ${counted.length} pictures ready`}
             actions={
@@ -734,7 +764,7 @@ export function DesignBoard({
       </span>
       <span className="sr-only" role="status">
         {play ? `Playing: ${playing?.title}` : ""}
-        {!play && here ? destinations.get(here)?.title : ""}
+        {!play && here ? `${destinations.get(here)?.title} opened` : ""}
       </span>
     </div>
   );

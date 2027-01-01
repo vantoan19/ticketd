@@ -114,16 +114,12 @@ export function CommentSurface({
       width: destination.screen.width,
       height: destination.screen.height,
     });
-  const step = (by: number) => {
-    if (!elements.length) return;
-    const current = hover ? elements.indexOf(hover) : by > 0 ? -1 : 0;
-    setHover(elements[(current + by + elements.length) % elements.length]!);
-  };
   const stopDrawing = () => {
     from.current = null;
     setDrag(null);
   };
   const keys = (event: KeyboardEvent<HTMLElement>) => {
+    // Arrows go from screen to screen, so they pass to the canvas.
     if (event.key === "Escape" && from.current) stopDrawing();
     // F2 writes the words of the part, as a double-click on them does.
     else if (event.key === "F2" && hover) {
@@ -138,9 +134,7 @@ export function CommentSurface({
           },
         }),
       );
-    } else if (event.key === "ArrowDown" || event.key === "ArrowRight") step(1);
-    else if (event.key === "ArrowUp" || event.key === "ArrowLeft") step(-1);
-    else if (event.key === "Enter") {
+    } else if (event.key === "Enter") {
       if (hover) pickByKey();
       else whole();
     } else if (event.key === "Tab") {

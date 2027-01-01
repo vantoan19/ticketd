@@ -3,6 +3,7 @@ import {
   memo,
   useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -31,11 +32,14 @@ import {
 } from "../design-model";
 import { ScreenWords } from "../hand/ScreenWords";
 import { CanvasContext } from "./canvas-context";
+import { PicturePaneContext } from "./picture-pane";
 import { ScreenMenuRows } from "./screen-menu";
 import { useScreenPicture } from "./use-screen-picture";
 
 export type ScreenData = {
   item: Destination;
+  /** The screen Tab reaches. */
+  tab: boolean;
   here: boolean;
   /** Its place in the list, shown from far away in a large Design. */
   number: string | null;
@@ -104,6 +108,7 @@ function LivePage({
 function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
   const { item, here, state, session, comments, marks } = data;
   const canvas = useContext(CanvasContext)!;
+  const inPane = !!useContext(PicturePaneContext);
   const ready = state === "ready";
   const picture = useScreenPicture(
     ready ? canvas.pictures : null,
@@ -147,6 +152,16 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
       : undefined;
   const { report } = canvas;
   const pictured = url !== null;
+  const aboutId = useId();
+  // What a screen reader hears after the name.
+  const about = [
+    item.kind === "state" && `State of ${item.screen.title}`,
+    !ready && words(state),
+    comments > 0 &&
+      `${comments} open ${comments === 1 ? "comment" : "comments"}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
   useEffect(() => {
     report(item.id, unavailable ? "unavailable" : pictured ? "ready" : "none");
   }, [report, item.id, unavailable, pictured]);
@@ -188,7 +203,11 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
         <span className="design-screen-actions" data-float="">
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
-              <IconButton label={`More for ${item.title}`} size="icon-compact">
+              <IconButton
+                label={`More for ${item.title}`}
+                size="icon-compact"
+                tabIndex={here ? 0 : -1}
+              >
                 <DesktopIcon name="MoreHorizontal" />
               </IconButton>
             </DropdownMenuTrigger>
@@ -242,8 +261,15 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
           type="button"
           className="design-screen-pick"
           aria-label={item.title}
+          aria-describedby={about ? aboutId : undefined}
           aria-current={here || undefined}
+          tabIndex={data.tab ? 0 : -1}
         />
+        {about && (
+          <span id={aboutId} className="sr-only">
+            {about}
+          </span>
+        )}
         {data.live && ready && session && frame && canvas.words && (
           <ScreenWords
             session={session}
@@ -277,6 +303,8 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
       </div>
     </div>
   );
+  // Beside the list a Design is a picture: a screen has no menu there.
+  if (inPane) return body;
   return (
     <ContextMenuTarget
       label={`${item.title} actions`}

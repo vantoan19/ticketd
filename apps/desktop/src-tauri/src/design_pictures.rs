@@ -181,9 +181,14 @@ impl Pictures {
     }
 }
 
+/// How large the first page of a Design without a list is drawn.
+const PAGE_VIEWPORT: (u32, u32) = (1280, 800);
+
 /// The screen a version's list names, or its first: what to draw and how large.
+/// Without a usable list, the version's first `page`.
 fn job(
     status: ArtifactDesignStatus,
+    page: Option<String>,
     artifact: String,
     version: String,
     screen: Option<&str>,
@@ -191,7 +196,24 @@ fn job(
     dark: bool,
 ) -> Option<Job> {
     let ArtifactDesignStatus::Ready { design } = status else {
-        return None;
+        // No screen can be named, only the Design's picture.
+        let file = page.filter(|_| screen.is_none())?;
+        return Some(Job {
+            artifact,
+            version,
+            key: DesignPictureKey {
+                // No screen of a list has an empty ID.
+                screen: String::new(),
+                viewport: PAGE_VIEWPORT,
+                width: width.clamp(*WIDTHS.start(), *WIDTHS.end()),
+                dark,
+            },
+            destination: DesignDestination {
+                file,
+                query: String::new(),
+                hash: String::new(),
+            },
+        });
     };
     let (screen, destination) = match screen {
         None => {
@@ -278,8 +300,13 @@ pub(crate) async fn design_picture(
     let found = blocking(move || {
         let workspace = open_workspace()?;
         let status = workspace.artifact_design(&artifact_id, Some(&version_id))?;
+        let page = match status {
+            ArtifactDesignStatus::Ready { .. } => None,
+            _ => workspace.design_first_page(&artifact_id, &version_id)?,
+        };
         let Some(job) = job(
             status,
+            page,
             artifact_id,
             version_id,
             screen.as_deref(),
@@ -568,6 +595,25 @@ mod tests {
                 hash: screen.into(),
             },
         }
+    }
+
+    #[test]
+    fn a_design_without_a_list_is_pictured_by_its_first_page() {
+        let drawn = |screen: Option<&str>| {
+            job(
+                ArtifactDesignStatus::None,
+                Some("index.html".into()),
+                "artifact".into(),
+                "version".into(),
+                screen,
+                640,
+                false,
+            )
+        };
+        let picture = drawn(None).unwrap();
+        assert_eq!(picture.destination.file, "index.html");
+        assert_eq!(picture.key.viewport, (1280, 800));
+        assert!(drawn(Some("pay")).is_none());
     }
 
     #[test]

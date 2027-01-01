@@ -6,9 +6,12 @@ import {
   type ReactNode,
 } from "react";
 import { FailureState } from "@/components/ui/failure-alert";
+import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
+import { keepDesignPlace, type DesignLastPlace } from "../last-place";
 import { PreviewDiscussionContext } from "../preview-discussion";
 import { DesignBoard } from "./canvas/DesignBoard";
+import { PicturePaneContext } from "./canvas/picture-pane";
 import { CommentsContext } from "./comments/context";
 import { HandContext } from "./hand/context";
 import { useHand } from "./hand/use-hand";
@@ -20,6 +23,7 @@ import { PinProbe } from "./changes/PinProbe";
 import { useChanges } from "./changes/use-changes";
 import { useMovedPins } from "./changes/pin-moves";
 import { useCanvasComments } from "./comments/use-canvas-comments";
+import { SOLO_SCREEN, useSoloDesign } from "./SoloDesign";
 import { useDesignPreview } from "./use-design";
 import { DESIGN_SLOTS } from "./versions/slots";
 import "./canvas/canvas.css";
@@ -48,6 +52,16 @@ export type DesignViewerProps = {
   onPage?: ((id: string) => void) | undefined;
   /** An older version: its comments are read, none are written. */
   old?: boolean;
+  /** Where the person was in this Artifact, when nothing names a screen. */
+  resume?: DesignLastPlace | undefined;
+  /** Set when the version may be one page without a list; names its screen. */
+  solo?: string | undefined;
+};
+
+const SOLO_PLACE: DesignLastPlace = {
+  version: "",
+  latest: true,
+  screen: SOLO_SCREEN,
 };
 
 /** Longer without another version, and the one shown is the one wanted. */
@@ -76,15 +90,36 @@ export function DesignViewer({
   page,
   onPage,
   old = false,
+  resume,
+  solo,
 }: DesignViewerProps) {
   const discussion = useContext(PreviewDiscussionContext);
+  const picture = useContext(PicturePaneContext);
   // Walking the versions passes many of them; only where you stop is loaded.
   const settled = useSettled(versionId, REST_MS);
-  const { preview, retry } = useDesignPreview(artifactId, versionId, settled);
+  const { preview, retry } = useDesignPreview(
+    artifactId,
+    versionId,
+    settled,
+    solo !== undefined,
+  );
+  const alone =
+    solo !== undefined &&
+    preview.state === "open" &&
+    preview.status.status === "none" &&
+    preview.session?.pages.length === 1;
+  const {
+    design: soloDesign,
+    probe,
+    setRoom: setSoloRoom,
+  } = useSoloDesign(
+    alone && preview.state === "open" ? preview.session : null,
+    solo ?? "",
+  );
   const ready =
     preview.state !== "loading" &&
     preview.state !== "failed" &&
-    preview.status.status === "ready";
+    (preview.status.status === "ready" || alone);
   const onFacts = discussion?.onFacts;
   // The version on the canvas; the one asked for may still be read.
   const drawn = "versionId" in preview ? preview.versionId : versionId;
@@ -141,7 +176,7 @@ export function DesignViewer({
     artifactId,
     versionId: drawn,
     member,
-    design: hand.design,
+    design: hand.design ?? soloDesign ?? null,
     marks: moved,
     old,
   });
@@ -190,21 +225,42 @@ export function DesignViewer({
       </div>
     );
   const { status } = preview;
-  if (status.status !== "ready" || !status.design.screens.length)
-    return <>{fallback}</>;
+  const listed = status.status === "ready" && status.design.screens.length > 0;
+  if (!listed && !alone) return <>{fallback}</>;
+  const shown = listed
+    ? (hand.design ?? (status as { design: ArtifactDesign }).design)
+    : soloDesign;
+  if (!shown)
+    return (
+      <div ref={setSoloRoom} className="design-viewer">
+        <PreviewLoading />
+        {probe}
+      </div>
+    );
   const canvas = (
     <DesignBoard
       // The canvas keeps its place from one version to the next.
-      key={artifactId}
+      key={`${artifactId}/${picture ? "picture" : ""}`}
       version={drawn}
       old={old}
-      design={hand.design ?? status.design}
-      hand={board}
+      design={shown}
+      // A single page without a list takes no edits by hand.
+      hand={listed ? board : undefined}
       session={session}
-      pictures={pictures}
+      // Without a list there are no screen pictures to ask for.
+      pictures={listed ? pictures : null}
       incomplete={incomplete}
       playHint={playHint}
       screen={screen}
+      // One screen without a list is what it opens at.
+      resume={listed ? resume : (resume ?? SOLO_PLACE)}
+      onStay={(place) =>
+        keepDesignPlace(artifactId, {
+          version: drawn,
+          latest: !old,
+          ...place,
+        })
+      }
       flow={flow}
       onScreen={onScreen}
       page={page}
@@ -220,10 +276,10 @@ export function DesignViewer({
       <HandContext.Provider value={hand.actions}>
         <ChangesContext.Provider value={comments.marks ? changes : null}>
           {canvas}
-          {session && (
+          {session && listed && (
             <PinProbe
               versionId={drawn}
-              design={status.design}
+              design={(status as { design: ArtifactDesign }).design}
               session={session}
               pins={discussion?.marks?.older}
             />
