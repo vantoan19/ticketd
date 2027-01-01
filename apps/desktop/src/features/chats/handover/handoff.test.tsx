@@ -1246,6 +1246,7 @@ test("a refused handoff keeps quoted and mentioned records in the draft", async 
     id: "mentioned-ticket",
     title: "Retry behavior",
     reference: "T-QA7",
+    status: "Todo",
   };
   const quoted = { kind: "document" as const, id: "quoted-document" };
   try {
