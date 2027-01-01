@@ -560,7 +560,7 @@
     flex: 1 0 100%;
     order: -1;
   }
-  .design-field-row > [data-field-send] {
+  .design-field-row > [data-attach] {
     margin-left: auto;
   }
 }

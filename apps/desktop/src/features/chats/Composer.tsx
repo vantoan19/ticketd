@@ -4,7 +4,6 @@ import {
   useBesideDesign,
 } from "@/features/artifacts/design/comments/beside";
 import { ComposerDesignComments } from "@/features/artifacts/design/comments/ComposerDesignComments";
-import { MidName } from "@/features/chats/MidName";
 import { createPortal } from "react-dom";
 import {
   useCallback,
@@ -15,20 +14,12 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import {
-  TriangleAlert,
-  File,
-  Paperclip,
-  RotateCcw,
-  Square,
-  X,
-} from "@/lib/icons";
-import { formatSize } from "@/features/attachments/format-size";
+import { Paperclip, Square } from "@/lib/icons";
+import { AttachmentList } from "@/features/chats/AttachmentList";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { AgentFace } from "@/features/agents/AgentFace";
 import { HomeSourceMenu } from "@/features/chats/HomeSourceMenu";
-import { Spinner } from "@/components/ui/spinner";
 import type { LinkRef } from "@/features/chats/client";
 import { linksOf, type Token } from "@/features/chats/composer-mentions";
 import {
@@ -69,28 +60,6 @@ type Submit = (
 ) => Promise<SaveResult>;
 
 const NO_TOKENS: Token[] = [];
-
-function isImage<T extends { state: string }>(
-  item: T,
-): item is T & { state: "ready"; content: ChatAttachmentInput } {
-  return (
-    item.state === "ready" &&
-    (item as T & { content: ChatAttachmentInput }).content.dataUrl.startsWith(
-      "data:image/",
-    )
-  );
-}
-
-/** "PDF · 96 KB": the kind its name says and the size of what will be sent. */
-function fileFacts({ name, dataUrl }: ChatAttachmentInput, size?: number) {
-  const dot = name.lastIndexOf(".");
-  const data = dataUrl.slice(dataUrl.indexOf(",") + 1);
-  const bytes = size ?? Math.floor((data.replace(/=+$/, "").length * 3) / 4);
-  return [
-    ...(dot > 0 ? [name.slice(dot + 1).toUpperCase()] : []),
-    formatSize(bytes),
-  ].join(" · ");
-}
 
 /**
  * The message box and its control row. The send button's word comes from
@@ -461,76 +430,16 @@ export function Composer({
               : `${recipient.name} is no longer available. Your draft is kept.`}
           </p>
         )}
-        {items.length > 0 && (
-          <ul className="chat-attachments" aria-label="Message attachments">
-            {items.map((item) => (
-              <li
-                key={item.id}
-                data-image={isImage(item) ? "" : undefined}
-                data-failed={item.state === "failed" ? "" : undefined}
-              >
-                {isImage(item) ? (
-                  <img src={item.content.dataUrl} alt={item.name} />
-                ) : item.state === "capturing" ? (
-                  <Spinner size={16} aria-hidden />
-                ) : item.state === "failed" ? (
-                  <TriangleAlert aria-hidden />
-                ) : (
-                  <File aria-hidden />
-                )}
-                <span className="chat-attached">
-                  <MidName name={item.name} className="chat-attached-name" />
-                  <small>
-                    {item.state === "capturing" && (
-                      <span role="status">
-                        {item.size === undefined
-                          ? "Reading…"
-                          : `Reading ${formatSize(item.size)}…`}
-                      </span>
-                    )}
-                    {item.state === "failed" && (
-                      <span role="alert">{item.error}</span>
-                    )}
-                    {item.state === "failed" &&
-                      !item.source &&
-                      !item.overLimit &&
-                      (item.dropped
-                        ? " Drop the file again to retry."
-                        : " Paste the screenshot again to retry.")}
-                    {item.state === "ready" &&
-                      fileFacts(item.content, item.size)}
-                  </small>
-                </span>
-                {item.state === "failed" && item.source && !item.overLimit && (
-                  <IconButton
-                    type="button"
-                    variant="ghost"
-                    size="icon-compact"
-                    label={`Retry ${item.name}`}
-                    disabled={busy}
-                    onClick={() => {
-                      if (!draft.locked()) attachments.retry(item.id);
-                    }}
-                  >
-                    <RotateCcw aria-hidden />
-                  </IconButton>
-                )}
-                <IconButton
-                  type="button"
-                  variant="ghost"
-                  size="icon-compact"
-                  label={`Remove ${item.name}`}
-                  disabled={busy}
-                  onClick={() => {
-                    if (!draft.locked()) attachments.remove(new Set([item.id]));
-                  }}
-                >
-                  <X aria-hidden />
-                </IconButton>
-              </li>
-            ))}
-          </ul>
-        )}
+        <AttachmentList
+          items={items}
+          busy={busy}
+          onRetry={(id) => {
+            if (!draft.locked()) attachments.retry(id);
+          }}
+          onRemove={(id) => {
+            if (!draft.locked()) attachments.remove(new Set([id]));
+          }}
+        />
         {continuing && <ContinuesNotice agent={continuing} />}
         <ComposerField
           inputRef={inputRef}
