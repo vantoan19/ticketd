@@ -44,6 +44,7 @@ pub(crate) enum DesignPicture {
     Ready {
         url: String,
         #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
         warning: Option<String>,
     },
     // There is none yet: ask again later.
