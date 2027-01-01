@@ -19,7 +19,8 @@ import {
 import { pluginsClient, type PluginConnector } from "@/lib/api/plugins";
 import { formatDay } from "@/lib/format";
 import { workspaceClient } from "@/lib/api/workspace";
-import { useWrote } from "@/lib/workspace-reads";
+import { useRead, useWrote } from "@/lib/workspace-reads";
+import { connectorToolsRead } from "./connector-reads";
 import { folderConnectorRecovery } from "./folder-connector-recovery";
 import { capitalize } from "./plugin-folder-words";
 import { ConnectorMark } from "./PluginsPicture";
@@ -29,6 +30,8 @@ import {
   connectorAccount,
   connectorPage,
   connectorStatusLabel,
+  serviceChangedTools,
+  serviceName,
   signInEnded,
   signInMethod,
 } from "./connector-status";
@@ -74,6 +77,14 @@ export function ConnectorDetails({
   const disconnected = status === "disconnected";
   const folderConnector = Boolean(connector.plugin_name);
   const showPermissions = !recovery && !connector.plugin_changes_pending;
+  // An ended sign-in, a locked keychain or no sign-in comes first.
+  const watchingTools = showPermissions && status === "connected";
+  const { value: toolSettings } = useRead(connectorToolsRead, connector.id, {
+    active: watchingTools,
+  });
+  const changedTools = watchingTools
+    ? (toolSettings?.filter((tool) => tool.service_changed).length ?? 0)
+    : 0;
   const page = connectorPage(connector);
   const noSignIn =
     !connector.uses_browser && connector.sign_in === "none_required";
@@ -138,6 +149,8 @@ export function ConnectorDetails({
     ]
       .filter(Boolean)
       .join(" ");
+  } else if (changedTools > 0) {
+    lede = serviceChangedTools(connector, changedTools);
   } else if (disconnected && onShareLinear) {
     lede =
       "You’re signed in to Linear for tickets. Agents can use the same sign-in.";
@@ -205,6 +218,17 @@ export function ConnectorDetails({
         {reconnect ? "Sign in again" : "Connect"}
       </Button>
     );
+  } else if (changedTools > 0) {
+    headerAction = (
+      <Button
+        type="button"
+        size="sm"
+        onClick={(event) => onReconnect(event.currentTarget)}
+      >
+        <DesktopIcon name="LogIn" data-icon="inline-start" />
+        Connect again
+      </Button>
+    );
   } else if (page) {
     headerAction = (
       <Button
@@ -254,7 +278,14 @@ export function ConnectorDetails({
         />
       )}
       {shownFailure && <FailureAlert size="compact" failure={shownFailure} />}
-      {showPermissions && <ConnectorPermissions connectorId={connector.id} />}
+      {showPermissions && (
+        <ConnectorPermissions
+          connectorId={connector.id}
+          changedBy={
+            status === "connected" ? serviceName(connector) : undefined
+          }
+        />
+      )}
       <RecentConnectorCalls connectorId={connector.id} />
       {openTicketSource && (
         <SettingsSection title="Ticket source">

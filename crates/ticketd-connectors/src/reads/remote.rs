@@ -249,7 +249,7 @@ use ticketd_core::{
     connector_setup::{ConnectorCredential, ConnectorCredentials, ToolShape},
 };
 
-use super::{OpenWorkspace, ReadPermit, ReadServer, changed_tool};
+use super::{OpenWorkspace, ReadPermit, ReadServer, changed_tool, service_changed_tool};
 use crate::setup_mcp::{RESPONSE_LIMIT, serve_hosted};
 use ticketd_core::plugins::ReadFault;
 
@@ -533,6 +533,42 @@ impl RemoteRead {
         })
     }
 
+    /// Remember which reviewed tools this live listing refused, so Settings can
+    /// say the service changed them.
+    fn note_listing(&self, binding: &ConnectorCredentials, inventory: &[Tool]) {
+        if self.adapter.program().is_some() {
+            return;
+        }
+        let public: Vec<ReadTool> = self
+            .reviewed_reads()
+            .into_iter()
+            .chain(self.reviewed_changes())
+            .filter(|tool| self.tool_is_public(&tool.tool))
+            .collect();
+        let live = self.live(public.clone(), binding, inventory);
+        let refused = self
+            .selected(public, binding.tools(), |_| true)
+            .into_iter()
+            .filter(|(tool, _)| !live.iter().any(|(kept, _)| kept.tool == tool.tool))
+            .map(|(tool, _)| tool.tool.into_owned())
+            .collect();
+        self.sessions.note_listing(binding.revision(), refused);
+    }
+
+    /// Why a reviewed tool is not offered after a live listing.
+    fn not_offered(&self, tool: &str, binding: &ConnectorCredentials) -> ReadError {
+        if self
+            .sessions
+            .refused_tools(binding.revision())
+            .iter()
+            .any(|refused| refused == tool)
+        {
+            service_changed_tool()
+        } else {
+            changed_tool()
+        }
+    }
+
     fn current_shape(&self, saved: &ToolShape, inventory: &[Tool]) -> bool {
         verified_tool(self.adapter.as_ref(), &saved.name, saved, inventory)
             && inventory
@@ -717,12 +753,13 @@ impl RemoteRead {
                 return Delivery::Unsent(pin.guidance(error).await);
             }
         };
+        self.note_listing(&pin.binding, &inventory);
         if !self
             .live(self.change_tools(), &pin.binding, &inventory)
             .iter()
             .any(|(candidate, _)| candidate.tool == tool)
         {
-            return Delivery::Unsent(changed_tool());
+            return Delivery::Unsent(self.not_offered(tool, &pin.binding));
         }
         if let Err(error) = check_live_input(&inventory, wire_tool, &call.input).await {
             return Delivery::Unsent(error);
@@ -872,6 +909,7 @@ impl RemoteRead {
         } else {
             self.reviewed_reads()
         };
+        self.note_listing(&pin.binding, &inventory);
         let tools = self.live(offered, &pin.binding, &inventory);
         let Some(call) = call else {
             return Ok(ResultOfRead::Tools(
@@ -884,7 +922,7 @@ impl RemoteRead {
         let schema = tools
             .into_iter()
             .find(|(entry, _)| entry.tool == call.tool)
-            .ok_or_else(changed_tool)?
+            .ok_or_else(|| self.not_offered(&call.tool, &pin.binding))?
             .1;
         let input = self
             .adapter
@@ -1251,6 +1289,12 @@ impl ReadServer for RemoteRead {
 
     fn uses_saved_review(&self) -> bool {
         true
+    }
+
+    fn changed_by_service(&self, workspace: &Workspace) -> Vec<String> {
+        credentials_for(workspace, self.adapter.as_ref())
+            .map(|binding| self.sessions.refused_tools(binding.revision()))
+            .unwrap_or_default()
     }
 
     fn policy_tools(
