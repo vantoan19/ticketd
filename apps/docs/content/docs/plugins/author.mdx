@@ -109,7 +109,7 @@ In `mcp.json`, the server's `tickets` setting gains the item names:
 }
 ```
 
-A ticketd older than this one skips a server that has `tickets.items`, because it does not know the field. It ignores `logo`.
+A ticketd older than this one skips a server that has `tickets.items` or its own `logo` in `mcp.json`, because it does not know those fields. It ignores the `logo` in `plugin.json`.
 
 To point ticketd at a service's hosted MCP endpoint instead, use HTTPS and the `streamable-http` transport. See the two-file [Sentry example](/docs/plugins/sentry). Use `stdio` if you need your own program or a Ticket source. An existing Contract 2 extension uses the [ticket source extension format](https://github.com/vantoan19/ticketd/blob/main/docs/contracts/ticket-source-extensions.md).
 
