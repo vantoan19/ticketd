@@ -4,7 +4,7 @@ import type { HtmlPreviewSession } from "@/lib/api/attachments";
 import { artifactDesign, type DesignChanges } from "@/lib/api/artifact-design";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import { designPictures } from "@/lib/api/design-picture";
-import { designRequests } from "@/lib/api/design-requests";
+import { designRequests, type DesignRequest } from "@/lib/api/design-requests";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import type { FileLocator } from "@/lib/api/bindings/FileLocator";
 import { placeDestination } from "../design-comments";
@@ -25,11 +25,26 @@ type Verdict = "different" | "same" | "unsure";
 export type Asked = { locator: FileLocator; ids: string[] };
 
 /** The comments that were sent to make this version. */
-async function sentComments(artifactId: string, versionId: string) {
-  const { requests } = await designRequests.list(artifactId);
-  return requests
+const sentComments = (requests: DesignRequest[], versionId: string) =>
+  requests
     .filter((each) => each.result?.version_id === versionId)
     .flatMap((each) => each.comments);
+
+/** A later request ended with nothing new: what this version did has been said. */
+function overtaken(requests: DesignRequest[], versionId: string) {
+  const ids = requests.map((each) => each.result?.version_id);
+  const made = ids.lastIndexOf(versionId);
+  return (
+    made >= 0 &&
+    requests
+      .slice(made + 1)
+      .some(
+        ({ state, result }) =>
+          state === "stopped" ||
+          state === "unanswered" ||
+          (state === "answered" && result?.number == null),
+      )
+  );
 }
 
 /** The screens those comments are on. */
@@ -148,8 +163,11 @@ export function useChanges({
     if (!base || !maybe) return;
     let live = true;
     void (async () => {
-      const sent = await sentComments(artifactId, versionId).then(
-        (all) => new Set(all.map((each) => each.discussion_id)),
+      const sent = await designRequests.list(artifactId).then(
+        ({ requests }) =>
+          new Set(
+            sentComments(requests, versionId).map((each) => each.discussion_id),
+          ),
         () => new Set<string>(),
       );
       const left = maybe.split("\n");
@@ -178,22 +196,27 @@ export function useChanges({
   }, [artifactId, versionId, base, maybe]);
 
   // Which comments the version answered; a reply can arrive after the version.
-  const [replied, setReplied] = useState<{ key: string; ids: string[] }>();
+  const [replied, setReplied] = useState<{
+    key: string;
+    ids: string[];
+    over: boolean;
+  }>();
   const revision = useWorkspaceChange();
   const news = !!changes;
   useEffect(() => {
     if (!news) return;
     let wanted = true;
-    sentComments(artifactId, versionId).then(
-      (all) =>
+    designRequests.list(artifactId).then(
+      ({ requests }) =>
         wanted &&
         setReplied({
           key,
-          ids: all
+          ids: sentComments(requests, versionId)
             .filter((each) => each.reply_entry_id)
             .map((each) => each.discussion_id),
+          over: overtaken(requests, versionId),
         }),
-      () => {},
+      () => wanted && setReplied({ key, ids: [], over: false }),
     );
     return () => {
       wanted = false;
@@ -265,6 +288,8 @@ export function useChanges({
     session,
     by: changes.by!,
     answered,
+    // Nothing is said until it is known that no later request ended.
+    over: replied?.key !== key || replied.over,
     before,
     setBefore,
     flash,

@@ -65,7 +65,22 @@ export function useActions(work: Work | null) {
   };
 }
 
-const dismissed = new Set<string>();
+/** Which endings the person closed, on this computer: closed stays closed. */
+const CLOSED = "ticketd.design-work-closed";
+const MOST = 200;
+
+function closed(): string[] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(CLOSED) ?? "[]");
+    return Array.isArray(value)
+      ? value.filter((each) => typeof each === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+const dismissed = new Set(closed());
 
 /** A line or notice about how a request ended goes when the person closes it. */
 export function useDismiss() {
@@ -75,6 +90,14 @@ export function useDismiss() {
     gone: (job: WorkJob) => dismissed.has(key(job)),
     dismiss: (job: WorkJob) => {
       dismissed.add(key(job));
+      try {
+        localStorage.setItem(
+          CLOSED,
+          JSON.stringify([...dismissed].slice(-MOST)),
+        );
+      } catch {
+        // Without storage it comes back next time.
+      }
       draw((n) => n + 1);
     },
   };

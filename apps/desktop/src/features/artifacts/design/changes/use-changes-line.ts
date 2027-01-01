@@ -7,6 +7,7 @@ export function useChangesLine() {
   const changes = useContext(ChangesContext);
   return (
     changes &&
+    !changes.over &&
     createElement(ChangesLine, {
       key: changes.changes.base_version_id,
       changes,
