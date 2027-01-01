@@ -54,8 +54,11 @@ fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
          CREATE INDEX tickets_type ON tickets(type_id, project_id) WHERE type_id IS NOT NULL AND trashed = 0;
          CREATE INDEX ticket_history_type ON ticket_history (ticket_id, number DESC)
              WHERE kind = 'type';
-         CREATE TABLE workflow_undo (id TEXT NOT NULL PRIMARY KEY, receipt TEXT NOT NULL);
-         CREATE TRIGGER workspace_event_ticket_type AFTER UPDATE OF chosen_type ON tickets
+         CREATE TABLE workflow_undo (id TEXT NOT NULL PRIMARY KEY, receipt TEXT NOT NULL);",
+    )?;
+    crate::sync::capture::migrate_workflow_capture(connection)?;
+    connection.execute_batch(
+        "CREATE TRIGGER workspace_event_ticket_type AFTER UPDATE OF chosen_type ON tickets
          WHEN OLD.chosen_type IS NOT NEW.chosen_type BEGIN
              INSERT INTO workspace_events (type, ticket_id, previous, current, actor)
              SELECT 'ticket.updated', NEW.id,
@@ -540,7 +543,7 @@ fn plan_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupPl
     let first = before.values().all(|stored| stored.trashed)
         && types.iter().any(|change| !change.after.trashed);
     let (older_devices, inactive_devices) = if first {
-        compatibility_devices(connection)?
+        crate::sync::setup::workflow_compatibility_devices(connection)?
     } else {
         (Vec::new(), Vec::new())
     };
@@ -555,12 +558,6 @@ fn plan_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupPl
         types,
         tickets,
     })
-}
-
-fn compatibility_devices(
-    _connection: &Connection,
-) -> Result<(Vec<SyncDevice>, Vec<SyncDevice>), Error> {
-    Ok((Vec::new(), Vec::new()))
 }
 
 fn count(len: usize) -> u32 {
