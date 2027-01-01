@@ -219,7 +219,7 @@ pub(crate) fn hydrate_refs(
     }
     let mut by_id: HashMap<String, ProjectStatusRef> = HashMap::new();
     let mut defaults_workspace: [Option<ProjectStatusRef>; 6] = Default::default();
-    let mut defaults_private: HashMap<String, [Option<ProjectStatusRef>; 6]> = HashMap::new();
+    let mut defaults_by_owner: HashMap<String, [Option<ProjectStatusRef>; 6]> = HashMap::new();
     if has_implicit {
         let mut stmt = connection.prepare_cached(
             "SELECT project_id, kind, id, name, color
@@ -252,7 +252,7 @@ pub(crate) fn hydrate_refs(
                         }
                     }
                     Some(pid) => {
-                        let entry = defaults_private.entry(pid).or_default();
+                        let entry = defaults_by_owner.entry(pid).or_default();
                         if entry[slot_idx].is_none() {
                             entry[slot_idx] = Some(status_ref);
                         }
@@ -280,17 +280,18 @@ pub(crate) fn hydrate_refs(
             by_id.insert(id.clone(), ProjectStatusRef { id, name, color });
         }
     }
-    let mut project_sources: HashMap<String, Option<String>> = HashMap::new();
+    // Resolve ownership once per distinct Project rather than once per ticket.
+    let mut project_owners = HashMap::new();
     if !implicit_projects.is_empty() {
-        let project_list: Vec<&str> = implicit_projects.into_iter().collect();
-        let projects_json = serde_json::to_string(&project_list)?;
-        let mut stmt = connection.prepare_cached(
-            "SELECT id, status_source FROM projects
-              WHERE id IN (SELECT value FROM json_each(?1))",
-        )?;
+        let projects_json = serde_json::to_string(&implicit_projects)?;
+        let mut stmt = connection.prepare_cached(&format!(
+            "SELECT CAST(p.value AS TEXT), {}
+               FROM json_each(?1) p",
+            owner_sql("p.value")
+        ))?;
         let mut rows = stmt.query([projects_json])?;
         while let Some(row) = rows.next()? {
-            project_sources.insert(row.get(0)?, row.get(1)?);
+            project_owners.insert(row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?);
         }
     }
     let mut resolved = Vec::with_capacity(items.len());
@@ -299,19 +300,14 @@ pub(crate) fn hydrate_refs(
             Some(id) => by_id.get(id).cloned(),
             None => {
                 let slot = kind.workflow_rank() as usize;
-                match project_id {
+                let owner = project_id
+                    .and_then(|id| project_owners.get(id))
+                    .and_then(Option::as_deref);
+                match owner {
+                    Some(id) => defaults_by_owner
+                        .get(id)
+                        .and_then(|by_kind| by_kind[slot].clone()),
                     None => defaults_workspace[slot].clone(),
-                    Some(pid) => match project_sources.get(pid).and_then(|s| s.as_deref()) {
-                        Some("workspace") => defaults_workspace[slot].clone(),
-                        Some("private") => defaults_private
-                            .get(pid)
-                            .and_then(|by_kind| by_kind[slot].clone()),
-                        Some("built_in") => None,
-                        _ => match defaults_private.get(pid) {
-                            Some(by_kind) => by_kind[slot].clone(),
-                            None => defaults_workspace[slot].clone(),
-                        },
-                    },
                 }
             }
         };
