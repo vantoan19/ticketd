@@ -227,26 +227,8 @@ export function useWorkLine() {
     }
     case "unchanged":
       return (
-        <FieldLine
-          mark={mark}
-          wrap
-          actions={
-            <>
-              {!!job.comments.length && (
-                <Button
-                  variant="ghost"
-                  size="compact"
-                  onClick={() => void actions.sendAgain(job)}
-                >
-                  Ask again
-                </Button>
-              )}
-              {close}
-            </>
-          }
-        >
+        <FieldLine mark={mark} wrap actions={close}>
           <Unchanged said={job.answer} />
-          {failed}
         </FieldLine>
       );
     default:

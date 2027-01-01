@@ -51,6 +51,7 @@ import "@/features/whiteboards/whiteboards.css";
 const DRAG = 5;
 /** A screen narrower than this on the glass is small: titles step back. */
 const SMALL = 110;
+/** From further away the arrows' tips would lie over the screens. */
 const TINY = 0.064;
 /** The room a screen's number needs between two rows, on the glass. */
 const NUMBER_ROOM = 13;
@@ -65,8 +66,24 @@ const RESIZE = 1.25;
 /** A screen narrower than this has no room for its count beside its number. */
 const CRAMPED = 64;
 
+/** More room than any box asks for: where nothing stands near. */
+const FREE = 100000;
+
+/**
+ * The room a box has, in canvas units, for canvas.css to compare. Every one is
+ * always given, so the stylesheet needs no value to fall back on.
+ */
+function roomOf(rooms: Record<string, number | undefined>) {
+  const style: Record<string, string> = {};
+  for (const [name, room] of Object.entries(rooms))
+    style[name] = `${room ?? FREE}px`;
+  return style as CSSProperties;
+}
+
 type TitleData = {
   title: string;
+  above: number | undefined;
+  across: number | undefined;
   /** Focus reaches it, to move and name it by keyboard. */
   editable: boolean;
   editing: Editing | null;
@@ -78,6 +95,13 @@ function TitleNode({ data }: NodeProps<TitleNodeType>) {
     <h3
       className="design-section-title"
       data-keep-size="k"
+      style={
+        {
+          ...roomOf({ "--title-across": data.across }),
+          // A plain number: the title's size is worked out from it.
+          "--title-above": data.above ?? FREE,
+        } as CSSProperties
+      }
       tabIndex={data.editable ? 0 : undefined}
     >
       {data.editing ? (
@@ -94,6 +118,8 @@ type NoteNodeType = Node<
     text: string;
     fit: number;
     room: number | undefined;
+    under: number | undefined;
+    underTitle: number | undefined;
     editing: Editing | null;
   },
   "note"
@@ -108,7 +134,11 @@ function NoteNode({ data }: NodeProps<NoteNodeType>) {
       style={
         {
           "--note-fit": data.fit,
-          "--note-room": data.room && `${data.room}px`,
+          ...roomOf({
+            "--note-room": data.room,
+            "--note-under": data.under,
+            "--note-under-title": data.underTitle,
+          }),
         } as CSSProperties
       }
       role="note"
@@ -144,6 +174,7 @@ function useKeptNodes(nodes: CanvasNode[]) {
       old.width === node.width &&
       old.height === node.height &&
       same(old.position, node.position) &&
+      same(old.style ?? {}, node.style ?? {}) &&
       same(old.data, node.data)
     )
       return old;
@@ -170,7 +201,6 @@ function painter(element: HTMLElement, screenWidth: number) {
     const drawn = z * screenWidth;
     element.toggleAttribute("data-small", drawn < SMALL);
     element.toggleAttribute("data-cramped", drawn < CRAMPED);
-    // So far out that section titles would lie over the screens.
     element.toggleAttribute("data-tiny", z < TINY);
     element.toggleAttribute("data-packed", ROW_GAP * z < NUMBER_ROOM);
     element.toggleAttribute("data-crowded", ROW_GAP * z < NAME_ROOM);
@@ -393,6 +423,8 @@ export function CanvasSurface({
             style: SEEN,
             data: {
               title: title.title,
+              above: title.above,
+              across: title.across,
               editable: hand.editable,
               editing:
                 hand.editing?.node === `title:${title.id}`
@@ -413,7 +445,7 @@ export function CanvasSurface({
               // drawn above that one, and above those that follow.
               zIndex: data.comments > 0 ? screens.length - at : 0,
               // Nodes that neither drag nor select would let the pointer through.
-              style: SEEN,
+              style: { ...SEEN, ...roomOf({ "--above": screen.above }) },
             };
           }),
           ...notes.map((note) => ({
@@ -426,6 +458,8 @@ export function CanvasSurface({
               text: note.text,
               fit: note.fit,
               room: note.room,
+              under: note.under,
+              underTitle: note.underTitle,
               editing:
                 hand.editing?.node === `note:${note.id}` ? hand.editing : null,
             },

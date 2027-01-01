@@ -556,6 +556,8 @@
 }
 .design-tray {
   display: grid;
+  /* Long quoted parts give way instead of widening the field. */
+  grid-template-columns: minmax(0, 1fr);
   padding: 4px;
   border-bottom: 1px solid var(--hairline);
   max-height: 220px;

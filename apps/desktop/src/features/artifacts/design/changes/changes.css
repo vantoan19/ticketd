@@ -100,6 +100,8 @@
   justify-self: center;
 }
 .design-line[data-bare] {
+  /* A line measured for its container has no width of its own. */
+  container-type: normal;
   min-height: 44px;
   padding: 4px 8px 4px 14px;
   gap: 6px;
