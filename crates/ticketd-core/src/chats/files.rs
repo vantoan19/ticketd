@@ -401,18 +401,7 @@ fn open_local(path: &Path, directory: bool, read: bool) -> io::Result<File> {
 }
 
 #[cfg(windows)]
-pub(super) fn open_regular(path: &Path) -> io::Result<File> {
-    open_regular_with_sharing(path, 3)
-}
-
-#[cfg(windows)]
 pub(super) fn open_selected_file(path: &Path) -> io::Result<File> {
-    // Permit renaming the selected file while the drop holds its original handle.
-    open_regular_with_sharing(path, 7)
-}
-
-#[cfg(windows)]
-fn open_regular_with_sharing(path: &Path, share_mode: u32) -> io::Result<File> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 
     const REPARSE: u32 = 0x400;
@@ -422,7 +411,8 @@ fn open_regular_with_sharing(path: &Path, share_mode: u32) -> io::Result<File> {
     let _directories = open_directories(parent)?;
     let file = File::options()
         .read(true)
-        .share_mode(share_mode)
+        // Permit renaming the selected file while the drop holds its original handle.
+        .share_mode(7)
         .custom_flags(OPEN_REPARSE_POINT)
         .open(path)?;
     if file.metadata()?.file_attributes() & REPARSE != 0 {

@@ -22,7 +22,7 @@ const MAX_PIXELS: u32 = 8 * 1024 * 1024;
 const THUMBNAIL_EDGE: u32 = 600;
 pub(super) const DETAIL_FIELD: &str = "ticketd_step_pictures";
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StepPictureKind {
     Screenshot,
@@ -37,7 +37,7 @@ pub enum StepPictureSource {
     Inline,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StepPicture {
     pub id: String,
     pub kind: StepPictureKind,

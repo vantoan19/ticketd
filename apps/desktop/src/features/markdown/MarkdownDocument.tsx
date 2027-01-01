@@ -58,6 +58,7 @@ import {
   RecordChipMenu,
 } from "@/components/ui/record-link-menu";
 import { SyntaxCode } from "./SyntaxCode";
+import { LocalFileLinks } from "./local-file-links";
 import { codeLanguageLabel } from "./code-language";
 import { boldOnly } from "./bold-only";
 import { htmlAsText } from "./html-as-text";
@@ -105,15 +106,11 @@ export type FileLineOpenHandler = (
   opener: HTMLElement,
 ) => void;
 const FileLineOpener = createContext<FileLineOpenHandler | null>(null);
-export const LocalFileLinks = createContext<{
-  check: (path: string) => Promise<boolean>;
-  pathFromLink: (href: string) => string | null;
-} | null>(null);
 
 const FILE_LINE_PATTERN =
   /(?:https?:\/\/|ticketd:\/\/|file:\/\/)\S+|((?:[\w.~@-]+\/)+[\w.-]+|[\w.-]+\.[A-Za-z][A-Za-z0-9]{0,9}):(\d+(?::\d+)?(?:-\d+)?)(?=$|[\s)\].,;!?'"”’])/g;
 const FILE_PATH_PATTERN =
-  /(?:[a-z][\w+.-]*:\/\/)\S+|((?:[\w.~@-]+[/\\])*[\w.-]+\.[A-Za-z][A-Za-z0-9]{0,9})(?::(\d+(?::\d+)?(?:-\d+)?))?(?=$|[\s)\].,;!?'"”’])/gi;
+  /(?:[a-z][\w+.-]*:\/\/)\S+|((?:[a-z]:[/\\]|\/)?(?:[\w.~@-]+[/\\])*[\w.-]+\.[A-Za-z][A-Za-z0-9]{0,9})(?::(\d+(?::\d+)?(?:-\d+)?))?(?=$|[\s)\].,;!?'"”’])/gi;
 
 type FileLineRun =
   { text: string } | { text: string; path: string; line?: number };
@@ -132,7 +129,7 @@ function splitFileLineRuns(text: string, includeNames = false): FileLineRun[] {
     const validBoundary = start === 0 || /[\s(["'’‘,]/.test(prev);
     if (!path || !validBoundary) continue;
     const line =
-      lineSpec === undefined ? undefined : Number(lineSpec.split(/[:\-]/)[0]);
+      lineSpec === undefined ? undefined : Number(lineSpec.split(/[:-]/)[0]);
     if (line !== undefined && (!Number.isSafeInteger(line) || line <= 0))
       continue;
     if (start > cursor) runs.push({ text: text.slice(cursor, start) });
