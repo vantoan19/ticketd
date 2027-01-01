@@ -889,11 +889,20 @@ impl Supervisor {
         }
         self.views.admitted(position, &batch);
         self.journal.accept(position);
-        if let Some(unattended) = &self.unattended
-            && let Some(observed) = unattended.ending.get()
-            && ending.as_deref() == Some(observed.turn_id.as_str())
-        {
-            let _ = observed.position.set(position);
+        if let Some(unattended) = &self.unattended {
+            if unattended.turn_id.get().is_some_and(|id| {
+                batch
+                    .turn_start
+                    .as_ref()
+                    .is_some_and(|start| start.turn_id() == id)
+            }) {
+                let _ = unattended.start_position.set(position);
+            }
+            if let Some(observed) = unattended.ending.get()
+                && ending.as_deref() == Some(observed.turn_id.as_str())
+            {
+                let _ = observed.position.set(position);
+            }
         }
     }
 

@@ -810,3 +810,86 @@ fn older_workspace_upgrades_once_creating_chat_tools_and_evidence_indexes_and_pr
         );
     }
 }
+
+#[test]
+fn rebuilding_automation_runs_keeps_all_five_states_and_existing_inbox_attention() {
+    use ticketd_core::{
+        AutomationDefinition, AutomationRunOwner, AutomationRunScope, AutomationRunStatus,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&path, 135).unwrap();
+    let database = Connection::open(&path).unwrap();
+    database
+        .execute_batch(
+            "INSERT INTO tickets (id, reference, title, status)
+         VALUES ('ticket', 'T-FX1', 'Review my ticket', 'Todo');
+         INSERT INTO automations (id, name, definition) VALUES ('triage', 'Triage', '{}');
+         INSERT INTO chats (id, title, harness, execution_folder, automation_run_id)
+         VALUES ('active-chat', 'Active chat', 'codex', '/', 'running');",
+        )
+        .unwrap();
+    let states = [
+        ("queued", AutomationRunStatus::Queued),
+        ("running", AutomationRunStatus::Running),
+        ("completed", AutomationRunStatus::Completed),
+        ("needs_attention", AutomationRunStatus::NeedsAttention),
+        ("taken_over", AutomationRunStatus::TakenOver),
+    ];
+    let definition = serde_json::to_string(&AutomationDefinition {
+        name: "Old Triage".into(),
+        trigger: None,
+        conditions: Vec::new(),
+        steps: Vec::new(),
+    })
+    .unwrap();
+    for (index, (id, _)) in states.iter().enumerate() {
+        database.execute(
+            "INSERT INTO automation_runs (rowid, id, automation_id, event_id, event, definition,
+              status, reason, created_at, started_at, ended_at)
+             VALUES (?1, ?2, 'triage', 0, 'null', ?3, ?2,
+                     CASE WHEN ?2 = 'needs_attention' THEN 'Time limit' END,
+                     '2026-12-27T00:00:00.000Z',
+                     CASE WHEN ?2 <> 'queued' THEN '2026-12-27T00:00:01.000Z' END,
+                     CASE WHEN ?2 NOT IN ('queued', 'running') THEN '2026-12-27T00:00:02.000Z' END)",
+            rusqlite::params![10 + index * 10, id, definition],
+        ).unwrap();
+    }
+    database.execute_batch(
+        "UPDATE automation_runs SET ticket_id = 'ticket' WHERE id = 'needs_attention';
+         INSERT INTO automation_run_steps (run_id, position, step_id, status, chat_id)
+         VALUES ('running', 0, 'inspect', 'running', 'active-chat');
+         INSERT INTO inbox_entries (person, ticket_id, kind, from_value, to_value, timestamp, editing_agent)
+         VALUES ('local-person', 'ticket', 'automation_run', 'needs_attention', 'Time limit',
+                 '2026-12-27T00:00:02.000Z', 'Triage');",
+    ).unwrap();
+    drop(database);
+
+    let workspace = Workspace::open(&path).unwrap();
+    let rows = workspace
+        .automation_run_summaries(&AutomationRunScope::All, 10, 0)
+        .unwrap();
+    for (row, (id, status)) in rows.iter().zip(states.into_iter().rev()) {
+        assert_eq!(
+            (row.id.as_str(), row.status, row.automation_name.as_str()),
+            (id, status, "Triage")
+        );
+        assert_eq!(
+            workspace.automation_run_owner(id).unwrap(),
+            AutomationRunOwner::Automation("triage".into())
+        );
+    }
+    assert_eq!(rows.len(), 5);
+    let running = workspace.automation_run("running").unwrap();
+    assert_eq!(
+        running.started_at.as_deref(),
+        Some("2026-12-27T00:00:01.000Z")
+    );
+    assert_eq!(running.steps[0].chat_id.as_deref(), Some("active-chat"));
+    assert!(running.steps[0].chat_owned);
+    let inbox = workspace.inbox(10, 0).unwrap();
+    assert_eq!(inbox.len(), 1);
+    assert_eq!(inbox[0].from_value, "needs_attention");
+    assert!(inbox[0].run_needs_you);
+}
