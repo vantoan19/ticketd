@@ -2810,7 +2810,7 @@ impl SyncRecord {
                 ));
             }
             if let Some(icon) = text(&self.fields, "icon").filter(|icon| !icon.is_empty()) {
-                crate::TicketTagGlyph::new(icon).map_err(bad)?;
+                crate::TicketTagGlyph::new(icon).map_err(|error| bad(error.to_string()))?;
             }
             if ["about", "description", "instructions"]
                 .iter()
