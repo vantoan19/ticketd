@@ -43,16 +43,19 @@ export function ArtifactDiscussionList({
     | undefined;
 }) {
   const [tab, setTab] = useState<Tab>("open");
-  // Kept as what was unticked, so a new comment is chosen like the rest.
-  const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
+  // Kept as what the person changed, so a new comment is chosen like the rest.
+  const [changed, setChanged] = useState<ReadonlySet<string>>(new Set());
+  // Ticked by itself is only what still waits for an answer.
+  const ticked = (id: string) =>
+    changed.has(id) === !!send?.states.get(id)?.answered;
   const free = send
     ? items.filter(
         (item) => !item.resolved_at && !send.states.get(item.id)?.busy,
       )
     : [];
-  const chosen = free.filter((item) => !left.has(item.id));
+  const chosen = free.filter((item) => ticked(item.id));
   const toggle = (id: string) =>
-    setLeft((current) => {
+    setChanged((current) => {
       const next = new Set(current);
       if (!next.delete(id)) next.add(id);
       return next;
@@ -117,7 +120,7 @@ export function ArtifactDiscussionList({
                     choose={
                       free.includes(item)
                         ? {
-                            chosen: !left.has(item.id),
+                            chosen: ticked(item.id),
                             toggle: () => toggle(item.id),
                           }
                         : undefined
