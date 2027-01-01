@@ -3,8 +3,10 @@
 //! loopback interface only and touches no Workspace.
 
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::time::Instant;
+use std::net::{Ipv4Addr, TcpListener};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use tauri::{Manager, Url, test};
 use ticketd_core::DesignFaultKind::{self, Blank, CutOff, MissingFile, PageError};
@@ -24,6 +26,29 @@ const RELOADS: &str = "<!doctype html><p>Again</p><script>location.reload()</scr
 const LEAVES: &str =
     "<!doctype html><p>Away</p><script>location.href='https://example.com/'</script>";
 const HUNG: &str = "<!doctype html><p>Busy</p><script>onload=()=>{for(;;){}}</script>";
+
+/// A screen taller than many monitors, with a red band at its foot.
+const TALL: &str = "<!doctype html><body style=margin:0;background:#fff>\
+    <div style=position:fixed;left:0;right:0;bottom:0;height:60px;background:#f00></div>";
+/// Draws, and a while later takes its thread for ever.
+const HANGS_LATER: &str =
+    "<!doctype html><p>Soon</p><script>onload=()=>setTimeout(()=>{for(;;){}},3000)</script>";
+/// Draws, and a while later reloads itself again and again.
+const RELOADS_LATER: &str =
+    "<!doctype html><p>Soon</p><script>onload=()=>setTimeout(()=>location.reload(),3000)</script>";
+/// Every way to a frame's own window, asked at once and later: none may offer WebRTC.
+const FRAMES: &str = "<!doctype html><p>Ready</p><script>
+const found=[];const has=(how,at)=>{let w;try{w=at()}catch{return}
+if(w&&(w.RTCPeerConnection||w.webkitRTCPeerConnection))found.push(how)};
+const add=(set)=>{const f=document.createElement('iframe');set?.(f);document.body.appendChild(f);return f};
+const blank=add();has('at once',()=>blank.contentWindow);has('by document',()=>blank.contentDocument.defaultView);
+has('by number',()=>window[0]);const made=add(f=>f.srcdoc='<p>x</p>');has('srcdoc at once',()=>made.contentWindow);
+made.onload=()=>{has('srcdoc loaded',()=>made.contentWindow);has('later',()=>blank.contentWindow);
+if(found.length)throw new Error('WebRTC '+found.join())}</script>";
+/// Keeps a cookie, and one that says so when it finds it.
+const KEEPS: &str = "<!doctype html><p>Kept</p><script>document.cookie='k=1;path=/'</script>";
+const FINDS: &str =
+    "<!doctype html><p>Clean</p><script>if(document.cookie)throw new Error('cookie')</script>";
 
 /// Pages of a Design with one thing wrong each, and what a look says about them.
 const BROKEN: [(&str, &str, &[DesignFaultKind]); 4] = [
@@ -104,6 +129,10 @@ fn main() {
 
 fn run() -> i32 {
     let base = serve();
+    // The exit code of a Tauri app does not reach the test on Windows, and an app
+    // that quits early would end with success: only a finished check passes.
+    let passed = Arc::new(AtomicBool::new(false));
+    let done = Arc::clone(&passed);
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.activate_ignoring_other_apps(false);
@@ -113,20 +142,20 @@ fn run() -> i32 {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let app = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                let code = match check(&app, &base).await {
-                    Ok(()) => 0,
-                    Err(failure) => {
-                        eprintln!("{failure}");
-                        1
-                    }
-                };
-                app.exit(code);
+                match check(&app, &base).await {
+                    Ok(()) => done.store(true, Ordering::SeqCst),
+                    Err(failure) => eprintln!("{failure}"),
+                }
+                app.exit(0);
             });
             Ok(())
         })
         .build(test::mock_context(test::noop_assets()));
     match built {
-        Ok(app) => app.run_return(|_, _| {}),
+        Ok(app) => {
+            app.run_return(|_, _| {});
+            i32::from(!passed.load(Ordering::SeqCst))
+        }
         Err(error) => {
             eprintln!("could not start: {error}");
             1
@@ -135,7 +164,21 @@ fn run() -> i32 {
 }
 
 async fn check(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
+    // Opened first and kept: on Windows the app quits when its last window closes.
     let window = PictureWindow::open(app, "design-pictures-test")?;
+    // Each of these is said, whatever the others and the checks after them do.
+    let failures: Vec<String> = [
+        tall(app, base).await,
+        left_over(app, base).await,
+        frames(app, base).await,
+        clean(app, base).await,
+    ]
+    .into_iter()
+    .filter_map(Result::err)
+    .collect();
+    for failure in &failures {
+        eprintln!("{failure}");
+    }
     let shot = |path: &str, dark| -> Result<Shot, String> {
         Ok(Shot {
             url: Url::parse(&format!("{base}/{path}")).map_err(|error| error.to_string())?,
@@ -240,6 +283,109 @@ async fn check(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
     if shown.is_focused().map_err(|error| error.to_string())? {
         return Err("the picture window took the focus".into());
     }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("{} checks failed, listed above", failures.len()))
+    }
+}
+
+fn plain(base: &str, path: &str) -> Result<Shot, String> {
+    Ok(Shot {
+        url: Url::parse(&format!("{base}/{path}")).map_err(|error| error.to_string())?,
+        viewport: (400, 300),
+        width: 200,
+        dark: false,
+        read: None,
+    })
+}
+
+/// A tall screen is pictured whole, however small the monitor is.
+async fn tall(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
+    // Says what the picture below is taller than.
+    if let Ok(Some(monitor)) = app.primary_monitor() {
+        println!("the screen is {:?}", monitor.size());
+    }
+    let window = PictureWindow::open(app, "design-pictures-tall")?;
+    let shot = Shot {
+        viewport: (390, 844),
+        width: 800,
+        ..plain(base, "tall")?
+    };
+    let png = window
+        .picture(&shot)
+        .await
+        .map_err(|missed| format!("tall: {missed}"))?;
+    let (width, height, pixels) = decode(&png)?;
+    // 800 * 844 / 390, as the engine rounds it.
+    if width.abs_diff(800) > 2 || height.abs_diff(1731) > 2 {
+        return Err(format!("tall: {width}x{height}"));
+    }
+    let at = (((height - 20) * width + 400) * 4) as usize;
+    match pixels.get(at..at + 3) {
+        Some([red, green, _]) if *red > 180 && *green < 80 => Ok(()),
+        foot => Err(format!("tall: the foot is {foot:?}")),
+    }
+}
+
+/// A page that hangs or reloads after its picture is not charged to the next page.
+async fn left_over(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
+    for (number, page) in ["hangs-later", "reloads-later"].into_iter().enumerate() {
+        let window = PictureWindow::open(app, &format!("design-pictures-left-{number}"))?;
+        window
+            .picture(&plain(base, page)?)
+            .await
+            .map_err(|missed| format!("{page}: {missed}"))?;
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        if let Err(Missed::NotDrawn(stage)) = window.picture(&plain(base, "page")?).await {
+            return Err(format!(
+                "after {page}, the next page is said to be: {stage}"
+            ));
+        }
+        drop(window);
+        PictureWindow::open(app, &format!("design-pictures-fresh-{number}"))?
+            .picture(&plain(base, "page")?)
+            .await
+            .map_err(|missed| format!("a new window after {page}: {missed}"))?;
+    }
+    Ok(())
+}
+
+/// A frame made by a page offers no more than the page.
+async fn frames(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
+    let window = PictureWindow::open(app, "design-pictures-frames")?;
+    let looked = window
+        .look(&plain(base, "frames")?)
+        .await
+        .map_err(|missed| format!("frames: {missed}"))?;
+    if looked.report.contains("WebRTC") {
+        return Err(format!("frames: {}", looked.report));
+    }
+    Ok(())
+}
+
+/// A window opened after another starts with nothing stored, also while a second one
+/// is open.
+async fn clean(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
+    let beside = PictureWindow::open(app, "design-pictures-beside")?;
+    beside
+        .picture(&plain(base, "page")?)
+        .await
+        .map_err(|missed| format!("beside: {missed}"))?;
+    let first = PictureWindow::open(app, "design-pictures-keeps")?;
+    first
+        .picture(&plain(base, "keeps")?)
+        .await
+        .map_err(|missed| format!("keeps: {missed}"))?;
+    drop(first);
+    let next = PictureWindow::open(app, "design-pictures-finds")?;
+    let looked = next
+        .look(&plain(base, "finds")?)
+        .await
+        .map_err(|missed| format!("finds: {missed}"))?;
+    if looked.report.contains("cookie") {
+        return Err("a new window found the cookie of the one before".into());
+    }
     Ok(())
 }
 
@@ -267,46 +413,56 @@ fn serve() -> String {
         .local_addr()
         .map(|address| format!("http://{address}"))
         .unwrap_or_default();
+    // One thread for each connection: one opened ahead of need stalls no other.
     std::thread::spawn(move || {
-        let mut held: Vec<TcpStream> = Vec::new();
         for mut stream in listener.incoming().filter_map(Result::ok) {
-            let mut head = [0; 2048];
-            let read = stream.read(&mut head).unwrap_or(0);
-            let head = String::from_utf8_lossy(&head[..read]);
-            let path = head.split_whitespace().nth(1);
-            if path == Some("/gone.png") {
+            std::thread::spawn(move || {
+                let mut head = [0; 2048];
+                let read = stream.read(&mut head).unwrap_or(0);
+                let head = String::from_utf8_lossy(&head[..read]);
+                let path = head.split_whitespace().nth(1);
+                if path == Some("/gone.png") {
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+                    );
+                    return;
+                }
+                let broken = BROKEN.map(|(name, page, _)| (name, page));
+                let listed = path.and_then(|path| {
+                    broken
+                        .iter()
+                        .chain(&GOOD)
+                        .find(|(name, _)| path.strip_prefix('/') == Some(name))
+                });
+                let body = match path {
+                    Some("/page") => PAGE,
+                    Some("/unfinished") => UNFINISHED,
+                    Some("/hung") => HUNG,
+                    Some("/reloads") => RELOADS,
+                    Some("/leaves") => LEAVES,
+                    Some("/tall") => TALL,
+                    Some("/hangs-later") => HANGS_LATER,
+                    Some("/reloads-later") => RELOADS_LATER,
+                    Some("/frames") => FRAMES,
+                    Some("/keeps") => KEEPS,
+                    Some("/finds") => FINDS,
+                    Some("/never") => {
+                        // Held open: the file never comes.
+                        loop {
+                            std::thread::park();
+                        }
+                    }
+                    _ => listed.map_or("", |(_, page)| page),
+                };
                 let _ = write!(
                     stream,
-                    "HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
-                );
-                continue;
-            }
-            let broken = BROKEN.map(|(name, page, _)| (name, page));
-            let listed = path.and_then(|path| {
-                broken
-                    .iter()
-                    .chain(&GOOD)
-                    .find(|(name, _)| path.strip_prefix('/') == Some(name))
-            });
-            let body = match path {
-                Some("/page") => PAGE,
-                Some("/unfinished") => UNFINISHED,
-                Some("/hung") => HUNG,
-                Some("/reloads") => RELOADS,
-                Some("/leaves") => LEAVES,
-                Some("/never") => {
-                    held.push(stream);
-                    continue;
-                }
-                _ => listed.map_or("", |(_, page)| page),
-            };
-            let _ = write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\
                  Content-Security-Policy: default-src 'self' 'unsafe-inline' data:\r\n\
                  Content-Length: {}\r\n\r\n{body}",
-                body.len()
-            );
+                    body.len()
+                );
+            });
         }
     });
     base

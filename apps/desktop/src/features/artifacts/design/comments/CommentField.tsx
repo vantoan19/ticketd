@@ -21,6 +21,7 @@ import { useActions } from "../work/actions";
 import { WorkContext } from "../work/context";
 import type { CanvasComments } from "./context";
 import { lookingAt } from "./looking";
+import { keepTyped, typedFor, useTyped } from "./on-the-way";
 import { FieldPictures, PictureClip } from "./FieldPictures";
 import { takePictures, useFieldPictures } from "./pictures";
 import { savesFirst } from "./saves-first";
@@ -43,9 +44,6 @@ function useHere(viewer: Element | null) {
   );
 }
 
-/** What was typed, by Design, so that leaving the canvas loses nothing. */
-const typed = new Map<string, string>();
-
 export function CommentField({
   tight,
   inChat,
@@ -60,9 +58,7 @@ export function CommentField({
   inChat: boolean;
   comments: CanvasComments;
 }) {
-  const [words, setWords] = useState(
-    () => typed.get(comments.artifactId) ?? "",
-  );
+  const words = useTyped(comments.artifactId);
   const [listed, setListed] = useState(false);
   // In the Discussion what waits stands as rows; on the canvas a chip opens them.
   const inTalk = !!useContext(PreviewDiscussionContext)?.fieldPlace;
@@ -73,10 +69,7 @@ export function CommentField({
   const actions = useActions(useContext(WorkContext));
   const { working } = send;
   const pictures = useFieldPictures(artifactId, row);
-  const write = (value: string) => {
-    typed.set(artifactId, value);
-    setWords(value);
-  };
+  const write = (value: string) => keepTyped(artifactId, value);
   if (inChat || !comments.writable) return null;
   const at = design && here ? destinationsOf(design).get(here)?.title : null;
   const count = toSend(waiting).length + held.length;
@@ -109,7 +102,7 @@ export function CommentField({
       if (sent) taken.sent();
     }
     // What was typed while it went stays.
-    if (sent && typed.get(artifactId)?.trim() === said) write("");
+    if (sent && typedFor(artifactId).trim() === said) write("");
   };
   return (
     <>
@@ -138,7 +131,7 @@ export function CommentField({
             </li>
           ))}
           {held.map((each) => (
-            <li key={each.discussion_id}>
+            <li key={`held-${each.discussion_id}`}>
               <DesktopIcon name="MessageSquare" size={14} />
               <button
                 type="button"

@@ -1605,6 +1605,31 @@ async fn only_the_window_that_takes_pictures_may_load_a_design_as_its_document()
     ask("gone.html").await;
     assert!(!pictures.document_served(token));
     assert_eq!(pictures.take_missing(token), ["gone.html"]);
+    // A page that sends itself on to a document it does not get is not the screen.
+    pictures.begin_draw(token);
+    ask("index.html").await;
+    ask("gone.html").await;
+    ask("index.html").await;
+    assert!(!pictures.document_served(token));
+    // What the page before still asked for is not a File the next page lacks.
+    pictures.begin_draw(token);
+    fetch(&for_pictures, "GET", &format!("/p/{token}/old.png"), "").await;
+    ask("index.html").await;
+    assert!(pictures.take_missing(token).is_empty());
+    assert!(pictures.document_served(token));
+    // Nor is one behind a request too large to read, as the cookies of an earlier
+    // drawing make every request of a window: nothing was cleared and nothing given.
+    pictures.begin_draw(token);
+    ask("index.html").await;
+    let host = for_pictures.origin.strip_prefix("http://").unwrap();
+    let mut request = format!("GET /p/{token}/index.html HTTP/1.1\r\nHost: {host}\r\nCookie: a=");
+    request.push_str(&"x".repeat(8192 - request.len()));
+    let mut stream = TcpStream::connect(host).await.unwrap();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).await.unwrap();
+    assert!(answer.starts_with("HTTP/1.1 400 "), "{answer}");
+    assert!(!pictures.document_served(token));
 
     // The preview people look at stays an iframe only.
     let seen = PreviewHost::default();

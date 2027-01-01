@@ -12,6 +12,7 @@ import { FailureAlert } from "@/components/ui/failure-alert";
 import { StatusLabel } from "@/components/ui/status-label";
 import { Switch } from "@/components/ui/switch";
 import { Package } from "@/features/settings/icons";
+import { LogoMark } from "./PluginsPicture";
 import { SettingsDrillIn } from "@/features/settings/layout/SettingsDrillIn";
 import {
   SettingsList,
@@ -253,6 +254,12 @@ export function InstalledPluginDetails({
       parent="plugins"
       label={plugin.folder.display_name}
       icon={Package}
+      iconContent={
+        <LogoMark
+          logo={plugin.logos?.plugin}
+          fallback={<Package size={20} />}
+        />
+      }
       titleAccessory={
         (plugin.changes_pending || firstStopped) && (
           <StatusLabel tone="attention">
@@ -330,6 +337,7 @@ export function InstalledPluginDetails({
             ?.program_last_message
         }
         componentLinks={componentLinks}
+        logos={plugin.logos}
         controls={
           <>
             {canManageFolder && (
@@ -464,6 +472,7 @@ export function InstalledPluginDetails({
           {"update" in review && (
             <PluginFolderReview
               folder={review.update.folder}
+              logos={review.update.logos}
               changes={{
                 ...review.update.changes,
                 previous: review.update.changes.previous ?? plugin.folder,

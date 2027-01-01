@@ -741,9 +741,9 @@ const NEW_CONTEXT: &str = "The person started New Design: they want a Design tha
 yet. Read `ticketd skills get design` first, and the Project's instructions and style files, then \
 make it look like the Project. If something would change what you make, ask at most three \
 questions, once, with your question cards (in words if you have none), and go on if they are \
-skipped. Then run `ticketd design open --new \"Short name\"`, write the list of screens and hand \
-over the first screen early (`ticketd design look`), and make the first version with `ticketd \
-design save ID`.";
+skipped. Then run `ticketd design open --new \"Short name\"` and write the list of screens. Run \
+`ticketd design look ID` as soon as each screen is written: the person sees it from then on. Make \
+the first version with `ticketd design save ID`.";
 
 /// The records of New Design that have no Artifact yet.
 const PENDING_NEW: &str =
@@ -1515,8 +1515,12 @@ impl Workspace {
             "Make {count} to {} v{}:",
             artifact.title, artifact.version.number
         ));
-        for (position, (_, words)) in comments.iter().enumerate() {
-            text.push_str(&format!("\n{}. {words}", position + 1));
+        let numbers = crate::design_waiting::numbers(&self.connection, &changes.artifact_id)?;
+        for (id, words) in &comments {
+            match numbers.get(id) {
+                Some(number) => text.push_str(&format!("\n{number}. {words}")),
+                None => text.push_str(&format!("\n- {words}")),
+            }
         }
         Ok(text)
     }
@@ -1758,11 +1762,15 @@ impl Workspace {
             }
             let screens = self.listed_screens(id, &sent.version_id)?;
             text.push_str("\nThey ask for these changes:");
+            let numbers = crate::design_waiting::numbers(&self.connection, id)?;
             for (comment, words) in sent.comments(&self.connection)? {
                 let discussion = &comment.discussion_id;
                 let (pinned, thread) = self.carried_comment(&sent.request_id, discussion)?;
                 let Some(pinned) = pinned else { continue };
                 text.push_str(&format!("\n\nComment {discussion}"));
+                if let Some(number) = numbers.get(discussion) {
+                    text.push_str(&format!(" (number {number})"));
+                }
                 if let Some(place) = place(&screens, &pinned) {
                     text.push_str(&format!(" on {place}"));
                 }

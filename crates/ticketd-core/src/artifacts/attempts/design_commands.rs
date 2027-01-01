@@ -79,6 +79,10 @@ pub(crate) const DESIGN_TOOL_HINT: &str = "Use the `ticketd_design` tool when yo
 arguments are what follows `ticketd design`); else run the command.";
 
 impl DesignCommand {
+    /// The options the Agent's tool never passes on: they would point a command at
+    /// another Workspace, and the tool asks nothing (ADR 0081).
+    pub const REFUSED_OPTIONS: &'static [&'static str] = &["--workspace", "--target"];
+
     /// Every verb of the family, as serde knows the variants: a new command is in this
     /// list, and so in the Agent's tool, as soon as it is added here.
     pub fn verbs() -> &'static [&'static str] {
@@ -176,6 +180,9 @@ pub struct DesignScreenFile {
 pub struct DesignComment {
     /// The comment's discussion.
     pub id: String,
+    /// The number the person sees it by; none for one without a pin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
     pub words: String,
     pub screen: Option<String>,
     /// The part of the screen it points at, in that part's own words.
@@ -855,18 +862,20 @@ impl Workspace {
             }
         };
         let mut asked = Vec::new();
+        let numbers = crate::design_waiting::numbers(&self.connection, artifact_id)?;
         for &at in mine {
             match &requests[at] {
                 Asking::Request(request) => asked.push(self.design_comment(
                     request.asked.discussion_id(),
                     request.question.clone(),
                     &design,
+                    &numbers,
                 )?),
                 Asking::Send(sent) => {
                     for (comment, words) in sent.comments(&self.connection)? {
                         let id = &comment.discussion_id;
                         if crate::discussions::exists(&self.connection, id)? {
-                            asked.push(self.design_comment(id, words, &design)?);
+                            asked.push(self.design_comment(id, words, &design, &numbers)?);
                         }
                     }
                 }
@@ -930,6 +939,7 @@ impl Workspace {
         id: &str,
         words: String,
         design: &ArtifactDesign,
+        numbers: &HashMap<String, u32>,
     ) -> Result<DesignComment, Error> {
         let thread = self.discussion(id, 20, 0)?;
         let pinned = thread.discussion.file.map(|file| file.pinned);
@@ -974,6 +984,7 @@ impl Workspace {
         };
         Ok(DesignComment {
             id: id.to_owned(),
+            number: numbers.get(id).copied(),
             words,
             screen,
             part,

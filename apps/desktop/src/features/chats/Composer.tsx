@@ -261,9 +261,26 @@ export function Composer({
     item.state === "ready" ? [item.content] : [],
   );
   const waiting = receivingClipboardFiles || items.length !== files.length;
-  // Comments waiting beside the Chat are enough to send. Files or an answer
-  // go without them.
-  const comments = commentsWait && !answeringQuestion && items.length === 0;
+  // Comments waiting beside the Chat go with a message that is only words: a
+  // Design's Send cannot carry anything else.
+  const plain = (current: {
+    queueEdits: string[];
+    notes: string[];
+    recipient: unknown;
+    skipped: string[];
+    tokens: Token[];
+  }) =>
+    !current.queueEdits.length &&
+    !current.notes.length &&
+    !current.recipient &&
+    !current.skipped.length &&
+    !linksOf(current.tokens).length;
+  // Then they are enough to send. Files or an answer go without them.
+  const comments =
+    commentsWait &&
+    !answeringQuestion &&
+    items.length === 0 &&
+    plain({ queueEdits, notes, recipient, skipped, tokens });
   const own = controls(text, items.length > 0 || comments);
   // A new Chat does not wait for this one's turn: Send only, never Queue or Steer.
   const available: ComposerControls = continuing
@@ -283,6 +300,7 @@ export function Composer({
           ...(available.steers !== undefined && { steers: false }),
         }
       : available;
+  const primary = state.send === "queue" ? onQueue : onSend;
   const submit = (action: Submit | undefined) => {
     const current = draft.snapshot();
     const submittedAnswer = answeringQuestion
@@ -294,13 +312,23 @@ export function Composer({
     const selected = current.items.flatMap((item) =>
       item.state === "ready" ? [item.content] : [],
     );
+    // Comments that wait on the Design beside this Chat go with the words of the
+    // ordinary Send; anything else goes as it would without them.
+    const take =
+      design &&
+      !selected.length &&
+      !answeringQuestion &&
+      action === primary &&
+      plain(current)
+        ? takerOf(draft)
+        : undefined;
     if (
       !action ||
       draft.locked() ||
       receivingClipboardFiles ||
       current.items.length !== selected.length ||
       (answeringQuestion && (action !== onSend || current.items.length > 0)) ||
-      (!allowEmptySubmit && !comments && !message && !selected.length)
+      (!allowEmptySubmit && !(comments && take) && !message && !selected.length)
     )
       return;
     const links = linksOf(
@@ -308,9 +336,7 @@ export function Composer({
         ? (submittedAnswer?.tokens ?? NO_TOKENS)
         : current.tokens,
     );
-    // Comments that wait on the Design beside this Chat go in the same message.
-    const take = design && !selected.length ? takerOf(draft) : undefined;
-    if (take && (message || comments) && !answeringQuestion) {
+    if (take && (message || comments)) {
       draft.save("send", () => take(message), false);
       return;
     }
@@ -352,7 +378,6 @@ export function Composer({
   const hasInput = text.trim() !== "" || items.length > 0 || comments;
   const replaceQueueWithStop =
     Boolean(onStop) && state.send === "queue" && !hasInput;
-  const primary = state.send === "queue" ? onQueue : onSend;
   const submitQueue = () => {
     if (state.queues) submit(onQueue);
   };
@@ -477,7 +502,8 @@ export function Composer({
             event.preventDefault();
             if (steerShortcut && state.steers !== undefined) {
               if (!state.steers) return;
-              if (state.enabled) submit(onSend);
+              // Comments alone are nothing to steer with.
+              if (state.enabled && !(comments && !text.trim())) submit(onSend);
               else if (text.trim() === "" && items.length === 0)
                 onSteerHead?.();
             } else if (steerShortcut && state.queues !== undefined)

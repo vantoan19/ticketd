@@ -22,6 +22,7 @@ export function CommentBox({
   existing,
   sending,
   gone,
+  old,
   onAdd,
   onSend,
   onDelete,
@@ -43,6 +44,8 @@ export function CommentBox({
   sending: { unconfirmed: boolean } | null;
   /** The version or File it was about is gone. */
   gone: boolean;
+  /** The version on screen became an earlier one. */
+  old: boolean;
   onAdd: () => void;
   onSend: () => void;
   onDelete: () => void;
@@ -61,7 +64,7 @@ export function CommentBox({
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Escape") onClose();
     else if (event.key === "Enter" && !event.shiftKey && !locked && !empty) {
-      if ((event.metaKey || event.ctrlKey) && !draft.note) onSend();
+      if ((event.metaKey || event.ctrlKey) && !draft.note && !old) onSend();
       else onAdd();
     } else return;
     event.preventDefault();
@@ -130,6 +133,7 @@ export function CommentBox({
         <BoxFoot
           send={send}
           note={draft.note}
+          old={old}
           empty={empty}
           count={waiting + 1}
           addLabel={existing ? "Done" : "Add"}

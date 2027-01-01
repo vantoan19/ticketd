@@ -36,6 +36,11 @@ export const designWaiting = {
     z
       .array(waitingSchema)
       .parse(await invoke("design_waiting", { artifactId })),
+  /** The number of each comment, by its Discussion's ID. The Workspace gives them. */
+  numbers: async (artifactId: string) =>
+    z
+      .record(z.string(), z.number())
+      .parse(await invoke("design_comment_numbers", { artifactId })),
   keep: async (draft: DesignDraft) =>
     waitingSchema.parse(await invoke("design_waiting_keep", { draft })),
   remove: async (discussionId: string) =>

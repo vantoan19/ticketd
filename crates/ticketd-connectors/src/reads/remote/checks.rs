@@ -31,6 +31,7 @@ impl RemoteRead {
         binding: &ConnectorCredentials,
         inventory: &[Tool],
     ) -> Vec<CheckFinding> {
+        self.note_listing(binding, inventory);
         if let Some(folder) = self.adapter.folder()
             && folder.check_inventory(inventory).is_err()
         {

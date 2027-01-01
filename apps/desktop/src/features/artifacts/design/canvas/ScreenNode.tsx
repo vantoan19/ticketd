@@ -378,7 +378,8 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
             onLeave={canvas.comment.leave}
           />
         )}
-        {marks && ready && (
+        {/* A screen an Agent draws keeps its comments while its new page opens. */}
+        {marks && (ready || (data.handed && state === "loading")) && (
           <DesignPins
             pins={marks.pins}
             destination={item}

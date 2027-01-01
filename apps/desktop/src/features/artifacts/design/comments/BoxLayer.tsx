@@ -8,6 +8,7 @@ import { CanvasContext } from "../canvas/canvas-context";
 import { CommentBox } from "./CommentBox";
 import { CommentsContext, type CanvasComments, type OpenBox } from "./context";
 import { PartOutline } from "./PartOutline";
+import { registerBox } from "./open-boxes";
 import { boxOf, nameSide, resizable, union } from "./part";
 import { useDraft } from "./use-draft";
 import { useSeat } from "./use-seat";
@@ -19,6 +20,12 @@ import { travel } from "./travel";
 const said = (state: CommentState | undefined, versionId: string) =>
   state && state.answeredIn !== versionId ? state.words : null;
 
+/** Somebody is at the box: the keys are in it, or words are. */
+const written = (box: HTMLElement | null) =>
+  !!box &&
+  (box.contains(document.activeElement) ||
+    [...box.querySelectorAll("textarea")].some((each) => each.value.trim()));
+
 function Box({
   comments,
   open,
@@ -29,14 +36,32 @@ function Box({
   screen: PlacedScreen;
 }) {
   const draft = useDraft(open.start, comments.reload);
-  const { close, send } = comments;
+  const { close, send, artifactId } = comments;
   useBackLayer(true, close);
+  const handle = useRef(draft);
+  useEffect(() => {
+    handle.current = draft;
+  });
+  const thread = open.thread;
+  useEffect(
+    () =>
+      registerBox({
+        artifactId,
+        keep: () => handle.current.keep(),
+        left: (ids) => {
+          const id = thread ?? handle.current.keptId();
+          if (id && ids.includes(id)) void handle.current.close().then(close);
+        },
+      }),
+    [artifactId, thread, close],
+  );
   // A box opened from the line takes the canvas to its screen.
   const goTo = useRef(useContext(CanvasContext)?.open);
   const target = open.travel ? open.destination.id : null;
   useEffect(() => {
     if (target) goTo.current?.(target);
   }, [target]);
+  const [element, setElement] = useState<HTMLDivElement | null>(null);
   // A press anywhere else on the canvas closes the box; its words wait.
   useEffect(() => {
     const press = (event: PointerEvent) => {
@@ -45,18 +70,18 @@ function Box({
         target.closest("[data-box-part], [data-radix-popper-content-wrapper]")
       )
         return;
-      if (target.closest(".design-viewer")) close();
+      const canvas = element?.closest(".design-viewer");
+      if (canvas && target.closest(".design-viewer") === canvas) close();
     };
     document.addEventListener("pointerdown", press, true);
     return () => document.removeEventListener("pointerdown", press, true);
-  }, [close]);
+  }, [close, element]);
 
   const { place, destination } = open;
   const part = boxOf(place, destination);
   const held = comments.waiting.find(
     (each) => each.discussion_id === open.start.discussion_id,
   );
-  const [element, setElement] = useState<HTMLDivElement | null>(null);
   const [pulling, setPulling] = useState(false);
   const area = !place.selector && place.words === "Area";
   // While an edge is pulled, the box stays where it was.
@@ -69,6 +94,16 @@ function Box({
   const under =
     !open.thread && !area && nameSide(part, [], destination.screen) === "under";
   useSeat(element, screen, shown, under);
+
+  // A version that arrives closes a box only if nobody writes in it. One you walk
+  // back to takes no words, so the box goes with the version it was on.
+  const begun = useRef(comments.versionId);
+  const { versionId, old } = comments;
+  useEffect(() => {
+    if (begun.current === versionId) return;
+    begun.current = versionId;
+    if (old || !written(element)) close();
+  }, [versionId, old, element, close]);
 
   const add = async () => {
     const id = await draft.flush();
@@ -138,6 +173,7 @@ function Box({
       existing={!!open.start.revision}
       sending={held?.sending ?? null}
       gone={held?.gone ?? false}
+      old={comments.old}
       onAdd={() => void add()}
       onSend={() => void sendNow()}
       onDelete={() => void bin()}
@@ -177,7 +213,13 @@ export const BoxLayer = memo(function BoxLayer({
 }) {
   const comments = useContext(CommentsContext);
   const open = comments?.open;
-  const screen = open && screens.find(({ id }) => id === open.destination.id);
+  const found = open && screens.find(({ id }) => id === open.destination.id);
+  // A newer version may not have the screen: the box stays where it was.
+  const [stood, setStood] = useState<{ key: number; screen: PlacedScreen }>();
+  if (open && found && (stood?.key !== open.key || stood.screen !== found))
+    setStood({ key: open.key, screen: found });
+  const screen =
+    found ?? (open && stood?.key === open.key ? stood.screen : undefined);
   if (!comments || !open || !screen) return null;
   return <Box key={open.key} comments={comments} open={open} screen={screen} />;
 });

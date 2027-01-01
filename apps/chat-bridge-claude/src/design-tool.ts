@@ -44,7 +44,7 @@ export function isDesignTool(
 }
 
 /** Why the call is not run; the input is the Agent's and is not trusted. */
-function refusal({ verbs }: DesignTool, call: Call) {
+function refusal({ verbs, refused_options }: DesignTool, call: Call) {
   const [verb = ""] = call.arguments;
   if (!verbs.includes(verb)) {
     return `give a Design command first: ${verbs.join(", ")}. Run other commands in the shell.`;
@@ -60,7 +60,7 @@ function refusal({ verbs }: DesignTool, call: Call) {
   }
   if (
     call.arguments.some((argument) =>
-      ["--workspace", "--target"].includes(argument.split("=", 1)[0] ?? ""),
+      refused_options.includes(argument.split("=", 1)[0] ?? ""),
     )
   ) {
     return "the Workspace cannot be chosen";

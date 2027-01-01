@@ -20,9 +20,19 @@ use crate::html_preview::ANCHOR;
 use crate::html_preview::{PreviewHost, PreviewSession};
 use crate::terminal::registry::OpenWorkspaceFn;
 
+/// One screen for the window to draw.
+pub(crate) struct Drawing {
+    /// The Design whose page it is: a window that drew another's is not used.
+    pub(crate) design: String,
+    pub(crate) shot: Shot,
+    /// Whether the preview answered with the page, asked once it has drawn.
+    pub(crate) served: Box<dyn Fn() -> bool + Send + Sync>,
+}
+
 /// What draws one screen. Tests stand one in for the window.
-pub(crate) type Camera =
-    Arc<dyn Fn(Shot) -> Pin<Box<dyn Future<Output = Result<Looked, Missed>> + Send>> + Send + Sync>;
+pub(crate) type Camera = Arc<
+    dyn Fn(Drawing) -> Pin<Box<dyn Future<Output = Result<Looked, Missed>> + Send>> + Send + Sync,
+>;
 
 /// What one answer may take of the app channel's 100 seconds and 2 MiB.
 #[derive(Debug, Clone, Copy)]
@@ -216,7 +226,13 @@ impl Looker {
                         "(() => {{ {ANCHOR}; return previewAnchors(document).targets(); }})()"
                     )),
                 };
-                tokio::time::timeout(self.limits.start_within, camera(shot))
+                self.previews.begin_draw(&preview.token);
+                let drawing = Drawing {
+                    design: page.artifact_id.clone(),
+                    shot,
+                    served: self.previews.served_check(&preview.token),
+                };
+                tokio::time::timeout(self.limits.start_within, camera(drawing))
                     .await
                     .ok()
                     .and_then(Result::ok)
@@ -307,7 +323,12 @@ impl Looker {
                         read: None,
                     };
                     self.previews.begin_draw(&preview.token);
-                    match tokio::time::timeout(time, camera(shot)).await {
+                    let drawing = Drawing {
+                        design: plan.artifact_id.clone(),
+                        shot,
+                        served: self.previews.served_check(&preview.token),
+                    };
+                    match tokio::time::timeout(time, camera(drawing)).await {
                         Ok(looked) => looked,
                         Err(_) => {
                             left.push(screen.id.clone());

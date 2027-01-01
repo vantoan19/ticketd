@@ -7,7 +7,7 @@ import { WorkContext } from "../work/context";
 import { phaseOf } from "../work/phase";
 import { BesideChatContext } from "./beside";
 import { CommentsContext } from "./context";
-import { FieldLine } from "./FieldLine";
+import { FieldLine, NeedsYou } from "./FieldLine";
 import { sendingWords } from "./part";
 import { Unchanged } from "./unchanged";
 import { useLeaves } from "./use-leaves";
@@ -125,7 +125,7 @@ export function useAskedLine() {
   };
   const again = () =>
     void comments.send.send(last.comments.map((each) => each.discussion_id));
-  return (
+  const line = (
     <FieldLine
       mark={
         <AnswererMark
@@ -151,4 +151,5 @@ export function useAskedLine() {
       )}
     </FieldLine>
   );
+  return failed ? <NeedsYou>{line}</NeedsYou> : line;
 }

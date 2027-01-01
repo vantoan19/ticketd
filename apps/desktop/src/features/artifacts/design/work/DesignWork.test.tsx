@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -10,7 +11,10 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatClientContext, type ChatClient } from "@/features/chats/client";
 import { TestReads } from "@/lib/workspace-reads/testing";
-import { PreviewDiscussionContext } from "../../preview-discussion";
+import {
+  PreviewDiscussionContext,
+  type PlaceMarks,
+} from "../../preview-discussion";
 import { DesignViewer } from "../DesignViewer";
 
 window.ResizeObserver = class {
@@ -129,6 +133,8 @@ function backend(
   held: { discussion_id: string; words: string }[] = [],
   /** One page and no list of screens. */
   listless = false,
+  /** One edit by hand is not saved yet. */
+  unsaved = false,
 ) {
   const sent: Record<string, unknown>[] = [];
   mockIPC((command, payload) => {
@@ -143,8 +149,34 @@ function backend(
         linkNonce: secret,
         pages: ["index.html"],
       };
+    if (command === "design_hand" && unsaved)
+      return {
+        artifact_id: "a",
+        version_id: "v",
+        version_number: 1,
+        carried_from: null,
+        choices: [],
+        by: null,
+        was: {},
+        buttons: [],
+        steps: [
+          [
+            {
+              kind: "move",
+              thing: "screen",
+              id: "payment",
+              from: null,
+              to: { x: 40, y: 40 },
+            },
+          ],
+        ],
+        redo: false,
+      };
     if (command === "design_work") return { jobs };
     if (command === "artifact_attempt" && attempt) return attempt;
+    // Its preview is still on the way.
+    if (command === "open_artifact_attempt_preview")
+      return new Promise(() => {});
     if (command === "design_waiting") return [];
     if (command === "design_answerers")
       return {
@@ -174,11 +206,13 @@ function backend(
   return { sent };
 }
 
-function open(client: ChatClient, solo?: string) {
+function open(client: ChatClient, solo?: string, shown: PlaceMarks = marks) {
   render(
     <TestReads>
       <ChatClientContext value={client}>
-        <PreviewDiscussionContext.Provider value={{ onFacts: vi.fn(), marks }}>
+        <PreviewDiscussionContext.Provider
+          value={{ onFacts: vi.fn(), marks: shown }}
+        >
           <DesignViewer
             artifactId="a"
             versionId="v"
@@ -237,6 +271,70 @@ describe("following an Agent on the canvas", () => {
     open(client);
 
     expect(await screen.findByText("Codex is drawing Pay later")).toBeDefined();
+  });
+
+  it("keeps a screen's pins while what was drawn for it is being opened", async () => {
+    backend([job({ attempt_id: "attempt", handed: ["payment"] })], {
+      id: "attempt",
+      artifact_id: "a",
+      artifact_type: "design",
+      title: "Checkout",
+      number: 2,
+      starting_version_id: "v",
+      state: "writing",
+      reason: null,
+      error: null,
+      error_code: null,
+      note: null,
+      agent: null,
+      chat_id: "chat",
+      started_at: "2026-12-22T10:00:00.000Z",
+      last_activity_at: "2026-12-22T10:00:00.000Z",
+      planned: 1,
+      done: 1,
+      unit: null,
+      missing: [],
+      version_id: null,
+      chat: null,
+      parts: [{ screen: design.screens[0], delivered: true, files: [] }],
+      files: [],
+      design,
+    });
+    const { client } = chats();
+    open(client, undefined, {
+      ...marks,
+      pins: [
+        {
+          id: "d1",
+          number: 1,
+          count: 1,
+          current: false,
+          locator: {
+            kind: "design",
+            screen: "payment",
+            state: null,
+            flow: null,
+            step: null,
+            title: "Payment",
+            selector: null,
+            words: "Area",
+            control: false,
+            x: 100,
+            y: 100,
+            width: 100,
+            height: 100,
+          },
+        },
+      ],
+    });
+
+    // The screen waits for its page; its comment does not go meanwhile.
+    await waitFor(() =>
+      expect(document.querySelector('[data-frame="loading"]')).not.toBeNull(),
+    );
+    expect(
+      screen.getByRole("button", { name: "Comment 1 on Area" }),
+    ).toBeDefined();
   });
 
   it("shows the work on a Design of one page without a list too", async () => {
@@ -348,8 +446,9 @@ describe("following an Agent on the canvas", () => {
     expect(
       await screen.findByText("This Chat’s queue is paused."),
     ).toBeDefined();
+    // Who else there is comes from its own read, after the queue's.
     fireEvent.pointerDown(
-      screen.getByRole("button", { name: "Choose another" }),
+      await screen.findByRole("button", { name: "Choose another" }),
       { button: 0, ctrlKey: false, pointerType: "mouse" },
     );
     fireEvent.click(
@@ -371,6 +470,35 @@ describe("following an Agent on the canvas", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
     expect(calls.continueInterrupted).toHaveBeenCalledWith("chat", "turn");
+  });
+
+  it("offers to try again once a limit ends while the canvas is open", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const resets = Math.floor(Date.now() / 1000) + 30;
+      backend([job({ state: "unanswered", turn_state: "failed" })]);
+      const { client } = chats({
+        activity: "failed",
+        problem: {
+          kind: "usage_limit",
+          title: "Codex usage limit reached",
+          blocks_send: true,
+          resets_at: resets,
+        },
+      });
+      open(client);
+      await screen.findByRole("button", { name: "Continue then" });
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+
+      await act(() => vi.advanceTimersByTimeAsync(90_000));
+
+      await screen.findByRole("button", { name: "Try again" });
+      expect(
+        screen.queryByRole("button", { name: "Continue then" }),
+      ).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("says when a usage limit ends", async () => {
@@ -466,5 +594,60 @@ describe("following an Agent on the canvas", () => {
     await waitFor(() =>
       expect(screen.queryByText(/No new version was saved/)).toBeNull(),
     );
+  });
+});
+
+describe("what needs you, while an edit by hand is not saved", () => {
+  it("shows the Agent's approval over your edits", async () => {
+    backend([job()], null, [], false, true);
+    const { client } = chats({ activity: "waiting" }, [
+      {
+        kind: "request",
+        id: "r1",
+        seq: 1,
+        turn_id: "turn",
+        request: "approval",
+        title: "Codex wants to run",
+        subject: "npm run tokens",
+        options: [
+          { id: "allow", label: "Allow once", approval_scope: "allow_once" },
+        ],
+        free_text: false,
+        state: "pending",
+      },
+    ]);
+    open(client);
+
+    expect(
+      await screen.findByRole("button", { name: /Allow once/ }),
+    ).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Save version" })).toBeNull();
+  });
+
+  it("offers Continue after a Stop, over your edits", async () => {
+    backend(
+      [job({ state: "stopped", turn_state: "interrupted" })],
+      null,
+      [],
+      false,
+      true,
+    );
+    const { client } = chats({ activity: "interrupted" });
+    open(client);
+
+    expect(
+      await screen.findByRole("button", { name: "Continue" }),
+    ).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Save version" })).toBeNull();
+  });
+
+  it("keeps your edits over an Agent that only works", async () => {
+    backend([job()], null, [], false, true);
+    const { client } = chats();
+    open(client);
+
+    expect(
+      await screen.findByRole("button", { name: "Save version" }),
+    ).toBeDefined();
   });
 });

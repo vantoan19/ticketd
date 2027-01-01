@@ -16,6 +16,7 @@ function tool(
     choice: "allow",
     review: null,
     always_at: null,
+    service_changed: false,
   };
 }
 

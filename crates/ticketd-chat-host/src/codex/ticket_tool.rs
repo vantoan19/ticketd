@@ -202,7 +202,7 @@ fn design_only(arguments: &[String]) -> Result<(), String> {
     }
     if arguments.iter().any(|argument| {
         let option = argument.split('=').next().unwrap_or_default();
-        ["--workspace", "--target"].contains(&option)
+        DesignCommand::REFUSED_OPTIONS.contains(&option)
     }) {
         return Err("the Workspace cannot be chosen".into());
     }

@@ -31,6 +31,8 @@ import {
 const FLIGHT_MS = 562;
 /** Longer without a move, and the view counts as at rest. */
 const REST_MS = 120;
+/** Zoom steps closer together than this, with no other move between, are one zoom. */
+const ONE_ZOOM_MS = 600;
 
 export type Camera = ReturnType<typeof useCamera>;
 
@@ -100,6 +102,8 @@ export function useCamera(
   /** Where "all screens" returns to; null fits everything. */
   const from = useRef<View | null>(null);
   const fitted = useRef(true);
+  /** The zoom under way: where it began (null: everything was shown). */
+  const zooming = useRef({ from: null as View | null, flight: -1, at: 0 });
   const flight = useRef(0);
   /** A move the app makes is under way. */
   const flying = useRef(false);
@@ -260,7 +264,12 @@ export function useCamera(
     const now = current.current?.view;
     if (!now) return null;
     const { screens, size } = scene.current;
-    // Zooming into a screen remembers nothing: going back shows everything.
+    const last = zooming.current;
+    if (
+      last.flight !== flight.current ||
+      performance.now() - last.at > ONE_ZOOM_MS
+    )
+      zooming.current = { ...last, from: fitted.current ? null : now };
     const bar = openZoom(screens, size);
     const to = zoomTo(
       now,
@@ -269,17 +278,29 @@ export function useCamera(
       screens,
       size,
     );
-    if (now.z < bar && to.z >= bar) from.current = null;
+    // Going back from a screen leads to where the zoom into it began.
+    const began = zooming.current.from;
+    if (now.z < bar && to.z >= bar && (!began || began.z < bar))
+      from.current = began;
     fitted.current = false;
     return to;
   };
+  /** Notes that this move was a step of the zoom. */
+  const stepped = () => {
+    zooming.current.flight = flight.current;
+    zooming.current.at = performance.now();
+  };
   const zoomAt = (point: { x: number; y: number }, factor: number) => {
     const to = zoomed(factor, point);
-    if (to) move(to);
+    if (!to) return;
+    move(to);
+    stepped();
   };
   const zoomBy = (factor: number) => {
     const to = zoomed(factor);
-    if (to) fly(to, located(to, scene.current.screens, scene.current.size));
+    if (!to) return;
+    fly(to, located(to, scene.current.screens, scene.current.size));
+    stepped();
   };
 
   // The first view, and what you look at staying in the middle when the room

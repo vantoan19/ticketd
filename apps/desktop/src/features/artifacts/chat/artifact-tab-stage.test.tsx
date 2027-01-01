@@ -3,9 +3,12 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
+import { NO_ATTACHMENTS } from "@/features/chats/composer-attachments";
+import { ComposerDraft } from "@/features/chats/drafts";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { artifactView } from "../organize/test-fixtures";
 import { ArtifactPageNavigation } from "./artifact-open";
+import { BesideChatContext, useBesideDesign } from "../design/comments/beside";
 import { ArtifactTabStage } from "./ArtifactTabStage";
 
 afterEach(() => {
@@ -216,4 +219,125 @@ test("A Design's tab keeps Details and favorite in More, and Escape closes the c
   expect(
     screen.queryByRole("complementary", { name: "Artifact details" }),
   ).toBeNull();
+});
+
+test("Only the current version of a Design takes comments to the Chat beside it", async () => {
+  mockIPC((command, payload) => {
+    if (command === "artifact_open") {
+      const { versionId: version } = payload as { versionId: string | null };
+      return {
+        ...artifactView,
+        artifact_type: "design",
+        links: [],
+        files: [],
+        version_id: version ?? "version-2",
+        number: version ? 1 : 2,
+        current_version_id: "version-2",
+        current_number: 2,
+      };
+    }
+    if (command === "artifact_versions") return [];
+    if (command === "artifact_design") return { status: "none" };
+    return null;
+  });
+  const box = new ComposerDraft(NO_ATTACHMENTS);
+  function Beside() {
+    return <p>beside: {useBesideDesign(box)?.versionId ?? "nothing"}</p>;
+  }
+  const tab = (version?: string) => (
+    <TestReads>
+      <BesideChatContext value={{ chatId: "chat", box }}>
+        <ArtifactTabStage
+          id={artifactView.id}
+          version={version}
+          active
+          onVersion={() => {}}
+        />
+        <Beside />
+      </BesideChatContext>
+    </TestReads>
+  );
+  const { rerender } = render(tab());
+  await screen.findByText("beside: version-2");
+
+  rerender(tab("version-1"));
+
+  await screen.findByText("beside: nothing");
+});
+
+test("A question read on an earlier version offers no ready answers", async () => {
+  const at = "2026-12-22T10:00:00.000Z";
+  mockIPC((command) => {
+    if (command === "artifact_open")
+      return {
+        ...artifactView,
+        artifact_type: "design",
+        links: [],
+        files: [],
+        version_id: "version-1",
+        number: 1,
+        current_version_id: "version-2",
+        current_number: 2,
+      };
+    if (command === "artifact_versions") return [];
+    if (command === "artifact_design") return { status: "none" };
+    if (command === "design_conversation")
+      return {
+        entries: [
+          {
+            key: "c:1",
+            cursor: "c:1",
+            version_id: null,
+            at,
+            body: {
+              kind: "comment",
+              comment: {
+                pin: {
+                  discussion_id: "q1",
+                  words: "Which colour?",
+                  pinned: null,
+                  resolved: false,
+                  shared: true,
+                  reply: null,
+                  more: [],
+                },
+                by: "Codex",
+                question: {
+                  discussion_id: "q1",
+                  artifact_id: artifactView.id,
+                  title: "Checkout",
+                  question: "Which colour?",
+                  answers: ["Green", "Blue"],
+                  asked_by: "Codex",
+                  asked_at: at,
+                  open: true,
+                  pinned: null,
+                  chat_id: "chat",
+                  agent_id: null,
+                },
+              },
+            },
+          },
+        ],
+        before: null,
+        chapters: [],
+        open: 1,
+      };
+    return null;
+  });
+  render(
+    <TestReads>
+      <ArtifactTabStage
+        id={artifactView.id}
+        version="version-1"
+        active
+        onVersion={() => {}}
+      />
+    </TestReads>,
+  );
+  await userEvent.click(
+    await screen.findByRole("button", { name: /Discussion/ }),
+  );
+  await screen.findByText("Which colour?");
+  expect(screen.queryByRole("button", { name: "Green" })).toBeNull();
 });

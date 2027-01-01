@@ -232,18 +232,6 @@ export function useChanges({
     setFlash(true);
   }
   const [here, setHere] = useState<string | null>(null);
-  // Outlines stay until the person does something.
-  const active = !!changes;
-  useEffect(() => {
-    if (!active) return;
-    const done = () => setFlash(false);
-    const events = ["pointerdown", "keydown", "wheel"] as const;
-    for (const type of events) window.addEventListener(type, done, true);
-    return () => {
-      for (const type of events) window.removeEventListener(type, done, true);
-    };
-  }, [active]);
-
   const destinations = useMemo(
     () => (design ? destinationsOf(design) : null),
     [design],

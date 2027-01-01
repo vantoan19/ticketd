@@ -367,6 +367,8 @@
  * step of the type scale and scaled, as titles are. Its width is in canvas units.
  */
 .design-note {
+  /* A title below takes its full height: a note knows no title's room. */
+  --title-above: 100000;
   /* Never larger than the words fit into the note's box at (arrange.ts). */
   --note-scale: min(var(--k), var(--note-fit));
   /* What its place leaves, up to the next screen's name and the next title. */
@@ -898,7 +900,7 @@
   min-width: 0;
 }
 /*
- * The path beside a Chat (canvas v9): the Design's name is strong while all its
+ * The path beside a Chat: the Design's name is strong while all its
  * screens are in view, and steps back once one of them is open.
  */
 .artifact-tab-bar:has(> .design-path) > .artifact-tab-title {
@@ -1005,7 +1007,7 @@
   background: var(--status-unread);
 }
 
-/* At one screen the Design's name is the way back, so it steps back (canvas v9). */
+/* At one screen the Design's name is the way back, so it steps back. */
 .artifacts-viewer:has(.design-canvas[data-open])
   > .ui-pane-header
   .design-title {

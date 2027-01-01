@@ -8,7 +8,10 @@
       "extensions": {
         "dev.ticketd": {
           "tools": { "sample_board_summary": { "kind": "read" } },
-          "tickets": { "place": "Board" }
+          "tickets": {
+            "place": "Board",
+            "items": { "one": "card", "many": "cards" }
+          }
         }
       }
     }

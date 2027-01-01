@@ -228,6 +228,85 @@ fn comments_shared_by_one_send_are_listed_in_the_order_they_waited() {
 }
 
 #[test]
+fn a_comment_keeps_one_number_and_the_agent_reads_that_one() {
+    let mut desk = desk();
+    let ids: Vec<String> = ["Bigger", "Say the total", "Green"]
+        .into_iter()
+        .map(|words| {
+            let mut draft = desk.draft(words);
+            let spot = draft.spot.as_mut().unwrap();
+            spot.locator = part(words);
+            desk.workspace
+                .keep_design_comment(&draft)
+                .unwrap()
+                .discussion_id
+        })
+        .collect();
+    let numbered = |desk: &Desk| {
+        let numbers = desk
+            .workspace
+            .design_comment_numbers(&desk.design.id)
+            .unwrap();
+        ids.iter().map(|id| numbers[id]).collect::<Vec<_>>()
+    };
+    assert_eq!(numbered(&desk), [1, 2, 3]);
+    let message = desk.send("first", &[&ids[0]]);
+    desk.submit(&message, "one");
+    desk.acknowledge("one");
+
+    // Sent after the first, the others are still the second and the third.
+    let later = [ids[1].as_str(), ids[2].as_str()];
+    let changes = desk.changes(&later);
+    desk.workspace
+        .prepare_design_changes("second", &desk.chat, &changes)
+        .unwrap();
+    let words = desk
+        .workspace
+        .design_changes_message("second", &changes)
+        .unwrap();
+    assert!(words.ends_with("\n2. Say the total\n3. Green"), "{words}");
+    let message = desk
+        .workspace
+        .save_chat_input(Some("second"), &desk.chat, &words)
+        .unwrap()
+        .id;
+    let told = desk
+        .workspace
+        .design_message_context(&desk.chat, &message)
+        .unwrap()
+        .unwrap();
+    assert!(
+        told.contains(&format!("Comment {} (number 2)", ids[1])),
+        "{told}"
+    );
+    desk.submit(&message, "two");
+    desk.acknowledge("two");
+    desk.workspace
+        .set_discussion_resolved(&ids[0], true)
+        .unwrap();
+
+    assert_eq!(numbered(&desk), [1, 2, 3]);
+}
+
+fn part(words: &str) -> FileLocator {
+    FileLocator::Design {
+        screen: "bag".into(),
+        state: None,
+        flow: None,
+        step: None,
+        title: "Bag".into(),
+        selector: Some("p".into()),
+        words: words.into(),
+        control: false,
+        x: 0,
+        y: 0,
+        width: 5000,
+        height: 1000,
+        wish: None,
+    }
+}
+
+#[test]
 fn a_send_that_does_not_arrive_leaves_the_comment_waiting_unchanged() {
     let mut desk = desk();
     let comment = desk.keep("Make the total bigger");
@@ -392,4 +471,71 @@ fn a_wished_size_travels_with_the_place() {
     let shared = workspace.keep_design_note(&kept.discussion_id).unwrap();
 
     assert_eq!(shared.file.unwrap().pinned.locator, locator);
+}
+
+/// A Design saved with its list first opens as a canvas, so comments are kept on it.
+#[test]
+fn a_comment_is_kept_on_a_design_whose_first_file_is_its_list() {
+    let mut desk = desk();
+    let list = desk.dir.path().join("v1.json");
+    fs::write(
+        &list,
+        r#"{"screens":[{"id":"bag","title":"Bag","size":{"width":390,"height":844},"file":"bag.html"}]}"#,
+    )
+    .unwrap();
+    let design = desk
+        .workspace
+        .save_artifact(
+            "listed",
+            NewArtifact {
+                title: "Listed".into(),
+                summary: None,
+                artifact_type: ArtifactType::Design,
+                members: vec![
+                    NewArtifactMember {
+                        name: Some("bag.html".into()),
+                        role: "page".into(),
+                        source: ArtifactSource::Path(desk.dir.path().join("bag.html")),
+                    },
+                    NewArtifactMember {
+                        name: Some("ticketd-design.json".into()),
+                        role: "list".into(),
+                        source: ArtifactSource::Path(list),
+                    },
+                ],
+                primary: Some("ticketd-design.json".into()),
+                agent: None,
+                alternative_of: None,
+                note: None,
+            },
+        )
+        .unwrap();
+    desk.design = design;
+
+    let kept = desk
+        .workspace
+        .keep_design_comment(&DesignDraft {
+            spot: Some(DesignSpot {
+                member: "ticketd-design.json".into(),
+                locator: FileLocator::Design {
+                    screen: "bag".into(),
+                    state: None,
+                    flow: None,
+                    step: None,
+                    title: "Bag".into(),
+                    selector: None,
+                    words: String::new(),
+                    control: false,
+                    x: 0,
+                    y: 0,
+                    width: 10_000,
+                    height: 10_000,
+                    wish: None,
+                },
+            }),
+            ..desk.draft("Too small")
+        })
+        .unwrap();
+
+    assert_eq!(kept.words, "Too small");
 }

@@ -348,8 +348,11 @@ function PermissionSummary({ tools }: { tools: ConnectorToolSetting[] }) {
 
 export function ConnectorPermissions({
   connectorId,
+  changedBy,
 }: {
   connectorId: PluginConnector["id"];
+  /** The service's name, while its changed tools are the next thing to fix. */
+  changedBy?: string | undefined;
 }) {
   const {
     value: tools,
@@ -582,14 +585,16 @@ export function ConnectorPermissions({
                         </>
                       }
                       description={
-                        tool.review
-                          ? tool.review === "new"
-                            ? "Blocked until you choose."
-                            : "This tool changed. Blocked until you choose."
-                          : tool.always_at
-                            ? `You chose Always allow in a Chat · ${formatDay(tool.always_at)}`
-                            : tool.connector.startsWith("plugin:") &&
-                              tool.description
+                        changedBy && tool.service_changed
+                          ? `${changedBy} changed this tool. Connect again to use it.`
+                          : tool.review
+                            ? tool.review === "new"
+                              ? "Blocked until you choose."
+                              : "This tool changed. Blocked until you choose."
+                            : tool.always_at
+                              ? `You chose Always allow in a Chat · ${formatDay(tool.always_at)}`
+                              : tool.connector.startsWith("plugin:") &&
+                                tool.description
                       }
                       trailing={
                         <ConnectorToolChoice

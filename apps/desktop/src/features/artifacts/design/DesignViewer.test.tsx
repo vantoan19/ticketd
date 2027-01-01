@@ -123,6 +123,34 @@ describe("a Design on its canvas", () => {
     await waitFor(() => expect(openScreens()).toEqual(["Bag"]));
   });
 
+  it("keeps each picture while a version that arrived has no new one yet", async () => {
+    const asked: string[] = [];
+    mockIPC((command, args) => {
+      if (command === "artifact_design") return { status: "ready", design };
+      if (command === "open_artifact_preview") return session;
+      if (command !== "design_picture") return null;
+      const next = JSON.stringify(args).includes('"w"');
+      if (next) asked.push(command);
+      return next
+        ? { status: "later" }
+        : { status: "ready", url: "data:image/png;base64,AAAA" };
+    });
+    const at = (versionId: string) => (
+      <TestReads>
+        <DesignViewer artifactId="a" versionId={versionId} />
+      </TestReads>
+    );
+    const shown = () => document.querySelectorAll("[data-screen] img");
+    const { rerender } = render(at("v"));
+    await waitFor(() => expect(shown()).toHaveLength(3));
+
+    rerender(at("w"));
+    await waitFor(() => expect(asked).not.toHaveLength(0));
+    // Past the rest the time line waits for, with every answer in.
+    await act(() => new Promise((done) => setTimeout(done, 500)));
+    expect(shown()).toHaveLength(3);
+  });
+
   it("shows the ordinary preview and opens nothing without a usable list", async () => {
     const asked: string[] = [];
     mockIPC((command) => {
@@ -179,6 +207,54 @@ describe("a Design on its canvas", () => {
       document.querySelector<HTMLElement>(".react-flow__viewport")!.style
         .transform,
     ).toBe(before);
+  });
+
+  it("returns to where you were after zooming into a screen", async () => {
+    // So many screens that all of them fitted are too small to be at one.
+    backend({
+      flows: [],
+      states: [],
+      screens: Array.from({ length: 12 }, (_, at) => ({
+        id: `s${at}`,
+        title: `Screen ${at}`,
+        width: 340,
+        height: 648,
+        destination: at_(`s${at}`),
+      })),
+    });
+    render(viewer());
+    await screen.findByRole("button", { name: "Screen 0" });
+    const view = () =>
+      document.querySelector<HTMLElement>(".react-flow__viewport")!.style
+        .transform;
+    fireEvent.wheel(canvas(), { deltaX: 40, deltaY: 30 });
+    const before = { view: view(), zoom: zoom() };
+    // The pointer rests on the middle of a screen beside the middle of the view.
+    const pixels = (element: Element) =>
+      (element as HTMLElement).style.transform.match(/-?[\d.]+/g)!.map(Number);
+    const [x, y, z] = pixels(document.querySelector(".react-flow__viewport")!);
+    const [left, top] = pixels(
+      document
+        .querySelector('[data-screen="s5"]')!
+        .closest(".react-flow__node")!,
+    );
+    const pointer = {
+      clientX: x! + (left! + 170) * z!,
+      clientY: y! + (top! + 324) * z!,
+    };
+    // One zoom in several steps, as fingers or a wheel make it.
+    for (let step = 0; step < 8; step++)
+      fireEvent.wheel(canvas(), {
+        deltaY: -100,
+        ctrlKey: true,
+        ...pointer,
+      });
+    // From too far out to be at a screen to close enough.
+    expect(before.zoom).toBeLessThan(50);
+    expect(zoom()).toBeGreaterThanOrEqual(50);
+    expect(openScreens()).toEqual(["s5"]);
+    fireEvent.keyDown(canvas(), { key: "Escape" });
+    expect(view()).toBe(before.view);
   });
 
   it("zooms with Ctrl and wheel, moves with the wheel, and fits again with 0", async () => {

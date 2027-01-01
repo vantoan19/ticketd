@@ -1,6 +1,7 @@
 //! Reviewed MCP providers behind the broker.
 
 mod checks;
+mod fit;
 pub(crate) mod mcp;
 mod program;
 pub(super) mod sessions;
@@ -95,6 +96,33 @@ pub trait RemoteConnector: Send + Sync {
     /// Require provider-specific fields in the reviewed and live wire schema.
     fn supports(&self, _tool: &str, _input_schema: &Value) -> bool {
         true
+    }
+
+    /// Every request ticketd can send to this service tool, when ticketd
+    /// writes the whole request itself. A saved tool whose definition changed
+    /// then stays on if the change cannot affect any of these requests.
+    /// `None` keeps the exact match, as for every tool the agent shapes.
+    /// The requests must carry every input ticketd can ever fill in, and at
+    /// least one of them must leave out each input it does not always send.
+    /// `input_schema` is the definition the requests are written for: a
+    /// service tool can ask for another shape of request than it used to.
+    fn sent_requests(&self, _wire_tool: &str, _input_schema: &Value) -> Option<Vec<Input>> {
+        None
+    }
+
+    /// Whether `supports` accepts this live schema for every reviewed tool
+    /// that is sent through the service tool, or for the hidden tool itself.
+    fn supports_wire_tool(&self, wire_tool: &str, input_schema: &Value) -> bool {
+        let mut any = false;
+        for tool in self.read_tools().iter().chain(self.change_tools().iter()) {
+            if self.wire_tool(&tool.tool) == wire_tool {
+                any = true;
+                if !self.supports(&tool.tool, input_schema) {
+                    return false;
+                }
+            }
+        }
+        any || self.supports(wire_tool, input_schema)
     }
 
     /// Guidance when a saved connection no longer offers any public tools.
@@ -223,7 +251,7 @@ use ticketd_core::{
     connector_setup::{ConnectorCredential, ConnectorCredentials, ToolShape},
 };
 
-use super::{OpenWorkspace, ReadPermit, ReadServer, changed_tool};
+use super::{OpenWorkspace, ReadPermit, ReadServer, changed_tool, service_changed_tool};
 use crate::setup_mcp::{RESPONSE_LIMIT, serve_hosted};
 use ticketd_core::plugins::ReadFault;
 
@@ -507,8 +535,49 @@ impl RemoteRead {
         })
     }
 
+    /// Remember which reviewed tools this live listing refused, so Settings can
+    /// say the service changed them.
+    fn note_listing(&self, binding: &ConnectorCredentials, inventory: &[Tool]) {
+        if self.adapter.program().is_some() {
+            return;
+        }
+        let public: Vec<ReadTool> = self
+            .reviewed_reads()
+            .into_iter()
+            .chain(self.reviewed_changes())
+            .filter(|tool| self.tool_is_public(&tool.tool))
+            .collect();
+        let live = self.live(public.clone(), binding, inventory);
+        // Without its session probe, none of the connector's tools can be used.
+        let probed = self
+            .adapter
+            .session_probe()
+            .is_none_or(|probe| self.hidden_schema(probe, binding, inventory).is_ok());
+        let refused = self
+            .selected(public, binding.tools(), |_| true)
+            .into_iter()
+            .filter(|(tool, _)| !probed || !live.iter().any(|(kept, _)| kept.tool == tool.tool))
+            .map(|(tool, _)| tool.tool.into_owned())
+            .collect();
+        self.sessions.note_listing(binding.revision(), refused);
+    }
+
+    /// Why a reviewed tool is not offered after a live listing.
+    fn not_offered(&self, tool: &str, binding: &ConnectorCredentials) -> ReadError {
+        if self
+            .sessions
+            .refused_tools(binding.revision())
+            .iter()
+            .any(|refused| refused == tool)
+        {
+            service_changed_tool()
+        } else {
+            changed_tool()
+        }
+    }
+
     fn current_shape(&self, saved: &ToolShape, inventory: &[Tool]) -> bool {
-        verified_tool(&saved.name, saved, inventory)
+        verified_tool(self.adapter.as_ref(), &saved.name, saved, inventory)
             && inventory
                 .iter()
                 .find(|actual| actual.name == saved.name.as_str())
@@ -540,11 +609,20 @@ impl RemoteRead {
         {
             return Err(changed_tool().into());
         }
-        let schema = self.hidden_schema(tool, &pin.binding, inventory)?;
+        let schema = self
+            .hidden_schema(tool, &pin.binding, inventory)
+            .map_err(|error| {
+                if pin.binding.tools().iter().any(|saved| saved.name == tool) {
+                    service_changed_tool()
+                } else {
+                    error
+                }
+            })?;
         let args = Input::new();
         let deadline = tokio::time::Instant::now() + PROBE_TIMEOUT;
         let probe = async {
             check_input(schema.input.clone(), args.clone()).await?;
+            check_live_input(inventory, tool, &args).await?;
             if let Some(write) = authority.write {
                 write.allow_status(tool, args.clone(), deadline)?;
             }
@@ -599,7 +677,7 @@ impl RemoteRead {
         let shape = saved.next().ok_or_else(changed_tool)?;
         if saved.next().is_some()
             || shape.kind != ToolKind::Read
-            || !verified_tool(tool, shape, inventory)
+            || !verified_tool(self.adapter.as_ref(), tool, shape, inventory)
             || !self.adapter.supports(tool, &shape.input)
         {
             return Err(changed_tool());
@@ -690,12 +768,16 @@ impl RemoteRead {
                 return Delivery::Unsent(pin.guidance(error).await);
             }
         };
+        self.note_listing(&pin.binding, &inventory);
         if !self
             .live(self.change_tools(), &pin.binding, &inventory)
             .iter()
             .any(|(candidate, _)| candidate.tool == tool)
         {
-            return Delivery::Unsent(changed_tool());
+            return Delivery::Unsent(self.not_offered(tool, &pin.binding));
+        }
+        if let Err(error) = check_live_input(&inventory, wire_tool, &call.input).await {
+            return Delivery::Unsent(error);
         }
         if let Err(error) = self
             .probe(
@@ -760,6 +842,7 @@ impl RemoteRead {
             }
             let next = async {
                 check_input(schema.input.clone(), poll.input.clone()).await?;
+                check_live_input(&inventory, poll.tool, &poll.input).await?;
                 tokio::time::sleep(poll.delay.max(Duration::from_secs(1))).await;
                 write.allow_status(poll.tool, poll.input.clone(), deadline)?;
                 call_once(line, poll.tool, poll.input, authority).await
@@ -827,6 +910,7 @@ impl RemoteRead {
         let authority = RequestAuthority::read(permit);
         let inventory =
             live_inventory(line, self.adapter.as_ref(), &pin.secret, previous, permit).await?;
+        self.note_listing(&pin.binding, &inventory);
         self.probe(
             line,
             &inventory,
@@ -853,7 +937,7 @@ impl RemoteRead {
         let schema = tools
             .into_iter()
             .find(|(entry, _)| entry.tool == call.tool)
-            .ok_or_else(changed_tool)?
+            .ok_or_else(|| self.not_offered(&call.tool, &pin.binding))?
             .1;
         let input = self
             .adapter
@@ -862,6 +946,7 @@ impl RemoteRead {
             return Err(withheld().into());
         }
         check_input(schema.input, input.clone()).await?;
+        check_live_input(&inventory, self.adapter.wire_tool(&call.tool), &input).await?;
         let request = CallToolRequestParams::new(self.adapter.wire_tool(&call.tool).to_owned())
             .with_arguments(input);
         let response = tokio::select! {
@@ -1083,15 +1168,50 @@ enum ResultOfRead {
     Tools(Vec<ReadTool>),
 }
 
-fn verified_tool(tool: &str, saved: &ToolShape, live: &[Tool]) -> bool {
+pub(crate) fn verified_tool(
+    adapter: &dyn RemoteConnector,
+    tool: &str,
+    saved: &ToolShape,
+    live: &[Tool],
+) -> bool {
     let mut matches = live.iter().filter(|actual| actual.name == tool);
     let Some(actual) = matches.next() else {
         return false;
     };
     matches.next().is_none()
         && crate::setup_mcp::compatible_read_hint(actual, saved.kind)
-        && saved.input.as_object() == Some(actual.input_schema.as_ref())
-        && saved.output.as_ref().and_then(Value::as_object) == actual.output_schema.as_deref()
+        && (same_definition(saved, actual) || unaffected(adapter, tool, saved, actual))
+}
+
+fn same_definition(saved: &ToolShape, live: &Tool) -> bool {
+    saved.input.as_object() == Some(live.input_schema.as_ref())
+        && saved.output.as_ref().and_then(Value::as_object) == live.output_schema.as_deref()
+}
+
+/// A changed definition that cannot affect a request ticketd writes itself.
+fn unaffected(adapter: &dyn RemoteConnector, tool: &str, saved: &ToolShape, live: &Tool) -> bool {
+    let Some(sent) = adapter.sent_requests(tool, &saved.input) else {
+        return false;
+    };
+    let input = Value::Object(live.input_schema.as_ref().clone());
+    // The live definition must not make ticketd write another kind of request.
+    adapter.sent_requests(tool, &input).as_ref() == Some(&sent)
+        && adapter.supports_wire_tool(tool, &input)
+        && fit::input_fits(&saved.input, &input, &sent)
+        && fit::output_fits(saved.output.as_ref(), live.output_schema.as_deref())
+}
+
+/// A request goes out only if the live definition takes it, too.
+async fn check_live_input(inventory: &[Tool], tool: &str, input: &Input) -> Result<(), ReadError> {
+    let live = inventory
+        .iter()
+        .find(|actual| actual.name == tool)
+        .ok_or_else(changed_tool)?;
+    check_input(
+        Value::Object(live.input_schema.as_ref().clone()),
+        input.clone(),
+    )
+    .await
 }
 
 fn validate_input(schema: &Value, input: &Input) -> Result<(), ReadError> {
@@ -1186,6 +1306,12 @@ impl ReadServer for RemoteRead {
 
     fn uses_saved_review(&self) -> bool {
         true
+    }
+
+    fn changed_by_service(&self, workspace: &Workspace) -> Vec<String> {
+        credentials_for(workspace, self.adapter.as_ref())
+            .map(|binding| self.sessions.refused_tools(binding.revision()))
+            .unwrap_or_default()
     }
 
     fn policy_tools(

@@ -181,7 +181,8 @@ function Viewed({
   const onFacts = discussion?.onFacts;
   // The version on the canvas; the one asked for may still be read.
   const drawn = "versionId" in preview ? preview.versionId : versionId;
-  const stored = drawn !== settled;
+  // Only the time line walks past versions; one that arrives is not walked past.
+  const stored = old && drawn !== settled;
   // One object for one version: every screen draws again when it changes.
   const pictures = useMemo(
     () => ({ artifactId, versionId: drawn, stored }),
@@ -252,7 +253,11 @@ function Viewed({
     asked?.at && place === undefined
       ? [
           ...(discussion?.marks?.older ?? []),
-          { id: asked.id, locator: asked.at.locator },
+          {
+            id: asked.id,
+            locator: asked.at.locator,
+            versionId: asked.at.versionId,
+          },
         ]
       : discussion?.marks?.older;
   const comments = useCanvasComments({
@@ -342,9 +347,9 @@ function Viewed({
       over,
     ],
   );
-  // A box opened on one version does not follow to another.
+  // A box belongs to one Design: it does not follow to another. Its words wait.
   const { close } = comments.context;
-  useEffect(() => close, [close, drawn]);
+  useEffect(() => close, [close, artifactId]);
   // The conversation leads to a comment once its pin is on the canvas.
   const onCurrent = discussion?.onCurrent;
   const answered = useRef(0);
@@ -470,6 +475,7 @@ function Viewed({
           {discussion?.onDoing && <ReportWork report={discussion.onDoing} />}
           {session && listed && (
             <PinProbe
+              artifactId={artifactId}
               versionId={drawn}
               design={(status as { design: ArtifactDesign }).design}
               session={session}

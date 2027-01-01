@@ -8,8 +8,10 @@ import {
   connectorSummary,
   destinations,
   downloadSource,
+  itemNames,
   leftOut,
   programWarning,
+  sourceTitle,
   toolGroups,
 } from "./plugin-folder-words";
 
@@ -82,6 +84,40 @@ test("a warning becomes a row, and an unknown one keeps all its words", () => {
     icon: "Ban",
     name: "Something new happened.",
   });
+});
+
+test("a logo and an item name that were left out become rows", () => {
+  expect(
+    leftOut('Skipped logo "assets/logo.svg". The file is missing.'),
+  ).toEqual({
+    icon: "Image",
+    name: "assets/logo.svg",
+    code: true,
+    kind: "Logo",
+    reason: "The file is missing",
+  });
+  expect(
+    leftOut(
+      'Skipped item name for "print-queue". Use at most 40 characters for items.many.',
+    ),
+  ).toMatchObject({
+    name: "print-queue",
+    kind: "Item name",
+    reason: "Use at most 40 characters for items.many",
+  });
+});
+
+test("a ticket source says its own items, and issues without them", () => {
+  const items = { one: "print job", many: "print jobs" };
+  expect(itemNames({ items })).toEqual(items);
+  expect(itemNames({})).toEqual({ one: "issue", many: "issues" });
+  expect(itemNames(null)).toEqual({ one: "issue", many: "issues" });
+  expect(sourceTitle({ items })).toBe("Print jobs");
+  // Only the first letter changes.
+  expect(sourceTitle({ items: { one: "NFC tag", many: "NFC tags" } })).toBe(
+    "NFC tags",
+  );
+  expect(sourceTitle(undefined)).toBe("Issues");
 });
 
 test("the warning claims a download or a key only when the plugin says so", () => {

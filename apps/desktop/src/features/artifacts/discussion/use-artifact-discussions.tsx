@@ -64,6 +64,7 @@ import {
 } from "../design/questions/use-questions";
 import type { TalkChange, TalkPin } from "@/lib/api/design-conversation";
 import { ChatFeatureContext } from "@/features/chats/use-chats";
+import { useWaiting } from "../design/comments/use-waiting";
 import "./discussion.css";
 
 /** Open and resolved are counted apart, so every page of both is read. */
@@ -273,6 +274,8 @@ export function useArtifactDiscussions({
     return () => window.removeEventListener("keydown", cancel, true);
   }, [cancelable, unseen]);
   const asking = useAsking(artifactId, open);
+  // A Design's comments are numbered by the Workspace, here as on its canvas.
+  const { numbers } = useWaiting(exact === "design" ? artifactId : null);
   // What the open Send to Chat dialog is about.
   const [sending, setSending] = useState<FeedbackSubject | null>(null);
 
@@ -329,6 +332,7 @@ export function useArtifactDiscussions({
                     words: item.first_entry?.body ?? "",
                   })),
                   current: false,
+                  versionId: first.file!.pinned.artifact!.version_id,
                   versionNumber: first.file!.version_number!,
                 },
               ]
@@ -351,7 +355,6 @@ export function useArtifactDiscussions({
       current: open && listed && group.key === current,
     })),
     older,
-    places: groups.length,
     open: (id) => {
       const moved = older.find((each) => each.id === id);
       if (moved) {
@@ -807,14 +810,13 @@ export function useArtifactDiscussions({
         )
       }
       doing={(chatId) => atWork.get(chatId)}
-      answer={async (question, words) =>
-        (await answerer.current?.(question, words)) ?? false
+      answer={
+        closed
+          ? undefined
+          : async (question, words) =>
+              (await answerer.current?.(question, words)) ?? false
       }
-      numberOf={(id) =>
-        groups.find((group) =>
-          [...group.open, ...group.resolved].some((item) => item.id === id),
-        )?.number
-      }
+      numberOf={(id) => numbers.get(id)}
       footer={
         <>
           {oldRow}

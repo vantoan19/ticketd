@@ -152,8 +152,12 @@ function backend(
     questions?: unknown[];
     /** How many Sends fail before one leaves. */
     refuses?: number;
+    /** Every Send waits for this before it leaves. */
+    leaves?: Promise<void>;
     /** A Send takes what it carries from what waits, as the Workspace does. */
     takes?: boolean;
+    /** What the Workspace numbers each comment. */
+    numbers?: Record<string, number>;
   } = {},
 ) {
   const kept = [...waiting];
@@ -164,6 +168,7 @@ function backend(
     if (command === "artifact_design") return { status: "ready", design };
     if (command === "open_artifact_preview") return session;
     if (command === "design_waiting") return [...kept];
+    if (command === "design_comment_numbers") return stands.numbers ?? {};
     if (command === "design_requests")
       return {
         requests: stands.requests ?? [],
@@ -182,6 +187,8 @@ function backend(
           message: "Chat attachments could not be sent.",
         };
       }
+      if (stands.leaves)
+        return stands.leaves.then(() => ({ chat_id: "maker" }));
       if (stands.takes) {
         const { discussion_ids } = args.send as { discussion_ids: string[] };
         for (const id of discussion_ids)
@@ -310,14 +317,14 @@ const sentPin = (id: string, words: string) => ({
 function open(given: PlaceMarks, old = false) {
   if (!mocked) backend();
   const onFacts = vi.fn();
-  const viewer = (given: PlaceMarks) => (
+  const viewer = (given: PlaceMarks, version = "v", artifactId = "a") => (
     <TestReads>
       <ChatClientContext.Provider value={chats}>
         <PreviewDiscussionContext.Provider value={{ onFacts, marks: given }}>
           <DesignViewer
-            artifactId="a"
+            artifactId={artifactId}
             name="Checkout"
-            versionId="v"
+            versionId={version}
             member="index.html"
             old={old}
           />
@@ -326,7 +333,11 @@ function open(given: PlaceMarks, old = false) {
     </TestReads>
   );
   const { rerender } = render(viewer(given));
-  return { marked: (next: PlaceMarks) => rerender(viewer(next)) };
+  return {
+    marked: (next: PlaceMarks) => rerender(viewer(next)),
+    arrives: (version: string) => rerender(viewer(given, version)),
+    turnsTo: (artifactId: string) => rerender(viewer(given, "v", artifactId)),
+  };
 }
 
 /** Stands for the page's bridge: answers the request for its elements. */
@@ -604,6 +615,45 @@ describe("asking in the field on a Design", () => {
         harness_id: "zed",
         continues: "maker",
       }),
+    });
+  });
+
+  it("forgets who was chosen once somebody else made the newest version", async () => {
+    const stands: { who?: unknown } = {};
+    const at = backend([], stands);
+    mocked = true;
+    open(marks());
+    const words = await field();
+    enter(await screen.findByRole("button", { name: /^Sending to Bag page/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Zed/ }));
+    await screen.findByRole("button", { name: /^Sending to Zed/ });
+
+    // Another Chat saved a version since; the list is read again when it opens.
+    stands.who = {
+      ...answerers,
+      list: [
+        ...answerers.list,
+        answerer({
+          value: "chat:other",
+          kind: "chat",
+          name: "Dark theme",
+          harness: "codex",
+        }),
+      ],
+      default: "chat:other",
+    };
+    enter(screen.getByRole("button", { name: /^Sending to Zed/ }));
+    await screen.findByRole("button", {
+      name: /^Sending to Dark theme/,
+      hidden: true,
+    });
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    fireEvent.change(words, { target: { value: "Use the same colors" } });
+    enter(words);
+
+    await waitFor(() => expect(at.sent("design_send")).toHaveLength(1));
+    expect(at.sent("design_send")[0]).toEqual({
+      send: expect.objectContaining({ chat_id: "other" }),
     });
   });
 
@@ -1258,20 +1308,23 @@ describe("comments on a Design", () => {
   it("counts two comments on one part in one pin, beside a new one's number", async () => {
     mocked = true;
     // The second thread is an earlier version's, moved onto the same part.
-    backend([
-      waits({
-        discussion_id: "w1",
-        // Far enough from the button that the two pins do not stand as one.
-        locator: { ...place, selector: "h1", y: 1000 },
-      }),
-    ]);
+    backend(
+      [
+        waits({
+          discussion_id: "w1",
+          // Far enough from the button that the two pins do not stand as one.
+          locator: { ...place, selector: "h1", y: 1000 },
+        }),
+      ],
+      // The third is resolved or elsewhere: its number stays taken.
+      { numbers: { d1: 1, d2: 2, w1: 4 } },
+    );
     open(
       marks({
         pins: [
           sentPin("d1", "Make it wider"),
           { ...sentPin("d2", "Say the total"), number: 2 },
         ],
-        places: 3,
       }),
     );
     await screen.findByRole("button", {
@@ -1302,11 +1355,74 @@ describe("comments on a Design", () => {
     await act(async () => {});
     screen.getByRole("button", waiting);
     // Listed: the same pin, filled.
-    marked(marks({ pins: [sentPin("w1", "Make it wider")], places: 1 }));
+    marked(marks({ pins: [sentPin("w1", "Make it wider")] }));
     await screen.findByRole("button", {
       name: "Comment 1 on Pay $54.00 button",
     });
     expect(screen.queryByRole("button", waiting)).toBeNull();
+  });
+
+  it("sends the newest words of an open box with the field's Send, and closes the box", async () => {
+    mocked = true;
+    const at = backend([waits({})], { takes: true });
+    open(marks());
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Comment 1 on Pay $54.00 button. Waits for Send",
+      }),
+    );
+    const box = await screen.findByRole("dialog");
+    // Typed a moment ago, not kept yet.
+    fireEvent.change(within(box).getByRole("textbox"), {
+      target: { value: "Make it full width" },
+    });
+    const field = screen.getByRole("textbox", { name: "Ask" }).closest("form")!;
+    const send = within(field).getByRole("button", { name: "Send" });
+    await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(send);
+
+    // It is gone with the words it had, so a second press cannot send it again.
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const order = at.calls
+      .map(([command]) => command)
+      .filter((command) =>
+        ["design_waiting_keep", "design_send"].includes(command),
+      );
+    expect(order).toEqual(["design_waiting_keep", "design_send"]);
+    expect(at.sent("design_waiting_keep")[0]).toMatchObject({
+      draft: { words: "Make it full width" },
+    });
+  });
+
+  it("draws the pin of a comment that came back as one that waits", async () => {
+    mocked = true;
+    backend([], { held: [{ discussion_id: "d1", words: "Make it wider" }] });
+    open(marks({ pins: [sentPin("d1", "Make it wider")] }));
+
+    const pin = await screen.findByRole("button", {
+      name: "Comment 1 on Pay $54.00 button. Waits for Send",
+    });
+    expect(pin.hasAttribute("data-waits")).toBe(true);
+  });
+
+  it("takes a comment that came back along also while a note waits on it", async () => {
+    mocked = true;
+    const at = backend(
+      [waits({ discussion_id: "d1", reply: true, note: true })],
+      { held: [{ discussion_id: "d1", words: "Make it wider" }] },
+    );
+    open(marks({ pins: [sentPin("d1", "Make it wider")] }));
+    const field = (await screen.findByRole("textbox", { name: "Ask" })).closest(
+      "form",
+    )!;
+    const send = within(field).getByRole("button", { name: "Send" });
+    await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(send);
+
+    await waitFor(() => expect(at.sent("design_send")).toHaveLength(1));
+    expect(at.sent("design_send")[0]).toMatchObject({
+      send: { discussion_ids: ["d1"] },
+    });
   });
 
   it("shows no waiting pin on an earlier version", async () => {
@@ -1644,7 +1760,10 @@ describe("a design question", () => {
   });
 
   it("stays open when someone else is chosen: the words are a new request", async () => {
-    localStorage.setItem("ticketd.design-who.a", "harness:zed");
+    localStorage.setItem(
+      "ticketd.design-who.a",
+      JSON.stringify({ value: "harness:zed", usual: "chat:maker" }),
+    );
     const at = asking();
     open(marks());
     await screen.findByRole("button", { name: "Yes, add it" });
@@ -1734,5 +1853,251 @@ describe("a comment on an earlier version", () => {
 
     expect(run).toHaveBeenCalledWith("d1");
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("a key belongs to the canvas it was pressed on", () => {
+  const ctrlEnter = (at: Element) =>
+    fireEvent.keyDown(at, { key: "Enter", ctrlKey: true });
+
+  it("sends nothing of a Design from another canvas, or while it is out of sight", async () => {
+    const at = backend([waits({})]);
+    mocked = true;
+    open(marks());
+    await screen.findByRole("button", { name: "1 comment" });
+    await screen.findByRole("button", { name: /^Sending to Bag page/ });
+    const mine = document.querySelector(".design-viewer")!;
+    const other = document.body.appendChild(document.createElement("div"));
+    other.className = "design-viewer";
+
+    ctrlEnter(other);
+    mine.parentElement!.setAttribute("hidden", "");
+    ctrlEnter(mine);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(at.sent("design_send")).toEqual([]);
+
+    mine.parentElement!.removeAttribute("hidden");
+    ctrlEnter(mine);
+    await waitFor(() => expect(at.sent("design_send")).toHaveLength(1));
+    other.remove();
+  });
+});
+
+describe("a version that arrives while you write", () => {
+  /** Until the canvas draws it: the new version is read after a short rest. */
+  async function drawn(at: ReturnType<typeof backend>) {
+    await waitFor(() =>
+      expect(JSON.stringify(at.sent("open_artifact_preview"))).toContain('"w"'),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+
+  it("leaves the comment box you write in, for the version you began on", async () => {
+    const at = backend();
+    mocked = true;
+    const { arrives } = open(marks());
+    const { words } = await boxOnPay();
+    fireEvent.change(words, { target: { value: "Make it" } });
+
+    arrives("w");
+    await drawn(at);
+
+    const box = screen.getByRole("dialog", {
+      name: "Comment on Pay $54.00 button",
+    });
+    const still = within(box).getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Comment",
+    });
+    expect(still.value).toBe("Make it");
+    expect(document.activeElement).toBe(still);
+    enter(still);
+    await waitFor(() =>
+      expect(at.sent("design_waiting_keep").at(-1)).toEqual({
+        draft: expect.objectContaining({ version_id: "v", words: "Make it" }),
+      }),
+    );
+  });
+
+  it("does not follow you to another Design, and keeps the words", async () => {
+    const at = backend();
+    mocked = true;
+    const { turnsTo } = open(marks());
+    const { words } = await boxOnPay();
+    fireEvent.change(words, { target: { value: "Make it" } });
+
+    turnsTo("b");
+
+    await waitFor(() =>
+      expect(JSON.stringify(at.sent("open_artifact_preview"))).toContain('"b"'),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(
+      screen.queryByRole("dialog", { name: /^Comment on Pay/ }),
+    ).toBeNull();
+    await waitFor(() =>
+      expect(at.sent("design_waiting_keep").at(-1)).toEqual({
+        draft: expect.objectContaining({ artifact_id: "a", words: "Make it" }),
+      }),
+    );
+  });
+
+  it("leaves a reply you started, also with the keys elsewhere", async () => {
+    const at = backend();
+    mocked = true;
+    const { arrives } = open(
+      marks({ pins: [sentPin("d1", "This button is too small.")] }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Comment 1 on Pay $54.00 button",
+      }),
+    );
+    const reply = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Reply",
+    });
+    fireEvent.change(reply, { target: { value: "Say the total" } });
+    reply.blur();
+
+    arrives("w");
+    await drawn(at);
+
+    expect(
+      screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" }).value,
+    ).toBe("Say the total");
+  });
+
+  it("closes a box nobody writes in", async () => {
+    const at = backend();
+    mocked = true;
+    const { arrives } = open(marks());
+    const { words } = await boxOnPay();
+    words.blur();
+
+    arrives("w");
+    await drawn(at);
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("the Chat's box beside a Design, holding more than words", () => {
+  const recipient = {
+    id: "agent",
+    name: "Mara",
+    handle: "mara",
+    avatar: "",
+  };
+  /** The box with one comment waiting, and what its ordinary Send reaches. */
+  async function beside(queues = false) {
+    const at = backend([waits({})]);
+    mocked = true;
+    const box = new ComposerDraft(NO_ATTACHMENTS);
+    const onSend = vi.fn(async () => {});
+    const stops = showBeside(box, {
+      chatId: "beside",
+      artifactId: "a",
+      versionId: "v",
+      title: "Checkout",
+    });
+    render(
+      <TestReads>
+        <Composer
+          draft={box}
+          placeholder="Message"
+          controls={(text, hasAttachments) => ({
+            send: queues ? "queue" : "send",
+            enabled: text.trim() !== "" || hasAttachments,
+            ...(queues && { queues: true, steers: true }),
+          })}
+          onSend={onSend}
+          onQueue={async () => {}}
+        />
+      </TestReads>,
+    );
+    await screen.findByRole("group", { name: "Comments on Checkout" });
+    // The comments take the Send once who answers has been read.
+    await waitFor(() =>
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", {
+          name: queues ? "Queue" : "Send",
+        }).disabled,
+      ).toBe(false),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const type = (words: string) => act(() => void box.setText(words, []));
+    const press = (init: Record<string, unknown> = {}) =>
+      fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter", ...init });
+    return { at, box, onSend, type, press, stops };
+  }
+
+  it("goes to the chosen Agent as it would without comments", async () => {
+    const { at, box, onSend, type, press, stops } = await beside();
+    act(() => box.setRecipient(recipient));
+    type("Ask Mara first");
+    press();
+
+    await waitFor(() => expect(onSend).toHaveBeenCalled());
+    expect(at.sent("design_send")).toEqual([]);
+    // The comment still waits above the box.
+    screen.getByRole("group", { name: "Comments on Checkout" });
+    stops();
+  });
+
+  it("steers with its words, and leaves the comments", async () => {
+    const { at, onSend, type, press, stops } = await beside(true);
+    type("Stop at the total");
+    press({ ctrlKey: true });
+
+    await waitFor(() => expect(onSend).toHaveBeenCalled());
+    expect(at.sent("design_send")).toEqual([]);
+    stops();
+  });
+});
+
+describe("an earlier version sends nothing", () => {
+  it("keeps what waits when Ctrl and Enter are pressed on it", async () => {
+    const at = backend([waits({})]);
+    mocked = true;
+    open(marks(), true);
+    const canvas = await waitFor(() => {
+      const found = document.querySelector(".design-viewer iframe");
+      expect(found).not.toBeNull();
+      return found!.closest(".design-viewer")!;
+    });
+    await waitFor(() => expect(at.sent("design_answerers")).not.toEqual([]));
+    await waitFor(() => expect(at.sent("design_waiting")).not.toEqual([]));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    fireEvent.keyDown(canvas, { key: "Enter", ctrlKey: true });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(at.sent("design_send")).toEqual([]);
+  });
+});
+
+describe("a Send that is still on its way", () => {
+  it("sends once, and its words are gone from a field opened meanwhile", async () => {
+    let leave = () => {};
+    const at = backend([], {
+      leaves: new Promise<void>((resolve) => (leave = resolve)),
+    });
+    mocked = true;
+    open(marks());
+    const words = await field();
+    await screen.findByRole("button", { name: /^Sending to Bag page/ });
+    fireEvent.change(words, { target: { value: "Make the total bigger" } });
+    enter(words);
+    await waitFor(() => expect(at.sent("design_send")).toHaveLength(1));
+
+    cleanup();
+    open(marks());
+    const again = await field();
+    await screen.findByRole("button", { name: /^Sending to Bag page/ });
+    enter(again);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(at.sent("design_send")).toHaveLength(1);
+
+    await act(async () => leave());
+    await waitFor(() => expect(again.value).toBe(""));
   });
 });

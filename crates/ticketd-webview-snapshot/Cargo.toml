@@ -1,6 +1,6 @@
 [package]
 name = "ticketd-webview-snapshot"
-description = "Asks a Browser tab's web engine for a picture of its page"
+description = "Asks a web engine for a picture of a Browser tab's page or of a Design's screen"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -31,7 +31,7 @@ block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAppearance", "NSGraphics", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSResponder", "NSWindow"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSDictionary", "NSError", "NSString", "NSValue"] }
-objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKWebView", "WKSnapshotConfiguration"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKWebView", "WKWebViewConfiguration", "WKPreferences", "WKSnapshotConfiguration"] }
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
