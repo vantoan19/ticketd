@@ -358,6 +358,8 @@ export function CanvasSurface({
     const start = last;
     let moving = false;
     const move = (to: globalThis.PointerEvent) => {
+      // The release was lost, such as to a menu: nothing is held any more.
+      if (!to.buttons) return end();
       if (
         !moving &&
         Math.hypot(to.clientX - start.x, to.clientY - start.y) < DRAG

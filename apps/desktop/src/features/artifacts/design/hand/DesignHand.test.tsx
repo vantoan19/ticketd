@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -126,7 +127,11 @@ const editable = () =>
 
 function drag(from: HTMLElement, dx: number, dy: number) {
   fireEvent.pointerDown(from, { button: 0, clientX: 100, clientY: 100 });
-  fireEvent.pointerMove(window, { clientX: 100 + dx, clientY: 100 + dy });
+  fireEvent.pointerMove(window, {
+    clientX: 100 + dx,
+    clientY: 100 + dy,
+    buttons: 1,
+  });
   fireEvent.pointerUp(window, { clientX: 100 + dx, clientY: 100 + dy });
 }
 
@@ -144,6 +149,23 @@ describe("arranging a Design by hand", () => {
     cleanup();
     clearMocks();
     vi.restoreAllMocks();
+  });
+
+  it("lets go of a screen whose release was lost", async () => {
+    const desk = backend();
+    await open();
+    await editable();
+    fireEvent.pointerDown(name("Payment"), {
+      button: 0,
+      clientX: 100,
+      clientY: 100,
+    });
+    fireEvent.pointerMove(window, { clientX: 100, clientY: 300, buttons: 1 });
+    fireEvent.pointerMove(window, { clientX: 300, clientY: 500, buttons: 0 });
+    fireEvent.pointerUp(window, { clientX: 300, clientY: 500 });
+
+    await act(async () => {});
+    expect(desk.kept).toEqual([]);
   });
 
   it("moves a screen by its name, says so, and saves a version", async () => {

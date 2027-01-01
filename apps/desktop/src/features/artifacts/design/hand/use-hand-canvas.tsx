@@ -239,6 +239,8 @@ export function useHandCanvas({
       frame = requestAnimationFrame(follow);
     };
     const move = (to: globalThis.PointerEvent) => {
+      // The release was lost: nothing is held any more.
+      if (!to.buttons) return cancel();
       pointer = { x: to.clientX, y: to.clientY };
       free = to.altKey;
       if (!moving) {

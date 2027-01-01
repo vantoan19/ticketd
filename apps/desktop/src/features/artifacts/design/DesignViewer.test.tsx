@@ -14,6 +14,8 @@ import { PicturePaneContext } from "./canvas/picture-pane";
 import { lastDesignPlace } from "../last-place";
 import { DesignViewer } from "./DesignViewer";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
+import type { ChangeSignal } from "@/lib/workspace-reads/change-signal";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 
 window.ResizeObserver = class {
@@ -432,6 +434,129 @@ describe("a Design on its canvas", () => {
     // The panel took the focused field with it; the keys still work.
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(openScreens()).toEqual([]);
+  });
+});
+
+/** Where a screen stands on the glass: the view and its node together. */
+function glass(id: string) {
+  const read = (element: Element) =>
+    (element as HTMLElement).style.transform.match(/-?[\d.]+/g)!.map(Number);
+  const [x, y, z] = read(document.querySelector(".react-flow__viewport")!);
+  const [left, top] = read(
+    document.querySelector(`.react-flow__node[data-id="${id}"]`)!,
+  );
+  return {
+    x: Math.round(x! + left! * z!),
+    y: Math.round(y! + top! * z!),
+    z: z!,
+  };
+}
+
+/** Whether any screen is on the glass of 1000 by 800. */
+const anyInSight = () =>
+  design.screens.some(({ id }) => {
+    const { x, y, z } = glass(id);
+    return x < 1000 && x + 340 * z > 0 && y < 800 && y + 648 * z > 0;
+  });
+
+describe("the canvas whatever the app does", () => {
+  beforeEach(room);
+  afterEach(() => {
+    cleanup();
+    clearMocks();
+    vi.restoreAllMocks();
+  });
+
+  /** A desktop whose draft can arrange every screen anew. */
+  function arranged() {
+    let far: { x: number; y: number } | null = null;
+    mockIPC((command) => {
+      if (command === "artifact_design") return { status: "ready", design };
+      if (command === "open_artifact_preview") return session;
+      if (command === "design_hand")
+        return (
+          far && {
+            artifact_id: "a",
+            version_id: "v",
+            version_number: 1,
+            carried_from: null,
+            choices: [],
+            by: null,
+            was: {},
+            buttons: [],
+            redo: false,
+            steps: [
+              design.screens.map(({ id }, index) => ({
+                kind: "move",
+                thing: "screen",
+                id,
+                from: null,
+                to: { x: far!.x + index * 420, y: far!.y },
+              })),
+            ],
+          }
+        );
+      return null;
+    });
+    const signal = fakeChangeSignal();
+    return {
+      signal,
+      async arrange(x: number, y: number) {
+        const before = document.querySelector<HTMLElement>(
+          '.react-flow__node[data-id="Payment"]',
+        )!.style.transform;
+        far = { x, y };
+        act(() => signal.change());
+        await waitFor(() =>
+          expect(
+            document.querySelector<HTMLElement>(
+              '.react-flow__node[data-id="Payment"]',
+            )!.style.transform,
+          ).not.toBe(before),
+        );
+      },
+    };
+  }
+
+  const shown = async (signal: ChangeSignal, screenId?: string) => {
+    render(
+      <TestReads signal={signal}>
+        <DesignViewer artifactId="a" versionId="v" screen={screenId} />
+      </TestReads>,
+    );
+    await screen.findByRole("button", { name: "Payment" });
+  };
+
+  it("keeps the open screen where it stands when the screens are arranged anew", async () => {
+    const desk = arranged();
+    await shown(desk.signal, "Payment");
+    const before = glass("Payment");
+
+    await desk.arrange(2000, 3000);
+
+    expect(glass("Payment")).toEqual(before);
+  });
+
+  it("keeps a screen in sight, also on the way back to where you were", async () => {
+    const desk = arranged();
+    await shown(desk.signal);
+    fireEvent.wheel(canvas(), { deltaX: 40, deltaY: 30 });
+    await desk.arrange(20_000, 30_000);
+    expect(anyInSight()).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Bag" }));
+    await desk.arrange(0, 0);
+    fireEvent.keyDown(canvas(), { key: "Escape" });
+    expect(openScreens()).toEqual([]);
+    expect(anyInSight()).toBe(true);
+  });
+
+  it("stops moving when the release of a drag was lost", async () => {
+    await shown(arranged().signal);
+    const before = glass("Payment");
+    fireEvent.pointerDown(canvas(), { button: 0, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(canvas(), { clientX: 400, clientY: 500, buttons: 0 });
+    expect(glass("Payment")).toEqual(before);
   });
 });
 
