@@ -297,6 +297,21 @@ fn save(desk: &mut Desk) -> Artifact {
 }
 
 #[test]
+fn the_persons_own_save_is_by_nobody() {
+    let mut desk = desk();
+    desk.workspace.act_as_local_person().unwrap();
+    desk.keep(vec![moved("pay", Some(at(470, 0)), at(900, 0))]);
+    let saved = save(&mut desk);
+    assert_eq!(saved.version.origin.actor.as_deref(), Some("Person"));
+    let changes = desk
+        .workspace
+        .design_changes(&saved.id, &saved.version.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(changes.by, None);
+}
+
+#[test]
 fn edits_go_on_top_of_a_newer_version_and_a_second_one() {
     let mut desk = desk();
     desk.keep(vec![moved("pay", Some(at(470, 0)), at(9, 9))]);
