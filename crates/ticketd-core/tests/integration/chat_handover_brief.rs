@@ -4,10 +4,10 @@
 
 use rusqlite::{Connection, params};
 use ticketd_core::{
-    Addressing, AgentChanges, AgentHarness, BackgroundTaskKind, BeginHandover, BriefEdit, BriefKind,
-    BriefOmission, BriefSource, ChatObservation, ChatOwner, ChatSessionOrigin, ChatSubmissionIntent,
-    ChatToolState, ChatTurnState, HandoverBrief, HandoverTiming, HandoverTo, MemoryScope,
-    NewAgentMemory, NewChat, RunsWith, Workspace,
+    Addressing, AgentChanges, AgentHarness, BackgroundTaskKind, BeginHandover, BriefEdit,
+    BriefKind, BriefOmission, BriefSource, ChatObservation, ChatOwner, ChatSessionOrigin,
+    ChatSubmissionIntent, ChatToolState, ChatTurnState, HandoverBrief, HandoverTiming, HandoverTo,
+    MemoryScope, NewAgentMemory, NewChat, RunsWith, Workspace,
 };
 
 use crate::chat_handover_continue::{claim_of, write};
@@ -202,11 +202,19 @@ impl Fixture {
     }
 
     fn opening(&self, message: &str) -> String {
-        let addressed = self.workspace.address_chat_input(&self.chat, message).unwrap();
+        let addressed = self
+            .workspace
+            .address_chat_input(&self.chat, message)
+            .unwrap();
         let Addressing::Addressed(input) = addressed else {
             panic!("expected an addressed opening, got {addressed:?}");
         };
-        input.sections.into_iter().map(|section| section.body).collect::<Vec<_>>().join("\n")
+        input
+            .sections
+            .into_iter()
+            .map(|section| section.body)
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     fn agent(&mut self, name: &str) -> String {
@@ -446,10 +454,13 @@ fn an_interrupted_text_only_turn_is_recorded_in_the_opening_and_sent_details() {
 
         let opening = f.opening(&message);
         let sent = f.workspace.chat_handover_sent(&handover).unwrap();
-        let stopped = sent.iter().find(|section| {
-            section.source.as_ref() == Some(&interrupted)
-                && section.text.to_lowercase().contains("stopped")
-        }).expect("the sent details identify the stopped Turn");
+        let stopped = sent
+            .iter()
+            .find(|section| {
+                section.source.as_ref() == Some(&interrupted)
+                    && section.text.to_lowercase().contains("stopped")
+            })
+            .expect("the sent details identify the stopped Turn");
 
         assert!(opening.contains(&stopped.text), "{opening}");
         assert!(!opening.contains("INCOMPLETE-ANSWER"), "{opening}");
@@ -1055,18 +1066,22 @@ fn the_separately_reviewed_correction_is_offered_for_explicit_inclusion() {
     let reviewer = f.agent("Reviewer");
     let first = f.handover_to(&reviewer);
     let correction = id_of(&f.brief(&first), "CORRECTION-ORIGINAL");
-    f.edit(&first, BriefEdit::Text {
-        id: correction,
-        text: "CORRECTION-REVIEWED".into(),
-    });
+    f.edit(
+        &first,
+        BriefEdit::Text {
+            id: correction,
+            text: "CORRECTION-REVIEWED".into(),
+        },
+    );
     f.hand_over(&first, "Review the retry path", &[]);
     let writer = f.agent("Writer");
     let second = f.handover_to(&writer);
 
     let brief = f.brief(&second);
-    assert_eq!(omitted(&brief, BriefOmission::Earlier), [
-        "Write about the retry path", "CORRECTION-REVIEWED"
-    ]);
+    assert_eq!(
+        omitted(&brief, BriefOmission::Earlier),
+        ["Write about the retry path", "CORRECTION-REVIEWED"]
+    );
     assert!(!bodies(&brief).contains(&"CORRECTION-REVIEWED"));
     let id = id_of(&brief, "CORRECTION-REVIEWED");
     f.edit(&second, BriefEdit::Include { id });
@@ -1084,10 +1099,13 @@ fn including_a_previously_edited_goal_never_restores_its_original_words() {
     let reviewer = f.agent("Reviewer");
     let first = f.handover_to(&reviewer);
     let goal = id_of(&f.brief(&first), "GOAL-ORIGINAL");
-    f.edit(&first, BriefEdit::Text {
-        id: goal,
-        text: "GOAL-REVIEWED".into(),
-    });
+    f.edit(
+        &first,
+        BriefEdit::Text {
+            id: goal,
+            text: "GOAL-REVIEWED".into(),
+        },
+    );
     f.hand_over(&first, "Review the retry path", &[]);
 
     let writer = f.agent("Writer");
@@ -1099,7 +1117,10 @@ fn including_a_previously_edited_goal_never_restores_its_original_words() {
     let checker = f.agent("Checker");
     let third = f.handover_to(&checker);
     let brief = f.brief(&third);
-    assert!(omitted(&brief, BriefOmission::Earlier).contains(&"GOAL-REVIEWED"), "{brief:?}");
+    assert!(
+        omitted(&brief, BriefOmission::Earlier).contains(&"GOAL-REVIEWED"),
+        "{brief:?}"
+    );
     assert!(!format!("{brief:?}").contains("GOAL-ORIGINAL"));
     let goal = id_of(&brief, "GOAL-REVIEWED");
     f.edit(&third, BriefEdit::Include { id: goal });
@@ -1289,9 +1310,12 @@ fn a_file_left_out_is_neither_named_nor_copied_for_the_destination() {
     assert!(bodies(&brief).contains(&"Read the notes"));
     assert!(bodies(&brief).contains(&"Read the trace"));
     for file in ["notes.txt", "trace.log"] {
-        assert!(brief.left_out.iter().any(|left| {
-            left.why == BriefOmission::NotCopied && left.section.title == file
-        }));
+        assert!(
+            brief
+                .left_out
+                .iter()
+                .any(|left| { left.why == BriefOmission::NotCopied && left.section.title == file })
+        );
     }
 
     let message = f.claim(&id, "Check duplicate charges.", &[]);
