@@ -113,7 +113,11 @@ fn every_command_and_option_the_design_guide_names_exists() {
         }
     }
     // An option named on its own belongs to one of those commands.
-    for flag in guide
+    // A CSS property in the example's list of screens is no option.
+    let prose = blocks(&guide, "json")
+        .iter()
+        .fold(guide.clone(), |guide, block| guide.replace(block, ""));
+    for flag in prose
         .split(|c: char| c.is_whitespace() || "`\".,;:()".contains(c))
         .filter(|word| word.starts_with("--"))
     {

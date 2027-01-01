@@ -190,6 +190,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         ticketd_core::DesignHand,
         ticketd_core::DesignHandSave,
         ticketd_core::DesignWords,
+        ticketd_core::DesignControlValue,
         ticketd_core::ArtifactSaveLink,
         artifact_organize_commands::ArtifactOwnerInput,
         artifact_organize_commands::ArtifactLinked,

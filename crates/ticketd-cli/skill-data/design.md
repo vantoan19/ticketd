@@ -97,7 +97,7 @@ Work in your scratchpad folder, not in the Project.
 `controls` are values the person turns without asking, such as a spacing, a size
 or a brand color. Offer two or three with sensible limits, not for text or whole
 layouts. Each changes one custom property that the screen's page defines once, in
-its own `<style>` on `:root`, such as `:root { --pay-height: 48px }`. `kind` is
+its own `<style>` on `:root`. `kind` is
 `length` or `number` with `min`, `max` and `step`; `color` with 2 to 8 `choices`;
 or `choice` with 2 to 6 `choices`, each a `value` and a `title`.
 
