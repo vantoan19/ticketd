@@ -218,6 +218,13 @@ import {
   draftOf,
   type SaveResult,
 } from "@/features/chats/drafts";
+import { HandoverChatContext } from "@/features/chats/handover/chat-context";
+import {
+  HandOffRows,
+  SwitchHarnessButton,
+} from "@/features/chats/handover/HandoverMenu";
+import { useChatHandover } from "@/features/chats/handover/use-chat-handover";
+import { useContinuePrefill } from "@/features/chats/handover/use-continue-prefill";
 import {
   clearQuotes,
   quoteDraft,
@@ -1474,6 +1481,7 @@ function Conversation({
   const question =
     shown?.request === "question" && shown.free_text ? shown : undefined;
   const draft = draftOf(client, id);
+  useContinuePrefill(chat, draft);
   const [editingBranch, setEditingBranch] = useState<{
     messageId: string;
     draft: ComposerDraft;
@@ -1810,7 +1818,7 @@ function Conversation({
         }, READ_THROUGH_MS);
       },
     });
-  const jumpToMessage = useEffectEvent((messageId: string) => {
+  const showMessage = (messageId: string) => {
     if (!root.current) return false;
     const escaped =
       typeof CSS !== "undefined" && typeof CSS.escape === "function"
@@ -1825,7 +1833,8 @@ function Conversation({
     if (reading.jump) reading.jump(target);
     else target.scrollIntoView?.({ block: "center" });
     return true;
-  });
+  };
+  const jumpToMessage = useEffectEvent(showMessage);
   const jumpedMessage = useRef(0);
   useEffect(() => {
     if (!messageTarget || jumpedMessage.current === messageTarget.n) return;
@@ -2628,6 +2637,55 @@ function Conversation({
       steadyResumeQueue,
     ],
   );
+  const handoff = useChatHandover({
+    chat,
+    draft,
+    agents: chatAgents?.choices,
+    answering: chatAgents?.answering,
+    messageBox,
+    editing: Boolean(editingBranch),
+    run,
+    quietly,
+    onEditQueued: steadyEditQueued,
+    onRemoveQueued: steadyRemoveQueued,
+    onShow: (source) => {
+      if ("message" in source) showMessage(source.message);
+      else {
+        const turn = all.find(
+          (item) => item.kind === "turn" && item.turn_id === source.turn,
+        );
+        if (turn) showMessage(turn.id);
+      }
+    },
+    onFolderFailure: (reason) =>
+      setFailure(chatFailure(reason, "change the folder")),
+  });
+  const handingOff = handoff.picking || handoff.held;
+  const heldForMenu = handoff.held || Boolean(editingBranch) || trashed;
+  const handoverChat = useMemo(
+    () => ({ chatId: id, held: heldForMenu }),
+    [id, heldForMenu],
+  );
+  /** Sending is the handoff: the words leave with it, or stay with why. */
+  const sendHandoff = (
+    send: NonNullable<typeof handoff.send>,
+    text: string,
+    linksToSend: LinkRef[],
+    attachmentsToSend?: ChatAttachmentInput[],
+  ) =>
+    run(
+      sent(
+        send(
+          quotedMessage(quotes, text),
+          [...linksToSend, ...quoteLinks(quotes)],
+          attachmentsToSend,
+        ).then(() => {
+          if (draft.belongsToWorkspace()) clearQuotes(id, quotes);
+        }),
+      ),
+      "send the message",
+      () => retrySend.current?.(),
+    );
   const steadyCancelBranchEdit = useSteady(cancelBranchEdit);
   const steadyAdoptTransfer = useSteady(() =>
     quietly(
@@ -2739,20 +2797,28 @@ function Conversation({
     ) =>
       editingBranch
         ? sendBranchFromComposer(text, linksToSend, attachmentsToSend)
-        : sendFromComposer(
-            text,
-            linksToSend,
-            attachmentsToSend,
-            recipient,
-            excluded,
-          ),
+        : handoff.send
+          ? sendHandoff(handoff.send, text, linksToSend, attachmentsToSend)
+          : sendFromComposer(
+              text,
+              linksToSend,
+              attachmentsToSend,
+              recipient,
+              excluded,
+            ),
   );
-  const steadyComposerQueue = useSteady(queueFromComposer);
+  const steadyComposerQueue = useSteady(
+    (...message: Parameters<typeof queueFromComposer>) =>
+      handoff.send
+        ? sendHandoff(handoff.send, message[0], message[1], message[2])
+        : queueFromComposer(...message),
+  );
   const steadySteerHead = useSteady(() => {
     const head = steerableQueued(chat);
     if (
       !editingBranch &&
       !recoverAccount &&
+      !handingOff &&
       head &&
       turnRuns(chat) &&
       (addressed.get(head.id)?.id ?? null) === turnRecipient
@@ -2790,6 +2856,16 @@ function Conversation({
       composerShortcutActive,
       steadyChangeSettingFromComposer,
     ],
+  );
+  const handoffLeading = handoff.shownChat && (
+    <MemoComposerControls
+      agentName={composerAgentName}
+      chat={handoff.shownChat}
+      inputRef={messageBox}
+      openers={openers}
+      shortcutActive={composerShortcutActive}
+      onChange={(setting, value) => handoff.onSetting({ [setting]: value })}
+    />
   );
   const chatContext = chat.context;
   const composerBeforeStop = useMemo(
@@ -3121,6 +3197,7 @@ function Conversation({
                         </WaitingCard>
                       )}
                       {chat.continue_at &&
+                        !handingOff &&
                         (() => {
                           const full = scheduledContinueText(chat.continue_at);
                           const splitAt = full.indexOf(". ");
@@ -3146,6 +3223,7 @@ function Conversation({
                                 {rest}
                               </span>
                               <span className="chat-spacer" />
+                              <SwitchHarnessButton chatId={id} size="compact" />
                               <Button
                                 type="button"
                                 variant="ghost"
@@ -3173,6 +3251,7 @@ function Conversation({
                         />
                       )}
                       {problem &&
+                        !handingOff &&
                         !needsCodexSignIn &&
                         issue.handles !== "problem" &&
                         !(
@@ -3186,6 +3265,12 @@ function Conversation({
                             resumeButton={resumeButton}
                             canStop={canStopFromComposer}
                             folderPicker={folderPicker}
+                            {...((problem.kind === "usage_limit" ||
+                              problem.kind === "failed") && {
+                              alternativeAction: (
+                                <SwitchHarnessButton chatId={id} />
+                              ),
+                            })}
                           />
                         )}
                       <MemoActivityDock
@@ -3211,48 +3296,70 @@ function Conversation({
                       />
                       {!inspectorMaximized && accountNotice}
                     </DockSlot>
-                    <MemoComposer
-                      retryRef={retrySend}
-                      key={
-                        editingBranch ? `branch:${editingBranch.messageId}` : id
-                      }
-                      inputRef={messageBox}
-                      placeholderFor={composerPlaceholderFor}
-                      placeholder={composerPlaceholder(
-                        chat,
-                        answeringForComposer,
-                        deniedWithoutPending,
-                        hasImages,
-                      )}
-                      draft={editingBranch ? editingBranch.draft : draft}
-                      allowEmptySubmit={branchHasKeptAttachments}
-                      answeringQuestion={
-                        answeringForComposer ? question?.id : undefined
-                      }
-                      mentions={mentions}
-                      context={context}
-                      turnRecipient={turnRecipient}
-                      queue={composerQueue}
-                      above={composerAbove}
-                      controls={composerControlsFn}
-                      onSend={steadyComposerSend}
-                      {...(!isEditingBranch && {
-                        onQueue: steadyComposerQueue,
-                      })}
-                      onSteerHead={steadySteerHead}
-                      {...(canArrowUpFromEmpty && {
-                        onArrowUpFromEmpty: steadyArrowUpFromEmpty,
-                      })}
-                      {...(!isEditingBranch &&
-                        canStopFromComposer && { onStop: steadyStop })}
-                      stopLabel={stopWords(chat)}
-                      stopKey={turnRuns(chat)}
-                      stopping={chat.stopping || unconfirmedStart}
-                      leading={composerLeading}
-                      {...(composerBeforeStop && {
-                        beforeStop: composerBeforeStop,
-                      })}
-                    />
+                    <HandoverChatContext value={handoverChat}>
+                      <MemoComposer
+                        retryRef={retrySend}
+                        key={
+                          editingBranch
+                            ? `branch:${editingBranch.messageId}`
+                            : id
+                        }
+                        inputRef={messageBox}
+                        placeholderFor={
+                          handoff.placeholder
+                            ? () => handoff.placeholder
+                            : composerPlaceholderFor
+                        }
+                        placeholder={composerPlaceholder(
+                          chat,
+                          answeringForComposer,
+                          deniedWithoutPending,
+                          hasImages,
+                        )}
+                        draft={editingBranch ? editingBranch.draft : draft}
+                        allowEmptySubmit={branchHasKeptAttachments}
+                        answeringQuestion={
+                          answeringForComposer && !handoff.picking
+                            ? question?.id
+                            : undefined
+                        }
+                        mentions={mentions}
+                        context={context}
+                        turnRecipient={turnRecipient}
+                        addressed={handoff.addressed}
+                        queue={handoff.queue ?? composerQueue}
+                        above={
+                          <>
+                            {composerAbove}
+                            {handoff.line}
+                          </>
+                        }
+                        controls={
+                          handingOff
+                            ? (text, hasAttachments) =>
+                                handoff.controls(text, hasAttachments) ??
+                                composerControlsFn(text, hasAttachments)
+                            : composerControlsFn
+                        }
+                        onSend={steadyComposerSend}
+                        {...(!isEditingBranch && {
+                          onQueue: steadyComposerQueue,
+                        })}
+                        onSteerHead={steadySteerHead}
+                        {...(canArrowUpFromEmpty && {
+                          onArrowUpFromEmpty: steadyArrowUpFromEmpty,
+                        })}
+                        {...(!isEditingBranch &&
+                          canStopFromComposer && { onStop: steadyStop })}
+                        stopLabel={stopWords(chat)}
+                        stopKey={turnRuns(chat)}
+                        stopping={chat.stopping || unconfirmedStart}
+                        leading={handoffLeading || composerLeading}
+                        {...(composerBeforeStop && {
+                          beforeStop: composerBeforeStop,
+                        })}
+                      />
+                    </HandoverChatContext>
                     {(() => {
                       const whisper: ReactNode[] = [];
                       // An Agent's Chat names the account in its menu.
@@ -4590,6 +4697,11 @@ export const ChatDetail = memo(function ChatDetail({
                 chat={chat}
                 label="Chat actions"
                 onResult={setFailure}
+                {...(chat.retention !== "trashed" && {
+                  handOff: (
+                    <HandOffRows chatId={id} held={Boolean(chat.handover)} />
+                  ),
+                })}
                 {...((onDiscussion || homeAgent) && {
                   extra: (
                     <AgentSettingsMenu

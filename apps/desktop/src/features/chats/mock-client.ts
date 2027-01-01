@@ -41,12 +41,11 @@ import {
   type TranscriptItem,
 } from "@/features/chats/client";
 import { changeHeld, changePending } from "@/features/chats/composer-settings";
-import { handoverAccessSchema } from "@/features/chats/handover/access";
-import { mockHandoverBriefs } from "@/features/chats/handover/mock-brief";
 import {
   heldError,
   mockHandovers,
 } from "@/features/chats/handover/mock-handover";
+import type { HandoverWait } from "@/features/chats/handover/state";
 import {
   canSteer,
   changeLine,
@@ -479,8 +478,8 @@ export type MockChatClient = ChatClient & {
       problem?: ProblemInput | null;
     },
   ): void;
-  /** The work a Chat owes ends while its handoff is open. */
-  endHandoverWork(id: string, sentence: string): void;
+  /** Makes the waiting message wait for the person, as the host would. */
+  holdHandover(id: string, why: HandoverWait, sentence?: string): void;
   /** Loses the next `count` changes on the way to subscribers. */
   dropChanges(id: string, count: number): void;
   setHarnesses(harnesses: HarnessInput[]): void;
@@ -665,7 +664,6 @@ export function createMockChatClient(
     gitStatus?: Record<string, Partial<ChatGitStatus>>;
   } = {},
 ): MockChatClient {
-  const briefs = mockHandoverBriefs();
   const now = seed.now ?? "2026-11-10T10:00:00Z";
   const logLimit = seed.logLimit ?? 1000;
   let harnesses = (seed.harnesses ?? READY).map(harnessStatus);
@@ -1251,8 +1249,10 @@ export function createMockChatClient(
       throw new ChatError("failed", "This Chat is in Trash.");
     if (chat.continue_at != null) patch(id, { continue_at: null });
     // A held Chat starts and steers nothing: the message waits.
-    if (chat.handover) queue(id, text, files);
-    else if (!turnRuns(chat)) startTurn(id, text, files);
+    if (chat.handover) {
+      queue(id, text, files);
+      handovers.queuedBehind(id, get(id).chat.queue.at(-1)!.id);
+    } else if (!turnRuns(chat)) startTurn(id, text, files);
     else if (
       canSteer(
         reportedChat(chat),
@@ -1365,7 +1365,12 @@ export function createMockChatClient(
           agent_name: to.agent?.name,
         }),
       ),
-    brief: (handoverId) => briefs.read(handoverId),
+    unqueue: (id, ids) =>
+      commit(get(id), () =>
+        patch(id, {
+          queue: get(id).chat.queue.filter((item) => !ids.includes(item.id)),
+        }),
+      ),
     pauseQueue: (id) =>
       commit(get(id), () => patch(id, { queue_paused: true })),
     replies: (id, waiting_replies) =>
@@ -1720,25 +1725,6 @@ export function createMockChatClient(
       return { chat_id: id };
     },
     ...handovers,
-    handoverBrief: async (handoverId) => briefs.read(handoverId),
-    editHandoverBrief: async (handoverId, changes) =>
-      briefs.edit(handoverId, changes),
-    // Invented, like everything here: the mock holds no handoff to read.
-    handoverAccess: async () =>
-      handoverAccessSchema.parse({
-        folder: { path: "/work/app", worktree: null, available: true },
-        records: [],
-        terminals: [],
-        services: [],
-        unknown: [
-          {
-            kind: "computer",
-            sentence:
-              "ticketd doesn’t check which other programs and files on this computer the next Agent can use.",
-          },
-        ],
-        parts: [],
-      }),
     async openChat(id, _signal, history) {
       const entry = get(id);
       // Opening a Chat any way marks it seen.
@@ -2126,8 +2112,8 @@ export function createMockChatClient(
           halt(id, "stopped");
         }
       });
-      // A handoff that waited for this goes on to its review.
-      handovers.turnEnded(id);
+      // Stop means stop: a message that waits for this Turn now waits for a click.
+      handovers.turnEnded(id, true);
     },
     async stopSubAgent(id, subAgent) {
       const entry = get(id);
