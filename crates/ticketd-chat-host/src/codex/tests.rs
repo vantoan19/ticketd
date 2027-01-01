@@ -1611,6 +1611,20 @@ fn named_protocol(script: &str) -> String {
     )
 }
 
+#[test]
+fn a_workspace_only_codex_subscription_has_no_handoff_identity() {
+    let reply = serde_json::json!({
+        "account": {"type": "chatgpt", "planType": "team"},
+        "workspaceRouting": {"chatgptAccountId": "shared-workspace"},
+        "requiresOpenaiAuth": true
+    });
+    assert_eq!(
+        super::runtime::login_state(&reply),
+        crate::LoginState::SignedIn
+    );
+    assert_eq!(super::usage::handover_identity(&reply), None);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_handoff_runtime_checks_the_approved_account_again_before_the_prompt() {
     let mut usage = fixture!("usage").lines().skip(4);

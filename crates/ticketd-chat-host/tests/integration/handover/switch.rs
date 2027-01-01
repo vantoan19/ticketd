@@ -19,6 +19,7 @@ use ticketd_test_support::chat::{FakeAdapter, SubmitReply, Written};
 use super::r#continue::{antigravity, problem};
 use super::{Fixture, hold, host_with, recorded, sent_with, settings, settle, turn, write_message};
 
+mod account;
 mod agents;
 mod journey;
 mod kinds;
