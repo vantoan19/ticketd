@@ -762,3 +762,53 @@ fn converting_type_tags_is_reviewed_and_undo_keeps_later_ticket_text() {
     assert_eq!(workspace.document_tags(&document.id).unwrap(), ["bug"]);
     assert_eq!(workspace.attachment_tags(&file.id).unwrap(), ["bug"]);
 }
+
+#[test]
+fn conversion_needs_a_restore_point_before_the_first_setup_write() {
+    let (_dir, mut workspace) = work();
+    workspace.create_ticket_tag_group("Type", &["bug".into()]).unwrap();
+    let ticket = workspace.create_ticket("Unreadable drive").unwrap();
+    workspace.add_tag(&ticket.reference, "bug").unwrap();
+    let tag = workspace.ticket_tag_vocabulary().unwrap().tags.remove(0);
+    let mut request: SetupRequest = serde_json::from_value(serde_json::json!({
+        "changes": [{"kind":"take_tags","choices":[{
+            "tag_id":tag.id,
+            "decision":{"kind":"new_type","name":"Bug"}
+        }]}],
+        "basis":null
+    }))
+    .unwrap();
+    request.basis = Some(workspace.preview_setup(&request).unwrap().basis);
+    std::fs::write(workspace.restore_points_folder().unwrap(), "blocked").unwrap();
+    assert!(workspace.change_setup("failed-convert", &request).is_err());
+    assert!(workspace.workflow_setup().unwrap().ticket_types.is_empty());
+    assert_eq!(workspace.show_ticket(&ticket.reference).unwrap().tags, ["bug"]);
+}
+
+#[test]
+fn conversion_undo_refuses_to_invalidate_a_later_explicit_use_of_a_new_type() {
+    let (_dir, mut workspace) = work();
+    workspace.create_ticket_tag_group("Type", &["bug".into()]).unwrap();
+    let original = workspace.create_ticket("Original bug").unwrap();
+    let later = workspace.create_ticket("Additional bug").unwrap();
+    workspace.add_tag(&original.reference, "bug").unwrap();
+    let tag = workspace.ticket_tag_vocabulary().unwrap().tags.remove(0);
+    let mut request: SetupRequest = serde_json::from_value(serde_json::json!({
+        "changes": [{"kind":"take_tags","choices":[{
+            "tag_id":tag.id,
+            "decision":{"kind":"new_type","name":"Bug"}
+        }]}],
+        "basis":null
+    }))
+    .unwrap();
+    request.basis = Some(workspace.preview_setup(&request).unwrap().basis);
+    let conversion = applied(workspace.change_setup("take-bug", &request).unwrap());
+    workspace.change_ticket(&later.reference, patch(Some(&tag.id))).unwrap();
+    let error = workspace.undo_setup("undo-used", &conversion.change).unwrap_err();
+    assert!(error.to_string().contains("Bug"));
+    for ticket in [original, later] {
+        let current = workspace.show_ticket(&ticket.reference).unwrap();
+        assert_eq!(current.ticket_type.unwrap().id, tag.id);
+        assert!(current.tags.is_empty());
+    }
+}

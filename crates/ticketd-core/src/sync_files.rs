@@ -3832,7 +3832,6 @@ fn read_record_inner(
         SyncKind::Note => stored_set(&mut fields, "connects")?,
         SyncKind::Project
         | SyncKind::ProjectStatus
-        | SyncKind::TicketType
         | SyncKind::Document
         | SyncKind::WorkspaceInstructions
         | SyncKind::Plan
