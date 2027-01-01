@@ -425,6 +425,32 @@ test("a rate-limited Workspace uses the same neutral state in the footer and the
   expect(screen.getByRole("heading", { name: "Syncing…" })).toBeTruthy();
 });
 
+test("pending uploads show an attachment's name and the Agent guide label", async () => {
+  const trigger = await mount(
+    syncStatus({
+      pending_total: 2,
+      pending_uploads: [
+        {
+          kind: "attachment",
+          id: "attachment",
+          reference: null,
+          title: "release-notes.pdf",
+        },
+        {
+          kind: "workspace_instructions",
+          id: "workspace-instructions",
+          reference: null,
+          title: "Workflow guide",
+        },
+      ],
+    }),
+    "Changes waiting",
+  );
+  const card = await details(trigger, "Google Drive");
+  expect(card.getByText("release-notes.pdf")).toBeTruthy();
+  expect(card.getAllByText("Agent guide")).toHaveLength(2);
+});
+
 test("ordinary upload progress stays tied to the current pass as more changes are queued", async () => {
   const status = syncStatus();
   const trigger = await mount(status, "Everything is synced");

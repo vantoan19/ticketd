@@ -367,7 +367,7 @@ function WorkflowGuideGroup({
   const projectName =
     source?.kind === "project" ? source.project_name : guide?.project_name;
   return (
-    <section aria-label="Workflow guide" className="chat-pop-guide">
+    <section aria-label="Agent guide" className="chat-pop-guide">
       {guide ? (
         <>
           <div className="chat-pop-title">
@@ -375,8 +375,8 @@ function WorkflowGuideGroup({
           </div>
           <small>
             {projectName
-              ? `Workflow guide for ${projectName}, sent with the first message.`
-              : "Workflow guide, sent with the first message."}
+              ? `Agent guide for ${projectName}, sent with the first message.`
+              : "Agent guide, sent with the first message."}
           </small>
           {guide.changed && (
             <small className="chat-pop-guide-note">
@@ -387,10 +387,10 @@ function WorkflowGuideGroup({
         </>
       ) : source?.kind === "project_none" ? (
         <small>
-          No workflow guide was sent (turned off for {source.project_name}).
+          No agent guide was sent (turned off for {source.project_name}).
         </small>
       ) : (
-        <small>No workflow guide was active when this Chat started.</small>
+        <small>No agent guide was active when this Chat started.</small>
       )}
     </section>
   );

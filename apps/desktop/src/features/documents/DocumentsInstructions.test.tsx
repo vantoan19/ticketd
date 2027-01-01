@@ -199,11 +199,11 @@ it("lists Instructions after Open tickets and before the closed work groups", as
   const revisedRow = list.getByRole("button", { name: revised.title });
   await waitFor(() =>
     expect(everydayRow.closest("li")?.textContent).toContain(
-      `${listTime(updatedAt)}·Active workflow guide`,
+      `${listTime(updatedAt)}·Active agent guide`,
     ),
   );
   expect(revisedRow.closest("li")?.textContent).toContain(
-    `${listTime(updatedAt)}·Workflow guide`,
+    `${listTime(updatedAt)}·Agent guide`,
   );
   expect(invoke).not.toHaveBeenCalledWith("workspace_instructions");
   fireEvent.click(group);
@@ -227,7 +227,7 @@ it("chooses and stops using a guide from its normal Document reader", async () =
     requestId: expect.any(String),
   });
   await waitFor(() =>
-    expect(screen.getAllByText("Active workflow guide")).toHaveLength(2),
+    expect(screen.getAllByText("Active agent guide")).toHaveLength(2),
   );
 
   openMenu();
@@ -239,7 +239,7 @@ it("chooses and stops using a guide from its normal Document reader", async () =
     requestId: expect.any(String),
   });
   await waitFor(() =>
-    expect(screen.queryByText("Active workflow guide")).toBeNull(),
+    expect(screen.queryByText("Active agent guide")).toBeNull(),
   );
 });
 
@@ -247,7 +247,7 @@ it("undoes guide Trash from the reader and restores the guide in use", async () 
   renderDocuments();
   fireEvent.click(await screen.findByRole("button", { name: everyday.title }));
   await waitFor(() =>
-    expect(screen.getAllByText("Active workflow guide")).toHaveLength(2),
+    expect(screen.getAllByText("Active agent guide")).toHaveLength(2),
   );
   openMenu();
   fireEvent.click(
@@ -276,7 +276,7 @@ it("undoes guide Trash from the reader and restores the guide in use", async () 
     requestId: expect.any(String),
   });
   await waitFor(() =>
-    expect(screen.getAllByText("Active workflow guide")).toHaveLength(2),
+    expect(screen.getAllByText("Active agent guide")).toHaveLength(2),
   );
   expect(screen.queryByText("In Trash")).toBeNull();
 
@@ -291,7 +291,7 @@ it("undoes guide Trash from the reader and restores the guide in use", async () 
     requestId: expect.any(String),
   });
   await waitFor(() =>
-    expect(screen.queryByText("Active workflow guide")).toBeNull(),
+    expect(screen.queryByText("Active agent guide")).toBeNull(),
   );
 });
 

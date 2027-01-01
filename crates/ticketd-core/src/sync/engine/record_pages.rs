@@ -6,7 +6,8 @@ use std::borrow::Cow;
 use crate::{
     Error, SyncKind, SyncPartKind, SyncRecord,
     sync_files::{
-        FILE_FORMAT_WITH_TICKET_ENTRIES, FILE_FORMAT_WITH_WORKSPACE_STATUS, MAX_FILE_BYTES,
+        FILE_FORMAT_WITH_TICKET_ENTRIES, FILE_FORMAT_WITH_WORKFLOWS,
+        FILE_FORMAT_WITH_WORKSPACE_STATUS, MAX_FILE_BYTES,
     },
 };
 
@@ -31,6 +32,7 @@ fn index(kind: SyncKind, root: &str) -> Option<&str> {
         PAGED_FORMAT,
         FILE_FORMAT_WITH_TICKET_ENTRIES,
         FILE_FORMAT_WITH_WORKSPACE_STATUS,
+        FILE_FORMAT_WITH_WORKFLOWS,
     ]
     .into_iter()
     .find_map(|format| root.strip_prefix(&header(kind, format)))

@@ -7,7 +7,11 @@ use std::process::{Command, Output, Stdio};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 
-use crate::{Error, Workspace, attachment_previews, managed_worktrees::FileIdentity};
+use crate::{
+    Error, Workspace, attachment_previews,
+    git::{Hooks, command},
+    managed_worktrees::FileIdentity,
+};
 
 use super::invalid;
 
@@ -419,12 +423,11 @@ fn directory_change_time(path: &Path) -> io::Result<(i64, i64)> {
     Ok((metadata.ctime(), metadata.ctime_nsec()))
 }
 
-fn read_git(root: &Path) -> Command {
-    let mut git = crate::managed_worktrees::git_command(root);
+fn read_git(root: &Path) -> io::Result<Command> {
+    let mut git = command(root, Hooks::On)?;
     git.env("GIT_NO_LAZY_FETCH", "1")
-        .env("GIT_NO_REPLACE_OBJECTS", "1")
-        .env("LC_ALL", "C");
-    git
+        .env("GIT_NO_REPLACE_OBJECTS", "1");
+    Ok(git)
 }
 
 fn git_failure(action: &str, output: &Output) -> Error {
@@ -448,12 +451,12 @@ fn head_file(root: &Path, name: &str) -> Result<HeadFile, Error> {
     // Chat folder inside an actual worktree has a baseline scoped to the folder.
     // Spawn both read-only lookups concurrently; both outputs are tiny (a few bytes
     // for rev-parse and at most one tree entry for ls-tree).
-    let context_child = read_git(root)
+    let context_child = read_git(root)?
         .args(["rev-parse", "--is-inside-work-tree"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let tree_child = read_git(root)
+    let tree_child = read_git(root)?
         .args([
             "--literal-pathspecs",
             "ls-tree",
@@ -486,7 +489,7 @@ fn head_file(root: &Path, name: &str) -> Result<HeadFile, Error> {
     if !tree.status.success() {
         let reason = String::from_utf8_lossy(&tree.stderr);
         if reason.starts_with("fatal: Not a valid object name HEAD") {
-            let head = read_git(root)
+            let head = read_git(root)?
                 .args(["rev-parse", "--verify", "--quiet", "HEAD"])
                 .output()?;
             if head.status.code() == Some(1) && head.stderr.is_empty() {
@@ -515,7 +518,7 @@ fn head_file(root: &Path, name: &str) -> Result<HeadFile, Error> {
     if size > DIFF_FILE_BYTES {
         return Err(invalid("The original file is too large to diff."));
     }
-    let mut child = read_git(root)
+    let mut child = read_git(root)?
         .args(["cat-file", "blob", object])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -933,7 +936,7 @@ fn diff_bytes_git(
     } else {
         null
     };
-    let output = read_git(copies.path())
+    let output = read_git(copies.path())?
         .env_remove("GIT_DIFF_OPTS")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_ATTR_NOSYSTEM", "1")

@@ -845,13 +845,13 @@ fn a_file_that_would_make_a_broken_agent_or_automation_is_rejected_and_changes_n
         ),
         (
             automation_file.replace("\"schema_version\": 1", "\"schema_version\": 3"),
-            "the steps of an automation: a newer ticketd wrote them",
+            "a newer ticketd wrote the steps of this Automation",
         ),
     ];
 
     for (file, reason) in cases {
         match SyncRecord::parse(&file) {
-            Err(Error::SyncFile(found)) => {
+            Err(Error::SyncFile(found) | Error::SyncFileFromNewer(found)) => {
                 assert!(found.starts_with(reason), "{found}\n{file}");
             }
             other => panic!("expected {reason}, got {other:?}\n{file}"),
@@ -1202,4 +1202,83 @@ fn plain_workspace() -> (tempfile::TempDir, Workspace) {
     let dir = tempfile::tempdir().unwrap();
     let workspace = Workspace::open(dir.path().join("agents.sqlite3")).unwrap();
     (dir, workspace)
+}
+
+#[test]
+fn an_unreadable_automation_definition_holds_local_edits_at_any_file_format() {
+    for format in [24, 25, 999] {
+        let mut devices = devices();
+        let (id, agent) = devices.shared_automation();
+        let key = RemoteKey::new(RemoteKind::Automation, &id);
+        let saved = String::from_utf8(devices.desks.file(&key).1).unwrap();
+        let future = saved
+            .replace("format: 1\n", &format!("format: {format}\n"))
+            .replace("\"schema_version\": 1", "\"schema_version\": 3")
+            .replace("\"run_agent\"", "\"future_action\"");
+        assert!(future.contains("future_action"));
+        write_automation_file(&devices, &key, &future);
+        let mut renamed = triage(&agent);
+        renamed.name = "Renamed here".into();
+        devices.workspaces[1]
+            .update_automation(&id, renamed)
+            .unwrap();
+
+        assert_eq!(devices.sync(1).uploaded, 0, "file format {format}");
+        assert_eq!(devices.desks.file(&key).1, future.as_bytes());
+        assert_eq!(only(&devices.workspaces[1]).definition.name, "Renamed here");
+        assert!(!devices.workspaces[1].sync_notices().unwrap().is_empty());
+
+        write_automation_file(&devices, &key, &saved);
+        devices.sync(1);
+        let repaired = String::from_utf8(devices.desks.file(&key).1).unwrap();
+        assert!(repaired.contains("Renamed here"), "{repaired}");
+    }
+}
+
+fn write_automation_file(devices: &Devices, key: &RemoteKey, file: &str) {
+    let (version, _) = devices.desks.file(key);
+    devices
+        .remote
+        .write(
+            &devices.folder,
+            key,
+            "Automation.md",
+            Some(&version),
+            &mut Cursor::new(file.as_bytes()),
+        )
+        .unwrap();
+}
+
+#[test]
+fn an_unseen_newer_definition_displaced_during_a_write_is_restored() {
+    let mut devices = devices();
+    let (id, agent) = devices.shared_automation();
+    let key = RemoteKey::new(RemoteKind::Automation, &id);
+    let saved = String::from_utf8(devices.desks.file(&key).1).unwrap();
+    let future = saved
+        .replace("format: 1\n", "format: 25\n")
+        .replace("\"schema_version\": 1", "\"schema_version\": 3")
+        .replace("\"run_agent\"", "\"future_action\"");
+    assert!(future.contains("future_action"));
+    devices
+        .remote
+        .write_unseen_before_next_update(&key, future.as_bytes());
+    let mut changed = triage(&agent);
+    changed.name = "Rename while syncing".into();
+    devices.workspaces[1]
+        .update_automation(&id, changed)
+        .unwrap();
+
+    devices.sync(1);
+    assert_eq!(devices.desks.file(&key).1, future.as_bytes());
+    assert_eq!(
+        only(&devices.workspaces[1]).definition.name,
+        "Rename while syncing"
+    );
+    assert_eq!(devices.sync(1).uploaded, 0);
+    assert_eq!(devices.desks.file(&key).1, future.as_bytes());
+    write_automation_file(&devices, &key, &saved);
+    devices.sync(1);
+    let repaired = String::from_utf8(devices.desks.file(&key).1).unwrap();
+    assert!(repaired.contains("Rename while syncing"), "{repaired}");
 }

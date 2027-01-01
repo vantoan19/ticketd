@@ -142,7 +142,7 @@ function GuidePopover({
         </Button>
       </PopoverTrigger>
       <PopoverContent
-        aria-label="Workflow guide"
+        aria-label="Agent guide"
         align="start"
         variant="form-footer"
         className="w-80 max-w-(--radix-popover-content-available-width)"
@@ -164,10 +164,10 @@ function GuidePopover({
         }}
       >
         <PopoverBody>
-          <section aria-label="Workflow guide">
+          <section aria-label="Agent guide">
             <div className="chat-pop-title chat-guide-title">
               <span className="wrap-anywhere">
-                {guide?.title ?? "No workflow guide"}
+                {guide?.title ?? "No agent guide"}
               </span>
             </div>
             <p className="chat-guide-note mt-2 flex items-center gap-2 text-muted-foreground">
@@ -192,11 +192,11 @@ function GuidePopover({
                       `Replaces the workspace guide “${defaultTitle}”.`,
                     guide
                       ? "This guide stays fixed from your first message."
-                      : "No workflow guide will be sent with your first message.",
+                      : "No agent guide will be sent with your first message.",
                   ]
                     .filter(Boolean)
                     .join(" ")
-                : "Workflow guide, sent with your first message. It isn't shown in the Chat."}
+                : "Agent guide, sent with your first message. It isn't shown in the Chat."}
             </small>
             {failure && (
               <small
