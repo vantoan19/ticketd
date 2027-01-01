@@ -13,7 +13,9 @@ use super::invalid;
 
 mod comparison;
 pub use comparison::{ChatGitComparison, GitChanges, GitComparisonScope};
+mod log_page;
 mod refresh;
+pub use log_page::ChatLogPage;
 pub use refresh::{
     ChatFilePreviewReceipt, ChatFileRefreshError, RefreshableChatFilePreview,
     preview_local_chat_file_with_refresh,
@@ -717,6 +719,10 @@ pub enum ChatLocalFilePreview {
     Text {
         text: String,
     },
+    Log {
+        #[serde(flatten)]
+        page: ChatLogPage,
+    },
     Image {
         src: String,
     },
@@ -863,6 +869,9 @@ impl Workspace {
 }
 
 fn preview_local_file(path: &Path, file: &OpenedLocalFile) -> Result<ChatLocalFilePreview, Error> {
+    if let Some(page) = log_page::preview(path, file)? {
+        return Ok(ChatLocalFilePreview::Log { page });
+    }
     Ok(match file.read_bounded(local_preview_limit(path))? {
         Some(bytes) => preview_local_bytes(path, bytes),
         None => local_unreadable("This file is too large to preview."),

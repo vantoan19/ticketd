@@ -85,6 +85,7 @@ import {
   useChatClient,
   type ChatAttachmentPreview,
   type ChatClient,
+  type LocalFilePreview,
   type TranscriptItem,
 } from "./client";
 import "@/features/attachments/attachment-preview.css";
@@ -440,9 +441,10 @@ function SnapshotStage({
   views,
   workingFile,
   editedLines,
+  showEarlier,
 }: {
   title: string;
-  preview: ChatAttachmentPreview;
+  preview: ChatAttachmentPreview | Extract<LocalFilePreview, { kind: "log" }>;
   attempt: number;
   retry: () => void;
   quickLook?: boolean | undefined;
@@ -452,6 +454,7 @@ function SnapshotStage({
   views?: ReactNode;
   workingFile?: boolean | undefined;
   editedLines?: ReadonlySet<number> | undefined;
+  showEarlier?: ReactNode;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const capturePaneSize = useRef<() => void>(null);
@@ -513,19 +516,30 @@ function SnapshotStage({
             workingFile={workingFile}
           />
         );
+      case "log":
       case "text": {
-        const size = new TextEncoder().encode(preview.text).byteLength;
+        const size =
+          preview.kind === "log"
+            ? preview.total_bytes
+            : new TextEncoder().encode(preview.text).byteLength;
+        const start = preview.kind === "log" ? preview.start : 0;
         return (
           <TextStage
             {...input}
             content={preview.text}
-            scope={{ total_bytes: size, shown_bytes: size, partial: false }}
+            scope={{
+              total_bytes: size,
+              shown_bytes: size - start,
+              partial: start > 0,
+              ...(preview.kind === "log" && { logStart: start }),
+            }}
             reachable={false}
             dismissFind={dismissFind}
             lineJump={lineJump}
             language={language}
             views={views}
             editedLines={editedLines}
+            showEarlier={showEarlier}
           />
         );
       }
@@ -546,7 +560,9 @@ function SnapshotStage({
       data-picture={picture && !broken ? "" : undefined}
       data-pdf={preview.kind === "pdf" ? "" : undefined}
       data-report={preview.kind === "html" ? "" : undefined}
-      data-text={preview.kind === "text" ? "" : undefined}
+      data-text={
+        preview.kind === "text" || preview.kind === "log" ? "" : undefined
+      }
     >
       <div className="attachment-preview-canvas">{body()}</div>
       {preview.kind === "html" && views && (
@@ -897,7 +913,7 @@ function WorkingFileStage({
     "show the file",
   );
   const file = result && "value" in result ? result.value : undefined;
-  const refreshId = file?.refresh_id;
+  const refreshId = file?.kind === "log" ? undefined : file?.refresh_id;
   const open = useContext(CurrentFileOpener);
   const { readAt, change, marked } = useWorkingFileHistory(
     client,
@@ -1025,9 +1041,11 @@ function WorkingFileStage({
                 : ""}
             </Button>
           )}
-          {file?.size !== undefined && (
+          {(file?.size !== undefined || file?.kind === "log") && (
             <span className="chat-fine">
-              {formatSize(file.size)}
+              {formatSize(
+                file.kind === "log" ? file.total_bytes : (file.size ?? 0),
+              )}
               {file.modified_ms !== undefined && (
                 <>
                   {" "}
@@ -1148,6 +1166,15 @@ function WorkingFileStage({
             {result.value.content.reason} Open it in its app.
           </FileUnavailable>
         )
+      ) : result.value.kind === "log" ? (
+        <WorkingLogStage
+          key={`${chatId}/${path}/${attempt}`}
+          title={title}
+          chatId={chatId}
+          firstPage={result.value}
+          retry={retry}
+          attempt={attempt}
+        />
       ) : result.value.kind === "text" && markdown && !source ? (
         <div
           ref={page}
@@ -1198,6 +1225,83 @@ function WorkingFileStage({
         />
       )}
     </InsetStage>
+  );
+}
+
+function WorkingLogStage({
+  title,
+  chatId,
+  firstPage,
+  attempt,
+  retry,
+}: {
+  title: string;
+  chatId: string;
+  firstPage: Extract<LocalFilePreview, { kind: "log" }>;
+  attempt: number;
+  retry: () => void;
+}) {
+  const client = useChatClient();
+  const [page, setPage] = useState(firstPage);
+  const [loading, setLoading] = useState(false);
+  const [failure, setFailure] = useState<FailureDescription>();
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
+  async function showEarlier() {
+    const id = firstPage.refresh_id;
+    if (!id || pending.current) return;
+    const request = new AbortController();
+    pending.current = request;
+    setLoading(true);
+    setFailure(undefined);
+    try {
+      const earlier = await client.refreshFile(chatId, id, page.start);
+      if (request.signal.aborted) return;
+      if (
+        earlier?.kind !== "log" ||
+        earlier.start >= page.start ||
+        earlier.total_bytes !== page.total_bytes
+      )
+        throw new Error("Earlier lines are unavailable.");
+      setPage({
+        ...page,
+        start: earlier.start,
+        text: earlier.text + page.text,
+      });
+    } catch (error) {
+      if (!request.signal.aborted)
+        setFailure(describeFailure(error, "read earlier lines"));
+    } finally {
+      if (!request.signal.aborted) {
+        pending.current = null;
+        setLoading(false);
+      }
+    }
+  }
+  return (
+    <>
+      {failure && <FailureState size="inline" failure={failure} />}
+      <SnapshotStage
+        title={title}
+        preview={page}
+        attempt={attempt}
+        retry={retry}
+        showEarlier={
+          page.start > 0 &&
+          firstPage.refresh_id && (
+            <Button
+              type="button"
+              size="compact"
+              variant="ghost"
+              disabled={loading}
+              onClick={() => void showEarlier()}
+            >
+              {loading ? "Reading earlier lines…" : "Show earlier lines"}
+            </Button>
+          )
+        }
+      />
+    </>
   );
 }
 

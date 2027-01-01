@@ -1307,8 +1307,15 @@ pub fn chat_refresh_file(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
     refresh_id: String,
+    before: Option<u64>,
 ) -> Outcome<Option<crate::chats::ChatFilePreview>> {
-    bridge.chats.refresh_file(&chat_id, &refresh_id)
+    if let Some(before) = before {
+        bridge
+            .chats
+            .reread_file(&chat_id, &refresh_id, Some(before))
+    } else {
+        bridge.chats.refresh_file(&chat_id, &refresh_id)
+    }
 }
 
 /// Opens a file in the Chat's folder (a step's file, or one a turn changed) in the

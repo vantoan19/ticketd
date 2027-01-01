@@ -8,8 +8,8 @@ use sha2::{Digest, Sha256};
 use crate::Error;
 
 use super::{
-    ChatLocalFilePreview, OpenedLocalFile, ScopedPath, local_preview_limit, local_unreadable,
-    open_local, preview_local_bytes,
+    ChatLocalFilePreview, ChatLogPage, OpenedLocalFile, ScopedPath, local_preview_limit,
+    local_unreadable, log_page, open_local, preview_local_bytes,
 };
 
 /// A checked local preview and its optional in-memory authority to reread the source.
@@ -111,7 +111,7 @@ impl ChatFilePreviewReceipt {
         Some((self.revision.size, self.revision.modified_ms()?))
     }
 
-    pub fn refresh(&self) -> Result<Option<(ChatLocalFilePreview, Self)>, ChatFileRefreshError> {
+    fn reopen(&self) -> Result<(OpenedLocalFile, Self), ChatFileRefreshError> {
         use ChatFileRefreshError::{Gone, Replaced, Unavailable};
 
         let opened = open_local(&self.scope, &self.path, false, true).map_err(|error| {
@@ -121,7 +121,7 @@ impl ChatFilePreviewReceipt {
                 Unavailable(error.into())
             }
         })?;
-        let mut current = Self::capture(&self.scope, &self.path, &opened)
+        let current = Self::capture(&self.scope, &self.path, &opened)
             .map_err(|error| Unavailable(error.into()))?;
         if current.identity != self.identity {
             return Err(Replaced);
@@ -131,6 +131,31 @@ impl ChatFilePreviewReceipt {
                 "The file's folder changed. Open the file again.",
             )));
         }
+        Ok((opened, current))
+    }
+
+    pub fn earlier_log(&self, before: u64) -> Result<ChatLogPage, ChatFileRefreshError> {
+        use ChatFileRefreshError::Unavailable;
+        let changed = || Unavailable(super::invalid("The log changed. Open it again."));
+        let (opened, current) = self.reopen()?;
+        if current.revision != self.revision
+            || !self
+                .path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("log"))
+        {
+            return Err(changed());
+        }
+        let page = log_page::page(&opened, self.revision.size, before).map_err(Unavailable)?;
+        if !FileRevision::read(&opened.file).is_ok_and(|revision| revision == self.revision) {
+            return Err(changed());
+        }
+        Ok(page)
+    }
+
+    pub fn refresh(&self) -> Result<Option<(ChatLocalFilePreview, Self)>, ChatFileRefreshError> {
+        use ChatFileRefreshError::Unavailable;
+        let (opened, mut current) = self.reopen()?;
         let bytes = opened
             .read(local_preview_limit(&self.path))
             .map_err(Unavailable)?;
@@ -178,6 +203,12 @@ pub(super) fn preview_with_refresh(
     let receipt = refreshable
         .then(|| ChatFilePreviewReceipt::capture(scope, path, &opened).ok())
         .flatten();
+    if let Some(page) = log_page::preview(path, &opened)? {
+        let receipt = receipt.filter(|receipt| {
+            FileRevision::read(&opened.file).is_ok_and(|revision| revision == receipt.revision)
+        });
+        return Ok((ChatLocalFilePreview::Log { page }, receipt));
+    }
     let Some(bytes) = opened.read_bounded(local_preview_limit(path))? else {
         return Ok((local_unreadable("This file is too large to preview."), None));
     };

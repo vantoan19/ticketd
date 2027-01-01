@@ -940,6 +940,12 @@ export const localFilePreviewSchema = lazySchema(() =>
       z.object({ kind: z.literal("image"), src: chatImageSource }),
       z.object({ kind: z.literal("svg"), text: z.string() }),
       z.object({ kind: z.literal("text"), text: z.string() }),
+      z.object({
+        kind: z.literal("log"),
+        text: z.string(),
+        start: z.number().int().nonnegative(),
+        total_bytes: z.number().int().nonnegative(),
+      }),
       z.object({ kind: z.literal("html"), text: z.string() }),
       z.object({ kind: z.literal("csv"), text: z.string() }),
       z
@@ -2132,7 +2138,11 @@ export interface ChatClient {
   listStepPictures(chatId: string): Promise<string[]>;
   hasLocalFile(id: string, path: string): Promise<boolean | "ask">;
   previewLocalFile(id: string, path: string): Promise<LocalFilePreview>;
-  refreshFile(id: string, refreshId: string): Promise<LocalFilePreview | null>;
+  refreshFile(
+    id: string,
+    refreshId: string,
+    before?: number,
+  ): Promise<LocalFilePreview | null>;
   previewClickedFile(
     id: string,
     path: string,

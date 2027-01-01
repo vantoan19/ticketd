@@ -144,6 +144,15 @@ impl Chats {
         chat_id: &str,
         refresh_id: &str,
     ) -> Outcome<Option<ChatFilePreview>> {
+        self.reread_file(chat_id, refresh_id, None)
+    }
+
+    pub fn reread_file(
+        &self,
+        chat_id: &str,
+        refresh_id: &str,
+        before: Option<u64>,
+    ) -> Outcome<Option<ChatFilePreview>> {
         let expired = || stale("The file preview expired. Open the file again.");
         let id = Uuid::parse_str(refresh_id).map_err(|_| expired())?;
         let (generation, receipt) = {
@@ -175,10 +184,21 @@ impl Chats {
             return Err(expired());
         }
 
-        let preview = receipt.source.refresh();
+        let preview = if let Some(before) = before {
+            receipt
+                .source
+                .earlier_log(before)
+                .map(|page| Some((ChatLocalFilePreview::Log { page }, receipt.source)))
+        } else {
+            receipt.source.refresh()
+        };
         self.validate_preview_chat(&chat, generation)
             .inspect_err(|_| forget())?;
         match preview {
+            Ok(Some((preview, _))) if before.is_some() => Ok(Some(ChatFilePreview {
+                preview,
+                refresh: None,
+            })),
             Ok(Some((preview, receipt))) => self
                 .keep_file_preview(&chat, generation, (preview, Some(receipt)))
                 .map(Some),
