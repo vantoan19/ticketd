@@ -243,6 +243,17 @@ fn a_removal_heard_of_drops_the_old_picture_once_and_keeps_the_new_one() {
     draw(&workspace, b"bare");
     assert_eq!(kept(&workspace, &saved, &pay), Some(b"bare".to_vec()));
     assert_eq!(kept(&workspace, &saved, &pay), Some(b"bare".to_vec()));
+
+    // The longest names, with a File removed, stay short enough for a Windows path.
+    let store = dir
+        .path()
+        .join("workspace.sqlite3.attachments.design-pictures");
+    for version in fs::read_dir(store).unwrap() {
+        for picture in fs::read_dir(version.unwrap().path()).unwrap() {
+            let name = picture.unwrap().file_name();
+            assert!(name.len() < 120, "{name:?}");
+        }
+    }
 }
 
 #[test]

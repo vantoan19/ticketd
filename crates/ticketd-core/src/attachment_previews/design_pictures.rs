@@ -41,8 +41,12 @@ fn root_of(attachments: PathBuf) -> PathBuf {
     PathBuf::from(path)
 }
 
+/// 32 hex characters of the text's SHA-256: the store's paths stay within what
+/// Windows takes.
 fn digest(text: &str) -> String {
-    format!("{:x}", Sha256::digest(text.as_bytes()))
+    let mut hex = format!("{:x}", Sha256::digest(text.as_bytes()));
+    hex.truncate(32);
+    hex
 }
 
 fn version_folder(connection: &Connection, version_id: &str) -> Result<PathBuf, Error> {

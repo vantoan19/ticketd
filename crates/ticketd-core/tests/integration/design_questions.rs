@@ -315,6 +315,8 @@ fn a_question_crosses_sync_and_back_as_a_question() {
     studio.sync_now(&desks.remote).unwrap();
 
     let mut laptop = desks.joined("Laptop", AttachmentDownload::Automatic);
+    // Joining binds the folder; the records arrive with the first run.
+    laptop.sync_now(&desks.remote).unwrap();
     let [there] = laptop
         .design_questions(&sent.design.id)
         .unwrap()

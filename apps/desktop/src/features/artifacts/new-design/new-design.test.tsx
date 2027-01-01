@@ -1,0 +1,169 @@
+// @vitest-environment jsdom
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import {
+  cleanup,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, test, vi } from "vitest";
+import { ChatClientContext } from "@/features/chats/client-core";
+import type { ChatClient } from "@/features/chats/client";
+import { createOwnerTabsRegistry } from "@/features/tabs/owner-tabs";
+import { TestReads } from "@/lib/workspace-reads/testing";
+import { NewDesignHold } from "./NewDesignHold";
+import { NewDesignStage } from "./NewDesignStage";
+import { newDesignTarget, useNewDesignClosed } from "./new-design-tab";
+
+afterEach(() => {
+  cleanup();
+  clearMocks();
+});
+
+const started = {
+  asked: false,
+  title: null,
+  attempt_id: null,
+  artifact_id: null,
+  screens: 0,
+  stopped: false,
+};
+
+test("A New Design is an empty canvas until a screen is handed over", async () => {
+  mockIPC((command) => (command === "design_new" ? started : null));
+  render(
+    <TestReads>
+      <NewDesignStage
+        chatId="chat-1"
+        onTitle={() => {}}
+        onSaved={() => {}}
+        onDiscarded={() => {}}
+      />
+    </TestReads>,
+  );
+  expect(await screen.findByText("Your screens will appear here")).toBeTruthy();
+});
+
+test("After the request, the empty canvas says the tab can be closed", async () => {
+  mockIPC((command) =>
+    command === "design_new" ? { ...started, asked: true } : null,
+  );
+  render(
+    <TestReads>
+      <NewDesignStage
+        chatId="chat-1"
+        onTitle={() => {}}
+        onSaved={() => {}}
+        onDiscarded={() => {}}
+      />
+    </TestReads>,
+  );
+  expect(
+    await screen.findByText("You can close this tab before work starts."),
+  ).toBeTruthy();
+});
+
+test("The saved Design takes the tab over with the name the Agent gave it", async () => {
+  mockIPC((command) =>
+    command === "design_new"
+      ? { ...started, title: "Gift cards", artifact_id: "art-1" }
+      : null,
+  );
+  const saved = vi.fn();
+  const named = vi.fn();
+  render(
+    <TestReads>
+      <NewDesignStage
+        chatId="chat-1"
+        onTitle={named}
+        onSaved={saved}
+        onDiscarded={() => {}}
+      />
+    </TestReads>,
+  );
+  await waitFor(() =>
+    expect(saved).toHaveBeenCalledWith("art-1", "Gift cards"),
+  );
+  expect(named).toHaveBeenCalledWith("Gift cards");
+});
+
+/** A Chat client whose one Chat has this activity. */
+function chatClient(activity: string, send: () => Promise<void>) {
+  const opened = { cursor: 0, chat: { id: "chat-1", activity }, items: [] };
+  return {
+    send,
+    openChat: vi.fn(async () => opened),
+    subscribe: () => () => {},
+  };
+}
+
+const stopped = {
+  ...started,
+  asked: true,
+  attempt_id: "try-1",
+  screens: 2,
+  stopped: true,
+};
+
+test("A New Design stopped after its first screens goes on with Continue", async () => {
+  mockIPC((command) => (command === "design_new" ? stopped : null));
+  const send = vi.fn(async () => {});
+  render(
+    <TestReads>
+      <ChatClientContext
+        value={chatClient("idle", send) as unknown as ChatClient}
+      >
+        <NewDesignHold chatId="chat-1" />
+      </ChatClientContext>
+    </TestReads>,
+  );
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Continue" }),
+  );
+  expect(screen.getByText("Stopped after 2 screens")).toBeTruthy();
+  expect(send).toHaveBeenCalledWith(
+    "chat-1",
+    "Continue with the remaining screens.",
+  );
+});
+
+test("Continue waits until the Chat's turn has ended", async () => {
+  mockIPC((command) => (command === "design_new" ? stopped : null));
+  const client = chatClient("working", async () => {});
+  render(
+    <TestReads>
+      <ChatClientContext value={client as unknown as ChatClient}>
+        <NewDesignHold chatId="chat-1" />
+      </ChatClientContext>
+    </TestReads>,
+  );
+  await waitFor(() => expect(client.openChat).toHaveBeenCalled());
+  expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+});
+
+test.each([
+  [true, 1],
+  [false, 0],
+])(
+  "Closing the tab says no Artifact was created only when nothing was made (%s)",
+  async (nothing, said) => {
+    const closed: unknown[] = [];
+    mockIPC((command, args) => {
+      if (command !== "design_new_close") return null;
+      closed.push(args);
+      return nothing;
+    });
+    const store = createOwnerTabsRegistry().forOwner({
+      kind: "chat",
+      id: "chat-1",
+    });
+    const key = store.open(newDesignTarget("chat-1"), { keep: true });
+    const onNothingMade = vi.fn();
+    renderHook(() => useNewDesignClosed(store, onNothingMade));
+    store.close(key);
+    await waitFor(() => expect(closed).toEqual([{ chatId: "chat-1" }]));
+    await waitFor(() => expect(onNothingMade).toHaveBeenCalledTimes(said));
+  },
+);

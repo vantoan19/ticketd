@@ -57,6 +57,7 @@ const design: ArtifactDesign = {
   pages: [],
   sections: [],
   notes: [],
+  controls: [],
   omitted: [],
 };
 const order = ["bag", "payment", "declined", "receipt"];

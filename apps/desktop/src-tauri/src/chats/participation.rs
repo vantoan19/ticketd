@@ -99,6 +99,8 @@ pub(super) enum Follows {
     Design {
         changes: Box<DesignChanges>,
         continues: Option<String>,
+        /// The Design's title, which names a Chat that continues no other.
+        title: String,
     },
 }
 
@@ -318,13 +320,20 @@ impl Chats {
                         message,
                         attachments: input.attachments,
                         notes: Vec::new(),
+                        new_design: false,
                         board,
                         model,
                         effort: input.effort,
                         permission: input.permission,
                     };
+                    let title = workspace.artifact(&changes.artifact_id, None)?.title;
                     let changes = Box::new(changes);
-                    Ok((new, Follows::Design { changes, continues }))
+                    let follows = Follows::Design {
+                        changes,
+                        continues,
+                        title,
+                    };
+                    Ok((new, follows))
                 })
                 .await
                 .map_err(|error| failed(error.to_string()))??;
@@ -363,6 +372,7 @@ impl Chats {
                 message: input.message,
                 attachments: input.attachments,
                 notes: input.notes,
+                new_design: false,
                 board: workspace.chat_board(&earlier.id)?.map(|board| board.id),
                 model: agent.runs_with.model,
                 effort: None,
@@ -429,6 +439,7 @@ impl Chats {
                 message: format!("{WORK_ON_LEAD}{}: {}", ticket.reference, ticket.title),
                 attachments: Vec::new(),
                 notes: Vec::new(),
+                new_design: false,
                 board: None,
                 model: agent.runs_with.model,
                 effort: None,

@@ -40,13 +40,15 @@ export function PlayButton({
       variant="outline"
       size="compact"
       data-play-button=""
+      aria-label="Play"
       aria-pressed={playing}
       disabled={disabled}
       title={hint}
       {...(!offers && { onClick: () => (playing ? onStop() : onPlay()) })}
     >
       <DesktopIcon name="Play" />
-      Play
+      {/* Where there is only room for the icon, this is what leaves. */}
+      <span className="design-word">Play</span>
     </Button>
   );
   if (!offers) return button;

@@ -40,16 +40,16 @@ pub use attempts::{
     ArtifactAttemptPart, ArtifactAttemptReason, ArtifactAttemptState, ArtifactAttemptTarget,
     ArtifactCombined, ArtifactCombinedSave, DESIGN_TOOL, DesignAnswer, DesignAsked, DesignCommand,
     DesignComment, DesignCopy, DesignCopySkip, DesignFault, DesignFaultKind, DesignLook,
-    DesignLookPages, DesignLookScreen, DesignLooked, DesignOpened, DesignOutcome, DesignPartFound,
-    DesignPartPage, DesignReplied, DesignSaved, DesignScreenFile, DesignSeen, DesignVersion,
-    DrawnPage, NewArtifactAttempt, design_faults, design_part, has_design_copy,
+    DesignLookPages, DesignLookScreen, DesignLooked, DesignNew, DesignOpened, DesignOutcome,
+    DesignPartFound, DesignPartPage, DesignReplied, DesignSaved, DesignScreenFile, DesignSeen,
+    DesignVersion, DrawnPage, NewArtifactAttempt, design_faults, design_part, has_design_copy,
 };
 pub use design::{
     ARTIFACT_DESIGN_MEMBER, ArtifactDesign, ArtifactDesignStatus, CombineChoice, CombineSide,
-    DesignDestination, DesignEdit, DesignFlow, DesignGoneScreen, DesignHand, DesignHandSave,
-    DesignList, DesignMissing, DesignNote, DesignOmission, DesignPage, DesignPosition,
-    DesignScreen, DesignSection, DesignState, DesignThing, DesignVersionChanges, DesignWords,
-    WordsRefused,
+    DesignControl, DesignControlChoice, DesignControlKind, DesignControlValue, DesignDestination,
+    DesignEdit, DesignFlow, DesignGoneScreen, DesignHand, DesignHandSave, DesignList,
+    DesignMissing, DesignNote, DesignOmission, DesignPage, DesignPosition, DesignScreen,
+    DesignSection, DesignState, DesignThing, DesignVersionChanges, DesignWords, WordsRefused,
 };
 pub use release::{
     ArtifactCleanup, ArtifactCleanupStatus, ArtifactKeptMember, ArtifactProtection,

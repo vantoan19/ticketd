@@ -209,7 +209,7 @@ export function ArtifactTabStage({
   const canvas = useCanvasHeader();
   const { write } = useArtifactWrite();
   // A Design that opens following the newest version opens where it was.
-  useResumeVersion(version === undefined ? id : undefined, shown, onVersion);
+  useResumeVersion(id, version !== undefined, shown, onVersion);
   const versions = useRead(artifactVersionsRead, shown ? id : skip).value;
   const start =
     shown &&

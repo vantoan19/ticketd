@@ -30,7 +30,7 @@ import {
   stepsOf,
   type FrameState,
 } from "../design-model";
-import type { DesignTextEdit } from "@/lib/api/design-hand";
+import type { DesignTextEdit, DesignValueEdit } from "@/lib/api/design-hand";
 import { useHandCanvas, type HandBoard } from "../hand/use-hand-canvas";
 import { useElementSize } from "../use-design";
 import { arrange, type PlacedScreen } from "./arrange";
@@ -77,6 +77,7 @@ const SLOW_MS = 1_500;
 /** A screen you only pass over does not start its page. */
 const SETTLE_MS = 120;
 const NO_TEXTS: readonly DesignTextEdit[] = [];
+const NO_VALUES: readonly DesignValueEdit[] = [];
 /** Below this width the search panel would cover the canvas. */
 const ROOMY = 780;
 
@@ -131,6 +132,13 @@ export type DesignBoardProps = {
 };
 
 const NO_SLOTS: CanvasSlots = {};
+
+function byFile<T extends { file: string }>(edits: readonly T[]) {
+  const files = new Map<string, T[]>();
+  for (const edit of edits)
+    files.set(edit.file, [...(files.get(edit.file) ?? []), edit]);
+  return files;
+}
 
 function useSettled<T>(value: T) {
   const [settled, setSettled] = useState(value);
@@ -261,12 +269,8 @@ export function DesignBoard({
     },
   );
   const { here } = camera;
-  const texts = useMemo(() => {
-    const files = new Map<string, DesignTextEdit[]>();
-    for (const edit of hand?.texts ?? [])
-      files.set(edit.file, [...(files.get(edit.file) ?? []), edit]);
-    return files;
-  }, [hand?.texts]);
+  const texts = useMemo(() => byFile(hand?.texts ?? []), [hand?.texts]);
+  const values = useMemo(() => byFile(hand?.values ?? []), [hand?.values]);
   const arranging = useHandCanvas({
     hand,
     design,
@@ -288,9 +292,10 @@ export function DesignBoard({
     };
   });
   const restAt = camera.rest;
+  // Also as another version arrives, so that the place names what is shown.
   useEffect(() => {
     if (restAt) stay.current();
-  }, [restAt, page]);
+  }, [restAt, page, version]);
   // At one screen it would lie over the one beside it. The entries of what was
   // left out stand in the same place, so only one of the two is open.
   const searchOpen = !entriesOpen && (searching ?? (panel && !here));
@@ -301,10 +306,13 @@ export function DesignBoard({
       );
     dispatch({ type: "stop" });
   };
-  const openAnywhere = (id: string) => {
+  // At a screen, the search that opened by itself is gone: only a panel that
+  // stays takes room.
+  const stays = searching || entriesOpen || reserve ? PANEL_ROOM : 0;
+  const openAnywhere = (id: string, room = stays) => {
     const on = destinations.get(id)?.page;
     if (on === undefined) return;
-    if (on === page) camera.openScreen(id);
+    if (on === page) camera.openScreen(id, true, room);
     else setShownAt({ page: on, target: id });
   };
   // You leave Play at the screen you reached.
@@ -361,15 +369,20 @@ export function DesignBoard({
   useBackLayer(!!play, leavePlay);
   useBackLayer(picking, leaveComment);
 
-  const reportPicture = useCallback((id: string, picture: PictureReport) => {
-    setArrived((now) =>
-      // A picture let go off screen has still arrived once.
-      now[id] === picture ||
-      (picture === "none" && (now[id] === "ready" || !(id in now)))
-        ? now
-        : { ...now, [id]: picture },
-    );
-  }, []);
+  // New for each version: a picture that stays up is then reported anew.
+  const reportPicture = useCallback(
+    (id: string, picture: PictureReport) => {
+      void version;
+      setArrived((now) =>
+        // A picture let go off screen has still arrived once.
+        now[id] === picture ||
+        (picture === "none" && (now[id] === "ready" || !(id in now)))
+          ? now
+          : { ...now, [id]: picture },
+      );
+    },
+    [version],
+  );
   const unpictured =
     !pictures || Object.values(arrived).includes("unsupported");
 
@@ -477,6 +490,7 @@ export function DesignBoard({
       commenting,
       marks,
       texts: texts.get(item.location.file) ?? NO_TEXTS,
+      values: values.get(item.location.file) ?? NO_VALUES,
     };
   };
 
@@ -506,6 +520,7 @@ export function DesignBoard({
           // Escape closes a column first, then the screen.
           leave: () => {
             if (picking) leaveComment();
+            else if (comments?.open) comments.close();
             else if (!closeBackLayer(LAYER.column)) goAll();
           },
         }
@@ -650,6 +665,11 @@ export function DesignBoard({
       )}
     </>
   );
+  const closeOthers = () => {
+    setSearching(false);
+    setEntries(false);
+  };
+  const beforePlay = !play && slots.beforePlay?.(here, closeOthers);
   const playButton = (
     <PlayButton
       flows={design.flows}
@@ -680,12 +700,19 @@ export function DesignBoard({
           {!picture && header.path && createPortal(path, header.path)}
           {!picture &&
             header.actions &&
-            createPortal(playButton, header.actions)}
+            createPortal(
+              <>
+                {beforePlay}
+                {playButton}
+              </>,
+              header.actions,
+            )}
         </>
       ) : picture ? null : (
         <div className="design-own-head">
           {path}
           <span />
+          {beforePlay}
           {playButton}
         </div>
       )}
@@ -719,11 +746,14 @@ export function DesignBoard({
                 overRight: (
                   <>
                     {slots.overRight}
+                    {!play &&
+                      slots.overRightAt?.(here, searchOpen || entriesOpen)}
                     {searchOpen && (
                       <ScreenSearch
                         sections={sections}
                         onOpen={(id) => {
-                          open(id);
+                          // The search closes, so it takes no room there.
+                          open(id, reserve ? PANEL_ROOM : 0);
                           closeSearch();
                         }}
                         onClose={closeSearch}
@@ -738,6 +768,7 @@ export function DesignBoard({
         {play && playing && session && (
           <PlayStage
             session={session}
+            pictures={pictures}
             destination={playing}
             step={play.at}
             steps={stepsOf(design, play.flow, reading).length}

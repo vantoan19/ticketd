@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde::Serialize;
 
-use super::{DesignPurpose, Sent, sent_rows, states};
+use super::{DesignPurpose, Sent, sent_columns, sent_rows, states};
 use crate::chats::addressing::{continued_turns, turns_answering};
 use crate::{
     AgentRequestState, ArtifactAttemptReason, ArtifactAttemptState, ChatSettledResult,
@@ -134,26 +134,35 @@ impl Workspace {
                 unfinished.entry(chat).or_insert(&attempt.id);
             }
         }
-        let handed = |attempt: &str| -> Result<Vec<String>, Error> {
-            Ok(self
-                .artifact_attempt(attempt)?
-                .parts
-                .into_iter()
-                .filter(|part| part.delivered)
-                .map(|part| part.screen.id)
-                .collect())
+        // The screens it wrote, and those of them to name: a screen whose File holds
+        // others too was not asked for just because that File changed.
+        let handed = |attempt: &str| -> Result<(Vec<String>, Vec<String>), Error> {
+            let parts = self.artifact_attempt(attempt)?.parts;
+            let mut holds: HashMap<&str, usize> = HashMap::new();
+            for part in &parts {
+                *holds
+                    .entry(part.screen.destination.file.as_str())
+                    .or_default() += 1;
+            }
+            let delivered = || parts.iter().filter(|part| part.delivered);
+            Ok((
+                delivered().map(|part| part.screen.id.clone()).collect(),
+                delivered()
+                    .filter(|part| holds[part.screen.destination.file.as_str()] == 1)
+                    .map(|part| part.screen.id.clone())
+                    .collect(),
+            ))
         };
 
         let (sent, states) = self.read(|workspace| {
             let conn = &workspace.connection;
             let sent: Vec<Sent> = sent_rows(
                 conn,
-                "SELECT request_id, chat_id, message_id, artifact_id, version_id, sent_to,
-                     generation, has_result, result_version_id, waiting_attempt_id,
-                     purpose IN ('ask', 'answer'), purpose = 'answer'
-                 FROM design_messages
-                 WHERE artifact_id = ?1 AND purpose <> ?2 AND message_id IS NOT NULL
-                 ORDER BY rowid",
+                concat!(
+                    sent_columns!(),
+                    "WHERE artifact_id = ?1 AND purpose <> ?2 AND message_id IS NOT NULL
+                     ORDER BY rowid"
+                ),
                 &[&artifact_id, &DesignPurpose::Mention.as_str()],
             )?;
             let states = states(conn, &sent)?;
@@ -188,8 +197,8 @@ impl Workspace {
             let attempt = (state != AgentRequestState::Waiting)
                 .then(|| unfinished.get(sent.chat_id.as_str()).copied())
                 .flatten();
-            let handed = attempt.map(handed).transpose()?.unwrap_or_default();
-            screens.extend(handed.iter().cloned());
+            let (handed, own) = attempt.map(handed).transpose()?.unwrap_or_default();
+            screens.extend(own);
             let mut seen = HashSet::new();
             screens.retain(|screen| seen.insert(screen.clone()));
             let unchanged = !is_open && sent.result() == Some(None);
@@ -228,7 +237,7 @@ impl Workspace {
             if attempt.state != ArtifactAttemptState::Writing || !asked.insert(chat.to_owned()) {
                 continue;
             }
-            let handed = handed(&attempt.id)?;
+            let (handed, own) = handed(&attempt.id)?;
             jobs.push(DesignWorkJob {
                 chat_id: chat.to_owned(),
                 request_id: None,
@@ -240,7 +249,7 @@ impl Workspace {
                 since: Some(attempt.started_at.clone()),
                 comments: Vec::new(),
                 words: Vec::new(),
-                screens: handed.clone(),
+                screens: own,
                 handed,
                 attempt_id: Some(attempt.id.clone()),
                 unchanged: false,

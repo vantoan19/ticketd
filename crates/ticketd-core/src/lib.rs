@@ -41,7 +41,8 @@ pub use artifacts::{
     ARTIFACT_DESIGN_MEMBER, ArtifactAttempt, ArtifactAttemptAdd, ArtifactAttemptDetail,
     ArtifactAttemptFinish, ArtifactAttemptPart, ArtifactAttemptReason, ArtifactAttemptState,
     ArtifactAttemptTarget, ArtifactCombined, ArtifactCombinedSave, ArtifactDesign,
-    ArtifactDesignStatus, CombineChoice, CombineSide, DesignDestination, DesignEdit, DesignFlow,
+    ArtifactDesignStatus, CombineChoice, CombineSide, DesignControl, DesignControlChoice,
+    DesignControlKind, DesignControlValue, DesignDestination, DesignEdit, DesignFlow,
     DesignGoneScreen, DesignHand, DesignHandSave, DesignList, DesignMissing, DesignNote,
     DesignOmission, DesignPage, DesignPosition, DesignScreen, DesignSection, DesignState,
     DesignThing, DesignVersionChanges, DesignWords, NewArtifactAttempt, WordsRefused,
@@ -58,9 +59,9 @@ pub use artifacts::{
 };
 pub use artifacts::{
     DESIGN_TOOL, DesignAnswer, DesignAsked, DesignCommand, DesignComment, DesignFault,
-    DesignFaultKind, DesignLook, DesignLookPages, DesignLookScreen, DesignLooked, DesignOpened,
-    DesignOutcome, DesignPartFound, DesignPartPage, DesignReplied, DesignSaved, DesignScreenFile,
-    DesignSeen, DesignVersion, DrawnPage, design_faults, design_part,
+    DesignFaultKind, DesignLook, DesignLookPages, DesignLookScreen, DesignLooked, DesignNew,
+    DesignOpened, DesignOutcome, DesignPartFound, DesignPartPage, DesignReplied, DesignSaved,
+    DesignScreenFile, DesignSeen, DesignVersion, DrawnPage, design_faults, design_part,
 };
 pub use artifacts::{DesignCopy, DesignCopySkip, has_design_copy};
 pub use office::{

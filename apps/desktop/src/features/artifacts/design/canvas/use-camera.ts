@@ -167,15 +167,16 @@ export function useCamera(
   );
 
   const openScreen = useCallback(
-    (id: string, glide = true) => {
-      const { screens, size, panel } = scene.current;
+    /** `room` is what a panel takes that is still there when the view arrives. */
+    (id: string, glide = true, room = scene.current.panel) => {
+      const { screens, size } = scene.current;
       const target = screens.find((each) => each.id === id);
       if (!target) return;
       const now = current.current?.view;
       if (now && now.z < openZoom(screens, size))
         from.current = fitted.current ? null : now;
       fitted.current = false;
-      fly(openView(target, size, screens, panel), id, glide);
+      fly(openView(target, size, screens, room), id, glide);
     },
     [fly],
   );

@@ -2,7 +2,7 @@ use serde_json::{Map, Value, json};
 
 use crate::connector_calls::ReviewedConnectorTool;
 
-use crate::connector_setup::{PluginConnectorId, ToolKind, ToolShape};
+use crate::connector_setup::{PluginConnectorId, ToolKind, ToolShape, accepts_requests};
 
 pub const LINEAR_MCP_ADDRESS: &str = "https://mcp.linear.app/mcp";
 pub const LINEAR_CREATE_ISSUE: &str = "create_issue";
@@ -92,7 +92,7 @@ impl LinearIssueRead {
 
     pub fn supports(&self, input: &Value) -> bool {
         self.request(&Map::from_iter([(self.issue.into(), json!("TEAM-12"))]))
-            .is_some_and(|request| accepts(input, &[Value::Object(request)]))
+            .is_some_and(|request| accepts_requests(input, &[Value::Object(request)]))
     }
 }
 
@@ -153,7 +153,7 @@ impl LinearChangeTool {
                 .iter()
                 .map(|example| serde_json::from_str(example))
                 .collect::<Result<Vec<Value>, _>>()
-                .is_ok_and(|examples| accepts(input, &examples)),
+                .is_ok_and(|examples| accepts_requests(input, &examples)),
         }
     }
 
@@ -203,22 +203,6 @@ impl LinearChangeTool {
             &json!({ "input": shape.input, "output": shape.output }),
         )
     }
-}
-
-/// Whether a schema names every field of these requests and accepts each of them.
-fn accepts(schema: &Value, requests: &[Value]) -> bool {
-    let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
-        return false;
-    };
-    let Ok(validator) = jsonschema::validator_for(schema) else {
-        return false;
-    };
-    requests.iter().all(|request| {
-        request
-            .as_object()
-            .is_some_and(|fields| fields.keys().all(|field| properties.contains_key(field)))
-            && validator.is_valid(request)
-    })
 }
 
 // Linear's earlier service uses one MCP tool to create and to edit. Keep

@@ -18,6 +18,10 @@ first: every screen, state and flow a person should be able to open.
 Work in your scratchpad folder, not in the Project. Delete a file there with
 `rm FILE` alone.
 
+## New Design
+
+`ticketd design open --new "Name"` starts one.
+
 ## The list of screens
 
 ```json
@@ -37,12 +41,6 @@ Work in your scratchpad folder, not in the Project. Delete a file there with
     }
   ],
   "states": [
-    {
-      "id": "cart-empty",
-      "title": "Empty cart",
-      "screen": "cart",
-      "hash": "empty"
-    },
     {
       "id": "pay-declined",
       "title": "Card declined",
@@ -69,31 +67,37 @@ Work in your scratchpad folder, not in the Project. Delete a file there with
 }
 ```
 
-- **One HTML file per screen**, so a later change reads and writes one file.
+- **One HTML file per screen**, so a change touches one file.
 - IDs use letters, digits, `-` and `_`, each once. Sizes are 100 to 4000 pixels:
   390×844 for a phone, 1440×900 for a desktop, or the Project's own.
 - A state is one condition of a screen, with its size and, unless it gives a
   `file`, its page. It opens from its address alone: the page reads the `hash`
   or `query` on load and on `hashchange`, not clicks or stored data.
-- A flow lists screen and state IDs in the order a person walks them.
+- A flow lists screen and state IDs in walking order.
 - Several ideas are screens in **one** Design, each titled by its idea.
 - A large Design may use `pages`, `sections` (a titled row of screens and
   states) and plain-text `notes` in a `section`. A `page` named on a screen
   covers its states and section. A `position` such as `{"x":0,"y":0}` fixes a
   top left corner; ticketd arranges the rest.
 
+`controls` are values a person turns, such as spacing or a brand color: two or
+three, with sensible limits, not for text or layout. Each has `id`, `title`,
+`screen`, `part`, `kind` and `variable`, a custom property the screen's
+`<style>` defines once on `:root`. `length` and `number` take `min`, `max`,
+`step`; `color` and `choice` take `choices` (`value`, `title`).
+
 ## The pages
 
 - **Self-contained.** There is no network: ship every style, script, font and
   image as a member or inline. Members link to each other by name.
 - Fit the stated width; give a long screen its real height.
-- **Real words and data**, never filler. One main action per screen, in a clear
-  order of title, content and action.
+- **Real words and data**, never filler. One main action per screen; title,
+  content and action in that order.
 - Draw the forgotten states: empty, loading, error, very long names, and dark
   when the Project has a dark theme.
-- Accessible: real buttons, labels and headings; text contrast of 4.5:1 or
-  more; visible keyboard focus; touch targets of 44 pixels on a phone; meaning
-  never by color alone; no motion when reduced motion is asked for.
+- Accessible: real buttons, labels and headings; text contrast 4.5:1 or more;
+  visible focus; 44 pixel touch targets on a phone; meaning never by color
+  alone; honor reduced motion.
 
 ## Save
 
@@ -107,7 +111,7 @@ ticketd artifact save --title "Checkout" --type design \
 ```
 
 Name the look in the note. With many screens and a person waiting, hand them
-over one at a time, each with every file it needs:
+over singly, each with its files:
 
 ```sh
 ticketd artifact attempt start --title "Checkout" --type design \
@@ -119,8 +123,7 @@ ticketd artifact attempt finish ATTEMPT_ID
 
 ## Revise
 
-The person may have changed it, so start from the current version: read its ID
-and copy its files into a new folder.
+Start from the current version, which the person may have changed.
 
 ```sh
 ticketd artifact show ARTIFACT_ID
@@ -135,9 +138,7 @@ its page and `--replace` the list. On a conflict, show the person both.
 
 ## Asked from the Design
 
-When the request came from the Design itself, work through the running app, in
-this order. A `ticketd_design` tool, if you have one, runs these `design`
-commands without a permission question:
+For a request from the Design itself, go through the running app, in order. A `ticketd_design` tool, if present, runs these without asking:
 
 1. `ticketd design open ARTIFACT_ID` puts the files in your scratchpad and says
    what is asked and whether you may save. If you may not, tell the person why;
@@ -158,14 +159,13 @@ a new one.
 `ticketd design ask ARTIFACT_ID --question "Keep the address after a decline?" --screen pay --part "Pay button" --answer "Keep it" --answer "Clear it"`
 
 The ready answers, at most three, are real alternatives, the recommended one
-first. The person may also answer in their own words.
+first.
 
 ## Look
 
 In a ticketd Chat, `ticketd design look ARTIFACT_ID` pictures the screens you
 added or changed, from your folder if you opened the Design, and names faults.
-Before you finish, look at every new or changed screen: open the pictures, fix
-what is wrong and look again. With a dark theme or for single screens, such as
+Before you finish, open the pictures, fix what is wrong and look again. With a dark theme or for single screens, such as
 those in `next`, use
 `ticketd design look ARTIFACT_ID --dark --screen SCREEN_ID`.
 

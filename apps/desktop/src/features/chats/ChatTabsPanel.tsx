@@ -57,6 +57,14 @@ import { pinned } from "@/features/artifacts/chat/pinned-tab";
 import { isEditablePanelTarget } from "@/features/tabs/tab-targets";
 import { useOptionalMainObjectTabs } from "@/features/tabs/main-object-tabs-context";
 import type { RecordTabTarget } from "@/features/tabs/record-tab-navigation";
+import { useStatusLine } from "@/components/ui/use-status-line";
+import { typeIcons } from "@/features/artifacts/artifact-words";
+import { NewDesignRow } from "@/features/artifacts/new-design/NewDesignRow";
+import { NewDesignStage } from "@/features/artifacts/new-design/NewDesignStage";
+import {
+  NOTHING_MADE,
+  useNewDesignClosed,
+} from "@/features/artifacts/new-design/new-design-tab";
 import {
   retitled,
   type MainObjectOwner,
@@ -92,6 +100,8 @@ function tabIcon(
   switch (tab.kind) {
     case "diff":
       return <DesktopIcon name="FileDiff" size={15} />;
+    case "new-design":
+      return <DesktopIcon name={typeIcons.design} size={15} />;
     case "image":
       return <DesktopIcon name="Image" size={15} />;
     case "output":
@@ -208,9 +218,15 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
     () => ({ kind: "chat", id: chat.id }),
     [chat.id],
   );
+  const statusLine = useStatusLine();
+  useNewDesignClosed(store, () => statusLine.show({ message: NOTHING_MADE }));
+  const newDesign = chat.has_composer && chat.retention !== "trashed" && (
+    <NewDesignRow chatId={chat.id} store={store} />
+  );
   const runtime = useOwnerTabsRuntime({
     owner,
     store,
+    plusRows: newDesign || undefined,
     defaultFolder: chat.folder.path,
     options: { chooseTerminalFolder, createTerminalHandle, browserSupported },
   });
@@ -609,6 +625,22 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
                         });
                       }}
                       onClose={() => store.close(tab.key)}
+                    />
+                  ) : tab.kind === "new-design" ? (
+                    <NewDesignStage
+                      chatId={tab.chatId}
+                      onTitle={(title) =>
+                        store.update(tab.key, retitled(title))
+                      }
+                      onSaved={(id, title) =>
+                        store.replace(tab.key, {
+                          kind: "record",
+                          recordKind: "artifact",
+                          id,
+                          title,
+                        })
+                      }
+                      onDiscarded={() => store.close(tab.key)}
                     />
                   ) : tab.kind === "record" ? (
                     <BesideChatContext value={besideChat}>

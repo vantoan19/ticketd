@@ -53,6 +53,8 @@ const SMALL = 110;
 const TINY = 0.064;
 /** The room a screen's number needs between two rows, on the glass. */
 const NUMBER_ROOM = 13;
+/** And a screen's name, which is set in a taller strip. */
+const NAME_ROOM = 18;
 /**
  * How far the zoom runs before edges are sized again while it moves: sizing them
  * restyles every screen, which is too much for each frame. What must keep its
@@ -123,6 +125,7 @@ function useKeptNodes(nodes: CanvasNode[]) {
     const old = before.get(node.id);
     if (
       old &&
+      old.zIndex === node.zIndex &&
       old.width === node.width &&
       old.height === node.height &&
       same(old.position, node.position) &&
@@ -155,6 +158,7 @@ function painter(element: HTMLElement, screenWidth: number) {
     // So far out that section titles would lie over the screens.
     element.toggleAttribute("data-tiny", z < TINY);
     element.toggleAttribute("data-packed", ROW_GAP * z < NUMBER_ROOM);
+    element.toggleAttribute("data-crowded", ROW_GAP * z < NAME_ROOM);
     element.toggleAttribute("data-moving", moving);
     element.dataset.zoom = String(Math.round(z * 100));
     element.style.backgroundSize = `${dot}px ${dot}px`;
@@ -381,16 +385,22 @@ export function CanvasSurface({
                   : null,
             },
           })),
-          ...screens.map((screen) => ({
-            id: screen.id,
-            type: "screen" as const,
-            position: { x: screen.x, y: screen.y },
-            width: screen.width,
-            height: screen.height,
-            data: dataOf(screen.id),
-            // Nodes that neither drag nor select would let the pointer through.
-            style: SEEN,
-          })),
+          ...screens.map((screen, at) => {
+            const data = dataOf(screen.id);
+            return {
+              id: screen.id,
+              type: "screen" as const,
+              position: { x: screen.x, y: screen.y },
+              width: screen.width,
+              height: screen.height,
+              data,
+              // A pin hangs over the screen beside it, so its own screen is
+              // drawn above that one, and above those that follow.
+              zIndex: data.comments > 0 ? screens.length - at : 0,
+              // Nodes that neither drag nor select would let the pointer through.
+              style: SEEN,
+            };
+          }),
           ...notes.map((note) => ({
             id: `note:${note.id}`,
             type: "note" as const,

@@ -27,7 +27,11 @@ export type PlaceMark = {
 };
 
 /** An open comment made on an earlier version of the member on screen. */
-export type OlderPin = PlaceMark & { versionNumber: number };
+export type OlderPin = PlaceMark & {
+  versionNumber: number;
+  /** The comments there. */
+  ids: string[];
+};
 
 /** Comments on exact places, for a Design, a deck or a workbook. */
 export type PlaceMarks = {

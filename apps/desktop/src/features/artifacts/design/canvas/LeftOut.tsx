@@ -9,6 +9,7 @@ const PLACE: Record<DesignOmission["list"], string> = {
   pages: "Page",
   sections: "Section",
   notes: "Note",
+  controls: "Control",
 };
 
 function headline(omitted: DesignOmission[]) {

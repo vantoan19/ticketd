@@ -254,8 +254,7 @@ fn pages_sections_notes_and_places_are_read_and_resolved() {
   "pages":[{"id":"shop","title":"Shop"},{"id":"trouble","title":"Trouble"}],
   "sections":[{"id":"card","title":"Card","page":"trouble","screens":["pay"],"position":{"x":0,"y":-96}}],
   "states":[{"id":"no","title":"Declined","screen":"pay","position":{"x":-100000,"y":100000}}],
-  "notes":[{"id":"n","text":"Test\nfirst.","section":"card"},{"id":"m","text":"Loose","width":800}],
-  "controls":[{"id":"later"}]"#,
+  "notes":[{"id":"n","text":"Test\nfirst.","section":"card"},{"id":"m","text":"Loose","width":800}]"#,
     ));
     let pages: Vec<_> = design.screens.iter().map(|s| s.page.as_str()).collect();
     // A screen takes the page of the section that lists it, else the first. A

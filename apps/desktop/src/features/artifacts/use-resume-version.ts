@@ -6,15 +6,18 @@ import { artifactVersionsRead } from "./artifact-reads";
 import { lastDesignPlace } from "./last-place";
 
 export function useResumeVersion(
-  /** The Artifact opening with no version named; absent otherwise. */
+  /** The Artifact that is open; absent while none is. */
   id: string | undefined,
+  /** It was opened at a version or place of its own. */
+  named: boolean,
   view: ArtifactView | undefined,
   onVersion: (version: string) => void,
 ) {
-  // Read as it opens: the canvas writes the place of what it shows.
+  // Read only as it opens: after that the canvas writes the place of what it
+  // shows, and the version the person chooses stays chosen.
   const [opened, setOpened] = useState<{ id?: string; version?: string }>({});
   if (opened.id !== id) {
-    const left = id === undefined ? undefined : lastDesignPlace(id);
+    const left = id === undefined || named ? undefined : lastDesignPlace(id);
     setOpened({
       ...(id !== undefined && { id }),
       // The newest one then gives way to the newest one now.

@@ -12,6 +12,7 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
@@ -38,7 +39,7 @@ import {
   type ArtifactList,
 } from "./artifact-reads";
 import { everything } from "./artifacts-place";
-import { kindLabel, typeNames } from "./artifact-words";
+import { kindLabel, typeIcons, typeNames } from "./artifact-words";
 import { OlderFooter } from "./grouping/OlderFooter";
 import { ArtifactThumb } from "./ArtifactThumb";
 import { AttemptAge, AttemptLine } from "./writing/AttemptLine";
@@ -200,6 +201,7 @@ export function ArtifactLibrary({
   onByProject,
   onGallery,
   onAdd,
+  onNewDesign,
   onOpen,
   scrollRef,
 }: {
@@ -217,6 +219,7 @@ export function ArtifactLibrary({
   onByProject: (byProject: boolean) => void;
   onGallery: () => void;
   onAdd: () => void;
+  onNewDesign: () => void;
   onOpen: (id: string) => void;
   /** Where the list is scrolled to, kept while it is away. */
   scrollRef: RefObject<number>;
@@ -300,9 +303,23 @@ export function ArtifactLibrary({
             >
               <DesktopIcon name={gallery ? "List" : "LayoutGrid"} />
             </IconButton>
-            <IconButton label="Add Artifact" onClick={onAdd}>
-              <DesktopIcon name="Plus" />
-            </IconButton>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <IconButton label="Add Artifact">
+                  <DesktopIcon name="Plus" />
+                </IconButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={onNewDesign}>
+                  <DesktopIcon name={typeIcons.design} size="inherit" />
+                  New Design
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={onAdd}>
+                  <DesktopIcon name="Upload" size="inherit" />
+                  Add files…
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </>
         }
       />
