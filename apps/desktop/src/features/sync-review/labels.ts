@@ -28,7 +28,7 @@ export function fieldLabel(kind: RecordKind, field: string): string {
     return "How it applies";
   if (field === "body") return BODY_LABELS[kind] ?? "Text";
   if (kind === "ticket" && field === "assigned_agent") return "Agent";
-  if (kind === "ticket" && field === "type") return "Ticket type";
+  if (kind === "ticket" && (field === "type" || field === "ticket_classification")) return "Ticket type";
   const words = field.replaceAll("_", " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
 }

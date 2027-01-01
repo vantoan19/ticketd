@@ -196,7 +196,7 @@ export function TagConversionOffer({
                 ? "Its tag can become a ticket type."
                 : `Its ${offer.tag_count} tags can become ticket types.`}
             </p>
-            <Button ref={reviewButton} size="sm" variant="outline" onClick={() => void loadReview(offer.group_name)}>
+            <Button ref={reviewButton} data-focus-target="" size="sm" variant="outline" onClick={() => void loadReview(offer.group_name)}>
               Review…
             </Button>
           </div>
