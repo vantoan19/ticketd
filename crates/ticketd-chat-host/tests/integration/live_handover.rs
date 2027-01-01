@@ -121,13 +121,23 @@ impl Live {
             .unwrap_or_default()
     }
 
+    /// Some Harnesses report a used up quota as an answer. Nothing below is proven then.
+    fn answered(view: &ChatView) -> String {
+        let answer = Self::last_answer(view);
+        assert!(
+            !answer.to_lowercase().contains("quota reached"),
+            "the Harness has no quota left: this run proves nothing about it"
+        );
+        answer
+    }
+
     async fn ask(&self, text: &str) -> String {
         let before = self.turn_count().await;
         self.host
             .send(&self.chat.id, None, text, SendMode::Auto)
             .await
             .unwrap();
-        Self::last_answer(&self.settled(before + 1).await)
+        Self::answered(&self.settled(before + 1).await)
     }
 
     async fn begin(&self, to: HandoverTo, timing: HandoverTiming) -> String {
@@ -198,7 +208,7 @@ impl Live {
             row.phase == HandoverPhase::Accepted
         })
         .await;
-        Self::last_answer(&self.settled(before + 1).await)
+        Self::answered(&self.settled(before + 1).await)
     }
 
     async fn idle_handover(&self, to: HandoverTo, text: &str) -> String {
@@ -276,8 +286,9 @@ async fn handoff_while_a_command_runs(harness: &str) {
         .unwrap();
     // It sleeps past the deadline below, so an ended command proves the Stop ended it.
     let prompt = format!(
-        "Run the shell command `python3 -c \"import os, time; open('command.pid', 'w').write(str(os.getpid())); time.sleep({SLEEP_SECONDS})\"` \
-         in the foreground (never in the background; give it a 300000 ms timeout) and wait for it to finish. Then reply DONE."
+        "Run the shell command `python3 -c \"import os, time; open('{}', 'w').write(str(os.getpid())); time.sleep({SLEEP_SECONDS})\"` \
+         in the foreground (never in the background; give it a 300000 ms timeout) and wait for it to finish. Then reply DONE.",
+        folder.join("command.pid").display()
     );
     live.host
         .send(&live.chat.id, None, &prompt, SendMode::Auto)
@@ -289,7 +300,15 @@ async fn handoff_while_a_command_runs(harness: &str) {
         if !pid.is_empty() {
             break pid;
         }
-        assert!(started.elapsed() < ANSWER, "the command never started");
+        if started.elapsed() > ANSWER {
+            let (view, _) = live.host.attach(&live.chat.id).await.unwrap();
+            let states: Vec<_> = turns(&view).iter().map(|turn| turn.state).collect();
+            panic!(
+                "the command never started: Turns {states:?}, {:?}, {} questions wait",
+                view.live.activity,
+                view.live.interactions.len()
+            );
+        }
         tokio::time::sleep(Duration::from_millis(200)).await;
     };
     let command_started = Instant::now();
@@ -530,7 +549,4 @@ live!(
     signed_out_claude,
     a_signed_out_destination_gives_the_chat_back("codex", "claude-code")
 );
-live!(
-    signed_out_antigravity,
-    a_signed_out_destination_gives_the_chat_back("codex", "antigravity")
-);
+// Antigravity keeps its sign-in in the keychain, so no empty home signs it out.
