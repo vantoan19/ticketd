@@ -315,3 +315,34 @@ fn a_folder_that_a_page_names_is_reported_and_another_is_the_agents_own() {
     let finished = desk.run(Some(&scratchpad), &["artifact", "attempt", "finish", &id]);
     assert_eq!(finished["status"], "saved");
 }
+
+#[test]
+fn a_file_seen_in_a_dropped_attempt_is_saved_when_a_page_names_it_again() {
+    let desk = Desk::new();
+    let scratchpad = desk.scratchpad("chat");
+    let (id, folder) = desk.open(&scratchpad);
+    let page = "<link href=help.css><p>bag</p>";
+    fs::write(folder.join("help.css"), "p { color: red }").unwrap();
+    fs::write(folder.join("old.css"), "p { color: blue }").unwrap();
+    fs::write(
+        folder.join("bag.html"),
+        "<link href=help.css><link href=old.css>",
+    )
+    .unwrap();
+    desk.run(
+        Some(&scratchpad),
+        &["artifact", "attempt", "add", &id, "--screen", "bag"],
+    );
+    desk.run(Some(&scratchpad), &["artifact", "attempt", "discard", &id]);
+
+    let (id, folder) = desk.open(&scratchpad);
+    fs::write(folder.join("bag.html"), page).unwrap();
+    let added = desk.run(
+        Some(&scratchpad),
+        &["artifact", "attempt", "add", &id, "--screen", "bag"],
+    );
+
+    assert_eq!(names(&added["copy"]["saved"]), ["bag.html", "help.css"]);
+    // A file nobody uses and the Agent did not touch again goes unmentioned.
+    assert_eq!(names(&added["copy"]["unknown"]), Vec::<&str>::new());
+}

@@ -119,7 +119,7 @@ impl Workspace {
     ) -> Result<Option<Vec<u8>>, Error> {
         let version = self.artifact(artifact_id, Some(version_id))?.version;
         let folder = version_folder(&self.connection, &version.id)?;
-        let path = folder.join(file_name(key));
+        let path = folder.join(self.picture_file(&version.id, key)?);
         if !path.exists() {
             return Ok(None);
         }
@@ -129,6 +129,8 @@ impl Workspace {
                 version
                     .members
                     .iter()
+                    // A Design shows what it has left; `picture_file` names the rest.
+                    .filter(|member| !self.file_removed(&member.file_id))
                     .try_for_each(|member| self.member_target(member).map(drop))
             })
             .is_err();
@@ -150,6 +152,29 @@ impl Workspace {
     }
 }
 
+impl Workspace {
+    /// A picture's file name. It says which Files of the version were removed when it
+    /// was drawn, so one that shows a File since removed is never found again, however
+    /// this computer learned of the removal.
+    fn picture_file(&self, version_id: &str, key: &DesignPictureKey) -> Result<String, Error> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT attachment_id FROM artifact_members WHERE version_id = ?1 ORDER BY 1",
+        )?;
+        let gone: String = statement
+            .query_map([version_id], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .filter(|id| self.file_removed(id))
+            .collect();
+        let name = file_name(key);
+        Ok(if gone.is_empty() {
+            name
+        } else {
+            format!("{}-{name}", digest(&gone))
+        })
+    }
+}
+
 impl ArtifactHtmlSession {
     /// Keeps a picture drawn from this session's pages. `false` when a File the
     /// session reads was removed or its version released since it was opened.
@@ -166,7 +191,8 @@ impl ArtifactHtmlSession {
             }
             let folder = version_folder(&workspace.connection, self.version_id())?;
             fs::create_dir_all(&folder)?;
-            write_whole(&folder.join(file_name(key)), png)?;
+            let name = workspace.picture_file(self.version_id(), key)?;
+            write_whole(&folder.join(name), png)?;
             folder
         };
         if let Some(root) = folder.parent() {

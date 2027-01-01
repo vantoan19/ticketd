@@ -29,7 +29,8 @@ export type CanvasSlots = {
   overRightAt?: (at: string | null, taken: boolean) => ReactNode;
 };
 
-export type PictureReport = "ready" | "unavailable" | "none";
+/** "unsupported" is the computer's word; "unavailable" is one screen's. */
+export type PictureReport = "ready" | "unavailable" | "unsupported" | "none";
 
 export type CanvasActions = {
   /** Absent for work that has no pictures yet. */

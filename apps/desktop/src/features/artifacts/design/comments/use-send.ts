@@ -11,6 +11,10 @@ import {
   type DesignLooking,
 } from "@/lib/api/design-requests";
 import type { DesignWaiting } from "@/lib/api/design-waiting";
+import {
+  designQuestions,
+  type DesignQuestion,
+} from "@/lib/api/design-questions";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { useDesignRequests } from "../../discussion/design-states";
 import { WorkContext, type WorkJob } from "../work/context";
@@ -57,6 +61,15 @@ function useAnswerers(artifactId: string | null, again: unknown) {
   }, [artifactId, change, again]);
   return read?.id === artifactId ? read?.found : undefined;
 }
+
+const closed = (question: DesignQuestion) =>
+  designQuestions.list(question.artifact_id).then(
+    (list) =>
+      list.some(
+        (each) => each.discussion_id === question.discussion_id && !each.open,
+      ),
+    () => false,
+  );
 
 /** How a chosen row is written into a Send: a Chat as it is, else a new one. */
 export function addressed(value: string, continues: string | null) {
@@ -145,10 +158,19 @@ export function useSend(artifactId: string | null, versionId: string) {
     ids: string[],
     words?: string,
     looking?: DesignLooking,
+    answers?: DesignQuestion,
   ) => {
-    if (!artifactId || !chosen || sending.current) return false;
+    // An answer goes to the Chat that asked, while that one can be reached.
+    const to = answers?.chat_id ? CHAT + answers.chat_id : chosen;
+    if (!artifactId || !to || sending.current) return false;
     if (!ids.length && !words) return false;
-    const same = JSON.stringify([versionId, ids, chosen, words ?? null]);
+    const same = JSON.stringify([
+      versionId,
+      ids,
+      to,
+      words ?? null,
+      answers?.discussion_id ?? null,
+    ]);
     if (request.current?.key !== same)
       request.current = { key: same, id: crypto.randomUUID() };
     sending.current = true;
@@ -159,16 +181,22 @@ export function useSend(artifactId: string | null, versionId: string) {
         artifact_id: artifactId,
         version_id: versionId,
         discussion_ids: ids,
-        ...addressed(chosen, found?.continues?.chat_id ?? null),
+        ...addressed(to, found?.continues?.chat_id ?? null),
+        ...(answers && { answers: answers.discussion_id }),
         ...(words && { words }),
         ...(looking && { looking }),
       });
       request.current = null;
       setFailed(false);
       // The new Chat answers from now on, not one more new one.
-      if (!beside && !chosen.startsWith(CHAT)) choose(CHAT + done.chat_id);
+      if (!beside && !to.startsWith(CHAT)) choose(CHAT + done.chat_id);
       return true;
     } catch {
+      // Answered elsewhere meanwhile: these words are kept under the question.
+      if (answers && (await closed(answers))) {
+        request.current = null;
+        return true;
+      }
       setFailed(true);
       return false;
     } finally {

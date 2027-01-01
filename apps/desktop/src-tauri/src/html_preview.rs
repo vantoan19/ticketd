@@ -130,6 +130,25 @@ pub(crate) struct PreviewHost {
     top_level: bool,
 }
 
+/// How far the picture being drawn has got.
+#[derive(Default)]
+enum Draw {
+    #[default]
+    Idle,
+    /// Its first document has not been asked for.
+    Fresh,
+    Asked,
+    Served,
+}
+
+const CLEAR_SITE_DATA: &[u8] = b"Clear-Site-Data: \"cookies\", \"storage\"\r\n\r\n";
+
+/// Adds the header that clears the origin's data to a finished head.
+fn clear_site_data(headers: &mut Vec<u8>) {
+    headers.truncate(headers.len().saturating_sub(2));
+    headers.extend_from_slice(CLEAR_SITE_DATA);
+}
+
 /// How many files a page asked for in vain are remembered for one preview.
 const MISSING: usize = 20;
 
@@ -313,6 +332,7 @@ impl PreviewHost {
             reads: Arc::clone(&self.reads),
             top_level: self.top_level,
             missing: Mutex::default(),
+            draw: Mutex::default(),
         });
 
         let mut registry = self
@@ -383,17 +403,43 @@ impl PreviewHost {
         }
     }
 
-    /// The files the preview's pages asked for and it does not have, since last
-    /// asked. Only the window that takes pictures remembers them.
-    pub(crate) fn take_missing(&self, token: &str) -> Vec<String> {
-        let server = self.registry.lock().ok().and_then(|registry| {
+    fn server(&self, token: &str) -> Option<Arc<Server>> {
+        self.registry.lock().ok().and_then(|registry| {
             registry
                 .listeners
                 .iter()
                 .find(|entry| entry.token == token)
                 .and_then(|entry| entry.server.upgrade())
-        });
-        server
+        })
+    }
+
+    /// A picture is about to be drawn: its first document clears the cookies and storage
+    /// that an earlier picture left, of this Design or another.
+    pub(crate) fn begin_draw(&self, token: &str) {
+        if let Some(server) = self.server(token) {
+            if let Ok(mut draw) = server.draw.lock() {
+                *draw = Draw::Fresh;
+            }
+            if let Ok(mut missing) = server.missing.lock() {
+                missing.clear();
+            }
+        }
+    }
+
+    /// Whether the document of this draw was answered with its page.
+    pub(crate) fn document_served(&self, token: &str) -> bool {
+        self.server(token).is_some_and(|server| {
+            server
+                .draw
+                .lock()
+                .is_ok_and(|draw| matches!(*draw, Draw::Served))
+        })
+    }
+
+    /// The files the preview's pages asked for and it did not give, since last asked.
+    /// Only the window that takes pictures remembers them.
+    pub(crate) fn take_missing(&self, token: &str) -> Vec<String> {
+        self.server(token)
             .and_then(|server| {
                 server
                     .missing
@@ -547,6 +593,7 @@ struct Server {
     reads: Arc<Semaphore>,
     top_level: bool,
     missing: Mutex<Vec<String>>,
+    draw: Mutex<Draw>,
 }
 
 impl Server {
@@ -655,18 +702,34 @@ impl Server {
                 return Ok(());
             };
             let known_page = self.pages.contains(&request.path);
+            // The first document a draw asks for; the window never keeps it for the next.
+            let drawn = self.top_level && request.document;
+            let clear = drawn
+                && self.draw.lock().is_ok_and(|mut draw| {
+                    let fresh = matches!(*draw, Draw::Fresh);
+                    if fresh {
+                        *draw = Draw::Asked;
+                    }
+                    fresh
+                });
             let asked = self.top_level.then(|| request.path.clone());
             let result = blocking(move || (read(&request.path), permit)).await;
             if let Ok((Ok(checked), _permit)) = result {
+                if clear && let Ok(mut draw) = self.draw.lock() {
+                    *draw = Draw::Served;
+                }
                 if let Some(delivery) = checked.delivery {
-                    let segments = ResponseSegments::from_entry(
+                    let mut segments = ResponseSegments::from_entry(
                         checked.entry,
                         &self.page_response,
                         request.range,
                         request.iframe_navigation,
                         request.head,
-                        checked.reusable,
+                        checked.reusable && !drawn,
                     );
+                    if clear {
+                        clear_site_data(&mut segments.headers);
+                    }
                     response_with_lease(
                         stream,
                         segments,
@@ -683,7 +746,12 @@ impl Server {
                         range: request.range,
                         iframe_navigation: request.iframe_navigation,
                     };
-                    response(&mut stream, StatusCode::OK, body, request.head).await
+                    let (headers, parts) = response_parts(StatusCode::OK, body, request.head);
+                    let mut headers = headers.into_bytes();
+                    if clear {
+                        clear_site_data(&mut headers);
+                    }
+                    send(&mut stream, &headers, parts).await
                 }
             } else if known_page && !ended() {
                 response(
@@ -694,7 +762,7 @@ impl Server {
                 )
                 .await
             } else {
-                if let Some(asked) = asked.filter(|_| !known_page)
+                if let Some(asked) = asked
                     && let Ok(mut missing) = self.missing.lock()
                     && missing.len() < MISSING
                     && !missing.contains(&asked)
@@ -1076,7 +1144,11 @@ async fn response(
     head: bool,
 ) -> io::Result<()> {
     let (headers, parts) = response_parts(status, body, head);
-    stream.write_all(headers.as_bytes()).await?;
+    send(stream, headers.as_bytes(), parts).await
+}
+
+async fn send(stream: &mut TcpStream, headers: &[u8], parts: [&[u8]; 3]) -> io::Result<()> {
+    stream.write_all(headers).await?;
     for bytes in parts {
         stream.write_all(bytes).await?;
     }

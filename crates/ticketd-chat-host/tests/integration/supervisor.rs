@@ -34,8 +34,8 @@ use ticketd_core::{
     AutomationAgentTools, AutomationDefinition, CHAT_TOOL_OUTPUT_LIMIT, Chat,
     ChatAttachmentContent, ChatDelivery, ChatDeliveryDecision, ChatInteractionState, ChatItem,
     ChatLink, ChatLinkKind, ChatMessage, ChatQueueEdit, ChatRecord, ChatRole, ChatSessionOrigin,
-    ChatSubmissionIntent, ChatToolState, ChatTurn, ChatTurnState, Error, NewArtifactAttempt,
-    NewChat, RunAction, Step, StepAction, Trigger, Workspace, WorkspaceSession,
+    ChatStartPicks, ChatSubmissionIntent, ChatToolState, ChatTurn, ChatTurnState, Error,
+    NewArtifactAttempt, NewChat, RunAction, Step, StepAction, Trigger, Workspace, WorkspaceSession,
 };
 use ticketd_test_support::chat::{
     FakeAdapter, SubmitReply, Written, chat_host_before_journal_cleanup,
@@ -1770,6 +1770,57 @@ async fn new_chats_picks_open_the_first_session() {
     f.send("hello").await;
 
     assert_eq!(f.fake.opens()[0].settings, picks);
+}
+
+#[tokio::test(start_paused = true)]
+async fn picks_survive_a_failed_first_start_and_a_restart() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let chat = f
+        .core()
+        .create_chat_for_first_message(
+            "picked:chat",
+            NewChat {
+                title: None,
+                harness: f.fake.harness().key.as_str().to_owned(),
+                execution_folder: f._dir.path().to_str().unwrap().to_owned(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+            ChatStartPicks {
+                model: Some("gpt-b"),
+                effort: Some("low"),
+                ..ChatStartPicks::default()
+            },
+            "make the button blue",
+            &[],
+        )
+        .unwrap();
+    let picks = StartSettings {
+        model: Some("gpt-b".to_owned()),
+        effort: Some("low".to_owned()),
+        ..StartSettings::default()
+    };
+    f.host.start_with(&chat.id, picks.clone()).await.unwrap();
+    f.fake.fail_next_open(Problem {
+        kind: ProblemKind::Other,
+        message: "the harness did not start".to_owned(),
+        detail: None,
+        resets_at: None,
+    });
+    let _ = f
+        .host
+        .send(&chat.id, None, "make the button blue", SendMode::Auto)
+        .await;
+    tokio::time::sleep(Duration::from_secs(3_600)).await;
+    f.host.quit().await;
+
+    let after_restart = start_host(&f.path, &f.storage_up, &f.fake);
+    after_restart
+        .resume(&chat.id, ResumeMode::Native)
+        .await
+        .unwrap();
+
+    assert_eq!(f.fake.opens().last().unwrap().settings, picks);
 }
 
 #[tokio::test(start_paused = true)]

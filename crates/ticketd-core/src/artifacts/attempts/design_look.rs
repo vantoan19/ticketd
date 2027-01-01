@@ -198,6 +198,7 @@ impl Workspace {
         };
         let (design, drawable, wanted) = match attempt {
             Some(attempt) => {
+                self.require_own_copy(&attempt.id, scratchpad)?;
                 let copy = self.take_over_design_copy(&attempt.id, scratchpad, &[])?;
                 if !(copy.differing.is_empty() && copy.skipped.is_empty()) {
                     look.note = Some(copy.note);

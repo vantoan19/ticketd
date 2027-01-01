@@ -197,6 +197,11 @@ show the page as it is without knowing about controls, and a change replaces onl
 bytes of that value. Only a value of the control's kind is read from or written into a
 page.
 
+## Amendment, 1 January 2027: no WebRTC
+
+The bridge takes `RTCPeerConnection` from a Design's frames before their first script,
+since the preview's network rule does not cover it.
+
 ## Amendment, 2027-01-01: an exported canvas ZIP is a Design
 
 A Design whose primary File is a ZIP with a `canvas.json` and its `.dc.html`

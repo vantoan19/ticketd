@@ -2,7 +2,7 @@
  * What was said about one part, beside it: your words, what the Agent said for this
  * comment, and a line to answer. A reply waits like a comment.
  */
-import { useEffect, useRef, useState, type Ref } from "react";
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
@@ -20,6 +20,8 @@ import {
 } from "@/lib/api/discussions";
 import { formatDateTime, formatTime } from "@/lib/format";
 import { useWorkspaceChange } from "@/lib/workspace-change";
+import type { DesignQuestion } from "@/lib/api/design-questions";
+import { OwnWords, ReadyAnswers } from "../questions/QuestionAnswers";
 import { BoxFoot } from "./BoxFoot";
 import { sendingWords } from "./part";
 import type { Draft } from "./use-draft";
@@ -70,10 +72,20 @@ function when(value: string) {
     : at.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-function Voice({ entry }: { entry: DiscussionEntry }) {
+function Voice({
+  entry,
+  words,
+  children,
+}: {
+  entry: DiscussionEntry;
+  /** In place of the entry's own. */
+  words?: string | undefined;
+  /** Under the words. */
+  children?: ReactNode;
+}) {
   const agents = useAgents();
   const catalog = useHarnessCatalog();
-  const body = readReferences(entry.body).words;
+  const body = words ?? readReferences(entry.body).words;
   const name = entry.editing_agent;
   if (!name)
     return (
@@ -105,6 +117,7 @@ function Voice({ entry }: { entry: DiscussionEntry }) {
         </Tooltip>
       </div>
       <p>{body}</p>
+      {children}
     </li>
   );
 }
@@ -126,6 +139,8 @@ export function ThreadBox({
   onSend,
   onDelete,
   onClose,
+  question,
+  onAnswer,
 }: {
   ref: Ref<HTMLDivElement>;
   inSheet: boolean;
@@ -146,6 +161,9 @@ export function ThreadBox({
   onSend: () => void;
   onDelete: () => void;
   onClose: () => void;
+  /** The thread begins with a question of an Agent. */
+  question?: DesignQuestion | undefined;
+  onAnswer: (question: DesignQuestion, words: string) => Promise<boolean>;
 }) {
   const { read, reload } = useThread(id);
   const [failed, setFailed] = useState(false);
@@ -177,6 +195,7 @@ export function ThreadBox({
       () => setFailed(true),
     );
   const empty = !draft.words.trim();
+  const asking = !old && !resolved && question?.open ? question : null;
   const status = sending
     ? sendingWords(sending)
     : replying
@@ -220,9 +239,22 @@ export function ThreadBox({
         </IconButton>
       </header>
       <ul ref={thread} className="design-thread">
-        {read?.entries.map((entry) => (
-          <Voice key={entry.id} entry={entry} />
-        ))}
+        {read?.entries.map((entry, at) =>
+          // A question's words hold its answers too, which stand as buttons.
+          at === 0 && question ? (
+            <Voice key={entry.id} entry={entry} words={question.question}>
+              {asking && (
+                <ReadyAnswers
+                  question={asking}
+                  disabled={send.busy}
+                  onAnswer={(words) => void onAnswer(asking, words)}
+                />
+              )}
+            </Voice>
+          ) : (
+            <Voice key={entry.id} entry={entry} />
+          ),
+        )}
       </ul>
       {status && (
         <p role="status" className="design-box-state">
@@ -235,7 +267,9 @@ export function ThreadBox({
             ? "Not changed. Try again."
             : draft.failed
               ? "Not saved yet. Keep this box open and try again."
-              : "Not sent. Your comments still wait."}
+              : asking
+                ? "Not sent. Try again."
+                : "Not sent. Your comments still wait."}
         </p>
       )}
       {old ? null : resolved ? (
@@ -251,6 +285,17 @@ export function ThreadBox({
             Reopen
           </Button>
         </div>
+      ) : asking ? (
+        read && (
+          <div className="design-reply-own">
+            <OwnWords
+              question={asking}
+              disabled={send.busy}
+              focus
+              onAnswer={(words) => onAnswer(asking, words)}
+            />
+          </div>
+        )
       ) : (
         !sending &&
         read && (
