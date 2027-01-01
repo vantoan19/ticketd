@@ -1744,6 +1744,7 @@ export function transcriptArrival(
   if (from === undefined) return undefined;
   const fromIndex = items.findIndex((item) => item.id === from);
   const unread = items.slice(fromIndex).filter(isTranscriptNews);
+  const seenTurn = items[seen]?.turn_id;
   const pictures = new Set<string>();
   const files = new Set<string>();
   // An ended report can repeat edits already shown in this Turn.
@@ -1774,6 +1775,14 @@ export function transcriptArrival(
       (item) => time(item.at) !== undefined,
     )?.at,
     seen: items[seen]?.id,
+    finished:
+      seenTurn != null &&
+      items.some(
+        (item) =>
+          item.kind === "turn" &&
+          item.turn_id === seenTurn &&
+          item.ended_at != null,
+      ),
     ids: new Set(unread.map((item) => item.id)),
     counts: [
       messages && count(messages, "message"),

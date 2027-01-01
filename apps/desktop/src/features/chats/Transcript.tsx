@@ -3941,7 +3941,7 @@ export const Transcript = memo(function Transcript({
                             key="new"
                             markerRef={markerRef ?? null}
                             arrival={arrival}
-                            finished={inside && part.turn.ended !== undefined}
+                            finished={inside && arrival.finished}
                           />
                         );
                         return part.kind === "turn" ? (

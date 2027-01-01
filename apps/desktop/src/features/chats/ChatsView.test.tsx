@@ -5656,6 +5656,10 @@ test("a return to a running Turn marks the unread work inside that Turn", async 
   expect(marker.textContent).toMatch(
     / · 1 message · 1 image · 1 changed file$/,
   );
+  act(() => client.push("c1", turnTiming("completed", "2026-11-10T10:03:00Z")));
+  expect(
+    await screen.findByRole("separator", { name: /^New since/ }),
+  ).toBeTruthy();
 });
 
 test("leaving midway through a running Turn remembers the last visible item", async () => {
