@@ -507,7 +507,7 @@ pub enum Error {
     DocumentChanged(String),
     #[error("document '{0}' was not found")]
     DocumentNotFound(String),
-    #[error("Document '{0}' is not a workflow guide")]
+    #[error("Document '{0}' is not an agent guide")]
     NotWorkflowGuide(String),
     #[error("the title of these topic instructions is fixed")]
     FixedInstructionsTitle,

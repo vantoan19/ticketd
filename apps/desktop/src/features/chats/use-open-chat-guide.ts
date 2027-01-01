@@ -26,7 +26,7 @@ export function useOpenChatGuide(onOpened: (document: Document) => void) {
       const document = await documents.show(id);
       if (request.signal.aborted) return;
       if (document.trashed || document.role?.kind !== "workflow_guide") {
-        setFailure("This workflow guide is unavailable.");
+        setFailure("This agent guide is unavailable.");
         return;
       }
       onOpened(document);

@@ -39,7 +39,7 @@ export function DocumentRowMenu({
   /** The row is in the Trash list. */
   trashed: boolean;
   pinned: boolean;
-  /** Workflow guides leave through their own reader. */
+  /** Agent guides leave through their own reader. */
   canTrash: boolean;
   /** An archived Project's instructions stay as they are. */
   canPin?: boolean;
