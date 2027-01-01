@@ -1,5 +1,13 @@
 import { isConvertedTicketTag } from "@/lib/api/ticket-tag-groups";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type {
   TicketTagColor,
   TicketTagIcon,
@@ -31,6 +39,8 @@ import {
 } from "@/features/tickets/board-columns";
 import { statusWord } from "@/lib/statuses";
 import { reminderPresets } from "@/features/tickets/reminder-presets";
+import { TicketMoveContext } from "@/features/workflow/TicketMoveReview";
+import { ticketTypeUndo } from "@/features/tickets/ticket-type-undo";
 import type { TicketCommandScope } from "@/lib/ticket-command-actions";
 import {
   ordinaryTagChoice,
@@ -75,6 +85,7 @@ export function useTicketCommands({
   /** The write report, with the Ticket the write returned. */
   refresh: (returned?: Ticket) => Promise<void>;
 }) {
+  const move = useContext(TicketMoveContext);
   const workspaceStatuses = useWorkspaceStatusColumns();
   const [target, setTarget] = useState<Ticket | null>(null);
   const [tags, setTags] = useState<string[]>([]);
@@ -187,24 +198,30 @@ export function useTicketCommands({
     (flowing ? flowTicket : null) ??
     initialTicket ??
     (target?.reference === reference ? target : null);
+  const workflows = useWorkflowSetup(
+    open && scope === "Status" && !!ticket?.place,
+  ).value?.workflows;
   const presets = reminderPresets(new Date());
   let options: Option[] = [];
   if (ticket) {
     if (scope === "Status")
-      options = ticketStatusOptions(ticket, projects, workspaceStatuses).map(
-        (status) => ({
-          value: status.id,
-          label:
-            status.id === "Duplicate"
-              ? ticket.status === "Duplicate"
-                ? "Change canonical ticket…"
-                : "Mark as duplicate…"
-              : status.name,
-          selected: (ticket.project_status?.id ?? ticket.status) === status.id,
-          color: status.color,
-          status,
-        }),
-      );
+      options = ticketStatusOptions(
+        ticket,
+        projects,
+        workspaceStatuses,
+        workflows,
+      ).map((status) => ({
+        value: status.id,
+        label:
+          status.id === "Duplicate"
+            ? ticket.status === "Duplicate"
+              ? "Change canonical ticket…"
+              : "Mark as duplicate…"
+            : status.name,
+        selected: (ticket.project_status?.id ?? ticket.status) === status.id,
+        color: status.color,
+        status,
+      }));
     if (scope === "Project")
       options = [
         ...projectAssignmentChoices(projects, ticket.project_id).map(
@@ -324,6 +341,49 @@ export function useTicketCommands({
       return;
     }
     const reference = subject.reference;
+    if (scope === "Project" && move) {
+      const destination =
+        projects.find((project) => project.id === value)?.name ?? "No project";
+      const requestId = crypto.randomUUID();
+      const previousStatus = statusWord(subject);
+      close();
+      async function moveTicket() {
+        try {
+          const result = await move?.({
+            requestId,
+            tickets: [reference],
+            to: { kind: "project", id: value || null },
+            title: `Move ${reference} to ${destination}?`,
+            label: "Move ticket",
+          });
+          if (!result) return;
+          const written = result.tickets.find(
+            (item) => item.reference === reference,
+          );
+          const message =
+            written && statusWord(written) !== previousStatus
+              ? `Moved to ${destination}. ${previousStatus} is now ${statusWord(written)}.`
+              : `Moved ${reference} to ${destination}`;
+          line.show({
+            message,
+            undo: ticketTypeUndo(
+              result.change,
+              (tickets) => refresh(tickets?.[0]),
+              line,
+            ),
+          });
+          await refresh(written);
+        } catch (reason) {
+          line.show({
+            message: failureText(reason, `move ${reference} to ${destination}`),
+            tone: "error",
+            action: { label: "Retry", run: moveTicket },
+          });
+        }
+      }
+      await moveTicket();
+      return;
+    }
     let forward: () => Promise<Ticket | void>;
     let undo: (() => Promise<Ticket | void>) | undefined;
     let message: string | undefined;
@@ -334,6 +394,7 @@ export function useTicketCommands({
           subject,
           projects,
           workspaceStatuses,
+          workflows,
         ).find((status) => status.id === value);
         const own = chosen && namedStatus(chosen);
         let saved: Ticket | undefined;
@@ -541,9 +602,12 @@ export function useTicketCommands({
     // `leaving` is what a choice saves; the question says its name.
     leavingName:
       flowTicket &&
-      ticketStatusOptions(flowTicket, projects, workspaceStatuses).find(
-        ({ id }) => id === leaving,
-      )?.name,
+      ticketStatusOptions(
+        flowTicket,
+        projects,
+        workspaceStatuses,
+        workflows,
+      ).find(({ id }) => id === leaving)?.name,
     setLeaving,
   };
 }

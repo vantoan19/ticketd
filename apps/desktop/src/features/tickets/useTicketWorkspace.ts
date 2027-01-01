@@ -1752,11 +1752,8 @@ export function useTicketWorkspace(
       requestId,
       blockers,
       projectStatus,
-      ...(fieldValues
-        ? ([ticketType, fieldValues] as const)
-        : ticketType
-          ? ([ticketType] as const)
-          : []),
+      ticketType || undefined,
+      fieldValues,
     );
     // The new Ticket is known at once; reads catch up behind it.
     const reported = wrote({ ticket });

@@ -241,7 +241,7 @@ test("No project shows exact Workspace starts and opens the Workspace Workflow s
     }),
   );
   await settle(500);
-  expect(screen.getByRole("heading", { name: /Workflow$/ })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Everyday" })).toBeTruthy();
   expect(
     screen
       .getByRole("button", { name: /^Drafting, / })

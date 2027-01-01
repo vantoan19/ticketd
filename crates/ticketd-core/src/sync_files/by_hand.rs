@@ -17,7 +17,7 @@ use crate::{Error, Status, assigned_agent, fields};
 static KIND_OF_SQL: LazyLock<String> = LazyLock::new(|| {
     format!(
         "SELECT kind FROM project_statuses WHERE id = ?1 AND project_id IS {} AND trashed = 0",
-        statuses::owner_sql("?2")
+        statuses::owner_sql_for_type("?2", "?3")
     )
 });
 
@@ -93,7 +93,6 @@ pub(crate) fn resolve_ticket_names(
         return Ok(false);
     }
     let mut changed = false;
-    resolve_status(c, record, base, origin, &mut changed)?;
     if let Some(agent) = text(&record.fields, ASSIGNED_AGENT)
         && !is_guid(agent)
     {
@@ -118,29 +117,36 @@ pub(crate) fn resolve_ticket_names(
             &mut changed,
         );
     }
+    resolve_status(c, record, base, origin, &mut changed)?;
     resolve_fields(c, record, base, field_defs, &mut changed)?;
     Ok(changed)
 }
 
 /// The id of the Project's status that a `project_status` line names.
-fn status_id(c: &Connection, project: Option<&str>, name: &str) -> Result<String, Error> {
-    if let Some(id) = statuses::named(c, project, name)? {
-        return Ok(id);
-    }
-    // Words that name no status of the Project get the list of those that would do.
-    match statuses::resolve(c, project, name)? {
+fn status_id(
+    c: &Connection,
+    project: Option<&str>,
+    type_id: Option<&str>,
+    name: &str,
+) -> Result<String, Error> {
+    match statuses::resolve_for_type(c, project, type_id, name)? {
         Named::Status { id, .. } => Ok(id),
         Named::Kind(_) => Err(Error::ProjectStatus(format!(
-            "the ticket's Project has no status named '{name}'; a kind goes on the 'status' line"
+            "the ticket's workflow has no status named '{name}'; a kind goes on the 'status' line"
         ))),
     }
 }
 
-/// The kind of the Project's status with this id, when it is here.
-fn kind_of(c: &Connection, id: &str, project: Option<&str>) -> Result<Option<Status>, Error> {
+/// The kind of this id, when it is in the ticket's workflow.
+fn kind_of(
+    c: &Connection,
+    id: &str,
+    project: Option<&str>,
+    type_id: Option<&str>,
+) -> Result<Option<Status>, Error> {
     let kind: Option<String> = c
         .prepare_cached(&KIND_OF_SQL)?
-        .query_row(params![id, project], |row| row.get(0))
+        .query_row(params![id, project, type_id], |row| row.get(0))
         .optional()?;
     Ok(kind.map(|kind| kind.parse::<Status>()).transpose()?)
 }
@@ -170,12 +176,14 @@ fn resolve_status(
 ) -> Result<(), Error> {
     let project = text(&record.fields, "project").map(str::to_owned);
     let project = project.as_deref();
+    let type_id = super::effective_file_type(c, &record.fields)?;
+    let type_id = type_id.as_deref();
     let mut named = false;
     for entry in [PROJECT_STATUS, DUPLICATE_RESTORE_PROJECT_STATUS] {
         if let Some(name) = text(&record.fields, entry)
             && !is_guid(name)
         {
-            let id = status_id(c, project, name).map_err(|error| line(entry, error))?;
+            let id = status_id(c, project, type_id, name).map_err(|error| line(entry, error))?;
             set_field(
                 &mut record.fields,
                 entry.into(),
@@ -202,11 +210,12 @@ fn resolve_status(
 
     let Ok(mut kind) = written.parse::<Status>() else {
         // A status by its name on the `status` line.
-        let (id, kind) =
-            match statuses::resolve(c, project, &written).map_err(|e| line("status", e))? {
-                Named::Status { id, kind } => (Some(id), kind),
-                Named::Kind(kind) => (None, kind),
-            };
+        let (id, kind) = match statuses::resolve_for_type(c, project, type_id, &written)
+            .map_err(|e| line("status", e))?
+        {
+            Named::Status { id, kind } => (Some(id), kind),
+            Named::Kind(kind) => (None, kind),
+        };
         set_field(
             &mut record.fields,
             "status".into(),
@@ -219,7 +228,7 @@ fn resolve_status(
                 && *other != id
                 && (base.is_none() || project_status_changed)
             {
-                let other = kind_of(c, other, project)?.unwrap_or(kind);
+                let other = kind_of(c, other, project, type_id)?.unwrap_or(kind);
                 return Err(disagree(other));
             }
             set_field(
@@ -237,7 +246,7 @@ fn resolve_status(
             return Ok(());
         }
         let other = match &status {
-            Some(id) => kind_of(c, id, project)?,
+            Some(id) => kind_of(c, id, project, type_id)?,
             None => None,
         };
         return match other {
@@ -251,7 +260,7 @@ fn resolve_status(
         return Ok(());
     }
     let other = match &status {
-        Some(id) => kind_of(c, id, project)?,
+        Some(id) => kind_of(c, id, project, type_id)?,
         None => None,
     };
     match other {
@@ -270,11 +279,13 @@ fn resolve_status(
     if !status_changed || project_status_changed || other == Some(kind) {
         return Ok(());
     }
-    // Only the `status` line changed: the other follows. A status of the Project with
-    // the written name wins over the kind.
-    let follows = match statuses::named(c, project, &written).map_err(|e| line("status", e))? {
-        Some(id) if kind_of(c, &id, project)? == Some(kind) => Some(id),
-        _ if status.is_some() => statuses::default_of(c, project, kind)?,
+    // Only the kind line changed. A status of the effective workflow with that
+    // name and kind wins, otherwise use the workflow's default for that kind.
+    let follows = match statuses::resolve_for_type(c, project, type_id, &written)
+        .map_err(|error| line("status", error))?
+    {
+        Named::Status { id, kind: named } if named == kind => Some(id),
+        _ if status.is_some() => statuses::carried_for_type(c, None, project, type_id, kind)?,
         _ => None,
     };
     match follows {

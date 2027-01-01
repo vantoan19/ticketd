@@ -6,6 +6,7 @@ import type {
   Ticket,
   ExternalSource,
 } from "@/lib/api/client";
+import type { Workflow } from "@/lib/api/workflow-contract";
 import type { SourceEntry } from "@/lib/api/sources";
 import { ticketStatuses, type TicketStatus } from "@/lib/statuses";
 import {
@@ -42,13 +43,15 @@ export function ticketStatusOptions(
   ticket: BrowseTicket,
   projects: readonly Project[],
   workspaceStatuses: readonly ProjectStatusColumn[],
+  workflows?: readonly Workflow[],
 ): readonly BoardColumnSpec[] {
   const kinds = ticketStatusChoices(ticket);
-  const statuses = statusColumnsFor(
-    ticket.project_id,
-    projects,
-    workspaceStatuses,
-  );
+  const owned =
+    ticket.place &&
+    workflows?.find(({ id }) => id === ticket.place?.workflow.id);
+  const statuses =
+    owned?.steps ??
+    statusColumnsFor(ticket.project_id, projects, workspaceStatuses);
   if (!statuses?.length)
     return kinds.map((kind) => ({
       id: kind,

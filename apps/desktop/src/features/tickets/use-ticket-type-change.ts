@@ -1,5 +1,6 @@
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import { useStatusLine } from "@/components/ui/use-status-line";
+import { TicketMoveContext } from "@/features/workflow/TicketMoveReview";
 import type { BrowseTicket } from "@/lib/api/client";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { ticketTypesClient } from "@/lib/api/ticket-types";
@@ -9,6 +10,7 @@ import { ticketTypeUndo } from "./ticket-type-undo";
 
 export function useTicketTypeChange(record: BrowseTicket) {
   const report = useTicketChanged();
+  const move = useContext(TicketMoveContext);
   const line = useStatusLine();
   const blocked = editingBlockedReason(useWorkspaceState()) !== null;
   const writing = useRef(false);
@@ -24,10 +26,21 @@ export function useTicketTypeChange(record: BrowseTicket) {
     writing.current = true;
     setPending(true);
     try {
-      const result = await ticketTypesClient.changeTickets(requestId, {
-        tickets: [record.reference],
-        ticket_type: value || null,
-      });
+      const result = move
+        ? await move({
+            requestId,
+            tickets: [record.reference],
+            to: { kind: "type", id: value || null },
+            title: value
+              ? `Set ${record.reference} to ${name}?`
+              : `Clear the type on ${record.reference}?`,
+            label: value ? "Set type" : "Clear type",
+          })
+        : await ticketTypesClient.changeTickets(requestId, {
+            tickets: [record.reference],
+            ticket_type: value || null,
+          });
+      if (!result) return;
       await report(retry ? undefined : result.tickets);
       line.show({
         message: value

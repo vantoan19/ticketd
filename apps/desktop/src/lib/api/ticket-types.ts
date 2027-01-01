@@ -4,6 +4,14 @@ import { invoke } from "./bridge-failure";
 import { ticketSchema } from "./client";
 import { lazySchema } from "./lazy-schema";
 import { ticketTypeRefSchema } from "./ticket-type-ref";
+import {
+  mappingGroupSchema,
+  workflowSchema,
+  type StatusMoves,
+  type TicketMoveRequest,
+  type WorkflowChange,
+} from "./workflow-contract";
+import type { SetupChange as WireSetupChange } from "./bindings/SetupChange";
 import type { ChangeTicketsRequest } from "./bindings/ChangeTicketsRequest";
 import type { SetupAnswer as WireSetupAnswer } from "./bindings/SetupAnswer";
 import type { SetupPreview as WireSetupPreview } from "./bindings/SetupPreview";
@@ -16,7 +24,6 @@ import type { ValidatedWire } from "./validated-wire";
 
 export type { TicketTypeRef } from "./ticket-type-ref";
 export type { ChangeTicketsRequest } from "./bindings/ChangeTicketsRequest";
-import type { SetupChange as WireSetupChange } from "./bindings/SetupChange";
 export type { TypeEntries } from "./bindings/TypeEntries";
 
 const ticketTypeSchema = lazySchema(() =>
@@ -26,6 +33,7 @@ const ticketTypeSchema = lazySchema(() =>
     agent_id: g.string().nullable(),
     instructions: g.string(),
     took_tags: g.array(g.string()).optional(),
+    workflow_id: g.string().nullable().default(null),
   }),
 );
 export type TicketType = ValidatedWire<typeof ticketTypeSchema, WireTicketType>;
@@ -41,11 +49,13 @@ export type TagConversionDecision = Infer<typeof tagConversionDecisionSchema>;
 type TagConversionChoice = { tag_id: string; decision: TagConversionDecision };
 export type SetupChange =
   | WireSetupChange
+  | WorkflowChange
   | { kind: "take_tags"; choices: TagConversionChoice[] }
   | { kind: "turn_type_back_into_tag"; id: string };
 
 // Rust also accepts an omitted Option at this boundary.
 export type SetupRequest = Omit<WireSetupRequest, "basis" | "changes"> & {
+  moves?: StatusMoves;
   basis?: NonNullable<WireSetupRequest["basis"]>;
   changes: SetupChange[];
 };
@@ -56,6 +66,7 @@ const setupSchema = lazySchema(() =>
     deleted_ticket_types: g
       .array(g.object({ id: g.string(), name: g.string() }))
       .optional(),
+    workflows: g.array(workflowSchema).default(() => []),
   }),
 );
 export type WorkflowSetup = ValidatedWire<
@@ -90,6 +101,9 @@ const countsSchema = lazySchema(() =>
   g.object({
     ticket_types: g.record(g.string(), g.number().int().nonnegative()),
     tag_conversion_offer: tagConversionOfferSchema.optional(),
+    steps: g
+      .record(g.string(), g.number().int().nonnegative())
+      .default(() => ({})),
   }),
 );
 
@@ -99,6 +113,9 @@ const previewSchema = lazySchema(() =>
     tag_conversion: tagConversionPreviewSchema.optional(),
     affected_tickets: g.number().int().nonnegative(),
     affected_automations: g.number().int().nonnegative().optional(),
+    requires_review: g.boolean().default(false),
+    mappings: g.array(mappingGroupSchema).default(() => []),
+    automations_paused: g.number().int().nonnegative().default(0),
     older_devices: g.array(syncDeviceSchema),
     inactive_devices: g.array(syncDeviceSchema),
   }),
@@ -131,6 +148,16 @@ const undoneSchema = lazySchema(() =>
 
 const changedTicketsSchema = lazySchema(() =>
   g.object({ tickets: g.array(ticketSchema), change: g.string() }),
+);
+const ticketMoveAnswerSchema = lazySchema(() =>
+  g.discriminatedUnion("kind", [
+    changedTicketsSchema.extend({ kind: g.literal("applied") }),
+    g.object({
+      kind: g.literal("asks"),
+      basis: g.string(),
+      mappings: g.array(mappingGroupSchema),
+    }),
+  ]),
 );
 const undoneTicketsSchema = lazySchema(() =>
   g.object({
@@ -169,6 +196,11 @@ export const ticketTypesClient = {
   },
   async changeTickets(requestId: string, request: ChangeTicketsRequest) {
     return changedTicketsSchema.parse(
+      await invoke("change_tickets", { requestId, request }),
+    );
+  },
+  async moveTickets(requestId: string, request: TicketMoveRequest) {
+    return ticketMoveAnswerSchema.parse(
       await invoke("change_tickets", { requestId, request }),
     );
   },
