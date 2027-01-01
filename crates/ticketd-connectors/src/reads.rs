@@ -12,8 +12,8 @@ mod policy;
 #[cfg(debug_assertions)]
 pub use changes::{ChangeReply, DevelopmentChanges};
 pub use changes::{ComparisonSource, ItemName, PreparedChange};
-pub(crate) use policy::changed_tool;
 use policy::{ReadPolicy, automation_blocked, blocked_tool, unanswered};
+pub(crate) use policy::{changed_tool, service_changed_tool};
 
 #[cfg(debug_assertions)]
 pub mod development;
@@ -292,6 +292,12 @@ pub trait ReadServer: Send + Sync {
 
     fn uses_saved_review(&self) -> bool {
         false
+    }
+
+    /// The reviewed tools the service has changed since the person connected,
+    /// as the last live listing showed.
+    fn changed_by_service(&self, _: &ticketd_core::Workspace) -> Vec<String> {
+        Vec::new()
     }
 
     fn validate_policy_input(

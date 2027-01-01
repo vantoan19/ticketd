@@ -95,6 +95,7 @@ const NOTION_COMPARISON_WRITES: usize = 33;
 const LINEAR_COMPARISON_REQUIRES_ISSUE_ID: usize = 34;
 const LINEAR_CURRENT: usize = 35;
 const LINEAR_CURRENT_EDITED: usize = 36;
+const WRITE_REWORDED: usize = 37;
 const UPDATE: &str = "update_issue";
 const ISSUE_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
 const PAGE_ID: &str = "c3667537-ef48-490f-9e0a-2765ccd6f796";
@@ -227,13 +228,24 @@ impl Fixture {
     }
 
     fn register_remote_fixture(&mut self) {
+        self.register_remote(true);
+    }
+
+    /// `writes_whole_request` is false for a plugin a person added.
+    fn register_remote(&mut self, writes_whole_request: bool) {
         self.save_notion_sign_in(
             self.address,
             notion_sign_in(vec![write_shape(), status_shape()]),
         );
         let session = self.session.clone();
         let broker = ReadBroker::new(Arc::new(move || session.workspace()), Default::default())
-            .with_remote_connector(Arc::new(RemoteFixture(self.address)), true);
+            .with_remote_connector(
+                Arc::new(RemoteFixture {
+                    address: self.address,
+                    writes_whole_request,
+                }),
+                true,
+            );
         broker
             .choose_tools("notion", ToolKind::Send, None, ToolChoice::Allow)
             .unwrap();
@@ -1119,7 +1131,7 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
                 ]})),
             )
         }
-        "tools/list" if (WRITE_AUTH..INITIALIZE_AUTH).contains(&mode) => {
+        "tools/list" if (WRITE_AUTH..INITIALIZE_AUTH).contains(&mode) || mode == WRITE_REWORDED => {
             if mode == WRITE_PAUSE_BEFORE_SEND {
                 service.entered.notify_one();
                 service.release.notified().await;
@@ -1127,6 +1139,10 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
             let mut write = write_shape();
             if mode == WRITE_INVENTORY_CHANGED {
                 write.input["properties"]["page_id"]["maxLength"] = json!(12);
+            }
+            if mode == WRITE_REWORDED {
+                write.input["properties"]["page_id"]["description"] = json!("A page.");
+                write.input["properties"]["discussion_id"] = json!({"type": "string"});
             }
             (
                 "200 OK",
@@ -1186,7 +1202,7 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
                     "",
                     rpc(json!({"content": [], "structuredContent": {"task_id": "synthetic-job"}})),
                 ),
-                WRITE_DONE => (
+                WRITE_DONE | WRITE_REWORDED => (
                     "200 OK",
                     "",
                     rpc(json!({"content": [], "structuredContent": {"state": "done"}})),
@@ -1366,7 +1382,10 @@ fn status_shape() -> ToolShape {
     }
 }
 
-struct RemoteFixture(&'static str);
+struct RemoteFixture {
+    address: &'static str,
+    writes_whole_request: bool,
+}
 
 impl RemoteConnector for RemoteFixture {
     fn id(&self) -> ConnectorId {
@@ -1374,7 +1393,7 @@ impl RemoteConnector for RemoteFixture {
     }
 
     fn address(&self) -> &str {
-        self.0
+        self.address
     }
 
     fn service(&self) -> &'static str {
@@ -1396,6 +1415,16 @@ impl RemoteConnector for RemoteFixture {
 
     fn kind(&self, _: &str) -> ToolKind {
         ToolKind::Send
+    }
+
+    /// Like the built-in services, this one writes its whole request.
+    fn sent_requests(&self, wire_tool: &str, _: &Value) -> Option<Vec<Input>> {
+        (self.writes_whole_request && wire_tool == WRITE_TOOL).then(|| {
+            vec![Map::from_iter([
+                ("page_id".into(), json!("page")),
+                ("markdown".into(), json!("text")),
+            ])]
+        })
     }
 
     fn prepare_read(&self, _: &str, _: Input) -> Result<PreparedRead, ReadError> {
@@ -1760,6 +1789,94 @@ async fn checked_remote_changes_keep_confirmed_results_and_withhold_echoed_crede
     }
     assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 4);
     assert_eq!(fixture.service.status_calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_change_the_service_makes_to_a_tool_sends_only_when_it_cannot_affect_the_request() {
+    let mut fixture = Fixture::new().await;
+    fixture.register_remote_fixture();
+    let changed = |fixture: &Fixture| {
+        fixture
+            .broker
+            .tool_settings("notion")
+            .unwrap()
+            .into_iter()
+            .find(|setting| setting.key.tool == WRITE_TOOL)
+            .unwrap()
+            .service_changed
+    };
+    assert!(!changed(&fixture));
+
+    // New wording and an option ticketd never fills in: the comment is sent.
+    fixture.service.mode.store(WRITE_REWORDED, Ordering::SeqCst);
+    let result = fixture
+        .answer(write_comment("reworded-page", "notion"))
+        .await;
+    assert_eq!(result["state"], "made", "{result}");
+    assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 1);
+    assert!(!changed(&fixture));
+
+    // A narrower input ticketd sends: nothing is sent, and Settings can tell.
+    fixture
+        .service
+        .mode
+        .store(WRITE_INVENTORY_CHANGED, Ordering::SeqCst);
+    let result = fixture
+        .answer(write_comment("changed-page", "notion"))
+        .await;
+    assert_eq!(result["state"], "blocked", "{result}");
+    assert!(
+        result["why"]
+            .as_str()
+            .unwrap()
+            .contains("changed this tool")
+    );
+    assert!(result["next"].as_str().unwrap().contains("connect again"));
+    assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 1);
+    assert!(changed(&fixture));
+
+    // The next listing replaces what the last one found.
+    fixture.service.mode.store(WRITE_DONE, Ordering::SeqCst);
+    let result = fixture
+        .answer(write_comment("restored-page", "notion"))
+        .await;
+    assert_eq!(result["state"], "made", "{result}");
+    assert!(!changed(&fixture));
+
+    // Connecting again starts from nothing, even before any new listing.
+    fixture
+        .service
+        .mode
+        .store(WRITE_INVENTORY_CHANGED, Ordering::SeqCst);
+    fixture
+        .answer(write_comment("changed-again", "notion"))
+        .await;
+    assert!(changed(&fixture));
+    fixture.save_notion_sign_in(
+        fixture.address,
+        notion_sign_in(vec![write_shape(), status_shape()]),
+    );
+    assert!(!changed(&fixture));
+}
+
+#[tokio::test]
+async fn a_plugin_a_person_added_keeps_the_exact_match() {
+    let mut fixture = Fixture::new().await;
+    fixture.register_remote(false);
+    fixture.service.mode.store(WRITE_REWORDED, Ordering::SeqCst);
+    let result = fixture
+        .answer(write_comment("reworded-page", "notion"))
+        .await;
+    assert_eq!(result["state"], "blocked", "{result}");
+    assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 0);
+    let tool = fixture
+        .broker
+        .tool_settings("notion")
+        .unwrap()
+        .into_iter()
+        .find(|setting| setting.key.tool == WRITE_TOOL)
+        .unwrap();
+    assert!(tool.service_changed);
 }
 
 #[tokio::test]

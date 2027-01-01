@@ -28,6 +28,7 @@ const CREATE_ACTION: &str = "create a page";
 const UPDATE_ACTION: &str = "change a page";
 const COMMENT_ACTION: &str = "comment on a page";
 const MAX_PASSAGES: usize = 32;
+const SAMPLE_PAGE: &str = "c3667537-ef48-490f-9e0a-2765ccd6f796";
 
 impl RemoteConnector for Notion {
     fn id(&self) -> ConnectorId {
@@ -92,6 +93,35 @@ impl RemoteConnector for Notion {
 
     fn required_comparison_read(&self, tool: &str) -> Option<&str> {
         comparison_tool(tool)
+    }
+
+    fn sent_requests(&self, wire_tool: &str, input_schema: &Value) -> Option<Vec<Input>> {
+        let reads = || {
+            samples(wire_tool)
+                .into_iter()
+                .map(|input| {
+                    let call = self.prepare_read(wire_tool, object(input))?;
+                    self.read_arguments(wire_tool, input_schema, call.input)
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .ok()
+        };
+        let changes = || {
+            samples(wire_tool)
+                .into_iter()
+                .map(|input| Ok(self.prepare_change(wire_tool, object(input))?.input))
+                .collect::<Result<Vec<_>, ReadError>>()
+                .ok()
+        };
+        // The request takes the shape its schema asks for, so samples are
+        // written for the schema they come with.
+        match wire_tool {
+            SEARCH | FETCH | COMMENTS | DATABASE => reads(),
+            // A change's status check carries only the task the change returned.
+            Self::ASYNC_TASK_TOOL => Some(vec![object(json!({"task_id": "synthetic-task"}))]),
+            CREATE | UPDATE | COMMENT => changes(),
+            _ => None,
+        }
     }
 
     fn no_public_tools_message(&self) -> Option<&'static str> {
@@ -448,8 +478,6 @@ impl Notion {
         };
         // Use the same builders that normalize actual calls. Validating a whole
         // request catches constraints on the combination of fields, too.
-        const PAGE: &str = "c3667537-ef48-490f-9e0a-2765ccd6f796";
-        let collection = format!("collection://{PAGE}");
         let read = |input| {
             self.prepare_read(tool, object(input))
                 .and_then(|call| self.read_arguments(tool, schema, call.input))
@@ -459,31 +487,40 @@ impl Notion {
             self.prepare_change(tool, object(input))
                 .is_ok_and(|call| validator.is_valid(&Value::Object(call.input)))
         };
+        let samples = samples(tool);
         match tool {
-            SEARCH => read(json!({"query":"Quarterly plan"})),
-            FETCH => read(json!({"id":PAGE})),
-            COMMENTS => read(json!({"page_id":PAGE})),
-            DATABASE => {
-                let rows = read(json!({"data_source":collection}));
-                let view = read(json!({"view":format!("view://{PAGE}")}));
-                if requires_field(schema, "data") {
-                    rows && view
-                } else {
-                    rows || view
-                }
-            }
-            CREATE => [
-                json!({"title":"Quarterly plan","markdown":"Planning notes"}),
-                json!({"title":"Quarterly plan","markdown":"Planning notes","parent_page":PAGE}),
-                json!({"title":"Quarterly plan","markdown":"Planning notes","data_source":collection,"title_property":"Name"}),
-            ].into_iter().any(change),
-            UPDATE => change(json!({"page_id":PAGE, "passages":[{
-                "old":"Previous plan", "new":"Updated plan"
-            }]})),
-            COMMENT => change(json!({"page_id":PAGE,"markdown":"Planning notes"})),
+            SEARCH | FETCH | COMMENTS => samples.into_iter().all(read),
+            DATABASE if requires_field(schema, "data") => samples.into_iter().all(read),
+            DATABASE => samples.into_iter().any(read),
+            CREATE | UPDATE | COMMENT => samples.into_iter().any(change),
             Self::ASYNC_TASK_TOOL => validator.is_valid(&json!({"task_id":"task_example"})),
             _ => false,
         }
+    }
+}
+
+/// The inputs ticketd sends for a tool, as a caller of the tool writes them.
+fn samples(tool: &str) -> Vec<Value> {
+    let page = SAMPLE_PAGE;
+    let source = format!("collection://{page}");
+    match tool {
+        SEARCH => vec![json!({"query": "Quarterly plan"})],
+        FETCH => vec![json!({"id": page})],
+        COMMENTS => vec![json!({"page_id": page})],
+        DATABASE => vec![
+            json!({"data_source": source}),
+            json!({"view": format!("view://{page}")}),
+        ],
+        CREATE => vec![
+            json!({"title": "Quarterly plan", "markdown": "Planning notes"}),
+            json!({"title": "Quarterly plan", "markdown": "Planning notes", "parent_page": page}),
+            json!({"title": "Quarterly plan", "markdown": "Planning notes", "data_source": source, "title_property": "Name"}),
+        ],
+        UPDATE => vec![json!({"page_id": page, "passages": [
+            {"old": "Previous plan", "new": "Updated plan"}
+        ]})],
+        COMMENT => vec![json!({"page_id": page, "markdown": "Planning notes"})],
+        _ => Vec::new(),
     }
 }
 

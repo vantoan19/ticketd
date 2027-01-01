@@ -187,6 +187,10 @@ pub struct ConnectorToolSetting {
     pub choice: ToolChoice,
     pub review: Option<String>,
     pub always_at: Option<String>,
+    /// The service changed this tool since the person connected, so agents
+    /// can't use it until they connect again. Known only to the process that
+    /// lists the service's tools, so storage never sets it.
+    pub service_changed: bool,
 }
 
 struct Stored {
@@ -282,6 +286,7 @@ pub(crate) fn setting_for_review(
             choice: choice(reviewed.kind, row.choice.as_deref(), row.review.as_deref()),
             review: row.review,
             always_at: row.always_at,
+            service_changed: false,
         }))
 }
 
@@ -501,6 +506,7 @@ pub(crate) fn review_plugin(
             choice: choice(tool.kind, selected.as_deref(), review.as_deref()),
             review,
             always_at,
+            service_changed: false,
         })
     }).collect()
 }

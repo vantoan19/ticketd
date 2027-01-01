@@ -648,6 +648,7 @@ impl GithubSource {
             }),
             connection_link: None,
             hosts: vec![host_of(api_url)],
+            item_name: None,
         }
     }
 
