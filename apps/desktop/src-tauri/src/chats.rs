@@ -7895,53 +7895,64 @@ impl Chats {
     /// (relative to the folder) or one a turn reported changing (absolute). A path
     /// that resolves outside the folder, through `..` or a link, is refused; a file
     /// that is no longer there fails as `gone`.
-    pub fn file_in_folder(&self, chat_id: &str, path: &str) -> Outcome<PathBuf> {
+    pub fn file_in_folder(
+        &self,
+        chat_id: &str,
+        path: &str,
+    ) -> Outcome<ticketd_core::CheckedChatFile> {
         let chat = self.workspace()?.chat(chat_id)?;
         file_in(Path::new(&chat.execution_folder), path)
     }
 }
 
 /// Extensions the system runs, rather than shows, when such a file is opened.
-const RUNNABLE: [&str; 17] = [
+const RUNNABLE: &[&str] = &[
     "app",
     "applescript",
     "bat",
     "cmd",
     "com",
     "command",
+    "cpl",
+    "desktop",
     "exe",
+    "hta",
     "jar",
+    "js",
+    "jse",
+    "lnk",
+    "msc",
     "msi",
+    "msp",
+    "pif",
     "pkg",
     "ps1",
     "py",
     "rb",
     "scpt",
+    "scr",
     "sh",
     "tool",
+    "url",
     "vbs",
+    "webloc",
+    "wsf",
 ];
 
 /// Opening the file would run it: a program or script. Such a file is shown in its
 /// folder instead, so a click on a file name never starts something.
-pub fn runs_when_opened(path: &Path) -> bool {
-    let named = path
+pub fn runs_when_opened(file: &ticketd_core::CheckedChatFile) -> std::io::Result<bool> {
+    let named = file
+        .path()
         .extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| RUNNABLE.contains(&extension.to_ascii_lowercase().as_str()));
-    #[cfg(unix)]
-    let executable = {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(path).is_ok_and(|metadata| metadata.permissions().mode() & 0o111 != 0)
-    };
-    #[cfg(not(unix))]
-    let executable = false;
-    named || executable
+    Ok(named || file.is_executable()?)
 }
 
 /// An ordinary local path inside the Chat's folder.
-fn file_in(folder: &Path, path: &str) -> Outcome<PathBuf> {
-    ticketd_core::chat_local_file_path(folder, Path::new(path))
+fn file_in(folder: &Path, path: &str) -> Outcome<ticketd_core::CheckedChatFile> {
+    ticketd_core::checked_chat_file(folder, Path::new(path))
         .map_err(|error| local_file_failure(path, error))
 }
 

@@ -234,7 +234,7 @@ mod files;
 mod receipt;
 pub use files::{
     ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind, ChatFilePatch,
-    ChatLocalFilePreview, ChatPatch, chat_local_file_path, recorded_diffs,
+    ChatLocalFilePreview, ChatPatch, CheckedChatFile, checked_chat_file, recorded_diffs,
 };
 pub(crate) use receipt::{record_note_write, register_receipt_timestamp, writer};
 
