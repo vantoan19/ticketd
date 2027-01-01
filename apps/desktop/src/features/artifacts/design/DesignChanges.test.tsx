@@ -17,6 +17,7 @@ import {
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { ChatClientContext } from "@/features/chats/client";
 import { createHostChatClient } from "@/features/chats/host-client";
+import { discussions } from "@/lib/api/discussions";
 import { DesignViewer } from "./DesignViewer";
 
 window.ResizeObserver = class {
@@ -343,6 +344,92 @@ describe("what a new version changed", () => {
     expect(asked[0]).toBe("payment");
   });
 
+  it("resolves the comments this version answered with one click", async () => {
+    const resolve = vi
+      .spyOn(discussions, "setResolved")
+      .mockRejectedValueOnce(new Error("busy"))
+      .mockResolvedValue({} as never);
+    mockIPC((command) => {
+      if (command === "artifact_design") return { status: "ready", design };
+      if (command === "open_artifact_preview") return session;
+      if (command === "design_changes") return changes;
+      if (command === "design_picture")
+        return { status: "ready", url: "data:image/png;base64,AAAA" };
+      if (command === "design_requests")
+        return {
+          requests: [
+            {
+              request_id: "r1",
+              chat_id: "chat",
+              message_id: "m1",
+              version_id: "v1",
+              state: "answered",
+              paused: false,
+              result: { version_id: "v2", number: 2 },
+              waiting_version: null,
+              comments: ["one", "two", "gone"].map((id) => ({
+                discussion_id: id,
+                reply_entry_id: `reply-${id}`,
+                general: false,
+              })),
+              ask: false,
+              answered_by: "codex",
+              harness: "codex",
+              agent_id: null,
+              note: null,
+              changed: [],
+            },
+          ],
+          maker: null,
+        };
+      if (command === "design_waiting") return [];
+      if (command === "agent_list") return [];
+      return null;
+    });
+    // "gone" was resolved already, so nothing shows it.
+    open(
+      marks([
+        {
+          id: "one",
+          number: 1,
+          count: 2,
+          current: false,
+          versionNumber: 1,
+          ids: ["one", "two"],
+          locator: {
+            kind: "design",
+            screen: "payment",
+            state: null,
+            flow: null,
+            step: null,
+            title: "Payment",
+            selector: null,
+            words: "Whole screen",
+            control: false,
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+          },
+        },
+      ]),
+    );
+    const button = await screen.findByRole("button", {
+      name: "Resolve 2 comments",
+    });
+    expect(button.textContent).toBe("Resolve 2");
+    fireEvent.click(button);
+    await screen.findByText("Not resolved. Try again.");
+    fireEvent.click(screen.getByRole("button", { name: /^Resolve/ }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /^Resolve/ })).toBeNull(),
+    );
+    expect(screen.queryByText(changes.note)).toBeNull();
+    const done = resolve.mock.calls.map(([id, to]) => `${id} ${to}`);
+    expect(new Set(done)).toEqual(new Set(["one true", "two true"]));
+    resolve.mockRestore();
+  });
+
   it("says when the version before can no longer be compared", async () => {
     backend({ comparable: false, changed: [] } as never);
     open();
@@ -370,6 +457,7 @@ describe("what a new version changed", () => {
       count: 1,
       current: false,
       versionNumber: 1,
+      ids: [id],
       locator: {
         kind: "design" as const,
         screen: "payment",

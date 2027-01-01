@@ -5,7 +5,8 @@ import { artifactDesign, type DesignChanges } from "@/lib/api/artifact-design";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import { designPictures } from "@/lib/api/design-picture";
 import { designRequests } from "@/lib/api/design-requests";
-import type { PlaceMark } from "../../preview-discussion";
+import { useWorkspaceChange } from "@/lib/workspace-change";
+import type { FileLocator } from "@/lib/api/bindings/FileLocator";
 import { placeDestination } from "../design-comments";
 import { destinationsOf } from "../design-model";
 import { useDesignPreview } from "../use-design";
@@ -20,27 +21,26 @@ const TRIES = 15;
 
 type Verdict = "different" | "same" | "unsure";
 
-/** The screens whose comments were sent to make this version. */
-async function askedScreens(
-  artifactId: string,
-  versionId: string,
-  pins: PlaceMark[],
-) {
+/** A pin of this version or an earlier one, and the open comments it holds. */
+export type Asked = { locator: FileLocator; ids: string[] };
+
+/** The comments that were sent to make this version. */
+async function sentComments(artifactId: string, versionId: string) {
   const { requests } = await designRequests.list(artifactId);
-  const sent = new Set(
-    requests
-      .filter((each) => each.result?.version_id === versionId)
-      .flatMap((each) => each.comments.map((one) => one.discussion_id)),
-  );
-  return new Set(
+  return requests
+    .filter((each) => each.result?.version_id === versionId)
+    .flatMap((each) => each.comments);
+}
+
+/** The screens those comments are on. */
+const screensOf = (sent: Set<string>, pins: Asked[]) =>
+  new Set(
     pins.flatMap((pin) =>
-      pin.locator.kind === "design" &&
-      pin.items?.some((item) => sent.has(item.id))
+      pin.locator.kind === "design" && pin.ids.some((id) => sent.has(id))
         ? [placeDestination(pin.locator)]
         : [],
     ),
   );
-}
 
 /** The screens of the canvas that are on the glass now. */
 const inSight = () =>
@@ -102,8 +102,8 @@ export function useChanges({
   session: HtmlPreviewSession | null;
   /** An older version is on screen: nothing is new there. */
   old: boolean;
-  /** The comments, which say what was asked about. */
-  pins: PlaceMark[] | undefined;
+  /** The open comments, which say what was asked about. */
+  pins: Asked[] | undefined;
 }): Changes | null {
   const key = `${artifactId}/${versionId}`;
   const [read, setRead] = useState<{
@@ -148,15 +148,15 @@ export function useChanges({
     if (!base || !maybe) return;
     let live = true;
     void (async () => {
-      const asked = await askedScreens(
-        artifactId,
-        versionId,
-        readPins.current,
-      ).catch(() => new Set<string>());
+      const sent = await sentComments(artifactId, versionId).then(
+        (all) => new Set(all.map((each) => each.discussion_id)),
+        () => new Set<string>(),
+      );
       const left = maybe.split("\n");
       // One at a time, behind the pictures the canvas itself asks for: those
       // asked about first, then those in sight.
       while (live && left.length) {
+        const asked = screensOf(sent, readPins.current);
         const seen = inSight();
         const found = [asked, seen]
           .map((wanted) => left.findIndex((each) => wanted.has(each)))
@@ -176,6 +176,29 @@ export function useChanges({
       live = false;
     };
   }, [artifactId, versionId, base, maybe]);
+
+  // Which comments the version answered; a reply can arrive after the version.
+  const [replied, setReplied] = useState<{ key: string; ids: string[] }>();
+  const revision = useWorkspaceChange();
+  const news = !!changes;
+  useEffect(() => {
+    if (!news) return;
+    let wanted = true;
+    sentComments(artifactId, versionId).then(
+      (all) =>
+        wanted &&
+        setReplied({
+          key,
+          ids: all
+            .filter((each) => each.reply_entry_id)
+            .map((each) => each.discussion_id),
+        }),
+      () => {},
+    );
+    return () => {
+      wanted = false;
+    };
+  }, [artifactId, versionId, key, news, revision]);
 
   const [before, setBefore] = useState(false);
   const [flash, setFlash] = useState(true);
@@ -223,6 +246,11 @@ export function useChanges({
   );
 
   if (!changes || !destinations) return null;
+  const open = new Set(pins?.flatMap((pin) => pin.ids));
+  const answered =
+    replied?.key === key
+      ? [...new Set(replied.ids)].filter((id) => open.has(id))
+      : [];
   const outcomes = changes.maybe.map((id) => verdicts[`${versionId}/${id}`]);
   return {
     changes,
@@ -236,6 +264,7 @@ export function useChanges({
     },
     session,
     by: changes.by!,
+    answered,
     before,
     setBefore,
     flash,

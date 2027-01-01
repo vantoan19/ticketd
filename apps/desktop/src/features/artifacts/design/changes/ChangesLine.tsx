@@ -1,5 +1,5 @@
 /** The line that says what the new version changed, with the ways to see it. */
-import { useContext, useRef } from "react";
+import { useContext, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { discussions } from "@/lib/api/discussions";
 import { CanvasContext } from "../canvas/canvas-context";
 import { BroughtLine } from "./BroughtLine";
 import type { Changes } from "./context";
@@ -91,13 +92,58 @@ function BeforeNow({ changes }: { changes: Changes }) {
   );
 }
 
+function Resolve({
+  changes,
+  onFailed,
+}: {
+  changes: Changes;
+  onFailed: (failed: boolean) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const count = changes.answered.length;
+  if (!count) return null;
+  const resolve = async () => {
+    setBusy(true);
+    onFailed(false);
+    try {
+      await Promise.all(
+        changes.answered.map((id) =>
+          discussions.setResolved(id, true, crypto.randomUUID()),
+        ),
+      );
+      changes.hide();
+    } catch {
+      onFailed(true);
+      setBusy(false);
+    }
+  };
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      aria-label={`Resolve ${count} ${count === 1 ? "comment" : "comments"}`}
+      disabled={busy}
+      onClick={() => void resolve()}
+    >
+      {count === 1 ? "Resolve" : `Resolve ${count}`}
+    </Button>
+  );
+}
+
 export function ChangesLine({ changes }: { changes: Changes }) {
   const comparable = changes.old && changes.different.length > 0;
+  const [failed, setFailed] = useState(false);
   return (
     <BroughtLine
       by={changes.by}
       // No count and no list before every screen is compared.
-      words={changes.compared ? changeWords(changes) : changes.changes.note}
+      words={
+        failed
+          ? "Not resolved. Try again."
+          : changes.compared
+            ? changeWords(changes)
+            : changes.changes.note
+      }
       onPoint={(resting) => {
         if (!changes.before) changes.setFlash(resting);
       }}
@@ -111,6 +157,7 @@ export function ChangesLine({ changes }: { changes: Changes }) {
       actions={
         <>
           {comparable && <BeforeNow changes={changes} />}
+          <Resolve changes={changes} onFailed={setFailed} />
           <IconButton label="Hide" onClick={changes.hide}>
             <DesktopIcon name="X" />
           </IconButton>
