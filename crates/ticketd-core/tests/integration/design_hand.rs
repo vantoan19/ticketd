@@ -614,5 +614,6 @@ fn a_send_waits_for_a_choice_that_is_open() {
 
     assert!(refused.to_string().contains("needs review"), "{refused}");
     assert_eq!(desk.current().version.id, seen);
-    assert_eq!(desk.steps().len(), 1);
+    // The edit still waits for its answer.
+    assert_eq!(hand(&desk).choices.len(), 1);
 }
