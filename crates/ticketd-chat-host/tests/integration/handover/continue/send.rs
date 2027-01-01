@@ -213,6 +213,53 @@ async fn a_restart_keeps_the_message_until_a_click() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_restart_after_a_stop_still_keeps_the_message_until_a_click() {
+    let mut h = Handoff::building().await;
+    h.f.end_turn().await;
+    let close = h.f.fake.hold_next_close();
+    let id = h.send_to_reviewer().await;
+    let host = h.f.host.clone();
+    let chat = h.f.chat.clone();
+    let stopped = tokio::spawn(async move { host.stop(&chat).await });
+    settle(&h.f.host).await;
+    let _ = close.send(());
+    stopped.await.unwrap().unwrap();
+    settle(&h.f.host).await;
+
+    h.restart();
+    h.f.host.check_handover(&h.f.chat).await.unwrap();
+    settle(&h.f.host).await;
+
+    assert!(h.row(&id).waits.is_some(), "{:?}", h.row(&id));
+    assert!(h.received().is_empty());
+    h.click(&id).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_older_queued_message_being_edited_keeps_the_handoff_waiting_and_says_why() {
+    let h = Handoff::building().await;
+    let older =
+        h.f.host
+            .send(&h.f.chat, None, "Older.", SendMode::Queue)
+            .await
+            .unwrap();
+    let id = h.send_to_reviewer().await;
+    h.f.host
+        .prepare_queue_edit(&h.f.chat, &older.id)
+        .await
+        .unwrap();
+
+    h.f.end_turn().await;
+
+    h.assert_waits(&id, HandoverWait::Refused);
+    assert!(
+        h.row(&id)
+            .refusal
+            .is_some_and(|sentence| sentence.contains("being edited"))
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_signed_out_destination_is_not_opened() {
     let h = Handoff::building().await;
     h.f.end_turn().await;

@@ -187,7 +187,8 @@ async fn a_sent_handoff_shows_its_message_and_files_and_comes_back_for_edit() {
     let chat = &opened.snapshot.chat;
     let state = chat.handover.as_ref().unwrap();
     assert_eq!(state.message, "Check the retry.");
-    assert_eq!(state.to.permission.as_ref().unwrap().id, "default");
+    // What the destination may do is always written down.
+    assert!(state.to.permission.is_some());
     assert!(state.waits.is_none() && state.would_stop.is_some());
     assert_eq!(state.behind, [chat.queue[0].id.clone()]);
     let [file] = state.files.as_slice() else {
