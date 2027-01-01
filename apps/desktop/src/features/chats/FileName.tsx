@@ -7,9 +7,12 @@ import {
   splitStepPath,
   tailLength,
 } from "@/features/chats/files";
-import { turnChangesScope, turnChangesTarget } from "./chat-file-tabs";
 import { Tooltip } from "@/components/ui/tooltip";
-import { openFileLineTarget } from "./chat-file-tabs";
+import {
+  openFileLineTarget,
+  turnChangesScope,
+  turnChangesTarget,
+} from "./chat-file-tabs";
 
 /** A path as its muted folder, cut from the start, then its name in ink. */
 export function PathText({ path, max }: { path: string; max?: number }) {
