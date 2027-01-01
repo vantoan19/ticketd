@@ -149,11 +149,12 @@ After seven days, a review moves under **Reviews older than seven days** and no 
   workspace. The connection can access private pages the connected account
   can open in that workspace.
 - **Jira and Confluence:** One Atlassian sign-in covers the sites selected at
-  Atlassian. Agents can search and read issues, pages and comments by default.
+  Atlassian. Agents can search and read issues, pages and comments, and see the
+  statuses an issue can move to, by default.
   Creating or changing an issue or page, or adding a comment, asks first.
-  Issue edits show the affected fields. Page edits show the old and new
-  passages. ticketd checks site access and reads the affected content again
-  before sending the approved edit.
+  Issue edits show the affected fields. Page edits change named blocks and show
+  the old and new text of each. ticketd checks site access and reads the affected
+  content again before sending the approved edit.
 - **Device-local credentials:** Each connector has one sign-in. Keys live in
   the operating system keychain, with a session-only fallback if Linux has no
   Secret Service. For a pasted Linear key, the connector shows the verified

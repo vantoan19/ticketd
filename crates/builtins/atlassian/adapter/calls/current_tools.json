@@ -1,0 +1,871 @@
+[
+  {
+    "name": "getAccessibleAtlassianResources",
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "atlassianUserInfo",
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "searchJiraIssuesUsingJql",
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "actionSource": {
+          "enum": ["jira_mcp_card", "model_tool_call"],
+          "type": "string"
+        },
+        "cloudId": {
+          "type": "string"
+        },
+        "fields": {
+          "items": {},
+          "type": "array"
+        },
+        "jql": {
+          "type": "string"
+        },
+        "maxResults": {
+          "type": "number"
+        },
+        "nextPageToken": {
+          "type": "string"
+        },
+        "responseContentFormat": {
+          "enum": ["markdown", "html"],
+          "type": "string"
+        },
+        "searchResultMode": {
+          "enum": ["issues", "count", "all"],
+          "type": "string"
+        },
+        "view": {
+          "enum": ["compact", "evidence", "full"],
+          "type": "string"
+        }
+      },
+      "required": ["cloudId", "jql"],
+      "type": "object"
+    }
+  },
+  {
+    "name": "getJiraIssue",
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "actionSource": {
+          "enum": ["jira_mcp_card", "model_tool_call"],
+          "type": "string"
+        },
+        "allowedValuesLimit": {
+          "maximum": 1000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "cloudId": {
+          "type": "string"
+        },
+        "editableFieldIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "expand": {
+          "type": "string"
+        },
+        "failFast": {
+          "type": "boolean"
+        },
+        "fields": {
+          "items": {},
+          "type": "array"
+        },
+        "fieldsByKeys": {
+          "type": "boolean"
+        },
+        "includeAllowedValues": {
+          "type": "boolean"
+        },
+        "includeEditableFields": {
+          "type": "boolean"
+        },
+        "issueIdOrKey": {
+          "type": "string"
+        },
+        "properties": {
+          "items": {},
+          "type": "array"
+        },
+        "responseContentFormat": {
+          "enum": ["markdown", "html"],
+          "type": "string"
+        },
+        "view": {
+          "enum": ["compact", "evidence", "full"],
+          "type": "string"
+        }
+      },
+      "required": ["cloudId", "issueIdOrKey"],
+      "type": "object"
+    }
+  },
+  {
+    "name": "listJiraIssueComments",
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cloudId": {
+          "type": "string"
+        },
+        "expand": {
+          "type": "string"
+        },
+        "issueIdOrKey": {
+          "type": "string"
+        },
+        "maxResults": {
+          "default": 100,
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "orderBy": {
+          "enum": ["created", "-created", "+created"],
+          "type": "string"
+        },
+        "reactionDetail": {
+          "default": "none",
+          "enum": ["none", "summary", "users"],
+          "type": "string"
+        },
+        "responseContentFormat": {
+          "enum": ["markdown", "html"],
+          "type": "string"
+        },
+        "startAt": {
+          "default": 0,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "view": {
+          "enum": ["compact", "evidence", "full"],
+          "type": "string"
+        }
+      },
+      "required": ["cloudId", "issueIdOrKey"],
+      "type": "object"
+    }
+  },
+  {
+    "name": "listJiraIssueTransitions",
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "actionSource": {
+          "enum": ["jira_mcp_card", "model_tool_call"],
+          "type": "string"
+        },
+        "cloudId": {
+          "type": "string"
+        },
+        "expand": {
+          "type": "string"
+        },
+        "includeUnavailableTransitions": {
+          "type": "boolean"
+        },
+        "issueIdOrKey": {
+          "type": "string"
+        },
+        "skipRemoteOnlyCondition": {
+          "type": "boolean"
+        },
+        "sortByOpsBarAndStatus": {
+          "type": "boolean"
+        },
+        "transitionId": {
+          "type": "string"
+        }
+      },
+      "required": ["cloudId", "issueIdOrKey"],
+      "type": "object"
+    }
+  },
+  {
+    "name": "searchConfluence",
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cloudId": {
+          "type": "string"
+        },
+        "cql": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "type": "string"
+        },
+        "cqlcontext": {
+          "type": "string"
+        },
+        "cursor": {
+          "type": "string"
+        },
+        "expand": {
+          "type": "string"
+        },
+        "limit": {
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": ["cloudId", "cql"],
+      "type": "object"
+    }
+  },
+  {
+    "name": "getConfluenceContent",
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "access_link": {
+          "type": "string"
+        },
+        "cloudId": {
+          "type": "string"
+        },
+        "contentId": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "type": "string"
+        },
+        "contentUrl": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "type": "string"
+        },
+        "content_format": {
+          "enum": ["html", "markdown", "url", "svg", "csv", "xml"],
+          "type": "string"
+        },
+        "detail": {
+          "enum": ["summary", "ai_summary", "outline", "full"],
+          "type": "string"
+        },
+        "draft": {
+          "type": "boolean"
+        }
+      },
+      "required": ["cloudId"],
+      "type": "object"
+    }
+  },
+  {
+    "name": "listConfluenceComments",
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "access_link": {
+          "type": "string"
+        },
+        "body-format": {
+          "enum": ["markdown", "html"],
+          "type": "string"
+        },
+        "cloudId": {
+          "type": "string"
+        },
+        "comment-type": {
+          "enum": ["footer", "inline"],
+          "type": "string"
+        },
+        "content-id": {
+          "maxLength": 19,
+          "minLength": 1,
+          "type": "string"
+        },
+        "content-type": {
+          "enum": ["page", "blogpost"],
+          "type": "string"
+        },
+        "cursor": {
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "include-replies": {
+          "type": "boolean"
+        },
+        "limit": {
+          "maximum": 250,
+          "minimum": 1,
+          "type": "number"
+        },
+        "resolution-status": {
+          "enum": ["open", "resolved"],
+          "type": "string"
+        },
+        "sort": {
+          "enum": ["created-date", "+created-date", "-created-date"],
+          "type": "string"
+        },
+        "status": {
+          "enum": ["current", "draft"],
+          "type": "string"
+        }
+      },
+      "required": ["cloudId", "content-id"],
+      "type": "object"
+    }
+  },
+  {
+    "name": "createJiraIssue",
+    "annotations": {
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "assignee": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "maxLength": 255,
+              "type": "string"
+            },
+            "name": {
+              "maxLength": 255,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "cloudId": {
+          "type": "string"
+        },
+        "contentFormat": {
+          "enum": ["markdown", "html"],
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "fields": {
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "id": {
+                "maxLength": 255,
+                "type": "string"
+              },
+              "key": {
+                "maxLength": 255,
+                "type": "string"
+              },
+              "name": {
+                "maxLength": 255,
+                "type": "string"
+              },
+              "query": {
+                "maxLength": 255,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "type": "array"
+        },
+        "issueType": {
+          "type": "string"
+        },
+        "labels": {
+          "items": {},
+          "type": "array"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "priority": {
+          "type": "string"
+        },
+        "projectKey": {
+          "type": "string"
+        },
+        "sprint": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "maxLength": 255,
+              "type": "string"
+            },
+            "name": {
+              "maxLength": 255,
+              "type": "string"
+            },
+            "state": {
+              "enum": ["active", "future"],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": ["cloudId", "projectKey", "summary", "issueType"],
+      "type": "object"
+    }
+  },
+  {
+    "name": "editJiraIssue",
+    "annotations": {
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "actionSource": {
+          "enum": ["jira_mcp_card", "model_tool_call"],
+          "type": "string"
+        },
+        "assignee": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "maxLength": 255,
+              "type": "string"
+            },
+            "name": {
+              "maxLength": 255,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "cloudId": {
+          "type": "string"
+        },
+        "contentFormat": {
+          "enum": ["markdown", "html"],
+          "type": "string"
+        },
+        "fields": {
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "id": {
+                "maxLength": 255,
+                "type": "string"
+              },
+              "key": {
+                "maxLength": 255,
+                "type": "string"
+              },
+              "name": {
+                "maxLength": 255,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "type": "array"
+        },
+        "inlineFileCollection": {
+          "items": {},
+          "type": "array"
+        },
+        "inlineFileId": {
+          "items": {},
+          "type": "array"
+        },
+        "inlineFileName": {
+          "items": {},
+          "type": "array"
+        },
+        "issueIdOrKey": {
+          "type": "string"
+        },
+        "rankAfterIssue": {
+          "type": "string"
+        },
+        "rankBeforeIssue": {
+          "type": "string"
+        },
+        "rankCustomFieldId": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "responseContentFormat": {
+          "enum": ["markdown", "html"],
+          "type": "string"
+        }
+      },
+      "required": ["cloudId", "issueIdOrKey"],
+      "type": "object"
+    }
+  },
+  {
+    "name": "transitionJiraIssue",
+    "annotations": {
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "actionSource": {
+          "enum": ["jira_mcp_card", "model_tool_call"],
+          "type": "string"
+        },
+        "assignToBacklog": {
+          "type": "boolean"
+        },
+        "board": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "cloudId": {
+          "type": "string"
+        },
+        "fields": {
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "id": {
+                "maxLength": 255,
+                "type": "string"
+              },
+              "key": {
+                "maxLength": 255,
+                "type": "string"
+              },
+              "name": {
+                "maxLength": 255,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "type": "array"
+        },
+        "historyMetadata": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "issueIdOrKey": {
+          "type": "string"
+        },
+        "sprint": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "targetStatus": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "maxLength": 255,
+              "type": "string"
+            },
+            "name": {
+              "maxLength": 255,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "transition": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "maxLength": 255,
+              "type": "string"
+            },
+            "name": {
+              "maxLength": 255,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "update": {
+          "additionalProperties": {},
+          "type": "object"
+        }
+      },
+      "required": ["cloudId", "issueIdOrKey"],
+      "type": "object"
+    }
+  },
+  {
+    "name": "createConfluenceContent",
+    "annotations": {
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "cloudId": {
+          "type": "string"
+        },
+        "contentType": {
+          "type": "string"
+        },
+        "contentWidth": {
+          "enum": ["narrow", "wide", "max"],
+          "type": "string"
+        },
+        "draft": {
+          "type": "boolean"
+        },
+        "parent": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "private": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": ["cloudId", "parent", "contentType", "title"],
+      "type": "object"
+    }
+  },
+  {
+    "name": "updateConfluenceContent",
+    "annotations": {
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "access_link": {
+          "type": "string"
+        },
+        "body": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "cloudId": {
+          "type": "string"
+        },
+        "contentId": {
+          "type": "string"
+        },
+        "contentUrl": {
+          "type": "string"
+        },
+        "contentWidth": {
+          "enum": ["narrow", "wide", "max"],
+          "type": "string"
+        },
+        "draft": {
+          "type": "boolean"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "edits": {
+          "items": {},
+          "type": "array"
+        },
+        "headerImage": {
+          "additionalProperties": false,
+          "properties": {
+            "clear": {
+              "type": "boolean"
+            },
+            "fileId": {
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+              "type": "string"
+            },
+            "position": {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "url": {
+              "maxLength": 2048,
+              "minLength": 1,
+              "pattern": "^https:\\/\\/",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "minorEdit": {
+          "type": "boolean"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "snapshotToken": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "versionMessage": {
+          "type": "string"
+        }
+      },
+      "required": ["cloudId"],
+      "type": "object"
+    }
+  },
+  {
+    "name": "addOrEditJiraIssueComment",
+    "annotations": {
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cloudId": {
+          "type": "string"
+        },
+        "commentBody": {
+          "type": "string"
+        },
+        "commentId": {
+          "type": "string"
+        },
+        "commentVisibility": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "contentFormat": {
+          "enum": ["markdown", "html"],
+          "type": "string"
+        },
+        "inlineFileCollection": {
+          "items": {},
+          "type": "array"
+        },
+        "inlineFileId": {
+          "items": {},
+          "type": "array"
+        },
+        "inlineFileName": {
+          "items": {},
+          "type": "array"
+        },
+        "issueIdOrKey": {
+          "type": "string"
+        },
+        "jsmCommentType": {
+          "enum": ["internalNote", "publicComment"],
+          "type": "string"
+        },
+        "responseContentFormat": {
+          "enum": ["markdown", "html"],
+          "type": "string"
+        }
+      },
+      "required": ["cloudId", "issueIdOrKey"],
+      "type": "object"
+    }
+  },
+  {
+    "name": "createConfluenceComment",
+    "annotations": {
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "access_link": {
+          "type": "string"
+        },
+        "body": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "cloudId": {
+          "type": "string"
+        },
+        "commentType": {
+          "enum": ["footer", "inline"],
+          "type": "string"
+        },
+        "contentId": {
+          "maxLength": 19,
+          "minLength": 1,
+          "type": "string"
+        },
+        "inlineSelection": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "parentCommentId": {
+          "maxLength": 19,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["cloudId", "body"],
+      "type": "object"
+    }
+  }
+]

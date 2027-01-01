@@ -1046,10 +1046,18 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
                     "metadata":{"type":"page"}
                 }),
                 "getAccessibleAtlassianResources" => page_sites(),
-                "getConfluenceContent" => json!({
-                    "id":"718", "title":"Plan", "version":{"number":4},
-                    "body":{"markdown":{"value":"Existing passage"}}
-                }),
+                "getConfluenceContent" => {
+                    assert_eq!(
+                        args,
+                        &json!({
+                            "cloudId":SITE, "contentId":"718", "content_format":"html", "detail":"full"
+                        })
+                    );
+                    json!({"data":{
+                        "id":"718", "title":"Plan", "spaceId":"65", "snapshotToken":"v:4",
+                        "body":{"format":"html", "value":"<p data-local-id=\"a5e1\">Existing passage</p>"}
+                    }})
+                }
                 "notion-create-pages" => {
                     service.writes.fetch_add(1, Ordering::SeqCst);
                     assert_eq!(
@@ -1078,12 +1086,14 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
                     assert_eq!(
                         args,
                         &json!({
-                            "cloudId":SITE, "pageId":"718", "version":4, "contentUpdates":[
-                                {"old":"Existing passage", "new":"New passage"}
+                            "cloudId":SITE, "contentId":"718", "snapshotToken":"v:4", "edits":[
+                                {"name":"replaceNode", "localId":"a5e1", "value":"<p>New passage</p>"}
                             ]
                         })
                     );
-                    json!({"id":"718", "version":{"number":5}, "appliedPassages":1})
+                    json!({"data":{
+                        "ok":true, "content":{"id":"718"}, "snapshot":{"token":"v:5"}
+                    }})
                 }
                 _ => panic!("unexpected tool {tool}"),
             };
@@ -2245,6 +2255,9 @@ impl RemoteConnector for PageFixture {
     fn prepare_read(&self, tool: &str, input: Input) -> Result<PreparedRead, ReadError> {
         self.adapter.prepare_read(tool, input)
     }
+    fn read_arguments(&self, tool: &str, schema: &Value, input: Input) -> Result<Input, ReadError> {
+        self.adapter.read_arguments(tool, schema, input)
+    }
     fn prepare_change(&self, tool: &str, input: Input) -> Result<PreparedChange, ReadError> {
         self.adapter.prepare_change(tool, input)
     }
@@ -2286,7 +2299,6 @@ fn page_tools(provider: PluginConnectorId) -> Vec<ToolShape> {
         output: None,
     };
     let string = json!({"type":"string"});
-    let page = json!({"cloudId":string,"pageId":string});
     match provider {
         PluginConnectorId::Notion => vec![
             tool(
@@ -2318,29 +2330,23 @@ fn page_tools(provider: PluginConnectorId) -> Vec<ToolShape> {
                 ],
             ),
         ],
-        PluginConnectorId::Atlassian => vec![
-            tool(
-                "getAccessibleAtlassianResources",
-                ToolKind::Read,
-                json!({}),
-                &[],
-            ),
-            tool(
-                "getConfluenceContent",
-                ToolKind::Read,
-                page,
-                &["cloudId", "pageId"],
-            ),
-            tool(
-                "updateConfluenceContent",
-                ToolKind::Change,
-                json!({
-                    "cloudId":string, "pageId":string, "version":{"type":"integer"},
-                    "contentUpdates":{"type":"array","items":{"type":"object","properties":{"old":string,"new":string}}}
-                }),
-                &["cloudId", "pageId", "version", "contentUpdates"],
-            ),
-        ],
+        PluginConnectorId::Atlassian => super::setup_fixture::atlassian_tools(&[
+            "getAccessibleAtlassianResources",
+            "getConfluenceContent",
+            "updateConfluenceContent",
+        ])
+        .into_iter()
+        .map(|mut tool| ToolShape {
+            name: tool["name"].as_str().unwrap().into(),
+            kind: if tool["annotations"]["readOnlyHint"] == true {
+                ToolKind::Read
+            } else {
+                ToolKind::Change
+            },
+            input: tool["inputSchema"].take(),
+            output: None,
+        })
+        .collect(),
         _ => unreachable!(),
     }
 }
@@ -2624,7 +2630,8 @@ async fn valid_built_in_page_changes_send_the_provider_arguments() {
             "atlassian",
             "updateConfluenceContent",
             json!({
-                "cloudId": SITE, "pageId": "718", "version": 4, "passages": passages,
+                "cloudId": SITE, "pageId": "718", "snapshot": "v:4",
+                "blocks": [{"id": "a5e1", "html": "<p>New passage</p>"}],
             }),
         ),
     ] {

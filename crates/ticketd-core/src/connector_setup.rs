@@ -972,6 +972,25 @@ fn seed_connector_tools(
     Ok(())
 }
 
+/// Whether a tool's schema names every field of these requests and accepts each of them.
+pub fn accepts_requests(schema: &serde_json::Value, requests: &[serde_json::Value]) -> bool {
+    let Some(properties) = schema
+        .get("properties")
+        .and_then(serde_json::Value::as_object)
+    else {
+        return false;
+    };
+    let Ok(validator) = jsonschema::validator_for(schema) else {
+        return false;
+    };
+    requests.iter().all(|request| {
+        request
+            .as_object()
+            .is_some_and(|fields| fields.keys().all(|field| properties.contains_key(field)))
+            && validator.is_valid(request)
+    })
+}
+
 fn connector_workspace_path(db: &rusqlite::Connection) -> Result<PathBuf, Error> {
     let path = db.path().ok_or(ConnectorFailure::Damaged)?;
     crate::workspace_lock::resolve(std::path::Path::new(path))
