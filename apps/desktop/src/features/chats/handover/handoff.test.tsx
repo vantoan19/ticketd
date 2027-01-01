@@ -36,6 +36,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
+const BUILDER = { id: "mock-builder", name: "Builder", handle: "builder" };
 const WORDS = "Check the retry for duplicate charges.";
 
 /** A Chat on screen, with a Turn at work when `working`. */
@@ -57,10 +58,10 @@ async function open({
           send: ordinary,
           sendHandover,
           agents: async () => ({
-            choices: [
-              { id: "mock-builder", name: "Builder", handle: "builder" },
-            ],
+            choices: [BUILDER],
             inputs: [],
+            // The Agent who answers here, whom a handoff leaves.
+            answering: BUILDER,
           }),
         }}
       >
