@@ -81,11 +81,19 @@ async function open({
   const box = () => screen.getByRole<HTMLTextAreaElement>("textbox");
   /** Through the recipient menu, as a person would. */
   const pickReviewer = async () => {
+    await screen.findByRole("button", { name: /Choose an Agent/ });
+    // A Chat that is still arriving takes the cursor, which closes a menu.
+    await waitFor(async () => {
+      if (!screen.queryByRole("menu"))
+        await user.click(
+          screen.getByRole("button", { name: /Choose an Agent/ }),
+        );
+      expect(screen.getByRole("menu").textContent).toContain(
+        "Hand off to Agent",
+      );
+    });
     await user.click(
-      await screen.findByRole("button", { name: /Choose an Agent/ }),
-    );
-    await user.click(
-      await screen.findByRole("menuitem", { name: /Hand off to Agent/ }),
+      screen.getByRole("menuitem", { name: /Hand off to Agent/ }),
     );
     await user.click(
       await screen.findByRole("menuitem", { name: /^Reviewer/ }),
