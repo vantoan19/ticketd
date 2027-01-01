@@ -313,8 +313,11 @@
  * step of the type scale and scaled, as titles are. Its width is in canvas units.
  */
 .design-note {
-  --note-scale: var(--k);
+  /* Never larger than the words fit into the note's box at (arrange.ts). */
+  --note-scale: min(var(--k), var(--note-fit));
   width: calc(100% / var(--note-scale));
+  max-height: calc(var(--note-box) / var(--note-scale));
+  overflow: hidden;
   padding: 12px 14px;
   border-radius: var(--radius);
   background: var(--face-yellow);
@@ -338,7 +341,10 @@
 }
 /* From far away a note is a small picture, like the screens. */
 .design-canvas[data-small] .design-note {
-  --note-scale: 2.77;
+  --note-scale: min(2.77, var(--note-fit));
+}
+.design-note[data-blank] {
+  color: transparent;
 }
 .design-left-out {
   min-height: 0;
