@@ -33,13 +33,18 @@ export function NewAttemptViewer({
       <PaneHeader
         title={attempt.title}
         titleLevel={2}
-        {...(design && canvas.all && {
-          titleControl: (title: string) => (
-            <button type="button" className="design-title truncate" onClick={canvas.all}>
-              {title}
-            </button>
-          ),
-        })}
+        {...(design &&
+          canvas.all && {
+            titleControl: (title: string) => (
+              <button
+                type="button"
+                className="design-title truncate"
+                onClick={canvas.all}
+              >
+                {title}
+              </button>
+            ),
+          })}
         actions={design ? canvas.actions : undefined}
         {...(narrow
           ? {

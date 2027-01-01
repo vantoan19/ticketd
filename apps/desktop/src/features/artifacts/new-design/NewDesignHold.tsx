@@ -47,7 +47,11 @@ export function NewDesignHold({
   return <Hold chatId={chatId} screens={found.screens} fallback={fallback} />;
 }
 
-function Hold({ chatId, screens, fallback }: {
+function Hold({
+  chatId,
+  screens,
+  fallback,
+}: {
   chatId: string;
   screens: number;
   fallback: ReactNode;

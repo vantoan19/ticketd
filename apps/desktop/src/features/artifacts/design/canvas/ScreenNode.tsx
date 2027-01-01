@@ -25,10 +25,7 @@ import type { PlaceMarks } from "../../preview-discussion";
 import type { DesignTextEdit, DesignValueEdit } from "@/lib/api/design-hand";
 import { CommentSurface, type Target } from "../CommentSurface";
 import { DesignPins } from "../DesignPins";
-import {
-  type Destination,
-  type FrameState,
-} from "../design-model";
+import { type Destination, type FrameState } from "../design-model";
 import { LivePage } from "./LivePage";
 import { ScreenMissing } from "./Missing";
 import { ScreenWords } from "../hand/ScreenWords";
@@ -104,7 +101,9 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
   const work = useContext(WorkContext);
   const changing =
     !savedOnly &&
-    !!work?.jobs.some((job) => busy(phaseOf(job)) && job.screens.includes(item.id)) &&
+    !!work?.jobs.some(
+      (job) => busy(phaseOf(job)) && job.screens.includes(item.id),
+    ) &&
     !data.handed;
   const canvas = useContext(CanvasContext)!;
   const inPane = !!useContext(PicturePaneContext);
@@ -259,12 +258,20 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
         className="design-screen-page"
         data-frame={ready ? undefined : state}
         data-dark-paper={paper ? "" : undefined}
-        style={paper ? ({ "--picture-paper": paper } as CSSProperties) : undefined}
+        style={
+          paper ? ({ "--picture-paper": paper } as CSSProperties) : undefined
+        }
       >
         {url && (
-          <img src={url} alt="" draggable={false} onLoad={(event) => {
-            if (ground?.url !== url) setGround({ url, dark: darkPaper(event.currentTarget) });
-          }} />
+          <img
+            src={url}
+            alt=""
+            draggable={false}
+            onLoad={(event) => {
+              if (ground?.url !== url)
+                setGround({ url, dark: darkPaper(event.currentTarget) });
+            }}
+          />
         )}
         {/* A live page stands on the paper by itself. */}
         {!url && !(outdated && data.live) && (
@@ -313,7 +320,6 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
             session={liveSession}
             item={item}
             onFrame={setFrame}
-            requirePreview={data.handed || !data.source}
           />
         )}
         {changing && <i className="design-screen-sheen" aria-hidden="true" />}

@@ -147,7 +147,9 @@ export function AttemptStage({
       {(calm || (detail.value && !design)) &&
         (!view && !besideChat && attempt.artifact_type === "design" && calm ? (
           <NewDesignHold chatId={attempt.chat_id} fallback={strip} />
-        ) : strip)}
+        ) : (
+          strip
+        ))}
       {failure && <FailureAlert size="compact" failure={failure} />}
       {detail.failure && !detail.value ? (
         <FailureState failure={detail.failure} onRetry={detail.retry} />

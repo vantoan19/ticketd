@@ -40,7 +40,8 @@ export function FieldSlot() {
   // One field, moved between the canvas and the conversation with all it holds.
   const discussion = useContext(PreviewDiscussionContext);
   const place = discussion?.fieldPlace ?? null;
-  const moving = comments && discussion?.marks?.relocating ? discussion.marks : null;
+  const moving =
+    comments && discussion?.marks?.relocating ? discussion.marks : null;
   const [host] = useState(() => {
     const element = document.createElement("div");
     element.className = "design-field-host";
@@ -132,11 +133,19 @@ export function FieldSlot() {
   );
   const line = [
     moving && (
-      <FieldLine wrap actions={
-        <Button type="button" variant="ghost" size="compact" onClick={moving.cancel}>
-          Cancel
-        </Button>
-      }>
+      <FieldLine
+        wrap
+        actions={
+          <Button
+            type="button"
+            variant="ghost"
+            size="compact"
+            onClick={moving.cancel}
+          >
+            Cancel
+          </Button>
+        }
+      >
         Select a spot on this version. Esc cancels.
       </FieldLine>
     ),

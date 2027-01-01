@@ -140,7 +140,7 @@
 .design-screen-page > :is(img, .design-page) {
   transition: opacity var(--dur-4) var(--ease-out);
 }
-.design-screen[data-busy] .design-screen-page > :is(img, .design-page) {
+.design-screen[data-busy] .design-screen-page > :is(img, .design-page[data-drawn]) {
   opacity: 0.5;
 }
 /* The sheen that runs over it: a wider box that slides, clipped to the page. */
@@ -602,8 +602,10 @@
   .design-screen-count {
   display: none;
 }
-.artifact-tab .design-canvas[data-small]:not([data-open])
-  .design-screen-name:not([data-numbered]) + .design-screen-end
+.artifact-tab
+  .design-canvas[data-small]:not([data-open])
+  .design-screen-name:not([data-numbered])
+  + .design-screen-end
   .design-screen-count {
   display: inline-flex;
 }

@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 import { keepPreviewAlive } from "@/features/attachments/html-preview-session";
 import { useOnWorkspaceChange } from "@/lib/workspace-change";
 import { artifactAttempts } from "@/lib/api/artifact-attempts";

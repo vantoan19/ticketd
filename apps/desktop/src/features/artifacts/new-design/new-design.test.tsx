@@ -174,117 +174,126 @@ test.each([
 test.each(["writing", "library", "stopped beside Chat"] as const)(
   "A New Design has the appropriate canvas and notice in %s",
   async (where) => {
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    },
-  );
-  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1000);
-  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(700);
-  const at = (hash: string) => ({ file: "index.html", query: "", hash });
-  const design = {
-    screens: ["Gift card", "Delivery"].map((title) => ({
-      id: title,
-      title,
-      width: 340,
-      height: 648,
-      destination: at(title),
-      page: "",
-      position: null,
-    })),
-    states: [],
-    flows: [],
-    pages: [],
-    sections: [],
-    notes: [],
-    controls: [],
-    omitted: [],
-  };
-  mockIPC((command) => {
-    if (command === "design_new")
-      return where !== "writing" ? stopped : { ...started, asked: true, attempt_id: "try-1" };
-    if (command === "artifact_attempt")
-      return {
-        id: "try-1",
-        artifact_id: null,
-        title: "Gift cards",
-        artifact_type: "design",
-        number: 1,
-        starting_version_id: null,
-        state: where === "writing" ? "writing" : "unfinished",
-        reason: where === "writing" ? null : "stopped",
-        error: null,
-        error_code: null,
-        note: null,
-        started_at: "2027-01-01T10:00:00Z",
-        last_activity_at: "2027-01-01T10:00:05Z",
-        planned: 2,
-        done: 0,
-        unit: null,
-        version_id: null,
-        agent: "Codex",
-        chat_id: "chat-1",
-        chat: null,
-        missing: ["Gift card", "Delivery"],
-        parts: [],
-        files: [],
-        design,
-      };
-    return command === "agents_list" ? [] : null;
-  });
-  const client = {
-    openChat: async () => ({
-      cursor: 0,
-      chat: {
-        id: "chat-1",
-        activity: where === "writing" ? "working" : "idle",
-        harness: { id: "codex", name: "Codex" },
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
       },
-      items: [],
-    }),
-    subscribe: () => () => {},
-  };
-  render(
-    <TestReads>
-      <ChatClientContext value={client as unknown as ChatClient}>
-        {where === "library" ? <FromLibrary /> : <NewDesignStage
-          chatId="chat-1"
-          onTitle={() => {}}
-          onSaved={() => {}}
-          onDiscarded={() => {}}
-        />}
-      </ChatClientContext>
-    </TestReads>,
-  );
-  if (where === "library") {
-    await screen.findByRole("button", { name: "Continue" });
-    expect(screen.queryByText("v1 wasn’t finished")).toBeNull();
-    expect(screen.getByText("Stopped after 2 screens")).toBeVisible();
-    await waitFor(() =>
-      expect(document.querySelector(".design-slash")?.closest("header"))
-        .toContainElement(screen.getByRole("heading", { name: "Gift cards" })),
     );
-  } else if (where === "stopped beside Chat") {
-    expect(await screen.findByText("Unfinished")).toBeVisible();
-    await waitFor(() => {
-      const overview = document.querySelector(".design-viewer");
-      expect(overview?.querySelectorAll("[data-screen]")).toHaveLength(2);
-      expect(overview).not.toHaveAttribute("data-here");
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1000);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(700);
+    const at = (hash: string) => ({ file: "index.html", query: "", hash });
+    const design = {
+      screens: ["Gift card", "Delivery"].map((title) => ({
+        id: title,
+        title,
+        width: 340,
+        height: 648,
+        destination: at(title),
+        page: "",
+        position: null,
+      })),
+      states: [],
+      flows: [],
+      pages: [],
+      sections: [],
+      notes: [],
+      controls: [],
+      omitted: [],
+    };
+    mockIPC((command) => {
+      if (command === "design_new")
+        return where !== "writing"
+          ? stopped
+          : { ...started, asked: true, attempt_id: "try-1" };
+      if (command === "artifact_attempt")
+        return {
+          id: "try-1",
+          artifact_id: null,
+          title: "Gift cards",
+          artifact_type: "design",
+          number: 1,
+          starting_version_id: null,
+          state: where === "writing" ? "writing" : "unfinished",
+          reason: where === "writing" ? null : "stopped",
+          error: null,
+          error_code: null,
+          note: null,
+          started_at: "2027-01-01T10:00:00Z",
+          last_activity_at: "2027-01-01T10:00:05Z",
+          planned: 2,
+          done: 0,
+          unit: null,
+          version_id: null,
+          agent: "Codex",
+          chat_id: "chat-1",
+          chat: null,
+          missing: ["Gift card", "Delivery"],
+          parts: [],
+          files: [],
+          design,
+        };
+      return command === "agents_list" ? [] : null;
     });
-  } else {
-    await waitFor(() =>
-      expect(
-        screen.getAllByRole("img", { name: "Codex is working on this screen" }),
-      ).toHaveLength(1),
+    const client = {
+      openChat: async () => ({
+        cursor: 0,
+        chat: {
+          id: "chat-1",
+          activity: where === "writing" ? "working" : "idle",
+          harness: { id: "codex", name: "Codex" },
+        },
+        items: [],
+      }),
+      subscribe: () => () => {},
+    };
+    render(
+      <TestReads>
+        <ChatClientContext value={client as unknown as ChatClient}>
+          {where === "library" ? (
+            <FromLibrary />
+          ) : (
+            <NewDesignStage
+              chatId="chat-1"
+              onTitle={() => {}}
+              onSaved={() => {}}
+              onDiscarded={() => {}}
+            />
+          )}
+        </ChatClientContext>
+      </TestReads>,
     );
-  }
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-});
-
+    if (where === "library") {
+      await screen.findByRole("button", { name: "Continue" });
+      expect(screen.queryByText("v1 wasn’t finished")).toBeNull();
+      expect(screen.getByText("Stopped after 2 screens")).toBeVisible();
+      await waitFor(() =>
+        expect(
+          document.querySelector(".design-slash")?.closest("header"),
+        ).toContainElement(screen.getByRole("heading", { name: "Gift cards" })),
+      );
+    } else if (where === "stopped beside Chat") {
+      expect(await screen.findByText("Unfinished")).toBeVisible();
+      await waitFor(() => {
+        const overview = document.querySelector(".design-viewer");
+        expect(overview?.querySelectorAll("[data-screen]")).toHaveLength(2);
+        expect(overview).not.toHaveAttribute("data-here");
+      });
+    } else {
+      await waitFor(() =>
+        expect(
+          screen.getAllByRole("img", {
+            name: "Codex is working on this screen",
+          }),
+        ).toHaveLength(1),
+      );
+    }
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  },
+);
 
 function FromLibrary() {
   const detail = useRead(artifactAttemptRead, "try-1");

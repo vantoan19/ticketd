@@ -10,7 +10,11 @@ export type { ScreenSource };
 export type PictureSource = VersionPictures;
 
 /** What stands for one screen, and whether its page runs when it is near. */
-export type ScreenPicture = { source: ScreenSource | null; runs: boolean };
+export type ScreenPicture = {
+  source: ScreenSource | null;
+  runs: boolean;
+  earlier?: ScreenSource;
+};
 
 /**
  * The picture of one screen at one width, or none while `width` is null. A new
@@ -30,7 +34,10 @@ export function useScreenPicture(
     width ? source : null,
     of,
   );
-  const [decoded, setDecoded] = useState<{ url: string; unfinished: boolean } | null>(null);
+  const [decoded, setDecoded] = useState<{
+    url: string;
+    unfinished: boolean;
+  } | null>(null);
   const before = useDesignPicture(
     width && !url && !decoded ? earlier : null,
     of,
@@ -53,7 +60,10 @@ export function useScreenPicture(
   const gone = missing && !earlier && (unavailable || !!source?.stored);
   if ((!width || gone) && decoded !== null) setDecoded(null);
   return {
-    url: width && !(savedOnly && decoded?.unfinished) ? (decoded?.url ?? null) : null,
+    url:
+      width && !(savedOnly && decoded?.unfinished)
+        ? (decoded?.url ?? null)
+        : null,
     unavailable,
     why,
     warning,

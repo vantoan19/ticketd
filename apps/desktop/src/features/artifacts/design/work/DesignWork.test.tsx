@@ -26,11 +26,20 @@ function ReviewableDesign({ solo }: { solo?: string | undefined }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" onClick={() => setOpen(!open)}>Versions</button>
+      <button type="button" onClick={() => setOpen(!open)}>
+        Versions
+      </button>
       {canvas.state}
       <CanvasHeaderContext.Provider value={canvas.header}>
-        <TimeLineContext.Provider value={{ open, close: () => setOpen(false), setPlace: () => {} }}>
-          <DesignViewer artifactId="a" versionId="v" member="index.html" solo={solo} />
+        <TimeLineContext.Provider
+          value={{ open, close: () => setOpen(false), setPlace: () => {} }}
+        >
+          <DesignViewer
+            artifactId="a"
+            versionId="v"
+            member="index.html"
+            solo={solo}
+          />
         </TimeLineContext.Provider>
       </CanvasHeaderContext.Provider>
     </>
@@ -276,27 +285,36 @@ describe("following an Agent on the canvas", () => {
   it.each([
     [24, "rgb(24, 24, 24)"],
     [242, ""],
-  ])("uses a pictured screen's own ground when a working screen has a corner of %i", async (channel, paper) => {
-    const drawImage = vi.fn();
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-      drawImage,
-      getImageData: () => ({ data: new Uint8ClampedArray([channel, channel, channel, 255]) }),
-    } as unknown as CanvasRenderingContext2D);
-    backend([job()], null, [], false, false, () => ({
-      status: "ready",
-      url: "data:image/png;base64,c2F2ZWQ=",
-    }));
-    open(chats().client);
+  ])(
+    "uses a pictured screen's own ground when a working screen has a corner of %i",
+    async (channel, paper) => {
+      const drawImage = vi.fn();
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+        drawImage,
+        getImageData: () => ({
+          data: new Uint8ClampedArray([channel, channel, channel, 255]),
+        }),
+      } as unknown as CanvasRenderingContext2D);
+      backend([job()], null, [], false, false, () => ({
+        status: "ready",
+        url: "data:image/png;base64,c2F2ZWQ=",
+      }));
+      open(chats().client);
 
-    const image = await waitFor(() => {
-      const pictured = document.querySelector<HTMLImageElement>('[data-busy] .design-screen-page > img');
-      expect(pictured).toBeInTheDocument();
-      return pictured!;
-    });
-    fireEvent.load(image);
-    expect(drawImage).toHaveBeenCalledOnce();
-    expect(image.parentElement?.style.getPropertyValue("--picture-paper")).toBe(paper);
-  });
+      const image = await waitFor(() => {
+        const pictured = document.querySelector<HTMLImageElement>(
+          "[data-busy] .design-screen-page > img",
+        );
+        expect(pictured).toBeInTheDocument();
+        return pictured!;
+      });
+      fireEvent.load(image);
+      expect(drawImage).toHaveBeenCalledOnce();
+      expect(
+        image.parentElement?.style.getPropertyValue("--picture-paper"),
+      ).toBe(paper);
+    },
+  );
 
   it("says that a screen this version does not have yet is drawn", async () => {
     const later = { ...design.screens[0]!, id: "later", title: "Pay later" };
@@ -344,11 +362,16 @@ describe("following an Agent on the canvas", () => {
     "shows a screen that was changed and not saved as %s",
     async (_, status, png) => {
       backend(
-        [job({
-          attempt_id: "attempt",
-          handed: ["payment"],
-          ...(status === "stopped" && { state: "stopped", turn_state: "interrupted" }),
-        })],
+        [
+          job({
+            attempt_id: "attempt",
+            handed: ["payment"],
+            ...(status === "stopped" && {
+              state: "stopped",
+              turn_state: "interrupted",
+            }),
+          }),
+        ],
         {
           id: "attempt",
           artifact_id: "a",
@@ -407,7 +430,9 @@ describe("following an Agent on the canvas", () => {
       open(client);
 
       const image = () =>
-        document.querySelector('[data-screen="payment"] img')?.getAttribute("src");
+        document
+          .querySelector('[data-screen="payment"] img')
+          ?.getAttribute("src");
       await waitFor(() => expect(image()).toBe(`data:image/png;base64,${png}`));
       if (status === "stopped") {
         expect(screen.getByText("Unfinished")).toBeVisible();
@@ -449,7 +474,9 @@ describe("following an Agent on the canvas", () => {
         missing: [],
         version_id: null,
         chat: null,
-        parts: [{ screen: design.screens[0], delivered: true, files: ["index.html"] }],
+        parts: [
+          { screen: design.screens[0], delivered: true, files: ["index.html"] },
+        ],
         files: [],
         design,
       },
@@ -460,11 +487,15 @@ describe("following an Agent on the canvas", () => {
     );
     open(chats().client);
 
-    const frame = await screen.findByLabelText("Payment", { selector: "iframe" });
+    const frame = await screen.findByLabelText("Payment", {
+      selector: "iframe",
+    });
     fireEvent.load(frame);
     await act(async () => {
       await new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
       );
     });
     expect(frame).not.toHaveAttribute("data-drawn");
@@ -722,23 +753,28 @@ describe("following an Agent on the canvas", () => {
   it.each([
     [[], "Your comments are still here and the Design is unchanged."],
     [["payment"], "Your comments are still here. What it made is kept."],
-  ])("sends the same request again after a failure with %j handed over", async (handed, explanation) => {
-    const { sent } = backend([
-      job({ state: "unanswered", turn_state: "failed", handed }),
-    ]);
-    const { client } = chats({ activity: "failed" });
-    open(client);
+  ])(
+    "sends the same request again after a failure with %j handed over",
+    async (handed, explanation) => {
+      const { sent } = backend([
+        job({ state: "unanswered", turn_state: "failed", handed }),
+      ]);
+      const { client } = chats({ activity: "failed" });
+      open(client);
 
-    expect(await screen.findByText("Couldn’t finish Payment")).toBeDefined();
-    expect(screen.getByText(`Codex stopped with an error. ${explanation}`)).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toMatchObject({
-      chat_id: "chat",
-      again: "request",
-      version_id: "v",
-    });
-  });
+      expect(await screen.findByText("Couldn’t finish Payment")).toBeDefined();
+      expect(
+        screen.getByText(`Codex stopped with an error. ${explanation}`),
+      ).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(sent).toHaveLength(1));
+      expect(sent[0]).toMatchObject({
+        chat_id: "chat",
+        again: "request",
+        version_id: "v",
+      });
+    },
+  );
 
   it("gives the comments of a request without a result back to the field", async () => {
     const { sent } = backend(

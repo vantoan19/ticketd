@@ -61,7 +61,8 @@ test("a screen that arrives waits for a preview that holds it", async () => {
 test("reopens an ended attempt preview even when the delivered files are unchanged", async () => {
   let opened = 0;
   mockIPC((command) => {
-    if (command === "open_artifact_attempt_preview") return session(String(++opened));
+    if (command === "open_artifact_attempt_preview")
+      return session(String(++opened));
     if (command === "renew_html_preview") return false;
     return null;
   });

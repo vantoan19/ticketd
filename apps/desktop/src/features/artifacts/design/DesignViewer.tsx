@@ -407,7 +407,8 @@ function Viewed({
       </>
     );
   const shown = listed
-    ? ((!timeLineOpen && hand.design) || (status as { design: ArtifactDesign }).design)
+    ? (!timeLineOpen && hand.design) ||
+      (status as { design: ArtifactDesign }).design
     : soloDesign;
   if (!shown)
     return (

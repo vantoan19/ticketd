@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { useHtmlPreviewBridge } from "@/features/attachments/html-preview-bridge";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
 import { frameSource, type Destination } from "../design-model";
@@ -10,22 +16,23 @@ export function LivePage({
   label = item.title,
   style,
   onFrame,
-  requirePreview = false,
 }: {
   session: HtmlPreviewSession;
   item: Destination;
   label?: string;
   style?: CSSProperties;
   onFrame?: (frame: HTMLIFrameElement | null) => void;
-  requirePreview?: boolean;
 }) {
   const [source] = useState(() => frameSource(session, item.location));
   const [drawn, setDrawn] = useState(false);
   const frame = useRef<HTMLIFrameElement | null>(null);
-  const setFrame = useCallback((node: HTMLIFrameElement | null) => {
-    frame.current = node;
-    onFrame?.(node);
-  }, [onFrame]);
+  const setFrame = useCallback(
+    (node: HTMLIFrameElement | null) => {
+      frame.current = node;
+      onFrame?.(node);
+    },
+    [onFrame],
+  );
   const pending = useRef(0);
   const show = () => {
     cancelAnimationFrame(pending.current);
@@ -34,7 +41,7 @@ export function LivePage({
       pending.current = requestAnimationFrame(() => setDrawn(true));
     });
   };
-  useHtmlPreviewBridge(requirePreview ? session : null, frame, {
+  useHtmlPreviewBridge(session, frame, {
     onDestination: show,
     onPageFailure: () => {
       cancelAnimationFrame(pending.current);
@@ -57,7 +64,6 @@ export function LivePage({
       tabIndex={-1}
       aria-hidden="true"
       inert
-      onLoad={requirePreview ? undefined : show}
     />
   );
 }

@@ -19,6 +19,7 @@ export function PlayFrame({
   destination,
   scale,
   command,
+  unfinished,
   onReached,
   onEscape,
   cover,
@@ -27,6 +28,7 @@ export function PlayFrame({
   destination: Destination;
   scale: number;
   command: number;
+  unfinished: boolean;
   onReached: (reached: { path: string; query: string; hash: string }) => void;
   onEscape: () => void;
   /** Stands over the page until it has drawn, at the start and at each step. */
@@ -51,14 +53,18 @@ export function PlayFrame({
   };
   useEffect(() => () => cancelAnimationFrame(pending.current), []);
   useEffect(() => {
-    if (!covered) return;
+    if (!covered || unfinished) return;
     const timer = setTimeout(() => setCovered(false), COVERED_MS);
     return () => clearTimeout(timer);
-  }, [covered, step]);
+  }, [covered, step, unfinished]);
   const bridge = useHtmlPreviewBridge(session, frame, {
     onDestination: (reached) => {
       drawn();
       onReached(reached);
+    },
+    onPageFailure: () => {
+      cancelAnimationFrame(pending.current);
+      setCovered(true);
     },
     onEscape,
   });
@@ -81,7 +87,7 @@ export function PlayFrame({
         aria-label={destination.title}
         sandbox="allow-scripts allow-same-origin allow-forms allow-modals"
         referrerPolicy="no-referrer"
-        onLoad={drawn}
+        onLoad={unfinished ? undefined : drawn}
       />
       {covered && <span className="design-play-cover">{cover}</span>}
     </span>

@@ -45,7 +45,10 @@ export function useUnfinished(base: ArtifactDesign): Unfinished | null {
         ]),
     );
   }, [current]);
-  const { session, screens, keyOf } = useAttemptPreview(current?.id ?? "", delivered);
+  const { session, screens, keyOf } = useAttemptPreview(
+    current?.id ?? "",
+    delivered,
+  );
   const design = current?.design;
   return useMemo(() => {
     if (!current || !design) return null;

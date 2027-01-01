@@ -24,7 +24,10 @@ import { useWrote } from "@/lib/workspace-reads";
 import { CanvasNotice, CanvasPanel } from "../design/canvas/floats";
 import { ProposalContext, type Proposal } from "../design/canvas/proposal";
 import { LivePage } from "../design/canvas/LivePage";
-import { useScreenPicture, type ScreenSource } from "../design/canvas/use-screen-picture";
+import {
+  useScreenPicture,
+  type ScreenSource,
+} from "../design/canvas/use-screen-picture";
 import { destinationsOf } from "../design/design-model";
 import { useDesignPreview } from "../design/use-design";
 import { useAttemptPreview } from "./use-attempt-preview";
@@ -168,9 +171,13 @@ export function NewerDesign({
               design: detail.design!,
               session: work.session,
               source: (id) => {
-                const screen = detail.design?.states.find((state) => state.id === id)?.screen ?? id;
+                const screen =
+                  detail.design?.states.find((state) => state.id === id)
+                    ?.screen ?? id;
                 const files = contents.get(screen);
-                return files === undefined ? null : { attemptId: detail.id, contents: files };
+                return files === undefined
+                  ? null
+                  : { attemptId: detail.id, contents: files };
               },
             }}
             current={current}
@@ -229,6 +236,11 @@ export function NewerDesign({
                     : null,
               // One put together from both is nobody's picture.
               runs: !side,
+              earlier: {
+                artifactId: view.id,
+                versionId: view.current_version_id,
+                stored: true,
+              },
             };
           },
           screen: combined.choices.find((each) => each.screens.length)
@@ -363,12 +375,25 @@ function Pictures({
   const saved = { artifactId: view.id, versionId: view.current_version_id };
   const theirs: Shown | null =
     preview.state === "open" && preview.status.status === "ready"
-      ? { design: preview.status.design, session: preview.session, source: () => saved }
+      ? {
+          design: preview.status.design,
+          session: preview.session,
+          source: () => saved,
+        }
       : null;
   return (
     <div className="combine-pictures">
       <Picture label={names[0]} shown={theirs} screen={screen} />
-      <Picture label={names[1]} shown={yours} screen={screen} earlier={theirs?.design && destinationsOf(theirs.design).has(screen) ? saved : null} />
+      <Picture
+        label={names[1]}
+        shown={yours}
+        screen={screen}
+        earlier={
+          theirs?.design && destinationsOf(theirs.design).has(screen)
+            ? saved
+            : null
+        }
+      />
     </div>
   );
 }
@@ -402,14 +427,17 @@ function Picture({
             : PICTURE_HEIGHT,
         }}
       >
-        {url ? <img src={url} alt="" /> : item && <span>Preview unavailable</span>}
+        {url ? (
+          <img src={url} alt="" />
+        ) : (
+          item && <span>Preview unavailable</span>
+        )}
         {item && shown.session ? (
           <LivePage
             key={shown.session.token}
             label={`${label}: ${item.title}`}
             session={shown.session}
             item={item}
-            requirePreview
             style={{
               width: item.screen.width,
               height: item.screen.height,
