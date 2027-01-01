@@ -725,8 +725,12 @@ export function ChatsView({
   const narrow = useNarrowPane(workspaceRef, STACK_MIN_WIDTH);
   const [inspecting, setInspecting] = useState(false);
   const effectiveInspecting = open?.kind === "chat" && inspecting;
+  const externalBeside = Boolean(beside && open?.kind !== "chat");
   const newDesignDraft =
-    open?.kind === "new" && open.start && "design" in open.start;
+    !externalBeside &&
+    open?.kind === "new" &&
+    open.start &&
+    "design" in open.start;
   const shouldAutoCollapse = effectiveInspecting || newDesignDraft;
   const { connect: connectDraftLayout, width: draftLayoutWidth } =
     useContainerWidth();
@@ -744,7 +748,6 @@ export function ChatsView({
     ? (inspectCollapseOverride ?? true)
     : listCollapsed;
   const single = narrow || expanded;
-  const externalBeside = Boolean(beside && open?.kind !== "chat");
   const rail = !single && !externalBeside && effectiveCollapsed;
   const split = !single && !rail && !externalBeside;
   const listPanel = usePanelRef();

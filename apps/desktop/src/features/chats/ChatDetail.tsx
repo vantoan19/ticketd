@@ -3527,14 +3527,48 @@ export const ChatDetail = memo(function ChatDetail({
     remainingMainWidth(layoutWidth, true, panelWidth, 0, minMainWidth) <
     minMainWidth;
   const narrowNewDesign = tabsAvailable && newDesignSelected && fitsOnePane;
-  const [showNarrowDesign, setShowNarrowDesign] = useState(false);
-  if (!narrowNewDesign && showNarrowDesign) setShowNarrowDesign(false);
+  const { snapshot, error, retry, history, loadEarlier } = useChat(id, visible);
+  const items = snapshot?.items;
+  const rawPendingRequests = useMemo(() => {
+    if (!items) return EMPTY_REQUESTS;
+    const filtered = items.filter(
+      (item): item is PendingRequest =>
+        item.kind === "request" && item.state === "pending",
+    );
+    return filtered.length === 0 ? EMPTY_REQUESTS : filtered;
+  }, [items]);
+  const [stablePendingRequests, setStablePendingRequests] =
+    useState<PendingRequest[]>(EMPTY_REQUESTS);
+  const pendingRequests = sameRequests(
+    stablePendingRequests,
+    rawPendingRequests,
+  )
+    ? stablePendingRequests
+    : rawPendingRequests;
+  if (pendingRequests !== stablePendingRequests) {
+    setStablePendingRequests(pendingRequests);
+  }
+  const pendingQuestions = pendingRequests.filter(
+    (request) => request.request === "question",
+  );
+  const [questionsWhenDesignOpened, setQuestionsWhenDesignOpened] =
+    useState<ReadonlySet<string> | null>(null);
+  // A new question brings Chat forward even if the person opened the waiting canvas.
+  const hasNewQuestion = pendingQuestions.some(
+    (request) =>
+      questionsWhenDesignOpened && !questionsWhenDesignOpened.has(request.id),
+  );
+  if (questionsWhenDesignOpened && (!narrowNewDesign || hasNewQuestion))
+    setQuestionsWhenDesignOpened(null);
   // Keep the canvas mounted when Chat takes the only available pane.
-  const tabsBehindChat = narrowNewDesign && !showNarrowDesign;
+  const tabsBehindChat =
+    narrowNewDesign && (!questionsWhenDesignOpened || hasNewQuestion);
   const tabsPanelOpen = tabsAvailable && !tabsBehindChat;
   const setTabsPanelOpen = (open: boolean) => {
     if (open && narrowNewDesign) {
-      setShowNarrowDesign(true);
+      setQuestionsWhenDesignOpened(
+        new Set(pendingQuestions.map((request) => request.id)),
+      );
       return;
     }
     if (open) ownTabs.showHere();
@@ -3570,7 +3604,6 @@ export const ChatDetail = memo(function ChatDetail({
   );
 
   const [composerBridge] = useState(createInspectorComposerBridge);
-  const { snapshot, error, retry, history, loadEarlier } = useChat(id, visible);
 
   const historyControl = snapshot?.earlier && history && (
     <EarlierMessages history={history} loadEarlier={loadEarlier} />
@@ -3583,7 +3616,6 @@ export const ChatDetail = memo(function ChatDetail({
   // Wait the standard UI delay on top of the host's threshold before showing "Saving history".
   const savingSlowly = useWaitingDelay(Boolean(chat?.saving_history));
   const agents = chat?.sub_agents;
-  const items = snapshot?.items;
   const chatQueue = chat?.queue;
   const chatAgentsKey = useMemo(() => {
     const parts: string[] = [];
@@ -3614,25 +3646,6 @@ export const ChatDetail = memo(function ChatDetail({
     }),
     [backgroundTasks, harnessName, agents],
   );
-  const rawPendingRequests = useMemo(() => {
-    if (!items) return EMPTY_REQUESTS;
-    const filtered = items.filter(
-      (item): item is PendingRequest =>
-        item.kind === "request" && item.state === "pending",
-    );
-    return filtered.length === 0 ? EMPTY_REQUESTS : filtered;
-  }, [items]);
-  const [stablePendingRequests, setStablePendingRequests] =
-    useState<PendingRequest[]>(EMPTY_REQUESTS);
-  const pendingRequests = sameRequests(
-    stablePendingRequests,
-    rawPendingRequests,
-  )
-    ? stablePendingRequests
-    : rawPendingRequests;
-  if (pendingRequests !== stablePendingRequests) {
-    setStablePendingRequests(pendingRequests);
-  }
   const { branches, approvalCount, pathTo } = useMemo(
     () => agentBranches(agents ?? [], pendingRequests),
     [agents, pendingRequests],
@@ -4051,7 +4064,7 @@ export const ChatDetail = memo(function ChatDetail({
   }
   const toggleTabsLayout = useSteady(() => {
     if (narrowNewDesign) {
-      setShowNarrowDesign(false);
+      setQuestionsWhenDesignOpened(null);
     } else if (singlePaneTabs) returnFromTabs();
     else setInspectorMaximized((current) => !current);
   });
