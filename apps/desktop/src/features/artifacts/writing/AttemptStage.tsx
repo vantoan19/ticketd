@@ -158,12 +158,12 @@ export function AttemptStage({
       ) : overtaken && !later ? (
         <NewerDesign
           key={attempt.id}
-          detail={detail.value}
+          detail={{ ...detail.value, design }}
           view={view}
           onLater={() => setLater(true)}
           onSaved={actions.onSaved}
         >
-          {children}
+          <div className="artifact-stage">{children}</div>
         </NewerDesign>
       ) : design ? (
         <Places

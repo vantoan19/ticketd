@@ -109,6 +109,12 @@
   color: var(--error-foreground);
 }
 
+/* Recovery uses the same notice inside a Design tab and on the Artifacts page. */
+.design-recovery-notice > span {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+}
+
 /* Combining unfinished work with a newer version, in the canvas panel. */
 .combine-body {
   display: flex;

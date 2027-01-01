@@ -48,7 +48,15 @@ import { MemberFile } from "../MemberFile";
 import { PreviewDiscussionContext } from "../preview-discussion";
 import { RefreshFailed } from "../RefreshFailed";
 import type { ViewerPlace } from "../viewer-place";
-import { ArtifactPageNavigation } from "./artifact-open";
+import { NewerDesign } from "../writing/NewerDesign";
+import {
+  artifactAttemptRead,
+  artifactAttemptsRead,
+} from "../writing/writing-reads";
+import {
+  ArtifactPageNavigation,
+  type ArtifactTabRequest,
+} from "./artifact-open";
 import { artifactCardRead } from "./chat-artifact-reads";
 import "../artifacts.css";
 import "./chat-artifacts.css";
@@ -63,6 +71,7 @@ type Props = {
   /** Changes what this tab shows, and nothing else. */
   onVersion: (version: string | null) => void;
   onUpdateTitle?: ((title: string) => void) | undefined;
+  onOpenArtifact?: ((request: ArtifactTabRequest) => void) | undefined;
 };
 
 function VersionMenu({
@@ -134,6 +143,7 @@ export function ArtifactTabStage({
   active,
   onVersion,
   onUpdateTitle,
+  onOpenArtifact,
 }: Props) {
   const view = useRead(
     artifactRead,
@@ -141,6 +151,28 @@ export function ArtifactTabStage({
     { keepPreviousData: true },
   );
   const shown = view.value;
+  // Failed Design saves are kept as attempts, separate from the saved versions.
+  const currentDesign =
+    shown?.id === id &&
+    shown.artifact_type === "design" &&
+    shown.version_id === shown.current_version_id;
+  const attempts = useRead(artifactAttemptsRead, currentDesign ? id : skip);
+  const conflict = attempts.value?.find(
+    (attempt) =>
+      attempt.reason === "save_failed" &&
+      attempt.error_code === "newer_version" &&
+      attempt.starting_version_id !== shown?.current_version_id,
+  );
+  const [dismissed, setDismissed] = useState<string>();
+  const review =
+    currentDesign && conflict && conflict.id !== dismissed
+      ? conflict.id
+      : undefined;
+  const { value: detail } = useRead(artifactAttemptRead, review ?? skip);
+  const recovery =
+    detail?.design && detail.id === review && detail.reason === "save_failed"
+      ? { ...detail, design: detail.design }
+      : null;
   const cover = useRead(
     artifactCardRead,
     shown ? { id, version: shown.version_id } : skip,
@@ -411,14 +443,33 @@ export function ArtifactTabStage({
                   />
                 ) : (
                   <TimeLineContext.Provider value={timeLine.control}>
-                    <ArtifactStage
+                    <NewerDesign
+                      detail={recovery}
                       view={shown}
-                      expanded={false}
-                      entry={at.entry}
-                      onPlace={(now) => {
-                        place.current = now;
+                      onLater={() => setDismissed(review)}
+                      onSaved={(artifactId) => {
+                        if (artifactId === id) {
+                          if (version !== undefined) onVersion(null);
+                        } else if (onOpenArtifact) {
+                          onOpenArtifact({
+                            id: artifactId,
+                            version: null,
+                            title: `${shown.title} alternative`,
+                          });
+                        } else {
+                          page?.({ id: artifactId, version: null });
+                        }
                       }}
-                    />
+                    >
+                      <ArtifactStage
+                        view={shown}
+                        expanded={false}
+                        entry={at.entry}
+                        onPlace={(now) => {
+                          place.current = now;
+                        }}
+                      />
+                    </NewerDesign>
                   </TimeLineContext.Provider>
                 )}
                 {timeLine.line}

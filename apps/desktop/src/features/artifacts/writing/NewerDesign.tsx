@@ -2,7 +2,15 @@
  * A Design's unfinished work met a newer version: say so over the canvas,
  * then show what both make together and ask only where both changed the same thing.
  */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { flushSync } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import {
@@ -31,6 +39,7 @@ import {
 import { destinationsOf } from "../design/design-model";
 import { useDesignPreview } from "../design/use-design";
 import { useAttemptPreview } from "./use-attempt-preview";
+import "./writing.css";
 
 /** How wide the two pictures of a choice are. */
 const PICTURE_WIDTH = 112;
@@ -46,21 +55,49 @@ export function NewerDesign({
 }: {
   /** The viewer of the version that is current. */
   children: ReactNode;
-  detail: ArtifactAttemptDetail;
+  detail: (ArtifactAttemptDetail & { design: ArtifactDesign }) | null;
   /** The Artifact at its current version. */
   view: ArtifactView;
   onLater: () => void;
   onSaved: (artifactId: string, versionId: string) => void;
 }) {
+  const attemptId = detail?.id ?? "";
+  const [shownAttempt, setShownAttempt] = useState(attemptId);
+  const [reviewedVersion, setReviewedVersion] = useState(
+    view.current_version_id,
+  );
   const [combining, setCombining] = useState(false);
   const [decisions, setDecisions] = useState<CombineDecisions>({});
-  const { combined, failure, again } = useCombined(
-    detail.id,
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<FailureDescription | null>(null);
+  const [moved, setMoved] = useState(false);
+  if (shownAttempt !== attemptId) {
+    setShownAttempt(attemptId);
+    setCombining(false);
+    setDecisions({});
+    setBusy(false);
+    setFailed(null);
+    setMoved(false);
+  }
+  if (reviewedVersion !== view.current_version_id) {
+    setReviewedVersion(view.current_version_id);
+    setDecisions({});
+    if (combining) setMoved(true);
+  }
+  const apply = useRef<HTMLButtonElement>(null);
+  const panelElement = useRef<HTMLElement>(null);
+  const review = (open: boolean) => {
+    flushSync(() => setCombining(open));
+    (open ? panelElement.current : apply.current)?.focus();
+  };
+  const { combined, ready, failure, again } = useCombined(
+    attemptId,
     view.current_version_id,
     decisions,
   );
   // The unfinished work as it is, for the notice and for its side of a choice.
   const contents = useMemo(() => {
+    if (!detail) return new Map<string, string>();
     const files = new Map(
       detail.files.map((file) => [file.name, file.locator]),
     );
@@ -71,7 +108,7 @@ export function NewerDesign({
       ]),
     );
   }, [detail]);
-  const work = useAttemptPreview(detail.id, contents);
+  const work = useAttemptPreview(attemptId, contents);
   const seen = useMemo(
     () =>
       combining && combined
@@ -80,26 +117,25 @@ export function NewerDesign({
     [combining, combined],
   );
   const result = useAttemptPreview(
-    detail.id,
+    attemptId,
     seen,
     artifactAttempts.openCombinedPreview,
   );
 
   const wrote = useWrote();
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<FailureDescription | null>(null);
-  const [moved, setMoved] = useState(false);
   // One ID for one intent, so that trying again after a lost reply returns it.
   const request = useRef({ intent: "", id: "" });
   const requestFor = (intent: string) => {
-    if (request.current.intent !== intent)
-      request.current = { intent, id: crypto.randomUUID() };
+    const key = `${attemptId}/${intent}`;
+    if (request.current.intent !== key)
+      request.current = { intent: key, id: crypto.randomUUID() };
     return request.current.id;
   };
   async function save(
     intent: string,
     choice: Parameters<typeof artifactAttempts.finish>[2],
   ) {
+    if (!detail || busy) return;
     setBusy(true);
     setFailed(null);
     try {
@@ -112,6 +148,7 @@ export function NewerDesign({
       if (saved.status !== "conflict")
         return onSaved(saved.artifact_id, saved.version_id);
       setMoved(true);
+      setDecisions({});
       again();
     } catch (reason) {
       setFailed(describeFailure(reason, `save v${detail.number}`));
@@ -119,37 +156,57 @@ export function NewerDesign({
     setBusy(false);
   }
 
-  const current = view.current_number;
-  const who = detail.agent ?? "this work";
+  const current = combined?.current_number ?? view.current_number;
+  const who = detail?.agent ?? "this work";
   const problem = failed ?? failure;
 
   const notice = combined && !combining && (
     <CanvasNotice
+      className="design-recovery-notice"
       title={`${view.title} changed`}
       sentence={`${combined.current_agent ?? "You"} saved v${current} while ${who} worked from v${combined.starting_number}. Both versions are safe.`}
       actions={[
         {
           label: "Apply to current",
-          run: () => setCombining(true),
-          primary: true,
+          node: (
+            <Button
+              ref={apply}
+              size="compact"
+              disabled={busy}
+              onClick={() => review(true)}
+            >
+              Apply to current
+            </Button>
+          ),
         },
         {
           label: "Make a separate alternative",
-          run: () =>
-            void save("alternative", {
-              kind: "alternative",
-              title: `${view.title} alternative`,
-            }),
+          node: (
+            <Button
+              variant="outline"
+              size="compact"
+              busy={busy}
+              onClick={() =>
+                void save("alternative", {
+                  kind: "alternative",
+                  title: `${view.title} alternative`,
+                })
+              }
+            >
+              Make a separate alternative
+            </Button>
+          ),
         },
       ]}
       onClose={onLater}
     />
   );
   const open = combined?.choices.filter((choice) => !choice.chosen).length;
-  const panel = combining && combined && (
+  const panel = detail && combining && combined && (
     <CanvasPanel
+      ref={panelElement}
       title="Preview combined changes"
-      onClose={() => setCombining(false)}
+      onClose={() => review(false)}
     >
       <div className="combine-body">
         <p>
@@ -168,11 +225,11 @@ export function NewerDesign({
             choice={choice}
             view={view}
             yours={{
-              design: detail.design!,
+              design: detail.design,
               session: work.session,
               source: (id) => {
                 const screen =
-                  detail.design?.states.find((state) => state.id === id)
+                  detail.design.states.find((state) => state.id === id)
                     ?.screen ?? id;
                 const files = contents.get(screen);
                 return files === undefined
@@ -190,17 +247,13 @@ export function NewerDesign({
       </div>
       {problem && <FailureAlert size="compact" failure={problem} />}
       <footer className="combine-end">
-        <Button
-          variant="ghost"
-          size="compact"
-          onClick={() => setCombining(false)}
-        >
+        <Button variant="ghost" size="compact" onClick={() => review(false)}>
           Back
         </Button>
         <Button
           size="compact"
           busy={busy}
-          disabled={open !== 0}
+          disabled={!ready || open !== 0}
           onClick={() =>
             void save(`${current}/${combined.candidate}`, {
               kind: "combined",
@@ -216,7 +269,7 @@ export function NewerDesign({
     </CanvasPanel>
   );
 
-  const proposal: Proposal = {
+  const proposal: Proposal | null = detail && {
     over: panel || notice,
     ...(combining &&
       combined && {
@@ -258,7 +311,7 @@ export function NewerDesign({
         <FailureAlert size="compact" failure={problem} />
       )}
       <ProposalContext.Provider value={proposal}>
-        <div className="artifact-stage">{children}</div>
+        {children}
       </ProposalContext.Provider>
     </>
   );
@@ -277,12 +330,18 @@ function useCombined(
   currentVersion: string,
   decisions: CombineDecisions,
 ) {
-  const [combined, setCombined] = useState<ArtifactCombined>();
+  const [result, setResult] = useState<{
+    attemptId: string;
+    combined: ArtifactCombined;
+    decisions: CombineDecisions;
+    count: number;
+  }>();
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [count, setCount] = useState(0);
   // Each call replaces the candidate, so they run one after another.
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   useEffect(() => {
+    if (!attemptId) return;
     let cancelled = false;
     queue.current = queue.current.then(() => {
       if (cancelled) return;
@@ -290,7 +349,7 @@ function useCombined(
         (next) => {
           if (cancelled) return;
           setFailure(null);
-          setCombined(next);
+          setResult({ attemptId, combined: next, decisions, count });
         },
         (reason) =>
           !cancelled &&
@@ -301,7 +360,17 @@ function useCombined(
       cancelled = true;
     };
   }, [attemptId, currentVersion, decisions, count]);
-  return { combined, failure, again: () => setCount((n) => n + 1) };
+  const matching = result?.attemptId === attemptId ? result : undefined;
+  return {
+    combined: matching?.combined,
+    ready:
+      !!matching &&
+      matching.combined.current_version_id === currentVersion &&
+      matching.decisions === decisions &&
+      matching.count === count,
+    failure: attemptId ? failure : null,
+    again: () => setCount((n) => n + 1),
+  };
 }
 
 type Shown = {
@@ -325,11 +394,12 @@ function Choice({
   agent: string | null;
   onChoose: (side: CombineSide) => void;
 }) {
+  const name = useId();
   const option = (side: CombineSide, words: string, from: string) => (
     <label>
       <input
         type="radio"
-        name={choice.id}
+        name={name}
         checked={choice.chosen === side}
         disabled={side === "yours" ? !choice.can_yours : !choice.can_theirs}
         onChange={() => onChoose(side)}
