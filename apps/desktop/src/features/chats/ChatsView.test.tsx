@@ -4340,6 +4340,57 @@ test.each([
   },
 );
 
+test("a model of another Harness switches the next message to it, and one of the Chat's own takes that back", async () => {
+  await open(
+    one(
+      { id: "c1", title: "Retries", harness: { id: "codex", name: "Codex" } },
+      [youSaid],
+    ),
+  );
+  const pickModel = async (current: RegExp, harness: string, model: RegExp) => {
+    fireEvent.click(await screen.findByRole("button", { name: current }));
+    fireEvent.click(await screen.findByRole("tab", { name: harness }));
+    fireEvent.click((await screen.findAllByRole("radio", { name: model }))[0]!);
+  };
+
+  await pickModel(/^Codex/, "Claude Code", /^Sonnet 5/);
+  expect(
+    await screen.findByText(/^Switches to Claude Code with this message/),
+  ).toBeTruthy();
+
+  await pickModel(/^Claude Code, model Sonnet 5/, "Codex", /.+/);
+  await waitFor(() =>
+    expect(screen.queryByText(/^Switches to Claude Code/)).toBeNull(),
+  );
+});
+
+test("Switch Harness on the usage limit card picks the other one and writes what to send", async () => {
+  await open(
+    one(
+      {
+        id: "c1",
+        title: "Retries",
+        harness: { id: "codex", name: "Codex" },
+        activity: "failed",
+        problem: { kind: "usage_limit", past: true },
+      },
+      [youSaid],
+    ),
+  );
+  await screen.findByRole("button", { name: "Switch Harness" });
+  openMenu("Switch Harness");
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: /^Claude Code/ }),
+  );
+  await waitFor(() =>
+    expect(
+      document.querySelector<HTMLTextAreaElement>(".chat-composer textarea")
+        ?.value,
+    ).toBe("Continue from where you stopped."),
+  );
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 test("usage limit waiting card lets you opt in to continue once, hides Continue when missing or past, and collapses to Cancel line", async () => {
   const fixedNow = new Date(2026, 11, 25, 18, 0).getTime();
   const sameDay = new Date(2026, 11, 25, 19, 31).getTime() / 1000;
@@ -4389,13 +4440,15 @@ test("usage limit waiting card lets you opt in to continue once, hides Continue 
       card.querySelector('[data-slot="alert-description"]')?.textContent,
     ).not.toContain("Resets ");
     expect(card.textContent?.split(`Resets at ${sameClock}`)).toHaveLength(2);
+    await within(card).findByRole("button", { name: "Switch Harness" });
     const buttons = within(card).getAllByRole("button");
     expect(buttons.map((b) => b.textContent)).toEqual([
+      "Switch Harness",
       "Check again",
       `Continue at ${sameClock}`,
     ]);
 
-    fireEvent.click(buttons[1]!);
+    fireEvent.click(buttons[2]!);
     await waitFor(() =>
       expect(schedule).toHaveBeenCalledWith(
         "c-limit",
@@ -7919,8 +7972,8 @@ test("a Chat's picker changes model on its own harness; a refusal is one dock li
   expect(
     await screen.findByText("Applies from your next message."),
   ).toBeTruthy();
-  // A Chat keeps its harness: no rail shows and search is scoped to this Chat's models.
-  expect(screen.queryByRole("tablist", { name: "Harness" })).toBeNull();
+  // The rail leads to another Harness; search stays with this Chat's models.
+  expect(await screen.findByRole("tablist", { name: "Harness" })).toBeTruthy();
   expect(screen.getByPlaceholderText("Search models…")).toBeTruthy();
   fireEvent.click(await screen.findByRole("radio", { name: /^Sonnet 5/ }));
   fireEvent.keyDown(document.activeElement ?? document.body, {

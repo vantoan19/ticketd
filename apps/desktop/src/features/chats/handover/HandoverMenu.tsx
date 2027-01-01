@@ -1,5 +1,5 @@
 /** Who can take over, in the recipient menu, the Chat's own menu and its cards. */
-import { useContext, useState, type ComponentType } from "react";
+import { useContext, type ComponentType } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -13,7 +13,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { AgentFace } from "@/features/agents/AgentFace";
-import { useAgentProfile } from "@/features/chats/agent-chat-context";
+import {
+  AgentChatContext,
+  useAgentProfile,
+} from "@/features/chats/agent-chat-context";
 import { useChatClient } from "@/features/chats/client";
 import { HandoverChatContext } from "@/features/chats/handover/chat-context";
 import type { HandoverParty } from "@/features/chats/handover/party";
@@ -25,6 +28,7 @@ import {
   modelName,
   useHarnessModels,
 } from "@/features/chats/handover/use-harness-models";
+import { useAgentRecords } from "@/features/chats/use-agent-records";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import "./handover.css";
 
@@ -100,17 +104,24 @@ function useDestinations(chatId: string, open: boolean) {
         refused: one.blocker?.sentence,
       }))
     : [];
+  // An Automation's Chat keeps the Harness it was set up with.
   const harnesses: Destination[] =
-    choices?.harnesses.map((one) => ({
-      to: one.to,
-      kind: "harness",
-      refused: one.blocker?.sentence,
-    })) ?? [];
+    choices?.harnesses
+      .filter((one) => one.blocker?.code !== "automation")
+      .map((one) => ({
+        to: one.to,
+        kind: "harness",
+        refused: one.blocker?.sentence,
+      })) ?? [];
   const options = useHarnessModels(
     [...agents, ...harnesses].map((one) => one.to.harness.id),
   );
-  const about = ({ to }: Destination) =>
-    [to.harness.name, modelName(options.get(to.harness.id), to.model)]
+  // A Harness row is already named after its Harness.
+  const about = ({ to, kind }: Destination) =>
+    [
+      kind === "agent" && to.harness.name,
+      modelName(options.get(to.harness.id), to.model),
+    ]
       .filter(Boolean)
       .join(" · ");
   const pick = (destination: Destination) => {
@@ -213,10 +224,10 @@ export function SwitchHarnessButton({
   chatId: string;
   size?: "sm" | "compact";
 }) {
-  const [open, setOpen] = useState(false);
-  const { harnesses, about, pick } = useDestinations(chatId, open);
+  const { harnesses, about, pick } = useDestinations(chatId, true);
+  if (!harnesses.length) return null;
   return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
+    <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button type="button" variant="ghost" size={size}>
           Switch Harness
@@ -244,18 +255,22 @@ export function HandOffRows({
   /** A handoff was sent already: it is changed on its own row. */
   held: boolean;
 }) {
+  // The Chat's header stands outside the Agents' profiles that its message box reads.
+  const agents = useAgentRecords(true);
   return (
-    <HandoverChatContext value={{ chatId, held }}>
-      <HandOffMenu
-        both
-        parts={{
-          Separator: DropdownMenuSeparator,
-          Sub: DropdownMenuSub,
-          SubTrigger: DropdownMenuSubTrigger,
-          SubContent: DropdownMenuSubContent,
-          Item: DropdownMenuItem,
-        }}
-      />
-    </HandoverChatContext>
+    <AgentChatContext value={{ agents }}>
+      <HandoverChatContext value={{ chatId, held }}>
+        <HandOffMenu
+          both
+          parts={{
+            Separator: DropdownMenuSeparator,
+            Sub: DropdownMenuSub,
+            SubTrigger: DropdownMenuSubTrigger,
+            SubContent: DropdownMenuSubContent,
+            Item: DropdownMenuItem,
+          }}
+        />
+      </HandoverChatContext>
+    </AgentChatContext>
   );
 }
