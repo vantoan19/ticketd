@@ -54,7 +54,7 @@ function HunkLines({ hunk }: { hunk: Hunk }) {
       <div key={index} className="diff-line-row px-3" data-kind={line.kind}>
         <span className="diff-line-number">{number}</span>
         <code
-          className="min-w-0 flex-1 font-mono break-anywhere whitespace-pre-wrap data-[kind=add]:text-icon-positive data-[kind=remove]:text-(--error-foreground)"
+          className="min-w-0 flex-1 font-mono wrap-anywhere whitespace-pre-wrap data-[kind=add]:text-icon-positive data-[kind=remove]:text-(--error-foreground)"
           data-kind={line.kind}
         >
           {line.kind === "add" ? "+" : line.kind === "remove" ? "−" : " "}
@@ -142,7 +142,7 @@ export function TurnChangesStage({
                 : undefined
             }
             tabIndex={-1}
-            className="sticky top-0 z-10 border-y bg-(--surface) px-3 py-2 font-mono break-anywhere focus-visible:outline-2 focus-visible:outline-ring"
+            className="sticky top-0 z-10 border-y bg-(--surface) px-3 py-2 font-mono wrap-anywhere focus-visible:outline-2 focus-visible:outline-ring"
           >
             <PathText path={file.path} />
           </h3>
@@ -161,7 +161,7 @@ export function TurnChangesStage({
           {file.diffs.map((diff, patchIndex) => (
             <div
               key={patchIndex}
-              className="break-anywhere font-mono text-(length:--text-code) leading-(--text-ui-line)"
+              className="wrap-anywhere font-mono text-(length:--text-code) leading-(--text-ui-line)"
             >
               {diff.binary ? (
                 <p className="px-3 py-1 text-muted-foreground">
