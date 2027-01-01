@@ -2,7 +2,13 @@
  * Who the next message is for. Picking changes nothing on the host: the pick lives with
  * the Chat's message draft until the message is sent, when the host takes over.
  */
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   useChatClient,
   type ChatClient,
@@ -274,11 +280,15 @@ export function useHandoverChoices(
 export function useHandoverPreview(
   chatId: string,
   pick: HandoverPick | null,
-  signal?: unknown,
+  externalRevision?: unknown,
 ) {
   const client = useChatClient();
   const asked = pick && JSON.stringify([chatId, pick.choice, pick.edits]);
   const { quotes } = useQuotes(chatId);
+  const signal = useMemo(
+    () => ({ externalRevision, quotes }),
+    [externalRevision, quotes],
+  );
   const [read, setRead] = useState<{
     chatId: string;
     to: string;
