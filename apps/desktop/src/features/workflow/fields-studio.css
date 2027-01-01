@@ -5,12 +5,14 @@
 }
 .wf-preview-heading {
   grid-column: 1 / -1;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
+  gap: 12px;
   padding-block: 8px;
+}
+.wf-preview-heading > button {
+  max-inline-size: min(200px, 42vw);
 }
 .wf-preview-heading .wf-scope-note {
   margin: 0;
