@@ -59,6 +59,13 @@ impl PluginLogos {
     }
 }
 
+/// The value as the person wrote it, for a warning.
+fn shown(value: &Value) -> String {
+    value
+        .as_str()
+        .map_or_else(|| value.to_string(), str::to_owned)
+}
+
 /// Reads the `logo` and `logoDark` of one `dev.ticketd` object. A bad file
 /// costs only the image: it becomes a warning and the plugin keeps what it
 /// shows today.
@@ -66,13 +73,10 @@ pub(super) fn declared(root: &Path, own: &Value, warnings: &mut Vec<String>) -> 
     let mut check = |key: &str| -> Option<Option<String>> {
         let value = own.get(key)?;
         let path = value.as_str().unwrap_or_default();
-        let shown = value
-            .as_str()
-            .map_or_else(|| value.to_string(), str::to_owned);
         Some(match url(root, path) {
             Ok(_) => Some(path.to_owned()),
             Err(reason) => {
-                warnings.push(format!("Skipped logo {shown:?}. {reason}"));
+                warnings.push(format!("Skipped logo {:?}. {reason}", shown(value)));
                 None
             }
         })
@@ -81,10 +85,7 @@ pub(super) fn declared(root: &Path, own: &Value, warnings: &mut Vec<String>) -> 
     let dark_named = own.get("logoDark");
     let Some(Some(light)) = light else {
         if let Some(value) = dark_named {
-            let shown = value
-                .as_str()
-                .map_or_else(|| value.to_string(), str::to_owned);
-            warnings.push(format!("Skipped logo {shown:?}. {ALONE}"));
+            warnings.push(format!("Skipped logo {:?}. {ALONE}", shown(value)));
         }
         return None;
     };
