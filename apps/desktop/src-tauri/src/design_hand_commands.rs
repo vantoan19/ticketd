@@ -1,7 +1,9 @@
 //! A Design's edits by hand: the draft on this computer, and saving it as a version.
 
 use tauri::{AppHandle, Emitter as _};
-use ticketd_core::{CombineSide, DesignEdit, DesignHand, DesignHandSave, DesignWords};
+use ticketd_core::{
+    CombineSide, DesignControlValue, DesignEdit, DesignHand, DesignHandSave, DesignWords,
+};
 
 use crate::{BridgeFailure, open_workspace};
 
@@ -65,6 +67,32 @@ fn design_words(
         .map_err(BridgeFailure::from)
 }
 
+/// What the controls of a screen find in its page.
+#[tauri::command]
+fn design_controls(
+    artifact_id: String,
+    version_id: String,
+    screen: String,
+) -> Result<Vec<DesignControlValue>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.design_controls(&artifact_id, &version_id, &screen))
+        .map_err(BridgeFailure::from)
+}
+
+/// Takes the steps that a Cancel gives up out of the draft.
+#[tauri::command]
+fn design_hand_drop(
+    app: AppHandle,
+    artifact_id: String,
+    edits: Vec<DesignEdit>,
+) -> Result<Option<DesignHand>, BridgeFailure> {
+    let hand = open_workspace()
+        .and_then(|mut workspace| workspace.drop_design_hand(&artifact_id, &edits))
+        .map_err(BridgeFailure::from)?;
+    changed(&app, &artifact_id);
+    Ok(hand)
+}
+
 /// Takes a side on something the draft and a newer version both changed.
 #[tauri::command]
 fn design_hand_decide(
@@ -111,4 +139,6 @@ command_family![
     design_hand_save: blocking,
     design_hand_decide: blocking,
     design_words: blocking,
+    design_controls: blocking,
+    design_hand_drop: blocking,
 ];

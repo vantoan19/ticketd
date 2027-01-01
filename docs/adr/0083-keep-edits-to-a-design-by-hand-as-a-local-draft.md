@@ -24,3 +24,11 @@ The draft is not on the person's other computers. A draft on an older version ca
 - A step can also change one text on a screen. It names the screen, its file, the old and new words, the element's address and the file's digest. Core allows it only when the words stand exactly once, as one whole text, in that file and the address is certain; every other byte of the file stays as it was. Otherwise the person is offered a comment.
 - A draft on an older version is no longer only discarded. When it is read, its steps are placed on the current version; the stored draft is not rewritten. A move by the person wins over one in the newer version. A text whose old words still stand exactly once goes along, and one the newer version already shows is dropped. A text whose screen or words are gone, or that both sides changed, waits for the person to choose.
 - Only those choices are stored, beside the draft. Saving is possible when none is open.
+- Before an Ask or a Send leaves, the draft is saved as one version by the person and the message carries that version. While an Agent works on the Design it is not saved: it is placed on what the Agent saves. An open choice or a failed save stops the Send.
+
+## Amendment, 2027-01-01: values of controls
+
+Turning a control (ADR 0066) is one more edit of the draft: the property's value in the
+screen's page, from what it said to what was chosen. It goes onto a newer version while
+the property still says the same, and otherwise the person decides. Cancel in the panel
+of controls takes the steps it made out of the draft and leaves every other step.

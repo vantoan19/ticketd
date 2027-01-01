@@ -6,6 +6,7 @@
 mod changes;
 pub(crate) mod claude;
 pub(crate) mod combine;
+mod controls;
 pub(crate) mod draft;
 mod hand_carry;
 mod hand_words;
@@ -15,6 +16,7 @@ pub(crate) mod words;
 
 pub use changes::{DesignGoneScreen, DesignVersionChanges};
 pub use combine::{CombineChoice, CombineSide};
+pub use controls::{DesignControl, DesignControlChoice, DesignControlKind, DesignControlValue};
 pub use draft::{DesignEdit, DesignHand, DesignHandSave, DesignThing};
 pub use hand_words::DesignWords;
 pub use words::WordsRefused;
@@ -130,6 +132,7 @@ pub enum DesignList {
     Pages,
     Sections,
     Notes,
+    Controls,
 }
 
 /// What of the list is not used, and how to fix it.
@@ -154,7 +157,7 @@ pub struct DesignOmission {
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactDesign {
     pub screens: Vec<DesignScreen>,
     pub states: Vec<DesignState>,
@@ -165,6 +168,8 @@ pub struct ArtifactDesign {
     pub sections: Vec<DesignSection>,
     #[serde(default)]
     pub notes: Vec<DesignNote>,
+    #[serde(default)]
+    pub controls: Vec<DesignControl>,
     #[serde(default)]
     pub omitted: Vec<DesignOmission>,
     /// Set for an imported canvas: what its screens ask for and do not get. Never

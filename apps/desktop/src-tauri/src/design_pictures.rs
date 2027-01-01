@@ -2,8 +2,9 @@
 //! from the store on this computer, or drawn in a window nobody sees and then kept.
 //! What an Agent looks at is drawn by the same windows, after what a person waits for.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -11,7 +12,8 @@ use base64::Engine;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, Url};
 use ticketd_core::{
-    ArtifactDesignStatus, ArtifactHtmlSession, DesignDestination, DesignPictureKey,
+    ArtifactDesignStatus, ArtifactHtmlSession, DesignDestination, DesignPictureKey, Error,
+    Workspace,
 };
 use ticketd_webview_snapshot::{Looked, Missed, PictureWindow, Shot};
 use tokio::sync::{Notify, oneshot};
@@ -41,8 +43,13 @@ pub(crate) enum DesignPicture {
     Ready { url: String },
     // There is none yet: ask again later.
     Later,
-    // This version or this computer has none to give.
+    // This screen has none to give: the Design has no page for it, or it was released
+    // or removed.
     Unavailable,
+    // This computer cannot draw pictures.
+    Unsupported,
+    // Its page never answered twice, so ticketd does not run it by itself.
+    Stuck,
 }
 
 const PNG_URL: &str = "data:image/png;base64,";
@@ -151,7 +158,14 @@ pub(crate) struct Pictures {
     queue: Mutex<Queue>,
     more: Notify,
     previews: PreviewHost,
+    /// How often the page of a version's screen never answered, until ticketd restarts.
+    silent: Mutex<HashMap<(String, String), u8>>,
+    /// Names the next window. A closed window's name is free only once it is gone.
+    windows: AtomicUsize,
 }
+
+/// This many times without an answer and a page is not drawn again.
+const STUCK: u8 = 2;
 
 impl Default for Pictures {
     fn default() -> Self {
@@ -159,6 +173,8 @@ impl Default for Pictures {
             queue: Mutex::default(),
             more: Notify::new(),
             previews: PreviewHost::for_pictures(),
+            silent: Mutex::default(),
+            windows: AtomicUsize::new(0),
         }
     }
 }
@@ -166,6 +182,40 @@ impl Default for Pictures {
 impl Pictures {
     fn queue(&self) -> MutexGuard<'_, Queue> {
         self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn silences(&self) -> MutexGuard<'_, HashMap<(String, String), u8>> {
+        self.silent.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the screen's page is one that never answers.
+    fn stuck(&self, job: &Job) -> bool {
+        let page = (job.version.clone(), job.key.screen.clone());
+        self.silences()
+            .get(&page)
+            .is_some_and(|count| *count >= STUCK)
+    }
+
+    /// What a screen gets when no picture was taken of it.
+    fn missed(&self, job: &Job, missed: &Missed) -> DesignPicture {
+        tracing::debug!(%missed, "no picture yet");
+        if *missed == Missed::NotDrawn("no answer") {
+            let page = (job.version.clone(), job.key.screen.clone());
+            *self.silences().entry(page).or_default() += 1;
+        }
+        if self.stuck(job) {
+            DesignPicture::Stuck
+        } else {
+            DesignPicture::Later
+        }
+    }
+
+    /// Opens the window that draws, with a name no window has had.
+    fn open_window(&self, app: &AppHandle) -> Option<PictureWindow<tauri::Wry>> {
+        let number = self.windows.fetch_add(1, Ordering::Relaxed);
+        PictureWindow::open(app, &format!("design-pictures-{number}"))
+            .inspect_err(|error| tracing::warn!(%error, "could not open the picture window"))
+            .ok()
     }
 
     /// Stops drawing and closes the windows, so they never keep ticketd running.
@@ -295,8 +345,9 @@ pub(crate) async fn design_picture(
     stored: Option<bool>,
 ) -> Result<DesignPicture, BridgeFailure> {
     if !cfg!(any(target_os = "macos", windows)) {
-        return Ok(DesignPicture::Unavailable);
+        return Ok(DesignPicture::Unsupported);
     }
+    let of = (artifact_id.clone(), version_id.clone());
     let found = blocking(move || {
         let workspace = open_workspace()?;
         let status = workspace.artifact_design(&artifact_id, Some(&version_id))?;
@@ -319,13 +370,20 @@ pub(crate) async fn design_picture(
         Ok::<_, ticketd_core::Error>((Some(job), kept))
     })
     .await
-    .map_err(|_| BridgeFailure::plain("Could not read the Design."))?
-    .map_err(BridgeFailure::from)?;
+    .map_err(|_| BridgeFailure::plain("Could not read the Design."))?;
+    let found = match found {
+        Ok(found) => found,
+        // A busy database passes; only a version that can never be drawn says so.
+        Err(_) => return Ok(unread(open_workspace, of.0, of.1).await),
+    };
     let job = match found {
         (_, Some(png)) => return Ok(ready(&png)),
         (Some(job), None) => job,
         (None, None) => return Ok(DesignPicture::Unavailable),
     };
+    if app.state::<Pictures>().stuck(&job) {
+        return Ok(DesignPicture::Stuck);
+    }
     // Walking past a version draws nothing: it is asked for again where you stop.
     if stored == Some(true) {
         return Ok(DesignPicture::Later);
@@ -335,6 +393,35 @@ pub(crate) async fn design_picture(
         return Ok(DesignPicture::Later);
     }
     Ok(drawn.await.unwrap_or(DesignPicture::Later))
+}
+
+/// What a screen gets when its version could not be read.
+async fn unread<W: std::ops::Deref<Target = Workspace> + 'static>(
+    open: impl Fn() -> Result<W, Error> + Send + 'static,
+    artifact: String,
+    version: String,
+) -> DesignPicture {
+    let never = blocking(move || open()?.design_never_pictured(&artifact, &version)).await;
+    if matches!(never, Ok(Ok(true))) {
+        DesignPicture::Unavailable
+    } else {
+        DesignPicture::Later
+    }
+}
+
+/// A preview of the job's version, or what its screen gets instead.
+async fn open_pages<W: std::ops::Deref<Target = Workspace> + 'static>(
+    previews: &PreviewHost,
+    open: impl Fn() -> Result<W, Error> + Clone + Send + Sync + 'static,
+    job: &Job,
+) -> Result<(PreviewSession, Arc<ArtifactHtmlSession>), DesignPicture> {
+    let opened = previews
+        .open_for_pictures(open.clone(), job.artifact.clone(), job.version.clone())
+        .await;
+    match opened {
+        Ok(opened) => Ok(opened),
+        Err(_) => Err(unread(open, job.artifact.clone(), job.version.clone()).await),
+    }
 }
 
 /// Puts work into the queue and sees that a window draws it. `false` as ticketd quits.
@@ -410,15 +497,27 @@ async fn draw(app: AppHandle, number: usize) {
         };
         let started = Instant::now();
         if window.is_none() {
-            window = PictureWindow::open(&app, &format!("design-pictures-{number}"))
-                .inspect_err(|error| tracing::warn!(%error, "could not open the picture window"))
-                .ok();
+            window = pictures.open_window(&app);
         }
         let second = match work {
             Work::Screen(job) => {
-                let picture = match &window {
+                let taken = match &window {
                     Some(window) => take(&pictures.previews, window, &mut versions, &job).await,
-                    None => DesignPicture::Later,
+                    None => Ok(DesignPicture::Later),
+                };
+                let picture = match taken {
+                    Ok(picture) => {
+                        if matches!(picture, DesignPicture::Ready { .. }) {
+                            let page = (job.version.clone(), job.key.screen.clone());
+                            pictures.silences().remove(&page);
+                        }
+                        picture
+                    }
+                    Err(missed) => {
+                        // A page that did not finish may still hold the window.
+                        window = None;
+                        pictures.missed(&job, &missed)
+                    }
                 };
                 let mut queue = pictures.queue();
                 queue.answer(&job, &picture);
@@ -431,6 +530,9 @@ async fn draw(app: AppHandle, number: usize) {
                         "The window that draws could not be opened.".to_owned(),
                     )),
                 };
+                if looked.is_err() {
+                    window = None;
+                }
                 let _ = answer.send(looked);
                 pictures.queue().agent_drawing = false;
                 pictures.more.notify_one();
@@ -466,15 +568,13 @@ async fn take(
     window: &PictureWindow<tauri::Wry>,
     versions: &mut Vec<(String, PreviewSession, Arc<ArtifactHtmlSession>)>,
     job: &Job,
-) -> DesignPicture {
+) -> Result<DesignPicture, Missed> {
     let at = match versions.iter().position(|(id, ..)| *id == job.version) {
         Some(at) => at,
         None => {
-            let opened = previews
-                .open_for_pictures(open_workspace, job.artifact.clone(), job.version.clone())
-                .await;
-            let Ok((preview, session)) = opened else {
-                return DesignPicture::Unavailable;
+            let (preview, session) = match open_pages(previews, open_workspace, job).await {
+                Ok(opened) => opened,
+                Err(instead) => return Ok(instead),
             };
             if versions.len() == OPEN_VERSIONS {
                 previews.close(&versions.remove(0).1.token);
@@ -491,13 +591,20 @@ async fn take(
         blocking(move || session.read(&file).map(drop)).await
     };
     if !matches!(readable, Ok(Ok(()))) {
+        // A page the version does not hold was removed; any other trouble can pass.
+        let held = session.holds(&job.destination.file);
         previews.close(&versions.remove(at).1.token);
-        return DesignPicture::Unavailable;
+        return Ok(if held {
+            DesignPicture::Later
+        } else {
+            DesignPicture::Unavailable
+        });
     }
     let Some(url) = address(preview, &job.destination) else {
-        return DesignPicture::Unavailable;
+        return Ok(DesignPicture::Unavailable);
     };
-    let png = match window
+    previews.begin_draw(&preview.token);
+    let png = window
         .picture(&Shot {
             url,
             viewport: job.key.viewport,
@@ -505,14 +612,14 @@ async fn take(
             dark: job.key.dark,
             read: None,
         })
-        .await
-    {
-        Ok(png) => png,
-        Err(missed) => {
-            tracing::debug!(%missed, "no picture yet");
-            return DesignPicture::Later;
-        }
-    };
+        .await?;
+    // An error answer draws as a page of its own, and is not the screen. Neither is a
+    // page without a File that has not arrived: the next time looks again.
+    let lacked = previews.take_missing(&preview.token);
+    if !previews.document_served(&preview.token) || lacked.iter().any(|path| session.awaits(path)) {
+        previews.close(&versions.remove(at).1.token);
+        return Ok(DesignPicture::Later);
+    }
     let session = Arc::clone(session);
     let key = job.key.clone();
     let kept = blocking(move || {
@@ -521,10 +628,10 @@ async fn take(
     })
     .await;
     match kept {
-        Ok(Ok(Some(picture))) => picture,
+        Ok(Ok(Some(picture))) => Ok(picture),
         _ => {
             previews.close(&versions.remove(at).1.token);
-            DesignPicture::Later
+            Ok(DesignPicture::Later)
         }
     }
 }
@@ -676,6 +783,40 @@ mod tests {
         assert_eq!(bag_drawn_again.try_recv(), Ok(DesignPicture::Later));
         assert_eq!(taken(&mut queue).key.screen, "pay");
         assert!(queue.take().is_none());
+    }
+
+    #[test]
+    fn a_page_that_never_answers_twice_is_not_drawn_again() {
+        let pictures = Pictures::default();
+        let job = wanted("bag");
+        let silent = Missed::NotDrawn("no answer");
+        assert_eq!(pictures.missed(&job, &silent), DesignPicture::Later);
+        // A slow page or a locked screen is not a page that hangs.
+        for _ in 0..3 {
+            let slow = Missed::NotDrawn("hidden");
+            assert_eq!(pictures.missed(&job, &slow), DesignPicture::Later);
+        }
+        assert!(!pictures.stuck(&job));
+
+        assert_eq!(pictures.missed(&job, &silent), DesignPicture::Stuck);
+
+        assert!(pictures.stuck(&job));
+        assert!(!pictures.stuck(&wanted("pay")));
+        let changed = Job {
+            version: "next".into(),
+            ..job
+        };
+        assert!(!pictures.stuck(&changed));
+    }
+
+    #[tokio::test]
+    async fn a_database_that_is_busy_asks_again_later() {
+        let previews = PreviewHost::for_pictures();
+        let open = || Err::<Box<Workspace>, _>(Error::Artifact("the database is busy".into()));
+
+        let opened = open_pages(&previews, open, &wanted("bag")).await;
+
+        assert_eq!(opened.err(), Some(DesignPicture::Later));
     }
 
     fn taken(queue: &mut Queue) -> Job {

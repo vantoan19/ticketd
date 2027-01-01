@@ -7,7 +7,7 @@ use ticketd_chat_host::{Activity, ChatHost, HostError, SendMode, StartSettings};
 use ticketd_core::{
     AgentRequest, AgentRequestState, ChangeTarget, DesignChanges, DesignLooking, DiscussionSource,
     DiscussionSourceKind, FileLocator, FirstMessage, NewAgentRequest, NewChat, NewSelection,
-    TicketStart,
+    TicketStart, Workspace,
 };
 
 use super::{
@@ -99,6 +99,8 @@ pub(super) enum Follows {
     Design {
         changes: Box<DesignChanges>,
         continues: Option<String>,
+        /// The Design's title, which names a Chat that continues no other.
+        title: String,
     },
 }
 
@@ -168,6 +170,22 @@ pub(super) fn ticket_start_admission(
     })
 }
 
+/// The person's edits by hand leave with the request, as a version of their own. What
+/// stops that stops the request, and says why in words for the field.
+fn save_hand_edits(
+    workspace: &mut Workspace,
+    request_id: &str,
+    changes: &mut DesignChanges,
+) -> Outcome<()> {
+    changes.version_id = workspace
+        .design_hand_for_send(request_id, &changes.artifact_id, &changes.version_id)
+        .map_err(|error| match error {
+            ticketd_core::Error::Artifact(why) => failed(why),
+            other => other.into(),
+        })?;
+    Ok(())
+}
+
 /// The record a new discussion is on.
 pub fn asked_on(document_id: Option<&str>, source: Option<&DiscussionSource>) -> DiscussionSource {
     source
@@ -179,7 +197,7 @@ impl Chats {
     /// The person's Send from a Design: one ordinary Chat message that carries the
     /// Design and its comments. Repeating `request_id` cannot send it twice.
     pub async fn send_design_changes(self: &Arc<Self>, input: DesignSendInput) -> Outcome<Created> {
-        let changes = DesignChanges {
+        let mut changes = DesignChanges {
             artifact_id: input.artifact_id,
             version_id: input.version_id,
             discussion_ids: input.discussion_ids,
@@ -196,6 +214,7 @@ impl Chats {
                 let target = chat_id.clone();
                 let words = blocking(move || -> Outcome<_> {
                     let mut workspace = chats.workspace()?;
+                    save_hand_edits(&mut workspace, &request_id, &mut changes)?;
                     workspace.prepare_design_changes(&request_id, &target, &changes)?;
                     Ok(workspace.design_changes_message(&request_id, &changes)?)
                 })
@@ -220,7 +239,7 @@ impl Chats {
             None => {
                 let request_id = input.request_id.clone();
                 let new = blocking(move || -> Outcome<_> {
-                    let workspace = chats.workspace()?;
+                    let mut workspace = chats.workspace()?;
                     let (harness, model) = match changes.agent_id.as_deref() {
                         Some(id) => {
                             let agent = workspace.agent(id)?;
@@ -235,6 +254,7 @@ impl Chats {
                         ),
                     };
                     chats.check_agent_app(&harness)?;
+                    save_hand_edits(&mut workspace, &request_id, &mut changes)?;
                     let message = workspace.design_changes_message(&request_id, &changes)?;
                     let found = workspace.design_answerers(&changes.artifact_id)?;
                     let continues = input.continues;
@@ -276,13 +296,20 @@ impl Chats {
                         message,
                         attachments: Vec::new(),
                         notes: Vec::new(),
+                        new_design: false,
                         board,
                         model,
                         effort: input.effort,
                         permission: input.permission,
                     };
+                    let title = workspace.artifact(&changes.artifact_id, None)?.title;
                     let changes = Box::new(changes);
-                    Ok((new, Follows::Design { changes, continues }))
+                    let follows = Follows::Design {
+                        changes,
+                        continues,
+                        title,
+                    };
+                    Ok((new, follows))
                 })
                 .await
                 .map_err(|error| failed(error.to_string()))??;
@@ -321,6 +348,7 @@ impl Chats {
                 message: input.message,
                 attachments: input.attachments,
                 notes: input.notes,
+                new_design: false,
                 board: workspace.chat_board(&earlier.id)?.map(|board| board.id),
                 model: agent.runs_with.model,
                 effort: None,
@@ -387,6 +415,7 @@ impl Chats {
                 message: format!("{WORK_ON_LEAD}{}: {}", ticket.reference, ticket.title),
                 attachments: Vec::new(),
                 notes: Vec::new(),
+                new_design: false,
                 board: None,
                 model: agent.runs_with.model,
                 effort: None,

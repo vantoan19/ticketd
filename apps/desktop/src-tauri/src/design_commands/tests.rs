@@ -13,10 +13,11 @@ use ticketd_chat_host::{ChatHost, EventKind, NativeItemId, NativeTurnId, SendMod
 use ticketd_core::app_channel::{self, AppCommand, AppReply, CallerClaims, SessionSecret};
 use ticketd_core::{
     AgentChanges, AgentHarness, AgentRequestState, ArtifactAttempt, ArtifactAttemptState,
-    ArtifactRevision, ArtifactSource, ArtifactType, ChangeCheck, ChangeTarget, DesignAnswer,
-    DesignChanges, DesignCommand, DesignFaultKind, DesignLooked, DesignOpened, DesignOutcome,
-    DesignRequest, DesignSaved, DiscussionHistory, Error, FileLocator, NewAgentRequest,
-    NewArtifact, NewArtifactMember, NewChat, RunsWith, Workspace, WorkspaceGuard, WorkspaceSession,
+    ArtifactAttemptTarget, ArtifactRevision, ArtifactSource, ArtifactType, ChangeCheck,
+    ChangeTarget, DesignAnswer, DesignChanges, DesignCommand, DesignFaultKind, DesignLooked,
+    DesignOpened, DesignOutcome, DesignRequest, DesignSaved, DiscussionHistory, Error, FileLocator,
+    NewAgentRequest, NewArtifact, NewArtifactAttempt, NewArtifactMember, NewChat, RunsWith,
+    Workspace, WorkspaceGuard, WorkspaceSession,
 };
 use ticketd_test_support::chat::{FakeAdapter, Written};
 use ticketd_test_support::workspace::temp_workspace;
@@ -342,7 +343,7 @@ impl Desk {
 
     async fn open(&self) -> DesignOpened {
         let design = format!("ticketd://artifact/{}", self.artifact);
-        match self.answer(DesignCommand::Open { design }).await {
+        match self.answer(DesignCommand::Open { design, new: None }).await {
             Ok(DesignAnswer::Open(opened)) => *opened,
             other => panic!("expected the Design, got {other:?}"),
         }
@@ -509,7 +510,10 @@ async fn the_asked_agent_saves_one_linked_result() {
 
     let opened = desk.open().await;
     assert!(opened.may_save, "{:?}", opened.why_not);
-    assert_eq!(opened.starts_from.version_id, desk.v1);
+    // `design reply` would refuse this request, so the answer says how it is answered.
+    let note = opened.answer_note.as_deref().unwrap_or_default();
+    assert!(note.contains("takes no `design reply`"), "{note}");
+    assert_eq!(opened.starts_from.unwrap().version_id, desk.v1);
     assert_eq!(opened.current, None);
     assert_eq!(
         opened
@@ -757,6 +761,15 @@ async fn a_newer_current_version_keeps_both_and_the_person_chooses() {
     let ChangeCheck::ArtifactWaiting { attempt_id, .. } = desk.check() else {
         panic!("expected a waiting request, got {:?}", desk.check());
     };
+    // The choice is the person's: no session is told to go on, and none can.
+    let mut agent = Workspace::open(&desk.path).unwrap();
+    assert_eq!(agent.design_copy_reminder(&desk.chat).unwrap(), None);
+    agent.act_for_chat(&desk.chat).unwrap();
+    let refused = agent.continue_artifact_attempt(&attempt_id).unwrap_err();
+    assert!(
+        refused.to_string().contains("waits for the person"),
+        "{refused}"
+    );
     // The dialogs for a save that failed open on it, and their choice is the result.
     let chosen = desk
         .workspace()
@@ -781,6 +794,53 @@ async fn a_newer_current_version_keeps_both_and_the_person_chooses() {
 }
 
 #[tokio::test]
+async fn a_folder_of_another_unfinished_version_is_not_read_as_this_one() {
+    let (camera, _) = pretend("{}", || {});
+    let desk = Desk::with(Looker::new(Some(camera))).await;
+    let opened = desk.open().await;
+    fs::write(opened.folder.join("bag.html"), "<p>new bag</p>").unwrap();
+    let mut agent = Workspace::open(&desk.path).unwrap();
+    agent.act_for_chat(&desk.chat).unwrap();
+    agent
+        .start_artifact_attempt(
+            "newer",
+            NewArtifactAttempt {
+                target: ArtifactAttemptTarget::Artifact {
+                    artifact_id: desk.artifact.clone(),
+                    expected_version_id: None,
+                },
+                design: None,
+                unit: None,
+                total: None,
+                primary: None,
+                note: None,
+                agent: None,
+            },
+        )
+        .unwrap();
+
+    let saved = desk.save("s1").await.unwrap_err();
+    let looked = desk
+        .answer(DesignCommand::Look {
+            design: desk.artifact.clone(),
+            screens: Vec::new(),
+            version: None,
+            dark: false,
+        })
+        .await
+        .unwrap_err();
+
+    for refused in [saved, looked] {
+        assert!(refused.contains("another unfinished version"), "{refused}");
+        assert!(refused.contains("ticketd design open"), "{refused}");
+    }
+    assert_eq!(desk.versions(), 1);
+    // `open` switches the folder on purpose and keeps what was changed with the first.
+    desk.open().await;
+    assert_eq!(desk.unfinished().iter().map(|a| a.done).sum::<u32>(), 1);
+}
+
+#[tokio::test]
 async fn an_adviser_and_a_run_look_and_a_late_stop_saves_nothing() {
     let desk = Desk::new().await;
     let opened = desk.open().await;
@@ -799,6 +859,7 @@ async fn an_adviser_and_a_run_look_and_a_late_stop_saves_nothing() {
     run.run_id = Some("run".into());
     for onlooker in [adviser, run] {
         let open = DesignCommand::Open {
+            new: None,
             design: desk.artifact.clone(),
         };
         let Ok(DesignAnswer::Open(looked)) = desk

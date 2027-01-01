@@ -7,10 +7,11 @@ use std::collections::BTreeMap;
 
 use super::{
     ARTIFACT_DESIGN_MEMBER, CombineChoice, CombineSide, DesignEdit, DesignPosition, DesignThing,
+    controls::find_property,
     draft::{apply_one, position_of, string, value},
-    hand_words::Pages,
+    hand_words::{Pages, changed},
     list,
-    words::{address_of, find_words, with_words, words_at},
+    words::{address_of, find_words, words_at},
 };
 use crate::artifacts::ArtifactMember;
 use crate::{Error, Workspace};
@@ -200,6 +201,78 @@ impl Onto<'_> {
         Ok(self.ask(choice, mine))
     }
 
+    /// A value a control set. It goes along where the property still says what it said.
+    fn value(&self, edit: &DesignEdit, later: &[&DesignEdit]) -> Result<Outcome, Error> {
+        let DesignEdit::Value {
+            screen,
+            file,
+            variable,
+            from,
+            to,
+            ..
+        } = edit
+        else {
+            return Ok(Outcome::Drop);
+        };
+        let control = entries(&self.list, "controls")
+            .into_iter()
+            .chain(entries(&self.was, "controls"))
+            .find(|control| {
+                string(control, "screen").as_deref() == Some(screen)
+                    && string(control, "variable").as_deref() == Some(variable)
+            })
+            .and_then(|control| string(&control, "title"));
+        let screen_title = self.title_of(screen);
+        let title = match control {
+            Some(control) => format!("{screen_title} · {control}"),
+            None => screen_title,
+        };
+        let listed = entry(&self.list, &["screens", "states"], screen).is_some();
+        let found = if listed { self.page(file)? } else { None };
+        let now = found.as_ref().and_then(|(member, page)| {
+            let at = find_property(page, variable)?;
+            let now = std::str::from_utf8(&page[at]).ok()?;
+            Some((member.sha256.clone(), now.to_owned()))
+        });
+        let mut asked = question(
+            "value",
+            &format!("{screen}:{variable}"),
+            title,
+            to,
+            now.as_ref().map_or("", |(_, now)| now),
+        );
+        asked.screens.push(screen.clone());
+        let Some((digest, now)) = now else {
+            return Ok(self.ask(asked, None));
+        };
+        let end = last_words(to, later, |edit, end| match edit {
+            DesignEdit::Value {
+                file: other,
+                variable: of,
+                from,
+                to,
+                ..
+            } if other == file && of == variable && from == end => Some(to.clone()),
+            _ => None,
+        });
+        if now == end {
+            return Ok(Outcome::Drop);
+        }
+        let mine = DesignEdit::Value {
+            screen: screen.clone(),
+            file: file.clone(),
+            variable: variable.clone(),
+            from: now.clone(),
+            to: to.clone(),
+            digest,
+        };
+        Ok(if now == *from {
+            Outcome::Keep(mine)
+        } else {
+            self.ask(asked, Some(mine))
+        })
+    }
+
     /// A section title or a note: its words are changed or it is removed (`to: None`).
     fn words(
         &self,
@@ -331,24 +404,18 @@ impl Onto<'_> {
                 }
             }
             DesignEdit::Text { .. } => self.text(edit, later)?,
+            DesignEdit::Value { .. } => self.value(edit, later)?,
         })
     }
 
     /// Makes a kept edit, so that the next one finds what it left.
     fn make(&mut self, edit: &DesignEdit) -> Result<(), Error> {
         self.list = apply_one(&self.list, edit)?;
-        if let DesignEdit::Text {
-            file,
-            from,
-            to,
-            address,
-            ..
-        } = edit
+        if let DesignEdit::Text { file, .. } | DesignEdit::Value { file, .. } = edit
             && let Some((_, page)) = self.page(file)?
-            && let Ok(at) = find_words(&page, from, Some(address))
+            && let Ok(page) = changed(&page, edit)
         {
-            let changed = with_words(&page, at, to);
-            self.pages.insert(file.clone(), changed);
+            self.pages.insert(file.clone(), page);
         }
         Ok(())
     }

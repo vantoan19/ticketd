@@ -13,6 +13,7 @@ use std::{
 };
 
 use super::*;
+use crate::discussions::revisions;
 
 const PREFIX: &str = "design-";
 const RECORD: &str = ".copy.json";
@@ -412,8 +413,7 @@ impl Workspace {
             return Ok(());
         }
         let record = read_record(&self.connection, &copy.attempt_id)?;
-        if record.attempt.artifact_id.is_none()
-            || record.attempt.state == ArtifactAttemptState::Finished
+        if record.attempt.state == ArtifactAttemptState::Finished
             || record.attempt.reason == Some(ArtifactAttemptReason::SaveFailed)
             || delivered_parts(&self.connection, &copy.attempt_id)?
                 .iter()
@@ -421,9 +421,17 @@ impl Workspace {
         {
             return Ok(());
         }
-        let base = self.attempt_base(&record.attempt)?;
-        if record.design != Some(self.base_design(base.as_ref())?) {
-            return Ok(());
+        // A new Design with no screen handed over leaves no trace; any other attempt
+        // that creates an Artifact is the Agent's to keep.
+        if record.attempt.artifact_id.is_none() {
+            if !crate::design_messages::is_new_attempt(&self.connection, &copy.attempt_id)? {
+                return Ok(());
+            }
+        } else {
+            let base = self.attempt_base(&record.attempt)?;
+            if record.design != Some(self.base_design(base.as_ref())?) {
+                return Ok(());
+            }
         }
         self.discard_artifact_attempt(&copy.attempt_id)?;
         if let Some(scratchpad) = copy.folder.parent()
@@ -553,6 +561,26 @@ impl Workspace {
         Ok(copy)
     }
 
+    /// Refuse where the folder is filled from another unfinished version: nothing reads it
+    /// for this one, so going on would leave what the Agent changed out, unsaid.
+    pub(super) fn require_own_copy(
+        &self,
+        attempt_id: &str,
+        scratchpad: &Path,
+    ) -> Result<(), Error> {
+        let record = read_record(&self.connection, attempt_id)?;
+        let key = key(&record.attempt);
+        let another = read_copy_record(scratchpad, key)
+            .is_some_and(|kept| !kept.attempt.is_empty() && kept.attempt != attempt_id);
+        if another && copy_folder(scratchpad, key).is_dir() {
+            return Err(invalid(format!(
+                "the folder holds another unfinished version; run `ticketd design open {key}`. \
+                 What you changed stays with that one"
+            )));
+        }
+        Ok(())
+    }
+
     /// Save what changed in the working copy into the unfinished version, and also hand
     /// over the screens in `hand_over` as they are. The attempt keeps its state: a
     /// stopped one stays stopped. Every caller that saves a folder comes here.
@@ -610,7 +638,9 @@ impl Workspace {
         // A new list of screens decides which files are pages.
         let mut relisted = false;
         if let Some(found) = scan.files.get(ARTIFACT_DESIGN_MEMBER)
-            && only_the_agent_changed(ARTIFACT_DESIGN_MEMBER, found, &kept)
+            && (only_the_agent_changed(ARTIFACT_DESIGN_MEMBER, found, &kept)
+                // The first list of a Design that does not exist yet.
+                || base.is_none() && !saved.contains_key(ARTIFACT_DESIGN_MEMBER))
         {
             let mut bytes = Vec::new();
             File::open(&found.staged)?
@@ -713,7 +743,7 @@ impl Workspace {
                 continue;
             }
             let last = kept.files.get(name);
-            if last == Some(&found.sha256) {
+            if member.is_some() && last == Some(&found.sha256) {
                 // The Agent did not touch it; the saved work moved on.
                 continue;
             }
@@ -724,12 +754,13 @@ impl Workspace {
                     self.dispute(&folder, member, &found.sha256, &mut kept)?;
                     copy.differing.push(name.clone());
                 }
-            } else if pages.contains(name.as_str())
+            } else if relisted && name == ARTIFACT_DESIGN_MEMBER
+                || pages.contains(name.as_str())
                 || ASSETS.contains(&extension(name).as_str())
                     && texts.iter().any(|text| text.contains(name.as_str()))
             {
                 changed.insert(name);
-            } else {
+            } else if last != Some(&found.sha256) {
                 kept.ignored.insert(name.clone(), found.sha256.clone());
                 copy.unknown.push(name.clone());
             }
@@ -779,7 +810,9 @@ impl Workspace {
                         Some(found) => {
                             let role = saved.get(name).map_or_else(
                                 || {
-                                    if matches!(extension(name).as_str(), "html" | "htm") {
+                                    if name == ARTIFACT_DESIGN_MEMBER {
+                                        DESIGN_ROLE.to_owned()
+                                    } else if matches!(extension(name).as_str(), "html" | "htm") {
                                         "page".to_owned()
                                     } else {
                                         "asset".to_owned()
@@ -945,6 +978,8 @@ impl Workspace {
             if attempt.chat_id.as_deref() != Some(chat_id)
                 || attempt.artifact_type != ArtifactType::Design
                 || attempt.done == 0
+                // The person decides about it; nobody else goes on with it.
+                || revisions::waits_on(&self.connection, &attempt.id)?
             {
                 continue;
             }
@@ -955,9 +990,14 @@ impl Workspace {
                 .filter(|part| part.delivered)
                 .map(|part| part.screen.id)
                 .collect();
+            let open = if crate::design_messages::is_new_attempt(&self.connection, &attempt.id)? {
+                "design open"
+            } else {
+                "artifact attempt continue"
+            };
             lines.push(format!(
                 "Design work of this Chat is saved and unfinished: attempt {id}, screens {screens}, \
-                 last saved {at}. To go on, run `ticketd artifact attempt continue {id}`: it puts \
+                 last saved {at}. To go on, run `ticketd {open} {id}`: it puts \
                  your copy back in your scratchpad. Check those screens before you change more.",
                 id = attempt.id,
                 screens = screens.join(", "),

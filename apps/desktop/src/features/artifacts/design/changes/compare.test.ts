@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { HtmlPreviewPart } from "@/features/attachments/html-preview-bridge";
 import type { DesignPlace } from "../design-comments";
-import { newParts, partFor } from "./compare";
+import { framed, newParts, partFor } from "./compare";
 
 /** A page as a list of `[tag, words, parent, look]`. */
 const page = (
@@ -85,5 +85,31 @@ describe("the part a pin was made on", () => {
     expect(partFor(place("gone", "Pay button"), twice)).toBeNull();
     expect(partFor(place("a", "Pay button"), twice)?.selector).toBe("a");
     expect(partFor(place(null, "Area"), there)).toBeNull();
+  });
+});
+
+describe("an outline of a new part", () => {
+  const screen = { width: 100, height: 200 };
+  const at = (x: number, y: number) => ({ x, y, width: 40, height: 20 });
+
+  it("stays inside the screen's frame", () => {
+    expect(framed(at(10, 30), screen, 5)).toEqual({
+      left: 5,
+      top: 25,
+      width: 50,
+      height: 30,
+    });
+    // Across an edge it is cut there.
+    expect(framed(at(80, 190), screen, 5)).toEqual({
+      left: 75,
+      top: 185,
+      width: 25,
+      height: 15,
+    });
+  });
+
+  it("is not drawn for a part wholly outside", () => {
+    expect(framed(at(10, 200), screen, 5)).toBeNull();
+    expect(framed(at(-40, 10), screen, 5)).toBeNull();
   });
 });

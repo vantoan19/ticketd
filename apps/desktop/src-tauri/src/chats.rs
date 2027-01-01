@@ -366,6 +366,10 @@ pub struct NewChatInput {
     #[serde(default)]
     #[cfg_attr(test, ts(optional = nullable))]
     pub notes: Vec<String>,
+    /// New Design: the first message is its request.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional, as = "Option<_>"))]
+    pub new_design: bool,
     /// The Whiteboard board the Chat is started beside.
     #[serde(default)]
     #[cfg_attr(test, ts(optional = nullable))]
@@ -1484,6 +1488,7 @@ struct PostCreateBindings<'a> {
     board: Option<&'a str>,
     follows: Option<participation::Follows>,
     today: Option<&'a today::TodayDispatch>,
+    new_design: bool,
 }
 
 impl PostCreateBindings<'_> {
@@ -1493,6 +1498,7 @@ impl PostCreateBindings<'_> {
             && self.board.is_none()
             && self.follows.is_none()
             && self.today.is_none()
+            && !self.new_design
     }
 }
 
@@ -4417,6 +4423,7 @@ impl Chats {
             board,
             follows,
             today,
+            new_design,
         } = bindings;
         // Bound before the first send, so the first Turn carries the Agent's defaults.
         if let Some(home) = home {
@@ -4424,6 +4431,10 @@ impl Chats {
             if !home.excluded.is_empty() {
                 workspace.prepare_chat_input(first, chat_id, None, &home.excluded)?;
             }
+        }
+        // Recorded before the first send, which it makes the request of the Design.
+        if new_design {
+            workspace.start_new_design(chat_id)?;
         }
         if !notes.is_empty() {
             workspace.prepare_chat_input_notes(first, chat_id, notes)?;
@@ -4457,7 +4468,9 @@ impl Chats {
                 agent_id,
                 ..
             }) => workspace.begin_ticket_start(first, chat_id, &ticket_id, &agent_id)?,
-            Some(participation::Follows::Design { changes, continues }) => {
+            Some(participation::Follows::Design {
+                changes, continues, ..
+            }) => {
                 let agent_id = changes.agent_id.as_deref();
                 match continues {
                     Some(earlier) => {
@@ -4498,12 +4511,22 @@ impl Chats {
             home: Option<AgentHomeStart>,
             notes: Vec<String>,
             board: Option<String>,
+            new_design: bool,
         }
         enum CreatePrecheck {
             Done(Created),
             Ready(Box<CreatePrepared>),
         }
 
+        // Nobody named this Chat, and a Design's request is a poor name for it.
+        let named_after = match &follows {
+            Some(participation::Follows::Design {
+                continues: None,
+                title,
+                ..
+            }) => Some(title.clone()),
+            _ => None,
+        };
         let generation = lock(&self.restore_state).generation;
         let chats = Arc::clone(self);
         let prechecked = blocking(move || -> Outcome<CreatePrecheck> {
@@ -4604,7 +4627,9 @@ impl Chats {
                 input.attachments,
                 new_limit.unwrap_or(MAX_BACKUP_FILE_BYTES),
             )?;
-            let first_line = chat_view::first_line_of(&input.message).or(attachment_title);
+            let first_line = named_after
+                .or_else(|| chat_view::first_line_of(&input.message))
+                .or(attachment_title);
             let previous_title = first_line
                 .as_ref()
                 .map(|line| line.chars().take(80).collect());
@@ -4719,6 +4744,7 @@ impl Chats {
                 home: input.home,
                 notes: input.notes,
                 board: input.board,
+                new_design: input.new_design,
             })))
         })
         .await
@@ -4743,6 +4769,7 @@ impl Chats {
             home,
             notes,
             board,
+            new_design,
         } = match prechecked {
             CreatePrecheck::Done(created) => return Ok(created),
             CreatePrecheck::Ready(prepared) => *prepared,
@@ -4790,6 +4817,7 @@ impl Chats {
                 board: board.as_deref(),
                 follows,
                 today: today_for_create.as_ref(),
+                new_design,
             };
             let chat = if let Some(chat) = worktree_replay {
                 // The receipt already binds the checkout and links. Only the first input

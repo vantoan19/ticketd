@@ -7,9 +7,9 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter as _, State};
 use ticketd_core::{
     AgentRequest, AgentWork, ChangeRequest, ChangeTarget, ChatAgents, ChatLink, ContextSection,
-    DesignDraft, DesignQuestion, DesignRequests, DesignSentLine, DesignTalkPage, DesignTalkQuery,
-    DesignWaiting, DesignWork, Discussion, DiscussionHistory, DiscussionOutcome, DiscussionSource,
-    MessageReferences, NewSelection, Ticket,
+    DesignDraft, DesignNew, DesignQuestion, DesignRequests, DesignSentLine, DesignTalkPage,
+    DesignTalkQuery, DesignWaiting, DesignWork, Discussion, DiscussionHistory, DiscussionOutcome,
+    DiscussionSource, MessageReferences, NewSelection, Ticket,
 };
 
 use super::{BridgeFailure, open_workspace};
@@ -324,6 +324,30 @@ fn design_note_keep(app: AppHandle, discussion_id: String) -> Result<Discussion,
     Ok(note)
 }
 
+/// Where the New Design of a Chat stands.
+#[tauri::command]
+fn design_new(chat_id: String) -> Result<Option<DesignNew>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.design_new(&chat_id))
+        .map_err(BridgeFailure::from)
+}
+
+/// New Design in a Chat that exists: the next message is its request.
+#[tauri::command]
+fn design_new_start(chat_id: String) -> Result<(), BridgeFailure> {
+    open_workspace()
+        .and_then(|mut workspace| workspace.start_new_design(&chat_id))
+        .map_err(BridgeFailure::from)
+}
+
+/// The tab of a New Design was closed. True when nothing had been made of it.
+#[tauri::command]
+fn design_new_close(chat_id: String) -> Result<bool, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut workspace| workspace.close_new_design(&chat_id))
+        .map_err(BridgeFailure::from)
+}
+
 /// Starts the Agent assigned to a ticket in a Chat of its own.
 #[tauri::command]
 async fn chat_start_on_ticket(
@@ -412,6 +436,9 @@ command_family![
     design_work: blocking,
     design_waiting_delete: blocking,
     design_note_keep: blocking,
+    design_new: blocking,
+    design_new_start: blocking,
+    design_new_close: blocking,
     discussion_record_change: blocking,
     chat_agents: blocking,
     chat_context_preview: blocking,

@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { z } from "zod";
 import { invoke } from "@/lib/api/bridge-failure";
 import { lazySchema } from "@/lib/api/lazy-schema";
+import type { DesignControlValue as WireControlValue } from "./bindings/DesignControlValue";
 import type { DesignEdit } from "./bindings/DesignEdit";
 import type { DesignHand as WireHand } from "./bindings/DesignHand";
 import type { DesignHandSave as WireSave } from "./bindings/DesignHandSave";
@@ -42,6 +43,15 @@ const editSchema = lazySchema(() => {
       from: z.string(),
       to: z.string(),
       address: z.string(),
+      digest: z.string(),
+    }),
+    z.object({
+      kind: z.literal("value"),
+      screen: z.string(),
+      file: z.string(),
+      variable: z.string(),
+      from: z.string(),
+      to: z.string(),
       digest: z.string(),
     }),
   ]);
@@ -88,6 +98,17 @@ const wordsSchema = lazySchema(() =>
   ]),
 );
 
+const controlsSchema = lazySchema(() =>
+  z.array(
+    z.object({
+      id: z.string(),
+      file: z.string(),
+      digest: z.string(),
+      value: z.string().nullable(),
+    }),
+  ),
+);
+
 const saveSchema = lazySchema(() =>
   z.discriminatedUnion("status", [
     z.object({
@@ -104,6 +125,11 @@ export type DesignHandSave = ValidatedWire<typeof saveSchema, WireSave>;
 export type DesignWords = ValidatedWire<typeof wordsSchema, WireWords>;
 export type DesignChoice = DesignHand["choices"][number];
 export type DesignTextEdit = Extract<DesignEdit, { kind: "text" }>;
+export type DesignValueEdit = Extract<DesignEdit, { kind: "value" }>;
+export type DesignControlValue = ValidatedWire<
+  typeof controlsSchema,
+  WireControlValue[]
+>[number];
 
 export const designHand = {
   get: async (artifactId: string) =>
@@ -138,6 +164,16 @@ export const designHand = {
     handSchema
       .nullable()
       .parse(await invoke("design_hand_decide", { artifactId, choice, side })),
+  /** What the controls of a screen find in its page, without the draft. */
+  controls: async (artifactId: string, versionId: string, screen: string) =>
+    controlsSchema.parse(
+      await invoke("design_controls", { artifactId, versionId, screen }),
+    ),
+  /** Takes these steps out of the draft, as Cancel does. */
+  drop: async (artifactId: string, edits: DesignEdit[]) =>
+    handSchema
+      .nullable()
+      .parse(await invoke("design_hand_drop", { artifactId, edits })),
   discard: async (artifactId: string) => {
     await invoke("design_hand_discard", { artifactId });
   },

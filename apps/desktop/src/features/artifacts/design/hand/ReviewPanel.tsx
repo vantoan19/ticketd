@@ -16,6 +16,7 @@ const CURRENT: Record<string, string> = {
   text: "Current text",
   title: "Current title",
   note: "Current note",
+  value: "Current value",
 };
 
 export function ReviewPanel({

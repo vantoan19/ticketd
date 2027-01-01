@@ -123,6 +123,7 @@ describe("a Design while it is written", () => {
       pages: [],
       sections: [],
       notes: [],
+      controls: [],
       omitted: [],
     };
     const board = (states: Record<string, FrameState>) => (
@@ -146,6 +147,54 @@ describe("a Design while it is written", () => {
     expect(before.map(([name]) => name)).toEqual(["Bag", "Payment", "Receipt"]);
     rerender(board({ Bag: "missing", Payment: "writing" }));
     expect(places()).toEqual(before);
+  });
+});
+
+describe("a Design that was stopped", () => {
+  beforeEach(() => {
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1000);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(700);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("says Not written only for screens the version before did not have", async () => {
+    const screenNamed = (title: string) => ({
+      id: title,
+      title,
+      width: 340,
+      height: 648,
+      destination: { file: `${title}.html`, query: "", hash: "" },
+    });
+    const list = (names: string[]) => ({
+      screens: names.map(screenNamed),
+      states: [],
+      flows: [],
+    });
+    mockIPC((command) => {
+      if (command === "artifact_attempt")
+        return {
+          ...attempt,
+          reason: "stopped",
+          parts: [],
+          files: [],
+          design: list(["Bag", "Payment", "Receipt"]),
+          chat: null,
+        };
+      if (command === "artifact_design")
+        return { status: "ready", design: list(["Bag", "Payment"]) };
+      return null;
+    });
+    renderWithReads(
+      <AttemptStage attempt={attempt} view={view} {...actions}>
+        <p>Current</p>
+      </AttemptStage>,
+    );
+    // Each is said once more, hidden, to a screen reader: count what is drawn.
+    const drawn = { selector: ".design-screen-words" };
+    await waitFor(() =>
+      expect(screen.getAllByText("Not changed", drawn)).toHaveLength(2),
+    );
+    expect(screen.getAllByText("Not written", drawn)).toHaveLength(1);
   });
 });
 
@@ -208,6 +257,7 @@ describe("a Design overtaken by a newer version", () => {
     pages: [],
     sections: [],
     notes: [],
+    controls: [],
     omitted: [],
   };
   const combined = (chosen: "yours" | "theirs" | null) => ({

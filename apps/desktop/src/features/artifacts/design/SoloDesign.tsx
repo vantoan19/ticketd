@@ -48,6 +48,7 @@ function designOf(
     pages: [],
     sections: [],
     notes: [],
+    controls: [],
     omitted: [],
   };
 }

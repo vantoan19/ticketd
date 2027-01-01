@@ -22,6 +22,7 @@ import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import type {
   DesignEdit,
   DesignTextEdit,
+  DesignValueEdit,
   DesignWords,
 } from "@/lib/api/design-hand";
 import type { arrange } from "../canvas/arrange";
@@ -51,6 +52,8 @@ export type HandBoard = {
   writable: boolean;
   /** The words of screens the draft has changed. */
   texts: readonly DesignTextEdit[];
+  /** The values of controls the draft has set. */
+  values: readonly DesignValueEdit[];
   /** Whether the words at `address` on a screen can be changed in place. */
   ask: (screen: string, words: string, address: string) => Promise<DesignWords>;
 };

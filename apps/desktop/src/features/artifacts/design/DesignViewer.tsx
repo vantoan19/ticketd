@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -20,6 +21,8 @@ import { useHand } from "./hand/use-hand";
 import { keepAsComment } from "./hand/as-comment";
 import { ReviewPanel } from "./hand/ReviewPanel";
 import type { CanvasSlots } from "./canvas/canvas-context";
+import { createTweakStore, TweakContext } from "./tweaks/context";
+import { TweaksButton, TweaksPanel } from "./tweaks/Tweaks";
 import { ChangesContext } from "./changes/context";
 import { PinProbe } from "./changes/PinProbe";
 import { useChanges } from "./changes/use-changes";
@@ -186,6 +189,7 @@ function Viewed({
       keep: hand.keep,
       propose: hand.propose,
       texts: hand.texts,
+      values: hand.values,
       ask: hand.ask,
       undo: hand.actions.undo,
       redo: hand.actions.redo,
@@ -196,6 +200,7 @@ function Viewed({
       hand.keep,
       hand.propose,
       hand.texts,
+      hand.values,
       hand.ask,
       hand.actions.undo,
       hand.actions.redo,
@@ -208,6 +213,14 @@ function Viewed({
     design: saved,
     session,
     old,
+    // Comments of the version before are "older" ones on this one.
+    pins: discussion?.marks && [
+      ...discussion.marks.pins.map(({ locator, items }) => ({
+        locator,
+        ids: items?.map((each) => each.id) ?? [],
+      })),
+      ...(discussion.marks.older ?? []),
+    ],
   });
   const moved = useMovedPins(drawn, discussion?.marks);
   const comments = useCanvasComments({
@@ -221,6 +234,12 @@ function Viewed({
   const { choices, reviewing } = hand.actions;
   const design = hand.design;
   const commentable = !!comments.marks;
+  const [tweaks] = useState(createTweakStore);
+  /** The screen whose controls are open. */
+  const [tweaking, setTweaking] = useState<string | null>(null);
+  const stopTweaking = useCallback(() => setTweaking(null), []);
+  const reviewed = reviewing && choices.length > 0;
+  const { keep, drop, values, writable } = hand;
   const slots = useMemo<CanvasSlots>(
     () => ({
       ...DESIGN_SLOTS,
@@ -240,8 +259,53 @@ function Viewed({
           />
         </>
       ),
+      ...(writable &&
+        design && {
+          beforePlay: (at, closeOthers) => (
+            <TweaksButton
+              design={design}
+              at={at}
+              openAt={tweaking}
+              onOpen={(screen) => {
+                closeOthers();
+                setTweaking(screen);
+              }}
+              onClose={stopTweaking}
+            />
+          ),
+          overRightAt: (at, taken) =>
+            at === tweaking &&
+            at &&
+            !taken &&
+            !reviewed && (
+              <TweaksPanel
+                key={`${drawn}/${at}`}
+                artifactId={artifactId}
+                versionId={drawn}
+                screen={at}
+                design={design}
+                values={values}
+                keep={keep}
+                drop={drop}
+                onClose={stopTweaking}
+              />
+            ),
+        }),
     }),
-    [commentable, member, artifactId, drawn, design],
+    [
+      commentable,
+      member,
+      artifactId,
+      drawn,
+      design,
+      writable,
+      tweaking,
+      stopTweaking,
+      reviewed,
+      values,
+      keep,
+      drop,
+    ],
   );
   // A box opened on one version does not follow to another.
   const { close } = comments.context;
@@ -259,9 +323,9 @@ function Viewed({
   });
   // The conversation answers by the same way as the field and the box.
   const setAnswerer = discussion?.setAnswerer;
-  const { answer, writable } = comments.context;
+  const { answer, writable: takesWords } = comments.context;
   useEffect(() => {
-    setAnswerer?.(writable ? answer : null);
+    setAnswerer?.(takesWords ? answer : null);
     return () => setAnswerer?.(null);
   });
   const opened = comments.context.open?.start.discussion_id ?? null;
@@ -329,14 +393,15 @@ function Viewed({
       marks={comments.marks}
       // The field stands for your unsaved edits too.
       slots={slots}
-      reserve={reviewing && choices.length > 0}
+      // In a narrow window the controls are a sheet along the bottom.
+      reserve={reviewed || (tweaking !== null && window.innerWidth > 640)}
     />
   );
   return (
     <CommentsContext.Provider value={comments.marks ? comments.context : null}>
       <HandContext.Provider value={hand.actions}>
         <ChangesContext.Provider value={comments.marks ? changes : null}>
-          {canvas}
+          <TweakContext.Provider value={tweaks}>{canvas}</TweakContext.Provider>
           {discussion?.onDoing && <ReportWork report={discussion.onDoing} />}
           {session && listed && (
             <PinProbe

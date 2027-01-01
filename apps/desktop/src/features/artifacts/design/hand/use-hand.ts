@@ -10,6 +10,7 @@ import {
   type DesignEdit,
   type DesignHand,
   type DesignTextEdit,
+  type DesignValueEdit,
 } from "@/lib/api/design-hand";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import type { HandActions, HandLineState } from "./context";
@@ -138,6 +139,23 @@ export function useHand({
         .filter((edit): edit is DesignTextEdit => edit.kind === "text"),
     [steps],
   );
+  const values = useMemo(
+    () =>
+      steps
+        .flat()
+        .filter((edit): edit is DesignValueEdit => edit.kind === "value"),
+    [steps],
+  );
+  const drop = useCallback(
+    (edits: DesignEdit[]) => {
+      setSaid(null);
+      run(
+        async () => take(await designHand.drop(artifactId, edits)),
+        "cancel these changes",
+      );
+    },
+    [artifactId, run, take],
+  );
   const ask = useCallback(
     async (screen: string, words: string, address: string) => {
       // What was just written is kept before the next is asked about.
@@ -192,6 +210,7 @@ export function useHand({
           "keep this choice",
         ),
       saving,
+      unsaved: spent ? 0 : steps.length,
       undo: () => step(true),
       redo: () => step(false),
       save: () => {
@@ -235,6 +254,7 @@ export function useHand({
       reviewing,
       question,
       spent,
+      steps,
       versionId,
     ],
   );
@@ -246,6 +266,8 @@ export function useHand({
     propose,
     actions,
     texts,
+    values,
+    drop,
     ask,
   };
 }

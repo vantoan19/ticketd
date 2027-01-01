@@ -54,3 +54,20 @@ The result is written as a candidate of the attempt, rows of
 dropped like the rest of the attempt and needs no table. A save names the candidate
 the person saw and their choices, makes it again under the write, and saves nothing
 when the work or current moved since.
+
+## Amendment, 1 January 2027: a New Design
+
+A Chat that started New Design has a `design_messages` record of purpose `new`
+(ADR 0082) instead of an Artifact. Its attempt has a type and a title and no base,
+as any new Artifact's, and may declare its Design as it goes. The record names the
+Chat, then the attempt, then the Artifact the first save makes, with the links of
+the Chat. Until a screen was handed over the attempt is listed nowhere; closing the
+tab, or a turn that ends with nothing handed over, discards it.
+
+## Amendment, 1 January 2027: whose folder it is
+
+A folder filled from one unfinished version is not saved or looked at as another one:
+`design open` switches, saving the other's changes first. A file ticketd saw before but
+this unfinished version does not hold counts as new when a screen or page names it. An
+unfinished version that waits for the person's decision is theirs: an Agent is neither
+reminded to continue it nor able to.

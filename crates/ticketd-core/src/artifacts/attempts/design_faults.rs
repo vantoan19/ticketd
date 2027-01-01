@@ -41,6 +41,8 @@ pub struct DrawnPage<'a> {
     pub one_color: bool,
     /// The files the preview server was asked for and does not have.
     pub not_found: &'a [String],
+    /// Of those, the Files of the Design whose bytes are not on this computer yet.
+    pub awaited: &'a [String],
 }
 
 #[derive(Default, Deserialize)]
@@ -131,6 +133,10 @@ pub fn design_faults(seen: DrawnPage<'_>) -> Vec<DesignFault> {
         add(
             MissingFile,
             match asked {
+                Wanted::Design(name) if seen.awaited.contains(&name) => format!(
+                    "{page} asks for {}, which has not arrived on this computer yet.",
+                    text(&name)
+                ),
                 Wanted::Design(name) => format!(
                     "{page} asks for {}, which is not in the Design.",
                     text(&name)
@@ -186,10 +192,31 @@ mod tests {
             report,
             one_color,
             not_found: &not_found,
+            awaited: &[],
         })
         .into_iter()
         .map(|fault| (fault.kind, fault.say))
         .collect()
+    }
+
+    #[test]
+    fn a_file_on_its_way_is_not_said_to_be_missing_from_the_design() {
+        let not_found = ["look.css".to_owned()];
+        let faults = design_faults(DrawnPage {
+            page: "pay.html",
+            width: 390,
+            base: BASE,
+            report: r#"{"missing":["http://127.0.0.1:5000/p/secret/look.css"]}"#,
+            one_color: false,
+            not_found: &not_found,
+            awaited: &not_found,
+        });
+
+        let said: Vec<&str> = faults.iter().map(|fault| fault.say.as_str()).collect();
+        assert_eq!(
+            said,
+            ["pay.html asks for look.css, which has not arrived on this computer yet."]
+        );
     }
 
     #[test]

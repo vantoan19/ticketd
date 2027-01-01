@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
@@ -14,6 +15,9 @@ import {
   type PlaceMarks,
 } from "../preview-discussion";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { ChatClientContext } from "@/features/chats/client";
+import { createHostChatClient } from "@/features/chats/host-client";
+import { discussions } from "@/lib/api/discussions";
 import { DesignViewer } from "./DesignViewer";
 
 window.ResizeObserver = class {
@@ -105,20 +109,29 @@ const marks = (older: PlaceMarks["older"] = []): PlaceMarks => ({
   cancel: vi.fn<PlaceMarks["cancel"]>(),
 });
 
+/** A Chat client that knows one harness by name, as the desktop's does. */
+const harnesses = {
+  ...createHostChatClient(),
+  harnessCatalog: () =>
+    Promise.resolve([{ id: "codex", name: "Codex", mark_id: "openai" }]),
+} as never;
+
 function open(given = marks(), at?: string) {
   render(
-    <TestReads>
-      <PreviewDiscussionContext.Provider
-        value={{ onFacts: vi.fn(), marks: given }}
-      >
-        <DesignViewer
-          artifactId="a"
-          versionId="v2"
-          member="index.html"
-          screen={at}
-        />
-      </PreviewDiscussionContext.Provider>
-    </TestReads>,
+    <ChatClientContext value={harnesses}>
+      <TestReads>
+        <PreviewDiscussionContext.Provider
+          value={{ onFacts: vi.fn(), marks: given }}
+        >
+          <DesignViewer
+            artifactId="a"
+            versionId="v2"
+            member="index.html"
+            screen={at}
+          />
+        </PreviewDiscussionContext.Provider>
+      </TestReads>
+    </ChatClientContext>,
   );
 }
 
@@ -178,6 +191,16 @@ const part = (words: string, y: number) => ({
 });
 
 describe("what a new version changed", () => {
+  it("draws the mark of the harness that saved it, known by its name", async () => {
+    backend({ by: "Codex" });
+    open();
+    const said = await line(changes.note);
+    const mark = await within(said as HTMLElement).findByRole("img", {
+      name: "Codex",
+    });
+    await waitFor(() => expect(mark.querySelector("path")).not.toBeNull());
+  });
+
   it("says the note, leads to the screen and shows how it was before", async () => {
     backend();
     open();
@@ -222,7 +245,7 @@ describe("what a new version changed", () => {
         : { status: "later" },
     );
     open();
-    await line("Comparing with v1…");
+    await line("Comparing…");
     drawn = true;
     await screen.findByText(
       "Nothing looks different from v1",
@@ -242,6 +265,169 @@ describe("what a new version changed", () => {
     );
     open();
     await line("Changed Payment");
+  });
+
+  it("gives no count and no list until every screen is compared", async () => {
+    let drawn = false;
+    backend({ maybe: ["bag"] } as never, ({ screen: id, versionId }) =>
+      id === "bag" && !drawn
+        ? { status: "later" }
+        : { status: "ready", url: versionId },
+    );
+    open();
+    const said = await line(changes.note);
+    within(said as HTMLElement).getByText("Comparing…");
+    expect(screen.queryByRole("button", { name: /screens|^Show/ })).toBeNull();
+    drawn = true;
+    await screen.findByRole("button", { name: "2 screens" }, { timeout: 5000 });
+    expect(screen.queryByText("Comparing…")).toBeNull();
+  });
+
+  it("compares first the screens whose comments were sent", async () => {
+    const asked: string[] = [];
+    mockIPC((command, payload) => {
+      if (command === "artifact_design") return { status: "ready", design };
+      if (command === "open_artifact_preview") return session;
+      if (command === "design_changes")
+        return { ...changes, changed: [], maybe: ["bag", "payment"] };
+      if (command === "design_picture") {
+        const { width, screen: id } = payload as {
+          width: number;
+          screen: string;
+        };
+        // The width the comparison asks for.
+        if (width === 400) asked.push(id);
+        return { status: "ready", url: "data:image/png;base64,AAAA" };
+      }
+      if (command === "design_requests")
+        return {
+          requests: [
+            {
+              result: { version_id: "v2", number: 2 },
+              comments: [{ discussion_id: "one" }],
+            },
+          ],
+          maker: null,
+        };
+      if (command === "design_waiting") return [];
+      if (command === "agent_list") return [];
+      return null;
+    });
+    open({
+      ...marks(),
+      pins: [
+        {
+          id: "one",
+          number: 1,
+          count: 1,
+          current: false,
+          items: [{ id: "one", words: "Wider" }],
+          locator: {
+            kind: "design",
+            screen: "payment",
+            state: null,
+            flow: null,
+            step: null,
+            title: "Payment",
+            selector: null,
+            words: "Whole screen",
+            control: false,
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+          },
+        },
+      ],
+    });
+    await waitFor(() => expect(asked.length).toBeGreaterThan(0));
+    expect(asked[0]).toBe("payment");
+  });
+
+  it("resolves the comments this version answered with one click", async () => {
+    const resolve = vi
+      .spyOn(discussions, "setResolved")
+      .mockRejectedValueOnce(new Error("busy"))
+      .mockResolvedValue({} as never);
+    mockIPC((command) => {
+      if (command === "artifact_design") return { status: "ready", design };
+      if (command === "open_artifact_preview") return session;
+      if (command === "design_changes") return changes;
+      if (command === "design_picture")
+        return { status: "ready", url: "data:image/png;base64,AAAA" };
+      if (command === "design_requests")
+        return {
+          requests: [
+            {
+              request_id: "r1",
+              chat_id: "chat",
+              message_id: "m1",
+              version_id: "v1",
+              state: "answered",
+              paused: false,
+              result: { version_id: "v2", number: 2 },
+              waiting_version: null,
+              comments: ["one", "two", "gone"].map((id) => ({
+                discussion_id: id,
+                reply_entry_id: `reply-${id}`,
+                general: false,
+              })),
+              ask: false,
+              answered_by: "codex",
+              harness: "codex",
+              agent_id: null,
+              note: null,
+              changed: [],
+            },
+          ],
+          maker: null,
+        };
+      if (command === "design_waiting") return [];
+      if (command === "agent_list") return [];
+      return null;
+    });
+    // "gone" was resolved already, so nothing shows it.
+    open(
+      marks([
+        {
+          id: "one",
+          number: 1,
+          count: 2,
+          current: false,
+          versionNumber: 1,
+          ids: ["one", "two"],
+          locator: {
+            kind: "design",
+            screen: "payment",
+            state: null,
+            flow: null,
+            step: null,
+            title: "Payment",
+            selector: null,
+            words: "Whole screen",
+            control: false,
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+          },
+        },
+      ]),
+    );
+    const button = await screen.findByRole("button", {
+      name: "Resolve 2 comments",
+    });
+    expect(button.textContent).toBe("Resolve 2");
+    fireEvent.click(button);
+    await screen.findByText("Not resolved. Try again.");
+    fireEvent.click(screen.getByRole("button", { name: /^Resolve/ }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /^Resolve/ })).toBeNull(),
+    );
+    expect(screen.queryByText(changes.note)).toBeNull();
+    const done = resolve.mock.calls.map(([id, to]) => `${id} ${to}`);
+    expect(new Set(done)).toEqual(new Set(["one true", "two true"]));
+    resolve.mockRestore();
   });
 
   it("says when the version before can no longer be compared", async () => {
@@ -271,6 +457,7 @@ describe("what a new version changed", () => {
       count: 1,
       current: false,
       versionNumber: 1,
+      ids: [id],
       locator: {
         kind: "design" as const,
         screen: "payment",

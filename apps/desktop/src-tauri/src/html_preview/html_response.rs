@@ -23,6 +23,7 @@ const PASSIVE_DOCUMENT_CSP: &str = "default-src 'none'; style-src 'unsafe-inline
 const BRIDGE: &str = include_str!("bridge.js");
 pub(crate) const ANCHOR: &str = include_str!("anchor.js");
 const WORDS: &str = include_str!("words.js");
+const VALUES: &str = include_str!("values.js");
 const PARTS: &str = include_str!("parts.js");
 const FAILURE_BRIDGE: &str = r#"({ parentOrigin, scope, nonce }) => {
   if (parent === self || parent !== top || !location.pathname.startsWith(scope)) return;
@@ -63,9 +64,9 @@ impl HtmlResponse {
             let config = config.to_string().replace('<', r"\u003c");
             // The bridge keeps its proof in a closure. Remove the source from
             // the live DOM before authored scripts can read or observe it.
-            // Only a Design's pages have words that are changed by hand.
+            // Only a Design's pages have words and values that are changed by hand.
             let words = if design {
-                format!("{WORDS};previewWords(config);")
+                format!("{WORDS};previewWords(config);{VALUES};previewValues(config);")
             } else {
                 String::new()
             };

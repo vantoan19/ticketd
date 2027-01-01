@@ -41,7 +41,8 @@ pub use artifacts::{
     ARTIFACT_DESIGN_MEMBER, ArtifactAttempt, ArtifactAttemptAdd, ArtifactAttemptDetail,
     ArtifactAttemptFinish, ArtifactAttemptPart, ArtifactAttemptReason, ArtifactAttemptState,
     ArtifactAttemptTarget, ArtifactCombined, ArtifactCombinedSave, ArtifactDesign,
-    ArtifactDesignStatus, CombineChoice, CombineSide, DesignDestination, DesignEdit, DesignFlow,
+    ArtifactDesignStatus, CombineChoice, CombineSide, DesignControl, DesignControlChoice,
+    DesignControlKind, DesignControlValue, DesignDestination, DesignEdit, DesignFlow,
     DesignGoneScreen, DesignHand, DesignHandSave, DesignList, DesignMissing, DesignNote,
     DesignOmission, DesignPage, DesignPosition, DesignScreen, DesignSection, DesignState,
     DesignThing, DesignVersionChanges, DesignWords, NewArtifactAttempt, WordsRefused,
@@ -58,9 +59,9 @@ pub use artifacts::{
 };
 pub use artifacts::{
     DESIGN_TOOL, DesignAnswer, DesignAsked, DesignCommand, DesignComment, DesignFault,
-    DesignFaultKind, DesignLook, DesignLookPages, DesignLookScreen, DesignLooked, DesignOpened,
-    DesignOutcome, DesignPartFound, DesignPartPage, DesignReplied, DesignSaved, DesignScreenFile,
-    DesignSeen, DesignVersion, DrawnPage, design_faults, design_part,
+    DesignFaultKind, DesignLook, DesignLookPages, DesignLookScreen, DesignLooked, DesignNew,
+    DesignOpened, DesignOutcome, DesignPartFound, DesignPartPage, DesignReplied, DesignSaved,
+    DesignScreenFile, DesignSeen, DesignVersion, DrawnPage, design_faults, design_part,
 };
 pub use artifacts::{DesignCopy, DesignCopySkip, has_design_copy};
 pub use office::{
@@ -457,7 +458,7 @@ pub use chats::{
     PreparedChatInput, ReviewHandoff, ReviewHandoffUnavailable, RewrittenNote, SCRATCHPAD_VARIABLE,
     SelectedChatFile, SubAgentLinkedTicket, TicketLinkedSubAgent, TicketWorkAction,
     TicketWorkAttempt, TicketWorkReceipt, TicketWorkState, TicketWorkWorker, TicketWriteCredits,
-    TicketWritingAgent, sub_agent_title,
+    TicketWritingAgent, UnusedStartPicks, sub_agent_title,
 };
 pub use events::{AUTOMATION_RUN_ID_VARIABLE, WorkspaceActor, WorkspaceEvent, WorkspaceEventType};
 pub use history::{HistoryEntry, Status};
@@ -539,7 +540,7 @@ pub enum Error {
     )]
     InstructionTargetChanged,
     #[error(
-        "unknown instructions topic '{0}'; use tickets, updates, documents, files, evidence, plans, whiteboards or today"
+        "unknown instructions topic '{0}'; use tickets, updates, documents, files, evidence, plans, whiteboards or today; for a Design run `ticketd skills get design`"
     )]
     UnknownInstructionTopic(String),
     #[error("unknown instruction mode '{0}'; use append or replace")]

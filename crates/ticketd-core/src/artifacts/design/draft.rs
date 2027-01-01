@@ -4,7 +4,7 @@
 //! the list of screens: each names its kind, what it changes and what it expects to
 //! find there. Saving changes the text of the list and nothing else.
 
-use std::{fs, io::Read as _};
+use std::{fs, io::Read as _, path::Path};
 
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde::{Deserialize, Serialize};
@@ -17,7 +17,7 @@ use super::{
 };
 use crate::artifacts::{ArtifactRevision, ArtifactSaveStatus, ArtifactSource, NewArtifactMember};
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
-use crate::{Error, Workspace, write_scope};
+use crate::{AgentRequestState, ArtifactAttemptState, Error, Workspace, write_scope};
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
@@ -120,6 +120,15 @@ pub enum DesignEdit {
         // Where the live page showed them.
         address: String,
         // Of the file in the version the edit is made on.
+        digest: String,
+    },
+    // A control turned: the value of one CSS property of a screen's own page.
+    Value {
+        screen: String,
+        file: String,
+        variable: String,
+        from: String,
+        to: String,
         digest: String,
     },
 }
@@ -316,9 +325,10 @@ impl Workspace {
         let before = applied(&text, &carried.steps)?;
         let after = apply(&before, &edits)?;
         check(&before, &after)?;
+        offered(&after, &edits)?;
         if edits
             .iter()
-            .any(|edit| matches!(edit, DesignEdit::Text { .. }))
+            .any(|edit| matches!(edit, DesignEdit::Text { .. } | DesignEdit::Value { .. }))
         {
             let version = self.artifact(artifact_id, Some(version_id))?.version;
             debug_assert_eq!(version.members.len(), members.len());
@@ -338,6 +348,30 @@ impl Workspace {
         })?;
         self.design_hand(artifact_id)?
             .ok_or_else(|| refused("the change was not kept"))
+    }
+
+    /// Takes these steps out of the draft wherever they stand, and nothing else: what
+    /// Cancel in the panel of controls does.
+    pub fn drop_design_hand(
+        &mut self,
+        artifact_id: &str,
+        edits: &[DesignEdit],
+    ) -> Result<Option<DesignHand>, Error> {
+        write_scope::run(&self.connection, |tx| {
+            let Some(mut draft) = row(tx, artifact_id)? else {
+                return Ok(());
+            };
+            draft.steps.truncate(draft.done);
+            for edit in edits.iter().rev() {
+                let of_it = |step: &Vec<DesignEdit>| step.as_slice() == std::slice::from_ref(edit);
+                if let Some(at) = draft.steps.iter().rposition(of_it) {
+                    draft.steps.remove(at);
+                }
+            }
+            draft.done = draft.steps.len();
+            write(tx, artifact_id, &draft)
+        })?;
+        self.design_hand(artifact_id)
     }
 
     /// Undo with `back`, or redo. A step that a newer version holds already is passed
@@ -426,7 +460,10 @@ impl Workspace {
             .map(|(at, (name, role))| {
                 let source = match pages.get(&name) {
                     Some(bytes) => {
-                        let path = folder.path().join(at.to_string());
+                        // A version keeps the file's own name, which says what it is.
+                        let own = folder.path().join(at.to_string());
+                        fs::create_dir(&own)?;
+                        let path = own.join(Path::new(&name).file_name().unwrap_or_default());
                         fs::write(&path, bytes)?;
                         ArtifactSource::Path(path)
                     }
@@ -458,6 +495,72 @@ impl Workspace {
             version_id: save.artifact.version.id,
             number: save.artifact.version.number,
         })
+    }
+
+    /// The version a Send or Ask of `request_id` is to carry, for a person who looked at
+    /// `seen`: their edits by hand become one version first. While an Agent works on the
+    /// Design the edits stay in the draft, to be put on top of what it saves. Repeating
+    /// a Send answers what it answered before.
+    pub fn design_hand_for_send(
+        &mut self,
+        request_id: &str,
+        artifact_id: &str,
+        seen: &str,
+    ) -> Result<String, Error> {
+        let sent: Option<String> = self
+            .connection
+            .prepare_cached(
+                "SELECT version_id FROM design_messages
+                 WHERE request_id = ?1 AND purpose IN ('change', 'ask')",
+            )?
+            .query_row([request_id], |row| row.get(0))
+            .optional()?;
+        if let Some(version) = sent {
+            return Ok(version);
+        }
+        let Some(draft) = row(&self.connection, artifact_id)?.filter(|row| row.done > 0) else {
+            return Ok(seen.to_owned());
+        };
+        if self.design_is_being_worked_on(artifact_id)? {
+            return Ok(seen.to_owned());
+        }
+        let current = current_version(&self.connection, artifact_id)?;
+        let carried = self.carried(artifact_id, &current, &draft)?;
+        if !carried.choices.is_empty() {
+            return Err(refused("decide the edit that needs review before you send"));
+        }
+        // Saved before, and stopped before the draft was let go.
+        if carried.steps.is_empty() {
+            write_scope::run(&self.connection, |tx| forget(tx, artifact_id))?;
+            return Ok(current);
+        }
+        let saved =
+            self.save_design_hand(&format!("{request_id}.hand"), artifact_id, "Edited by hand")?;
+        match saved {
+            DesignHandSave::Saved { version_id, .. } => Ok(version_id),
+            DesignHandSave::Newer => Err(refused(
+                "a newer version arrived while your edits were saved; send again",
+            )),
+        }
+    }
+
+    /// An Agent has a request under way or is writing a version.
+    fn design_is_being_worked_on(&self, artifact_id: &str) -> Result<bool, Error> {
+        let asked = self
+            .design_requests(artifact_id)?
+            .requests
+            .iter()
+            .any(|request| match request.state {
+                AgentRequestState::Working | AgentRequestState::Unconfirmed => true,
+                // A paused queue delivers nothing until the person says so.
+                AgentRequestState::Waiting => !request.paused,
+                _ => false,
+            });
+        Ok(asked
+            || self
+                .artifact_attempts(Some(artifact_id))?
+                .iter()
+                .any(|attempt| attempt.state == ArtifactAttemptState::Writing))
     }
 
     /// The text of a version's list of screens, and the names and roles of its members.
@@ -505,6 +608,29 @@ fn check(before: &str, after: &str) -> Result<(), Error> {
         Some(new) => Err(refused(&new.problem)),
         None => Ok(()),
     }
+}
+
+/// A value may only be set where the list offers a control that takes it.
+fn offered(list: &str, edits: &[DesignEdit]) -> Result<(), Error> {
+    for edit in edits {
+        let DesignEdit::Value {
+            screen,
+            variable,
+            to,
+            ..
+        } = edit
+        else {
+            continue;
+        };
+        let design = parse(list.as_bytes(), None, &Default::default())?;
+        let takes = design.controls.iter().any(|control| {
+            control.screen == *screen && control.variable == *variable && control.takes(to)
+        });
+        if !takes {
+            return Err(refused("no control of this screen takes this value"));
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn applied(text: &str, steps: &[Vec<DesignEdit>]) -> Result<String, Error> {
@@ -726,7 +852,8 @@ pub(super) fn apply_one(text: &str, edit: &DesignEdit) -> Result<String, Error> 
             })?;
             unsectioned(&without, id)
         }
-        DesignEdit::Text { .. } => Ok(text.to_owned()),
+        // These change a screen's page, not the list.
+        DesignEdit::Text { .. } | DesignEdit::Value { .. } => Ok(text.to_owned()),
         DesignEdit::RemoveNote { id, from } => with_entry(text, "notes", id, |entry| {
             expect_words(entry, "text", from)?;
             Ok(None)

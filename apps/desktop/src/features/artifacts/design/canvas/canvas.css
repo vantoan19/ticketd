@@ -101,6 +101,10 @@
 .design-canvas .react-flow__node {
   cursor: inherit;
 }
+/* Boxes and outlines stay above the screens that pins raise. */
+.design-canvas .react-flow__viewport-portal {
+  z-index: 1000;
+}
 
 /* A screen: its name strip over its page. */
 .design-screen {
@@ -152,6 +156,7 @@
   place-content: center;
   justify-items: center;
   gap: 16px;
+  overflow: hidden;
   background: var(--background);
   color: var(--muted-foreground);
 }
@@ -159,6 +164,7 @@
 .design-screen-words {
   font-size: var(--text-ui);
   scale: var(--k);
+  text-align: center;
 }
 .design-screen-blank i {
   width: 210px;
@@ -180,6 +186,8 @@
   border-radius: inherit;
   box-shadow: inset 0 0 0 calc(1px * var(--k)) var(--screen-edge);
   pointer-events: none;
+  /* Over the version before too, so that it is dimmed like the page. */
+  z-index: 1;
   transition: background-color var(--dur-4) var(--ease-out);
 }
 .design-screen[data-hover] .design-screen-page {
@@ -428,10 +436,26 @@
 .design-canvas[data-small] .design-screen-name[data-counted] {
   padding-right: 40px;
 }
+/* The menu that is not shown there leaves the count at the corner. */
+.design-canvas[data-small]
+  .design-screen-actions:not(:has([data-state="open"])) {
+  position: absolute;
+  right: 0;
+}
+/* The name is cut before the count; with no room for both, the count stays. */
+.design-screen-name[data-counted] {
+  container: screen-name / inline-size;
+}
+@container screen-name (width < 22px) {
+  .design-screen-name > :not(.design-screen-number) {
+    visibility: hidden;
+  }
+}
 /* What shows nothing is not drawn at all. */
 .design-canvas[data-cramped] .design-screen-end,
-.design-canvas[data-packed]:not([data-open])
-  .design-screen-name[data-numbered] {
+.design-canvas[data-packed]:not([data-open]) .design-screen-name[data-numbered],
+.design-canvas[data-crowded]:not([data-open])
+  :is(.design-screen-name:not([data-numbered]), .design-screen-end) {
   display: none;
 }
 .design-canvas[data-small]:not([data-open]) .design-screen-number ~ b {
@@ -749,19 +773,28 @@
   border: 0;
   color: var(--icon-foreground);
 }
-.artifact-tab [data-play-button] .design-word {
+.artifact-tab [data-play-button] .design-word,
+.artifact-tab [data-tweaks-button] .design-word {
   display: none;
+}
+.artifact-tab [data-tweaks-button] {
+  width: 28px;
+  min-width: 28px;
+  padding: 0;
+  color: var(--icon-foreground);
 }
 .artifact-tab-bar .design-header-actions {
   flex: none;
 }
 @container artifact-main (width < 600px) {
-  .artifacts-viewer [data-play-button] {
+  .artifacts-viewer [data-play-button],
+  .artifacts-viewer [data-tweaks-button] {
     width: 28px;
     min-width: 28px;
     padding: 0;
   }
   .artifacts-viewer [data-play-button] .design-word,
+  .artifacts-viewer [data-tweaks-button] .design-word,
   .artifacts-viewer
     > .ui-pane-header:has(.design-path)
     .ui-return-crumb-origin {

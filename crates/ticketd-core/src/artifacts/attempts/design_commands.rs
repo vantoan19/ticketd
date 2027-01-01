@@ -7,6 +7,7 @@
 
 use std::{collections::BTreeMap, path::Path};
 
+use super::new_design::Named;
 use super::working_copy::copy_folder;
 
 mod ask;
@@ -27,8 +28,14 @@ const LINK: &str = "ticketd://artifact/";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum DesignCommand {
-    /// Put the Design into the Agent's scratchpad and say what is asked.
-    Open { design: String },
+    /// Put the Design into the Agent's scratchpad and say what is asked; or, with `new`,
+    /// the unfinished version of the New Design of the Chat, named so.
+    Open {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        design: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        new: Option<String>,
+    },
     /// Make one version of what is in the folder.
     Save {
         design: String,
@@ -189,11 +196,15 @@ pub struct DesignOpened {
     pub folder: PathBuf,
     /// The unfinished version the folder is saved into; none for a caller that only looks.
     pub attempt_id: Option<String>,
-    pub starts_from: DesignVersion,
+    /// None for a New Design, which has no version yet.
+    pub starts_from: Option<DesignVersion>,
     /// The current version, when it moved on from the starting one.
     pub current: Option<DesignVersion>,
     pub screens: Vec<DesignScreenFile>,
     pub asked: Vec<DesignComment>,
+    /// How what was asked is answered, when `design reply` is not the way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_note: Option<String>,
     /// What was saved, put back or left alone in the folder.
     pub folder_note: Option<String>,
     pub may_save: bool,
@@ -263,7 +274,7 @@ struct Facts<'a> {
 
 /// What a caller that may change the Design has to do, by the messages' places.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum MaySave {
+pub(super) enum MaySave {
     /// Its save is the result of these.
     Save(Vec<usize>),
     Waiting(usize),
@@ -271,7 +282,7 @@ enum MaySave {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Refused {
+pub(super) enum Refused {
     Run,
     Adviser,
     Trashed,
@@ -284,7 +295,7 @@ enum Refused {
 
 impl Refused {
     /// `unfinished` says whether the caller has an unfinished version of the Design.
-    fn words(self, unfinished: bool) -> String {
+    pub(super) fn words(self, unfinished: bool) -> String {
         // What a refused caller can still do with its work.
         let place = if unfinished {
             "the unfinished version"
@@ -448,12 +459,23 @@ impl Asking {
 }
 
 /// The rule applied to what the Workspace holds now.
-struct Verdict {
+pub(super) struct Verdict {
     requests: Vec<Asking>,
-    may: Result<MaySave, Refused>,
+    pub(super) may: Result<MaySave, Refused>,
 }
 
-fn judge(tx: &Connection, caller: &AppCaller, artifact_id: &str) -> Result<Verdict, Error> {
+/// What the caller wants to change: a Design, or the New Design of its Chat.
+#[derive(Clone, Copy)]
+pub(super) enum DesignCommandTarget<'a> {
+    Design(&'a str),
+    New,
+}
+
+pub(super) fn judge(
+    tx: &Connection,
+    caller: &AppCaller,
+    target: DesignCommandTarget<'_>,
+) -> Result<Verdict, Error> {
     let trashed: bool = tx
         .query_row(
             "SELECT trashed FROM chats WHERE id = ?1",
@@ -478,15 +500,29 @@ fn judge(tx: &Connection, caller: &AppCaller, artifact_id: &str) -> Result<Verdi
                 } else {
                     TurnNow::Over
                 },
-                revisions::requests_of_turn(tx, &caller.chat_id, turn, artifact_id)?
-                    .into_iter()
-                    .map(Asking::Request)
-                    .chain(
-                        design_messages::sends_of_turn(tx, &caller.chat_id, turn, artifact_id)?
+                match target {
+                    DesignCommandTarget::Design(artifact_id) => {
+                        revisions::requests_of_turn(tx, &caller.chat_id, turn, artifact_id)?
                             .into_iter()
-                            .map(Asking::Send),
-                    )
-                    .collect::<Vec<_>>(),
+                            .map(Asking::Request)
+                            .chain(
+                                design_messages::sends_of_turn(
+                                    tx,
+                                    &caller.chat_id,
+                                    turn,
+                                    artifact_id,
+                                )?
+                                .into_iter()
+                                .map(Asking::Send),
+                            )
+                            .collect::<Vec<_>>()
+                    }
+                    // It is asked for until it is made, in whichever turn that is.
+                    DesignCommandTarget::New => design_messages::pending_new(tx, &caller.chat_id)?
+                        .into_iter()
+                        .map(Asking::Send)
+                        .collect(),
+                },
             )
         }
     };
@@ -494,16 +530,27 @@ fn judge(tx: &Connection, caller: &AppCaller, artifact_id: &str) -> Result<Verdi
         .iter()
         .map(|request| {
             Ok(FromDesign {
-                sent_to: request.sent_to().map(str::to_owned),
+                // New Design is for whoever leads the Chat when it is drawn.
+                sent_to: match request {
+                    Asking::Send(sent) if sent.new => caller
+                        .participant_id
+                        .as_deref()
+                        .map(|participant| ParticipantKey::parse(participant).agent_id.to_owned()),
+                    _ => request.sent_to().map(str::to_owned),
+                },
                 stopped: request.withdrawn(tx)?,
                 answered: request.result(tx)?.is_some(),
                 waiting: request.awaits_person(tx)?,
             })
         })
         .collect::<Result<Vec<_>, Error>>()?;
-    let stopped = match &caller.turn_id {
-        Some(turn) => stopped_by_person(tx, &caller.chat_id, turn, artifact_id)?,
-        None => false,
+    let drawn = match target {
+        DesignCommandTarget::Design(artifact_id) => Some(artifact_id.to_owned()),
+        DesignCommandTarget::New => design_messages::latest_new(tx, &caller.chat_id)?,
+    };
+    let stopped = match (&caller.turn_id, drawn) {
+        (Some(turn), Some(id)) => stopped_by_person(tx, &caller.chat_id, turn, &id)?,
+        _ => false,
     };
     let may = who_may_change(&Facts {
         run: caller.run_id.is_some(),
@@ -554,7 +601,7 @@ pub(super) fn design_id(design: &str) -> &str {
     target.rsplit('/').next().unwrap_or(target)
 }
 
-fn version_of(
+pub(super) fn version_of(
     tx: &Connection,
     artifact_id: &str,
     version_id: &str,
@@ -595,13 +642,19 @@ impl Workspace {
         check: &dyn Fn() -> Result<(), Error>,
     ) -> Result<DesignAnswer, Error> {
         match command {
-            DesignCommand::Open { design } => {
+            DesignCommand::Open { design, new } => {
                 check()?;
-                Ok(DesignAnswer::Open(Box::new(self.open_design(
-                    design_id(&design),
-                    caller,
-                    scratchpad,
-                )?)))
+                let opened = match new {
+                    Some(title) if design.is_empty() => {
+                        self.open_new_design(&title, caller, scratchpad)?
+                    }
+                    None if !design.is_empty() => match self.named_design(&design)? {
+                        Named::Design(id) => self.open_design(&id, caller, scratchpad)?,
+                        Named::Unmade(id) => self.open_unmade_design(&id, caller, scratchpad)?,
+                    },
+                    _ => return Err(invalid("name a Design, or use --new \"Short name\"")),
+                };
+                Ok(DesignAnswer::Open(Box::new(opened)))
             }
             DesignCommand::Save {
                 design,
@@ -660,13 +713,18 @@ impl Workspace {
     /// run or a Chat in the trash has no unfinished version of its own.
     pub(super) fn only_looks(&self, caller: &AppCaller, artifact_id: &str) -> Result<bool, Error> {
         Ok(matches!(
-            judge(&self.connection, caller, artifact_id)?.may,
+            judge(
+                &self.connection,
+                caller,
+                DesignCommandTarget::Design(artifact_id)
+            )?
+            .may,
             Err(Refused::Run | Refused::Adviser | Refused::Trashed)
         ))
     }
 
     /// Who the history names for this caller's work.
-    fn writer_name(&self, caller: &AppCaller) -> Result<String, Error> {
+    pub(super) fn writer_name(&self, caller: &AppCaller) -> Result<String, Error> {
         if let Some(participant) = &caller.participant_id {
             return Ok(self
                 .agent(ParticipantKey::parse(participant).agent_id)?
@@ -690,7 +748,11 @@ impl Workspace {
                  `ticketd artifact revise`",
             ));
         }
-        let Verdict { requests, may } = judge(&self.connection, caller, artifact_id)?;
+        let Verdict { requests, may } = judge(
+            &self.connection,
+            caller,
+            DesignCommandTarget::Design(artifact_id),
+        )?;
         if may == Err(Refused::NoTurnYet) {
             return Err(invalid(Refused::NoTurnYet.words(false)));
         }
@@ -815,12 +877,23 @@ impl Workspace {
             ),
             Err(refused) => Some(refused.words(attempt_id.is_some())),
         };
+        // The older request with one comment takes no `design reply`.
+        let answer_note = (!mine.is_empty()
+            && mine
+                .iter()
+                .all(|&at| matches!(requests[at], Asking::Request(_))))
+        .then(|| {
+            "answer this comment in what you say at the end of your turn; it takes no \
+             `design reply`"
+                .into()
+        });
         let missing = match self.artifact_design(artifact_id, Some(&start))? {
             ArtifactDesignStatus::Ready { design } => design.missing.unwrap_or_default(),
             _ => Vec::new(),
         };
         Ok(DesignOpened {
             missing,
+            answer_note,
             artifact_id: artifact_id.to_owned(),
             title: artifact.title,
             folder,
@@ -828,7 +901,7 @@ impl Workspace {
             current: (start != artifact.current_version_id)
                 .then(|| version_of(&self.connection, artifact_id, &artifact.current_version_id))
                 .transpose()?,
-            starts_from: version_of(&self.connection, artifact_id, &start)?,
+            starts_from: Some(version_of(&self.connection, artifact_id, &start)?),
             screens: design
                 .screens
                 .iter()
@@ -925,7 +998,11 @@ impl Workspace {
         let name = self.writer_name(caller)?;
         self.in_immediate_write(|workspace| {
             check()?;
-            let verdict = judge(&workspace.connection, caller, artifact_id)?;
+            let verdict = judge(
+                &workspace.connection,
+                caller,
+                DesignCommandTarget::Design(artifact_id),
+            )?;
             if let Err(refused) = verdict.may {
                 return Err(invalid(refused.words(false)));
             }
@@ -1008,7 +1085,12 @@ impl Workspace {
     }
 
     /// Save the folder into the unfinished version whole, or say why not.
-    fn take_over_whole(&mut self, attempt_id: &str, scratchpad: &Path) -> Result<(), Error> {
+    pub(super) fn take_over_whole(
+        &mut self,
+        attempt_id: &str,
+        scratchpad: &Path,
+    ) -> Result<(), Error> {
+        self.require_own_copy(attempt_id, scratchpad)?;
         let screens = |workspace: &Self| -> Result<Vec<String>, Error> {
             Ok(read_record(&workspace.connection, attempt_id)?
                 .design
@@ -1117,7 +1199,19 @@ impl Workspace {
         if let Some(known) = write_scope::replay_outcome(&self.connection, request_id, &input)? {
             return Ok(known);
         }
-        let verdict = judge(&self.connection, caller, artifact_id)?;
+        let artifact_id = &match self.named_design(artifact_id)? {
+            Named::Design(id) => id,
+            Named::Unmade(attempt) => {
+                return self.save_new_design(
+                    &attempt, note, request_id, &input, caller, scratchpad, check,
+                );
+            }
+        };
+        let verdict = judge(
+            &self.connection,
+            caller,
+            DesignCommandTarget::Design(artifact_id),
+        )?;
         let may = match verdict.may {
             Ok(may) => may,
             Err(refused) => {
@@ -1222,7 +1316,7 @@ impl Workspace {
         let saved = self.publish(request_id, &input, |tx, published| {
             // Everything that may have moved is read again, under the write lock.
             check()?;
-            let now = judge(tx, caller, artifact_id)?;
+            let now = judge(tx, caller, DesignCommandTarget::Design(artifact_id))?;
             let at = match now.may.map_err(|refused| invalid(refused.words(true)))? {
                 MaySave::Save(at)
                     if at

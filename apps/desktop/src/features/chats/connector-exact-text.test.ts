@@ -41,6 +41,24 @@ test("a nested place and status say what they are", () => {
   ]);
 });
 
+test("an issue's fields, its new status and a page's blocks say what they are", () => {
+  expect(
+    exactFields(
+      exact({
+        fields: [{ id: "summary", value: "Launch notes" }],
+        targetStatus: { name: "Done" },
+        edits: [{ name: "deleteNode", localId: "a5e1" }],
+      }),
+    ),
+  ).toEqual([
+    { label: "Field", value: "summary" },
+    { label: "Value", value: "Launch notes" },
+    { label: "Status", value: "Done" },
+    { label: "Name", value: "deleteNode" },
+    { label: "Block", value: "a5e1" },
+  ]);
+});
+
 test("repeated names are numbered, and text that looks like another value keeps its quotes", () => {
   expect(
     exactFields(

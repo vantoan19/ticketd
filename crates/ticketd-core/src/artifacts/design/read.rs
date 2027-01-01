@@ -6,8 +6,10 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{Map, Value, value::RawValue};
 
 use super::{
-    ArtifactDesign, DesignDestination, DesignFlow, DesignList, DesignNote, DesignOmission,
-    DesignPage, DesignPosition, DesignScreen, DesignSection, DesignState, problem,
+    ArtifactDesign, DesignControl, DesignDestination, DesignFlow, DesignList, DesignNote,
+    DesignOmission, DesignPage, DesignPosition, DesignScreen, DesignSection, DesignState,
+    controls::{self, MAX_CONTROLS, MAX_PER_SCREEN},
+    problem,
 };
 use crate::Error;
 
@@ -87,6 +89,7 @@ fn place_label(list: DesignList, place: u32) -> String {
         DesignList::Pages => "Page",
         DesignList::Sections => "Section",
         DesignList::Notes => "Note",
+        DesignList::Controls => "Control",
     };
     format!("{one} {place}")
 }
@@ -726,6 +729,48 @@ pub(super) fn read(
         }
     }
 
+    let listed_controls = reader.list(DesignList::Controls, "controls", MAX_CONTROLS);
+    let mut seen = HashSet::new();
+    let mut design_controls: Vec<DesignControl> = Vec::new();
+    for entry in &listed_controls.entries {
+        let on = entry.text("screen").unwrap_or_default();
+        if !shown.contains(on) && declared.contains(on) {
+            continue;
+        }
+        let control = checked_id(entry, &mut seen).and_then(|id| {
+            let title = checked_title(entry)?;
+            if !shown.contains(on) {
+                return Err(fault(
+                    format!("belongs to '{on}', which is no screen or state."),
+                    "Give \"screen\" the ID of a screen or a state.",
+                ));
+            }
+            let control = controls::read(&entry.fields, id, title, on.to_owned())
+                .map_err(|(problem, fix)| fault(problem, fix))?;
+            let others = design_controls.iter().filter(|other| other.screen == on);
+            if others.clone().count() == MAX_PER_SCREEN {
+                return Err(fault(
+                    format!("is one too many: a screen has at most {MAX_PER_SCREEN} controls."),
+                    "Keep the ones a person will want to try.",
+                ));
+            }
+            if others
+                .clone()
+                .any(|other| other.variable == control.variable)
+            {
+                return Err(fault(
+                    "changes the same property as an earlier control.",
+                    "Give each control a property of its own.",
+                ));
+            }
+            Ok(control)
+        });
+        match control {
+            Ok(control) => design_controls.push(control),
+            Err(fault) => reader.leave_out(entry, fault),
+        }
+    }
+
     Ok(ArtifactDesign {
         screens,
         states,
@@ -733,6 +778,7 @@ pub(super) fn read(
         pages: design_pages,
         sections,
         notes,
+        controls: design_controls,
         omitted: reader.omitted,
         missing: None,
     })

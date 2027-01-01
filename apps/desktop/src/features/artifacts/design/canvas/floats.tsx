@@ -52,10 +52,13 @@ export function CanvasNotice({
 export function CanvasPanel({
   title,
   onClose,
+  onEscape = onClose,
   children,
 }: {
   title: string;
   onClose: () => void;
+  /** Where Escape does more than close. */
+  onEscape?: () => void;
   children: ReactNode;
 }) {
   return (
@@ -67,7 +70,7 @@ export function CanvasPanel({
         if (event.key !== "Escape") return;
         event.stopPropagation();
         event.preventDefault();
-        onClose();
+        onEscape();
       }}
     >
       <header>

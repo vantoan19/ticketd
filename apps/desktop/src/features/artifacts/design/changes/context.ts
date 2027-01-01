@@ -21,6 +21,8 @@ export type Changes = {
   } | null;
   session: HtmlPreviewSession | null;
   by: string;
+  /** Comments the version answered that are still open. */
+  answered: string[];
   before: boolean;
   setBefore: (before: boolean) => void;
   /** Outlines stand on the open screen. */

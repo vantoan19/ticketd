@@ -1,3 +1,4 @@
+import { useChatRequests } from "@/features/chats/chat-contexts";
 import { open as chooseFile } from "@tauri-apps/plugin-dialog";
 import {
   useCallback,
@@ -251,9 +252,8 @@ export function ArtifactsPage({
   };
   // A Design that opens without naming a version or place opens where it was.
   useResumeVersion(
-    (place.expanded || narrow) && !place.open?.version && !at
-      ? openId
-      : undefined,
+    place.expanded || narrow ? openId : undefined,
+    !!place.open?.version || !!at,
     opened,
     (version) => show(openId!, version),
   );
@@ -427,6 +427,10 @@ export function ArtifactsPage({
   const handleAdd = useSteady(() => {
     void add();
   });
+  const { requestChat } = useChatRequests();
+  const handleNewDesign = useSteady(() =>
+    requestChat({ kind: "new", start: { design: { record: null } } }),
+  );
   const handleOpen = useSteady((id: string) => show(id));
 
   return (
@@ -465,6 +469,7 @@ export function ArtifactsPage({
           onByProject={handleByProject}
           onGallery={handleGallery}
           onAdd={handleAdd}
+          onNewDesign={handleNewDesign}
           onOpen={handleOpen}
           scrollRef={listScroll}
         />
