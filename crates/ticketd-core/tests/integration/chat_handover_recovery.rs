@@ -334,3 +334,81 @@ fn a_claimed_message_is_recorded_once_however_the_attempt_is_repeated() {
     assert!(second.is_err());
     assert_eq!(f.phase(&id), HandoverPhase::Sending);
 }
+
+#[test]
+fn a_set_aside_message_stays_out_of_a_guest_continuation_after_a_late_receipt() {
+    use ticketd_core::{Addressing, AgentChanges, AgentHarness, RunsWith};
+
+    let mut f = fixture();
+    let valid = "KEEP-EARLIER-REQUEST";
+    f.said(None, valid, "original");
+    let (id, message) = f.sent();
+    f.observe(vec![ChatObservation::SubmissionUncertain {
+        attempt_id: "opening".into(),
+        detail: None,
+    }]);
+    f.workspace.set_aside_chat_handover(&id).unwrap();
+    finish(&mut f, &id);
+    let guest = f.security.clone();
+    f.workspace
+        .update_agent(
+            &guest,
+            AgentChanges {
+                runs_with: Some(RunsWith {
+                    harness: AgentHarness::Codex,
+                    model: None,
+                }),
+                ..AgentChanges::default()
+            },
+        )
+        .unwrap();
+
+    let check = |sections: &[ticketd_core::ContextSection]| {
+        assert!(sections.iter().any(|section| section.body.contains(valid)));
+        assert!(!sections.iter().any(|section| section.body.contains(TEXT)));
+    };
+    let preview = |f: &Fixture| {
+        f.workspace
+            .preview_chat_follow_up(&f.chat, &guest, "Review this.", &[], &[])
+            .unwrap()
+    };
+    check(&preview(&f));
+    f.observe(vec![acknowledged("opening")]);
+    assert!(
+        in_history(&f.workspace, &f.chat, &message)
+            .unwrap()
+            .attempts[0]
+            .received()
+    );
+    check(&preview(&f));
+
+    let continuation = f
+        .workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: f.dir.path().to_string_lossy().into_owned(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    let request = "guest-follow-up";
+    f.workspace
+        .begin_chat_follow_up(request, &continuation.id, &f.chat, &guest, &[])
+        .unwrap();
+    let first = f
+        .workspace
+        .save_chat_input(Some(request), &continuation.id, "Review this.")
+        .unwrap();
+    let Addressing::Addressed(input) = f
+        .workspace
+        .address_chat_input(&continuation.id, &first.id)
+        .unwrap()
+    else {
+        panic!("the continuation's opening is addressed to the guest");
+    };
+    check(&input.sections);
+}
