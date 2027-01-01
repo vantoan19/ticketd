@@ -144,22 +144,8 @@ impl Workspace {
         };
 
         let mut sections = Vec::new();
-        if let Some(guide) = workflow_guide::for_next_input(&self.connection, chat_id)? {
-            sections.push(HandoverSection::new(
-                ContextSection::new(
-                    format!("guide:{}", guide.document_id),
-                    ContextSectionKind::AgentDefaults,
-                    format!(
-                        "Workflow guide for this Workspace: {}\n\n\
-                         Follow this guide for ticketd work. The person's request comes first.\n\n\
-                         {}\n\nEnd of workflow guide.",
-                        guide.title.escape_debug(),
-                        guide.markdown
-                    ),
-                ),
-                format!("Workflow guide: {}", guide.title),
-                false,
-            ));
+        if let Some(guide) = workflow_guide_section(&self.connection, chat_id)? {
+            sections.push(guide);
         }
         // Each record on its own, so one can be left out. That says nothing about what
         // the Agent may open: see `access_of`.
@@ -199,12 +185,18 @@ impl Workspace {
                 .sections
                 .extend(self.advice_carried(chat_id, &live)?.sections);
         }
+        let not_passed_on = not_passed_on(
+            &self.connection,
+            chat_id,
+            agent.as_ref().map(|agent| agent.id.as_str()),
+        )?;
         if let (Some(agent), Some((_, project))) = (&agent, &scope) {
             sections.push(HandoverSection::new(
                 destination_defaults(agent),
                 format!("{}'s role and instructions", agent.name),
                 false,
             ));
+            carried.left_out.extend(not_passed_on.iter().cloned());
             for memory in self.home_memory_sections(
                 &agent.id,
                 project.as_deref(),
@@ -225,11 +217,6 @@ impl Workspace {
                 ));
             }
         }
-        let not_passed_on = not_passed_on(
-            &self.connection,
-            chat_id,
-            agent.as_ref().map(|agent| agent.id.as_str()),
-        )?;
         for (section, title) in carried.sections {
             if !not_passed_on.contains(&section.id) {
                 sections.push(HandoverSection::new(section, title, false));
@@ -351,6 +338,31 @@ impl Workspace {
             .codex_account
             .map(|account| account.id.to_string()))
     }
+}
+
+pub(super) fn workflow_guide_section(
+    connection: &rusqlite::Connection,
+    chat_id: &str,
+) -> Result<Option<HandoverSection>, Error> {
+    Ok(
+        workflow_guide::for_next_input(connection, chat_id)?.map(|guide| {
+            HandoverSection::new(
+                ContextSection::new(
+                    format!("guide:{}", guide.document_id),
+                    ContextSectionKind::AgentDefaults,
+                    format!(
+                        "Workflow guide for this Workspace: {}\n\n\
+                     Follow this guide for ticketd work. The person's request comes first.\n\n\
+                     {}\n\nEnd of workflow guide.",
+                        guide.title.escape_debug(),
+                        guide.markdown
+                    ),
+                ),
+                format!("Workflow guide: {}", guide.title),
+                false,
+            )
+        }),
+    )
 }
 
 pub(super) fn destination_defaults(agent: &Agent) -> ContextSection {

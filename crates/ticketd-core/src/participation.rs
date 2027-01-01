@@ -131,7 +131,7 @@ const EXCERPT_CHARS: usize = 2_000;
 pub(crate) const THREAD_CHARS: usize = 8_000;
 /// Stands for the discussion in section IDs previewed before it exists.
 const NEW_DISCUSSION: &str = "new";
-const MEMORY_SECTION: &str = "memory:";
+pub(crate) const MEMORY_SECTION: &str = "memory:";
 /// Stands for saved facts left out because the Harness cannot keep them private.
 const WITHHELD_MEMORY: &str = "memory:withheld";
 
@@ -1163,6 +1163,7 @@ impl Workspace {
             asked.harness.unwrap_or(agent.runs_with.harness.as_str()),
             asked.question,
             None,
+            asked.excluded,
         )?);
         sections.retain(|section| !asked.excluded.contains(&section.id));
         sections.push(ContextSection::new(
@@ -1208,6 +1209,7 @@ impl Workspace {
             asked.harness.unwrap_or(agent.runs_with.harness.as_str()),
             &format!("{}\n{topic}", asked.question),
             Some(&link),
+            asked.excluded,
         )?);
         // Before the quoted words, and never left out: it is what was asked for.
         sections.retain(|section| !asked.excluded.contains(&section.id));
@@ -1827,13 +1829,19 @@ impl Workspace {
         harness: &str,
         query: &str,
         source: Option<&str>,
+        excluded_sections: &[String],
     ) -> Result<Vec<ContextSection>, Error> {
+        let excluded: Vec<String> = excluded_sections
+            .iter()
+            .filter_map(|section| section.strip_prefix(MEMORY_SECTION))
+            .map(str::to_owned)
+            .collect();
         let memories = self.recall_agent_memories(&MemoryRecall {
             agent_id,
             project_id,
             query,
             source,
-            excluded: &[],
+            excluded: &excluded,
         })?;
         if !memories.is_empty() && !crate::memory_recall_isolated(harness) {
             return Ok(vec![ContextSection::new(

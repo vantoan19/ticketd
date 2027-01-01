@@ -519,7 +519,8 @@ impl Workspace {
         text: &str,
         excluded: &[String],
     ) -> Result<Vec<ContextSection>, Error> {
-        let mut sections = self.memory_sections(agent_id, project_id, harness, text, None)?;
+        let mut sections =
+            self.memory_sections(agent_id, project_id, harness, text, None, excluded)?;
         sections.retain(|section| !excluded.contains(&section.id));
         Ok(sections)
     }

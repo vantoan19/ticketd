@@ -611,6 +611,11 @@ fn the_access_list_keeps_records_and_desktop_metadata_as_they_were_at_send() {
     f.workspace
         .hold_chat_handover(&id, HandoverWait::Stopped, None)
         .unwrap();
+    let waiting = f.workspace.start_chat_handover(&id).unwrap();
+    assert_eq!(waiting.waits, Some(HandoverWait::Changed));
+    let (_, snapshot) = reopened.chat_handover_sent_details(&id).unwrap();
+    assert_eq!(snapshot.unwrap().records[0].id, plan.id);
+
     f.workspace.start_chat_handover(&id).unwrap();
     let (_, snapshot) = reopened.chat_handover_sent_details(&id).unwrap();
     let snapshot = snapshot.unwrap();
