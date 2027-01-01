@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -8,6 +9,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
+import { draftOf } from "@/features/chats/drafts";
 import { ChatsView } from "@/features/chats/ChatsView";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import {
@@ -61,24 +63,23 @@ async function open({
   if (working) await mock.send("c1", "Make the retry safe.", []);
   const sendHandover = vi.fn(send ?? mock.sendHandover!);
   const ordinary = vi.fn(mock.send);
+  const client: ChatClient = {
+    ...mock,
+    send: ordinary,
+    sendHandover,
+    ...(preview && { previewHandover: preview }),
+    // The composer names who answers only with something to preview.
+    previewContext: async () => [],
+    agents: async () => ({
+      choices: [BUILDER],
+      inputs: [],
+      // The Agent who answers here, whom a handoff leaves.
+      answering: BUILDER,
+    }),
+  };
   render(
     <TestReads signal={fakeChangeSignal()}>
-      <ChatClientContext
-        value={{
-          ...mock,
-          send: ordinary,
-          sendHandover,
-          ...(preview && { previewHandover: preview }),
-          // The composer names who answers only with something to preview.
-          previewContext: async () => [],
-          agents: async () => ({
-            choices: [BUILDER],
-            inputs: [],
-            // The Agent who answers here, whom a handoff leaves.
-            answering: BUILDER,
-          }),
-        }}
-      >
+      <ChatClientContext value={client}>
         <ChatProvider>
           <StatusLineRegion>
             <ChatsView />
@@ -118,7 +119,17 @@ async function open({
     // The menu gives the cursor back before the box takes it: type after that.
     await waitFor(() => expect(document.activeElement).toBe(box()));
   };
-  return { user, box, write, enter, pickReviewer, sendHandover, ordinary };
+  const draft = draftOf(client, "c1");
+  return {
+    user,
+    box,
+    write,
+    enter,
+    pickReviewer,
+    sendHandover,
+    ordinary,
+    draft,
+  };
 }
 
 const line = (words: RegExp) => screen.queryByText(words);
@@ -151,6 +162,39 @@ test("Send hands off once, and never as an ordinary message", async () => {
     to: { agent_id: "mock-reviewer" },
   });
   expect(ordinary).not.toHaveBeenCalled();
+});
+
+test("notes cannot go with a handoff: Send waits until they are gone", async () => {
+  const { box, pickReviewer, write, enter, draft, sendHandover, ordinary } =
+    await open();
+  await pickReviewer();
+  write(WORDS);
+  act(() =>
+    draft.hold([
+      {
+        note_id: "n1",
+        board_id: "b1",
+        body: "Charge once",
+        color: null,
+        changed: false,
+        gone: false,
+      },
+    ]),
+  );
+  expect(
+    await screen.findByText(
+      "Notes can’t go with a handoff. Send or remove them first.",
+    ),
+  ).toBeTruthy();
+  enter();
+  expect(sendHandover).not.toHaveBeenCalled();
+  expect(ordinary).not.toHaveBeenCalled();
+  expect(box().value).toBe(WORDS);
+  expect(draft.snapshot().notes).toEqual(["n1"]);
+
+  act(() => draft.removeNote("n1"));
+  enter();
+  await waitFor(() => expect(sendHandover).toHaveBeenCalledTimes(1));
 });
 
 test("a failed send keeps the words and the pick, and says why", async () => {

@@ -850,6 +850,7 @@ function createInspectorComposerBridge() {
     | "accountNotice"
     | "agents"
     | "context"
+    | "handoff"
   >;
   let handlers: BridgeHandlers | null = null;
   let current: InspectorComposerBridge | null = null;
@@ -892,6 +893,7 @@ function createInspectorComposerBridge() {
         current.stopping === state.stopping &&
         current.accountNotice === state.accountNotice &&
         current.context === state.context &&
+        current.handoff === state.handoff &&
         current.agents?.agents === state.agents?.agents &&
         current.agents?.elsewhere === state.agents?.elsewhere &&
         Boolean(current.onStop) === hasStop
@@ -2300,33 +2302,6 @@ function Conversation({
     }
     void changeSetting(setting, value).catch(() => {});
   };
-  useLayoutEffect(() => {
-    if (!composerBridge) return;
-    composerBridge.set(
-      {
-        onSend: sendFromComposer,
-        onQueue: queueFromComposer,
-        ...(canStopFromComposer && { onStop: stopTurn }),
-        onChangeSetting: changeSetting,
-      },
-      {
-        agents: {
-          agents: chatAgents?.choices,
-          elsewhere: chatAgents?.elsewhere,
-        },
-        context,
-        answering,
-        ...(answering &&
-          question?.id !== undefined && {
-            answeringQuestion: question.id,
-          }),
-        questionPending: Boolean(questionDraft?.pending),
-        denied: denied && pending.length === 0,
-        stopping: chat.stopping || unconfirmedStart,
-        accountNotice: inspectorMaximized ? accountNotice : null,
-      },
-    );
-  });
   useLayoutEffect(
     () => () => {
       composerBridge?.set(null, null);
@@ -2637,12 +2612,21 @@ function Conversation({
       steadyResumeQueue,
     ],
   );
+  // The box a person is in: the small one over a maximized inspector, if shown.
+  const typingBox = useMemo(
+    () => ({
+      get current() {
+        return composerBridge?.store.inputRef.current ?? messageBox.current;
+      },
+    }),
+    [composerBridge],
+  );
   const handoff = useChatHandover({
     chat,
     draft,
     agents: chatAgents?.choices,
     answering: chatAgents?.answering,
-    messageBox,
+    messageBox: typingBox,
     editing: Boolean(editingBranch),
     run,
     quietly,
@@ -2813,6 +2797,42 @@ function Conversation({
         ? sendHandoff(handoff.send, message[0], message[1], message[2])
         : queueFromComposer(...message),
   );
+  useLayoutEffect(() => {
+    if (!composerBridge) return;
+    composerBridge.set(
+      {
+        // It shares the draft, so it hands off whenever the main box would.
+        onSend: handoff.send
+          ? (text, links, attachments) =>
+              sendHandoff(handoff.send!, text, links, attachments)
+          : sendFromComposer,
+        onQueue: handoff.send
+          ? (text, links, attachments) =>
+              sendHandoff(handoff.send!, text, links, attachments)
+          : queueFromComposer,
+        ...(canStopFromComposer && { onStop: stopTurn }),
+        onChangeSetting: changeSetting,
+      },
+      {
+        agents: {
+          agents: chatAgents?.choices,
+          elsewhere: chatAgents?.elsewhere,
+        },
+        context,
+        answering,
+        ...(answering &&
+          !handoff.picking &&
+          question?.id !== undefined && {
+            answeringQuestion: question.id,
+          }),
+        questionPending: !handoff.picking && Boolean(questionDraft?.pending),
+        denied: denied && pending.length === 0,
+        stopping: chat.stopping || unconfirmedStart,
+        accountNotice: inspectorMaximized ? accountNotice : null,
+        handoff: handingOff ? handoff : undefined,
+      },
+    );
+  });
   const steadySteerHead = useSteady(() => {
     const head = steerableQueued(chat);
     if (
