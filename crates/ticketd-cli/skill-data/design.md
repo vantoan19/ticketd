@@ -1,8 +1,6 @@
 # Making a Design
 
-A Design is an Artifact of HTML pages plus one list of them,
-`ticketd-design.json`. ticketd shows only what the list names, so write it
-first: every screen, state and flow a person should be able to open.
+A Design is an HTML Artifact. Write `ticketd-design.json` first. Only listed screens, states and flows appear.
 
 ## Before you draw
 
@@ -138,40 +136,27 @@ its page and `--replace` the list. On a conflict, show the person both.
 
 ## Asked from the Design
 
-For a request from the Design itself, go through the running app, in order. A `ticketd_design` tool, if present, runs these without asking:
+Use the running app for Design requests. The `ticketd_design` tool runs these commands without prompting when available.
 
-1. `ticketd design open ARTIFACT_ID` puts the files in your scratchpad and says
-   what is asked and whether you may save. If you may not, tell the person why;
-   do not work around it. Stop ends that permission.
-2. Change the files there and look at them, as below.
-3. Save one version: `ticketd design save ARTIFACT_ID --note "What changed"`.
-   A Design that is still an imported design-tool ZIP fills the folder with ordinary
-   files; `missing` names what the ZIP lacks.
-4. Reply to the comments in `asked`:
+1. `ticketd design open ARTIFACT_ID` copies files into your scratchpad and reports requests and save permission. Explain a refusal and stop. Stop revokes permission.
+2. Edit there and look after each screen. Imported ZIPs expand into ordinary files. Check `missing` for gaps.
+3. Save one version with `ticketd design save ARTIFACT_ID --note "What changed"`.
+4. Reply to each comment in `asked` with
    `ticketd design reply ARTIFACT_ID --comment ID --text "Done"`.
-   When `answer_note` appears, follow its instructions for that request.
+   Follow any `answer_note`.
 
 ## Ask back
 
-Ask only when the answer changes what is made: a gap you found, or the next
-step. Save first. One question at a time, then end your turn; the answer starts
-a new one.
+Ask only for decisions that change the result. Save any changes first. Ask once and end your turn. The answer starts another turn.
 
 `ticketd design ask ARTIFACT_ID --question "Keep the address after a decline?" --screen pay --part "Pay button" --answer "Keep it" --answer "Clear it"`
 
-The ready answers, at most three, are real alternatives, the recommended one
-first. On the turn that carries an answer, `ticketd design open ARTIFACT_ID`
-puts the question, the person's answer, and its location when there is one in
-`answered_questions`. Act on the answer and end your turn with a short response
-in the Chat.
+Offer up to three distinct answers, recommended first. On the next turn, `answered_questions` in `design open` gives the question, answer and any location. Act on it and respond briefly in Chat.
 
 ## Look
 
-In a ticketd Chat, `ticketd design look ARTIFACT_ID` pictures the screens you
-added or changed, from your folder if you opened the Design, and names faults.
-The person sees a screen from its first look, so look after each one, not at
-the end. Open the pictures, fix what is wrong and look again. With a dark theme or for single screens, such as
-those in `next`, use
+Run `ticketd design look ARTIFACT_ID` after each added or changed screen so the person can see it immediately. It reads your open folder and reports faults. Inspect the pictures, fix problems and look again. For dark mode or individual screens, including those in `next`, use
+
 `ticketd design look ARTIFACT_ID --dark --screen SCREEN_ID`.
 
 ## Final check
