@@ -12474,6 +12474,7 @@ async fn turn_changes_uses_recorded_edits_without_opening_paths() {
     use ticketd_core::{ChatObservation, ChatToolState};
     let fixture = Fixture::new().await;
     let chat = fixture.chat().await;
+    fixture.wait_for_turn(&chat, ChatTurnState::Active).await;
     let other_chat = fixture.chat().await;
     let mut workspace = fixture.core();
     let turn = workspace.chat_latest_turn(&chat).unwrap().unwrap();
