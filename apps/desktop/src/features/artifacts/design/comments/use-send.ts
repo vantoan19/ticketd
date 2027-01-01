@@ -147,11 +147,14 @@ export function useSend(artifactId: string | null, versionId: string) {
   /** The new Chat a Send made, until the list of who answers holds it. */
   const [made, setMade] = useState<Answerer | null>(null);
   // A choice made just now holds even when it is gone: nothing goes elsewhere unsaid.
+  // A Chat kept from before that is gone with the Design's own is not held to.
+  const remembered = list.find(
+    (each) => each.value === stored && !(found?.away && each.off),
+  );
   const asked = picked
     ? (list.find((each) => each.value === picked) ??
       (made?.value === picked ? made : null))
-    : (list.find((each) => each.value === stored) ??
-      (found ? usual(found) : null));
+    : (remembered ?? (found ? usual(found) : null));
   // While an Agent works it cannot change hands: what is sent waits for that Chat.
   const jobs = useContext(WorkContext)?.jobs ?? [];
   const working = shownJob(

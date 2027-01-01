@@ -13,7 +13,8 @@ export function AwayNotice() {
   if (!comments?.writable || inChat || !away || closed === comments.artifactId)
     return null;
   // Once somebody has made a Chat about the Design, there is nothing to choose.
-  if (comments.send.row?.kind === "chat") return null;
+  const row = comments.send.row;
+  if (row?.kind === "chat" && !row.off) return null;
   return (
     <CanvasNotice
       title={away.replace(/\.$/, "")}
