@@ -6,9 +6,10 @@
 use ticketd_core::{
     AddressedInput, Addressing, AgentChanges, AgentHarness, BeginHandover, ChatDispatch,
     ChatHandover, ChatItem, ChatSubmissionIntent, Error, HandoverBlockerCode, HandoverDivider,
-    HandoverTiming, HandoverTo, RunsWith, SessionModel, Workspace,
+    HandoverTiming, HandoverTo, NewChat, RunsWith, SessionModel, Workspace,
 };
 
+use crate::agents::scheduled;
 use crate::chat_handover_continue::{Fixture, acknowledged, ended, fixture, identified, started};
 
 /// `fixture`'s Chat runs on Claude Code. Builder's own Harness is Codex.
@@ -133,11 +134,15 @@ impl Team {
 
     /// Whether the composer may address this Agent by name here.
     fn may_name(&mut self, agent: &str) -> bool {
-        self.moves += 1;
         let chat = self.f.chat.clone();
+        self.may_name_in(&chat, agent)
+    }
+
+    fn may_name_in(&mut self, chat: &str, agent: &str) -> bool {
+        self.moves += 1;
         match self.f.workspace.prepare_chat_input(
             &format!("name-{}", self.moves),
-            &chat,
+            chat,
             Some(agent),
             &[],
         ) {
@@ -148,6 +153,24 @@ impl Team {
             }
             Err(error) => panic!("{error}"),
         }
+    }
+
+    /// Another Chat, which nobody hands over.
+    fn another_chat(&mut self, harness: &str) -> String {
+        self.f
+            .workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: harness.into(),
+                    execution_folder: "/work/app".into(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap()
+            .id
     }
 
     fn reopen(&mut self) {
@@ -243,8 +266,18 @@ fn one_handoff_takes_the_chat_to_an_agent_of_another_harness() {
 fn the_responsible_agent_goes_on_with_another_harness_in_this_chat_only() {
     let mut t = team();
     let (builder, reviewer) = (t.builder.clone(), t.reviewer.clone());
+    let others = ["codex", "claude-code"].map(|harness| t.another_chat(harness));
+    scheduled(&mut t.f.workspace, &builder);
     t.moved(to(&builder, None));
-    let saved = t.f.workspace.agent(&builder).unwrap();
+    let elsewhere = |t: &Team| {
+        let core = &t.f.workspace;
+        (
+            core.agent(&builder).unwrap(),
+            core.automations().unwrap(),
+            others.each_ref().map(|chat| core.chat(chat).unwrap()),
+        )
+    };
+    let saved = elsewhere(&t);
 
     // Naming the Agent alone changes nothing: a Harness has to be picked.
     let blocker =
@@ -283,7 +316,10 @@ fn the_responsible_agent_goes_on_with_another_harness_in_this_chat_only() {
         (divider.from.harness, divider.to.harness),
         ("codex".into(), "claude-code".into())
     );
-    assert_eq!(t.f.workspace.agent(&builder).unwrap(), saved);
+    assert_eq!(elsewhere(&t), saved);
+    // In other Chats their own Harness still decides.
+    assert!(t.may_name_in(&others[0], &builder));
+    assert!(!t.may_name_in(&others[1], &builder));
 
     for round in 0..2 {
         let follow_up = sent_to(t.follow_up("And refunds?"));
