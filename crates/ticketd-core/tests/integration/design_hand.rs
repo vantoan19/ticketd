@@ -502,6 +502,10 @@ fn a_text_changes_in_its_own_page_and_nothing_else_does() {
     );
     assert_eq!(desk.contents(&current, "shop.html"), "<p>shop</p>");
     assert_eq!(desk.contents(&current, "ticketd-design.json"), LIST);
+    // A changed page is still a page: what opens it reads its name.
+    for member in &current.version.members {
+        assert_eq!(member.filename, member.name);
+    }
     assert!(desk.steps().is_empty());
 }
 

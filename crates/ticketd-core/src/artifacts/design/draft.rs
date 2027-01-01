@@ -4,7 +4,7 @@
 //! the list of screens: each names its kind, what it changes and what it expects to
 //! find there. Saving changes the text of the list and nothing else.
 
-use std::{fs, io::Read as _};
+use std::{fs, io::Read as _, path::Path};
 
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde::{Deserialize, Serialize};
@@ -426,7 +426,10 @@ impl Workspace {
             .map(|(at, (name, role))| {
                 let source = match pages.get(&name) {
                     Some(bytes) => {
-                        let path = folder.path().join(at.to_string());
+                        // A version keeps the file's own name, which says what it is.
+                        let own = folder.path().join(at.to_string());
+                        fs::create_dir(&own)?;
+                        let path = own.join(Path::new(&name).file_name().unwrap_or_default());
                         fs::write(&path, bytes)?;
                         ArtifactSource::Path(path)
                     }
