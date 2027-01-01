@@ -113,12 +113,7 @@ export function FieldSlot() {
   return (
     <div className="design-foot">
       {comments && <div className="design-sheet" ref={sheet} />}
-      <div
-        ref={setOwn}
-        className="design-field"
-        data-float=""
-        data-box-part=""
-      >
+      <div ref={setOwn} className="design-field" data-float="" data-box-part="">
         {below}
       </div>
       {createPortal(field, host)}
