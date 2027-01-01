@@ -45,29 +45,32 @@ export function useUnfinished(base: ArtifactDesign): Unfinished | null {
         ]),
     );
   }, [current]);
-  const preview = useAttemptPreview(current?.id ?? "", delivered);
+  const { session, screens, keyOf } = useAttemptPreview(
+    current?.id ?? "",
+    delivered,
+  );
   const design = current?.design;
   return useMemo(() => {
-    if (!design) return null;
+    if (!current || !design) return null;
     const screenOf = (id: string) =>
       design.states.find((state) => state.id === id)?.screen ?? id;
     const listed = new Set(base.screens.map((screen) => screen.id));
     return {
       design,
-      session: preview.session,
+      session,
       stateOf: (id) => {
         const screen = screenOf(id);
-        if (preview.screens.has(screen)) return "ready";
+        if (screens.has(screen)) return "ready";
         if (delivered.has(screen)) return "loading";
         return listed.has(screen) ? undefined : "planned";
       },
-      keyOf: (id) => preview.screens.get(screenOf(id)) ?? "",
+      keyOf: (id) => keyOf(screenOf(id)),
       draftOf: (id) => {
         const contents = delivered.get(screenOf(id));
         return contents === undefined
           ? null
-          : { attemptId: current!.id, contents };
+          : { attemptId: current.id, contents };
       },
     };
-  }, [base, current, design, delivered, preview.session, preview.screens]);
+  }, [base, current, design, delivered, session, screens, keyOf]);
 }

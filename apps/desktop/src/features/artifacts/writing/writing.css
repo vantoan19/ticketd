@@ -166,14 +166,23 @@
   margin: 0;
 }
 .combine-pictures figure > div {
+  position: relative;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--background);
 }
-.combine-pictures iframe {
-  border: 0;
-  pointer-events: none;
+.combine-pictures :is(img, .design-page) {
+  position: absolute;
+  inset: 0;
+}
+.combine-pictures img {
+  width: 100%;
+}
+.combine-pictures .design-page:not([data-drawn]) {
+  opacity: 0;
+}
+.combine-pictures .design-page {
   transform-origin: 0 0;
 }
 .combine-pictures span,

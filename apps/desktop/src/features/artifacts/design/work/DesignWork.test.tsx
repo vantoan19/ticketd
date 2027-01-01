@@ -15,7 +15,36 @@ import {
   PreviewDiscussionContext,
   type PlaceMarks,
 } from "../../preview-discussion";
+import { useState } from "react";
+import { CanvasHeaderContext } from "../canvas/header";
+import { useCanvasHeader } from "../canvas/use-header";
+import { TimeLineContext } from "../versions/context";
 import { DesignViewer } from "../DesignViewer";
+
+function ReviewableDesign({ solo }: { solo?: string | undefined }) {
+  const canvas = useCanvasHeader();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(!open)}>
+        Versions
+      </button>
+      {canvas.state}
+      <CanvasHeaderContext.Provider value={canvas.header}>
+        <TimeLineContext.Provider
+          value={{ open, close: () => setOpen(false), setPlace: () => {} }}
+        >
+          <DesignViewer
+            artifactId="a"
+            versionId="v"
+            member="index.html"
+            solo={solo}
+          />
+        </TimeLineContext.Provider>
+      </CanvasHeaderContext.Provider>
+    </>
+  );
+}
 
 window.ResizeObserver = class {
   observe() {}
@@ -232,12 +261,7 @@ function open(client: ChatClient, solo?: string, shown: PlaceMarks = marks) {
         <PreviewDiscussionContext.Provider
           value={{ onFacts: vi.fn(), marks: shown }}
         >
-          <DesignViewer
-            artifactId="a"
-            versionId="v"
-            member="index.html"
-            solo={solo}
-          />
+          <ReviewableDesign solo={solo} />
         </PreviewDiscussionContext.Provider>
       </ChatClientContext>
     </TestReads>,
@@ -257,6 +281,40 @@ describe("following an Agent on the canvas", () => {
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     expect(calls.stop).toHaveBeenCalledWith("chat");
   });
+
+  it.each([
+    [24, "rgb(24, 24, 24)"],
+    [242, ""],
+  ])(
+    "uses a pictured screen's own ground when a working screen has a corner of %i",
+    async (channel, paper) => {
+      const drawImage = vi.fn();
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+        drawImage,
+        getImageData: () => ({
+          data: new Uint8ClampedArray([channel, channel, channel, 255]),
+        }),
+      } as unknown as CanvasRenderingContext2D);
+      backend([job()], null, [], false, false, () => ({
+        status: "ready",
+        url: "data:image/png;base64,c2F2ZWQ=",
+      }));
+      open(chats().client);
+
+      const image = await waitFor(() => {
+        const pictured = document.querySelector<HTMLImageElement>(
+          "[data-busy] .design-screen-page > img",
+        );
+        expect(pictured).toBeInTheDocument();
+        return pictured!;
+      });
+      fireEvent.load(image);
+      expect(drawImage).toHaveBeenCalledOnce();
+      expect(
+        image.parentElement?.style.getPropertyValue("--picture-paper"),
+      ).toBe(paper);
+    },
+  );
 
   it("says that a screen this version does not have yet is drawn", async () => {
     const later = { ...design.screens[0]!, id: "later", title: "Pay later" };
@@ -299,11 +357,21 @@ describe("following an Agent on the canvas", () => {
       "c2F2ZWQ=",
     ],
     ["the picture of the work once it is drawn", "ready", "d29yaw=="],
+    ["unfinished work outside the time line", "stopped", "d29yaw=="],
   ])(
     "shows a screen that was changed and not saved as %s",
     async (_, status, png) => {
       backend(
-        [job({ attempt_id: "attempt", handed: ["payment"] })],
+        [
+          job({
+            attempt_id: "attempt",
+            handed: ["payment"],
+            ...(status === "stopped" && {
+              state: "stopped",
+              turn_state: "interrupted",
+            }),
+          }),
+        ],
         {
           id: "attempt",
           artifact_id: "a",
@@ -354,22 +422,85 @@ describe("following an Agent on the canvas", () => {
         (command) =>
           command === "design_picture"
             ? { status: "ready", url: "data:image/png;base64,c2F2ZWQ=" }
-            : status === "ready"
-              ? { status, url: "data:image/png;base64,d29yaw==" }
+            : status !== "later"
+              ? { status: "ready", url: "data:image/png;base64,d29yaw==" }
               : { status },
       );
       const { client } = chats();
       open(client);
 
-      await waitFor(() =>
-        expect(
-          document
-            .querySelector('[data-screen="payment"] img')
-            ?.getAttribute("src"),
-        ).toBe(`data:image/png;base64,${png}`),
-      );
+      const image = () =>
+        document
+          .querySelector('[data-screen="payment"] img')
+          ?.getAttribute("src");
+      await waitFor(() => expect(image()).toBe(`data:image/png;base64,${png}`));
+      if (status === "stopped") {
+        expect(screen.getByText("Unfinished")).toBeVisible();
+        fireEvent.click(screen.getByRole("button", { name: "Versions" }));
+        expect(screen.queryByText("Unfinished")).toBeNull();
+        await waitFor(() =>
+          expect(image()).toBe("data:image/png;base64,c2F2ZWQ="),
+        );
+        fireEvent.click(screen.getByRole("button", { name: "Versions" }));
+        await waitFor(() =>
+          expect(image()).toBe("data:image/png;base64,d29yaw=="),
+        );
+      }
     },
   );
+
+  it("keeps a picture over an unfinished page that loads without a preview bridge", async () => {
+    backend(
+      [job({ attempt_id: "attempt", handed: ["payment"] })],
+      {
+        id: "attempt",
+        artifact_id: "a",
+        artifact_type: "design",
+        title: "Checkout",
+        number: 2,
+        starting_version_id: "v",
+        state: "unfinished",
+        reason: "stopped",
+        error: null,
+        error_code: null,
+        note: null,
+        agent: null,
+        chat_id: "chat",
+        started_at: "2026-12-22T10:00:00.000Z",
+        last_activity_at: "2026-12-22T10:00:00.000Z",
+        planned: 1,
+        done: 1,
+        unit: null,
+        missing: [],
+        version_id: null,
+        chat: null,
+        parts: [
+          { screen: design.screens[0], delivered: true, files: ["index.html"] },
+        ],
+        files: [],
+        design,
+      },
+      [],
+      false,
+      false,
+      () => ({ status: "ready", url: "data:image/png;base64,c2F2ZWQ=" }),
+    );
+    open(chats().client);
+
+    const frame = await screen.findByLabelText("Payment", {
+      selector: "iframe",
+    });
+    fireEvent.load(frame);
+    await act(async () => {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+      );
+    });
+    expect(frame).not.toHaveAttribute("data-drawn");
+    expect(document.querySelector('[data-screen="payment"] img')).toBeTruthy();
+  });
 
   it("keeps a screen's pins while what was drawn for it is being opened", async () => {
     backend([job({ attempt_id: "attempt", handed: ["payment"] })], {
@@ -619,22 +750,31 @@ describe("following an Agent on the canvas", () => {
     ).toBeDefined();
   });
 
-  it("sends the same request again after a failure", async () => {
-    const { sent } = backend([
-      job({ state: "unanswered", turn_state: "failed" }),
-    ]);
-    const { client } = chats({ activity: "failed" });
-    open(client);
+  it.each([
+    [[], "Your comments are still here and the Design is unchanged."],
+    [["payment"], "Your comments are still here. What it made is kept."],
+  ])(
+    "sends the same request again after a failure with %j handed over",
+    async (handed, explanation) => {
+      const { sent } = backend([
+        job({ state: "unanswered", turn_state: "failed", handed }),
+      ]);
+      const { client } = chats({ activity: "failed" });
+      open(client);
 
-    expect(await screen.findByText("Couldn’t finish Payment")).toBeDefined();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toMatchObject({
-      chat_id: "chat",
-      again: "request",
-      version_id: "v",
-    });
-  });
+      expect(await screen.findByText("Couldn’t finish Payment")).toBeDefined();
+      expect(
+        screen.getByText(`Codex stopped with an error. ${explanation}`),
+      ).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(sent).toHaveLength(1));
+      expect(sent[0]).toMatchObject({
+        chat_id: "chat",
+        again: "request",
+        version_id: "v",
+      });
+    },
+  );
 
   it("gives the comments of a request without a result back to the field", async () => {
     const { sent } = backend(

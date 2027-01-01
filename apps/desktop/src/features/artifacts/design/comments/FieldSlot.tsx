@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { Button } from "@/components/ui/button";
 import { useOutOfSight } from "@/lib/back-layers";
 import { PreviewDiscussionContext } from "../../preview-discussion";
 import { TIGHT } from "../canvas/camera";
@@ -17,7 +18,7 @@ import { BesideChatContext } from "./beside";
 import { CommentField } from "./CommentField";
 import { CommentsContext } from "./context";
 import { useWorkLine } from "../work/use-work-line";
-import { NeedsYou } from "./FieldLine";
+import { FieldLine, NeedsYou } from "./FieldLine";
 import { useHandLine } from "../hand/HandLine";
 import { useQuestionLine } from "../questions/use-question-line";
 import {
@@ -37,7 +38,10 @@ export function FieldSlot() {
   const inChat = !!useContext(BesideChatContext);
   const sendAll = comments?.sendAll;
   // One field, moved between the canvas and the conversation with all it holds.
-  const place = useContext(PreviewDiscussionContext)?.fieldPlace ?? null;
+  const discussion = useContext(PreviewDiscussionContext);
+  const place = discussion?.fieldPlace ?? null;
+  const moving =
+    comments && discussion?.marks?.relocating ? discussion.marks : null;
   const [host] = useState(() => {
     const element = document.createElement("div");
     element.className = "design-field-host";
@@ -128,6 +132,23 @@ export function FieldSlot() {
       isValidElement<{ first?: boolean }>(line) && line.type === NeedsYou,
   );
   const line = [
+    moving && (
+      <FieldLine
+        wrap
+        actions={
+          <Button
+            type="button"
+            variant="ghost"
+            size="compact"
+            onClick={moving.cancel}
+          >
+            Cancel
+          </Button>
+        }
+      >
+        Select a spot on this version. Esc cancels.
+      </FieldLine>
+    ),
     // an Agent asks
     needs.find(
       (each) => isValidElement<{ first?: boolean }>(each) && each.props.first,

@@ -508,6 +508,9 @@ export function DesignBoard({
   };
   const header = useContext(CanvasHeaderContext);
   const timeLine = useContext(TimeLineContext);
+  useEffect(() => {
+    if (picking && !old && timeLine?.open) timeLine.close();
+  }, [picking, old, timeLine]);
   const comments = useContext(CommentsContext);
   const all = useRef(goAll);
   useLayoutEffect(() => {
@@ -556,7 +559,8 @@ export function DesignBoard({
   const dataOf = (id: string): ScreenData => {
     const item = destinations.get(id)!;
     const made = handed?.stateOf(id);
-    const { source, state } = standsFor(id);
+    const shown = standsFor(id);
+    const { source, state } = shown;
     return {
       item,
       tab: id === keys.tabStop && !picture,
@@ -568,7 +572,7 @@ export function DesignBoard({
       width: widthOf(id, item.screen.width),
       live: live.has(id),
       source: one(source),
-      earlier: made ? one(earlier) : null,
+      earlier: one(made ? earlier : (shown.earlier ?? null)),
       handed: !!made,
       unseen: unseen.has(id),
       liveKey: made
@@ -781,6 +785,7 @@ export function DesignBoard({
   );
 
   const playing = play && destinations.get(play.id);
+  const playingPicture = playing && pictureOf?.(playing.id);
   return (
     <div
       ref={setRoot}
@@ -865,7 +870,9 @@ export function DesignBoard({
         {play && playing && session && (
           <PlayStage
             session={session}
-            pictures={pictures}
+            picture={playingPicture ? playingPicture.source : pictures}
+            earlier={playingPicture ? playingPicture.earlier : undefined}
+            unfinished={!!pictureOf}
             destination={playing}
             step={play.at}
             steps={stepsOf(design, play.flow, reading).length}
@@ -946,13 +953,6 @@ export function DesignBoard({
             />
           )}
       </div>
-      {picking && (
-        <p className="design-hint" role="status">
-          {marks?.relocating
-            ? "Select a spot on this version. Esc cancels."
-            : "Select a spot to comment · Esc to cancel"}
-        </p>
-      )}
       {arranging.menu}
       <span className="sr-only" aria-live="polite">
         {arranging.announced}

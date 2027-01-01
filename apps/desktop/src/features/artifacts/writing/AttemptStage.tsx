@@ -18,6 +18,7 @@ import { useRead, useWrote } from "@/lib/workspace-reads";
 import type { CanvasSlots } from "../design/canvas/canvas-context";
 import { DesignBoard } from "../design/canvas/DesignBoard";
 import type { FrameState } from "../design/design-model";
+import { NewDesignHold } from "../new-design/NewDesignHold";
 import { WritingMark } from "../design/work/WorkMarks";
 import { DiscardDialog, NewerDialog } from "./AttemptDialogs";
 import { AttemptStrip } from "./AttemptStrip";
@@ -143,7 +144,12 @@ export function AttemptStage({
 
   return (
     <div className="attempt-stage">
-      {(calm || (detail.value && !design)) && strip}
+      {(calm || (detail.value && !design)) &&
+        (!view && !besideChat && attempt.artifact_type === "design" && calm ? (
+          <NewDesignHold chatId={attempt.chat_id} fallback={strip} />
+        ) : (
+          strip
+        ))}
       {failure && <FailureAlert size="compact" failure={failure} />}
       {detail.failure && !detail.value ? (
         <FailureState failure={detail.failure} onRetry={detail.retry} />
@@ -164,6 +170,7 @@ export function AttemptStage({
           key={attempt.id}
           detail={detail.value}
           calm={calm}
+          besideChat={besideChat}
           strip={calm ? null : strip}
         />
       ) : view ? (
@@ -249,10 +256,12 @@ function useWritingMarks(
 function Places({
   detail,
   calm,
+  besideChat,
   strip,
 }: {
   detail: ArtifactAttemptDetail;
   calm: boolean;
+  besideChat: boolean;
   strip: ReactNode;
 }) {
   const design = detail.design!;
@@ -298,7 +307,7 @@ function Places({
         design={design}
         session={preview.session}
         frameStateOf={stateOf}
-        frameKeyOf={(id) => preview.screens.get(screenOf(id)) ?? ""}
+        frameKeyOf={(id) => preview.keyOf(screenOf(id))}
         pictures={null}
         pictureOf={(id) => {
           const written = contents.get(screenOf(id));
@@ -310,7 +319,7 @@ function Places({
             runs: true,
           };
         }}
-        screen={calm ? detail.design!.screens[0]?.id : undefined}
+        screen={calm && !besideChat ? design.screens[0]?.id : undefined}
         incomplete={calm || contents.size === 0}
         playHint={
           calm

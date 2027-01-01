@@ -229,6 +229,17 @@ describe("the pages of unfinished work", () => {
     expect(new Set(drawn)).toEqual(
       new Set(["s0", "s1", "s2", "s3", "s4", "s5"]),
     );
+
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    const player = await screen.findByRole("dialog", { name: "Play" });
+    const page = player.querySelector("iframe");
+    expect(page).toBeInTheDocument();
+    fireEvent.load(page!);
+    await waitFor(() =>
+      expect(
+        player.querySelector(".design-play-cover img"),
+      ).toBeInTheDocument(),
+    );
   });
 });
 

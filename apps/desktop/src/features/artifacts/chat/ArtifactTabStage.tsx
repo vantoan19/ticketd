@@ -375,6 +375,7 @@ export function ArtifactTabStage({
               </IconButton>
             )}
           </span>
+          {shown.artifact_type === "design" && canvas.state}
         </div>
         {view.failure && <RefreshFailed onRetry={() => void view.retry()} />}
         {!timeLine.line && (

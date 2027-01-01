@@ -140,6 +140,7 @@
 }
 
 .new-design-state {
+  margin-inline-end: 12px;
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);

@@ -7,7 +7,7 @@ import type { HtmlPreviewSession } from "@/lib/api/attachments";
 import { PlayFrame } from "../DesignFrame";
 import type { Destination } from "../design-model";
 import { useElementSize } from "../use-design";
-import { useScreenPicture, type PictureSource } from "./use-screen-picture";
+import { useScreenPicture, type ScreenSource } from "./use-screen-picture";
 import "./play.css";
 
 /** The room around the page, and under it for the bar. */
@@ -15,19 +15,29 @@ const ROOM = { side: 48, under: 112 };
 
 /** The screen as its picture, which has the page's shape. */
 function Picture({
-  pictures,
+  picture,
+  earlier,
   screen,
+  unfinished,
 }: {
-  pictures: PictureSource | null;
+  picture: ScreenSource | null;
+  earlier: ScreenSource | undefined;
   screen: string;
+  unfinished: boolean;
 }) {
-  const { url } = useScreenPicture(pictures, screen, 800);
-  return url && <img src={url} alt="" />;
+  const { url } = useScreenPicture(picture, screen, 800, earlier);
+  return url ? (
+    <img src={url} alt="" />
+  ) : (
+    unfinished && <span>Preview unavailable</span>
+  );
 }
 
 export function PlayStage({
   session,
-  pictures,
+  picture,
+  earlier,
+  unfinished,
   destination,
   step,
   steps,
@@ -38,8 +48,9 @@ export function PlayStage({
   onStop,
 }: {
   session: HtmlPreviewSession;
-  /** Where the screens' pictures come from; null for work that has none. */
-  pictures: PictureSource | null;
+  picture: ScreenSource | null;
+  earlier: ScreenSource | undefined;
+  unfinished: boolean;
   destination: Destination;
   /** Where this screen stands, from 0, and how many there are. */
   step: number;
@@ -81,12 +92,15 @@ export function PlayStage({
             destination={destination}
             scale={scale}
             command={command}
+            unfinished={unfinished}
             onReached={onReached}
             onEscape={onStop}
             cover={
               <Picture
                 key={destination.id}
-                pictures={pictures}
+                picture={picture}
+                earlier={earlier}
+                unfinished={unfinished}
                 screen={destination.id}
               />
             }

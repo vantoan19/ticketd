@@ -140,7 +140,9 @@
 .design-screen-page > :is(img, .design-page) {
   transition: opacity var(--dur-4) var(--ease-out);
 }
-.design-screen[data-busy] .design-screen-page > :is(img, .design-page) {
+.design-screen[data-busy]
+  .design-screen-page
+  > :is(img, .design-page[data-drawn]) {
   opacity: 0.5;
 }
 /* The sheen that runs over it: a wider box that slides, clipped to the page. */
@@ -166,6 +168,12 @@
     transparent 66%
   );
   animation: design-screen-sheen var(--dur-shimmer) linear infinite;
+}
+.design-screen[data-busy] .design-screen-page {
+  background: var(--picture-paper, var(--screen-paper));
+}
+.design-screen-page[style*="--picture-paper"] .design-screen-sheen {
+  opacity: 0.35;
 }
 .design-canvas[data-moving] .design-screen-sheen::before {
   animation-play-state: paused;
@@ -596,6 +604,13 @@
   .design-screen-count {
   display: none;
 }
+.artifact-tab
+  .design-canvas[data-small]:not([data-open])
+  .design-screen-name:not([data-numbered])
+  + .design-screen-end
+  .design-screen-count {
+  display: inline-flex;
+}
 /* What shows nothing is not drawn at all. */
 .design-canvas[data-cramped] .design-screen-end,
 .design-canvas[data-packed]:not([data-open]) .design-screen-name[data-numbered],
@@ -727,6 +742,19 @@
 }
 
 /* The path to a screen, in the header. */
+.design-header-state {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  white-space: nowrap;
+}
+.artifact-tab .design-header-state {
+  margin-inline-end: 12px;
+}
+.design-header-state:empty {
+  display: none;
+}
+
 .design-path {
   display: inline-flex;
   align-items: center;
@@ -859,13 +887,6 @@
   position: absolute;
   outline: calc(1px * var(--k)) solid var(--foreground);
   pointer-events: none;
-}
-.design-hint {
-  flex: none;
-  padding: 4px 12px;
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
 }
 @media (prefers-reduced-motion: reduce) {
   .design-canvas,

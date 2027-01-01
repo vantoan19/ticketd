@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { FailureState } from "@/components/ui/failure-alert";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
@@ -14,6 +15,8 @@ import { keepDesignPlace, type DesignLastPlace } from "../last-place";
 import { PreviewDiscussionContext, type AtWork } from "../preview-discussion";
 import { ProposalContext } from "./canvas/proposal";
 import { DesignBoard, type DesignBoardProps } from "./canvas/DesignBoard";
+import { CanvasHeaderContext } from "./canvas/header";
+import { TimeLineContext } from "./versions/context";
 import { PicturePaneContext } from "./canvas/picture-pane";
 import { BesideChatContext } from "./comments/beside";
 import { CommentsContext } from "./comments/context";
@@ -162,6 +165,7 @@ function Viewed({
   ReturnType<typeof useDesignPreview> & { settled: string }) {
   const discussion = useContext(PreviewDiscussionContext);
   const picture = useContext(PicturePaneContext);
+  const timeLineOpen = !!useContext(TimeLineContext)?.open;
   const proposal = useContext(ProposalContext);
   const over = proposal?.over;
   const alone = standsAlone(solo, preview);
@@ -199,7 +203,7 @@ function Viewed({
     versionId: drawn,
     // A single page takes words; its first save writes its list.
     design: saved ?? (alone ? (soloDesign ?? null) : null),
-    old,
+    old: old || timeLineOpen,
   });
   const board = useMemo(
     () => ({
@@ -403,7 +407,8 @@ function Viewed({
       </>
     );
   const shown = listed
-    ? (hand.design ?? (status as { design: ArtifactDesign }).design)
+    ? (!timeLineOpen && hand.design) ||
+      (status as { design: ArtifactDesign }).design
     : soloDesign;
   if (!shown)
     return (
@@ -430,14 +435,14 @@ function Viewed({
   ) : (
     <WorkBoard
       // An earlier version shows what it had, not what is being written.
-      current={!old && listed}
+      current={!old && listed && !timeLineOpen}
       zip={!!member?.toLowerCase().endsWith(".zip")}
       // The canvas keeps its place from one version to the next.
       key={`${artifactId}/${picture ? "picture" : ""}`}
       version={drawn}
       old={old}
       design={shown}
-      hand={board}
+      hand={timeLineOpen ? undefined : board}
       session={session}
       // Without a list there are no screen pictures to ask for.
       pictures={listed ? pictures : null}
@@ -468,7 +473,9 @@ function Viewed({
   return (
     <CommentsContext.Provider value={comments.marks ? comments.context : null}>
       <HandContext.Provider value={hand.actions}>
-        <ChangesContext.Provider value={comments.marks ? changes : null}>
+        <ChangesContext.Provider
+          value={comments.marks && !timeLineOpen ? changes : null}
+        >
           <TweakContext.Provider value={tweaks}>{canvas}</TweakContext.Provider>
           {/* The page of another version says its size before it is shown. */}
           {probe}
@@ -539,11 +546,17 @@ function WorkBoard({
 }: DesignBoardProps & { current: boolean }) {
   const unfinished = useUnfinished(design);
   const shown = current ? unfinished : null;
+  const state = useContext(CanvasHeaderContext)?.state;
+  const work = useContext(WorkContext);
+  const working = work?.jobs.some((job) => busy(phaseOf(job)));
   return (
-    <DesignBoard
-      {...board}
-      design={shown?.design ?? design}
-      handed={shown ?? undefined}
-    />
+    <>
+      {shown && !working && state && createPortal("Unfinished", state)}
+      <DesignBoard
+        {...board}
+        design={shown?.design ?? design}
+        handed={shown ?? undefined}
+      />
+    </>
   );
 }

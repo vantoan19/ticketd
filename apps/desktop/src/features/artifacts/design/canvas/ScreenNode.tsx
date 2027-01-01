@@ -25,15 +25,13 @@ import type { PlaceMarks } from "../../preview-discussion";
 import type { DesignTextEdit, DesignValueEdit } from "@/lib/api/design-hand";
 import { CommentSurface, type Target } from "../CommentSurface";
 import { DesignPins } from "../DesignPins";
-import {
-  frameSource,
-  type Destination,
-  type FrameState,
-} from "../design-model";
+import { type Destination, type FrameState } from "../design-model";
+import { LivePage } from "./LivePage";
 import { ScreenMissing } from "./Missing";
 import { ScreenWords } from "../hand/ScreenWords";
 import { ScreenValues } from "../tweaks/ScreenValues";
 import { WorkContext } from "../work/context";
+import { TimeLineContext } from "../versions/context";
 import { busy, phaseOf } from "../work/phase";
 import { CanvasContext } from "./canvas-context";
 import { PicturePaneContext } from "./picture-pane";
@@ -79,54 +77,34 @@ function words(state: FrameState) {
   return state === "missing" ? "Not written" : "";
 }
 
-/** A live page over the picture, which shows once it has drawn. */
-function LivePage({
-  session,
-  item,
-  onFrame,
-}: {
-  session: HtmlPreviewSession;
-  item: Destination;
-  onFrame: (frame: HTMLIFrameElement | null) => void;
-}) {
-  const [source] = useState(() => frameSource(session, item.location));
-  const [drawn, setDrawn] = useState(false);
-  const pending = useRef(0);
-  useEffect(() => () => cancelAnimationFrame(pending.current), []);
-  return (
-    <iframe
-      ref={onFrame}
-      className="design-page"
-      data-drawn={drawn || undefined}
-      src={source}
-      aria-label={item.title}
-      sandbox="allow-scripts allow-same-origin"
-      // A page on the canvas stays silent.
-      allow="autoplay 'none'"
-      referrerPolicy="no-referrer"
-      // Nobody scrolls a page here, and a scroll bar would take room that the
-      // picture does not, so the text would wrap anew as the page turns live.
-      scrolling="no"
-      tabIndex={-1}
-      aria-hidden="true"
-      inert
-      onLoad={() => {
-        // Loaded is not yet drawn: the page shows two frames later.
-        pending.current = requestAnimationFrame(() => {
-          pending.current = requestAnimationFrame(() => setDrawn(true));
-        });
-      }}
-    />
-  );
+/** The paper under a dimmed dark screen should match the picture's ground. */
+function darkPaper(image: HTMLImageElement) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 1;
+  const pixel = canvas.getContext("2d");
+  if (!pixel) return null;
+  try {
+    pixel.drawImage(image, 0, 0, 1, 1, 0, 0, 1, 1);
+    const [r = 0, g = 0, b = 0, alpha] = pixel.getImageData(0, 0, 1, 1).data;
+    return alpha === 255 && 0.2126 * r + 0.7152 * g + 0.0722 * b < 128
+      ? `rgb(${r}, ${g}, ${b})`
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
   const { item, here, state, session, comments, marks } = data;
+  const savedOnly = !!useContext(TimeLineContext)?.open;
   // Dimmed while an Agent changes it, until its new page is handed over.
+  const work = useContext(WorkContext);
   const changing =
-    !!useContext(WorkContext)?.jobs.some(
+    !savedOnly &&
+    !!work?.jobs.some(
       (job) => busy(phaseOf(job)) && job.screens.includes(item.id),
-    ) && !data.handed;
+    ) &&
+    !data.handed;
   const canvas = useContext(CanvasContext)!;
   const inPane = !!useContext(PicturePaneContext);
   const ready = state === "ready";
@@ -135,18 +113,37 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
     item.id,
     data.width,
     data.earlier,
+    savedOnly,
   );
   const { unavailable, why, warning } = picture;
   // A picture holds the version's page, so it is not shown over a changed one.
   const outdated = data.texts.length + data.values.length > 0;
   const url = outdated ? null : picture.url;
+  const imageRef = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    if (!changing || !url) return;
+    const image = imageRef.current;
+    const page = image?.parentElement;
+    if (!image || !page) return;
+    const sample = () => {
+      const paper = darkPaper(image);
+      if (paper) page.style.setProperty("--picture-paper", paper);
+    };
+    if (image.complete && image.naturalWidth) sample();
+    else image.addEventListener("load", sample, { once: true });
+    return () => {
+      image.removeEventListener("load", sample);
+      page.style.removeProperty("--picture-paper");
+    };
+  }, [changing, url]);
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
   const frameRef = useMemo(() => ({ current: frame }), [frame]);
   /** The page being written in, which stays whatever arrives meanwhile. */
-  const [held, setHeld] = useState<{
+  const [writing, setHeld] = useState<{
     key: string;
     session: HtmlPreviewSession;
   } | null>(null);
+  const held = savedOnly ? null : writing;
   const liveKey = held?.key ?? data.liveKey;
   const liveSession = held?.session ?? session;
   /** Where the page of the open screen was right-clicked, in its own pixels. */
@@ -276,7 +273,7 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
         className="design-screen-page"
         data-frame={ready ? undefined : state}
       >
-        {url && <img src={url} alt="" draggable={false} />}
+        {url && <img ref={imageRef} src={url} alt="" draggable={false} />}
         {/* A live page stands on the paper by itself. */}
         {!url && !(outdated && data.live) && (
           <span className="design-screen-blank">

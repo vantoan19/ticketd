@@ -1898,6 +1898,35 @@ describe("a design question", () => {
     });
     const time = await within(box).findByText("4m");
     expect(time).toHaveAttribute("datetime", at);
+    });
+
+  it("opens a question about the whole screen without drawing a part outline", async () => {
+    mocked = true;
+    const whole = {
+      ...place,
+      selector: "",
+      words: "Payment",
+      control: false,
+      width: 0,
+      height: 0,
+    } as typeof question.pinned.locator;
+    backend([], {
+      questions: [
+        { ...question, pinned: { ...question.pinned, locator: whole } },
+      ],
+    });
+    open(
+      marks({
+        pins: [
+          { ...sentPin("q1", question.question), locator: whole as never },
+        ],
+      }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Codex asks about Payment" }),
+    );
+    await screen.findByRole("dialog");
+    expect(document.querySelector(".design-outline")).toBeNull();
   });
 
   it("marks its spot with the asker's mark, not a number", async () => {
@@ -1911,6 +1940,19 @@ describe("a design question", () => {
 });
 
 describe("a comment on an earlier version", () => {
+  it("shows where to move a comment in the field and lets you cancel", async () => {
+    backend();
+    const cancel = vi.fn();
+    open(marks({ relocating: true, cancel }));
+    const instruction = await screen.findByText(
+      "Select a spot on this version. Esc cancels.",
+    );
+    const line = instruction.closest<HTMLElement>(".design-line")!;
+    expect(line.closest(".design-field-host")).toBeTruthy();
+    fireEvent.click(within(line).getByRole("button", { name: "Cancel" }));
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it("is moved by hand to the newest version from its box", async () => {
     mocked = true;
     backend();

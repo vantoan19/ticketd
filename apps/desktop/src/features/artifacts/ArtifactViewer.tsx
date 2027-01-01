@@ -224,6 +224,7 @@ export function ArtifactViewer({
                 )}
               </>
             )}
+            {design && canvas.state}
           </>
         }
       >

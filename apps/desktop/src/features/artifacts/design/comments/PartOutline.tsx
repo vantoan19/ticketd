@@ -35,6 +35,7 @@ export function PartOutline({
   /** An edge is being pulled: only the part and its size are there. */
   onPulling?: (pulling: boolean) => void;
 }) {
+  if (part.width <= 0 || part.height <= 0) return null;
   const shown: Box = wish ? { ...part, ...wish } : part;
   const pull = (edge: Edge) => (event: PointerEvent<HTMLElement>) => {
     if (event.button !== 0 || !onWish) return;
