@@ -544,15 +544,7 @@
   color: var(--muted-foreground);
 }
 
-/* A small window: the box is a sheet above the field. */
-.design-sheet:empty {
-  display: none;
-}
-.design-sheet > .design-box {
-  position: static;
-  width: min(420px, calc(100vw - 24px));
-  scale: none;
-}
+/* A small window: the field takes two lines. */
 @media (max-width: 640px) {
   .design-foot {
     grid-template-columns: 82px minmax(0, 1fr) 12px;

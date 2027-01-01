@@ -156,7 +156,6 @@ export function useCanvasComments({
   const questions = useDesignQuestions(read);
   const [open, setOpen] = useState<OpenBox | null>(null);
   const [removed, setRemoved] = useState<DesignWaiting | null>(null);
-  const [sheet, setSheet] = useState<HTMLElement | null>(null);
   const [listing, setListing] = useState<CanvasComments["listing"]>(null);
   const fresh = useFresh(read);
   const opening = useRef(0);
@@ -364,8 +363,6 @@ export function useCanvasComments({
     unlist,
     old,
     states: fresh.states,
-    sheet,
-    setSheet,
     show,
     close,
     reword,

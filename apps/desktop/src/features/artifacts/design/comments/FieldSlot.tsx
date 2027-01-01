@@ -1,4 +1,4 @@
-/** The field's place at the bottom of the canvas, and the sheet above it. */
+/** The field's place at the bottom of the canvas. */
 import { useContext, useEffect } from "react";
 import { useChangesLine } from "../changes/use-changes-line";
 import { BesideChatContext } from "./beside";
@@ -20,7 +20,6 @@ export function FieldSlot() {
   const comments = useContext(CommentsContext);
   const inChat = !!useContext(BesideChatContext);
   const sendAll = comments?.sendAll;
-  const sheet = comments?.setSheet;
   // Letters typed on the canvas are words for the field.
   useEffect(() => {
     const letters = (event: KeyboardEvent) => {
@@ -90,7 +89,6 @@ export function FieldSlot() {
     ) : null;
   return (
     <div className="design-foot">
-      <div className="design-sheet" ref={sheet} />
       <div className="design-field" data-float="" data-box-part="">
         {line}
         {newChat}

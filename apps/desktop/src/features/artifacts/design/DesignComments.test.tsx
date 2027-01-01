@@ -515,6 +515,24 @@ describe("comments on a Design", () => {
     ).toEqual(["elements-request"]);
   });
 
+  it("keeps the box on the canvas beside its part in a small window", async () => {
+    const before = window.matchMedia;
+    window.matchMedia = (query: string) =>
+      ({
+        matches: query.includes("max-width"),
+        addEventListener() {},
+        removeEventListener() {},
+      }) as unknown as MediaQueryList;
+    try {
+      open(marks());
+      const { box } = await boxOnPay();
+
+      expect(box.closest(".design-canvas")).not.toBeNull();
+    } finally {
+      window.matchMedia = before;
+    }
+  });
+
   it("marks the pin of the comment being written, once its words are kept", async () => {
     backend();
     mocked = true;
