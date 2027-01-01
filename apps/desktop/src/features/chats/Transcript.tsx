@@ -181,6 +181,7 @@ import {
   type Stretch,
   type Turn,
   type TurnRow,
+  type transcriptArrival,
   type ViewStep,
   goneWords,
   turnClock,
@@ -206,6 +207,7 @@ import { ImageTiles } from "@/features/chats/ImageTiles";
 import { OutputBox } from "@/features/chats/OutputBox";
 import { ReceiptRow } from "@/features/chats/ReceiptRow";
 import { Arrives } from "@/features/chats/arrivals";
+import { formatTime } from "@/lib/format";
 import {
   ArrivalsContext,
   ChatPresentationVisible,
@@ -1359,12 +1361,14 @@ export const StepRow = memo(function StepRow({
   decision,
   live,
   check,
+  seen,
 }: {
   step: ViewStep;
   harness: string;
   decision?: string | undefined;
   live: boolean;
   check?: { result: string; failed: boolean };
+  seen?: string | undefined;
 }) {
   const [open, setOpen] = useState(check?.failed ?? false);
   const reading = useReading();
@@ -1585,6 +1589,7 @@ export const StepRow = memo(function StepRow({
       data-step-account={hasAccount ? "" : undefined}
       data-step-failed={failed ? "" : undefined}
       {...anchor}
+      data-seen={seen}
       data-chat-search={check ? undefined : step.sourceKeys?.[0]}
       data-running={running ? "" : undefined}
       aria-expanded={open}
@@ -1610,6 +1615,7 @@ export const StepRow = memo(function StepRow({
       data-connector-step={call?.connector ? "" : undefined}
       data-step-failed={failed ? "" : undefined}
       {...anchor}
+      data-seen={seen}
       data-chat-search={check ? undefined : step.sourceKeys?.[0]}
       data-running={running ? "" : undefined}
       // A row carrying a decision takes focus, so its tooltip shows from the keyboard.
@@ -1763,6 +1769,7 @@ function Receipt({ item }: { item: ItemOf<"request"> }) {
     <div
       className="chat-steps chat-receipt"
       data-anchor={`receipt:${item.id}`}
+      data-seen={item.id}
       data-chat-search={`receipt:${item.id}`}
     >
       <RowLine
@@ -1782,6 +1789,7 @@ function Note({ item }: { item: ItemOf<"marker"> }) {
     <p
       className="chat-line chat-note"
       data-anchor={`note:${item.id}`}
+      data-seen={item.id}
       data-chat-search={item.id}
     >
       <Info size={14} aria-hidden />
@@ -1857,6 +1865,22 @@ function Warnings({
   );
 }
 
+function rowSources(row: TurnRow): readonly string[] {
+  const itemId = (key: string) => key.slice(0, key.lastIndexOf(":"));
+  switch (row.kind) {
+    case "step":
+      return (row.step.sourceKeys ?? [row.key]).map(itemId);
+    case "record":
+      return [itemId(row.key)];
+    case "progress":
+      return row.item.sourceIds ?? [row.item.id];
+    case "warnings":
+      return row.items.map((item) => item.id);
+    default:
+      return [row.item.id];
+  }
+}
+
 const Row = memo(function Row({
   row,
   harness,
@@ -1885,6 +1909,7 @@ const Row = memo(function Row({
             harness={harness}
             decision={row.decision}
             live={live}
+            seen={rowSources(row).at(-1)}
           />
         </Arrives>
       );
@@ -1892,7 +1917,11 @@ const Row = memo(function Row({
       return (
         // Keyed by the item: the fold remounts the answer outside the rows, and
         // the reading position finds it again by this key.
-        <div className="chat-turn-response" data-anchor={row.item.id}>
+        <div
+          className="chat-turn-response"
+          data-anchor={row.item.id}
+          data-seen={rowSources(row).at(-1)}
+        >
           <Response
             item={row.item}
             harness={harness}
@@ -1967,6 +1996,8 @@ const StretchView = memo(function StretchView({
   pinResults,
   resultsOnly,
   onInspect,
+  unreadRow,
+  unreadLine,
 }: {
   stretch: Stretch;
   chatId: string;
@@ -1985,6 +2016,8 @@ const StretchView = memo(function StretchView({
   pinResults: boolean;
   resultsOnly: boolean;
   onInspect: (key: string) => void;
+  unreadRow?: string | undefined;
+  unreadLine?: ReactNode;
 }) {
   const prefix = `${chatId}:stretch:`;
   const stretchKey = prefix + stretch.key;
@@ -2015,7 +2048,9 @@ const StretchView = memo(function StretchView({
   const members = previous.flatMap((row) =>
     row.kind === "step" ? (row.step.sourceKeys ?? [row.key]) : [row.key],
   );
-  const [toggled, setToggled] = useState(() => savedToggle(prefix, members));
+  const [toggled, setToggled] = useState(() =>
+    unreadRow === undefined ? savedToggle(prefix, members) : undefined,
+  );
   // The records row opened this stretch (it is in `toggles` already): follow it.
   const seen = useRef(revealed);
   useEffect(() => {
@@ -2068,7 +2103,10 @@ const StretchView = memo(function StretchView({
     (!partitioned && toggled === undefined && (kept || pinResults));
   // A new running Step can add a work line above the Steps already in use.
   const open =
-    bare || (toggled ?? (defaultOpen || (partitioned && inspected))) || found;
+    bare ||
+    (toggled ??
+      (defaultOpen || unreadRow !== undefined || (partitioned && inspected))) ||
+    found;
   const toggle = () => {
     toggles.set(stretchKey, !open);
     setToggled(!open);
@@ -2084,15 +2122,17 @@ const StretchView = memo(function StretchView({
   const explored =
     only?.kind === "step" && only.step.explored ? only.step : undefined;
   const renderRow = (row: TurnRow) => (
-    <Row
-      key={row.key}
-      row={row}
-      harness={harness}
-      readOnly={readOnly}
-      actions={actions}
-      live={live}
-      hideAuthor={hideAuthor}
-    />
+    <Fragment key={row.key}>
+      {row.key === unreadRow && unreadLine}
+      <Row
+        row={row}
+        harness={harness}
+        readOnly={readOnly}
+        actions={actions}
+        live={live}
+        hideAuthor={hideAuthor}
+      />
+    </Fragment>
   );
   const results = beforeCurrent && (
     <ReadingContext value={currentReading}>{beforeCurrent}</ReadingContext>
@@ -2109,6 +2149,7 @@ const StretchView = memo(function StretchView({
   );
   const view = (
     <div ref={part} className="chat-stretch">
+      {!open && previous.some((row) => row.key === unreadRow) && unreadLine}
       {!bare && !resultsOnly && (
         <button
           ref={rowButton}
@@ -2116,6 +2157,9 @@ const StretchView = memo(function StretchView({
           type="button"
           className="chat-fold chat-stretch-row"
           {...anchorGroup("stretch", members)}
+          data-seen={
+            open ? undefined : rowSources(previous[previous.length - 1]!).at(-1)
+          }
           aria-expanded={open}
           aria-controls={open ? bodyId : undefined}
           aria-label={label}
@@ -2148,7 +2192,7 @@ const StretchView = memo(function StretchView({
             role={resultsOnly ? undefined : "group"}
             aria-labelledby={resultsOnly ? undefined : rowId}
           >
-            {explored && !found ? (
+            {explored && !found && unreadRow === undefined ? (
               <StepDetail
                 id={`${bodyId}-files`}
                 step={explored}
@@ -2344,6 +2388,7 @@ const TurnView = memo(function TurnView({
   alwaysOpen = false,
   isLatestAnswer = true,
   recoveryActions,
+  arrival,
 }: {
   turn: Turn;
   chat: Pick<ChatState, "id" | "folder" | "activity">;
@@ -2356,6 +2401,7 @@ const TurnView = memo(function TurnView({
   alwaysOpen?: boolean;
   isLatestAnswer?: boolean;
   recoveryActions: readonly RecoveryAction[];
+  arrival?: { ids: ReadonlySet<string>; line: ReactNode } | undefined;
 }) {
   const outsideChanges = connectorReceipt(turn);
   const connectorNames = useContext(ConnectorNamesContext);
@@ -2376,7 +2422,7 @@ const TurnView = memo(function TurnView({
     .find((found) => found !== undefined);
   const key = `${chatId}:${turn.key}`;
   const [toggled, setToggled] = useState(() =>
-    savedToggle(`${chatId}:`, turn.ids),
+    arrival === undefined ? savedToggle(`${chatId}:`, turn.ids) : undefined,
   );
   const [commitInspection, setCommitInspection] = useState<{
     stretch: string;
@@ -2422,6 +2468,7 @@ const TurnView = memo(function TurnView({
     density === "summary" &&
     !turn.live &&
     !turn.unconfirmed &&
+    !arrival &&
     !searched;
   const rowVisible = (each: TurnRow) =>
     density === "verbose" ||
@@ -2456,6 +2503,7 @@ const TurnView = memo(function TurnView({
       (density === "verbose" ||
         turn.unconfirmed ||
         kept ||
+        arrival !== undefined ||
         commitInspection !== undefined));
   const toggle = () => {
     const next = !open;
@@ -2471,15 +2519,17 @@ const TurnView = memo(function TurnView({
   const rowLive = live && turn.live;
   const [revealed, setRevealed] = useState(0);
   const row = (each: TurnRow) => (
-    <Row
-      key={each.key}
-      row={each}
-      harness={harness}
-      readOnly={readOnly}
-      actions={actions}
-      live={rowLive}
-      hideAuthor={summaryLineShowsAuthor}
-    />
+    <Fragment key={each.key}>
+      {each.key === unreadRow && arrival?.line}
+      <Row
+        row={each}
+        harness={harness}
+        readOnly={readOnly}
+        actions={actions}
+        live={rowLive}
+        hideAuthor={summaryLineShowsAuthor}
+      />
+    </Fragment>
   );
   const openCommitDiff = useCallback(
     (target: { path: string; title: string; toolId?: string }) => {
@@ -2529,6 +2579,25 @@ const TurnView = memo(function TurnView({
       : undefined);
   const resultsBeforeWork = resultsStretch !== undefined;
   const showWorkRows = !summaryOnly && open;
+  const unreadRow =
+    arrival && showWorkRows
+      ? visibleRows.find((row) =>
+          rowSources(row).some((id) => arrival.ids.has(id)),
+        )?.key
+      : undefined;
+  const beforeReply =
+    arrival &&
+    unreadRow === undefined &&
+    turn.final &&
+    (turn.final.sourceIds ?? [turn.final.id]).some((id) => arrival.ids.has(id));
+  const beforeFiles =
+    arrival &&
+    unreadRow === undefined &&
+    !beforeReply &&
+    !turn.live &&
+    turn.files &&
+    turn.files.files.length > 0 &&
+    arrival.ids.has(turn.files.id);
   const commitCards = (
     <ChatGitCommitCards
       chat={chat}
@@ -2570,14 +2639,21 @@ const TurnView = memo(function TurnView({
         turn.files &&
         turn.files.state !== "running" &&
         turn.files.files.length > 0 && (
-          <div className="chat-changed" data-anchor={turn.files.id}>
-            <FilesSummary
-              item={turn.files}
-              commandEdits={turn.commandEdits ?? false}
-              onOpen={actions.openFile}
-              onPreview={actions.openPreview}
-            />
-          </div>
+          <>
+            {beforeFiles && arrival?.line}
+            <div
+              className="chat-changed"
+              data-anchor={turn.files.id}
+              data-seen={turn.files.id}
+            >
+              <FilesSummary
+                item={turn.files}
+                commandEdits={turn.commandEdits ?? false}
+                onOpen={actions.openFile}
+                onPreview={actions.openPreview}
+              />
+            </div>
+          </>
         )}
       {!turn.live && turn.changes.length > 0 && (
         <div className="chat-changed" {...anchorGroup("changes", turn.ids)}>
@@ -2645,6 +2721,12 @@ const TurnView = memo(function TurnView({
           pinResults={block === inspectedResultsStretch}
           resultsOnly={!showWorkRows}
           onInspect={setInspectedStretch}
+          unreadRow={
+            block.rows.some((row) => row.key === unreadRow)
+              ? unreadRow
+              : undefined
+          }
+          unreadLine={arrival?.line}
         />
       ) : null
     ) : rowVisible(block) ? (
@@ -2677,7 +2759,9 @@ const TurnView = memo(function TurnView({
       block.kind === "stretch" ? block.rows : [block],
     );
     const inner =
-      !run.kind || rows.length <= CROWD ? (
+      !run.kind ||
+      rows.length <= CROWD ||
+      rows.some((row) => row.key === unreadRow) ? (
         run.blocks.map(blockView)
       ) : (
         <TranscriptCrowd
@@ -2808,8 +2892,11 @@ const TurnView = memo(function TurnView({
       data-agent={answering && !cut ? "" : undefined}
       data-cut={cut ? "" : undefined}
       data-chat-jump={turn.key}
-      data-seen={turn.ids.at(-1)}
+      data-seen={
+        !work && !turn.final && !turn.marker ? turn.ids.at(-1) : undefined
+      }
     >
+      {unreadRow === undefined && !beforeReply && !beforeFiles && arrival?.line}
       {answering && !cut && (
         <AgentAuthor agent={answering} time={<TurnTime turn={turn} />} />
       )}
@@ -2825,6 +2912,11 @@ const TurnView = memo(function TurnView({
             turn.rows.some((each) => each.kind === "sub_agent") ? "" : undefined
           }
           {...anchorGroup("turn", turn.ids)}
+          data-seen={
+            !showWorkRows && !turn.final && !turn.marker
+              ? turn.ids.at(-1)
+              : undefined
+          }
         >
           {(showFoldButton || showSummaryStatic) && (
             <div className="chat-foldline">
@@ -2925,7 +3017,7 @@ const TurnView = memo(function TurnView({
       ))}
       {outsideChanges && <UnconfirmedChanges rows={outsideChanges.rows} />}
       {turn.plan && (
-        <div data-anchor={turn.plan.id}>
+        <div data-anchor={turn.plan.id} data-seen={turn.plan.id}>
           <PlanCard
             item={turn.plan}
             readOnly={readOnly}
@@ -2933,8 +3025,12 @@ const TurnView = memo(function TurnView({
           />
         </div>
       )}
+      {beforeReply && arrival?.line}
       {turn.final && (
-        <div data-anchor={turn.final.id}>
+        <div
+          data-anchor={turn.final.id}
+          data-seen={turn.final.sourceIds?.at(-1) ?? turn.final.id}
+        >
           <Response
             item={turn.final}
             artifactCards
@@ -2949,7 +3045,7 @@ const TurnView = memo(function TurnView({
         <p className="agent-cut-line">The answer stops here.</p>
       )}
       {turn.marker && (
-        <div data-anchor={turn.marker.id}>
+        <div data-anchor={turn.marker.id} data-seen={turn.marker.id}>
           <StopMarker
             item={turn.marker}
             harness={harness}
@@ -3285,17 +3381,38 @@ function WorkingSlot() {
 }
 
 /** Above the first item that arrived while the reader was away. */
-function NewMarker({ markerRef }: { markerRef: Ref<HTMLDivElement> }) {
+function NewMarker({
+  markerRef,
+  arrival,
+  finished = false,
+}: {
+  markerRef: Ref<HTMLDivElement>;
+  arrival: NonNullable<ReturnType<typeof transcriptArrival>>;
+  finished?: boolean;
+}) {
+  const title = finished
+    ? "Finished while you were away"
+    : arrival.since
+      ? `New since ${formatTime(new Date(arrival.since))}`
+      : "New";
   return (
     <div
       ref={markerRef}
       className="chat-divider"
       role="separator"
-      aria-label="New since you left"
+      aria-label={[
+        title === "New" ? "New since you left" : title,
+        arrival.counts,
+      ]
+        .filter(Boolean)
+        .join(" · ")}
     >
       <span className="chat-new-marker">
         <StatusDot tone="unread" />
-        New
+        <span>
+          {title}
+          {arrival.counts && <> · {arrival.counts}</>}
+        </span>
       </span>
     </div>
   );
@@ -3431,7 +3548,7 @@ const excerpt = (text: string) =>
  * work folds under one row once it ends. In pick mode it becomes the history
  * picker of "Resume in a fresh session": attachments stay visible and only
  * messages that can be included have a checkbox.
- * `newFrom` is the first item that arrived while the reader was away.
+ * `arrival` describes what was unread when the Chat opened.
  */
 export const Transcript = memo(function Transcript({
   chat,
@@ -3442,7 +3559,7 @@ export const Transcript = memo(function Transcript({
   picked,
   pickDisabled = false,
   onPick,
-  newFrom,
+  arrival,
   markerRef,
   contentRef,
   lead,
@@ -3480,7 +3597,7 @@ export const Transcript = memo(function Transcript({
   picked?: ReadonlySet<string> | undefined;
   pickDisabled?: boolean;
   onPick?: (id: string, include: boolean) => void;
-  newFrom?: string | undefined;
+  arrival?: ReturnType<typeof transcriptArrival>;
   markerRef?: Ref<HTMLDivElement>;
   contentRef?: (element: HTMLDivElement | null) => void;
 }) {
@@ -3830,20 +3947,33 @@ export const Transcript = memo(function Transcript({
                               onOpen={actions.showSubAgent}
                             />
                           );
-                        const marker = newFrom !== undefined &&
+                        const hasArrival =
+                          arrival !== undefined &&
                           (part.kind === "turn"
-                            ? part.turn.ids.includes(newFrom)
-                            : part.item.id === newFrom) && (
-                            <NewMarker
-                              key="new"
-                              markerRef={markerRef ?? null}
-                            />
-                          );
+                            ? part.turn.ids.includes(arrival.from)
+                            : part.item.id === arrival.from);
+                        const inside =
+                          hasArrival &&
+                          part.kind === "turn" &&
+                          part.turn.ids.includes(arrival.seen ?? "");
+                        const marker = hasArrival && (
+                          <NewMarker
+                            key="new"
+                            markerRef={markerRef ?? null}
+                            arrival={arrival}
+                            finished={inside && part.turn.ended !== undefined}
+                          />
+                        );
                         return part.kind === "turn" ? (
                           <Fragment key={part.turn.key}>
-                            {marker}
+                            {!inside && marker}
                             <TurnView
                               turn={part.turn}
+                              arrival={
+                                inside
+                                  ? { ids: arrival.ids, line: marker }
+                                  : undefined
+                              }
                               chat={gitChat}
                               chatId={chat.id}
                               harness={harness}
