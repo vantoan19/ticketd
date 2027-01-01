@@ -1,9 +1,10 @@
 //! Check and repair only the Git registration belonging to this recovery.
 
 use std::{
-    fs, io,
+    fs,
+    io::{self, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
 };
 
 use super::{RestoreIntent, is_absent, occupied, publish_directory, require_absent};
@@ -29,6 +30,61 @@ fn checkout_admin_is_absent(path: &Path) -> Result<bool, Error> {
 fn original_target_matches(admin: &AdminIdentity, path: &Path) -> Result<bool, Error> {
     let target = crate::projects::canonicalize_for_matching(&admin_target(&admin.path)?);
     Ok(crate::projects::paths_match(&target, &path.join(".git")))
+}
+
+// A lost gitfile is repairable when the original folder and its recorded
+// registration still point to each other. Preserve the index and all files.
+pub(super) fn restore_missing_gitfile(stored: &StoredWorktree) -> Result<bool, Error> {
+    let checkout = &stored.worktree;
+    let creation = &stored.creation;
+    let path = &checkout.path;
+    let gitfile = path.join(".git");
+    let Some(admin) = &creation.admin else {
+        return Ok(false);
+    };
+    let original_folder = || {
+        creation.folder_identity.matches(path) && path.canonicalize().as_ref().ok() == Some(path)
+    };
+    if !original_folder()
+        || !is_absent(&gitfile)?
+        || !admin.identity.matches(&admin.path)
+        || !original_target_matches(admin, path)?
+    {
+        return Ok(false);
+    }
+
+    let common = fs::read_to_string(admin.path.join("commondir"))?;
+    if admin
+        .path
+        .join(common.trim_end_matches(['\r', '\n']))
+        .canonicalize()?
+        != creation.repository
+    {
+        return Ok(false);
+    }
+    let (branch, _) = recovery_branch(stored)?;
+    if branch != checkout.branch {
+        return Ok(false);
+    }
+    pending::check_git_activity(checkout, creation, admin)?;
+
+    let mut link = tempfile::Builder::new()
+        .prefix(".git-restore-")
+        .tempfile_in(path)?;
+    let git_dir = crate::restore::reported_path(admin.path.clone());
+    writeln!(link, "gitdir: {}", path_text(&git_dir)?)?;
+    if !original_folder()
+        || !admin.identity.matches(&admin.path)
+        || !original_target_matches(admin, path)?
+    {
+        return Err(pending::incomplete());
+    }
+    link.persist_noclobber(&gitfile)
+        .map_err(|cause| cause.error)?;
+    if linked_admin(path, &creation.repository)? != *admin {
+        return Err(pending::incomplete());
+    }
+    Ok(true)
 }
 
 fn branch_to_restore(stored: &StoredWorktree) -> Result<String, Error> {
@@ -311,17 +367,7 @@ fn run_mutation(
     claim: &ManagedWorktreeRemovalClaim,
     action: &str,
 ) -> Result<(), Error> {
-    let marker = claim.prepare_child()?;
-    let child = match git.stdout(Stdio::null()).stderr(Stdio::piped()).spawn() {
-        Ok(child) => child,
-        Err(cause) => {
-            marker.confirm_exit();
-            return Err(cause.into());
-        }
-    };
-    let _ = marker.record_pid(child.id());
-    let result = child.wait_with_output()?;
-    marker.confirm_exit();
+    let result = claim.run_git(git)?;
     if !result.status.success() {
         return Err(error(format!(
             "{action}: {}",
@@ -333,6 +379,12 @@ fn run_mutation(
 
 pub(super) fn recovery_branch(stored: &StoredWorktree) -> Result<(String, String), Error> {
     let branch = branch_to_restore(stored)?;
+    if matches!(stored.hooks(), Hooks::Off) && branch != stored.worktree.branch {
+        return Err(error(format!(
+            "the worktree was switched to {branch}. Restore its recorded branch {} before continuing",
+            stored.worktree.branch
+        )));
+    }
     let commit = branch_tip(stored, &branch)?;
     if stored
         .creation

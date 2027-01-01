@@ -98,6 +98,7 @@ mod github_integration;
 mod input_validation;
 mod instructions;
 mod library_tag_filters;
+mod managed_worktree_prepare;
 mod managed_worktree_removal;
 mod managed_worktrees;
 mod markdown_by_hand;
