@@ -2015,6 +2015,7 @@ const CHAT_COLUMNS: &str = "id, title, harness, execution_folder, folder_managed
     (SELECT s.native_session_id FROM chat_sessions s
         LEFT JOIN chat_session_participants p ON p.session_id = s.id
         WHERE s.chat_id = chats.id AND s.harness = chats.harness
+          AND json_extract(s.codex_account, '$.id') IS json_extract(chats.codex_account, '$.id')
           AND p.participant IS (SELECT participant FROM chat_participants WHERE chat_id = chats.id)
           AND s.position > COALESCE((SELECT h.sessions_through FROM chat_handovers h
               WHERE h.chat_id = chats.id AND h.settled_at IS NULL), 0)
@@ -4481,12 +4482,15 @@ fn record_session(
     origin: ChatSessionOrigin,
     harness: &str,
 ) -> Result<(), Error> {
-    // Two Harnesses that report the same ID have two sessions.
+    // A native ID can be reused by another Harness or Codex account.
     let current: Option<String> = connection
         .prepare_cached(
             "SELECT s.native_session_id FROM chat_sessions s
+             JOIN chats c ON c.id = s.chat_id
              LEFT JOIN chat_session_participants p ON p.session_id = s.id
              WHERE s.chat_id = ?1 AND s.harness = ?2
+               AND json_extract(s.codex_account, '$.id') IS
+                   json_extract(CASE WHEN c.harness = ?2 THEN c.codex_account END, '$.id')
                AND p.participant IS (SELECT participant FROM chat_participants WHERE chat_id = ?1)
              ORDER BY s.position DESC LIMIT 1",
         )?
