@@ -393,9 +393,7 @@ describe("what a new version changed", () => {
               answered_by: "codex",
               harness: "codex",
               agent_id: null,
-              note: null,
               answer: null,
-              changed: [],
             },
           ],
           maker: null,
@@ -470,9 +468,7 @@ describe("what a new version changed", () => {
               answered_by: "codex",
               harness: "codex",
               agent_id: null,
-              note: null,
               answer: null,
-              changed: [],
             },
           ],
           maker: null,
@@ -554,9 +550,7 @@ describe("what a new version changed", () => {
       answered_by: "Codex",
       harness: "codex",
       agent_id: null,
-      note: null,
       answer: null,
-      changed: [],
     });
     const { asked } = backend({}, undefined, [
       request("r1", "answered", 2),
@@ -595,9 +589,7 @@ describe("what a new version changed", () => {
       answered_by: "Codex",
       harness: "codex",
       agent_id: null,
-      note: null,
       answer: null,
-      changed: [],
     });
     act(() => signal.change());
 
@@ -641,8 +633,6 @@ describe("what a new version changed", () => {
         answered_by: "Codex",
         harness: "codex",
         agent_id: null,
-        note: null,
-        changed: [],
       },
     ]);
     const pinned = (id: string, number: number, words: string) => ({

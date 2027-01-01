@@ -799,8 +799,6 @@ fn words_typed_on_the_canvas_are_a_comment_that_closes_with_the_answer() {
     assert!(request.ask);
     assert_eq!(request.state, AgentRequestState::Answered);
     assert_eq!(request.result.unwrap().number, Some(2));
-    assert_eq!(request.changed.len(), 1);
-    assert_eq!(request.changed[0].title, "Bag");
     assert_eq!(sent.desk.open_comments(&sent.design), 0);
 }
 

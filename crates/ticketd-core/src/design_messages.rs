@@ -291,20 +291,8 @@ pub struct DesignRequest {
     /// The harness that answers, for its mark.
     pub harness: String,
     pub agent_id: Option<String>,
-    /// The note of the version it led to.
-    pub note: Option<String>,
     /// What was said to typed words that led to no version.
     pub answer: Option<String>,
-    /// The screens that version added or changed.
-    pub changed: Vec<DesignChangedScreen>,
-}
-
-#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
-/// A screen a request changed or added.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DesignChangedScreen {
-    pub id: String,
-    pub title: String,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -1744,33 +1732,6 @@ impl Workspace {
         saved_in_turns(&self.connection, &sent.artifact_id, &sent.chat_id, &turns)
     }
 
-    /// The screens a version added or changed, with their names.
-    fn changed_screens(
-        &self,
-        artifact_id: &str,
-        version_id: &str,
-    ) -> Result<Vec<DesignChangedScreen>, Error> {
-        let Some(changes) = self.design_changes(artifact_id, version_id)? else {
-            return Ok(Vec::new());
-        };
-        let ArtifactDesignStatus::Ready { design } =
-            self.artifact_design(artifact_id, Some(version_id))?
-        else {
-            return Ok(Vec::new());
-        };
-        Ok(design
-            .screens
-            .into_iter()
-            .filter(|screen| {
-                changes.added.contains(&screen.id) || changes.changed.contains(&screen.id)
-            })
-            .map(|screen| DesignChangedScreen {
-                id: screen.id,
-                title: screen.title,
-            })
-            .collect())
-    }
-
     /// The words of the Chat message that carries these comments: what a person reads in
     /// the Chat. A repeated request keeps the words it was prepared with, which may have
     /// become shared entries since.
@@ -1894,9 +1855,7 @@ impl Workspace {
                     answered_by: workspace.answerer_name(sent)?,
                     harness: workspace.chat(&sent.chat_id)?.harness,
                     agent_id: sent.sent_to.clone(),
-                    note: None,
                     answer: None,
-                    changed: Vec::new(),
                 });
                 let Some(request) = requests.last_mut() else {
                     continue;
@@ -1913,13 +1872,6 @@ impl Workspace {
                         number: version.as_ref().and_then(|id| versions.get(id).copied()),
                         version_id: version,
                     });
-                }
-                if let Some(version) = request.result.as_ref().and_then(|r| r.version_id.clone()) {
-                    request.note = workspace
-                        .artifact(artifact_id, Some(&version))?
-                        .version
-                        .note;
-                    request.changed = workspace.changed_screens(artifact_id, &version)?;
                 }
             }
             let held = workspace.held_comments(&sent, &requests)?;

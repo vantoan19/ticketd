@@ -645,9 +645,7 @@ describe("asking in the field on a Design", () => {
           answered_by: "Zed",
           harness: "zed",
           agent_id: null,
-          note: null,
           answer: null,
-          changed: [],
         },
       ],
     });
@@ -685,9 +683,7 @@ describe("an answer without a new version", () => {
           answered_by: "Zed",
           harness: "zed",
           agent_id: null,
-          note: null,
           answer: "The card fields already have labels. I checked all three.",
-          changed: [],
         },
       ],
     });
@@ -723,9 +719,7 @@ describe("an answer without a new version", () => {
           answered_by: "Zed",
           harness: "zed",
           agent_id: null,
-          note: null,
           answer: "A newer version was saved first.",
-          changed: [],
         },
       ],
     });
@@ -1334,8 +1328,6 @@ const request = (patch: Record<string, unknown> = {}) => ({
   answered_by: "Codex",
   harness: "codex",
   agent_id: null,
-  note: null,
-  changed: [],
   ...patch,
 });
 

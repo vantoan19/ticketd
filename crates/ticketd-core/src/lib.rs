@@ -150,7 +150,7 @@ mod whiteboard_trash;
 mod whiteboards;
 pub use design_answerers::{DesignAnswerers, DesignAway, DesignChatAnswerer};
 pub use design_messages::{
-    DesignChangedScreen, DesignChanges, DesignHeldComment, DesignLooking, DesignMention,
+    DesignChanges, DesignHeldComment, DesignLooking, DesignMention,
     DesignPurpose, DesignRequest, DesignRequestComment, DesignRequestResult, DesignRequests,
     DesignSentLine, DesignTalkAnswer, DesignTalkBody, DesignTalkChange, DesignTalkChapter,
     DesignTalkComment, DesignTalkEntry, DesignTalkFilter, DesignTalkMessage, DesignTalkPage,

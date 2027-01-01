@@ -46,9 +46,7 @@ const requestsSchema = lazySchema(() =>
         answered_by: z.string(),
         harness: z.string(),
         agent_id: z.string().nullable(),
-        note: z.string().nullable(),
         answer: z.string().nullable(),
-        changed: z.array(z.object({ id: z.string(), title: z.string() })),
       }),
     ),
     maker: z
