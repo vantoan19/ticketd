@@ -10,8 +10,8 @@ use ticketd_chat_host::conditions::ChatProblemKind;
 use ticketd_chat_host::{
     AGENT_CHANGES_RECORD_NAME, Activity, ApprovalDecision, CONTEXT_RECORD_NAME, ChatLive,
     ChatProblem, FileTargets, InteractionKind, OmittedFiles, ProblemKind, QuestionOption,
-    ReadAction, RunAction, SearchScope, StepAction, StepOutcomeOverride, StopReason, StopState,
-    ToolEvidence, ToolStep, TurnEnding, WebAction, read_tool_steps,
+    ReadAction, RunAction, SearchScope, StepAction, StepOutcomeOverride, StopState, ToolEvidence,
+    ToolStep, TurnEnding, WebAction, read_tool_steps,
 };
 pub use ticketd_core::SubAgentLinkedTicket;
 use ticketd_core::harnesses::{ResumePolicy, descriptor};
@@ -2702,16 +2702,15 @@ impl Tracker {
         })
     }
 
-    /// The current Turn lost contact with its Harness or was cut short by quitting.
+    /// The latest interrupted Turn eligible for recovery.
     pub fn interrupted_turn(&self) -> Option<(&ChatTurn, &'static str)> {
         let turn = self.last_turn.as_ref()?;
-        let title = match TurnEnding::of(turn)? {
+        let title = match TurnEnding::of(turn).filter(TurnEnding::can_continue)? {
             TurnEnding::ContactLost(_) => "Turn interrupted",
-            TurnEnding::StoppedByTicketd(StopReason::Quit) => StopReason::Quit.words(),
-            TurnEnding::Completed
-            | TurnEnding::Failed { .. }
-            | TurnEnding::StoppedByPerson
-            | TurnEnding::StoppedByTicketd(_) => return None,
+            TurnEnding::StoppedByTicketd(reason) => reason.words(),
+            TurnEnding::Completed | TurnEnding::Failed { .. } | TurnEnding::StoppedByPerson => {
+                return None;
+            }
         };
         Some((turn, title))
     }
@@ -5609,7 +5608,7 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_quit_or_loss_offers_recovery_but_stop_and_provider_errors_keep_their_outcomes() {
+    fn saved_interruptions_that_can_continue_offer_recovery() {
         for (ending, state, title) in [
             (
                 TurnEnding::StoppedByTicketd(StopReason::Quit),
@@ -5620,6 +5619,26 @@ mod tests {
                 TurnEnding::ContactLost(None),
                 ChatTurnState::Unknown,
                 Some("Turn interrupted"),
+            ),
+            (
+                TurnEnding::StoppedByTicketd(StopReason::Restore),
+                ChatTurnState::Unknown,
+                Some("Stopped when a backup was restored"),
+            ),
+            (
+                TurnEnding::StoppedByTicketd(StopReason::StorageFailed),
+                ChatTurnState::Unknown,
+                Some("Stopped when Chat storage failed"),
+            ),
+            (
+                TurnEnding::StoppedByTicketd(StopReason::TurnedOff),
+                ChatTurnState::Interrupted,
+                Some("Stopped when Chat was turned off"),
+            ),
+            (
+                TurnEnding::StoppedByTicketd(StopReason::ExplicitResume),
+                ChatTurnState::Interrupted,
+                None,
             ),
             (
                 TurnEnding::StoppedByPerson,
