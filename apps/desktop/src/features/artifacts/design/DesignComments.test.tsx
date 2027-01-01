@@ -313,6 +313,9 @@ async function comment() {
     { key: "Enter" },
   );
   fireEvent.click(await screen.findByRole("menuitem", { name: "Comment" }));
+  // The menu writes about the whole screen; these tests go on to a part.
+  fireEvent.keyDown(await screen.findByRole("dialog"), { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 }
 
 /** At the screen, choose the Pay button with the keys and open its box. */

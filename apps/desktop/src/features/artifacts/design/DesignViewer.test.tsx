@@ -423,7 +423,7 @@ describe("a Design with pages", () => {
     await waitFor(() => expect(pages()).toHaveLength(1));
     fireEvent.click(screen.getByRole("button", { name: "Play" }));
     // The flow's step before lives on the first page.
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(screen.getByRole("button", { name: "Screen before" }));
     screen.getByRole("button", { name: "Page: Shop" });
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     screen.getByRole("button", { name: "Page: Shop" });

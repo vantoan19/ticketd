@@ -39,4 +39,11 @@ export const designPictures = {
       await invoke("design_picture", { ...request }),
     ) as DesignPictureAnswer;
   },
+  /** Writes that picture to a file the person chose. False when there is none. */
+  async save(request: DesignPictureRequest, destination: string) {
+    return (await invoke("save_design_picture", {
+      ...request,
+      destination,
+    })) as boolean;
+  },
 };

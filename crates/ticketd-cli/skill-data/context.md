@@ -282,8 +282,9 @@ or `--version VERSION_ID` to fix one. An Activity or evidence item always pins.
 In Markdown, `ticketd://artifact/WORKSPACE_ID/ID` follows current and
 `...ID~VERSION_ID` pins; an Activity or Plan update accepts only the pinned
 form. A pinned link may name one place: `#slide=NUMBER&id=SLIDE_ID` in a
-Presentation, or `#sheet=NAME&range=D2:D4` (percent-encoded name) in a
-Spreadsheet. A ticket's link is not its Plan's. `links` lists what one record itself
+Presentation, `#sheet=NAME&range=D2:D4` in a Spreadsheet, or `#screen=ID` for a
+screen or state of a Design (name and ID percent-encoded). A ticket's link is
+not its Plan's. `links` lists what one record itself
 refers to, and `show` lists every reference. A target with
 `"state":"unresolved"` has competing versions: show the person the candidates
 and do not pick one. `ticketd://attachment/` links still mean a File.
