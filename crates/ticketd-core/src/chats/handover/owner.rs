@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{HandoverTo, open};
 use crate::chats::{background_tasks, read_chat};
-use crate::{Error, Workspace};
+use crate::{Chat, Error, Workspace};
 
 /// Who the Chat shows as responsible. It is not always who is running right now: a
 /// guest answers in between without taking the Chat over.
@@ -15,6 +15,8 @@ pub struct ChatResponsible {
     pub agent: Option<ResponsibleAgent>,
     /// Set when a handover decides it.
     pub handover_id: Option<String>,
+    /// The Harness that handover gave them here is not the one their profile names.
+    pub for_this_chat_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +57,8 @@ pub(crate) struct AcceptedOwner {
     pub handover_id: String,
     pub agent_id: Option<String>,
     pub agent_name: Option<String>,
+    /// The Harness the handover chose.
+    pub harness: String,
 }
 
 pub(crate) fn accepted_owner(
@@ -64,7 +68,7 @@ pub(crate) fn accepted_owner(
     Ok(connection
         .prepare_cached(
             "SELECT id, COALESCE(to_agent_id, from_agent_id),
-                    COALESCE(to_agent_name, from_agent_name)
+                    COALESCE(to_agent_name, from_agent_name), to_harness
              FROM chat_handovers WHERE chat_id = ?1 AND phase = 'accepted'
              ORDER BY rowid DESC LIMIT 1",
         )?
@@ -73,6 +77,7 @@ pub(crate) fn accepted_owner(
                 handover_id: row.get(0)?,
                 agent_id: row.get(1)?,
                 agent_name: row.get(2)?,
+                harness: row.get(3)?,
             })
         })
         .optional()?)
@@ -91,25 +96,80 @@ impl Workspace {
     /// else whoever the Chat was asked, started or set up for.
     pub fn chat_owner(&self, chat_id: &str) -> Result<ChatResponsible, Error> {
         self.read(|workspace| {
-            let (handover_id, id, saved) = match accepted_owner(&workspace.connection, chat_id)? {
-                Some(last) => (Some(last.handover_id), last.agent_id, last.agent_name),
-                None => (None, workspace.first_owner(chat_id)?, None),
+            let last = accepted_owner(&workspace.connection, chat_id)?;
+            let (handover_id, id, saved, given) = match last {
+                Some(last) => (
+                    Some(last.handover_id),
+                    last.agent_id,
+                    last.agent_name,
+                    Some(last.harness),
+                ),
+                None => (None, workspace.first_owner(chat_id)?, None, None),
             };
+            let mut for_this_chat_only = false;
             let agent = match id {
                 None => None,
                 Some(id) => match workspace.agent(&id) {
-                    Ok(agent) => Some(ResponsibleAgent {
-                        id,
-                        name: agent.name,
-                    }),
+                    Ok(agent) => {
+                        for_this_chat_only =
+                            given.is_some_and(|given| given != agent.runs_with.harness.as_str());
+                        Some(ResponsibleAgent {
+                            id,
+                            name: agent.name,
+                        })
+                    }
                     Err(Error::AutomationAgentNotFound(_)) => {
                         saved.map(|name| ResponsibleAgent { id, name })
                     }
                     Err(error) => return Err(error),
                 },
             };
-            Ok(ChatResponsible { agent, handover_id })
+            Ok(ChatResponsible {
+                agent,
+                handover_id,
+                for_this_chat_only,
+            })
         })
+    }
+
+    /// [`Workspace::chat_owner`] of a Chat that was handed over, for the places that
+    /// show who is responsible; `None` where nothing was.
+    pub fn chat_handed_to(&self, chat_id: &str) -> Result<Option<ChatResponsible>, Error> {
+        self.read(|workspace| {
+            if accepted_owner(&workspace.connection, chat_id)?.is_none() {
+                return Ok(None);
+            }
+            workspace.chat_owner(chat_id).map(Some)
+        })
+    }
+
+    /// [`Workspace::chat_handed_to`] while that Agent is also the one at work: `None`
+    /// while a guest answers, whose work is not the owner's.
+    pub fn chat_handed_to_at_work(&self, chat_id: &str) -> Result<Option<ChatResponsible>, Error> {
+        let Some(owner) = self.chat_handed_to(chat_id)? else {
+            return Ok(None);
+        };
+        let acting = self.chat_participant(chat_id)?;
+        let acting = acting
+            .as_deref()
+            .map(|participant| participant.split('/').next().unwrap_or(participant));
+        Ok(Some(owner)
+            .filter(|owner| owner.agent.as_ref().map(|agent| agent.id.as_str()) == acting))
+    }
+
+    /// The one rule for whether an Agent may answer in a Chat: it runs the Agent's own
+    /// Harness, or the Agent is responsible through the last accepted handover and the
+    /// Chat still runs the Harness that one chose.
+    pub(crate) fn agent_answers_in(
+        &self,
+        chat: &Chat,
+        agent_id: &str,
+        own_harness: &str,
+    ) -> Result<bool, Error> {
+        Ok(chat.harness == own_harness
+            || accepted_owner(&self.connection, &chat.id)?.is_some_and(|last| {
+                last.agent_id.as_deref() == Some(agent_id) && last.harness == chat.harness
+            }))
     }
 
     /// Who a Chat that was never handed over belongs to.
@@ -234,12 +294,17 @@ impl Workspace {
                     Err(error) => return Err(error),
                 },
             };
+            let same = agent.is_some() && to.agent_id == owner;
+            // Whoever is responsible already moves only to a Harness the person names.
             let other_harness = to
                 .harness
                 .as_deref()
-                .or(agent.as_ref().map(|agent| agent.runs_with.harness.as_str()))
+                .or(agent
+                    .as_ref()
+                    .filter(|_| !same)
+                    .map(|agent| agent.runs_with.harness.as_str()))
                 .is_some_and(|harness| harness != chat.harness);
-            if agent.is_some() && to.agent_id == owner {
+            if same && !other_harness {
                 return blocked(
                     Code::SameAgent,
                     "That Agent is already responsible for this Chat.",
@@ -250,13 +315,6 @@ impl Workspace {
                 && let Some(message) = workspace.switch_would_drop(chat_id)?
             {
                 return blocked(Code::OtherHarness, &message);
-            }
-            // A Chat nobody is responsible for may change its Harness alone.
-            if other_harness && agent.is_some() {
-                return blocked(
-                    Code::OtherHarness,
-                    "That Agent runs with another Harness than this Chat.",
-                );
             }
             if chat.active_turn.is_some()
                 || exists(

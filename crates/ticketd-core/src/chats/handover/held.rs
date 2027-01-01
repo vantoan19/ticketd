@@ -208,7 +208,7 @@ impl Workspace {
             Err(error) => return Err(error),
         };
         let harness = agent.runs_with.harness.as_str();
-        Ok(if harness == chat.harness {
+        Ok(if self.agent_answers_in(chat, &id, harness)? {
             Ok(Some((id, agent.name)))
         } else {
             Err(other_app(&chat.harness, &agent.name, harness))

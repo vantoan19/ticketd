@@ -51,6 +51,10 @@ pub struct HandoverParty {
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
+    /// The Agent is on another Harness than their profile names, in this Chat only.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub for_this_chat_only: bool,
 }
 
 impl HandoverParty {
@@ -69,6 +73,7 @@ impl HandoverParty {
             effort: None,
             permission: None,
             account: None,
+            for_this_chat_only: false,
         }
     }
 
@@ -193,15 +198,24 @@ pub fn parties(
         target.agent_id.as_deref().zip(target.agent_name.as_deref()),
         &target.harness,
     );
-    to.model = match (&target.model, &target.agent_id) {
-        (Some(model), _) => Some(model.clone()),
-        (None, Some(id)) => match workspace.agent(id) {
-            Ok(agent) => agent.runs_with.model,
+    let profile = match &target.agent_id {
+        Some(id) => match workspace.agent(id) {
+            Ok(agent) => Some(agent),
             Err(Error::AutomationAgentNotFound(_)) => None,
             Err(error) => return Err(error),
         },
-        (None, None) => None,
+        None => None,
     };
+    to.model = target.model.clone().or_else(|| {
+        profile
+            .as_ref()
+            .and_then(|agent| agent.model_on(&target.harness))
+    });
+    to.for_this_chat_only =
+        profile.is_some_and(|agent| agent.runs_with.harness.as_str() != target.harness);
+    from.for_this_chat_only = workspace
+        .chat_handed_to(&chat.id)?
+        .is_some_and(|owner| owner.for_this_chat_only);
     to.effort = target.effort.clone();
     to.permission = target
         .permission

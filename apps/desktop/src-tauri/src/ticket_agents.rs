@@ -69,6 +69,15 @@ pub struct TicketAgentView {
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started_agent_id: Option<String>,
+    /// The Agent a handed over Chat belongs to, on its main agent's row while they are
+    /// the one at work.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_name: Option<String>,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
+    /// They are on another Harness than their profile names, in this Chat only.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub for_this_chat_only: bool,
     #[cfg_attr(test, ts(type = "\"active\" | \"archived\" | \"trashed\""))]
     pub retention: &'static str,
     pub chat_title: String,
@@ -177,6 +186,8 @@ impl Facts {
             },
             chat_id: chat.id.clone(),
             started_agent_id: None,
+            agent_name: None,
+            for_this_chat_only: false,
             retention: retention(chat),
             chat_title: self.summary.title.clone(),
             harness_id: harness.to_owned(),
@@ -232,6 +243,8 @@ impl Facts {
             id: work.id.clone(),
             chat_id: work.chat_id.clone(),
             started_agent_id: None,
+            agent_name: None,
+            for_this_chat_only: false,
             retention: retention(&self.snapshot.chat),
             chat_title: self.summary.title.clone(),
             sub_agent: native.map(str::to_owned),
@@ -578,6 +591,10 @@ impl<'a> Reader<'a> {
         order(&mut rows);
         let mut agents: Vec<TicketAgentView> = rows.into_iter().map(|(view, _)| view).collect();
         for view in agents.iter_mut().filter(|view| view.sub_agent.is_none()) {
+            if let Some(owner) = self.workspace.chat_handed_to_at_work(&view.chat_id)? {
+                view.for_this_chat_only = owner.for_this_chat_only;
+                view.agent_name = owner.agent.map(|agent| agent.name);
+            }
             let key = (view.chat_id.clone(), ticket_id.to_owned());
             if let Some(started) = self.started_agents.get(&key) {
                 view.started_agent_id = started.clone();

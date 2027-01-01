@@ -185,7 +185,7 @@ impl Workspace {
                     return Err(Error::ChatTrashed(chat.id));
                 }
                 let harness = agent.runs_with.harness.as_str();
-                if chat.harness != harness {
+                if !workspace.agent_answers_in(&chat, &agent.id, harness)? {
                     return Err(Error::Chat(other_app(&chat.harness, &agent.name, harness)));
                 }
                 workspace.connection.execute(
@@ -228,7 +228,7 @@ impl Workspace {
             let recipient = recipient.or(unnamed.as_deref());
             if let Some(agent_id) = recipient {
                 let agent = workspace.agent(agent_id)?;
-                if chat.harness != agent.runs_with.harness.as_str() {
+                if !workspace.agent_answers_in(&chat, agent_id, agent.runs_with.harness.as_str())? {
                     return Ok(Vec::new());
                 }
                 let (participant, project) = workspace.guest_scope(chat_id, &agent, adding)?;
@@ -389,7 +389,7 @@ impl Workspace {
                     continue;
                 }
                 let harness = agent.harness.as_str();
-                if harness == chat.harness {
+                if workspace.agent_answers_in(&chat, &choice.id, harness)? {
                     agents.choices.push(choice);
                 } else {
                     agents.elsewhere.push(ChatAgentElsewhere {
@@ -580,7 +580,7 @@ impl Workspace {
         };
         let chat = self.chat(chat_id)?;
         let harness = agent.runs_with.harness.as_str();
-        if chat.harness != harness {
+        if !self.agent_answers_in(&chat, &agent.id, harness)? {
             return Ok(held(&other_app(&chat.harness, &agent.name, harness)));
         }
         let (participant, project) = self.guest_scope(chat_id, &agent, &[])?;
@@ -590,10 +590,11 @@ impl Workspace {
             chat_id,
             &agent.id,
         )?);
+        // What a Harness can be given is about the one the Chat runs.
         let mut sections = self.guest_sections(
             &agent,
             project.as_deref(),
-            harness,
+            &chat.harness,
             &self.chat_input_text(message_id)?,
             &excluded,
         )?;

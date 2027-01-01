@@ -315,6 +315,7 @@ export const chatSummarySchema = z.object({
     .optional(),
   planning: z.boolean().optional(),
   started_agent_name: z.string().nullish(),
+  for_this_chat_only: z.boolean().optional(),
   first_ticket_title: z.string().nullish(),
   turn_started_at: z.string().nullish(),
   continue_at: z.string().nullish(),
@@ -1541,6 +1542,8 @@ export const chatStateSchema = z.object({
   continue_at: z.string().nullish(),
   /** The handoff that holds this Chat; absent without one. */
   handover: handoverStateSchema.optional(),
+  agent_name: z.string().optional(),
+  for_this_chat_only: z.boolean().optional(),
   /** Source Chat and message when this Chat branched from an earlier message. */
   continued_from: z
     .object({

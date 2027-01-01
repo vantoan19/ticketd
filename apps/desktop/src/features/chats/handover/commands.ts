@@ -16,7 +16,7 @@ import type { ValidatedWire } from "@/lib/api/validated-wire";
 
 const refusalSchema = z.object({ code: z.string(), sentence: z.string() });
 
-/** A Harness a plain Chat can switch to, from what is already known of it. */
+/** A Harness the Chat can switch to, from what is already known of it. */
 const handoverHarnessSchema = z.object({
   to: handoverPartySchema,
   /** Why it cannot be chosen now. */
@@ -45,9 +45,11 @@ export const handoverChoicesSchema = z.object({
       to: handoverPartySchema,
       /** Why this one cannot be chosen now. */
       blocker: refusalSchema.optional(),
+      /** What keeps their Harness from being used, when it is not the Chat's. */
+      needs: problemSchema.optional(),
     }),
   ),
-  /** The other Harnesses a Chat nobody is responsible for can switch to. */
+  /** The other Harnesses, with whoever is responsible. */
   harnesses: z.array(handoverHarnessSchema),
   /** Messages waiting in the Queue. */
   queued: z.number().int().nonnegative(),

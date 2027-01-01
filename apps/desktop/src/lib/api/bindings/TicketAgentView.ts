@@ -14,7 +14,16 @@ id: string, chat_id: string,
 /**
  * The Agent this Chat was started for on this ticket, on its main agent's row.
  */
-started_agent_id?: string, retention: "active" | "archived" | "trashed", chat_title: string,
+started_agent_id?: string, 
+/**
+ * The Agent a handed over Chat belongs to, on its main agent's row while they are
+ * the one at work.
+ */
+agent_name?: string, 
+/**
+ * They are on another Harness than their profile names, in this Chat only.
+ */
+for_this_chat_only?: boolean, retention: "active" | "archived" | "trashed", chat_title: string,
 /**
  * The sub-agent's ID in its Chat; absent for the main agent.
  */

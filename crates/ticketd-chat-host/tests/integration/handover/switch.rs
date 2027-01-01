@@ -20,6 +20,8 @@ use ticketd_test_support::chat::{FakeAdapter, SubmitReply, Written, chat_host_wi
 use super::r#continue::{antigravity, problem};
 use super::{Fixture, opener, recorded, settings, settle, turn};
 
+mod agents;
+
 /// A Chat on the first Harness, with the two others installed beside it.
 struct Three {
     f: Fixture,
@@ -207,16 +209,21 @@ impl Three {
     }
 
     async fn begin(&self, request: &str, to: &str) -> String {
+        let to = HandoverTo {
+            harness: Some(to.to_owned()),
+            ..HandoverTo::default()
+        };
+        self.begin_to(request, to).await
+    }
+
+    async fn begin_to(&self, request: &str, to: HandoverTo) -> String {
         let handover = self
             .f
             .host
             .begin_handover(BeginHandover {
                 request_id: request.to_owned(),
                 chat_id: self.f.chat.clone(),
-                to: HandoverTo {
-                    harness: Some(to.to_owned()),
-                    ..HandoverTo::default()
-                },
+                to,
                 timing: HandoverTiming::Now,
             })
             .await

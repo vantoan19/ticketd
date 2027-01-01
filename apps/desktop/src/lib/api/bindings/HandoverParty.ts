@@ -10,4 +10,8 @@ export type HandoverParty = {
 /**
  * Absent for the Chat's ordinary Agent.
  */
-agent?: HandoverName, harness: HandoverName, model?: string, effort?: string, permission?: HandoverPermission, account?: string, };
+agent?: HandoverName, harness: HandoverName, model?: string, effort?: string, permission?: HandoverPermission, account?: string, 
+/**
+ * The Agent is on another Harness than their profile names, in this Chat only.
+ */
+for_this_chat_only?: boolean, };

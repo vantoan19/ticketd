@@ -43,3 +43,16 @@ still its current one.
   the computer.
 - Changing who does the work is its own decision: what is carried over, what
   has to have stopped first and what the person reviews.
+
+## Amendment, 1 January 2027: an Agent on another Harness
+
+An Agent answers in a Chat that runs the Agent's own Harness. One exception: the
+Agent who is responsible through the last accepted change may answer on the
+Harness that change chose, in that Chat, for as long as the Chat runs it. Core
+holds this as one rule, and everything that asks whether an Agent may answer in
+an existing Chat asks it. New Chats, Automations and the saved profile are not
+affected.
+
+The Harness the person was given stands when the profile names another one
+later. The profile's model belongs to the profile's Harness, so on another one
+the model is what was picked for the change, else that Harness's default.

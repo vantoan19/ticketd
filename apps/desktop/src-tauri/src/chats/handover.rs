@@ -34,7 +34,7 @@ type AccountName<'a> = &'a dyn Fn(Uuid) -> Option<String>;
 pub struct HandoverChoices {
     pub from: HandoverParty,
     pub agents: Vec<HandoverChoice>,
-    /// The other Harnesses a Chat nobody is responsible for can switch to.
+    /// The other Harnesses this Chat can switch to, with whoever is responsible.
     pub harnesses: Vec<HandoverHarness>,
     /// Messages waiting in the Queue.
     pub queued: usize,
@@ -51,6 +51,11 @@ pub struct HandoverChoice {
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocker: Option<HandoverRefusal>,
+    /// What keeps their Harness from being used on this computer, when it is not the
+    /// Chat's own.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub needs: Option<chat_view::Problem>,
 }
 
 /// A Harness to switch to, from what is already known of it: nothing is started to ask.
@@ -227,8 +232,8 @@ fn blocker(
 }
 
 fn model_and_permission(party: &mut HandoverParty, agent: &Agent) {
-    let harness = agent.runs_with.harness.as_str();
-    party.model = agent.runs_with.model.clone();
+    let harness = party.harness.id.as_str();
+    party.model = agent.model_on(harness);
     party.permission = first_permission(harness).map(|id| handover_view::permission(harness, id));
 }
 
@@ -240,7 +245,8 @@ fn choices(
     known: &[Known],
 ) -> Outcome<HandoverChoices> {
     let chat = workspace.chat(chat_id)?;
-    let owner = workspace.chat_owner(chat_id)?.agent;
+    let responsible = workspace.chat_owner(chat_id)?;
+    let owner = responsible.agent;
     let mut from = HandoverParty::named(
         owner
             .as_ref()
@@ -257,7 +263,15 @@ fn choices(
         .codex_account
         .as_ref()
         .map(|account| account_name(account.id).unwrap_or_else(|| account.name.clone()));
+    from.for_this_chat_only = responsible.for_this_chat_only;
     handover_view::label(&mut from, &chat, live);
+    let needs = |harness: &str| {
+        known
+            .iter()
+            .filter(|_| harness != chat.harness)
+            .find(|known| known.descriptor.key.as_str() == harness)
+            .and_then(Known::needs)
+    };
 
     let listed = workspace.chat_agents(chat_id)?;
     let ids = listed
@@ -268,8 +282,15 @@ fn choices(
     let mut agents = Vec::new();
     for id in ids {
         let agent = workspace.agent(id)?;
-        let harness = agent.runs_with.harness.as_str();
+        // Whoever is responsible is where the Chat is, not where their profile is.
+        let responsible = owner.as_ref().is_some_and(|owner| owner.id == agent.id);
+        let harness = if responsible {
+            chat.harness.as_str()
+        } else {
+            agent.runs_with.harness.as_str()
+        };
         let mut to = HandoverParty::named(Some((&agent.id, &agent.name)), harness);
+        to.for_this_chat_only = responsible && from.for_this_chat_only;
         model_and_permission(&mut to, &agent);
         if harness == chat.harness {
             to.account.clone_from(&from.account);
@@ -280,7 +301,8 @@ fn choices(
             ..HandoverTo::default()
         };
         let blocker = blocker(workspace, chat_id, &wanted)?;
-        agents.push(HandoverChoice { to, blocker });
+        let needs = needs(harness);
+        agents.push(HandoverChoice { to, blocker, needs });
     }
     agents.sort_by_key(|choice| {
         choice
@@ -289,16 +311,35 @@ fn choices(
             .as_ref()
             .map(|agent: &HandoverName| agent.name.to_lowercase())
     });
+    // A Harness is switched with whoever is responsible, who keeps who they are.
+    let profile = match &owner {
+        Some(owner) => match workspace.agent(&owner.id) {
+            Ok(agent) => Some(agent),
+            Err(ticketd_core::Error::AutomationAgentNotFound(_)) => None,
+            Err(error) => return Err(error.into()),
+        },
+        None => None,
+    };
     let mut harnesses = Vec::new();
     for known in known {
         let harness = known.descriptor.key.as_str();
         if harness == chat.harness {
             continue;
         }
-        let mut to = HandoverParty::named(None, harness);
+        let mut to = HandoverParty::named(
+            owner
+                .as_ref()
+                .map(|agent| (agent.id.as_str(), agent.name.as_str())),
+            harness,
+        );
+        if let Some(agent) = &profile {
+            to.model = agent.model_on(harness);
+            to.for_this_chat_only = agent.runs_with.harness.as_str() != harness;
+        }
         to.permission = first_permission(harness).map(|id| handover_view::permission(harness, id));
         to.account = known.usage.as_ref().and_then(|usage| usage.account.clone());
         let wanted = HandoverTo {
+            agent_id: owner.as_ref().map(|agent| agent.id.clone()),
             harness: Some(harness.to_owned()),
             ..HandoverTo::default()
         };

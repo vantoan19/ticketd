@@ -13,6 +13,8 @@ export const handoverPartySchema = z.object({
   effort: z.string().optional(),
   permission: z.object({ id: z.string(), label: z.string() }).optional(),
   account: z.string().optional(),
+  /** The Agent is on another Harness than their profile names, here only. */
+  for_this_chat_only: z.boolean().optional(),
 });
 
 export type HandoverParty = ValidatedWire<

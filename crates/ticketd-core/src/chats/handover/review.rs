@@ -228,7 +228,7 @@ impl Workspace {
         destination.participant = scope.map(|(participant, _)| participant);
         destination.model = destination
             .model
-            .or_else(|| agent.and_then(|agent| agent.runs_with.model));
+            .or_else(|| agent.and_then(|agent| agent.model_on(&handover.to.harness)));
         destination.account_id = self.destination_account(handover)?;
         let access = self.access_of(&chat)?;
         let without_account = HandoverTarget {
@@ -315,7 +315,13 @@ impl Workspace {
             }
             Err(error) => return Err(error),
         };
-        if agent.runs_with.harness.as_str() != handover.to.harness {
+        // A Harness the person picked stands, whatever the profile says by now.
+        let picked: bool = self.connection.query_row(
+            "SELECT to_harness_picked FROM chat_handovers WHERE id = ?1",
+            [&handover.id],
+            |row| row.get(0),
+        )?;
+        if !picked && agent.runs_with.harness.as_str() != handover.to.harness {
             return Err(Error::Chat(format!(
                 "{} now runs with another Harness. Cancel this handoff and start it again.",
                 agent.name

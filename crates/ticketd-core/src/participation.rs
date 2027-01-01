@@ -1951,17 +1951,17 @@ impl Workspace {
                 excluded = follow_up_exclusions(excluded, workspace.left_out(chat_id, message_id)?);
             }
             let question = workspace.chat_input_text(message_id)?;
-            let harness = workspace.chat(chat_id)?.harness;
+            let chat = workspace.chat(chat_id)?;
+            let harness = chat.harness.clone();
             // The Agent may have been set to another app since it was asked here.
             let agent_model = match workspace.agent(&request.agent_id) {
-                Ok(agent) if agent.runs_with.harness.as_str() != harness => {
-                    return Ok(held(&chat::other_app(
-                        &harness,
-                        &agent.name,
-                        agent.runs_with.harness.as_str(),
-                    )));
+                Ok(agent) => {
+                    let own = agent.runs_with.harness.as_str();
+                    if !workspace.agent_answers_in(&chat, &agent.id, own)? {
+                        return Ok(held(&chat::other_app(&harness, &agent.name, own)));
+                    }
+                    Some(agent.model_on(&harness))
                 }
-                Ok(agent) => Some(agent.runs_with.model),
                 Err(Error::AutomationAgentNotFound(_)) => None,
                 Err(error) => return Err(error),
             };
@@ -2020,7 +2020,7 @@ impl Workspace {
             )?;
             let model = match agent_model {
                 Some(model) => model,
-                None => workspace.agent(&request.agent_id)?.runs_with.model,
+                None => workspace.agent(&request.agent_id)?.model_on(&harness),
             };
             Ok(Addressing::Addressed(AddressedInput {
                 participant: Some(request.agent_id),

@@ -8065,6 +8065,8 @@ fn an_approval_comes_first_then_chat_by_chat_main_agent_before_its_sub_agents() 
         id: format!("{chat}:{sub:?}"),
         chat_id: chat.to_owned(),
         started_agent_id: None,
+        agent_name: None,
+        for_this_chat_only: false,
         retention: "active",
         chat_title: chat.to_owned(),
         sub_agent: sub.map(str::to_owned),
@@ -12600,3 +12602,6 @@ async fn editing_a_message_from_before_the_chat_moved_branches_on_that_turns_har
 
 #[path = "chats_held_tests.rs"]
 mod held;
+
+#[path = "chats_harness_tests.rs"]
+mod harness;

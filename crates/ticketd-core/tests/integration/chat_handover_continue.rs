@@ -722,10 +722,7 @@ fn a_handoff_is_blocked_while_something_is_still_open() {
         harness: Some("codex".into()),
         ..to.clone()
     };
-    assert_eq!(
-        blocker(&f, &elsewhere),
-        Some(HandoverBlockerCode::OtherHarness)
-    );
+    assert_eq!(blocker(&f, &elsewhere), None);
     f.sent();
     assert_eq!(blocker(&f, &to), Some(HandoverBlockerCode::Pending));
     f.observe(vec![acknowledged("opening")]);

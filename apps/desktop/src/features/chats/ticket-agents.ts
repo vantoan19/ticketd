@@ -19,6 +19,10 @@ export const ticketAgentSchema = g.object({
   chat_id: g.string(),
   /** The Agent this Chat was started for on this ticket, on its main agent's row. */
   started_agent_id: g.string().nullish(),
+  /** The Agent a handed over Chat belongs to, while they are the one at work. */
+  agent_name: g.string().nullish(),
+  /** They are on another Harness than their profile names, in this Chat only. */
+  for_this_chat_only: g.boolean().optional(),
   /** Which Chat list the Chat is in; opening it selects that list. */
   retention: retentionSchema.default("active"),
   chat_title: g.string(),

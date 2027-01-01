@@ -1665,6 +1665,7 @@ impl Chats {
                     queue,
                     held,
                     handover: None,
+                    handed_to: None,
                 },
                 cursor,
             ))
@@ -1684,6 +1685,7 @@ impl Chats {
         around.handover = handover_view::pending(workspace, chat, &|id| {
             cached_local_codex_name(&self.codex_accounts, id)
         })?;
+        around.handed_to = workspace.chat_handed_to(&chat.id)?;
         Ok((around, cursor))
     }
 }
@@ -3231,8 +3233,15 @@ impl Chats {
         );
         summary.tracked_main_turn = tracked_main_turn;
         summary.planning = workspace.is_today_planning_chat(&chat.id)?;
-        if summary.first_ticket.is_some() {
-            summary.started_agent_name = workspace.started_chat_agent_name(&chat.id)?;
+        match workspace.chat_handed_to(&chat.id)? {
+            Some(owner) => {
+                summary.for_this_chat_only = owner.for_this_chat_only;
+                summary.started_agent_name = owner.agent.map(|agent| agent.name);
+            }
+            None if summary.first_ticket.is_some() => {
+                summary.started_agent_name = workspace.started_chat_agent_name(&chat.id)?;
+            }
+            None => {}
         }
         let live_requests: Vec<_> = live
             .interactions

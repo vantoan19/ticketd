@@ -70,6 +70,7 @@ pub(crate) const STORAGE: Storage = Storage {
                     to_agent_name TEXT,
                     to_participant TEXT,
                     to_harness TEXT NOT NULL,
+                    to_harness_picked INTEGER NOT NULL DEFAULT 0,
                     to_account TEXT,
                     to_model TEXT,
                     to_effort TEXT,
@@ -358,7 +359,7 @@ impl Workspace {
             Some(model) => Some(model.clone()),
             None => match &handover.to.agent_id {
                 Some(id) => match self.agent(id) {
-                    Ok(agent) => agent.runs_with.model,
+                    Ok(agent) => agent.model_on(&handover.to.harness),
                     Err(Error::AutomationAgentNotFound(_)) => None,
                     Err(error) => return Err(error),
                 },
@@ -714,9 +715,9 @@ impl Workspace {
                     id, chat_id, request_id, generation, phase, timing,
                     from_agent_id, from_agent_name, from_participant, from_harness, from_account,
                     from_settings, to_agent_id, to_agent_name, to_harness, to_account, to_model,
-                    to_effort, to_permission, continue_at)
+                    to_effort, to_permission, continue_at, to_harness_picked)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                    ?17, ?18, ?19, ?20)",
+                    ?17, ?18, ?19, ?20, ?21)",
                 params![
                     id,
                     chat_id,
@@ -738,6 +739,7 @@ impl Workspace {
                     to.effort,
                     to.permission,
                     continue_at,
+                    to.harness.is_some(),
                 ],
             )?;
             log(connection, chat_id, "chat", chat_id)?;

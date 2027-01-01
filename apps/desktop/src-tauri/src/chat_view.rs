@@ -831,6 +831,14 @@ pub struct ChatState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub handover: Option<Box<HandoverState>>,
     #[cfg_attr(test, ts(optional))]
+    /// The Agent responsible for a Chat that was handed over.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_name: Option<String>,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
+    /// They are on another Harness than their profile names, in this Chat only.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub for_this_chat_only: bool,
+    #[cfg_attr(test, ts(optional))]
     /// The earlier Chat and message this Chat branched from.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub continued_from: Option<ContinuedFromView>,
@@ -1122,6 +1130,10 @@ pub struct Summary {
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started_agent_name: Option<String>,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
+    /// The Agent is on another Harness than their profile names, in this Chat only.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub for_this_chat_only: bool,
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub turn_started_at: Option<String>,
@@ -1226,6 +1238,8 @@ pub struct Surroundings {
     pub editable_message_ids: Vec<String>,
     /// The open handoff as saved.
     pub handover: Option<Box<HandoverState>>,
+    /// Who an accepted handoff left responsible.
+    pub handed_to: Option<ticketd_core::ChatResponsible>,
 }
 
 /// A submission waiting for the person's decision about whether it arrived.
@@ -3877,6 +3891,8 @@ pub(crate) fn chat_state_changed(prev: &ChatState, next: &ChatState) -> bool {
         restart_notice: p_restart_notice,
         continue_at: p_continue_at,
         handover: p_handover,
+        agent_name: p_agent_name,
+        for_this_chat_only: p_for_this_chat_only,
         continued_from: p_continued_from,
         editable_message_ids: p_editable_message_ids,
         problem: p_problem,
@@ -3919,6 +3935,8 @@ pub(crate) fn chat_state_changed(prev: &ChatState, next: &ChatState) -> bool {
         restart_notice: n_restart_notice,
         continue_at: n_continue_at,
         handover: n_handover,
+        agent_name: n_agent_name,
+        for_this_chat_only: n_for_this_chat_only,
         continued_from: n_continued_from,
         editable_message_ids: n_editable_message_ids,
         problem: n_problem,
@@ -3963,6 +3981,8 @@ pub(crate) fn chat_state_changed(prev: &ChatState, next: &ChatState) -> bool {
         || p_restart_notice != n_restart_notice
         || p_continue_at != n_continue_at
         || p_handover != n_handover
+        || p_agent_name != n_agent_name
+        || p_for_this_chat_only != n_for_this_chat_only
         || p_continued_from != n_continued_from
         || p_editable_message_ids != n_editable_message_ids
         || p_problem != n_problem
@@ -4786,6 +4806,15 @@ pub fn chat_state(
             .handover
             .as_deref()
             .map(|saved| handover_view::now(saved, chat, live)),
+        agent_name: around
+            .handed_to
+            .as_ref()
+            .and_then(|owner| owner.agent.as_ref())
+            .map(|agent| agent.name.clone()),
+        for_this_chat_only: around
+            .handed_to
+            .as_ref()
+            .is_some_and(|owner| owner.for_this_chat_only),
         continued_from: around.continued_from.clone(),
         editable_message_ids: around.editable_message_ids.clone(),
         storage_problem,
@@ -5143,6 +5172,7 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
             _ => None,
         }),
         started_agent_name: None,
+        for_this_chat_only: false,
         turn_started_at: chat
             .active_turn
             .as_ref()

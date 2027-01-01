@@ -92,11 +92,34 @@ fn every_agent_is_offered_and_one_that_cannot_take_over_says_why() {
     let [elsewhere, reviewer] = offered.agents.as_slice() else {
         panic!("expected both Agents, got {:?}", offered.agents);
     };
-    let blocker = elsewhere.blocker.as_ref().unwrap();
-    assert_eq!(blocker.code, HandoverBlockerCode::OtherHarness);
-    assert!(blocker.sentence.contains("Harness"), "{}", blocker.sentence);
+    // An Agent of another Harness takes over on their own.
+    assert!(elsewhere.blocker.is_none() && elsewhere.needs.is_none());
+    assert_eq!(elsewhere.to.harness.id, "codex");
+    assert!(!elsewhere.to.for_this_chat_only);
     assert!(reviewer.blocker.is_none());
     assert!(reviewer.to.permission.is_some(), "what it may do is said");
+}
+
+#[test]
+fn an_agent_whose_harness_cannot_be_used_says_so_before_anything_stops() {
+    let f = fixture();
+    let signed_out = [known("codex", signed(LoginState::SignedOut), None)];
+    let offered = choices(
+        &f.workspace,
+        &f.chat,
+        &ChatLive::idle(),
+        &|_| None,
+        &signed_out,
+    )
+    .unwrap();
+    let [elsewhere, reviewer] = offered.agents.as_slice() else {
+        panic!("expected both Agents, got {:?}", offered.agents);
+    };
+    assert_eq!(
+        elsewhere.needs.as_ref().unwrap().title,
+        "Codex isn't signed in"
+    );
+    assert!(reviewer.needs.is_none());
 }
 
 #[test]

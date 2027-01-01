@@ -8,7 +8,7 @@ import type { HandoverParty } from "./HandoverParty";
  */
 export type HandoverChoices = { from: HandoverParty, agents: Array<HandoverChoice>, 
 /**
- * The other Harnesses a Chat nobody is responsible for can switch to.
+ * The other Harnesses this Chat can switch to, with whoever is responsible.
  */
 harnesses: Array<HandoverHarness>, 
 /**
