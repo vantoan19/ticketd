@@ -196,7 +196,9 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
                   className="design-screen-words"
                   data-keep-size=""
                   // A sentence wraps inside its screen, however far away.
-                  style={{ maxWidth: `calc(${item.screen.width}px / var(--k))` }}
+                  style={{
+                    maxWidth: `calc(${item.screen.width}px / var(--k))`,
+                  }}
                 >
                   {none}
                 </span>
