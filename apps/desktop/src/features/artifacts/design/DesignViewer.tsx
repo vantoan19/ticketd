@@ -98,11 +98,15 @@ export function DesignViewer(props: DesignViewerProps) {
     preview.state === "open" && preview.status.status === "ready"
       ? preview.status.design
       : null;
-  const titles = useMemo(() => titlesOf(found), [found]);
+  const alone = standsAlone(solo, preview);
+  const titles = useMemo(
+    () => (alone ? new Map([[SOLO_SCREEN, solo!]]) : titlesOf(found)),
+    [found, alone, solo],
+  );
   // Around the whole viewer: what is typed goes to whoever is at work.
   return (
     <DesignWorkProvider
-      artifactId={found?.screens.length ? artifactId : null}
+      artifactId={found?.screens.length || alone ? artifactId : null}
       versionId={preview.state === "open" ? preview.versionId : versionId}
       titles={titles}
     >
@@ -110,6 +114,16 @@ export function DesignViewer(props: DesignViewerProps) {
     </DesignWorkProvider>
   );
 }
+
+/** Whether the version is one page without a list, which opens as one screen. */
+const standsAlone = (
+  solo: string | undefined,
+  preview: ReturnType<typeof useDesignPreview>["preview"],
+) =>
+  solo !== undefined &&
+  preview.state === "open" &&
+  preview.status.status === "none" &&
+  preview.session?.pages.length === 1;
 
 const titlesOf = (design: ArtifactDesign | null) =>
   new Map(
@@ -142,11 +156,7 @@ function Viewed({
   const picture = useContext(PicturePaneContext);
   const proposal = useContext(ProposalContext);
   const over = proposal?.over;
-  const alone =
-    solo !== undefined &&
-    preview.state === "open" &&
-    preview.status.status === "none" &&
-    preview.session?.pages.length === 1;
+  const alone = standsAlone(solo, preview);
   const {
     design: soloDesign,
     probe,

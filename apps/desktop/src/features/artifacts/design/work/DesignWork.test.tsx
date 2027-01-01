@@ -125,10 +125,13 @@ function chats(
 function backend(
   jobs: Record<string, unknown>[],
   held: { discussion_id: string; words: string }[] = [],
+  /** One page and no list of screens. */
+  listless = false,
 ) {
   const sent: Record<string, unknown>[] = [];
   mockIPC((command, payload) => {
-    if (command === "artifact_design") return { status: "ready", design };
+    if (command === "artifact_design")
+      return listless ? { status: "none" } : { status: "ready", design };
     if (command === "open_artifact_preview")
       return {
         url: `http://127.0.0.1:4000/p/${secret}/index.html`,
@@ -168,12 +171,17 @@ function backend(
   return { sent };
 }
 
-function open(client: ChatClient) {
+function open(client: ChatClient, solo?: string) {
   render(
     <TestReads>
       <ChatClientContext value={client}>
         <PreviewDiscussionContext.Provider value={{ onFacts: vi.fn(), marks }}>
-          <DesignViewer artifactId="a" versionId="v" member="index.html" />
+          <DesignViewer
+            artifactId="a"
+            versionId="v"
+            member="index.html"
+            solo={solo}
+          />
         </PreviewDiscussionContext.Provider>
       </ChatClientContext>
     </TestReads>,
@@ -189,6 +197,20 @@ describe("following an Agent on the canvas", () => {
     expect(await screen.findByText("Codex is changing Payment")).toBeDefined();
     expect(
       await screen.findByLabelText("Codex is working on this screen"),
+    ).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(calls.stop).toHaveBeenCalledWith("chat");
+  });
+
+  it("shows the work on a Design of one page without a list too", async () => {
+    backend([job()], [], true);
+    const { client, calls } = chats();
+    open(client, "Gift card");
+
+    expect(
+      await screen.findByText(/Codex is changing/, undefined, {
+        timeout: 4000,
+      }),
     ).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     expect(calls.stop).toHaveBeenCalledWith("chat");
