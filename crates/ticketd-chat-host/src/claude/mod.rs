@@ -247,6 +247,26 @@ impl HarnessAdapter for ClaudeAdapter {
         }
     }
 
+    async fn probe_handover_account(&self) -> (LoginState, Option<String>) {
+        let Some(executable) = self.executable().await else {
+            return (LoginState::Unknown, None);
+        };
+        // Same account observation as the cached preview, without requesting quota.
+        let Ok(io) = spawn_configured(
+            &self.bridge,
+            &[],
+            Serving::Nothing,
+            self.harness(),
+            None,
+            |command| {
+                command.stderr(Stdio::null());
+            },
+        ) else {
+            return (LoginState::Unknown, None);
+        };
+        runtime::probe_handover_account(io, &executable, self.options.clone()).await
+    }
+
     async fn inspect(&self) -> Inspection {
         let Some(executable) = self.executable().await else {
             self.clear_offered();

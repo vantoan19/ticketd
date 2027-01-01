@@ -181,6 +181,23 @@ fn accept(
 /// destination's new session came later and stays.
 fn close_sessions(connection: &Connection, handover: &ChatHandover) -> Result<(), Error> {
     let chat_id = handover.chat_id.as_str();
+    if handover.from.harness != handover.to.harness
+        && handover.to.harness == "codex"
+        && handover.to.account_id.is_none()
+    {
+        // A system Codex session has no account binding to prove that it is safe
+        // to resume after returning. Leave sessions under named profiles alone.
+        connection.execute(
+            "UPDATE chat_session_participants SET participant = participant || '#retired'
+             WHERE chat_id = ?1 AND participant NOT LIKE '%#retired'
+               AND session_id IN (
+                   SELECT s.id FROM chat_sessions s
+                   JOIN chat_handovers h ON h.id = ?2
+                   WHERE s.position <= h.sessions_through
+                     AND s.harness = 'codex' AND s.codex_account IS NULL)",
+            params![chat_id, handover.id],
+        )?;
+    }
     for agent in [&handover.from.agent_id, &handover.to.agent_id] {
         // The ordinary Agent's sessions have no participant: give each a closed one.
         let Some(agent) = agent else {

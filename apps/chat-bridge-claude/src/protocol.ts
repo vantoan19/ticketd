@@ -134,6 +134,7 @@ export const commandSchema = z.discriminatedUnion("cmd", [
     cmd: z.literal("probe"),
     claude_executable: absolutePath,
     include_usage: z.boolean().optional(),
+    include_rate_limits: z.boolean().optional(),
   }),
   z
     .strictObject({

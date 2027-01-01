@@ -73,6 +73,7 @@ impl StopReason {
             | HostError::PermissionRestartCleanupUnconfirmed
             | HostError::Harness(_)
             | HostError::HarnessUnavailable(_)
+            | HostError::HandoverAccountChanged
             | HostError::Busy
             | HostError::Working => None,
         }

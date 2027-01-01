@@ -277,9 +277,27 @@ async fn send_holds_the_draft_when_the_previewed_login_changes() {
             assert_eq!(h.phase(&sent.unwrap().id), HandoverPhase::Accepted);
             assert_eq!(submissions(&h.codex).len(), 1);
         } else {
-            assert!(sent.is_err());
+            assert!(matches!(
+                sent,
+                Err(ticketd_chat_host::HostError::HandoverAccountChanged)
+            ));
             assert!(h.codex.opens().is_empty());
             assert!(h.f.core().open_chat_handover(&h.f.chat).unwrap().is_none());
+            if let Some(identity) = current {
+                let reviewed = HandoverAccountReview {
+                    harness: "codex".into(),
+                    identity: identity.into(),
+                };
+                let sent =
+                    h.f.host
+                        .send_handover_with_account_review(codex_switch(&h), Some(reviewed))
+                        .await
+                        .unwrap();
+                h.f.host.check_handover(&h.f.chat).await.unwrap();
+                settle(&h.f.host).await;
+                assert_eq!(h.phase(&sent.id), HandoverPhase::Accepted);
+                assert_eq!(submissions(&h.codex).len(), 1);
+            }
         }
     }
 }

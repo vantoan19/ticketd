@@ -1,5 +1,5 @@
-//! Process-local approval of a system Codex login. Named profiles already have
-//! their own binding. A restarted host has no account approval until Start.
+//! Process-local approval of a destination login. Named Codex profiles already
+//! have their own binding. A restarted host has no account approval until Start.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
@@ -18,10 +18,75 @@ tokio::task_local! {
 #[derive(Default)]
 pub(super) struct AccountApprovals(Mutex<HashMap<String, (String, Observation)>>);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AccountTarget {
+    SystemCodex,
+    ClaudeCode,
+}
+
+impl AccountTarget {
+    /// A same-Harness move keeps its named Codex profile unless another is picked.
+    pub(super) fn for_destination(
+        chat: &Chat,
+        harness: &str,
+        account: Option<&str>,
+    ) -> Option<Self> {
+        match harness {
+            "codex"
+                if account.is_none()
+                    && (chat.harness != harness || chat.codex_account.is_none()) =>
+            {
+                Some(Self::SystemCodex)
+            }
+            "claude-code" => Some(Self::ClaudeCode),
+            _ => None,
+        }
+    }
+
+    fn harness(self) -> &'static str {
+        match self {
+            Self::SystemCodex => "codex",
+            Self::ClaudeCode => "claude-code",
+        }
+    }
+
+    pub(super) fn changed_reason(self) -> &'static str {
+        match self {
+            Self::SystemCodex => ACCOUNT_CHANGED,
+            Self::ClaudeCode => {
+                "The Claude Code login changed or could not be verified. Review the destination and start again."
+            }
+        }
+    }
+}
+
 #[derive(PartialEq, Eq)]
 pub(super) struct Observation {
     login: LoginState,
     identity: Option<String>,
+}
+
+impl Observation {
+    pub(super) fn matches_preview(&self, identity: &str) -> bool {
+        self.login == LoginState::SignedIn && self.identity.as_deref() == Some(identity)
+    }
+
+    pub(super) fn may_confirm(&self, target: AccountTarget, needs_identity: bool) -> bool {
+        match (target, self.login) {
+            (_, LoginState::SignedOut) => false,
+            (AccountTarget::SystemCodex, LoginState::SignedIn) => self.identity.is_some(),
+            // System API-key and cloud-provider modes have no subscription identity.
+            (AccountTarget::SystemCodex, LoginState::NonSubscription) => true,
+            (AccountTarget::SystemCodex, LoginState::Unknown) => false,
+            // Claude Code versions without account information may continue if
+            // we never had a verified identity for this handover.
+            (AccountTarget::ClaudeCode, _) => !needs_identity || self.identity.is_some(),
+        }
+    }
+
+    pub(super) fn login(&self) -> LoginState {
+        self.login
+    }
 }
 
 impl AccountApprovals {
@@ -38,6 +103,14 @@ impl AccountApprovals {
             .unwrap_or_else(PoisonError::into_inner)
             .get(chat)
             .is_some_and(|(id, _)| id == handover)
+    }
+
+    pub(super) fn has_identity(&self, chat: &str, handover: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(chat)
+            .is_some_and(|(id, observed)| id == handover && observed.identity.is_some())
     }
 
     pub(super) fn retain(&self, chat: &str, handover: Option<&str>) {
@@ -61,37 +134,37 @@ impl AccountApprovals {
         &self,
         chat: &str,
         handover: &str,
+        target: AccountTarget,
         current: Observation,
     ) -> Result<Option<String>, Reason> {
         if current.login == LoginState::SignedOut {
             return Err((HandoverWait::SignIn, None));
         }
         let approvals = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if matches!(
-            current.login,
-            LoginState::SignedIn | LoginState::NonSubscription
-        ) && approvals
-            .get(chat)
-            .is_some_and(|(id, approved)| id == handover && *approved == current)
+        if current.may_confirm(target, false)
+            && approvals
+                .get(chat)
+                .is_some_and(|(id, approved)| id == handover && *approved == current)
         {
-            Ok(current.identity)
+            Ok(
+                if target == AccountTarget::SystemCodex && current.login == LoginState::SignedIn {
+                    current.identity
+                } else {
+                    None
+                },
+            )
         } else {
-            Err((HandoverWait::Changed, Some(ACCOUNT_CHANGED.to_owned())))
+            Err((
+                HandoverWait::Changed,
+                Some(target.changed_reason().to_owned()),
+            ))
         }
     }
 }
 
-/// An omitted account keeps the Chat's own profile on the same Harness. A switch
-/// into Codex with no picked profile uses system Codex.
-pub(super) fn is_system_destination(chat: &Chat, harness: &str, account: Option<&str>) -> bool {
-    harness == "codex"
-        && account.is_none()
-        && (chat.harness != harness || chat.codex_account.is_none())
-}
-
 impl ChatHost {
-    pub(super) async fn observe_system_codex(&self) -> Observation {
-        let observed = if let Some(adapter) = self.adapter("codex") {
+    pub(super) async fn observe_handover_account(&self, target: AccountTarget) -> Observation {
+        let observed = if let Some(adapter) = self.adapter(target.harness()) {
             tokio::time::timeout(SIGN_IN_CHECK_LIMIT, adapter.probe_handover_account())
                 .await
                 .ok()
@@ -99,6 +172,9 @@ impl ChatHost {
             None
         };
         let (login, identity) = observed.unwrap_or((LoginState::Unknown, None));
-        Observation { login, identity }
+        Observation {
+            login,
+            identity: identity.filter(|identity| !identity.trim().is_empty()),
+        }
     }
 }

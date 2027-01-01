@@ -4,7 +4,9 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use ticketd_chat_host::{ChatHost, ChatLive, HarnessTarget, HarnessUsage, UsageScope, UsageState};
+use ticketd_chat_host::{
+    ChatHost, ChatLive, HandoverAccountReview, HarnessTarget, HarnessUsage, UsageScope, UsageState,
+};
 use ticketd_core::harnesses::{PermissionChoice, descriptor};
 use ticketd_core::{
     AdviceState, Agent, BeginHandover, BriefEdit, BriefOmission, BriefRoom, BriefSection,
@@ -232,6 +234,9 @@ pub struct SendHandoverInput {
     /// Records and memory left out, by section ID.
     pub left_out: Vec<String>,
     pub edits: Vec<BriefEdit>,
+    /// The system account shown in the preview, used only to check Send.
+    #[cfg_attr(test, ts(optional))]
+    pub account_review: Option<HandoverAccountReview>,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -340,6 +345,10 @@ pub struct HandoverPreviewLeftOut {
 #[derive(Debug, Serialize)]
 pub struct HandoverPreviewView {
     pub to: HandoverParty,
+    /// A process-local marker from the same observation as the displayed account.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_review: Option<HandoverAccountReview>,
     /// In the order they are sent.
     pub sections: Vec<HandoverPreviewSection>,
     /// Excerpts that are not sent.
@@ -759,6 +768,7 @@ fn send_request(
         links,
         left_out,
         edits,
+        account_review: _,
     } = input;
     let held = BeginHandoverInput {
         request_id,
@@ -811,12 +821,26 @@ fn preview(
         account_name,
     )?;
     // The sign-in that Harness is used with, where nobody picked one.
-    if destination.account.is_none() && destination.harness.id != chat.harness {
-        destination.account = known
+    let account_review = if destination.account.is_none()
+        && review.destination.account_id.is_none()
+        && destination.harness.id != chat.harness
+        && let Some(usage) = known
             .iter()
             .find(|known| known.descriptor.key.as_str() == destination.harness.id)
-            .and_then(|known| known.usage.as_ref()?.account.clone());
-    }
+            .and_then(|known| known.usage.as_ref())
+    {
+        destination.account.clone_from(&usage.account);
+        usage
+            .account
+            .as_ref()
+            .and(usage.identity.as_ref())
+            .map(|identity| HandoverAccountReview {
+                harness: destination.harness.id.clone(),
+                identity: identity.clone(),
+            })
+    } else {
+        None
+    };
     let needs = known
         .iter()
         .filter(|_| destination.harness.id != chat.harness)
@@ -840,6 +864,7 @@ fn preview(
         .collect();
     Ok(HandoverPreviewView {
         to: destination,
+        account_review,
         sections,
         left_out: read
             .brief
@@ -944,9 +969,10 @@ impl Chats {
     /// host takes every step after that.
     pub(crate) async fn send_handover(
         self: &Arc<Self>,
-        input: SendHandoverInput,
+        mut input: SendHandoverInput,
         desktop_access: HandoverDesktopAccess,
     ) -> Outcome<String> {
+        let account_review = input.account_review.take();
         let host = self.host_async().await?;
         let known = self.known_harnesses(&host);
         let chats = Arc::clone(self);
@@ -960,7 +986,9 @@ impl Chats {
             .await?;
         request.desktop_access = desktop_access;
         let chat_id = request.begin.chat_id.clone();
-        let sent = host.send_handover(request).await?;
+        let sent = host
+            .send_handover_with_account_review(request, account_review)
+            .await?;
         Self::told(&chat_id, &host).await;
         Ok(sent.id)
     }
@@ -1035,6 +1063,7 @@ impl Chats {
                 links: Vec::new(),
                 left_out: Vec::new(),
                 edits: Vec::new(),
+                account_review: None,
             },
             HandoverDesktopAccess::default(),
         )

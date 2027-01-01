@@ -13,6 +13,15 @@ pub(super) struct Destination {
 }
 
 impl Workspace {
+    /// The Harness that a newly chosen destination would use.
+    pub fn chat_handover_destination_harness(
+        &self,
+        chat: &Chat,
+        to: &HandoverTo,
+    ) -> Result<String, Error> {
+        Ok(self.handover_destination(chat, to)?.harness)
+    }
+
     pub(super) fn handover_destination(
         &self,
         chat: &Chat,

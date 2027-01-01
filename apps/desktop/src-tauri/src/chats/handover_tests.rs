@@ -302,6 +302,39 @@ fn a_plain_chat_is_told_what_each_other_harness_needs_before_anything_stops() {
 }
 
 #[test]
+fn the_preview_marks_the_observation_that_supplied_its_account_name() {
+    let mut f = fixture();
+    let observed = HarnessUsage {
+        account: Some("Sample Codex Account".into()),
+        identity: Some("sample-observation".into()),
+        ..HarnessUsage::empty(UsageState::NotReported)
+    };
+    let known = [known("codex", signed(LoginState::SignedIn), Some(observed))];
+    let reviewed = preview(
+        &mut f.workspace,
+        PreviewHandoverInput {
+            chat_id: f.chat.clone(),
+            to: HandoverToInput {
+                harness: Some("codex".into()),
+                ..HandoverToInput::default()
+            },
+            edits: Vec::new(),
+            text: "Review the change.".into(),
+            links: Vec::new(),
+        },
+        &known,
+        &|_| None,
+        HandoverDesktopAccess::default(),
+    )
+    .unwrap();
+
+    assert_eq!(reviewed.to.account.as_deref(), Some("Sample Codex Account"));
+    let marker = reviewed.account_review.unwrap();
+    assert_eq!(marker.harness, "codex");
+    assert_eq!(marker.identity, "sample-observation");
+}
+
+#[test]
 fn beginning_a_switch_asks_again_and_never_widens_the_permission() {
     let f = fixture();
     let switch = |harness: &str, permission: Option<&str>| BeginHandoverInput {
