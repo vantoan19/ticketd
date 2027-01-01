@@ -4,7 +4,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{ChatHandover, HandoverPhase, journal::workspace_generation, log, trim};
+use super::{ChatHandover, HandoverPhase, log, trim};
+use crate::chats::journal::workspace_generation;
 use crate::{Error, Workspace};
 
 #[derive(Clone, Serialize, Deserialize)]
