@@ -16,6 +16,8 @@ import {
   type PlaceMarks,
 } from "../preview-discussion";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import type { ChangeSignal } from "@/lib/workspace-reads/change-signal";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { ChatClientContext } from "@/features/chats/client";
 import { createHostChatClient } from "@/features/chats/host-client";
 import { discussions } from "@/lib/api/discussions";
@@ -128,10 +130,11 @@ function open(
   at?: string,
   showOriginal = vi.fn<(id: string) => void>(),
   fieldPlace: HTMLElement | null = null,
+  signal?: ChangeSignal,
 ) {
   render(
     <ChatClientContext value={harnesses}>
-      <TestReads>
+      <TestReads {...(signal && { signal })}>
         <PreviewDiscussionContext.Provider
           value={{ onFacts: vi.fn(), marks: given, showOriginal, fieldPlace }}
         >
@@ -537,6 +540,45 @@ describe("what a new version changed", () => {
     // Long enough for the line to have been drawn if it were going to be.
     await new Promise((done) => setTimeout(done, 100));
     expect(screen.queryByRole("radio", { name: "Before" })).toBeNull();
+  });
+
+  it("leaves Before when its line goes while you look", async () => {
+    const requests: unknown[] = [];
+    backend({}, undefined, requests);
+    const signal = fakeChangeSignal();
+    open(marks(), "payment", undefined, null, signal);
+    await line(changes.note);
+    const before = await screen.findByLabelText("Payment, before");
+    fireEvent.click(screen.getByRole("radio", { name: "Before" }));
+    expect(before.hasAttribute("data-shown")).toBe(true);
+
+    requests.push({
+      request_id: "r",
+      chat_id: "c",
+      message_id: "r",
+      version_id: "v2",
+      state: "unanswered",
+      paused: false,
+      result: null,
+      waiting_version: null,
+      comments: [],
+      ask: false,
+      answered_by: "Codex",
+      harness: "codex",
+      agent_id: null,
+      note: null,
+      answer: null,
+      changed: [],
+    });
+    act(() => signal.change());
+
+    await waitFor(() =>
+      expect(screen.queryByRole("radio", { name: "Before" })).toBeNull(),
+    );
+    expect(
+      screen.queryByLabelText("Payment, before")?.hasAttribute("data-shown") ??
+        false,
+    ).toBe(false);
   });
 
   it("stays away once it is hidden", async () => {

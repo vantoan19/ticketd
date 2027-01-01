@@ -274,6 +274,8 @@ export function useChanges({
       ? [...new Set(replied.ids)].filter((id) => open.has(id))
       : [];
   const outcomes = changes.maybe.map((id) => verdicts[`${versionId}/${id}`]);
+  // Nothing is said until it is known that no later request ended.
+  const over = replied?.key !== key || replied.over;
   return {
     changes,
     different,
@@ -287,9 +289,9 @@ export function useChanges({
     session,
     by: changes.by!,
     answered,
-    // Nothing is said until it is known that no later request ended.
-    over: replied?.key !== key || replied.over,
-    before,
+    over,
+    // The line holds the way back, so nothing stays on Before without it.
+    before: before && !over,
     setBefore,
     flash,
     setFlash,
