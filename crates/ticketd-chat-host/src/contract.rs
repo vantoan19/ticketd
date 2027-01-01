@@ -1631,6 +1631,11 @@ pub trait HarnessAdapter: Send + Sync {
         None
     }
 
+    /// The picture IDs currently held in memory for this Chat, without reading their bytes.
+    fn list_step_pictures(&self, _chat_id: &str) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Static attachment constraints. The live runtime rechecks the current model and
     /// permissions when it prepares the saved input for delivery.
     fn attachment_refusal(

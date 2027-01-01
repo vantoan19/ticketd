@@ -127,6 +127,61 @@ fn previews_only_regular_files_inside_the_chat_folder() {
     }
 }
 
+#[test]
+fn an_external_chat_open_keeps_the_checked_file_and_rejects_a_replacement() {
+    use std::path::Path;
+    use ticketd_core::checked_chat_file;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("file.txt");
+    std::fs::write(&path, "original").unwrap();
+    let file = checked_chat_file(directory.path(), Path::new("file.txt")).unwrap();
+    file.revalidate().unwrap();
+    let rename = std::fs::rename(&path, directory.path().join("previous.txt"));
+    #[cfg(unix)]
+    {
+        rename.unwrap();
+        std::fs::write(&path, "replacement").unwrap();
+        assert!(file.revalidate().is_err());
+    }
+    #[cfg(windows)]
+    {
+        assert!(
+            rename.is_err(),
+            "Windows must keep the verified path in place during dispatch."
+        );
+        assert_eq!(std::fs::read_to_string(file.path()).unwrap(), "original");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_chat_folder_on_a_separately_mounted_local_filesystem_can_preview_files() {
+    use std::path::Path;
+    use ticketd_core::ChatLocalFilePreview;
+    let directory = tempfile::tempdir_in("/dev/shm").unwrap();
+    let path = directory.path().join("file.txt");
+    std::fs::write(&path, "from the local tmpfs").unwrap();
+    let mut workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                execution_folder: directory.path().to_string_lossy().into_owned(),
+                ..new_chat()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        workspace
+            .chat_preview_local_file(&chat.id, Path::new("file.txt"))
+            .unwrap(),
+        ChatLocalFilePreview::Text {
+            text: "from the local tmpfs".into()
+        }
+    );
+}
+
 // Clippy only exempts #[test] functions from the unwrap lint, not their helpers.
 #[allow(clippy::unwrap_used)]
 fn workspace_with_chat(dir: &tempfile::TempDir) -> (Workspace, Chat) {

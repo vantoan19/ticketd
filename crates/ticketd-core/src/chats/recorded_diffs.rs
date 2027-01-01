@@ -128,9 +128,15 @@ impl Fragment {
 
 fn patch_view(path: &str, patch: &ChatPatch) -> Option<ChatFileDiff> {
     let content = match patch {
-        ChatPatch::Unified(diff) | ChatPatch::Renamed { diff, .. } => {
+        ChatPatch::Renamed { diff: None, .. } => return None,
+        ChatPatch::Unified(diff)
+        | ChatPatch::Renamed {
+            diff: Some(diff), ..
+        } => {
             return read_patch(path, diff).ok().filter(|view| {
-                view.binary || !view.hunks.is_empty() || matches!(patch, ChatPatch::Renamed { .. })
+                view.binary
+                    || !view.hunks.is_empty()
+                    || (diff.is_empty() && matches!(patch, ChatPatch::Renamed { .. }))
             });
         }
         ChatPatch::Snapshot { before, after } => {

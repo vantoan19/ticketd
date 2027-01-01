@@ -29,7 +29,7 @@ use uuid::Uuid;
 use crate::{Chat, Error, Project, Workspace};
 
 #[cfg(target_os = "linux")]
-mod linux_mounts;
+pub(crate) mod linux_mounts;
 mod pending;
 mod removal;
 mod usage;
