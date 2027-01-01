@@ -391,15 +391,45 @@ fn a_type_edit_while_the_other_definition_waits_still_needs_review() {
     assert_eq!(shown(&devices.workspaces[1], &ticket.reference), None);
 
     set_type(&mut devices.workspaces[1], &ticket.reference, Some("Bug"));
+    devices.workspaces[1]
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                title: Some("Laptop title".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let remote_edit = String::from_utf8(typed_head.1)
+        .unwrap()
+        .replace("Restore sign-in", "Desk title");
+    devices
+        .remote
+        .write(
+            &devices.folder,
+            &key,
+            "Desk title.md",
+            Some(&typed_head.0),
+            &mut Cursor::new(remote_edit),
+        )
+        .unwrap();
+    let typed_head = devices.desks.file(&key);
     assert_eq!(devices.sync(1).uploaded, 0);
     assert_eq!(devices.desks.file(&key), typed_head);
 
     assert!(devices.remote.restore_file(&devices.folder, &definition));
-    assert_eq!(devices.sync(1).conflicts, 1);
+    assert_eq!(devices.sync(1).conflicts, 2);
     let review = devices.workspaces[1]
         .sync_conflict(SyncKind::Ticket, &ticket.id)
         .unwrap();
-    assert_eq!(review.fields[0].field, "type");
+    assert_eq!(
+        review
+            .fields
+            .iter()
+            .map(|field| field.field.as_str())
+            .collect::<Vec<_>>(),
+        ["title", "type"],
+    );
     assert_eq!(
         shown(&devices.workspaces[1], &ticket.reference).as_deref(),
         Some("Bug")
