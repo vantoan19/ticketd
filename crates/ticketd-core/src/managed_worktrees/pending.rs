@@ -62,8 +62,9 @@ pub(super) fn populate(
     worktree: &ManagedWorktree,
     creation: &Creation,
     admin: &AdminIdentity,
+    hooks: Hooks,
 ) -> Result<(), Error> {
-    populate_verified(worktree, creation, admin, &creation.commit, || {
+    populate_verified(worktree, creation, admin, &creation.commit, hooks, || {
         pending_admin(worktree, creation)
     })
 }
@@ -73,6 +74,7 @@ pub(super) fn populate_verified(
     creation: &Creation,
     admin: &AdminIdentity,
     commit: &str,
+    hooks: Hooks,
     verify_admin: impl FnOnce() -> Result<AdminIdentity, Error>,
 ) -> Result<(), Error> {
     let root = &worktree.path;
@@ -87,7 +89,7 @@ pub(super) fn populate_verified(
     };
     if index_exists {
         removal::check_index(root).map_err(|_| incomplete())?;
-        run(command(root, Hooks::On)?.args(["diff", "--cached", "--quiet", "HEAD", "--"]))?;
+        run(command(root, hooks)?.args(["diff", "--cached", "--quiet", "HEAD", "--"]))?;
     }
 
     // An interrupted checkout can have files on disk before Git installs its
@@ -95,7 +97,7 @@ pub(super) fn populate_verified(
     let temporary = tempfile::tempdir_in(&admin.path)?;
     let expected_index = temporary.path().join("index");
     let expected_git = || -> io::Result<Command> {
-        let mut git = command(root, Hooks::On)?;
+        let mut git = command(root, hooks)?;
         git.env(
             "GIT_INDEX_FILE",
             crate::restore::reported_path(expected_index.clone()),

@@ -18,7 +18,8 @@ use crate::{Chat, Error};
 mod registration;
 use registration::{
     clear_original_registration, prepare_registration, recovery_admin, recovery_branch,
-    retire_unpublished_registration, unlock_recovery_registration, verify_tip,
+    restore_missing_gitfile, retire_unpublished_registration, unlock_recovery_registration,
+    verify_tip,
 };
 
 #[derive(Deserialize, Serialize)]
@@ -165,6 +166,12 @@ impl Workspace {
         }
 
         if stored.creation.restoring.is_none() {
+            if stored.creation.removing_branch.is_none()
+                && stored.creation.removed_branch.is_none()
+                && restore_missing_gitfile(&stored)?
+            {
+                return Ok(stored.with_available_checkout());
+            }
             if stored.worktree.still_at_original_folder(&stored.creation) {
                 stored.creation.removing_branch = None;
                 stored.creation.removal_commit = None;
@@ -243,6 +250,7 @@ impl Workspace {
             &stored.creation,
             &admin,
             &intent.commit,
+            stored.hooks(),
             verify_admin,
         )?;
         verify_tip(&stored, intent)?;
