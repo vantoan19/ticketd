@@ -5,8 +5,8 @@ use std::time::Duration;
 use ticketd_chat_host::{EventKind, SessionStart, TurnEnd, TurnOutcome, Unattended};
 use ticketd_core::today::{TodayAction, TodayBucket, TodayTarget};
 use ticketd_core::{
-    AutomationAgentTools, BeginHandover, HandoverPhase, HandoverTiming, HandoverTo, WriteRequest,
-    WriteResult,
+    AutomationAgentTools, BeginHandover, DiscussionSource, HandoverPhase, HandoverTiming,
+    HandoverTo, NewAgentRequest, NewChat, Workspace, WriteRequest, WriteResult,
 };
 
 use super::super::settle;
@@ -70,7 +70,7 @@ async fn a_chat_taken_over_from_a_run_is_handed_over_in_each_harness_asking_mode
 
 impl Three {
     /// A to-do on Today's list, given to this Chat.
-    fn given_a_todo(&self) -> String {
+    fn given_a_todo(&self, chat: &str) -> String {
         let mut core = self.f.core();
         let WriteResult::Today(added) = core
             .write(
@@ -93,7 +93,7 @@ impl Three {
         let (row, request) = (added.todo.id, uuid::Uuid::new_v4());
         core.save_today_chat_start(request, &row, "{}", &added.todo.revision)
             .unwrap();
-        core.bind_today_chat_start(request, &self.f.chat).unwrap();
+        core.bind_today_chat_start(request, chat).unwrap();
         core.record_today_delegation(request, &row, None, "Codex")
             .unwrap();
         row
@@ -119,7 +119,7 @@ impl Three {
 async fn a_todo_is_answered_once_by_whoever_holds_the_chat_after_a_handoff_and_a_switch() {
     let mut h = Three::new("codex");
     let reviewer = h.agent("Reviewer", "claude-code", "REVIEWER");
-    let row = h.given_a_todo();
+    let row = h.given_a_todo(&h.f.chat);
     h.says("codex", "Check the receipts.").await;
     assert_eq!(h.refreshed(&row), Some(("Codex".into(), true)));
 
@@ -140,8 +140,68 @@ async fn a_todo_is_answered_once_by_whoever_holds_the_chat_after_a_handoff_and_a
 #[tokio::test(start_paused = true)]
 async fn a_todo_moved_before_its_answer_is_answered_once_after_a_restart() {
     let mut h = Three::new("codex");
+    let path = h.f.path.clone();
     let reviewer = h.agent("Reviewer", "claude-code", "REVIEWER");
-    let row = h.given_a_todo();
+    let row = h.given_a_todo(&h.f.chat);
+    // Beside it, another Chat with its own to-do and a question waiting for its answer.
+    let mut core = h.f.core();
+    let other = core
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: "/work/other".into(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap()
+        .id;
+    h.given_a_todo(&other);
+    let document = core
+        .create_document(Some("Spec"), "Payments retry.")
+        .unwrap()
+        .id;
+    let discussion = core
+        .start_discussion(
+            &DiscussionSource::document(&document),
+            None,
+            "Is this safe?",
+            None,
+        )
+        .unwrap()
+        .id;
+    core.request_agent(NewAgentRequest {
+        request_id: "question".into(),
+        discussion_id: discussion.clone(),
+        agent_id: reviewer.clone(),
+        question: "Can it charge twice?".into(),
+        excluded: Vec::new(),
+        chat: NewChat {
+            title: None,
+            harness: "claude-code".into(),
+            execution_folder: "/work/question".into(),
+            folder_managed: false,
+            links: Vec::new(),
+        },
+    })
+    .unwrap();
+    let beside = || {
+        let core = Workspace::open(&path).unwrap();
+        let todos: Vec<_> = core
+            .today_list(TodayBucket::Later)
+            .unwrap()
+            .into_iter()
+            .filter(|listed| listed.todo.id != row)
+            .collect();
+        format!(
+            "{:?} {todos:?} {:?}",
+            core.chat(&other).unwrap(),
+            core.agent_requests(&discussion).unwrap()
+        )
+    };
+    let untouched = beside();
     h.f.send("Check the receipts.").await;
     h.takes("codex").await;
     let id =
@@ -177,6 +237,7 @@ async fn a_todo_moved_before_its_answer_is_answered_once_after_a_restart() {
     assert_eq!(h.refreshed(&row), Some(("Reviewer".into(), true)));
     assert_eq!(submissions(h.fake("claude-code")).len(), 1);
     assert_eq!(submissions(h.fake("codex")).len(), 1);
+    assert_eq!(beside(), untouched);
 }
 
 #[tokio::test(start_paused = true)]
@@ -184,7 +245,7 @@ async fn only_a_separate_stop_returns_a_todo_while_its_chat_changes_hands() {
     for separately in [false, true] {
         let h = Three::new("codex");
         let reviewer = h.agent("Reviewer", "claude-code", "REVIEWER");
-        let row = h.given_a_todo();
+        let row = h.given_a_todo(&h.f.chat);
         h.f.send("Check the receipts.").await;
         h.takes("codex").await;
         let id =
@@ -340,4 +401,37 @@ async fn a_home_chat_keeps_its_agents_defaults_only_while_they_hold_it() {
     let given = words(submissions(&h.claude).last().unwrap());
     assert!(given.contains("REVIEWER-DEFAULTS"), "{given}");
     assert!(!given.contains("BUILDER-DEFAULTS"), "{given}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_chat_started_for_an_agent_can_be_handed_over_but_not_only_switched() {
+    let h = Three::new("codex");
+    let builder = h.agent("Builder", "codex", "BUILDER");
+    let reviewer = h.agent("Reviewer", "claude-code", "REVIEWER");
+    h.sql(&format!(
+        "INSERT INTO chat_ticket_starts
+           (chat_id, ticket_id, agent_id, agent_name, request_id, generation)
+         VALUES ('{{chat}}', 'ticket', '{builder}', 'Builder', 'start', 'g')"
+    ));
+    h.says("codex", "Build the refund page.").await;
+
+    let switch =
+        h.f.host
+            .begin_handover(BeginHandover {
+                cancel_restart: None,
+                request_id: "switch".into(),
+                chat_id: h.f.chat.clone(),
+                to: HandoverTo {
+                    harness: Some("claude-code".into()),
+                    ..HandoverTo::default()
+                },
+                timing: HandoverTiming::Now,
+            })
+            .await;
+    assert!(switch.is_err(), "{switch:?}");
+    assert_eq!(h.f.core().open_chat_handover(&h.f.chat).unwrap(), None);
+
+    h.hands("handover", to(&reviewer, None), "claude-code")
+        .await;
+    assert_eq!(submissions(h.fake("claude-code")).len(), 1);
 }

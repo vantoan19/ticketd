@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use ticketd_chat_host::DeliveryEvidence;
 use ticketd_core::{ChatDispatch, ChatSubmissionIntent, HandoverPhase, Workspace};
 use ticketd_test_support::chat::SubmitReply;
 
@@ -216,6 +217,134 @@ async fn a_message_nobody_is_sending_becomes_unknown_so_the_person_can_act() {
     assert!(h.received().is_empty());
     assert_eq!(h.set_aside(&id).await.phase, HandoverPhase::SetAside);
     assert!(h.received().is_empty());
+}
+
+const DIES_IN: &str = "TICKETD_HANDOVER_RECEIPT_TEST_DIRECTORY";
+
+/// ticketd as the desktop runs it: what it has yet to save is journaled on disk.
+fn durable(path: &std::path::Path, source: &FakeAdapter, destination: &FakeAdapter) -> ChatHost {
+    let host = ChatHost::new(
+        opener(path),
+        vec![Arc::new(source.clone()), Arc::new(destination.clone())],
+    )
+    .unwrap();
+    address_as_the_desktop_does(&host);
+    host
+}
+
+/// The process that dies: it sends the message while it can write, hears that the
+/// destination has it while it cannot, and ends once the journal holds that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hear_of_the_delivery_then_exit() {
+    let Some(told) = std::env::var_os(DIES_IN) else {
+        return;
+    };
+    let (mut h, id) = Handoff::reviewing().await;
+    h.f.host.quit().await;
+    h.f.host = durable(&h.f.path, &h.f.fake, &h.to);
+    h.to.script_submit(SubmitReply::Timeout);
+    h.continue_with(&id, TEXT).await;
+    assert_eq!(h.row(&id).phase, HandoverPhase::Sending);
+    let submission = h.received().remove(0).submission;
+    let writer = busy(&h);
+    let turn = turn("turn-1");
+    for kind in [
+        EventKind::TurnStarted {
+            turn: turn.clone(),
+            origin: None,
+        },
+        EventKind::SubmissionEvidence {
+            submission,
+            evidence: DeliveryEvidence::Processing { turn },
+        },
+    ] {
+        assert!(h.to.emit(kind).await);
+    }
+    let journal = h.f.path.with_extension("sqlite3.chat-journal.sqlite3");
+    let journaled = || {
+        rusqlite::Connection::open_with_flags(&journal, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .and_then(|journal| {
+                journal.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM chat_pending_observations
+                     WHERE CAST(payload AS TEXT) LIKE '%submission_processing%')",
+                    [],
+                    |row| row.get::<_, bool>(0),
+                )
+            })
+            .unwrap_or(false)
+    };
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !journaled() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    // Read while the write lock is still held: only the journal has the receipt.
+    assert_eq!(h.row(&id).phase, HandoverPhase::Sending);
+    std::fs::write(told, format!("{}\n{}\n{id}", h.f.path.display(), h.f.chat)).unwrap();
+    drop(writer);
+    std::process::exit(23);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_receipt_only_the_journal_has_accepts_the_handoff_after_ticketd_dies() {
+    let dir = tempfile::tempdir().unwrap();
+    let told = dir.path().join("told");
+    let name = format!("{}::hear_of_the_delivery_then_exit", module_path!());
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name.split_once("::").unwrap().1])
+        .env(DIES_IN, &told)
+        .output()
+        .unwrap();
+    assert_eq!(
+        child.status.code(),
+        Some(23),
+        "{}\n{}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr),
+    );
+    let told = std::fs::read_to_string(told).unwrap();
+    let mut told = told.lines();
+    let path = std::path::PathBuf::from(told.next().unwrap());
+    let (chat, id) = (told.next().unwrap(), told.next().unwrap());
+    let core = || Workspace::open(&path).unwrap();
+    assert_eq!(
+        core().chat_handover(id).unwrap().phase,
+        HandoverPhase::Sending
+    );
+
+    let (source, destination) = (FakeAdapter::codex(), antigravity());
+    let host = durable(&path, &source, &destination);
+    host.attach(chat).await.unwrap();
+    host.check_handover(chat).await.unwrap();
+    let accepted = tokio::time::timeout(Duration::from_secs(30), async {
+        while core().chat_handover(id).unwrap().phase != HandoverPhase::Accepted {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(accepted.is_ok(), "{:?}", core().chat_handover(id));
+    settle(&host).await;
+
+    assert_eq!(core().chat(chat).unwrap().harness, "antigravity");
+    assert!(!host.live()[chat].held);
+    assert!(source.written().is_empty() && destination.written().is_empty());
+    let history = core().chat_snapshot(chat, 500).unwrap().items;
+    let messages: Vec<_> = history
+        .iter()
+        .filter_map(|item| match item {
+            ChatItem::Message(message) => Some(message),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(messages.iter().filter(|m| m.handover.is_some()).count(), 1);
+    assert_eq!(messages.iter().filter(|m| m.text == TEXT).count(), 1);
+    // The first process's Workspace outlives it, having ended without cleaning up.
+    // Windows keeps a file that is still open, so this host closes its own first.
+    host.quit().await;
+    drop(host);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
 #[tokio::test(start_paused = true)]

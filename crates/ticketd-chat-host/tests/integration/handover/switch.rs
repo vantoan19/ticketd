@@ -7,12 +7,12 @@ use ticketd_chat_host::{
     AppliesFrom, BackgroundTaskEnd, BackgroundTaskKind, BackgroundTaskOutcome,
     BackgroundTaskOutputDelta, BackgroundTaskStart, ChatHost, DeliveryEvidence, EventKind,
     HarnessSettings, NativeBackgroundTaskId, NativeItemId, NativeSessionId, NativeSubAgentId,
-    OpenRequest, SessionStart, Setting, SettingOption, SubAgentOutcome, SubAgentStart, Submission,
-    ToolStatus, TurnOutcome,
+    NoticeKind, OpenRequest, ProviderDetail, SessionStart, Setting, SettingOption, SubAgentOutcome,
+    SubAgentStart, Submission, ToolStatus, TurnOutcome,
 };
 use ticketd_core::{
-    BeginHandover, BriefEdit, ChatItem, ContinueHandover, HandoverPhase, HandoverTiming,
-    HandoverTo, NewChat,
+    BeginHandover, BriefEdit, ChatAttachmentContent, ChatItem, ContinueHandover, HandoverPhase,
+    HandoverTiming, HandoverTo, NewChat,
 };
 use ticketd_test_support::chat::{FakeAdapter, SubmitReply, Written};
 
@@ -470,6 +470,51 @@ async fn codex_to_claude_code_and_back_starts_fresh_with_only_the_reviewed_words
     }
 }
 
+/// The program switched to gets what a new Chat of its Harness gets, and nothing the
+/// source's session ran with. Only the permission differs: a handoff asks.
+#[tokio::test(start_paused = true)]
+async fn the_program_switched_to_is_opened_as_a_new_chat_of_its_harness_is() {
+    const HARNESSES: [&str; 3] = ["codex", "claude-code", "antigravity"];
+    let ran_with = EventKind::Notice {
+        turn: None,
+        kind: NoticeKind::EffectiveSettings,
+        message: String::new(),
+        detail: Some(ProviderDetail::new(
+            "settings",
+            r#"{"model":"source-model","effort":"high","permission":"full-access"}"#,
+        )),
+    };
+    for from in HARNESSES {
+        for to in HARNESSES.into_iter().filter(|to| *to != from) {
+            let h = Three::new(from);
+            h.f.send("Build the refund page.").await;
+            h.emit(from, ran_with.clone()).await;
+            h.works(from, "Built it.").await;
+            let id = h.begin("switch", to).await;
+            h.go_on(&id, "taken").await;
+            let new = Three::new(to);
+            new.f.send("Build the refund page.").await;
+
+            let switched = h.fake(to).opens().pop().unwrap();
+            let fresh = new.fake(to).opens().pop().unwrap();
+            let runs_with = |open: &OpenRequest| {
+                (
+                    open.session.clone(),
+                    open.settings.model.clone(),
+                    open.settings.effort.clone(),
+                    open.recorded_settings.clone(),
+                    open.codex_account.clone(),
+                    open.unattended.clone(),
+                    open.ticketd_cli.clone(),
+                    open.taken_over,
+                    open.isolate_memory,
+                )
+            };
+            assert_eq!(runs_with(&switched), runs_with(&fresh), "{from} to {to}");
+        }
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn every_direction_can_be_refused_and_then_accepted() {
     const HARNESSES: [(&str, &str, &str); 3] = [
@@ -601,4 +646,75 @@ async fn a_new_chat_starts_as_it_did_before_the_switch() {
     assert_eq!(opens.len(), 2);
     assert_eq!(opens[1].settings, opens[0].settings);
     assert_eq!(opens[1].codex_account, opens[0].codex_account);
+}
+
+/// A switch asked for while the Turn runs, with its own draft beside a queued message:
+/// neither the end of the Turn nor a restart sends or loses either, and Continue sends
+/// the draft once.
+#[tokio::test(start_paused = true)]
+async fn a_switchs_draft_waits_through_the_turn_and_a_restart_and_is_sent_once() {
+    let file = ChatAttachmentContent::from_data_url(
+        "notes.txt",
+        "data:text/plain;base64,c25hcHNob3Q=",
+        100,
+    )
+    .unwrap();
+    let mut h = Three::new("codex");
+    h.f.send("Build the refund page.").await;
+    h.takes("codex").await;
+    let id =
+        h.f.host
+            .begin_handover(BeginHandover {
+                cancel_restart: None,
+                request_id: "switch".into(),
+                chat_id: h.f.chat.clone(),
+                to: HandoverTo {
+                    harness: Some("claude-code".into()),
+                    ..HandoverTo::default()
+                },
+                timing: HandoverTiming::AfterTurn,
+            })
+            .await
+            .unwrap()
+            .id;
+    let mut core = h.f.core();
+    core.save_chat_handover_draft(&id, "Check duplicate charges.")
+        .unwrap();
+    core.add_chat_handover_draft_files(&id, std::slice::from_ref(&file))
+        .unwrap();
+    h.f.send("publish the branch").await;
+
+    h.ends("codex", 1).await;
+    let draft = core.chat_handover_draft(&id).unwrap();
+    h.restart();
+    settle(&h.f.host).await;
+
+    assert_eq!(h.phase(&id), HandoverPhase::Review);
+    assert_eq!(h.f.core().chat_handover_draft(&id).unwrap(), draft);
+    assert_eq!(h.f.queued(), ["publish the branch"]);
+    assert!(submissions(&h.claude).is_empty());
+
+    let review = h.f.core().chat_handover_review(&id).unwrap();
+    h.f.host
+        .continue_handover(ContinueHandover {
+            draft_revision: h.f.core().chat_handover(&id).unwrap().draft_revision,
+            handover_id: id.clone(),
+            request_id: "continue".into(),
+            text: "Check duplicate charges.".into(),
+            seen: review.parts,
+            ..ContinueHandover::default()
+        })
+        .await
+        .unwrap();
+    settle(&h.f.host).await;
+    h.works("claude-code", "Done.").await;
+    h.restart();
+    settle(&h.f.host).await;
+
+    let sent = submissions(&h.claude);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].text, "Check duplicate charges.");
+    assert_eq!(sent[0].attachments, [file]);
+    assert_eq!(submissions(&h.codex).len(), 1);
+    assert_eq!(h.f.queued(), ["publish the branch"]);
 }

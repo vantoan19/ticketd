@@ -821,3 +821,21 @@ fn a_service_change_is_finished_before_the_handover_and_told_only_if_it_is_cance
         );
     }
 }
+
+/// With the Agent who took over gone, nothing says they may have the reply.
+#[test]
+fn a_reply_is_withheld_when_nothing_says_who_may_read_it() {
+    let mut c = chat();
+    c.reviewer_may_ask_security();
+    let advice = c.builder_asks();
+    let reviewer = c.f.reviewer.clone();
+    c.security_answers(&advice, MARKER);
+    c.hand_over(&reviewer);
+    assert!(!withheld(&c.standings()), "{:?}", c.standings());
+
+    c.f.workspace.delete_automation_agent(&reviewer).unwrap();
+
+    assert!(withheld(&c.standings()), "{:?}", c.standings());
+    let builder = c.builder.clone();
+    assert!(!c.send(Some(&builder), "Where were you?").contains(MARKER));
+}

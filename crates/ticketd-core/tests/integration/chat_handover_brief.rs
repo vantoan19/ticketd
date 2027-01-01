@@ -6,8 +6,8 @@ use rusqlite::{Connection, params};
 use ticketd_core::{
     AgentChanges, AgentHarness, BackgroundTaskKind, BeginHandover, BriefEdit, BriefKind,
     BriefOmission, ChatObservation, ChatOwner, ChatSessionOrigin, ChatSubmissionIntent,
-    ChatToolState, ChatTurnState, ContinueHandover, HandoverBrief, HandoverTiming, HandoverTo,
-    MemoryScope, NewAgentMemory, NewChat, RunsWith, Workspace,
+    ChatToolState, ChatTurnState, ContinueHandover, Error, HandoverBrief, HandoverTiming,
+    HandoverTo, MemoryScope, NewAgentMemory, NewChat, RunsWith, Workspace,
 };
 
 struct Fixture {
@@ -1069,5 +1069,143 @@ fn what_was_left_out_or_reworded_at_a_handoff_never_comes_back() {
     assert!(
         carried.contains("Take the retry path"),
         "later words are carried"
+    );
+}
+
+#[test]
+fn a_memory_forgotten_before_or_during_the_review_goes_nowhere() {
+    let mut f = fixture();
+    let reviewer = f.agent("Reviewer");
+    let mut remember = |text: &str| {
+        f.workspace
+            .save_agent_memory(
+                &reviewer,
+                NewAgentMemory {
+                    text: text.into(),
+                    scope: MemoryScope::AllProjects,
+                    source: None,
+                },
+            )
+            .unwrap()
+            .id
+    };
+    let before = remember("BEFORE-MARKER about the retry path");
+    let during = remember("DURING-MARKER about the retry path");
+    f.workspace.forget_agent_memory(&before).unwrap();
+    f.said("Check the retry path", "Fine.");
+    let id = f.handover_to(&reviewer);
+    f.database()
+        .execute(
+            "UPDATE chat_handovers SET released_at = '2027-01-01T00:00:00Z',
+                 phase = 'review' WHERE id = ?1",
+            params![id],
+        )
+        .unwrap();
+    let saved = f
+        .workspace
+        .save_chat_handover_draft(&id, "Take the retry path")
+        .unwrap();
+    let read = f.workspace.chat_handover_review(&id).unwrap();
+    assert!(!format!("{read:?}").contains("BEFORE-MARKER"));
+    assert!(format!("{read:?}").contains("DURING-MARKER"));
+
+    f.workspace.forget_agent_memory(&during).unwrap();
+    let request = |seen| ContinueHandover {
+        handover_id: id.clone(),
+        request_id: "continue".into(),
+        text: "Take the retry path".into(),
+        draft_revision: saved.draft_revision,
+        seen,
+        ..ContinueHandover::default()
+    };
+    // What was read is no longer what would be sent.
+    let refused = f.workspace.claim_chat_handover(&request(read.parts));
+    assert!(
+        matches!(refused, Err(Error::HandoverChanged { .. })),
+        "{refused:?}"
+    );
+    let again = f.workspace.chat_handover_review(&id).unwrap();
+    let message = f
+        .workspace
+        .claim_chat_handover(&request(again.parts))
+        .unwrap()
+        .message_id
+        .unwrap();
+    let sent = format!(
+        "{:?}",
+        f.workspace.address_chat_input(&f.chat, &message).unwrap()
+    );
+    assert!(sent.contains("Check the retry path"), "{sent}");
+    for marker in ["BEFORE-MARKER", "DURING-MARKER"] {
+        assert!(!sent.contains(marker), "{sent}");
+    }
+}
+
+#[test]
+fn a_file_left_out_is_neither_named_nor_copied_for_the_destination() {
+    let mut f = fixture();
+    f.said("Fix the double charge", "Looking.");
+    let small = f.said("Read the notes", "Read.");
+    let large = f.said("Read the trace", "Read it.");
+    f.said("Do not publish", "Understood.");
+    f.database()
+        .execute(
+            "INSERT INTO chat_attachments (id, message_id, position, name, media_type, bytes)
+             VALUES ('small', ?1, 0, 'notes.txt', 'text/plain', CAST('SMALL-BYTES' AS BLOB)),
+                    ('large', ?2, 0, 'trace.log', 'text/plain', zeroblob(20 * 1024 * 1024))",
+            [&small, &large],
+        )
+        .unwrap();
+    let reviewer = f.agent("Reviewer");
+    let id = f.handover_to(&reviewer);
+    let brief = f.brief(&id);
+    for section in &brief.sections {
+        if !section.attachments.is_empty() {
+            f.edit(
+                &id,
+                BriefEdit::Remove {
+                    id: section.id.clone(),
+                },
+            );
+        }
+    }
+    f.database()
+        .execute(
+            "UPDATE chat_handovers SET released_at = '2027-01-01T00:00:00Z',
+                 phase = 'review' WHERE id = ?1",
+            params![id],
+        )
+        .unwrap();
+    let saved = f
+        .workspace
+        .save_chat_handover_draft(&id, "Check duplicate charges.")
+        .unwrap();
+    let seen = f.workspace.chat_handover_review(&id).unwrap().parts;
+    let message = f
+        .workspace
+        .claim_chat_handover(&ContinueHandover {
+            handover_id: id.clone(),
+            request_id: "continue".into(),
+            text: "Check duplicate charges.".into(),
+            draft_revision: saved.draft_revision,
+            seen,
+            ..ContinueHandover::default()
+        })
+        .unwrap()
+        .message_id
+        .unwrap();
+    let sent = format!(
+        "{:?}",
+        f.workspace.address_chat_input(&f.chat, &message).unwrap()
+    );
+    assert!(sent.contains("Fix the double charge"), "{sent}");
+    for left in ["notes.txt", "trace.log", "SMALL-BYTES"] {
+        assert!(!sent.contains(left), "{left}: {sent}");
+    }
+    assert!(
+        f.workspace
+            .chat_message_attachment_contents(&f.chat, &message)
+            .unwrap()
+            .is_empty()
     );
 }

@@ -216,6 +216,24 @@ async fn what_is_listed_is_what_the_calls_answer_and_the_agent_before_gets_nothi
         .await;
     registry.set_hidden_from_agents(&hidden, true).unwrap();
 
+    // Each readable terminal shows words that only its output has.
+    for terminal in &readable {
+        #[cfg(unix)]
+        let print: &[u8] = b"printf 'SHOWN-%s\\n' 'IN-TERMINAL'\n";
+        #[cfg(windows)]
+        let print: &[u8] = b"echo SHOWN-^I^N-^T^E^R^M^I^N^A^L\r\n";
+        registry.write(terminal, print).unwrap();
+        until("the terminal printed", || {
+            registry
+                .read_output_paged(terminal, None, None)
+                .unwrap()
+                .lines
+                .join("\n")
+                .contains("SHOWN-IN-TERMINAL")
+        })
+        .await;
+    }
+
     let broker = Arc::new(ReadBroker::new(
         Arc::clone(&f.open),
         CHOICES.map(|(id, ..)| answering(id)).into_iter().collect(),
@@ -352,6 +370,14 @@ async fn what_is_listed_is_what_the_calls_answer_and_the_agent_before_gets_nothi
             && workspace.chat(&chat).unwrap().active_turn.is_some()
     })
     .await;
+
+    // Nothing shown in a terminal went along, and neither did the Plan left out, which
+    // stays linked to the Chat.
+    let sent = format!("{:?}", to.written());
+    assert!(!sent.contains("SHOWN-IN-TERMINAL"), "{sent}");
+    assert!(!sent.contains("Safer checkout"), "{sent}");
+    let links = (f.open)().unwrap().chat(&chat).unwrap().links;
+    assert!(links.iter().any(|link| link.id == f.plan), "{links:?}");
 
     // The Agent that arrived is answered as the list said, the left-out Plan's too.
     let after = host
