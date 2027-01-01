@@ -908,6 +908,16 @@
 .board-card-top:has(.board-card-own) {
   flex-wrap: nowrap;
 }
+/* The name can continue under its reference when the type and Agent are present. */
+.board-card-container:has(> .board-card-type)
+  .board-card-top:has(.board-card-own) {
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+.board-card-container:has(> .board-card-type) .board-card-own {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 
 /* A Project's own column names: a long one shortens; count and buttons stay. */
 .ticket-board[data-own-statuses] .board-column-header h2 {

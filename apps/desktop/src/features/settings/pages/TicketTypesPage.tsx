@@ -397,8 +397,13 @@ export function TicketTypesPage({
                             </span>
                           </Tooltip>
                         )}
-                        {counts.value &&
-                          countLabel(counts.value.ticket_types[type.id] ?? 0)}
+                        {counts.value && (
+                          <span className="text-muted-foreground">
+                            {countLabel(
+                              counts.value.ticket_types[type.id] ?? 0,
+                            )}
+                          </span>
+                        )}
                       </span>
                     }
                     openLabel={`Open ${type.name}`}
