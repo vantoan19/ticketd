@@ -738,12 +738,14 @@
 .canvas-panel input[type="search"] {
   flex: none;
   width: 100%;
+  height: 33px;
   padding: 7px 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--background);
   color: inherit;
   font: inherit;
+  line-height: var(--text-row-line);
 }
 .canvas-panel input:focus-visible,
 .design-results button:focus-visible {
@@ -760,6 +762,7 @@
 .design-results button {
   width: 100%;
   padding: 8px 9px;
+  line-height: var(--text-row-line);
   border-radius: var(--radius-segment);
   text-align: left;
 }
