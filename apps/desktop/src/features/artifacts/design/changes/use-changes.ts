@@ -30,20 +30,19 @@ const sentComments = (requests: DesignRequest[], versionId: string) =>
     .filter((each) => each.result?.version_id === versionId)
     .flatMap((each) => each.comments);
 
-/** A later request ended with nothing new: what this version did has been said. */
+/**
+ * A later request ended with nothing new, so what this version did has been said:
+ * one sent after the request that made it, or one that looked at it.
+ */
 function overtaken(requests: DesignRequest[], versionId: string) {
   const ids = requests.map((each) => each.result?.version_id);
   const made = ids.lastIndexOf(versionId);
-  return (
-    made >= 0 &&
-    requests
-      .slice(made + 1)
-      .some(
-        ({ state, result }) =>
-          state === "stopped" ||
-          state === "unanswered" ||
-          (state === "answered" && result?.number == null),
-      )
+  return requests.some(
+    ({ state, result, version_id }, at) =>
+      (version_id === versionId || (made >= 0 && at > made)) &&
+      (state === "stopped" ||
+        state === "unanswered" ||
+        (state === "answered" && result?.number == null)),
   );
 }
 
