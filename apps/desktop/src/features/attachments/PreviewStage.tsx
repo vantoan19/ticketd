@@ -16,7 +16,6 @@ import { storageName } from "@/features/sync/storage-name";
 import { useSyncStatus } from "@/features/sync/sync-status";
 import {
   attachments,
-  type Attachment,
   type HtmlPreviewArchiveFallback,
 } from "@/lib/api/attachments";
 import { syncApi } from "@/lib/sync-api";
