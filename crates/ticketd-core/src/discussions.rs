@@ -1232,7 +1232,7 @@ impl Workspace {
                     "SELECT {COLUMNS} FROM discussions d
                      WHERE d.source_kind = ?1 AND d.source_id = ?2
                        AND (?3 OR d.resolved_at IS NULL)
-                     ORDER BY d.created_at, d.id LIMIT ?4 OFFSET ?5"
+                     ORDER BY d.created_at, d.rowid LIMIT ?4 OFFSET ?5"
                 ))?;
                 statement
                     .query_map(

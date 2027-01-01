@@ -50,6 +50,8 @@ pub(crate) enum DesignPicture {
     Unsupported,
     // Its page never answered twice, so ticketd does not run it by itself.
     Stuck,
+    // The version holds its page, but the File cannot be read on this computer.
+    Absent,
 }
 
 const PNG_URL: &str = "data:image/png;base64,";
@@ -591,11 +593,11 @@ async fn take(
         blocking(move || session.read(&file).map(drop)).await
     };
     if !matches!(readable, Ok(Ok(()))) {
-        // A page the version does not hold was removed; any other trouble can pass.
+        // A page the version does not hold was removed; one it holds may come back.
         let held = session.holds(&job.destination.file);
         previews.close(&versions.remove(at).1.token);
         return Ok(if held {
-            DesignPicture::Later
+            DesignPicture::Absent
         } else {
             DesignPicture::Unavailable
         });

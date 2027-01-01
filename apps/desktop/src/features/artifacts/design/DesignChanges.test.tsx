@@ -233,7 +233,13 @@ describe("what a new version changed", () => {
     expect(before.hasAttribute("data-shown")).toBe(false);
     fireEvent.click(screen.getByRole("radio", { name: "Before" }));
     expect(before.hasAttribute("data-shown")).toBe(true);
+    // The version shown stands beside the screen's name.
+    const name = document.querySelector<HTMLElement>(
+      '[data-screen="payment"] .design-screen-name',
+    )!;
+    within(name).getByText(`v${changes.base_number}`);
     fireEvent.click(screen.getByRole("radio", { name: "Now" }));
+    expect(within(name).queryByText(`v${changes.base_number}`)).toBeNull();
     expect(screen.getByLabelText("Payment, before")).toBe(before);
     expect(before.hasAttribute("data-shown")).toBe(false);
   });
@@ -308,7 +314,9 @@ describe("what a new version changed", () => {
     open();
     const said = await line(changes.note);
     within(said as HTMLElement).getByText("Comparing…");
-    expect(screen.queryByRole("button", { name: /screens|^Show/ })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /^\d+ screens|^Show/ }),
+    ).toBeNull();
     drawn = true;
     await screen.findByRole("button", { name: "2 screens" }, { timeout: 5000 });
     expect(screen.queryByText("Comparing…")).toBeNull();
@@ -322,20 +330,39 @@ describe("what a new version changed", () => {
       if (command === "design_changes")
         return { ...changes, changed: [], maybe: ["bag", "payment"] };
       if (command === "design_picture") {
-        const { width, screen: id } = payload as {
-          width: number;
+        const { versionId, screen: id } = payload as {
+          versionId: string;
           screen: string;
         };
-        // The width the comparison asks for.
-        if (width === 400) asked.push(id);
+        // Only the comparison asks for pictures of the version before.
+        if (versionId === "v1") asked.push(id);
         return { status: "ready", url: "data:image/png;base64,AAAA" };
       }
       if (command === "design_requests")
         return {
           requests: [
             {
+              request_id: "r1",
+              chat_id: "chat",
+              message_id: "m1",
+              version_id: "v1",
+              state: "answered",
+              paused: false,
               result: { version_id: "v2", number: 2 },
-              comments: [{ discussion_id: "one" }],
+              waiting_version: null,
+              comments: [
+                {
+                  discussion_id: "one",
+                  reply_entry_id: null,
+                  general: false,
+                },
+              ],
+              ask: false,
+              answered_by: "codex",
+              harness: "codex",
+              agent_id: null,
+              note: null,
+              changed: [],
             },
           ],
           maker: null,
@@ -496,7 +523,7 @@ describe("what a new version changed", () => {
         result: { version_id: "v2", number: 2 },
         waiting_version: null,
         comments: [
-          { discussion_id: "one", reply_entry_id: "e", general: true },
+          { discussion_id: "moved", reply_entry_id: "e", general: true },
         ],
         ask: false,
         answered_by: "Codex",
@@ -530,7 +557,7 @@ describe("what a new version changed", () => {
         height: 10,
       },
     });
-    open(marks([pinned("one", 1, "Pay button"), pinned("two", 2, "Gone")]));
+    open(marks([pinned("moved", 1, "Pay button"), pinned("lost", 2, "Gone")]));
     await answer(
       () => document.querySelector("iframe.design-probe"),
       "elements",
@@ -559,13 +586,13 @@ describe("what a new version changed", () => {
     backend();
     const showOriginal = vi.fn<(id: string) => void>();
     const gone = {
-      id: "one",
+      id: "stayed",
       number: 1,
       count: 1,
       current: false,
       versionNumber: 1,
-      ids: ["one"],
-      items: [{ id: "one", words: "What about four digits?" }],
+      ids: ["stayed"],
+      items: [{ id: "stayed", words: "What about four digits?" }],
       locator: {
         kind: "design" as const,
         screen: "payment",
@@ -595,7 +622,7 @@ describe("what a new version changed", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "View on v1" }));
 
-    expect(showOriginal).toHaveBeenCalledWith("one");
+    expect(showOriginal).toHaveBeenCalledWith("stayed");
     await waitFor(() =>
       expect(screen.queryByText("One comment stayed behind")).toBeNull(),
     );

@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesignBoard } from "./canvas/DesignBoard";
+import { PicturePaneContext } from "./canvas/picture-pane";
 import { lastDesignPlace } from "../last-place";
 import { DesignViewer } from "./DesignViewer";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
@@ -112,6 +113,12 @@ describe("a Design on its canvas", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it("opens on the screen of a list that has only one", async () => {
+    backend({ ...design, screens: design.screens.slice(0, 1), states: [] });
+    render(viewer());
+    await waitFor(() => expect(openScreens()).toEqual(["Bag"]));
   });
 
   it("shows the ordinary preview and opens nothing without a usable list", async () => {
@@ -297,6 +304,7 @@ describe("a Design on its canvas", () => {
   it.each([
     ["unavailable", "No picture of this screen."],
     ["stuck", "This page stopped responding. Play still runs it."],
+    ["absent", "Not available on this computer"],
   ])(
     "says of a screen that is %s so, and starts no page by itself",
     async (status, sentence) => {
@@ -433,6 +441,14 @@ const paged = {
   notes: [
     { id: "n", text: "Test with <b>five</b> shoppers.", page: "trouble" },
   ],
+};
+/** Two screens of one page, one leading to the other. */
+const flowing = {
+  screens: [placed("Bag", "shop"), placed("Declined", "shop")],
+  states: [],
+  flows: [{ id: "f", title: "Fail", steps: ["Bag", "Declined"] }],
+  pages: [{ id: "shop", title: "Shop" }],
+  notes: [],
 };
 const stood = () =>
   [...document.querySelectorAll("[data-screen]")].map((each) =>
@@ -587,6 +603,27 @@ describe("a Design with pages", () => {
     );
     screen.getByRole("searchbox");
     expect(screen.queryByRole("region", { name: "Refused" })).toBeNull();
+  });
+});
+
+describe("the preview beside the library", () => {
+  beforeEach(room);
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("draws where the screens lead", async () => {
+    backend(flowing);
+    render(
+      <PicturePaneContext.Provider value={{ open: () => {} }}>
+        {viewer()}
+      </PicturePaneContext.Provider>,
+    );
+
+    await waitFor(() =>
+      expect(document.querySelector("[data-arrow]")).not.toBeNull(),
+    );
   });
 });
 

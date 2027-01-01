@@ -47,10 +47,13 @@ function useHere(viewer: Element | null) {
 const typed = new Map<string, string>();
 
 export function CommentField({
+  tight,
   inChat,
   comments,
   viewer,
 }: {
+  /** A narrow canvas has no room to name the screen in the hint. */
+  tight: boolean;
   /** The canvas the field belongs to, wherever it stands. */
   viewer: Element | null;
   /** The comments wait in the Chat's box, so there is no second field here. */
@@ -178,7 +181,9 @@ export function CommentField({
                   : asked
                     ? `Answer ${asked.asked_by}, or ask for something else…`
                     : at
-                      ? `Click a part to comment, or ask about ${at}…`
+                      ? tight
+                        ? "Click a part, or ask…"
+                        : `Click a part to comment, or ask about ${at}…`
                       : "Ask for a change or a new screen…"
           }
           value={words}

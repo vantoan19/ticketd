@@ -5,14 +5,20 @@
 import type { PlacedTitle, Rect } from "./arrange";
 
 export type View = { x: number; y: number; z: number };
-export type Size = { width: number; height: number };
+export type Size = {
+  width: number;
+  height: number;
+  /** Beside a Chat the Chat's box takes the words, so only a line stands here. */
+  besideChat?: boolean;
+  /** With the conversation open the field stands at its end. */
+  talking?: boolean;
+};
 type Point = { x: number; y: number };
 
 export const MIN_ZOOM = 0.02;
 export const MAX_ZOOM = 4;
 /** Below this width the field at the bottom takes two lines. */
-const TIGHT = 760;
-const SLIM = 520;
+export const TIGHT = 760;
 /** How far a screen's edge stays inside the window while you move. */
 const KEPT = 120;
 const BOTTOM = 80;
@@ -32,9 +38,11 @@ const clamp = (low: number, high: number, value: number) =>
 type Beside = { left?: number | undefined; right?: number | undefined };
 
 const padding = (size: Size) =>
-  size.width < SLIM
+  size.besideChat
     ? { x: 20, top: 44, bottom: 72 }
-    : { x: 40, top: 40, bottom: size.width < TIGHT ? 144 : 108 };
+    : size.talking
+      ? { x: 40, top: 44, bottom: 76 }
+      : { x: 40, top: 40, bottom: size.width < TIGHT ? 144 : 108 };
 
 /**
  * The view that shows a rectangle in the room the field at the bottom leaves
