@@ -4,11 +4,12 @@
 #![allow(clippy::panic, clippy::unwrap_used)] // Test setup and assertions.
 
 use ticketd_core::{
-    DesignTalkBody, DesignTalkEntry, DesignTalkFilter, DesignTalkMessage, DesignTalkPage,
-    DesignTalkQuery, FileLocator,
+    DesignCommand, DesignTalkBody, DesignTalkEntry, DesignTalkFilter, DesignTalkMessage, DesignTalkPage,
+    DesignTalkQuery, FileLocator, Workspace,
 };
 
 use super::design_messages::{Sent, sent};
+use super::sync_files::{export_all, import_all};
 use ticketd_core::ChatTurnState;
 
 impl Sent {
@@ -171,4 +172,42 @@ fn older_entries_are_read_a_page_at_a_time_and_a_trashed_chat_keeps_its_words() 
     };
     assert!(message.trashed);
     assert_eq!(message.answer.as_ref().unwrap().text, None);
+}
+
+#[test]
+fn another_computer_without_the_chat_reads_each_version_its_note_and_the_synced_comments() {
+    let mut sent = sent();
+    let opened = sent.open("1");
+    std::fs::write(opened.folder.join("bag.html"), "<p>bigger</p>").unwrap();
+    let design = sent.design.id.clone();
+    sent.command(
+        "1",
+        DesignCommand::Save {
+            design,
+            note: Some("A bigger total".into()),
+            request_id: "save-1".into(),
+        },
+    )
+    .unwrap();
+    sent.say_and_end("1", "It is bigger now.", ChatTurnState::Completed);
+    sent.note("A first note");
+    let there = tempfile::tempdir().unwrap();
+    let mut other = Workspace::open(there.path().join("workspace.sqlite3")).unwrap();
+    import_all(&mut other, &export_all(&sent.desk.workspace));
+
+    let query = DesignTalkQuery {
+        artifact_id: sent.design.id.clone(),
+        ..DesignTalkQuery::default()
+    };
+    let page = other.design_conversation(&query).unwrap();
+
+    let here = sent.talk(query);
+    assert_eq!(page.chapters, here.chapters);
+    assert_eq!(page.chapters.len(), 2);
+    assert_eq!(page.chapters[1].note.as_deref(), Some("A bigger total"));
+    // No Chat is there, so no message: what synced stands on its own.
+    assert_eq!(messages(&page.entries), []);
+    let mut said = comments(&page.entries);
+    said.sort_unstable();
+    assert_eq!(said, ["A first note", "Make the total bigger"]);
 }

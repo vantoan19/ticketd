@@ -13,7 +13,7 @@ fn workspace(directory: &tempfile::TempDir, name: &str) -> Workspace {
 
 /// Every sync file of a Workspace, as (path, text), in a stable order.
 #[allow(clippy::unwrap_used)] // Test setup; a failure here fails the test.
-fn export_all(workspace: &Workspace) -> Vec<(String, String)> {
+pub(crate) fn export_all(workspace: &Workspace) -> Vec<(String, String)> {
     let mut files = Vec::new();
     for kind in SyncKind::ALL {
         for id in workspace.sync_record_ids(kind).unwrap() {
@@ -26,7 +26,7 @@ fn export_all(workspace: &Workspace) -> Vec<(String, String)> {
 
 /// Applies files in the given order, then once more for records whose targets arrived later.
 #[allow(clippy::unwrap_used)] // Test setup; a failure here fails the test.
-fn import_all(workspace: &mut Workspace, files: &[(String, String)]) {
+pub(crate) fn import_all(workspace: &mut Workspace, files: &[(String, String)]) {
     for round in 0..2 {
         let mut missing = Vec::new();
         for (path, text) in files {
