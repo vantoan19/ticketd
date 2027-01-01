@@ -55,6 +55,27 @@ function Item({
   );
 }
 
+function choiceWords(
+  choices: NonNullable<HandoverAccess["services"]>[number]["choices"],
+) {
+  const checks = (Object.keys(ACTION) as (keyof typeof ACTION)[]).flatMap(
+    (kind) => {
+      const choice = choices[kind];
+      return choice ? [{ kind, choice }] : [];
+    },
+  );
+  const first = checks[0]?.choice;
+  if (
+    first &&
+    first !== "mixed" &&
+    checks.every(({ choice }) => choice === first)
+  )
+    return CHOICE[first];
+  return checks
+    .map(({ kind, choice }) => `${ACTION[kind]}: ${CHOICE[choice]}`)
+    .join(" · ");
+}
+
 /** Access metadata is distinct from the excerpts in the actual message. */
 export function AccessDetails({
   access,
@@ -123,10 +144,7 @@ export function AccessDetails({
             detail={[
               state === "signed_out" && "Signed out",
               state === "unavailable" && "Unavailable",
-              ...Object.entries(ACTION).flatMap(([kind, label]) => {
-                const choice = choices[kind as keyof typeof ACTION];
-                return choice ? [`${label}: ${CHOICE[choice]}`] : [];
-              }),
+              choiceWords(choices),
             ]
               .filter(Boolean)
               .join(" · ")}
