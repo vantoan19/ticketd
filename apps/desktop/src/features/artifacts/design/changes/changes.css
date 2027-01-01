@@ -99,8 +99,11 @@
   min-height: 44px;
   padding-right: 8px;
 }
+.design-line > p + span:has(> [data-compare]) {
+  gap: 2px;
+}
 .design-line [data-compare] {
-  margin-right: 4px;
+  margin-inline-end: 4px;
 }
 .design-line .ui-button[data-size="compact"] {
   padding-inline: 8px;

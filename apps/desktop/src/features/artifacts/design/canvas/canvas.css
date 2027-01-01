@@ -914,6 +914,16 @@
 .artifacts-viewer > .ui-pane-header[data-leading]:has(.design-path) {
   padding-inline-start: 16px;
 }
+.artifacts-viewer
+  > .ui-pane-header:has(.design-path)
+  > .ui-return-crumb
+  > .ui-button {
+  gap: 6px;
+  padding-inline: 8px;
+  font-size: var(--text-row);
+  font-weight: 500;
+  line-height: var(--text-row-line);
+}
 @container artifact-main (width < 600px) {
   .artifacts-viewer > .ui-pane-header[data-leading]:has(.design-path) {
     padding-inline-start: 12px;
