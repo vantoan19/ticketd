@@ -64,7 +64,17 @@ import {
 import { EffortSlider, type EffortStop } from "@/features/chats/EffortSlider";
 import { FullAccessConfirm } from "@/features/chats/FullAccessConfirm";
 import { HarnessMark } from "@/features/chats/HarnessMark";
-import { useHarnessTarget } from "@/features/chats/harness-store";
+import {
+  useHarnessOptions,
+  useHarnessTarget,
+} from "@/features/chats/harness-store";
+import type { HandoverParty } from "@/features/chats/handover/party";
+import {
+  useHandoverChoices,
+  useHandoverPick,
+  type HandoverPick,
+  type HandoverSettings,
+} from "@/features/chats/handover/use-handover";
 import { useCompactChatPicker } from "@/features/chats/compact-picker";
 import {
   effortsOf,
@@ -278,6 +288,7 @@ export function HarnessPicker({
   refreshing = false,
   usageSummary,
   onViewUsage,
+  switching,
 }: {
   /** Whether Cmd/Ctrl+Shift+M may open this picker. */
   shortcutActive?: boolean | undefined;
@@ -335,6 +346,16 @@ export function HarnessPicker({
   usageSummary?: PickerUsageSummary | null | undefined;
   /** Opens the UsageDialog from the footer `Usage ›` link. */
   onViewUsage?: (() => void) | undefined;
+  /** An open Chat's way to another Harness, whose models start a switch. */
+  switching?:
+    | {
+        /** Why that Harness cannot take this Chat, if it cannot. */
+        blocked: (harnessId: string) => string | undefined;
+        /** The Chat's own Harness, while somebody else is picked: going back is no switch. */
+        stays?: string | undefined;
+        onPick: (harnessId: string, modelId: string) => void;
+      }
+    | undefined;
 }) {
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState(false);
@@ -347,6 +368,7 @@ export function HarnessPicker({
   const waitingModels = useWaitingDelay(Boolean(loading), harnessId);
   const { homeAgent, discussion } = useAgentChat();
   const side = locked || homeAgent ? "top" : "bottom";
+  const rail = !locked || Boolean(switching);
   // New Chat hides its own copy of a harness's notice while the popover shows it.
   useEffect(() => onOpenChange?.(open), [open, onOpenChange]);
   const [viewed, setViewed] = useState(harnessId);
@@ -419,10 +441,10 @@ export function HarnessPicker({
     .filter(Boolean)
     .join(", ");
   const heldWords = [modelLabel, effortLabel].filter(Boolean).join(" · ");
-  // A Chat keeps its harness: no rail when locked (STATIC-14).
-  const tabs = locked
-    ? harnesses.filter((item) => item.id === harnessId)
-    : harnesses;
+  // A Chat keeps its harness: no rail when locked and unable to switch (STATIC-14).
+  const tabs = rail
+    ? harnesses
+    : harnesses.filter((item) => item.id === harnessId);
   const tab = tabs.find((item) => item.id === viewed) ?? harness;
   const choose = (id: string) => {
     setViewed(id);
@@ -439,7 +461,21 @@ export function HarnessPicker({
   const searchDisabled = showingNotice || loading;
   const trimmedQuery = query.trim();
   const searching = trimmedQuery !== "";
-  const { rows, more, total } = shortList(models, shown?.id ?? null, all);
+  // Another Harness's models, seen from an open Chat: none of them is chosen yet.
+  const other = switching && viewed !== harnessId ? viewed : null;
+  const otherCatalog = useHarnessOptions(other ?? undefined, undefined, {
+    enabled: open,
+  });
+  const otherBlocked = other ? switching?.blocked(other) : undefined;
+  const listed = other ? (otherCatalog?.options?.models ?? []) : models;
+  const listLoading = other
+    ? !otherCatalog?.options && !otherCatalog?.error
+    : loading;
+  const { rows, more, total } = shortList(
+    listed,
+    other ? null : (shown?.id ?? null),
+    all,
+  );
 
   const shownId = shown?.id ?? null;
   const searchHits: SearchHit[] = [];
@@ -557,7 +593,12 @@ export function HarnessPicker({
     }
   };
 
-  const footerNote = reason ?? note ?? null;
+  const footerNote = other
+    ? (otherBlocked ??
+      (other === switching?.stays
+        ? null
+        : `Switches to ${tab?.name ?? "it"} with your next message.`))
+    : (reason ?? note ?? null);
   const formattedVersion = catalogVersion
     ? `v${catalogVersion.replace(/^v/, "")}`
     : null;
@@ -721,9 +762,9 @@ export function HarnessPicker({
           collisionPadding: 8,
         })}
         variant="form-footer"
-        className={locked ? "w-80" : "w-95"}
+        className={rail ? "w-95" : "w-80"}
         data-agent-picker={homeAgent || discussion ? "" : undefined}
-        data-chat-harness-picker={locked ? undefined : ""}
+        data-chat-harness-picker={rail ? "" : undefined}
         data-compact-harness-picker={compact ? "" : undefined}
         aria-label="Harness and model"
         onOpenAutoFocus={(event) => {
@@ -741,7 +782,7 @@ export function HarnessPicker({
           inputRef.current?.focus();
         }}
       >
-        <div className="chat-picker" data-switch={locked ? undefined : ""}>
+        <div className="chat-picker" data-switch={rail ? "" : undefined}>
           <div className="chat-picker-search">
             <Search
               size={14}
@@ -792,7 +833,7 @@ export function HarnessPicker({
           </div>
 
           <div className="chat-picker-split">
-            {!locked && (
+            {rail && (
               <div
                 ref={tabList}
                 className="chat-picker-rail"
@@ -867,7 +908,7 @@ export function HarnessPicker({
             <div
               ref={body}
               className="chat-picker-body"
-              {...(!locked && {
+              {...(rail && {
                 role: "tabpanel",
                 id: panelId,
                 "aria-labelledby": tab ? tabId(tab.id) : undefined,
@@ -875,7 +916,7 @@ export function HarnessPicker({
             >
               {noticeContent ? (
                 noticeContent
-              ) : loading ? (
+              ) : listLoading ? (
                 <div
                   className="chat-picker-skeleton-pane"
                   role="status"
@@ -961,11 +1002,15 @@ export function HarnessPicker({
                   <RadioGroup.Root
                     className="chat-picker-model-list"
                     aria-label="Models"
-                    value={shown?.id ?? OWN}
-                    onValueChange={onModel}
-                    disabled={!changeable}
+                    value={other ? "" : (shown?.id ?? OWN)}
+                    onValueChange={(id) => {
+                      if (!other) return onModel(id);
+                      switching?.onPick(other, id);
+                      setOpen(false);
+                    }}
+                    disabled={other ? Boolean(otherBlocked) : !changeable}
                   >
-                    {models.length === 0 ? (
+                    {listed.length === 0 ? (
                       <RadioGroup.Item
                         value={OWN}
                         className="chat-picker-model"
@@ -997,7 +1042,7 @@ export function HarnessPicker({
                               className="chat-picker-model-check"
                               data-push={row.tagged ? undefined : ""}
                             >
-                              {option.id === shown?.id ? (
+                              {!other && option.id === shown?.id ? (
                                 <Check size={14} aria-hidden="true" />
                               ) : null}
                             </span>
@@ -1006,7 +1051,7 @@ export function HarnessPicker({
                       })
                     )}
                   </RadioGroup.Root>
-                  {models.length === 0 && (
+                  {listed.length === 0 && (
                     <p className="chat-picker-empty-note">
                       {empty ?? `${harness?.name ?? "It"} chooses its model.`}
                     </p>
@@ -1032,7 +1077,7 @@ export function HarnessPicker({
               )}
             </div>
           </div>
-          {!showingNotice && (
+          {!showingNotice && !other && (
             <EffortSlider
               stops={effortStops}
               value={effortId ?? OWN}
@@ -1352,6 +1397,40 @@ type ComposerControlsProps = {
   shortcutActive?: boolean | undefined;
 };
 
+/** The order New Chat lists the Harnesses in. */
+const RAIL = ["claude-code", "codex", "antigravity"];
+const inRailOrder = <T extends { id: string }>(harnesses: T[]) =>
+  harnesses.sort((a, b) => RAIL.indexOf(a.id) - RAIL.indexOf(b.id));
+
+/**
+ * The other Harnesses this Chat can switch to. An Automation's Chat keeps the one it
+ * was set up with, so it has none.
+ */
+function useSwitching(chat: ChatState) {
+  const choices = useHandoverChoices(
+    chat.id,
+    true,
+    `${chat.harness.id} ${chat.handover?.id ?? ""}`,
+  );
+  const { choose } = useHandoverPick(chat.id);
+  const from = choices?.from;
+  const others = (choices?.harnesses ?? []).filter(
+    (one) => one.blocker?.code !== "automation",
+  );
+  if (!from || others.length === 0) return undefined;
+  const find = (harnessId: string) =>
+    others.find((one) => one.to.harness.id === harnessId);
+  return {
+    from,
+    harnesses: others.map((one) => one.to.harness),
+    blocked: (harnessId: string) => find(harnessId)?.blocker?.sentence,
+    onPick: (harnessId: string, modelId: string) => {
+      const other = find(harnessId);
+      if (other) choose(other.to, from, { model: modelId });
+    },
+  };
+}
+
 function ComposerControlsBody({
   chat,
   onChange,
@@ -1387,12 +1466,18 @@ function ComposerControlsBody({
   const changeable = Boolean(model?.changeable || effort?.changeable);
   const permissionId = permission ? shownOf(permission) : null;
   const starting = `${chat.harness.name} lists its models once the Chat's session starts.`;
+  const switching = useSwitching(chat);
   return (
     <div className="chat-controls" role="group" aria-label="Harness settings">
       <HarnessPicker
-        harnesses={tabs}
+        harnesses={inRailOrder([
+          ...tabs,
+          ...(switching?.harnesses.map((one) => ({ ...one, ready: true })) ??
+            []),
+        ])}
         harnessId={chat.harness.id}
         locked
+        {...(switching && { switching })}
         shortcutActive={shortcutActive}
         models={model?.options ?? start?.options.models ?? []}
         model={model ? shownOf(model) : (start?.pick.model ?? null)}
@@ -1451,7 +1536,138 @@ function ComposerControlsWithFallbackMark(props: ComposerControlsProps) {
   );
 }
 
+// Why the controls of a sent message only show what was chosen.
+const SENT = "Chosen for the message that is waiting. Edit it to change.";
+
+/** The controls while the next message is for somebody else: theirs, not the Chat's. */
+function DestinationControls({
+  chat,
+  to,
+  pick,
+  inputRef,
+  openers,
+  shortcutActive = true,
+  onChange,
+}: ComposerControlsProps & {
+  to: HandoverParty;
+  /** Absent once the message is sent: nothing can be changed then. */
+  pick: HandoverPick | null;
+}) {
+  const { homeAgent } = useAgentChat();
+  const { clear, settle } = useHandoverPick(chat.id);
+  const others = useSwitching(chat);
+  const choice = pick?.choice;
+  const options =
+    useHarnessOptions(to.harness.id, choice?.account_id)?.options ?? undefined;
+  const chosen = {
+    model: choice?.model ?? to.model ?? null,
+    effort: choice?.effort ?? to.effort ?? null,
+    permission: choice?.permission ?? to.permission?.id ?? null,
+  };
+  // The same one going on with another Harness: the others stay one press away.
+  const switching = pick &&
+    others && {
+      ...others,
+      stays: chat.harness.id,
+      harnesses: [
+        chat.harness,
+        ...others.harnesses.filter((one) => one.id !== chat.harness.id),
+      ],
+      onPick: (harnessId: string, modelId: string) => {
+        if (harnessId !== chat.harness.id)
+          return others.onPick(harnessId, modelId);
+        clear();
+        if (modelId !== chat.settings?.model?.current)
+          onChange("model", modelId);
+      },
+    };
+  const switches =
+    switching && to.agent?.id === switching.from.agent?.id
+      ? switching
+      : undefined;
+  // Until the Harness has answered, its own word for the permission holds the place.
+  const permission: HarnessSetting | undefined = options?.permission
+    ? {
+        ...options.permission,
+        ...(!pick && { changeable: false, reason: SENT }),
+      }
+    : to.permission && {
+        current: to.permission.id,
+        options: [{ ...to.permission, is_default: false, allowed: true }],
+        changeable: false,
+        applies_from: "next_turn",
+      };
+  return (
+    <div className="chat-controls" role="group" aria-label="Harness settings">
+      <HarnessPicker
+        harnesses={inRailOrder(
+          [
+            to.harness,
+            ...(switches?.harnesses.filter((one) => one.id !== to.harness.id) ??
+              []),
+          ].map((one) => ({ ...one, ready: true })),
+        )}
+        harnessId={to.harness.id}
+        locked
+        {...(switches && { switching: switches })}
+        shortcutActive={shortcutActive}
+        models={options?.models ?? []}
+        model={modelOf(options, chosen)?.id ?? null}
+        efforts={effortsOf(options, chosen)}
+        effort={chosen.effort}
+        onModel={(id) => {
+          const next = withModel(options, chosen, id);
+          // An unset effort is dropped from what is sent.
+          settle({
+            model: id,
+            effort: next.effort ?? undefined,
+          } as HandoverSettings);
+        }}
+        onEffort={(id) =>
+          settle({ effort: id ?? undefined } as HandoverSettings)
+        }
+        changeable={Boolean(pick && options?.models.length)}
+        loading={!options}
+        reason={pick ? null : SENT}
+        empty={
+          options
+            ? `${options.unavailable?.replace(/\.$/, "") ?? `${to.harness.name} listed no models`}. It will use its default model.`
+            : `Asking ${to.harness.name} for its models…`
+        }
+        note={
+          homeAgent
+            ? `This Chat only. ${homeAgent.name}’s settings are unchanged.`
+            : null
+        }
+        inputRef={inputRef}
+        openFromComposer={openers.model}
+      />
+      {permission && (
+        <PermissionPicker
+          setting={permission}
+          value={chosen.permission}
+          harness={to.harness.name}
+          before={Boolean(switches)}
+          onChange={(value) => settle({ permission: value })}
+          inputRef={inputRef}
+          openFromComposer={openers.permission}
+        />
+      )}
+    </div>
+  );
+}
+
 export function ComposerControls(props: ComposerControlsProps) {
+  const { pick } = useHandoverPick(props.chat.id);
+  const to = props.chat.handover?.to ?? pick?.to;
+  if (to)
+    return (
+      <DestinationControls
+        {...props}
+        to={to}
+        pick={props.chat.handover ? null : pick}
+      />
+    );
   if (props.chat.harness.mark_id) {
     return (
       <ComposerControlsBody {...props} markId={props.chat.harness.mark_id} />
