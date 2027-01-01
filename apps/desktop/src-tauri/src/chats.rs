@@ -4457,7 +4457,9 @@ impl Chats {
                 agent_id,
                 ..
             }) => workspace.begin_ticket_start(first, chat_id, &ticket_id, &agent_id)?,
-            Some(participation::Follows::Design { changes, continues }) => {
+            Some(participation::Follows::Design {
+                changes, continues, ..
+            }) => {
                 let agent_id = changes.agent_id.as_deref();
                 match continues {
                     Some(earlier) => {
@@ -4504,6 +4506,15 @@ impl Chats {
             Ready(Box<CreatePrepared>),
         }
 
+        // Nobody named this Chat, and a Design's request is a poor name for it.
+        let named_after = match &follows {
+            Some(participation::Follows::Design {
+                continues: None,
+                title,
+                ..
+            }) => Some(title.clone()),
+            _ => None,
+        };
         let generation = lock(&self.restore_state).generation;
         let chats = Arc::clone(self);
         let prechecked = blocking(move || -> Outcome<CreatePrecheck> {
@@ -4604,7 +4615,9 @@ impl Chats {
                 input.attachments,
                 new_limit.unwrap_or(MAX_BACKUP_FILE_BYTES),
             )?;
-            let first_line = chat_view::first_line_of(&input.message).or(attachment_title);
+            let first_line = named_after
+                .or_else(|| chat_view::first_line_of(&input.message))
+                .or(attachment_title);
             let previous_title = first_line
                 .as_ref()
                 .map(|line| line.chars().take(80).collect());
