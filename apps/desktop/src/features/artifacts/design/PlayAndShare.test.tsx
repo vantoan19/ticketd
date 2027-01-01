@@ -133,6 +133,21 @@ afterEach(() => {
 });
 
 describe("Play", () => {
+  it.each([0, 1, 2])(
+    "is named Play, with a word that can leave, where there are %i flows",
+    async (count) => {
+      await open({
+        ...design,
+        flows: Array.from({ length: count }, (_, at) => ({
+          ...design.flows[0]!,
+          id: `f${at}`,
+        })),
+      });
+      const button = screen.getByRole("button", { name: "Play" });
+      expect(button.querySelector(".design-word")?.textContent).toBe("Play");
+    },
+  );
+
   it("walks a flow that shows a screen twice, goes back by those steps, and leaves you at the screen reached", async () => {
     await open();
     click("Play");
