@@ -2,6 +2,7 @@ import {
   useContext,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -13,6 +14,7 @@ import { commandMayHaveChangedFiles } from "./chat-git";
 import { PathText } from "./FileName";
 import { CurrentFileOpener, openFileLineTarget } from "./chat-file-tabs";
 import type { TurnChanges } from "./client";
+import { diffstat } from "./model";
 import { TurnChangeLines } from "./TurnChangeLines";
 
 const TWO_COLUMNS_WIDTH = 900;
@@ -21,6 +23,38 @@ const FOLD_REASON = {
   generated: "Generated file",
   lock_file: "Lock file",
 };
+
+function comparisonCounts(files: TurnChanges["files"]) {
+  let added = 0;
+  let removed = 0;
+  const labels = files.map((file) => {
+    // Separate fragments can overlap, so only count a complete patch.
+    const patch = file.diffs[0];
+    if (
+      file.incomplete ||
+      file.diffs.length !== 1 ||
+      !patch ||
+      patch.binary ||
+      !patch.hunks.length
+    )
+      return null;
+    let plus = 0;
+    let minus = 0;
+    for (const hunk of patch.hunks) {
+      for (const line of hunk.lines) {
+        if (line.kind === "add") plus++;
+        if (line.kind === "remove") minus++;
+      }
+    }
+    added += plus;
+    removed += minus;
+    return diffstat(plus, minus);
+  });
+  return {
+    labels,
+    total: labels.includes(null) ? null : diffstat(added, removed),
+  };
+}
 
 export function TurnChangesStage({
   changes,
@@ -47,6 +81,10 @@ export function TurnChangesStage({
   const [preferColumns, setPreferColumns] = useState(true);
   const columns = wide && preferColumns;
   const stageId = useId();
+  const counts = useMemo(
+    () => comparisonCounts(changes.files),
+    [changes.files],
+  );
   const repositoryComparison =
     changes.selected &&
     !changes.selected.startsWith("turn:") &&
@@ -73,9 +111,18 @@ export function TurnChangesStage({
 
   return (
     <div ref={stage} className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {(comparisonControls || wide) && (
+      {(comparisonControls || wide || changes.files.length > 0) && (
         <div className="file-stage-toolbar">
           {comparisonControls}
+          {changes.files.length > 0 && (
+            <span className="shrink-0 text-muted-foreground">
+              {changes.files.length}{" "}
+              {changes.files.length === 1 ? "file" : "files"}
+            </span>
+          )}
+          {!changes.incomplete && changes.files.length > 0 && counts.total && (
+            <span className="chat-file-counts">{counts.total}</span>
+          )}
           {wide && (
             <Button
               type="button"
@@ -97,21 +144,6 @@ export function TurnChangesStage({
         aria-label="Recorded file changes"
         tabIndex={0}
       >
-        {changes.commands.some(commandMayHaveChangedFiles) && (
-          <p className="border-b px-3 py-2 text-muted-foreground">
-            A command may have changed more files.
-            {onShowUncommitted && (
-              <Button
-                type="button"
-                variant="link"
-                size="inline"
-                onClick={onShowUncommitted}
-              >
-                See everything not committed
-              </Button>
-            )}
-          </p>
-        )}
         {changes.incomplete && (
           <p className="border-b px-3 py-2 text-muted-foreground">
             {repositoryComparison
@@ -160,6 +192,11 @@ export function TurnChangesStage({
                 >
                   <PathText path={file.path} />
                 </h3>
+                {counts.labels[index] && (
+                  <span className="chat-file-counts">
+                    {counts.labels[index]}
+                  </span>
+                )}
                 {change === "deleted" && (
                   <span className="text-muted-foreground">Deleted</span>
                 )}
@@ -268,6 +305,21 @@ export function TurnChangesStage({
           );
         })}
       </div>
+      {changes.commands.some(commandMayHaveChangedFiles) && (
+        <p className="flex flex-col items-start gap-1 border-t px-3 py-2 text-muted-foreground">
+          A command may have changed more files.
+          {onShowUncommitted && (
+            <Button
+              type="button"
+              variant="link"
+              size="inline"
+              onClick={onShowUncommitted}
+            >
+              See everything not committed
+            </Button>
+          )}
+        </p>
+      )}
     </div>
   );
 }
