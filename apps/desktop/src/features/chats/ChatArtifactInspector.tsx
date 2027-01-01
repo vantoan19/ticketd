@@ -137,7 +137,9 @@ function InspectorSwitcher({
             button
           );
         const path =
-          entry.target.kind === "diff" || entry.target.kind === "image"
+          entry.target.kind === "file" ||
+          entry.target.kind === "diff" ||
+          entry.target.kind === "image"
             ? absolutePath(folder, entry.target.path)
             : undefined;
         if (!path) {

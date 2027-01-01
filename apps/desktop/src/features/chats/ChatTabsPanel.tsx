@@ -138,7 +138,7 @@ function toChatRecordTarget(
 }
 
 function diskPathForTab(tab: OwnerTab, folder?: string): string | undefined {
-  if (tab.kind === "diff" || tab.kind === "image") {
+  if (tab.kind === "file" || tab.kind === "diff" || tab.kind === "image") {
     return folder ? absolutePath(folder, tab.path) : tab.path;
   }
   return undefined;
