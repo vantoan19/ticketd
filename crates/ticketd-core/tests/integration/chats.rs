@@ -137,10 +137,19 @@ fn an_external_chat_open_keeps_the_checked_file_and_rejects_a_replacement() {
     std::fs::write(&path, "original").unwrap();
     let file = checked_chat_file(directory.path(), Path::new("file.txt")).unwrap();
     file.revalidate().unwrap();
-    if std::fs::rename(&path, directory.path().join("previous.txt")).is_ok() {
+    let rename = std::fs::rename(&path, directory.path().join("previous.txt"));
+    #[cfg(unix)]
+    {
+        rename.unwrap();
         std::fs::write(&path, "replacement").unwrap();
         assert!(file.revalidate().is_err());
-    } else {
+    }
+    #[cfg(windows)]
+    {
+        assert!(
+            rename.is_err(),
+            "Windows must keep the verified path in place during dispatch."
+        );
         assert_eq!(std::fs::read_to_string(file.path()).unwrap(), "original");
     }
 }

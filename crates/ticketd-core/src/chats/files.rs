@@ -391,27 +391,43 @@ pub(super) fn open_regular(path: &Path) -> io::Result<File> {
 pub(super) use open_regular as open_selected_file;
 
 #[cfg(windows)]
-fn open_directories(path: &Path) -> io::Result<Vec<File>> {
+fn open_directories(path: &Path, pin: bool) -> io::Result<Vec<File>> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 
     const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const LIST_DIRECTORY: u32 = 1;
     const SHARE_READ_WRITE: u32 = 3;
     let mut directories = Vec::new();
     let mut prefix = PathBuf::new();
     for part in path.components() {
         prefix.push(part.as_os_str());
         if matches!(part, Component::RootDir | Component::Normal(_)) {
-            let directory = File::options()
-                .access_mode(0)
-                .share_mode(SHARE_READ_WRITE)
-                .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT | OPEN_NO_RECALL)
-                .open(&prefix)?;
+            let open = |access| {
+                File::options()
+                    .access_mode(access)
+                    .share_mode(SHARE_READ_WRITE)
+                    .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT | OPEN_NO_RECALL)
+                    .open(&prefix)
+            };
+            let directory = open(0)?;
             let info = directory.metadata()?;
             if !info.is_dir() || info.file_attributes() & UNSAFE_FILE_ATTRIBUTES != 0 {
                 return Err(io::Error::other("expected an ordinary directory"));
             }
-            // No delete sharing while opening descendants, so these directories
-            // cannot be exchanged for a reparse point during the open.
+            let directory = if pin {
+                // A zero-access handle does not enforce its share flags.
+                let pinned = open(LIST_DIRECTORY)?;
+                let info = pinned.metadata()?;
+                if !info.is_dir()
+                    || info.file_attributes() & UNSAFE_FILE_ATTRIBUTES != 0
+                    || !same_file(&directory, &pinned)?
+                {
+                    return Err(io::Error::other("The folder changed while opening it."));
+                }
+                pinned
+            } else {
+                directory
+            };
             directories.push(directory);
         }
     }
@@ -452,7 +468,7 @@ fn open_local(
         return Err(io::Error::other("This location has no local drive."));
     }
     if directory {
-        let mut directories = open_directories(path)?;
+        let mut directories = open_directories(path, true)?;
         let file = directories
             .pop()
             .ok_or_else(|| io::Error::other("Choose a folder within the drive."))?;
@@ -461,7 +477,7 @@ fn open_local(
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("missing parent folder"))?;
-    let directories = open_directories(parent)?;
+    let directories = open_directories(parent, true)?;
     let file = File::options()
         .access_mode(0)
         .share_mode(3)
@@ -499,7 +515,7 @@ pub(super) fn open_selected_file(path: &Path) -> io::Result<File> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("missing parent folder"))?;
-    let _directories = open_directories(parent)?;
+    let _directories = open_directories(parent, false)?;
     let file = File::options()
         .read(true)
         // Permit renaming the selected file while the drop holds its original handle.
@@ -590,7 +606,9 @@ fn same_file(first: &File, second: &File) -> io::Result<bool> {
 pub fn checked_chat_file(folder: &Path, path: &Path) -> Result<CheckedChatFile, Error> {
     let scoped = ScopedPath::new(folder, path)?;
     let path = scoped.root.join(scoped.path);
-    let opened = open_local(&scoped.root, &path, false, false)?;
+    // Windows requires a data access right to keep the path pinned through the
+    // external opener. open_local checks metadata and identity before returning it.
+    let opened = open_local(&scoped.root, &path, false, cfg!(windows))?;
     Ok(CheckedChatFile {
         root: scoped.root,
         path,
@@ -609,7 +627,10 @@ impl Workspace {
 
     pub fn chat_has_local_file(&self, chat_id: &str, path: &Path) -> Result<bool, Error> {
         let chat = self.chat(chat_id)?;
-        Ok(checked_chat_file(Path::new(&chat.execution_folder), path).is_ok())
+        let Ok(scoped) = ScopedPath::new(Path::new(&chat.execution_folder), path) else {
+            return Ok(false);
+        };
+        Ok(open_local(&scoped.root, &scoped.root.join(&scoped.path), false, false).is_ok())
     }
 
     pub fn chat_preview_local_file(
@@ -803,7 +824,7 @@ struct DiffFolder {
 impl DiffFolder {
     fn bind(root: &Path) -> io::Result<Self> {
         #[cfg(windows)]
-        let directories = open_directories(root)?;
+        let directories = open_directories(root, true)?;
         Ok(Self {
             identity: FileIdentity::read(root)?,
             #[cfg(unix)]
