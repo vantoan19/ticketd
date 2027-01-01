@@ -117,12 +117,16 @@ const harnesses = {
     Promise.resolve([{ id: "codex", name: "Codex", mark_id: "openai" }]),
 } as never;
 
-function open(given = marks(), at?: string) {
+function open(
+  given = marks(),
+  at?: string,
+  showOriginal = vi.fn<(id: string) => void>(),
+) {
   render(
     <ChatClientContext value={harnesses}>
       <TestReads>
         <PreviewDiscussionContext.Provider
-          value={{ onFacts: vi.fn(), marks: given }}
+          value={{ onFacts: vi.fn(), marks: given, showOriginal }}
         >
           <DesignViewer
             artifactId="a"
@@ -523,5 +527,55 @@ describe("what a new version changed", () => {
     expect(screen.queryByRole("button", { name: /^Comment 2 on/ })).toBeNull();
     // Its general answer came with this version and is not read yet.
     await waitFor(() => expect(moved.hasAttribute("data-fresh")).toBe(true));
+  });
+
+  it("says once that a comment whose part is gone stayed behind", async () => {
+    backend();
+    const showOriginal = vi.fn<(id: string) => void>();
+    const gone = {
+      id: "one",
+      number: 1,
+      count: 1,
+      current: false,
+      versionNumber: 1,
+      ids: ["one"],
+      items: [{ id: "one", words: "What about four digits?" }],
+      locator: {
+        kind: "design" as const,
+        screen: "payment",
+        state: null,
+        flow: null,
+        step: null,
+        title: "Payment",
+        selector: "#app > p",
+        words: "“Use the three digits”",
+        control: false,
+        x: 0,
+        y: 0,
+        width: 10,
+        height: 10,
+      },
+    };
+    open(marks([gone]), undefined, showOriginal);
+    await answer(
+      () => document.querySelector("iframe.design-probe"),
+      "elements",
+      [],
+    );
+    await screen.findByText("One comment stayed behind");
+    screen.getByText(
+      "“Use the three digits” was removed. Its comment stays on v1.",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "View on v1" }));
+
+    expect(showOriginal).toHaveBeenCalledWith("one");
+    await waitFor(() =>
+      expect(screen.queryByText("One comment stayed behind")).toBeNull(),
+    );
+    cleanup();
+    open(marks([gone]));
+    await screen.findByRole("button", { name: "More for Payment" });
+    expect(screen.queryByText("One comment stayed behind")).toBeNull();
   });
 });

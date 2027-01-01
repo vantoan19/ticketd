@@ -1215,3 +1215,43 @@ describe("a design question", () => {
     expect(pin.textContent).not.toContain("1");
   });
 });
+
+describe("a comment on an earlier version", () => {
+  it("is moved by hand to the newest version from its box", async () => {
+    mocked = true;
+    backend();
+    const run = vi.fn<(id: string) => void>();
+    render(
+      <TestReads>
+        <ChatClientContext.Provider value={chats}>
+          <PreviewDiscussionContext.Provider
+            value={{
+              onFacts: vi.fn(),
+              marks: marks({
+                pins: [sentPin("d1", "This button is too small.")],
+              }),
+              moveTo: { number: 4, run },
+            }}
+          >
+            <DesignViewer
+              artifactId="a"
+              versionId="v"
+              member="index.html"
+              old
+            />
+          </PreviewDiscussionContext.Provider>
+        </ChatClientContext.Provider>
+      </TestReads>,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Comment 1 on Pay $54.00 button",
+      }),
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Move to v4…" }));
+
+    expect(run).toHaveBeenCalledWith("d1");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});

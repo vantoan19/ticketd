@@ -88,6 +88,10 @@ export type PreviewDiscussion = {
   fieldPlace?: HTMLElement | null;
   /** A comment the conversation asks the canvas to open; `n` tells asks apart. */
   ask?: { id: string; n: number } | null;
+  /** Shows a comment on the version it was made on, open at its pin. */
+  showOriginal?: (discussionId: string) => void;
+  /** Moves a comment by hand to a part of the newest version. */
+  moveTo?: { number: number; run: (discussionId: string) => void } | undefined;
   /** Told that it is open. */
   onAsked?: () => void;
   /** Told which comment the canvas has open. */

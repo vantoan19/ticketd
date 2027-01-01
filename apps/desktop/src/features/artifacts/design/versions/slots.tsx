@@ -1,5 +1,6 @@
 import type { CanvasSlots } from "../canvas/canvas-context";
 import { SLOTS } from "../changes/slots";
+import { StayedNotice } from "../changes/StayedNotice";
 import { WorkMarks } from "../work/WorkMarks";
 import { WorkNotice } from "../work/WorkNotice";
 import { TimeLinePlace } from "./TimeLinePlace";
@@ -14,6 +15,7 @@ export const DESIGN_SLOTS: CanvasSlots = {
     <>
       {SLOTS.overRight}
       <WorkNotice />
+      <StayedNotice />
     </>
   ),
   bottomCenter: <TimeLinePlace>{SLOTS.bottomCenter}</TimeLinePlace>,

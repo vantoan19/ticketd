@@ -2,7 +2,14 @@
  * What was said about one part, beside it: your words, what the Agent said for this
  * comment, and a line to answer. A reply waits like a comment.
  */
-import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import {
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
@@ -20,6 +27,7 @@ import {
 } from "@/lib/api/discussions";
 import { formatDateTime, formatTime } from "@/lib/format";
 import { useWorkspaceChange } from "@/lib/workspace-change";
+import { PreviewDiscussionContext } from "../../preview-discussion";
 import type { DesignQuestion } from "@/lib/api/design-questions";
 import { OwnWords, ReadyAnswers } from "../questions/QuestionAnswers";
 import { BoxFoot } from "./BoxFoot";
@@ -166,6 +174,7 @@ export function ThreadBox({
   onAnswer: (question: DesignQuestion, words: string) => Promise<boolean>;
 }) {
   const { read, reload } = useThread(id);
+  const moveTo = useContext(PreviewDiscussionContext)?.moveTo;
   const [failed, setFailed] = useState(false);
   const box = useRef<HTMLDivElement | null>(null);
   const thread = useRef<HTMLUListElement>(null);
@@ -272,7 +281,26 @@ export function ThreadBox({
                 : "Not sent. Your comments still wait."}
         </p>
       )}
-      {old ? null : resolved ? (
+      {old ? (
+        moveTo &&
+        read &&
+        !resolved && (
+          <div className="design-box-foot design-closed">
+            <span />
+            <Button
+              type="button"
+              variant="edge"
+              size="compact"
+              onClick={() => {
+                onClose();
+                moveTo.run(id);
+              }}
+            >
+              Move to v{moveTo.number}…
+            </Button>
+          </div>
+        )
+      ) : resolved ? (
         <div className="design-box-foot design-closed">
           <DesktopIcon name="CheckCheck" />
           <span>Resolved</span>

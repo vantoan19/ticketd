@@ -176,10 +176,13 @@ export function useArtifactDiscussions({
       spot.member === shownMember
     );
   };
+  // A Design's Discussion is one conversation, and leads to places on its canvas.
+  const asTalk = view?.artifact_type === "design";
   const move = (id: string, locator: FileLocator) => {
     const to = at(locator);
     endRelocation();
-    found.setOpen(true);
+    // A Design's comment is moved on its canvas, which stays as it is.
+    if (!asTalk) found.setOpen(true);
     void found.list.write(
       JSON.stringify(["relocate", id, to]),
       "move the comment",
@@ -238,7 +241,9 @@ export function useArtifactDiscussions({
   if (
     relocation &&
     (relocation.artifactId !== artifactId ||
-      (open ? found.view !== relocation.id : relocation.on !== shown))
+      // A Design's is picked on the canvas, whatever the panel shows.
+      (!asTalk &&
+        (open ? found.view !== relocation.id : relocation.on !== shown)))
   )
     setRelocation(null);
   // The other viewers end their own picking on Escape.
@@ -355,6 +360,10 @@ export function useArtifactDiscussions({
       found.setView(hit.count > 1 ? null : id);
     },
     pick: (locator) => {
+      if (asTalk && relocating) {
+        move(relocating, locator);
+        return;
+      }
       // A slide or range already discussed is opened again; a Design spot takes another.
       const identity = JSON.stringify(placeIdentity(locator));
       const there =
@@ -657,8 +666,6 @@ export function useArtifactDiscussions({
     </div>
   );
 
-  // A Design's Discussion is one conversation, and leads to places on its canvas.
-  const asTalk = view?.artifact_type === "design";
   const { requestChat } = useContext(ChatFeatureContext);
   const [fieldPlace, setFieldPlace] = useState<HTMLElement | null>(null);
   const [ask, setAsk] = useState<{ id: string; n: number } | null>(null);
@@ -689,6 +696,36 @@ export function useArtifactDiscussions({
     showAt(here ? versionId : spot.version_id, viewerPlaceOf(here ?? locator));
     setAsk({ id: pin.discussion_id, n: ++askCount.current });
   };
+  const showOriginal = (id: string) => {
+    const file = items.find((each) => each.id === id)?.file;
+    const spot = file?.pinned.artifact;
+    if (!file || !spot) return;
+    showAt(spot.version_id, viewerPlaceOf(file.pinned.locator));
+    setAsk({ id, n: ++askCount.current });
+  };
+  const moveTo =
+    asTalk && view && !view.unresolved
+      ? {
+          number: view.current_number,
+          run: (id: string) => {
+            setRelocation({ artifactId, id, on: null });
+            if (narrow) found.close();
+            if (view.version_id !== view.current_version_id)
+              onOpenVersion(view.id, view.current_version_id);
+          },
+        }
+      : undefined;
+  /** For a comment whose part is not on the newest version. */
+  const moveOf = (pin: TalkPin) => {
+    const spot = pin.pinned?.artifact;
+    if (!moveTo || !view || !spot || pin.resolved || !pin.shared) return;
+    if (spot.version_id === view.current_version_id) return;
+    if (placeOn(view.current_version_id, pin.discussion_id) !== null) return;
+    return {
+      label: `Move to v${moveTo.number}…`,
+      run: () => moveTo.run(pin.discussion_id),
+    };
+  };
   const talk = view && (
     <DesignTalk
       artifactId={view.id}
@@ -701,6 +738,7 @@ export function useArtifactDiscussions({
         onOpenVersion(view.id, toVersion);
       }}
       goTo={goTo}
+      moveOf={moveOf}
       showChange={(change: TalkChange, screen: string) =>
         showAt(change.version_id, { kind: "screen", id: screen, focus: true })
       }
@@ -828,6 +866,8 @@ export function useArtifactDiscussions({
       onCurrent: setOnCanvas,
       onDoing: setAtWork,
       setAnswerer,
+      showOriginal,
+      moveTo,
       overlay: found.overlay,
       pin: picture
         ? {
