@@ -12,7 +12,7 @@ use tokio::sync::{Mutex, OwnedMutexGuard, mpsc};
 /// commands are pending. Each adapter handles saturation in its transport.
 pub const EVENT_BUFFER: usize = 1028;
 
-/// Upper bound for one [`ProviderDetail`] payload.
+/// Upper bound for ordinary [`ProviderDetail`] payloads, excluding applied edits.
 pub const MAX_PROVIDER_DETAIL_BYTES: usize = 16 * 1024;
 /// Complete applied edits have a separate budget from ordinary Step details.
 pub(crate) const MAX_APPLIED_EDIT_BYTES: usize = 256 * 1024;

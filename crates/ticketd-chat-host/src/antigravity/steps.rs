@@ -710,7 +710,7 @@ impl Tool {
             .and_then(Value::as_u64)
             .and_then(|bytes| usize::try_from(bytes).ok());
         let mut detail = serde_json::to_string(&native).unwrap_or_default();
-        let size = detail
+        let mut size = detail
             .len()
             .max(oversized_command_bytes.unwrap_or_default());
         if detail.len() > MAX_PROVIDER_DETAIL_BYTES {
@@ -761,6 +761,8 @@ impl Tool {
             );
             let with_diffs = Value::Object(object).to_string();
             if with_diffs.len() <= crate::contract::MAX_APPLIED_EDIT_BYTES {
+                // Adding recorded edits must not hide truncation of the Step preview.
+                size = size.saturating_add(with_diffs.len().saturating_sub(detail.len()));
                 detail = with_diffs;
             }
         }

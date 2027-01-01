@@ -1061,6 +1061,7 @@ async fn bounded_file_previews_preserve_the_whole_edit_through_completion() {
 
 #[tokio::test]
 async fn create_keeps_targets_and_line_counts_when_the_diff_preview_cannot_fit() {
+    use crate::contract::MAX_APPLIED_EDIT_BYTES;
     use ticketd_core::{ChatToolState, harnesses::ANTIGRAVITY};
 
     use crate::{
@@ -1085,6 +1086,7 @@ async fn create_keeps_targets_and_line_counts_when_the_diff_preview_cannot_fit()
     let diff = "/workspace/diff.rs".to_owned();
     for (id, paths, native_location, expected, added) in [
         ("input", long_paths.as_slice(), None, input, 64),
+        ("oversized", long_paths.as_slice(), None, input, 64),
         (
             "location",
             long_paths.as_slice(),
@@ -1100,10 +1102,14 @@ async fn create_keeps_targets_and_line_counts_when_the_diff_preview_cannot_fit()
             2,
         ),
     ] {
-        let content: Vec<_> = paths
+        let mut content: Vec<_> = paths
             .iter()
             .map(|path| json!({"type": "diff", "path": path, "newText": "first\nsecond\n"}))
             .collect();
+        if id == "oversized" {
+            content[0]["newText"] =
+                json!(format!("{}\nsecond\n", "x".repeat(MAX_APPLIED_EDIT_BYTES)));
+        }
         let locations: Vec<_> = native_location
             .into_iter()
             .map(|path| json!({"path": path}))
@@ -1140,7 +1146,21 @@ async fn create_keeps_targets_and_line_counts_when_the_diff_preview_cannot_fit()
         })
         .await
         .expect("saved tool detail");
-        assert!(detail.payload().len() <= MAX_PROVIDER_DETAIL_BYTES);
+        assert!(detail.payload().len() <= MAX_APPLIED_EDIT_BYTES);
+        let mut preview: Value = serde_json::from_str(detail.payload()).unwrap();
+        let patches = super::read_patches(detail.payload());
+        if id == "oversized" {
+            assert!(patches.is_empty());
+            assert!(detail.payload().len() <= MAX_PROVIDER_DETAIL_BYTES);
+        } else {
+            assert_eq!(patches.len(), paths.len());
+            assert_eq!(patches[0].path, paths[0]);
+        }
+        preview
+            .as_object_mut()
+            .unwrap()
+            .remove("ticketd_applied_diffs");
+        assert!(preview.to_string().len() <= MAX_PROVIDER_DETAIL_BYTES);
         assert_eq!(detail.truncated(), paths.len() > 1);
         let steps = read_tool_steps(
             ANTIGRAVITY.key.as_str(),
