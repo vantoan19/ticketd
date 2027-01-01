@@ -355,6 +355,11 @@ impl Workspace {
             }
             return Ok((folder, None));
         }
+        if let Some(design::VersionList::Page(list)) = self.version_list(version)?
+            && fs::symlink_metadata(folder.join(ARTIFACT_DESIGN_MEMBER)).is_err()
+        {
+            put(&folder, ARTIFACT_DESIGN_MEMBER, &mut list.as_bytes())?;
+        }
         let mut kept = read_copy_record(scratchpad, artifact_id).unwrap_or_default();
         kept.attempt = String::new();
         kept.disputed.clear();

@@ -6,7 +6,7 @@ use std::{io::Read as _, sync::Arc};
 
 use sha2::{Digest as _, Sha256};
 
-use super::{ARTIFACT_DESIGN_MEMBER, DESIGN_ROLE, MANIFEST_BYTES, claude::Converted};
+use super::{ARTIFACT_DESIGN_MEMBER, DESIGN_ROLE, VersionList, claude::Converted};
 use crate::artifacts::ArtifactMember;
 use crate::{Error, Workspace};
 
@@ -14,7 +14,11 @@ use crate::{Error, Workspace};
 const PAGE_BYTES: u64 = 16 * 1024 * 1024;
 
 pub(super) enum HandFiles {
-    Saved(Vec<ArtifactMember>),
+    Saved {
+        members: Vec<ArtifactMember>,
+        /// The version's own list, or the one of its single page.
+        list: Option<String>,
+    },
     Canvas(Arc<Converted>),
 }
 
@@ -39,7 +43,7 @@ fn of_canvas<'c>(canvas: &'c Converted, file: &str) -> Option<&'c [u8]> {
 impl HandFiles {
     pub(super) fn digest(&self, file: &str) -> Option<String> {
         match self {
-            Self::Saved(members) => members
+            Self::Saved { members, .. } => members
                 .iter()
                 .find(|member| member.name == file)
                 .map(|member| member.sha256.clone()),
@@ -52,7 +56,7 @@ impl HandFiles {
     /// The contents of a page, if there is one of this name.
     pub(super) fn page(&self, workspace: &Workspace, file: &str) -> Result<Option<Vec<u8>>, Error> {
         match self {
-            Self::Saved(members) => members
+            Self::Saved { members, .. } => members
                 .iter()
                 .find(|member| member.name == file)
                 .map(|member| workspace.page_bytes(member))
@@ -74,26 +78,12 @@ impl HandFiles {
     }
 
     /// The text of the list of screens.
-    pub(super) fn list(&self, workspace: &Workspace) -> Result<String, Error> {
-        let none = || refused("this version has no list of screens to change");
-        let mut text = String::new();
-        match self {
-            Self::Saved(members) => {
-                let member = members
-                    .iter()
-                    .find(|member| member.name == ARTIFACT_DESIGN_MEMBER)
-                    .filter(|member| member.size_bytes <= MANIFEST_BYTES)
-                    .ok_or_else(none)?;
-                workspace
-                    .open_member(member)?
-                    .take(MANIFEST_BYTES)
-                    .read_to_string(&mut text)?;
-            }
-            Self::Canvas(canvas) => {
-                text = String::from_utf8(canvas.list.clone()).map_err(|_| none())?;
-            }
-        }
-        Ok(text)
+    pub(super) fn list(&self) -> Result<String, Error> {
+        let text = match self {
+            Self::Saved { list, .. } => list.clone(),
+            Self::Canvas(canvas) => String::from_utf8(canvas.list.clone()).ok(),
+        };
+        text.ok_or_else(|| refused("this version has no list of screens to change"))
     }
 
     /// The members with `list` and the changed `pages` in place, and the one that
@@ -104,15 +94,23 @@ impl HandFiles {
         list: String,
     ) -> (Made, Option<String>) {
         match self {
-            Self::Saved(members) => {
+            Self::Saved { members, .. } => {
                 pages.insert(ARTIFACT_DESIGN_MEMBER.into(), list.into_bytes());
-                let made = members
+                let mut made: Made = members
                     .iter()
                     .map(|member| {
                         let bytes = pages.remove(&member.name);
                         (member.name.clone(), member.role.clone(), bytes)
                     })
                     .collect();
+                // The first list of a single page.
+                if let Some(bytes) = pages.remove(ARTIFACT_DESIGN_MEMBER) {
+                    made.push((
+                        ARTIFACT_DESIGN_MEMBER.into(),
+                        DESIGN_ROLE.into(),
+                        Some(bytes),
+                    ));
+                }
                 (made, None)
             }
             Self::Canvas(canvas) => {
@@ -160,9 +158,16 @@ impl Workspace {
         version_id: &str,
     ) -> Result<HandFiles, Error> {
         let version = self.artifact(artifact_id, Some(version_id))?.version;
-        Ok(match self.converted_canvas(&version)? {
-            Some(canvas) => HandFiles::Canvas(canvas),
-            None => HandFiles::Saved(version.members),
+        let list = match self.version_list(&version) {
+            Ok(Some(VersionList::Canvas(canvas))) => return Ok(HandFiles::Canvas(canvas)),
+            Ok(list) => list.and_then(|list| String::from_utf8(list.bytes().to_vec()).ok()),
+            // A list that cannot be used is no list; the Files can still be read.
+            Err(Error::Artifact(_)) => None,
+            Err(error) => return Err(error),
+        };
+        Ok(HandFiles::Saved {
+            members: version.members,
+            list,
         })
     }
 }

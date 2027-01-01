@@ -359,6 +359,96 @@ impl Workspace {
     }
 }
 
+/// Where a version's list of screens comes from. A Design of one page needs none of
+/// its own: it is the one screen the canvas shows it as, and its first change writes
+/// that down, as an imported canvas is converted by its first change (ADR 0066).
+pub(crate) enum VersionList {
+    Own(String),
+    Canvas(Arc<claude::Converted>),
+    Page(String),
+}
+
+impl VersionList {
+    pub(crate) fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Own(text) | Self::Page(text) => text.as_bytes(),
+            Self::Canvas(canvas) => &canvas.list,
+        }
+    }
+}
+
+/// The ID of the one screen of a page without a list: the window's comments carry it.
+const PAGE_SCREEN: &str = "page";
+
+impl Workspace {
+    /// The list of screens of a Design's version; none where it has several pages, or
+    /// none at all, and no list. Every reader of a version's list asks here.
+    pub(crate) fn version_list(
+        &self,
+        version: &ArtifactVersion,
+    ) -> Result<Option<VersionList>, Error> {
+        if let Some(member) = version
+            .members
+            .iter()
+            .find(|member| member.name == ARTIFACT_DESIGN_MEMBER)
+        {
+            if member.size_bytes > MANIFEST_BYTES {
+                return Err(problem("is larger than 256 KiB"));
+            }
+            let mut bytes = Vec::new();
+            self.open_member(member)?
+                .take(MANIFEST_BYTES)
+                .read_to_end(&mut bytes)?;
+            let text = String::from_utf8(bytes).map_err(|_| problem("is not UTF-8 text"))?;
+            return Ok(Some(VersionList::Own(text)));
+        }
+        if let Some(canvas) = self.converted_canvas(version)? {
+            return Ok(Some(VersionList::Canvas(canvas)));
+        }
+        self.page_list(version)
+    }
+
+    fn page_list(&self, version: &ArtifactVersion) -> Result<Option<VersionList>, Error> {
+        let mut pages = version
+            .members
+            .iter()
+            .filter(|member| crate::attachment_previews::is_html_name(&member.name));
+        let (Some(page), None) = (pages.next(), pages.next()) else {
+            return Ok(None);
+        };
+        let title: String = self
+            .connection
+            .prepare_cached(
+                "SELECT a.title FROM artifacts a
+                 JOIN artifact_versions v ON v.artifact_id = a.id WHERE v.id = ?1",
+            )?
+            .query_row([&version.id], |row| row.get(0))?;
+        let list = serde_json::json!({ "screens": [{
+            "id": PAGE_SCREEN,
+            "title": title.chars().take(read::TITLE_LIMIT).collect::<String>().trim(),
+            "size": { "width": 1280, "height": 800 },
+            "file": page.name,
+        }] });
+        Ok(Some(VersionList::Page(serde_json::to_string_pretty(
+            &list,
+        )?)))
+    }
+
+    /// The design of a version as the canvas draws it, that of a single page too.
+    pub(crate) fn design_or_page(&self, version: &ArtifactVersion) -> ArtifactDesignStatus {
+        match self.version_design(version) {
+            ArtifactDesignStatus::None => match self.page_list(version) {
+                Ok(Some(list)) => parse(list.bytes(), None, &Default::default())
+                    .map_or(ArtifactDesignStatus::None, |design| {
+                        ArtifactDesignStatus::Ready { design }
+                    }),
+                _ => ArtifactDesignStatus::None,
+            },
+            status => status,
+        }
+    }
+}
+
 /// Converting reads a whole ZIP, and a draft of edits by hand is read at every step, so
 /// the last conversions are kept: by the ZIP's contents and the upload limit.
 static CONVERTED: Mutex<Vec<Conversion>> = Mutex::new(Vec::new());

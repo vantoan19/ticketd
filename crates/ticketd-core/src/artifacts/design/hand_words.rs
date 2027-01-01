@@ -81,9 +81,8 @@ impl Workspace {
         let elsewhere = DesignWords::Refused {
             why: WordsRefused::Elsewhere,
         };
-        let ArtifactDesignStatus::Ready { design } =
-            self.artifact_design(artifact_id, Some(version_id))?
-        else {
+        let version = self.artifact(artifact_id, Some(version_id))?.version;
+        let ArtifactDesignStatus::Ready { design } = self.design_or_page(&version) else {
             return Ok(elsewhere);
         };
         let shown: Vec<(&str, &str, &DesignDestination)> = design

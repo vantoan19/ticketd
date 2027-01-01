@@ -528,7 +528,7 @@ impl Workspace {
     ) -> Result<Carried, Error> {
         let of = self.hand_files(artifact_id, onto_version)?;
         // A version without a list has nothing the edits could go onto.
-        let listed = |files: &HandFiles| match files.list(self) {
+        let listed = |files: &HandFiles| match files.list() {
             Err(Error::Artifact(_)) => Ok("{}".into()),
             listed => listed,
         };

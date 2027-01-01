@@ -1277,10 +1277,19 @@ impl Workspace {
         // Without a list of its own an attempt keeps the starting version's.
         let manifest = match manifest {
             None if design.is_some() && base.is_some() && held.is_empty() => {
+                // A single page has no list to keep: this attempt writes it.
+                let source = match base.as_ref().map(|base| self.version_list(base)) {
+                    Some(Ok(Some(design::VersionList::Page(text)))) => {
+                        let path = staging.path().join(ARTIFACT_DESIGN_MEMBER);
+                        fs::write(&path, text)?;
+                        ArtifactSource::Path(path)
+                    }
+                    _ => ArtifactSource::Member(ARTIFACT_DESIGN_MEMBER.into()),
+                };
                 let member = NewArtifactMember {
                     name: Some(ARTIFACT_DESIGN_MEMBER.into()),
                     role: list_role.clone(),
-                    source: ArtifactSource::Member(ARTIFACT_DESIGN_MEMBER.into()),
+                    source,
                 };
                 Some(self.hold(&root, &member, &[], base.as_ref())?)
             }
@@ -1342,27 +1351,19 @@ impl Workspace {
     /// The list of screens of the version an attempt starts from.
     fn base_design(&self, base: Option<&ArtifactVersion>) -> Result<ArtifactDesign, Error> {
         if let Some(base) = base
-            && let Some(converted) = self.converted_canvas(base)?
+            && let Some(list) = self.version_list(base)?
         {
-            return design::parse(&converted.list, None, &Default::default());
+            return design::parse(list.bytes(), None, &Default::default());
         }
-        let member = base
-            .and_then(|version| {
-                version
-                    .members
-                    .iter()
-                    .find(|member| member.name == ARTIFACT_DESIGN_MEMBER)
-            })
-            .ok_or_else(|| {
-                invalid(format!(
-                    "give the Design's screens: --design {ARTIFACT_DESIGN_MEMBER}"
-                ))
-            })?;
-        let mut bytes = Vec::new();
-        self.open_member(member)?
-            .take(design::MANIFEST_BYTES)
-            .read_to_end(&mut bytes)?;
-        design::parse(&bytes, None, &Default::default())
+        Err(invalid(if base.is_some() {
+            format!(
+                "this Design has no list of screens, and only a single page gets one by \
+                 itself: name the screens in {ARTIFACT_DESIGN_MEMBER} and give it with \
+                 `ticketd artifact attempt start --artifact <id> --design {ARTIFACT_DESIGN_MEMBER}`"
+            )
+        } else {
+            format!("give the Design's screens: --design {ARTIFACT_DESIGN_MEMBER}")
+        }))
     }
 
     /// Hand over one screen, or the newest complete set of another type. Repeating it

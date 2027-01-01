@@ -339,7 +339,7 @@ impl Workspace {
         draft.steps.truncate(draft.done);
         let carried = self.carried(artifact_id, version_id, &draft)?;
         let files = self.hand_files(artifact_id, version_id)?;
-        let before = applied(&files.list(self)?, &carried.steps)?;
+        let before = applied(&files.list()?, &carried.steps)?;
         let after = apply(&before, &edits)?;
         check(&before, &after)?;
         offered(&after, &edits)?;
@@ -464,7 +464,7 @@ impl Workspace {
             return Err(refused("there is nothing to save"));
         }
         let files = self.hand_files(artifact_id, &current)?;
-        let text = applied(&files.list(self)?, steps)?;
+        let text = applied(&files.list()?, steps)?;
         let pages = self.worded_pages(&files, steps)?;
         let (made, primary) = files.made(pages, text);
         let folder = tempfile::tempdir()?;

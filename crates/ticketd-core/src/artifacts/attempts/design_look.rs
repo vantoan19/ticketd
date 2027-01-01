@@ -243,7 +243,7 @@ impl Workspace {
                 let Some(artifact) = artifact else {
                     return Err(invalid("there is nothing to look at yet"));
                 };
-                let design = match self.artifact_design_check(&artifact) {
+                let design = match self.design_or_page(&artifact.version) {
                     ArtifactDesignStatus::Ready { design } => design,
                     ArtifactDesignStatus::Invalid { problem } => {
                         look.list.push(problem);
