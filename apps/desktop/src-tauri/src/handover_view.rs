@@ -91,6 +91,10 @@ impl HandoverParty {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HandoverWaits {
     pub why: HandoverWait,
+    /// The revision that a Start from this waiting message may confirm.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
     /// The words for `changed`, `gone`, `refused` and a sign-in; otherwise the window's.
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -388,6 +392,7 @@ pub fn pending(
         outstanding: Vec::new(),
         waits: handover.waits.map(|why| HandoverWaits {
             why,
+            revision: handover.wait_revision,
             sentence: handover.refusal,
         }),
         message: handover.draft,

@@ -74,9 +74,13 @@ async fn start_chat_handover(
     terminals: State<'_, Arc<TerminalRegistry>>,
     broker: State<'_, Arc<ReadBroker>>,
     handover_id: String,
+    expected_revision: Option<String>,
 ) -> Outcome<()> {
     let access = desktop_access(Arc::clone(&terminals), Arc::clone(&broker)).await;
-    bridge.chats().start_handover(&handover_id, access).await
+    bridge
+        .chats()
+        .start_handover(&handover_id, expected_revision, access)
+        .await
 }
 
 /// For Edit: cancels the handoff and returns its message.

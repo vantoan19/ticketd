@@ -17,7 +17,7 @@ use crate::chats::{
     ChatAttachmentContent, ChatLink, CodexAccount, QUEUED_CHAT_INPUT, add_links, invalid,
     journal::workspace_generation, log, name, read_chat, trim,
 };
-use crate::{ContextSection, Error, Workspace};
+use crate::{ContextSection, ContextSectionKind, Error, Workspace};
 
 /// Why an open handover waits for the person instead of going on by itself.
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -287,10 +287,10 @@ impl Workspace {
                 &request.left_out,
                 request.account.as_ref(),
             )?;
-            if let Err((_, message)) = checked {
-                return Err(invalid(message));
-            }
-            workspace.agree(&handover)?;
+            let checked = checked.map_err(|(_, message)| invalid(message))?;
+            let agreed =
+                workspace.agreed_parts_for(&handover, &checked.review, &handover.left_out)?;
+            save_agreement(&workspace.connection, id, &agreed)?;
             workspace.save_handover_access(&handover, request.desktop_access.clone())?;
             Ok((pending(workspace, id)?, true))
         })
@@ -384,14 +384,26 @@ impl Workspace {
     /// The person's click on a waiting message confirms its known wait. A newly
     /// changed approval is shown first and needs its own Start.
     pub fn start_chat_handover(&mut self, id: &str) -> Result<ChatHandover, Error> {
-        self.start_chat_handover_with_access(id, HandoverDesktopAccess::default())
+        self.start_chat_handover_with_access(id, None, HandoverDesktopAccess::default())
     }
 
     pub fn start_chat_handover_with_access(
         &mut self,
         id: &str,
+        expected_revision: Option<&str>,
         desktop_access: HandoverDesktopAccess,
     ) -> Result<ChatHandover, Error> {
+        self.start_chat_handover_checked(id, expected_revision, desktop_access)
+            .map(|(handover, _)| handover)
+    }
+
+    /// Also tells the host whether this request actually cleared the hold.
+    pub fn start_chat_handover_checked(
+        &mut self,
+        id: &str,
+        expected_revision: Option<&str>,
+        desktop_access: HandoverDesktopAccess,
+    ) -> Result<(ChatHandover, bool), Error> {
         self.in_immediate_write(|workspace| {
             let handover = pending(workspace, id)?;
             match handover.phase {
@@ -399,7 +411,11 @@ impl Workspace {
                     return Err(invalid("This handoff was cancelled."));
                 }
                 HandoverPhase::Waiting | HandoverPhase::Review if handover.waits.is_some() => {}
-                _ => return Ok(handover),
+                _ => return Ok((handover, false)),
+            }
+            if expected_revision.is_some() && expected_revision != handover.wait_revision.as_deref()
+            {
+                return Ok((handover, false));
             }
             let chat_id = handover.chat_id.as_str();
             let connection = &workspace.connection;
@@ -421,7 +437,7 @@ impl Workspace {
                     log(connection, chat_id, "chat", chat_id)?;
                     trim(connection, chat_id)?;
                 }
-                return pending(workspace, id);
+                return Ok((pending(workspace, id)?, false));
             }
             let current = workspace.agreed_parts(&handover)?;
             if let Some(mut agreed) = read_agreement(connection, id)? {
@@ -444,9 +460,17 @@ impl Workspace {
                         )?;
                         log(connection, chat_id, "chat", chat_id)?;
                         trim(connection, chat_id)?;
-                        return pending(workspace, id);
+                        return Ok((pending(workspace, id)?, false));
                     }
                 }
+            }
+            if expected_revision.is_none()
+                && matches!(
+                    handover.waits,
+                    Some(HandoverWait::Changed | HandoverWait::SignIn | HandoverWait::Folder)
+                )
+            {
+                return Ok((handover, false));
             }
             connection.execute(
                 "UPDATE chat_handovers SET waits = NULL, refusal = NULL, noticed_agreement = NULL,
@@ -457,7 +481,7 @@ impl Workspace {
             workspace.save_handover_access(&handover, desktop_access)?;
             log(&workspace.connection, chat_id, "chat", chat_id)?;
             trim(&workspace.connection, chat_id)?;
-            pending(workspace, id)
+            Ok((pending(workspace, id)?, true))
         })
     }
 
@@ -671,14 +695,6 @@ impl Workspace {
         }))
     }
 
-    /// Saves what the person agrees to: only what must not change before the message
-    /// goes. The outgoing Turn's final answer and steps can still join the brief.
-    pub(super) fn agree(&mut self, handover: &ChatHandover) -> Result<(), Error> {
-        self.destination_agent(handover)?;
-        let agreed = self.agreed_parts(handover)?;
-        save_agreement(&self.connection, &handover.id, &agreed)
-    }
-
     /// Record the revision that actually accompanies a specific waiting reason.
     /// An unrelated refusal never agrees to the current context.
     pub(super) fn note_approval_change(
@@ -708,6 +724,16 @@ impl Workspace {
 
     /// The parts of what would be sent and opened that a click agrees to.
     pub(super) fn agreed_parts(&self, handover: &ChatHandover) -> Result<Vec<PartVersion>, Error> {
+        let review = self.review_of(handover, &handover.draft)?;
+        self.agreed_parts_for(handover, &review, &handover.left_out)
+    }
+
+    pub(super) fn agreed_parts_for(
+        &self,
+        handover: &ChatHandover,
+        review: &HandoverReview,
+        left_out: &[String],
+    ) -> Result<Vec<PartVersion>, Error> {
         let chat = read_chat(&self.connection, &handover.chat_id)?;
         let mut parts = vec![
             PartVersion::of("account", &self.destination_account(handover)?)?,
@@ -736,6 +762,31 @@ impl Workspace {
                 id: guide.id,
                 version: guide.version,
             });
+        }
+        if let Some(agent) = &review.destination.agent_id {
+            let role = format!("agent:{agent}:defaults");
+            let defaults = review.sections.iter().find(|section| section.id == role);
+            parts.push(PartVersion::of(
+                "defaults",
+                &(
+                    defaults.map(|section| &section.version),
+                    &review.destination.model,
+                    &review.destination.effort,
+                    &review.destination.permission,
+                ),
+            )?);
+            let mut memories = review
+                .sections
+                .iter()
+                .filter(|section| {
+                    section.kind == ContextSectionKind::Memory
+                        && !section.body.is_empty()
+                        && !left_out.contains(&section.id)
+                })
+                .map(|section| (&section.id, &section.version))
+                .collect::<Vec<_>>();
+            memories.sort_unstable();
+            parts.push(PartVersion::of("memory", &memories)?);
         }
         let chosen = brief::chosen(&self.connection, &handover.id)?;
         if !chosen.is_empty() {
@@ -810,9 +861,11 @@ pub(super) fn difference(
     let changed: Vec<&str> = agreed
         .iter()
         .filter(|part| version(now, &part.id).as_ref() != Some(&part.version))
-        // A newly tracked set of links, a new guide or service needs approval too.
+        // Some parts may first become available while a handover waits.
         .chain(now.iter().filter(|part| {
-            (part.id == "links" || part.id.starts_with("guide:") || part.id.starts_with("service:"))
+            (matches!(part.id.as_str(), "links" | "defaults" | "memory")
+                || part.id.starts_with("guide:")
+                || part.id.starts_with("service:"))
                 && version(agreed, &part.id).is_none()
         }))
         .map(|part| part.id.as_str())
@@ -824,17 +877,34 @@ pub(super) fn difference(
             "This Chat's folder is not the one you sent this for.".to_owned(),
         ));
     }
-    let what = match changed.first()?.split(':').next().unwrap_or_default() {
-        "account" => "The sign-in",
-        "assignment" => "The task",
-        "guide" => "The workflow guide",
-        "links" => "The Chat's linked records",
-        "excerpt" => "Something you changed or added to what goes along",
-        "service" => "What a connected service allows",
-        _ => "Something",
+    let mut subjects = Vec::new();
+    for part in changed {
+        let subject = match part.split(':').next().unwrap_or_default() {
+            "account" => "the sign-in",
+            "assignment" => "the task",
+            "guide" => "the workflow guide",
+            "links" => "the Chat's linked records",
+            "excerpt" => "something you changed or added to what goes along",
+            "service" => "what a connected service allows",
+            "defaults" => "the destination Agent’s role and instructions",
+            "memory" => "saved memory",
+            "terminals" => "terminal access",
+            _ => "something",
+        };
+        if !subjects.contains(&subject) {
+            subjects.push(subject);
+        }
+    }
+    let first = subjects.first()?;
+    let message = if subjects.len() == 1 {
+        let mut chars = first.chars();
+        let capital = chars.next()?.to_ascii_uppercase();
+        format!("{capital}{} changed since you sent this.", chars.as_str())
+    } else {
+        format!(
+            "Review the changes to {} before starting.",
+            subjects.join(", ")
+        )
     };
-    Some((
-        HandoverWait::Changed,
-        format!("{what} changed since you sent this."),
-    ))
+    Some((HandoverWait::Changed, message))
 }

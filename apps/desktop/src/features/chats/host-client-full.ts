@@ -496,8 +496,8 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
     takeOverNow: async (handoverId) => {
       await call("take_over_chat_now", { handoverId });
     },
-    startHandover: async (handoverId) => {
-      await call("start_chat_handover", { handoverId });
+    startHandover: async (handoverId, expectedRevision) => {
+      await call("start_chat_handover", { handoverId, expectedRevision });
     },
     takeBackHandover: async (handoverId) =>
       takenBackSchema.parse(
