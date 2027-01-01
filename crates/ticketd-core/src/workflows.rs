@@ -494,8 +494,19 @@ pub(crate) fn setup(connection: &Connection) -> Result<WorkflowSetup, Error> {
     let (deleted, live): (Vec<_>, Vec<_>) = read_types(connection)?
         .into_iter()
         .partition(|stored| stored.trashed);
+    let mut ticket_types = live
+        .into_iter()
+        .map(|stored| stored.ticket_type)
+        .collect::<Vec<_>>();
+    if ticket_types.iter().any(|kind| !kind.took_tags.is_empty()) {
+        let winning = tag_conversion::aliases(connection)?;
+        for kind in &mut ticket_types {
+            kind.took_tags
+                .retain(|tag| winning.get(tag) == Some(&kind.id));
+        }
+    }
     Ok(WorkflowSetup {
-        ticket_types: live.into_iter().map(|stored| stored.ticket_type).collect(),
+        ticket_types,
         workflows: definitions::ordered_live(definitions::read(connection)?),
         deleted_ticket_types: deleted
             .into_iter()
@@ -776,13 +787,34 @@ fn plan_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupPl
                             "turn a type back into a tag as a separate setup change",
                         ));
                     }
+                    let winning = tag_conversion::aliases(connection)?;
+                    let mut released = stored.ticket_type.clone();
+                    released
+                        .took_tags
+                        .retain(|tag| winning.get(tag) == Some(id));
                     turn_back = Some(
-                        tag_conversion::turn_back_tag(&stored.ticket_type)
-                            .ok_or_else(|| validation("that ticket type has no original tag"))?
+                        tag_conversion::turn_back_tag(&released)
+                            .ok_or_else(|| {
+                                validation("that ticket type has no current original tag")
+                            })?
                             .to_owned(),
                     );
+                    stored.trashed = true;
+                    // An offline competing claim must not silently retake a tag
+                    // that the person deliberately brought back.
+                    for (other_id, other) in after.iter_mut().filter(|(_, kind)| !kind.trashed) {
+                        let count = other.ticket_type.took_tags.len();
+                        other
+                            .ticket_type
+                            .took_tags
+                            .retain(|tag| !released.took_tags.contains(tag));
+                        if other.ticket_type.took_tags.len() != count {
+                            changed.insert(other_id.clone());
+                        }
+                    }
+                } else {
+                    stored.trashed = true;
                 }
-                stored.trashed = true;
                 id.clone()
             }
             SetupChange::SetTypeFields { id, field_ids } => {

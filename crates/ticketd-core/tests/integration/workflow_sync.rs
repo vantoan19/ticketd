@@ -248,4 +248,27 @@ fn two_offline_conversions_choose_one_deterministic_live_alias() {
         assert!(row.tags.is_empty());
     }
     assert_eq!(devices.desks.file(&key), original);
+
+    let workspace = &mut devices.workspaces[2];
+    let mut return_winner: SetupRequest = serde_json::from_value(serde_json::json!({
+        "changes": [{"kind":"turn_type_back_into_tag","id":winner}],
+        "basis":null
+    }))
+    .unwrap();
+    return_winner.basis = Some(workspace.preview_setup(&return_winner).unwrap().basis);
+    assert!(matches!(
+        workspace
+            .change_setup("return-winner", &return_winner)
+            .unwrap(),
+        SetupAnswer::Applied(_)
+    ));
+    for peer in [2, 1, 0, 2] {
+        devices.sync(peer);
+    }
+    for workspace in &devices.workspaces {
+        let row = workspace.show_ticket(&ticket.reference).unwrap();
+        assert!(row.ticket_type.is_none());
+        assert_eq!(row.tags, ["bug"]);
+    }
+    assert_eq!(devices.desks.file(&key), original);
 }
