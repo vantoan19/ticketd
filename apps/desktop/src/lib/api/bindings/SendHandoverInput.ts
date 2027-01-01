@@ -10,11 +10,11 @@ export type SendHandoverInput = {
 /**
  * Made once per try, and repeated only when the very same try is.
  */
-request_id: string, chat_id: string, to: HandoverToInput, timing: "now" | "after_turn" | "stop", 
+request_id: string, chat_id: string, to: HandoverToInput, timing: "now" | "after_turn" | "stop",
 /**
  * The scheduled restart that sending cancels: the time the person was shown.
  */
-cancel_restart?: string, text: string, attachments: Array<AttachmentInput>, 
+cancel_restart?: string, text: string, attachments: Array<AttachmentInput>,
 /**
  * Records and memory left out, by section ID.
  */

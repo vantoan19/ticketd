@@ -82,6 +82,9 @@ pub struct ChatAgents {
     /// answers here already and is left out.
     pub choices: Vec<ChatAgentChoice>,
     pub inputs: Vec<ChatAgentInput>,
+    /// Inputs that name nobody, with the Agent who was responsible when they were sent.
+    /// Only in a Chat that was handed over, whose answers come from more than one.
+    pub unaddressed: Vec<ChatAgentInput>,
     /// Agents on another Chat app, by name: asking one continues in a new Chat.
     pub elsewhere: Vec<ChatAgentElsewhere>,
     /// Who answers words with no recipient: the Agent asked last in a discussion's
@@ -388,9 +391,19 @@ impl Workspace {
                 .map(|agent| agent.id)
                 .filter(|_| !unnamed_planner);
             let (follows, followed_by) = workspace.chat_follow_ups(chat_id)?;
+            let inputs = workspace.chat_agent_inputs(chat_id)?;
+            let unaddressed = crate::chats::handover::unaddressed(&workspace.connection, chat_id)?
+                .into_iter()
+                .filter(|sent| {
+                    inputs
+                        .iter()
+                        .all(|input| input.message_id != sent.message_id)
+                })
+                .collect();
             let mut agents = ChatAgents {
                 choices: Vec::new(),
-                inputs: workspace.chat_agent_inputs(chat_id)?,
+                inputs,
+                unaddressed,
                 elsewhere: Vec::new(),
                 answering: None,
                 skipped: workspace.chat_input_skips(chat_id)?,
@@ -512,7 +525,8 @@ impl Workspace {
     }
 
     /// The inputs of a Chat that were addressed to an Agent, from either composer,
-    /// oldest request first. Removing an Agent keeps these.
+    /// oldest request first, then those a handover was accepted with. Removing an
+    /// Agent keeps these.
     pub fn chat_agent_inputs(&self, chat_id: &str) -> Result<Vec<ChatAgentInput>, Error> {
         self.read(|workspace| {
             let mut statement = workspace.connection.prepare_cached(
@@ -545,6 +559,11 @@ impl Workspace {
                         agent_id: row.get(0)?,
                         agent_name: row.get(1)?,
                     });
+                }
+            }
+            for input in crate::chats::handover::handed_inputs(&workspace.connection, chat_id)? {
+                if seen.insert(input.message_id.clone()) {
+                    inputs.push(input);
                 }
             }
             Ok(inputs)

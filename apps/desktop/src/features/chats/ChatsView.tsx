@@ -363,11 +363,7 @@ const ChatRow = memo(function ChatRow({
                 {timeText}
               </span>
               <span className="chat-row-sub">
-                <ChatStatus
-                  status={displayStatus}
-                  activity={chat.activity}
-                  spinner
-                />
+                <ChatStatus status={displayStatus} spinner />
                 <QuietTasks chat={chat} />
                 <RowContext chat={chat} />
               </span>

@@ -1,6 +1,6 @@
 use super::*;
 use crate::turn_ending::recorded_turn;
-use crate::{LiveInteraction, OutstandingWork, ProblemKind, StopReason};
+use crate::{LiveInteraction, OutstandingKind, OutstandingWork, ProblemKind, StopReason};
 
 fn idle() -> ChatLive {
     ChatLive::idle()
@@ -875,11 +875,7 @@ fn moves_inside_one_kind_net_by_their_project_statuses() {
 
 fn held<'a>(chat: &'a Chat, live: &'a ChatLive, phase: HandoverPhase, waits: bool) -> Facts<'a> {
     Facts {
-        handover: Some(HandingOver {
-            phase,
-            to: "Reviewer",
-            waits,
-        }),
+        handover: Some(HandingOver { phase, waits }),
         ..facts(chat, live, None)
     }
 }
@@ -892,39 +888,19 @@ fn a_held_chat_asks_for_the_person_only_when_the_message_waits_or_may_have_arriv
         let status = status(&facts);
         (status.rank, status.line())
     };
-    let waiting = "Handoff is waiting · for you";
+    let waiting = "Handoff is waiting";
     let cases = [
         (HandoverPhase::Review, true, Rank::Question, waiting),
         (HandoverPhase::Waiting, true, Rank::Question, waiting),
-        (
-            HandoverPhase::Review,
-            false,
-            Rank::Working,
-            "Handing off · to Reviewer",
-        ),
-        (
-            HandoverPhase::Waiting,
-            false,
-            Rank::Working,
-            "Handing off · to Reviewer",
-        ),
-        (
-            HandoverPhase::Starting,
-            true,
-            Rank::Working,
-            "Starting Reviewer",
-        ),
-        (
-            HandoverPhase::Sending,
-            false,
-            Rank::Working,
-            "Starting Reviewer",
-        ),
+        (HandoverPhase::Review, false, Rank::Working, "Working"),
+        (HandoverPhase::Waiting, false, Rank::Working, "Working"),
+        (HandoverPhase::Starting, true, Rank::Working, "Working"),
+        (HandoverPhase::Sending, false, Rank::Working, "Working"),
         (
             HandoverPhase::Unknown,
             false,
             Rank::Question,
-            "Not confirmed · for you",
+            "Not confirmed",
         ),
     ];
     for (phase, waits, rank, line) in cases {
@@ -949,12 +925,7 @@ fn a_held_chat_asks_for_the_person_only_when_the_message_waits_or_may_have_arriv
     // What still runs comes before the reason.
     assert_eq!(
         said(held(&chat, &live, HandoverPhase::Waiting, true)),
-        (Rank::Working, "Handing off · 2 left".to_owned())
-    );
-    live.outstanding.remove(0);
-    assert_eq!(
-        said(held(&chat, &live, HandoverPhase::Waiting, false)).1,
-        "Handing off · Check again"
+        (Rank::Working, "Working".to_owned())
     );
 
     // The outgoing side's own question still comes first.
@@ -994,7 +965,7 @@ fn a_handoff_notifies_once_when_it_begins_to_need_the_person_and_not_when_it_goe
         [Alert::Show {
             chat_id: "chat".into(),
             title: "Retry the payment".into(),
-            body: "Handoff is waiting · for you".into(),
+            body: "Handoff is waiting".into(),
         }]
     );
     assert_eq!(seen(HandoverPhase::Review, true), []);

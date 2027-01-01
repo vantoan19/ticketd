@@ -2,7 +2,7 @@ import { useState } from "react";
 import { CrossfadeText } from "@/components/ui/motion";
 import { Spinner } from "@/components/ui/spinner";
 import { StatusDot } from "@/components/ui/status-dot";
-import type { Activity, ChatStatus as Status } from "@/features/chats/client";
+import type { ChatStatus as Status } from "@/features/chats/client";
 import { FittedDetail } from "@/features/chats/FittedDetail";
 import { needsYou } from "@/features/chats/model";
 import { lead } from "@/lib/motion-tokens";
@@ -14,20 +14,16 @@ import { lead } from "@/lib/motion-tokens";
  */
 export function ChatStatus({
   status,
-  activity,
   spinner = false,
 }: {
   status: Status;
-  activity: Activity;
   /** Show the activity indicator beside Working. */
   spinner?: boolean;
 }) {
-  // A handoff on its way works also while no Turn of anybody's runs.
+  // The rank, not the Turn: a handoff on its way works while no Turn runs.
   const working =
     status.rank === "working" &&
-    (/^(Handing off$|Starting )/.test(status.word) ||
-      ((activity === "working" || activity === "waiting") &&
-        (status.word === "Working" || status.word === "Stopping")));
+    (status.word === "Working" || status.word === "Stopping");
   const monitoring = status.rank === "monitoring";
   const signal = needsYou(status) || status.unseen || working || monitoring;
   const dot = needsYou(status)

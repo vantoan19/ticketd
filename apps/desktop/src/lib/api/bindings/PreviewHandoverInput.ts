@@ -2,7 +2,7 @@
 import type { BriefEdit } from "./BriefEdit";
 import type { HandoverToInput } from "./HandoverToInput";
 
-export type PreviewHandoverInput = { chat_id: string, to: HandoverToInput, edits: Array<BriefEdit>, 
+export type PreviewHandoverInput = { chat_id: string, to: HandoverToInput, edits: Array<BriefEdit>,
 /**
  * Saved facts are picked by these words, as when the message is sent.
  */

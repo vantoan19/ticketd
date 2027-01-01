@@ -10152,8 +10152,20 @@ test("ChatsView reads single-scope lists through listChats without calling listA
 });
 
 const agentChats = (chat_ids: string[], harness = "codex") => [
-  { agent_id: "a-review", name: "Reviewer", harness, chat_ids },
-  { agent_id: "a-pay", name: "Payments", harness, chat_ids: ["c-working"] },
+  {
+    agent_id: "a-review",
+    name: "Reviewer",
+    harness,
+    chat_ids,
+    responsible_for: [],
+  },
+  {
+    agent_id: "a-pay",
+    name: "Payments",
+    harness,
+    chat_ids: ["c-working"],
+    responsible_for: [],
+  },
 ];
 const requestChats = () =>
   [

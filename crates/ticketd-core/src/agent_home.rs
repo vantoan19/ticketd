@@ -64,6 +64,8 @@ pub struct AgentChats {
     /// The Chat app the Agent runs with, such as `codex`.
     pub harness: String,
     pub chat_ids: Vec<String>,
+    /// Those that were handed over and are this Agent's now, whoever else took part.
+    pub responsible_for: Vec<String>,
 }
 
 fn read_home(connection: &Connection, agent_id: &str) -> Result<AgentHome, Error> {
@@ -130,6 +132,10 @@ impl Workspace {
             }
             drop(rows);
             drop(statement);
+            let mut responsible: HashMap<String, Vec<String>> = HashMap::new();
+            for (agent_id, chat_id) in crate::chats::handover::handed_over(&workspace.connection)? {
+                responsible.entry(agent_id).or_default().push(chat_id);
+            }
             // Participants are opaque IDs to Chat; only saved Agents are listed.
             let mut agents_stmt = workspace.connection.prepare_cached(
                 "SELECT id, name, COALESCE(chat_harness, harness)
@@ -150,6 +156,7 @@ impl Workspace {
                     },
                 )?;
                 chats.push(AgentChats {
+                    responsible_for: responsible.remove(&id).unwrap_or_default(),
                     agent_id: id,
                     name: row.get(1)?,
                     harness: harness.as_str().to_owned(),

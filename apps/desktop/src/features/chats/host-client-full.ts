@@ -99,6 +99,12 @@ const followedChatSchema = z.object({
   agent_name: z.string(),
 });
 
+const agentInputSchema = z.object({
+  message_id: z.string(),
+  agent_id: z.string(),
+  agent_name: z.string(),
+});
+
 const chatAgentsSchema = z.object({
   follows: followedChatSchema.nullish(),
   followed_by: z.array(followedChatSchema).optional(),
@@ -110,13 +116,8 @@ const chatAgentsSchema = z.object({
   skipped: z
     .array(z.object({ message_id: z.string(), excluded: z.array(z.string()) }))
     .optional(),
-  inputs: z.array(
-    z.object({
-      message_id: z.string(),
-      agent_id: z.string(),
-      agent_name: z.string(),
-    }),
-  ),
+  inputs: z.array(agentInputSchema),
+  unaddressed: z.array(agentInputSchema).optional(),
 });
 
 const failureSchema = z.object({

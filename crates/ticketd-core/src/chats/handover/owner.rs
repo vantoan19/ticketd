@@ -1,12 +1,12 @@
 //! Who answers words that name nobody, and whether a Chat may be handed to another Agent.
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use super::{HandoverTo, kinds::Taker, open};
 use crate::chats::{background_tasks, read_chat};
-use crate::today::planning_agent;
-use crate::{Chat, Error, Workspace};
+use crate::today::{planning_agent, planning_chat};
+use crate::{Chat, ChatAgentInput, Error, Workspace};
 
 /// Said of a Chat a run that has ended still owns: replying in it takes it over.
 pub(super) const AUTOMATIONS_CHAT: &str =
@@ -85,6 +85,97 @@ pub(crate) fn accepted_owner(
             })
         })
         .optional()?)
+}
+
+/// The messages accepted handovers went with, each to the Agent the person picked.
+pub(crate) fn handed_inputs(
+    connection: &Connection,
+    chat_id: &str,
+) -> Result<Vec<ChatAgentInput>, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT message_id, COALESCE(to_agent_id, from_agent_id) AS agent_id,
+                    COALESCE(to_agent_name, from_agent_name, '')
+             FROM chat_handovers
+             WHERE chat_id = ?1 AND phase = 'accepted'
+               AND message_id IS NOT NULL AND agent_id IS NOT NULL
+             ORDER BY rowid",
+        )?
+        .query_map([chat_id], |row| {
+            Ok(ChatAgentInput {
+                message_id: row.get(0)?,
+                agent_id: row.get(1)?,
+                agent_name: row.get(2)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?)
+}
+
+/// Who each message of a handed-over Chat went to, for the ones that name nobody.
+/// Empty where nothing was handed over.
+pub(crate) fn unaddressed(
+    connection: &Connection,
+    chat_id: &str,
+) -> Result<Vec<ChatAgentInput>, Error> {
+    if accepted_owner(connection, chat_id)?.is_none() {
+        return Ok(Vec::new());
+    }
+    // Words typed in a planning Chat before it was handed over went to no Agent.
+    let planning = planning_chat(connection, chat_id)?;
+    let mut statement = connection.prepare_cached(
+        "SELECT m.id,
+                CASE WHEN held.message_id IS NOT NULL THEN held.agent_id
+                     WHEN taken.id IS NOT NULL THEN COALESCE(taken.to_agent_id, taken.from_agent_id)
+                     WHEN NOT ?2 THEN opening.from_agent_id END,
+                CASE WHEN held.message_id IS NOT NULL THEN held.agent_name
+                     WHEN taken.id IS NOT NULL
+                         THEN COALESCE(taken.to_agent_name, taken.from_agent_name)
+                     WHEN NOT ?2 THEN opening.from_agent_name END
+         FROM chat_messages m
+         LEFT JOIN chat_held_messages held ON held.message_id = m.id
+         LEFT JOIN chat_handovers taken ON taken.rowid = (
+             SELECT MAX(h.rowid) FROM chat_handovers h
+             WHERE h.chat_id = m.chat_id AND h.phase = 'accepted' AND h.position <= m.position)
+         LEFT JOIN chat_handovers opening ON opening.rowid = (
+             SELECT MIN(h.rowid) FROM chat_handovers h
+             WHERE h.chat_id = m.chat_id AND h.phase = 'accepted')
+         WHERE m.chat_id = ?1 AND m.role = 'user' AND m.sub_agent_id IS NULL
+         ORDER BY m.position",
+    )?;
+    let sent = statement
+        .query_map(params![chat_id, planning], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(sent
+        .into_iter()
+        .filter_map(|(message_id, agent_id, agent_name)| {
+            Some(ChatAgentInput {
+                message_id,
+                agent_id: agent_id?,
+                agent_name: agent_name.unwrap_or_default(),
+            })
+        })
+        .collect())
+}
+
+/// The Agent responsible for each Chat that was handed over.
+pub(crate) fn handed_over(connection: &Connection) -> Result<Vec<(String, String)>, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT COALESCE(to_agent_id, from_agent_id) AS agent_id, chat_id
+             FROM chat_handovers
+             WHERE rowid IN (SELECT MAX(rowid) FROM chat_handovers
+                             WHERE phase = 'accepted' GROUP BY chat_id)
+               AND agent_id IS NOT NULL
+             ORDER BY chat_id",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?)
 }
 
 /// Whether a Turn, a sub-agent or a background task still works in the Chat, or a

@@ -9,11 +9,11 @@ export type HandoverPreviewSection = {
 /**
  * An excerpt's ID goes into `edits`; the others' into `left_out`.
  */
-id: string, group: HandoverGroup, kind: string, title: string, body: string, original?: string, author?: string, at?: string, source?: BriefSource, 
+id: string, group: HandoverGroup, kind: string, title: string, body: string, original?: string, author?: string, at?: string, source?: BriefSource,
 /**
  * To check before relying on it.
  */
-caution: boolean, 
+caution: boolean,
 /**
  * The person rewrote it.
  */

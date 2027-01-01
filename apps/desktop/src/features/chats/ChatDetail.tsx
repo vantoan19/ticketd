@@ -196,7 +196,6 @@ import {
 import {
   addressedItems,
   onlyAgent,
-  recipientsByMessage,
   type ChatAgents,
   type ComposerContext,
 } from "@/features/chats/recipient";
@@ -1309,7 +1308,7 @@ function Conversation({
   const agentParts = useAgentChatParts(chat, all, chatAgents, homeAgent);
   const allRoot = textDeltaRoot(all);
   const rawAddressed = useMemo(() => {
-    const next = addressedItems(allRoot, recipientsByMessage(chatAgents));
+    const next = addressedItems(allRoot, chatAgents);
     return next.size === 0 ? EMPTY_ADDRESSED : next;
   }, [allRoot, chatAgents]);
   const [stableAddressed, setStableAddressed] = useState(EMPTY_ADDRESSED);
@@ -1321,9 +1320,13 @@ function Conversation({
   }
   // The running Turn answers whoever its latest input was for.
   const lastInput = lastOf(all, (item) => item.kind === "user");
-  const turnRecipient = turnRuns(chat)
-    ? ((lastInput && addressed.get(lastInput.id)?.id) ?? null)
-    : undefined;
+  const turnAgent = (lastInput && addressed.get(lastInput.id)?.id) ?? null;
+  // Once handed over, words that name nobody go to the Agent who took over.
+  const turnRecipient = !turnRuns(chat)
+    ? undefined
+    : chat.agent_name && turnAgent === chatAgents?.answering?.id
+      ? null
+      : turnAgent;
   const mentions = useMemo<ComposerMentions>(
     () => ({
       agents: chatAgents?.choices,

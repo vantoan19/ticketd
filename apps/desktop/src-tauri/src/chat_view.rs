@@ -5169,11 +5169,6 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         background_tasks: &tracker.background_tasks,
         handover: around.handover.as_deref().map(|handover| HandingOver {
             phase: handover.phase,
-            to: handover
-                .to
-                .agent
-                .as_ref()
-                .map_or(&handover.to.harness.name, |agent| &agent.name),
             waits: handover.waits.is_some(),
         }),
     });

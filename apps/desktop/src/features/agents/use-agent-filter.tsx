@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useChatClient } from "@/features/chats/client";
 import { useWorkspaceChange } from "@/lib/workspace-change";
+import { chatIdentities } from "./activity";
 import { agentsClient, type AgentChats } from "./client";
 
 const ALL = "all";
@@ -36,16 +37,7 @@ export function useAgentFilter(chats: readonly { id: string }[] | undefined) {
   useEffect(() => {
     if (known !== undefined) void load();
   }, [known, change, load]);
-  const identityByChat = useMemo(() => {
-    const byChat = new Map<string, string | null>();
-    for (const entry of agents) {
-      for (const id of entry.chat_ids) {
-        // Multiple participants share the Harness mark.
-        byChat.set(id, byChat.has(id) ? null : entry.agent_id);
-      }
-    }
-    return byChat;
-  }, [agents]);
+  const identityByChat = useMemo(() => chatIdentities(agents), [agents]);
   const agent = agents.find((entry) => entry.agent_id === chosen);
   const harness = agent?.harness;
   useEffect(() => {

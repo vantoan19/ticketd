@@ -746,6 +746,7 @@ mockIPC(
                 name: from.agent!.name,
                 harness: on.id,
                 chat_ids: [CHAT],
+                responsible_for: [CHAT],
               },
             ];
       case "find_ticket_rows":

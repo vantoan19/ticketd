@@ -10,40 +10,40 @@ import type { WaitingReplyView } from "./WaitingReplyView";
  * Who holds the Chat while a handoff is open, what it still waits for, and the words
  * of the person that are on their way.
  */
-export type HandoverState = { id: string, phase: "waiting" | "review" | "starting" | "sending" | "unknown", timing: "now" | "after_turn" | "stop", from: HandoverParty, to: HandoverParty, 
+export type HandoverState = { id: string, phase: "waiting" | "review" | "starting" | "sending" | "unknown", timing: "now" | "after_turn" | "stop", from: HandoverParty, to: HandoverParty,
 /**
  * A Turn of the outgoing side still runs.
  */
-running: boolean, 
+running: boolean,
 /**
  * How its newest Turn ended; `lost` means no result was recorded. Absent while it
  * runs and where there was none.
  */
-ended?: "finished" | "stopped" | "failed" | "limit" | "lost", outstanding: Array<HandoverOutstanding>, 
+ended?: "finished" | "stopped" | "failed" | "limit" | "lost", outstanding: Array<HandoverOutstanding>,
 /**
  * Absent while the message goes on by itself, and while something still runs.
  */
-waits?: HandoverWaits, 
+waits?: HandoverWaits,
 /**
  * What the person sent, until the destination has it.
  */
-message: string, files: Array<ChatAttachment>, 
+message: string, files: Array<ChatAttachment>,
 /**
  * The queued messages written after it, which wait behind it.
  */
-behind: Array<string>, 
+behind: Array<string>,
 /**
  * What taking over now would end, while something runs.
  */
-would_stop?: HandoverStopFacts, 
+would_stop?: HandoverStopFacts,
 /**
  * The usage-limit restart the hold keeps.
  */
-restart_at?: string, since: string, sent_at?: string, 
+restart_at?: string, since: string, sent_at?: string,
 /**
  * The person set it aside, and the destination's program has yet to end.
  */
-set_aside?: boolean, 
+set_aside?: boolean,
 /**
  * Private replies that wait for the handoff to settle.
  */

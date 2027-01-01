@@ -55,7 +55,7 @@ for_this_chat_only?: boolean,
  * Present in a Chat that was handed over: how many messages came since, which is
  * all a fresh session is given by itself.
  */
-messages_since_handover?: number, 
+messages_since_handover?: number,
 /**
  * The earlier Chat and message this Chat branched from.
  */

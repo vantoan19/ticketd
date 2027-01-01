@@ -1210,3 +1210,42 @@ fn an_adviser_asked_after_a_handoff_takes_no_record_that_was_left_out() {
 
     assert_eq!(f.workspace.chat(&attempt.chat_id).unwrap().links, [kept]);
 }
+
+/// The handoff's message is addressed to who was picked, and words that name nobody
+/// were for whoever was responsible then, so no answer carries the Harness's name.
+#[test]
+fn every_message_of_a_handed_over_chat_keeps_the_agent_it_went_to() {
+    let mut f = fixture();
+    let (security, reviewer) = (f.security.clone(), f.reviewer.clone());
+    f.said(Some(&security), "Fix the retry", "security");
+    let before = f.workspace.chat_agents(&f.chat).unwrap();
+    assert_eq!((before.inputs.len(), before.unaddressed.len()), (1, 0));
+
+    let (_, handed) = f.sent();
+    f.observe(vec![
+        acknowledged("opening"),
+        started("taken-over"),
+        ended("taken-over"),
+    ]);
+    f.said(None, "And the totals?", "reviewer");
+
+    let agents = f.workspace.chat_agents(&f.chat).unwrap();
+    assert_eq!(agents.inputs[0].agent_id, security);
+    assert_eq!(agents.inputs[1].message_id, handed);
+    assert_eq!(agents.inputs[1].agent_id, reviewer);
+    assert_eq!(agents.inputs.len(), 2);
+    assert_eq!(agents.unaddressed.len(), 1);
+    assert_eq!(agents.unaddressed[0].agent_id, reviewer);
+    assert_eq!(agents.unaddressed[0].agent_name, "Reviewer");
+
+    // Both took part, and one of them has the Chat now.
+    let listed = f.workspace.agent_chats().unwrap();
+    for (agent, responsible) in [(&reviewer, vec![f.chat.clone()]), (&security, Vec::new())] {
+        let entry = listed
+            .iter()
+            .find(|entry| &entry.agent_id == agent)
+            .unwrap();
+        assert_eq!(entry.chat_ids, [f.chat.clone()]);
+        assert_eq!(entry.responsible_for, responsible);
+    }
+}

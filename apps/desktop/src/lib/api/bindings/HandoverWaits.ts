@@ -4,7 +4,7 @@ import type { HandoverWait } from "./HandoverWait";
 /**
  * Why a sent message waits for the person.
  */
-export type HandoverWaits = { why: HandoverWait, 
+export type HandoverWaits = { why: HandoverWait,
 /**
  * The words for `changed`, `gone`, `refused` and a sign-in; otherwise the window's.
  */

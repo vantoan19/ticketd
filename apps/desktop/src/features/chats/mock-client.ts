@@ -307,24 +307,13 @@ function mockStatus(chat: ChatState, items: TranscriptItem[]): ChatStatus {
     return make("working", "Stop not confirmed");
   const handover = chat.handover;
   if (handover) {
-    const to = handover.to.agent?.name ?? handover.to.harness.name;
-    const left = handover.outstanding.filter((work) => work.kind !== "turn");
-    if (handover.phase === "unknown")
-      return make("question", "Not confirmed", "for you");
-    if (handover.phase === "starting" || handover.phase === "sending")
-      return make("working", `Starting ${to}`);
+    const left = handover.outstanding.some((work) => work.kind !== "turn");
+    if (handover.phase === "unknown") return make("question", "Not confirmed");
     // What still runs comes first: why it waits shows once nothing does.
-    if (handover.waits && !handover.running && !left.length)
-      return make("question", "Handoff is waiting", "for you");
-    return make(
-      "working",
-      "Handing off",
-      handover.running || !left.length
-        ? `to ${to}`
-        : left.every((work) => work.kind === "program")
-          ? "Check again"
-          : `${left.length} left`,
-    );
+    const waits = handover.phase === "waiting" || handover.phase === "review";
+    return waits && handover.waits && !handover.running && !left
+      ? make("question", "Handoff is waiting")
+      : make("working", "Working");
   }
   if (chat.activity === "working" || chat.activity === "waiting") {
     const n = chat.sub_agents.filter((one) => one.status === "running").length;

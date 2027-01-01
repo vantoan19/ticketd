@@ -6,7 +6,7 @@ export type HandoverSent = {
 /**
  * An excerpt's ID in the brief; otherwise the section's ID.
  */
-id: string, group: HandoverGroup, label: string, 
+id: string, group: HandoverGroup, label: string,
 /**
  * The words themselves, without what frames them as background.
  */

@@ -10,31 +10,31 @@ import type { Problem } from "./Problem";
 /**
  * What the destination would get. Reading it saves nothing.
  */
-export type HandoverPreviewView = { to: HandoverParty, 
+export type HandoverPreviewView = { to: HandoverParty,
 /**
  * In the order they are sent.
  */
-sections: Array<HandoverPreviewSection>, 
+sections: Array<HandoverPreviewSection>,
 /**
  * Excerpts that are not sent.
  */
-left_out: Array<HandoverPreviewLeftOut>, more_left_out: boolean, room: BriefRoom, 
+left_out: Array<HandoverPreviewLeftOut>, more_left_out: boolean, room: BriefRoom,
 /**
  * Characters the excerpts are over what one message can carry.
  */
-over: number, 
+over: number,
 /**
  * The destination worked here before and starts fresh all the same.
  */
-returning: boolean, notes: Array<string>, 
+returning: boolean, notes: Array<string>,
 /**
  * Why sending would be refused as things stand.
  */
-blocker?: HandoverRefusal, 
+blocker?: HandoverRefusal,
 /**
  * What keeps the destination's Harness from being used on this computer.
  */
-needs?: Problem, 
+needs?: Problem,
 /**
  * What the destination can still open, sent or not.
  */

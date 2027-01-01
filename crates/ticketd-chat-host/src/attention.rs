@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use crate::conditions::ChatProblemKind;
-use crate::{ChatLive, InteractionKind, OutstandingKind, ProblemKind, StopState, TurnEnding};
+use crate::{ChatLive, InteractionKind, ProblemKind, StopState, TurnEnding};
 use serde::Serialize;
 use ticketd_core::harnesses::{ResumePolicy, descriptor};
 use ticketd_core::{
@@ -141,15 +141,13 @@ pub struct Facts<'a> {
     /// The Chat's background tasks, as stored.
     pub background_tasks: &'a [ChatBackgroundTask],
     /// The open handoff of the Chat.
-    pub handover: Option<HandingOver<'a>>,
+    pub handover: Option<HandingOver>,
 }
 
 /// What a row says of a change of who does the work in a Chat.
 #[derive(Debug, Clone, Copy)]
-pub struct HandingOver<'a> {
+pub struct HandingOver {
     pub phase: HandoverPhase,
-    /// Who takes over, by Agent name, else by Harness name.
-    pub to: &'a str,
     /// The sent message waits for the person's click instead of going by itself.
     pub waits: bool,
 }
@@ -450,39 +448,22 @@ pub fn status(facts: &Facts<'_>) -> Status {
         return make(Rank::Working, "Stop not confirmed", None);
     }
     if let Some(handover) = facts.handover {
-        let to = handover.to;
-        let toward = || Some(format!("to {to}"));
-        let left = &facts.live.outstanding;
         match handover.phase {
             // What still runs comes first: the reason it waits shows once nothing does.
             HandoverPhase::Waiting | HandoverPhase::Review
-                if handover.waits && facts.chat.active_turn.is_none() && left.is_empty() =>
+                if handover.waits
+                    && facts.chat.active_turn.is_none()
+                    && facts.live.outstanding.is_empty() =>
             {
-                return make(
-                    Rank::Question,
-                    "Handoff is waiting",
-                    Some("for you".to_owned()),
-                );
+                return make(Rank::Question, "Handoff is waiting", None);
             }
             // It goes on by itself, so there is nothing to ask.
-            HandoverPhase::Waiting | HandoverPhase::Review => {
-                let detail = if facts.chat.active_turn.is_some() || left.is_empty() {
-                    toward()
-                } else if left
-                    .iter()
-                    .all(|work| work.kind == OutstandingKind::Program)
-                {
-                    Some("Check again".to_owned())
-                } else {
-                    Some(format!("{} left", left.len()))
-                };
-                return make(Rank::Working, "Handing off", detail);
-            }
-            HandoverPhase::Starting | HandoverPhase::Sending => {
-                return make(Rank::Working, &format!("Starting {to}"), None);
-            }
+            HandoverPhase::Waiting
+            | HandoverPhase::Review
+            | HandoverPhase::Starting
+            | HandoverPhase::Sending => return make(Rank::Working, "Working", None),
             HandoverPhase::Unknown => {
-                return make(Rank::Question, "Not confirmed", Some("for you".to_owned()));
+                return make(Rank::Question, "Not confirmed", None);
             }
             // Settled: the Chat reads as any other.
             HandoverPhase::Accepted | HandoverPhase::Cancelled | HandoverPhase::SetAside => {}
