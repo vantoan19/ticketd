@@ -709,3 +709,118 @@ fn unfinished_work_and_a_newer_version_are_combined_and_saved_as_seen() {
     assert_eq!(workspace.artifact_history(&artifact.id).unwrap().len(), 6);
     assert!(workspace.artifact_attempts(None).unwrap().is_empty());
 }
+
+#[test]
+fn a_combined_screen_that_one_side_has_as_it_is_is_named_with_that_side() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let page = |name: &str, contents: &str| {
+        let path = dir.path().join(name);
+        fs::write(&path, contents).unwrap();
+        member(&path)
+    };
+    let list = r#"{"screens":[
+        {"id":"bag","title":"Bag","size":{"width":390,"height":844},"file":"bag.html"},
+        {"id":"pay","title":"Pay","size":{"width":390,"height":844},"file":"pay.html"}]}"#;
+    let saved = workspace
+        .save_artifact(
+            "save",
+            NewArtifact {
+                title: "Checkout".into(),
+                summary: None,
+                artifact_type: ArtifactType::Design,
+                members: vec![
+                    page("ticketd-design.json", list),
+                    page("bag.html", "bag"),
+                    page("pay.html", "pay"),
+                ],
+                primary: Some("bag.html".into()),
+                agent: None,
+                alternative_of: None,
+                note: None,
+            },
+        )
+        .unwrap();
+    let id = workspace
+        .start_artifact_attempt(
+            "attempt",
+            NewArtifactAttempt {
+                target: ArtifactAttemptTarget::Artifact {
+                    artifact_id: saved.id.clone(),
+                    expected_version_id: None,
+                },
+                design: Some(dir.path().join("ticketd-design.json")),
+                unit: None,
+                total: None,
+                primary: None,
+                note: None,
+                agent: None,
+            },
+        )
+        .unwrap()
+        .id;
+    // The work holds both screens and changed one of them.
+    for (screen, contents) in [("bag", "bag of the Agent"), ("pay", "pay")] {
+        workspace
+            .add_artifact_attempt_part(
+                &id,
+                ArtifactAttemptAdd {
+                    screen: Some(screen.into()),
+                    members: vec![page(&format!("{screen}.html"), contents)],
+                    done: None,
+                },
+            )
+            .unwrap();
+    }
+    workspace
+        .revise_artifact(
+            "newer",
+            &saved.id,
+            ArtifactRevision {
+                expected_version_id: saved.version.id.clone(),
+                members: vec![
+                    page("ticketd-design.json", list),
+                    page("bag.html", "bag"),
+                    page("pay.html", "pay of the person"),
+                ],
+                primary: Some("bag.html".into()),
+                agent: None,
+                note: None,
+            },
+        )
+        .unwrap();
+
+    let combined = workspace
+        .combine_artifact_attempt(&id, &Default::default())
+        .unwrap();
+
+    assert_eq!(
+        combined.whole,
+        [
+            ("bag".to_owned(), ticketd_core::CombineSide::Yours),
+            ("pay".to_owned(), ticketd_core::CombineSide::Theirs),
+        ]
+        .into()
+    );
+}
+
+#[test]
+fn a_picture_of_unfinished_work_is_held_only_while_the_work_and_its_files_are_there() {
+    let (desk, mut workspace, artifact) = Desk::new();
+    let id = desk.eight(&mut workspace, &artifact);
+    let (_, session) = workspace.open_design_look_preview(&id).unwrap();
+    assert_eq!(
+        session.while_unchanged(&workspace, || "held").unwrap(),
+        Some("held")
+    );
+    assert!(!session.lost_a_file(&workspace));
+
+    let attempt = read(&workspace, &id);
+    assert_eq!(attempt.id, id);
+    workspace.discard_artifact_attempt(&id).unwrap();
+
+    assert_eq!(
+        session.while_unchanged(&workspace, || "held").unwrap(),
+        None
+    );
+}

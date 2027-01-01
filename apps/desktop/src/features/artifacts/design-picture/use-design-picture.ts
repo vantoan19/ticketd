@@ -20,12 +20,23 @@ const useDark = () =>
     () => document.documentElement.dataset.theme === "dark",
   );
 
+export type VersionPictures = {
+  artifactId: string;
+  versionId: string;
+  /** Only pictures already drawn, while the version is being walked past. */
+  stored?: boolean;
+};
+
+/** A saved version, or the Files one screen of unfinished work is drawn from. */
+export type ScreenSource =
+  VersionPictures | { attemptId: string; contents: string; stored?: undefined };
+
 /**
- * The picture of a version's screen in the app's theme. `url` is null until there
+ * The picture of a screen in the app's theme. `url` is null until there
  * is one; `unavailable` says there never will be, so something else should stand.
  */
 export function useDesignPicture(
-  of: { artifactId: string; versionId: string; stored?: boolean } | null,
+  of: ScreenSource | null,
   {
     screen = null,
     width,
@@ -40,7 +51,11 @@ export function useDesignPicture(
   const dark = useDark();
   const picture = useRead(
     designPictureRead,
-    of ? { ...of, screen, width, dark } : skip,
+    of
+      ? "attemptId" in of
+        ? { ...of, screen: screen!, width, dark }
+        : { ...of, screen, width, dark }
+      : skip,
     { discardWhenUnused },
   );
   // Who asks only for what is drawn does not wait for the rest.

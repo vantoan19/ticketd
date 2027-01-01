@@ -472,15 +472,18 @@ impl ArtifactAttemptHtmlSession {
         Ok(write_ready())
     }
 
+    /// Whether a File this work shows was removed.
+    pub fn lost_a_file(&self, workspace: &Workspace) -> bool {
+        self.members
+            .iter()
+            .any(|member| workspace.file_removed(&member.file_id))
+    }
+
     /// Whether the attempt and every File it shows are still here, in the same
     /// Workspace. The caller holds the writer lock that File removal takes.
     pub(super) fn ensure_unchanged(&self, workspace: &Workspace) -> Result<(), Error> {
         self.ensure_available(workspace)?;
-        if self
-            .members
-            .iter()
-            .any(|member| workspace.file_removed(&member.file_id))
-        {
+        if self.lost_a_file(workspace) {
             return Err(Error::Attachment(CHANGED_VERSION.into()));
         }
         Ok(())

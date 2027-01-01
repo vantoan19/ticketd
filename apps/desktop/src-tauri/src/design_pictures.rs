@@ -21,6 +21,7 @@ use tokio::sync::{Notify, oneshot};
 use crate::{
     BridgeFailure,
     command_dispatch::blocking,
+    design_draft_pictures::{Draft, DraftViews, Drafts},
     design_look::Drawing,
     html_preview::{PreviewHost, PreviewSession},
     open_workspace,
@@ -31,6 +32,8 @@ const IDLE: Duration = Duration::from_secs(10);
 /// A second window helps once this many pictures wait and each is slow to draw.
 /// It costs a web process of its own, so it is not there otherwise.
 const SECOND_WINDOW_QUEUE: usize = 8;
+/// This many pictures in a row that were not drawn, and no more are drawn ahead.
+const NOTHING_DRAWN: u8 = 2;
 const SLOW_PICTURE: Duration = Duration::from_millis(200);
 const OPEN_VERSIONS: usize = 4;
 const WIDTHS: std::ops::RangeInclusive<u32> = 64..=2560;
@@ -65,7 +68,7 @@ pub(crate) enum DesignPicture {
 
 const PNG_URL: &str = "data:image/png;base64,";
 
-fn ready(png: &[u8], warning: Option<&str>) -> DesignPicture {
+pub(crate) fn ready(png: &[u8], warning: Option<&str>) -> DesignPicture {
     let data = base64::engine::general_purpose::STANDARD.encode(png);
     DesignPicture::Ready {
         url: format!("{PNG_URL}{data}"),
@@ -74,11 +77,13 @@ fn ready(png: &[u8], warning: Option<&str>) -> DesignPicture {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Job {
+pub(crate) struct Job {
     artifact: String,
-    version: String,
-    key: DesignPictureKey,
-    destination: DesignDestination,
+    pub(crate) version: String,
+    pub(crate) key: DesignPictureKey,
+    pub(crate) destination: DesignDestination,
+    /// Unfinished work, whose `version` names the screen's own Files.
+    pub(crate) draft: Option<Draft>,
 }
 
 type Answer = oneshot::Sender<DesignPicture>;
@@ -89,16 +94,21 @@ struct AgentShot {
     answer: oneshot::Sender<Result<Looked, Missed>>,
 }
 
+/// How many Designs wait to be drawn ahead.
+const AHEAD: usize = ticketd_core::DESIGN_ARRIVALS;
+
 /// What a window draws next.
 enum Work {
     Screen(Job),
+    /// A screen of a version that just arrived, which nobody has asked for yet.
+    Ahead(Job),
     Agent(AgentShot),
 }
 
 /// What waits to be drawn. The picture asked for last is drawn first, since it is
 /// the one somebody is looking at now.
 #[derive(Default)]
-struct Queue {
+pub(crate) struct Queue {
     waiting: Vec<Job>,
     /// Who waits for each picture, the one being drawn included.
     asked: Vec<((String, DesignPictureKey), Vec<Answer>)>,
@@ -108,11 +118,19 @@ struct Queue {
     /// so it never keeps a person's canvas waiting.
     agent: VecDeque<AgentShot>,
     agent_drawing: bool,
+    /// The screens of versions that just arrived, by Design, the one that changed
+    /// last at the end. Drawn by one window, when nobody waits for anything.
+    ahead: Vec<(String, VecDeque<Job>)>,
+    ahead_drawing: bool,
+    ahead_missed: u8,
 }
 
 impl Queue {
-    fn ask(&mut self, job: Job, answer: Answer) {
+    pub(crate) fn ask(&mut self, job: Job, answer: Answer) {
         let id = (job.version.clone(), job.key.clone());
+        for (_, screens) in &mut self.ahead {
+            screens.retain(|ahead| *ahead != job);
+        }
         if let Some((_, answers)) = self.asked.iter_mut().find(|(asked, _)| *asked == id) {
             answers.push(answer);
             // Not yet being drawn: it moves to the front.
@@ -140,11 +158,55 @@ impl Queue {
                 return Some(Work::Agent(asked));
             }
         }
+        if self.ahead_drawing {
+            return None;
+        }
+        while let Some((_, screens)) = self.ahead.last_mut() {
+            let Some(job) = screens.pop_front() else {
+                self.ahead.pop();
+                continue;
+            };
+            // Somebody who asks for it now waits for this one.
+            let id = (job.version.clone(), job.key.clone());
+            if self.asked.iter().all(|(asked, _)| *asked != id) {
+                self.asked.push((id, Vec::new()));
+                self.ahead_drawing = true;
+                return Some(Work::Ahead(job));
+            }
+        }
         None
     }
 
+    /// The screens of a Design's new version, in reading order. They take the place
+    /// of what still waits of an older one.
+    fn ahead(&mut self, artifact: &str, screens: Vec<Job>) {
+        self.ahead.retain(|(waiting, _)| waiting != artifact);
+        self.ahead.push((artifact.to_owned(), screens.into()));
+        if self.ahead.len() > AHEAD {
+            self.ahead.remove(0);
+        }
+    }
+
+    /// Where the window draws nothing, or nothing can be kept, the rest is left to be
+    /// asked for.
+    fn drawn_ahead(&mut self, picture: &DesignPicture) {
+        self.ahead_drawing = false;
+        self.ahead_missed = match picture {
+            DesignPicture::Later => self.ahead_missed + 1,
+            DesignPicture::Ready {
+                warning: Some(_), ..
+            } => NOTHING_DRAWN,
+            _ => 0,
+        };
+        if self.ahead_missed >= NOTHING_DRAWN {
+            self.ahead.clear();
+            self.ahead_missed = 0;
+        }
+    }
+
     fn has_work(&self) -> bool {
-        !self.waiting.is_empty() || (!self.agent_drawing && !self.agent.is_empty())
+        let ahead = !self.ahead_drawing && !self.ahead.is_empty();
+        !self.waiting.is_empty() || (!self.agent_drawing && (!self.agent.is_empty() || ahead))
     }
 
     /// The number of the window to open beside window `number`, when one would help.
@@ -169,7 +231,8 @@ impl Queue {
 pub(crate) struct Pictures {
     queue: Mutex<Queue>,
     more: Notify,
-    previews: PreviewHost,
+    pub(crate) previews: PreviewHost,
+    pub(crate) drafts: Drafts,
     /// How often the page of a version's screen hung or left by itself, until ticketd
     /// restarts.
     gave_up: Mutex<HashMap<(String, String), GaveUp>>,
@@ -203,6 +266,7 @@ impl Default for Pictures {
             queue: Mutex::default(),
             more: Notify::new(),
             previews: PreviewHost::for_pictures(),
+            drafts: Drafts::default(),
             gave_up: Mutex::default(),
             windows: AtomicUsize::new(0),
         }
@@ -219,7 +283,7 @@ impl Pictures {
     }
 
     /// What the screen gets instead, if its page is one that is not drawn again.
-    fn given_up(&self, job: &Job) -> Option<DesignPicture> {
+    pub(crate) fn given_up(&self, job: &Job) -> Option<DesignPicture> {
         let page = (job.version.clone(), job.key.screen.clone());
         self.gave_up().get(&page).copied().and_then(GaveUp::answer)
     }
@@ -251,9 +315,11 @@ impl Pictures {
         queue.waiting.clear();
         queue.asked.clear();
         queue.agent.clear();
+        queue.ahead.clear();
         drop(queue);
         self.more.notify_waiters();
         self.previews.shutdown();
+        self.drafts.clear();
     }
 }
 
@@ -262,7 +328,7 @@ const PAGE_VIEWPORT: (u32, u32) = (1280, 800);
 
 /// The screen a version's list names, or its first: what to draw and how large.
 /// Without a usable list, the version's first `page`.
-fn job(
+pub(crate) fn job(
     status: ArtifactDesignStatus,
     page: Option<String>,
     artifact: String,
@@ -289,6 +355,7 @@ fn job(
                 query: String::new(),
                 hash: String::new(),
             },
+            draft: None,
         });
     };
     let (screen, destination) = match screen {
@@ -325,6 +392,7 @@ fn job(
             dark,
         },
         destination,
+        draft: None,
     })
 }
 
@@ -455,7 +523,7 @@ async fn open_pages<W: std::ops::Deref<Target = Workspace> + 'static>(
 }
 
 /// Puts work into the queue and sees that a window draws it. `false` as ticketd quits.
-fn add_work(app: &AppHandle, add: impl FnOnce(&mut Queue)) -> bool {
+pub(crate) fn add_work(app: &AppHandle, add: impl FnOnce(&mut Queue)) -> bool {
     let pictures = app.state::<Pictures>();
     let start = {
         let mut queue = pictures.queue();
@@ -472,6 +540,11 @@ fn add_work(app: &AppHandle, add: impl FnOnce(&mut Queue)) -> bool {
     }
     pictures.more.notify_one();
     true
+}
+
+/// Queues the screens of a version that just arrived.
+pub(crate) fn draw_ahead(app: &AppHandle, artifact: &str, screens: Vec<Job>) {
+    add_work(app, |queue| queue.ahead(artifact, screens));
 }
 
 /// Draws one screen an Agent looks at, behind everything a person waits for. None
@@ -538,6 +611,7 @@ async fn draw(app: AppHandle, number: usize) {
     let pictures = app.state::<Pictures>();
     let mut window = Kept { window: None };
     let mut versions: Vec<(String, PreviewSession, Arc<ArtifactHtmlSession>)> = Vec::new();
+    let mut unsaved = DraftViews::default();
     loop {
         let work = {
             let mut queue = pictures.queue();
@@ -559,6 +633,7 @@ async fn draw(app: AppHandle, number: usize) {
             }
             queue.windows -= 1;
             drop(queue);
+            unsaved.close(&pictures.previews);
             close(&pictures.previews, versions);
             return;
         };
@@ -567,28 +642,20 @@ async fn draw(app: AppHandle, number: usize) {
         let mut tried = false;
         let second = match work {
             Work::Screen(job) => {
-                let taken = loop {
-                    let taken = match window.for_design(&job.artifact, open) {
-                        Some(window) => take(&pictures.previews, window, &mut versions, &job).await,
-                        None => Ok(DesignPicture::Later),
-                    };
-                    if !window.try_again(&taken, &mut tried) {
-                        break taken;
-                    }
-                };
-                let picture = match taken {
-                    Ok(picture) => {
-                        if matches!(picture, DesignPicture::Ready { .. }) {
-                            let page = (job.version.clone(), job.key.screen.clone());
-                            pictures.gave_up().remove(&page);
-                        }
-                        picture
-                    }
-                    Err(missed) => pictures.missed(&job, &missed),
-                };
+                let picture = screen(&app, &mut window, &mut versions, &mut unsaved, &job).await;
                 let mut queue = pictures.queue();
                 queue.answer(&job, &picture);
                 queue.second_window(number, started.elapsed())
+            }
+            Work::Ahead(job) => {
+                let picture = match pictures.given_up(&job) {
+                    Some(instead) => instead,
+                    None => screen(&app, &mut window, &mut versions, &mut unsaved, &job).await,
+                };
+                let mut queue = pictures.queue();
+                queue.answer(&job, &picture);
+                queue.drawn_ahead(&picture);
+                None
             }
             Work::Agent(AgentShot { drawing, answer }) => {
                 let looked = loop {
@@ -614,7 +681,42 @@ async fn draw(app: AppHandle, number: usize) {
             tauri::async_runtime::spawn(draw_second(app.clone(), number));
         }
     }
+    unsaved.close(&pictures.previews);
     close(&pictures.previews, versions);
+}
+
+/// Draws one screen, asked for or ahead, of a version or of unfinished work. A
+/// window that missed it is let go, and what was missed is counted against the screen.
+async fn screen(
+    app: &AppHandle,
+    window: &mut Kept<PictureWindow<tauri::Wry>>,
+    versions: &mut Vec<(String, PreviewSession, Arc<ArtifactHtmlSession>)>,
+    unsaved: &mut DraftViews,
+    job: &Job,
+) -> DesignPicture {
+    let pictures = app.state::<Pictures>();
+    let open = || pictures.open_window(app);
+    let mut tried = false;
+    let taken = loop {
+        let taken = match (window.for_design(&job.artifact, open), &job.draft) {
+            (Some(window), Some(draft)) => unsaved.take(&pictures, window, job, draft).await,
+            (Some(window), None) => take(&pictures.previews, window, versions, job).await,
+            (None, _) => Ok(DesignPicture::Later),
+        };
+        if !window.try_again(&taken, &mut tried) {
+            break taken;
+        }
+    };
+    match taken {
+        Ok(picture) => {
+            if matches!(picture, DesignPicture::Ready { .. }) {
+                let page = (job.version.clone(), job.key.screen.clone());
+                pictures.gave_up().remove(&page);
+            }
+            picture
+        }
+        Err(missed) => pictures.missed(job, &missed),
+    }
 }
 
 /// `draw` cannot spawn itself: its future would contain its own type.
@@ -784,6 +886,7 @@ mod tests {
                 query: String::new(),
                 hash: screen.into(),
             },
+            draft: None,
         }
     }
 
@@ -804,6 +907,94 @@ mod tests {
         assert_eq!(picture.destination.file, "index.html");
         assert_eq!(picture.key.viewport, (1280, 800));
         assert!(drawn(Some("pay")).is_none());
+    }
+
+    /// What a window takes next, by the screen's ID.
+    fn next(queue: &mut Queue) -> Option<String> {
+        queue.take().map(|work| match work {
+            Work::Screen(job) => job.key.screen,
+            Work::Ahead(job) => {
+                queue.drawn_ahead(&ready(b"png", None));
+                job.key.screen
+            }
+            Work::Agent(_) => {
+                queue.agent_drawing = false;
+                "an Agent's".into()
+            }
+        })
+    }
+
+    fn ahead_of(artifact: &str, screens: &[&str]) -> Vec<Job> {
+        screens
+            .iter()
+            .map(|screen| Job {
+                artifact: artifact.into(),
+                ..wanted(screen)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn what_is_drawn_ahead_comes_after_everything_somebody_waits_for() {
+        let mut queue = Queue::default();
+        queue.ahead("shop", ahead_of("shop", &["bag", "pay"]));
+        let (answer, _wait) = oneshot::channel();
+        let drawing = Drawing {
+            design: "artifact".into(),
+            shot: Shot {
+                url: Url::parse("http://127.0.0.1/").unwrap(),
+                viewport: (340, 648),
+                width: 340,
+                dark: false,
+                read: None,
+            },
+            served: Box::new(|| true),
+        };
+        queue.agent.push_back(AgentShot { drawing, answer });
+        queue.ask(wanted("now"), oneshot::channel().0);
+
+        let order: Vec<_> = std::iter::from_fn(|| next(&mut queue)).collect();
+
+        // A person, then the Agent, then the arrived version in reading order.
+        assert_eq!(order, ["now", "an Agent's", "bag", "pay"]);
+    }
+
+    #[test]
+    fn a_newer_version_takes_the_place_of_the_older_and_three_designs_wait_at_most() {
+        let mut queue = Queue::default();
+        queue.ahead("one", ahead_of("one", &["one-old"]));
+        queue.ahead("two", ahead_of("two", &["two"]));
+        queue.ahead("one", ahead_of("one", &["one-new"]));
+        queue.ahead("three", ahead_of("three", &["three"]));
+        queue.ahead("four", ahead_of("four", &["four"]));
+
+        let order: Vec<_> = std::iter::from_fn(|| next(&mut queue)).collect();
+
+        // The Design that changed last first; the one that waited longest is left out.
+        assert_eq!(order, ["four", "three", "one-new"]);
+    }
+
+    #[test]
+    fn a_screen_somebody_asks_for_is_not_drawn_a_second_time_ahead() {
+        let mut queue = Queue::default();
+        queue.ahead("artifact", ahead_of("artifact", &["bag", "pay"]));
+        queue.ask(wanted("pay"), oneshot::channel().0);
+
+        let order: Vec<_> = std::iter::from_fn(|| next(&mut queue)).collect();
+
+        // "pay" stays asked for, as it has no answer yet.
+        assert_eq!(order, ["pay", "bag"]);
+    }
+
+    #[test]
+    fn a_window_that_draws_nothing_gives_up_what_it_drew_ahead() {
+        let mut queue = Queue::default();
+        queue.ahead("shop", ahead_of("shop", &["bag", "pay", "done"]));
+        for _ in 0..2 {
+            assert!(matches!(queue.take(), Some(Work::Ahead(_))));
+            queue.drawn_ahead(&DesignPicture::Later);
+        }
+        assert!(queue.take().is_none());
     }
 
     #[test]

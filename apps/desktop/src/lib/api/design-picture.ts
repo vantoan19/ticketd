@@ -37,14 +37,26 @@ export type DesignPictureRequest = {
   stored?: boolean;
 };
 
+/** A screen of work that is not saved, drawn from what was handed over so far. */
+export type DesignDraftPictureRequest = {
+  attemptId: string;
+  /** Names the screen's own Files: while they stay, the picture does. */
+  contents: string;
+  screen: string;
+  width: number;
+  dark: boolean;
+};
+
 /**
- * The picture of one screen of one version. The answer comes when the picture has
+ * The picture of one screen of a version, or of unfinished work. The answer comes when the picture has
  * been drawn, or says that there is none yet.
  */
 export const designPictures = {
-  async take(request: DesignPictureRequest) {
+  async take(request: DesignPictureRequest | DesignDraftPictureRequest) {
+    const command =
+      "attemptId" in request ? "design_draft_picture" : "design_picture";
     return pictureSchema.parse(
-      await invoke("design_picture", { ...request }),
+      await invoke(command, { ...request }),
     ) as DesignPictureAnswer;
   },
   /** Writes that picture to a file the person chose. False when there is none. */

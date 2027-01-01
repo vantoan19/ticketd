@@ -6,6 +6,7 @@
 import { createContext, type ReactNode } from "react";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
+import type { ScreenPicture } from "./use-screen-picture";
 
 export type Proposal = {
   over: ReactNode;
@@ -13,6 +14,8 @@ export type Proposal = {
   shown?: {
     design: ArtifactDesign;
     session: HtmlPreviewSession | null;
+    /** The picture of a screen that is a version's as it is. */
+    pictureOf?: ((id: string) => ScreenPicture) | undefined;
     /** The first screen that asks something. */
     screen: string | undefined;
   };

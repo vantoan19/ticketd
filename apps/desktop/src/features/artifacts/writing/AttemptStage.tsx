@@ -300,6 +300,16 @@ function Places({
         frameStateOf={stateOf}
         frameKeyOf={(id) => preview.screens.get(screenOf(id)) ?? ""}
         pictures={null}
+        pictureOf={(id) => {
+          const written = contents.get(screenOf(id));
+          return {
+            source:
+              written === undefined
+                ? null
+                : { attemptId: detail.id, contents: written },
+            runs: true,
+          };
+        }}
         screen={calm ? detail.design!.screens[0]?.id : undefined}
         incomplete={calm || contents.size === 0}
         playHint={

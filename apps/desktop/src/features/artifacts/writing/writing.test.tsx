@@ -152,6 +152,86 @@ describe("a Design while it is written", () => {
   });
 });
 
+/** A New Design of six screens, all of them written, and what was asked of it. */
+function sixWritten() {
+  const ids = ["s0", "s1", "s2", "s3", "s4", "s5"];
+  const list = ids.map((id) => ({
+    id,
+    title: `Screen ${id}`,
+    width: 340,
+    height: 648,
+    destination: { file: `${id}.html`, query: "", hash: "" },
+  }));
+  const drawn: string[] = [];
+  const secret = "a".repeat(64);
+  mockIPC((command, args) => {
+    if (command === "artifact_attempt")
+      return {
+        ...attempt,
+        state: "writing",
+        reason: null,
+        error: null,
+        parts: list.map((screen) => ({
+          screen,
+          delivered: true,
+          files: [screen.destination.file],
+        })),
+        files: ids.map((id) => ({
+          name: `${id}.html`,
+          role: "page",
+          primary: id === "s0",
+          file_id: id,
+          filename: `${id}.html`,
+          size_bytes: 1,
+          locator: `${id}/${id}.html`,
+          target: null,
+          missing: null,
+        })),
+        design: { screens: list, states: [], flows: [] },
+        chat: null,
+      };
+    if (command === "open_artifact_attempt_preview")
+      return {
+        url: `http://127.0.0.1:4000/p/${secret}/s0.html`,
+        origin: "http://127.0.0.1:4000",
+        token: secret,
+        nonce: secret,
+        linkNonce: secret,
+        pages: ids.map((id) => `${id}.html`),
+      };
+    if (command === "design_draft_picture") {
+      drawn.push((args as { screen: string }).screen);
+      return { status: "ready", url: "data:image/png;base64,AAAA" };
+    }
+    return null;
+  });
+  return drawn;
+}
+
+describe("the pages of unfinished work", () => {
+  beforeEach(() => {
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1000);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(700);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("runs at most four and shows a picture of every screen", async () => {
+    const drawn = sixWritten();
+    renderWithReads(
+      <AttemptStage attempt={attempt} view={null} {...actions} />,
+    );
+    await waitFor(() =>
+      expect(document.querySelectorAll("[data-screen] img")).toHaveLength(6),
+    );
+    await waitFor(() =>
+      expect(document.querySelectorAll("iframe.design-page")).toHaveLength(4),
+    );
+    expect(new Set(drawn)).toEqual(
+      new Set(["s0", "s1", "s2", "s3", "s4", "s5"]),
+    );
+  });
+});
+
 describe("a Design that was stopped", () => {
   beforeEach(() => {
     vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1000);
@@ -294,6 +374,89 @@ describe("a Design overtaken by a newer version", () => {
     ],
     removed: [],
     design,
+    whole: {},
+  });
+
+  it("shows a version's picture for a screen it has as it is, and runs only a joined one", async () => {
+    const screenNamed = (id: string) => ({
+      ...design.screens[0]!,
+      id,
+      title: id,
+      destination: { file: `${id}.html`, query: "", hash: "" },
+    });
+    const three = {
+      ...design,
+      screens: ["pay", "bag", "done"].map(screenNamed),
+    };
+    const asked: string[] = [];
+    const secret = "a".repeat(64);
+    mockIPC((command, args) => {
+      const sent = args as { screen?: string; versionId?: string };
+      if (command === "artifact_attempt")
+        return { ...attempt, parts: [], files: [], design: three, chat: null };
+      if (command === "combine_artifact_attempt")
+        return {
+          ...combined("yours"),
+          design: three,
+          whole: { bag: "theirs", done: "yours" },
+        };
+      if (command === "open_artifact_combined_preview")
+        return {
+          url: `http://127.0.0.1:4000/p/${secret}/pay.html`,
+          origin: "http://127.0.0.1:4000",
+          token: secret,
+          nonce: secret,
+          linkNonce: secret,
+          pages: ["pay.html", "bag.html", "done.html"],
+        };
+      if (command === "design_picture" || command === "design_draft_picture") {
+        asked.push(`${command} ${sent.screen} ${sent.versionId ?? ""}`.trim());
+        return { status: "ready", url: "data:image/png;base64,AAAA" };
+      }
+      if (command === "artifact_design") return { status: "none" };
+      return null;
+    });
+    /** Stands for the viewer of the current version, on the canvas it proposes. */
+    function Canvas() {
+      const proposal = useContext(ProposalContext);
+      const shown = proposal?.shown;
+      return shown ? (
+        <DesignBoard
+          design={shown.design}
+          session={shown.session}
+          pictures={null}
+          pictureOf={shown.pictureOf}
+          frameStateOf={() => (shown.session ? "ready" : "loading")}
+          incomplete={!shown.session}
+        />
+      ) : (
+        <>{proposal?.over}</>
+      );
+    }
+    renderWithReads(
+      <AttemptStage
+        attempt={attempt}
+        view={{ ...view, current_version_id: "v4", current_number: 4 }}
+        {...actions}
+      >
+        <Canvas />
+      </AttemptStage>,
+    );
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Apply to current" }),
+    );
+    await waitFor(() =>
+      expect(document.querySelectorAll("iframe.design-page")).toHaveLength(1),
+    );
+    expect(
+      document.querySelector('[data-screen="pay"] iframe.design-page'),
+    ).not.toBeNull();
+    await waitFor(() =>
+      expect(new Set(asked)).toEqual(
+        new Set(["design_picture bag v4", "design_draft_picture done"]),
+      ),
+    );
   });
 
   it("shows the result and saves it only when every overlap is chosen", async () => {

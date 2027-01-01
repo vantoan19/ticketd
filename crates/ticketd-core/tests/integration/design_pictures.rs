@@ -346,3 +346,63 @@ fn a_picture_the_disk_does_not_take_is_held_until_its_design_changes() {
     quarantined_elsewhere(&database, &style);
     assert_eq!(kept(&workspace, &saved, &pay), None);
 }
+
+#[test]
+fn only_versions_that_arrive_after_the_mark_are_new_and_at_most_three_designs() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let new = |workspace: &mut Workspace, name: &str, artifact_type| {
+        let members = vec![member(dir.path(), "index.html", name)];
+        workspace
+            .save_artifact(
+                name,
+                NewArtifact {
+                    title: name.into(),
+                    summary: None,
+                    artifact_type,
+                    members,
+                    primary: None,
+                    agent: None,
+                    alternative_of: None,
+                    note: None,
+                },
+            )
+            .unwrap()
+    };
+    let old = new(&mut workspace, "old", ArtifactType::Design);
+    // Nothing that was there at the start is new.
+    let (mark, arrived) = workspace.design_arrivals(None).unwrap();
+    assert!(arrived.is_empty());
+
+    let changed = workspace
+        .revise_artifact(
+            "again",
+            &old.id,
+            ArtifactRevision {
+                expected_version_id: old.version.id.clone(),
+                members: vec![member(dir.path(), "index.html", "again")],
+                primary: None,
+                agent: None,
+                note: None,
+            },
+        )
+        .unwrap()
+        .artifact;
+    new(&mut workspace, "notes", ArtifactType::File);
+    let first = new(&mut workspace, "first", ArtifactType::Design);
+    let (mark, arrived) = workspace.design_arrivals(Some(mark)).unwrap();
+    let of = |saved: &Artifact| (saved.id.clone(), saved.version.id.clone());
+    assert_eq!(arrived, [of(&first), of(&changed)]);
+    assert!(workspace.design_arrivals(Some(mark)).unwrap().1.is_empty());
+
+    let later: Vec<_> = ["b", "c", "d", "e"]
+        .map(|name| new(&mut workspace, name, ArtifactType::Design))
+        .iter()
+        .map(of)
+        .collect();
+    let (_, arrived) = workspace.design_arrivals(Some(mark)).unwrap();
+    assert_eq!(
+        arrived,
+        [later[3].clone(), later[2].clone(), later[1].clone()]
+    );
+}

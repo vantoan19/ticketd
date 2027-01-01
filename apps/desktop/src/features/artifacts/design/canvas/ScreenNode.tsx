@@ -38,7 +38,7 @@ import { busy, phaseOf } from "../work/phase";
 import { CanvasContext } from "./canvas-context";
 import { PicturePaneContext } from "./picture-pane";
 import { ScreenMenuRows } from "./screen-menu";
-import { useScreenPicture } from "./use-screen-picture";
+import { useScreenPicture, type ScreenSource } from "./use-screen-picture";
 
 export type ScreenData = {
   item: Destination;
@@ -49,6 +49,9 @@ export type ScreenData = {
   number: string | null;
   /** The width of the picture to hold, or none. */
   width: number | null;
+  /** What the picture is of, and what stands in until it is there. */
+  source: ScreenSource | null;
+  earlier: ScreenSource | null;
   live: boolean;
   /** An Agent's new page for it is here, before the version is. */
   handed: boolean;
@@ -128,9 +131,10 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
   const inPane = !!useContext(PicturePaneContext);
   const ready = state === "ready";
   const picture = useScreenPicture(
-    ready ? canvas.pictures : null,
+    data.source,
     item.id,
     data.width,
+    data.earlier,
   );
   const { unavailable, why, warning } = picture;
   // A picture holds the version's page, so it is not shown over a changed one.

@@ -95,3 +95,14 @@ The script that removes WebRTC does not reach a `srcdoc` frame asked at once on 
 so the unseen window also turns WebRTC off in the engine, with a private WebKit setting
 used only if the engine answers to it. Live pages keep what they had: a frame that a
 Design's page makes in the viewer can still reach WebRTC.
+
+## Amendment, 1 January 2027: pictures ahead, and of work not saved
+
+While ticketd runs, the screens of a Design's new current version are drawn ahead: at
+the smallest width, in the theme shown, behind everything else, in one window, for the
+three Designs that changed last at most.
+
+A screen an Agent wrote and has not saved is drawn from what it handed over, read
+through the same check `design look` makes. That picture is held in memory only and is
+drawn again when the screen's own Files change. At most four pages run in the overview;
+the other screens show pictures.

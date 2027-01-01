@@ -10,6 +10,7 @@ import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
 import type { FrameState } from "../design-model";
 import { WorkContext } from "./context";
+import type { ScreenSource } from "../canvas/use-screen-picture";
 
 export type Unfinished = {
   /** The list of screens with those the work adds. */
@@ -18,6 +19,8 @@ export type Unfinished = {
   /** How a screen or state stands, where the work changed it or plans it. */
   stateOf: (id: string) => FrameState | undefined;
   keyOf: (id: string) => string;
+  /** Draws a screen's picture from what was handed over; null while nothing was. */
+  draftOf: (id: string) => ScreenSource | null;
 };
 
 const NONE: ReadonlyMap<string, string> = new Map();
@@ -59,6 +62,12 @@ export function useUnfinished(base: ArtifactDesign): Unfinished | null {
         return listed.has(screen) ? undefined : "planned";
       },
       keyOf: (id) => preview.screens.get(screenOf(id)) ?? "",
+      draftOf: (id) => {
+        const contents = delivered.get(screenOf(id));
+        return contents === undefined
+          ? null
+          : { attemptId: current!.id, contents };
+      },
     };
-  }, [base, design, delivered, preview.session, preview.screens]);
+  }, [base, current, design, delivered, preview.session, preview.screens]);
 }

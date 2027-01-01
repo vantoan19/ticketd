@@ -18,6 +18,7 @@ use tempfile::TempDir;
 use uuid::Uuid;
 
 mod combine;
+mod combine_whole;
 mod design_commands;
 mod design_faults;
 mod design_look;
