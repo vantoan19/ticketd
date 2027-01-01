@@ -12,6 +12,7 @@ import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
 import { keepDesignPlace, type DesignLastPlace } from "../last-place";
 import { PreviewDiscussionContext, type AtWork } from "../preview-discussion";
+import { ProposalContext } from "./canvas/proposal";
 import { DesignBoard, type DesignBoardProps } from "./canvas/DesignBoard";
 import { PicturePaneContext } from "./canvas/picture-pane";
 import { BesideChatContext } from "./comments/beside";
@@ -26,7 +27,7 @@ import { TweaksButton, TweaksPanel } from "./tweaks/Tweaks";
 import { ChangesContext } from "./changes/context";
 import { PinProbe } from "./changes/PinProbe";
 import { useChanges } from "./changes/use-changes";
-import { useMovedPins } from "./changes/pin-moves";
+import { placeOn, useMovedPins } from "./changes/pin-moves";
 import { useCanvasComments } from "./comments/use-canvas-comments";
 import { SOLO_SCREEN, useSoloDesign } from "./SoloDesign";
 import { useDesignPreview } from "./use-design";
@@ -35,13 +36,15 @@ import { DesignWorkProvider } from "./work/use-design-work";
 import { useUnfinished } from "./work/use-unfinished";
 import { useActions } from "./work/actions";
 import { WorkContext } from "./work/context";
-import { about, busy, phaseOf } from "./work/phase";
+import { busy, phaseOf, doing } from "./work/phase";
 import "./canvas/canvas.css";
 import "./comments/comments.css";
 import "./changes/changes.css";
 
 export type DesignViewerProps = {
   artifactId: string;
+  /** What the Design is called. */
+  name?: string | undefined;
   versionId: string;
   /** The ordinary preview, shown for a version with no usable list of screens. */
   fallback?: ReactNode;
@@ -102,11 +105,15 @@ export function DesignViewer(props: DesignViewerProps) {
     preview.state === "open" && preview.status.status === "ready"
       ? preview.status.design
       : null;
-  const titles = useMemo(() => titlesOf(found), [found]);
+  const alone = standsAlone(solo, preview);
+  const titles = useMemo(
+    () => (alone ? new Map([[SOLO_SCREEN, solo!]]) : titlesOf(found)),
+    [found, alone, solo],
+  );
   // Around the whole viewer: what is typed goes to whoever is at work.
   return (
     <DesignWorkProvider
-      artifactId={found?.screens.length ? artifactId : null}
+      artifactId={found?.screens.length || alone ? artifactId : null}
       versionId={preview.state === "open" ? preview.versionId : versionId}
       titles={titles}
     >
@@ -114,6 +121,16 @@ export function DesignViewer(props: DesignViewerProps) {
     </DesignWorkProvider>
   );
 }
+
+/** Whether the version is one page without a list, which opens as one screen. */
+const standsAlone = (
+  solo: string | undefined,
+  preview: ReturnType<typeof useDesignPreview>["preview"],
+) =>
+  solo !== undefined &&
+  preview.state === "open" &&
+  preview.status.status === "none" &&
+  preview.session?.pages.length === 1;
 
 const titlesOf = (design: ArtifactDesign | null) =>
   new Map(
@@ -124,6 +141,7 @@ const titlesOf = (design: ArtifactDesign | null) =>
 
 function Viewed({
   artifactId,
+  name,
   versionId,
   fallback,
   incomplete = false,
@@ -144,11 +162,9 @@ function Viewed({
   ReturnType<typeof useDesignPreview> & { settled: string }) {
   const discussion = useContext(PreviewDiscussionContext);
   const picture = useContext(PicturePaneContext);
-  const alone =
-    solo !== undefined &&
-    preview.state === "open" &&
-    preview.status.status === "none" &&
-    preview.session?.pages.length === 1;
+  const proposal = useContext(ProposalContext);
+  const over = proposal?.over;
+  const alone = standsAlone(solo, preview);
   const {
     design: soloDesign,
     probe,
@@ -224,6 +240,20 @@ function Viewed({
     ],
   });
   const moved = useMovedPins(drawn, discussion?.marks);
+  // A comment the conversation asks for, made on another version, is looked for here.
+  const asked = discussion?.ask;
+  const place =
+    asked?.at &&
+    (asked.at.versionId === drawn
+      ? asked.at.locator
+      : placeOn(drawn, asked.id));
+  const probed =
+    asked?.at && place === undefined
+      ? [
+          ...(discussion?.marks?.older ?? []),
+          { id: asked.id, locator: asked.at.locator },
+        ]
+      : discussion?.marks?.older;
   const comments = useCanvasComments({
     artifactId,
     versionId: drawn,
@@ -231,6 +261,7 @@ function Viewed({
     design: hand.design ?? soloDesign ?? null,
     marks: moved,
     old,
+    name,
   });
   const { choices, reviewing } = hand.actions;
   const design = hand.design;
@@ -247,6 +278,7 @@ function Viewed({
       overRight: (
         <>
           {DESIGN_SLOTS.overRight}
+          {over}
           <ReviewPanel
             onComment={
               member && design && commentable
@@ -306,19 +338,27 @@ function Viewed({
       values,
       keep,
       drop,
+      over,
     ],
   );
   // A box opened on one version does not follow to another.
   const { close } = comments.context;
   useEffect(() => close, [close, drawn]);
   // The conversation leads to a comment once its pin is on the canvas.
-  const asked = discussion?.ask;
   const onCurrent = discussion?.onCurrent;
   const answered = useRef(0);
   useEffect(() => {
     if (!asked || answered.current === asked.n || drawn !== versionId) return;
+    if (asked.at && asked.at.on !== drawn) return;
+    // Not looked for yet, or its part is not here.
+    if (place === undefined && asked.at) return;
+    if (place === null) {
+      answered.current = asked.n;
+      discussion?.onMissing?.(asked.n);
+      return;
+    }
     // Not yet while the Design or its pins are still being read.
-    if (!comments.context.openPin(asked.id)) return;
+    if (!comments.context.openPin(asked.id, false, place)) return;
     answered.current = asked.n;
     discussion?.onAsked?.();
   });
@@ -349,7 +389,13 @@ function Viewed({
     );
   const { status } = preview;
   const listed = status.status === "ready" && status.design.screens.length > 0;
-  if (!listed && !alone) return <>{fallback}</>;
+  if (!listed && !alone)
+    return (
+      <>
+        {over}
+        {fallback}
+      </>
+    );
   const shown = listed
     ? (hand.design ?? (status as { design: ArtifactDesign }).design)
     : soloDesign;
@@ -360,7 +406,21 @@ function Viewed({
         {probe}
       </div>
     );
-  const canvas = (
+  const proposed = proposal?.shown;
+  const canvas = proposed ? (
+    // What would be saved is looked at; nothing is pinned or edited on it.
+    <DesignBoard
+      key="proposed"
+      design={proposed.design}
+      session={proposed.session}
+      pictures={null}
+      screen={proposed.screen}
+      frameStateOf={() => (proposed.session ? "ready" : "loading")}
+      incomplete={!proposed.session}
+      reserve
+      slots={slots}
+    />
+  ) : (
     <WorkBoard
       // An earlier version shows what it had, not what is being written.
       current={!old && listed}
@@ -394,7 +454,9 @@ function Viewed({
       // The field stands for your unsaved edits too.
       slots={slots}
       // In a narrow window the controls are a sheet along the bottom.
-      reserve={reviewed || (tweaking !== null && window.innerWidth > 640)}
+      reserve={
+        !!proposal || reviewed || (tweaking !== null && window.innerWidth > 640)
+      }
     />
   );
   return (
@@ -408,7 +470,7 @@ function Viewed({
               versionId={drawn}
               design={(status as { design: ArtifactDesign }).design}
               session={session}
-              pins={discussion?.marks?.older}
+              pins={probed}
             />
           )}
         </ChangesContext.Provider>
@@ -429,10 +491,7 @@ function ReportWork({ report }: { report: (atWork: AtWork) => void }) {
     jobs.map((job) => [
       job.chat_id,
       {
-        words:
-          phaseOf(job) === "asks"
-            ? "needs you"
-            : `is changing ${about(job, work!.titles)}`,
+        words: phaseOf(job) === "asks" ? "needs you" : doing(job, work!),
         since: job.since,
         stop:
           job.chat_id === fieldStops ? undefined : () => void actions.stop(job),
@@ -440,7 +499,12 @@ function ReportWork({ report }: { report: (atWork: AtWork) => void }) {
     ]),
   );
   const key = JSON.stringify(
-    [...atWork].map(([chat, each]) => [chat, each.words, !!each.stop]),
+    [...atWork].map(([chat, each]) => [
+      chat,
+      each.words,
+      each.since,
+      !!each.stop,
+    ]),
   );
   const told = useRef("");
   useEffect(() => {

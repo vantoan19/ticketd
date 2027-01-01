@@ -6,8 +6,8 @@ use std::fs;
 
 use ticketd_core::{
     Artifact, ArtifactSource, ArtifactType, ChatObservation, ChatSubmissionIntent, DesignChanges,
-    DesignDraft, DesignSpot, DesignWaiting, FileLocator, NewArtifact, NewArtifactMember, NewChat,
-    WishedSize, Workspace,
+    DesignDraft, DesignSpot, DesignWaiting, DiscussionSource, FileLocator, NewArtifact,
+    NewArtifactMember, NewChat, WishedSize, Workspace,
 };
 
 struct Desk {
@@ -199,6 +199,32 @@ fn a_waiting_comment_is_shared_once_when_the_harness_confirms_the_send() {
         .unwrap();
     assert_eq!(desk.said(&kept.discussion_id).unwrap(), ["Ask finance"]);
     assert_eq!(desk.words(), Vec::<String>::new());
+}
+
+/// A pin is numbered by its comment's place in the list, so Send keeps that order.
+#[test]
+fn comments_shared_by_one_send_are_listed_in_the_order_they_waited() {
+    let mut desk = desk();
+    let words: Vec<String> = (1..=8).map(|number| format!("Change {number}")).collect();
+    let ids: Vec<String> = words
+        .iter()
+        .map(|words| desk.keep(words).discussion_id)
+        .collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+
+    let message = desk.send("send", &ids);
+    desk.submit(&message, "attempt");
+    desk.acknowledge("attempt");
+
+    let listed: Vec<String> = desk
+        .workspace
+        .discussions(&DiscussionSource::artifact(&desk.design.id), true, 20, 0)
+        .unwrap()
+        .discussions
+        .into_iter()
+        .map(|discussion| discussion.id)
+        .collect();
+    assert_eq!(listed, ids);
 }
 
 #[test]

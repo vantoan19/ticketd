@@ -19,6 +19,8 @@ export type Work = {
   versionId: string;
   jobs: WorkJob[];
   titles: ReadonlyMap<string, string>;
+  /** Those of them that only the unfinished version has. */
+  added: ReadonlySet<string>;
   client: ChatClient;
   reload: () => void;
 };

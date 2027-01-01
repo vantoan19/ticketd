@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { artifactDesign } from "@/lib/api/artifact-design";
 import { ChatClientContext, type ChatClient } from "@/features/chats/client";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { DesignTalk } from "./DesignTalk";
@@ -76,6 +77,7 @@ const message = entry("m:1", "v2", {
     state: "answered",
     answer: {
       by: "Codex",
+      at: "2026-11-10T10:00:30Z",
       agent_id: null,
       harness: "codex",
       text: "Done.",
@@ -96,6 +98,7 @@ const working = entry("m:2", null, {
     state: "working",
     answer: {
       by: "Codex",
+      at: "2026-11-10T10:00:30Z",
       agent_id: null,
       harness: "codex",
       text: null,
@@ -162,6 +165,7 @@ function open(extra: Partial<ComponentProps<typeof DesignTalk>> = {}) {
   const actions = {
     showVersion: vi.fn(),
     goTo: vi.fn(),
+    showScreen: vi.fn(),
     showChange: vi.fn(),
     openChat: vi.fn(),
     resolve: vi.fn(),
@@ -189,6 +193,22 @@ function open(extra: Partial<ComponentProps<typeof DesignTalk>> = {}) {
 }
 
 describe("the conversation about a Design", () => {
+  it("darkens a version's head only while that version is looked back at", async () => {
+    backend();
+    open();
+    const head = await screen.findByRole("button", {
+      name: /^Show Version 2/,
+    });
+    expect(head.getAttribute("data-marked")).toBeNull();
+
+    cleanup();
+    open({ looking: true });
+    const marked = await screen.findByRole("button", {
+      name: /^Show Version 2/,
+    });
+    expect(marked.getAttribute("data-marked")).toBe("true");
+  });
+
   it("tells it version by version, each comment with its answer", async () => {
     backend();
     const actions = open();
@@ -203,6 +223,10 @@ describe("the conversation about a Design", () => {
     expect(actions.openChat).toHaveBeenCalledWith("chat", "1");
     expect(within(chapter).getByText("It is twice the size.")).toBeDefined();
     expect(within(chapter).getByText("You approved v2")).toBeDefined();
+    // An Agent's words say when, as the Chat does.
+    expect(
+      chapter.querySelector('time[datetime="2026-11-10T10:00:30Z"]'),
+    ).not.toBeNull();
     // A version with nothing said is still a chapter.
     expect(
       screen.getByRole("heading", { name: /The first one/ }),
@@ -247,6 +271,51 @@ describe("the conversation about a Design", () => {
       expect.objectContaining({ discussion_id: "q1" }),
       "Blue",
     );
+  });
+
+  it("says a question once, and leads to a screen it names", async () => {
+    vi.spyOn(artifactDesign, "status").mockResolvedValue({
+      status: "ready",
+      design: {
+        screens: [
+          { id: "card", title: "Card" },
+          { id: "declined", title: "Card declined" },
+        ],
+      },
+    } as unknown as Awaited<ReturnType<typeof artifactDesign.status>>);
+    const question = "Should Card declined show the total too?";
+    backend([
+      entry("m:3", "v2", {
+        kind: "message",
+        message: {
+          ...(message.body.message as Record<string, unknown>),
+          message_id: "3",
+          request_id: "asked",
+          pins: [],
+          answer: {
+            by: "Codex",
+            at: null,
+            agent_id: null,
+            harness: "codex",
+            text: `I also looked at the screens after it. ${question}`,
+            change: null,
+            question: {
+              ...(asks.body.comment as { question: object }).question,
+              question,
+              answers: ["Yes, add it"],
+            },
+          },
+        },
+      }),
+    ]);
+    const actions = open();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Card declined" }),
+    );
+    expect(actions.showScreen).toHaveBeenCalledWith("declined");
+    expect(screen.getAllByText(/show the total too\?/)).toHaveLength(1);
+    screen.getByRole("button", { name: "Yes, add it" });
   });
 
   it("shows only what is open or resolved when asked", async () => {

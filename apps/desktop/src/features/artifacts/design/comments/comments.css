@@ -169,6 +169,22 @@
     0 0 0 1.5px var(--tag-solid-foreground),
     0 2px 5px color-mix(in srgb, var(--tooltip) 22%, transparent);
 }
+/* With the Agent: a ring turns around it. */
+.design-canvas .design-anchor[data-with]::before {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border: 1.5px solid
+    color-mix(in srgb, var(--tag-purple-solid) 25%, transparent);
+  border-top-color: var(--tag-purple-solid);
+  border-radius: 50%;
+  animation: var(--animate-spin);
+}
+@media (prefers-reduced-motion: reduce) {
+  .design-canvas .design-anchor[data-with]::before {
+    animation: none;
+  }
+}
 /* Blue is what you have not read yet. */
 .design-canvas .design-anchor[data-fresh]::after {
   content: "";
@@ -267,6 +283,7 @@
   min-width: 0;
   max-width: 100%;
   color: var(--foreground);
+  font-weight: 400;
 }
 .design-box kbd {
   color: color-mix(in srgb, currentColor 75%, transparent);
@@ -522,12 +539,26 @@
 .design-field-row [data-attach] {
   color: var(--icon-foreground);
 }
+.design-field-row [data-comments] {
+  height: 28px;
+  gap: 6px;
+  padding: 0 8px;
+  background: var(--accent);
+  color: var(--foreground);
+  font-weight: 400;
+}
+.design-field-row [data-comments]:hover,
+.design-field-row [data-comments][aria-expanded="true"] {
+  background: var(--track);
+}
 .design-field-row [data-comments] > svg {
   color: var(--tag-purple-glyph);
 }
 .design-tray {
   display: grid;
-  padding: 4px 8px;
+  /* Long quoted parts give way instead of widening the field. */
+  grid-template-columns: minmax(0, 1fr);
+  padding: 4px;
   border-bottom: 1px solid var(--hairline);
   max-height: 220px;
   overflow-y: auto;
@@ -538,7 +569,17 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px;
+  height: 28px;
+  padding: 0 2px 0 10px;
+}
+.design-tray li > svg {
+  flex: none;
+  color: var(--tag-purple-glyph);
+}
+.design-tray li > button:last-child:not(:first-of-type) {
+  width: 24px;
+  height: 24px;
+  color: var(--icon-foreground);
 }
 .design-tray li > button:first-of-type {
   flex: 1;
@@ -564,7 +605,8 @@
     flex-wrap: wrap;
     justify-content: flex-end;
   }
-  .design-field-row textarea {
+  /* With focus and in the conversation too: the words keep their own row. */
+  .design-field-host form.design-field-row textarea {
     flex: 1 0 calc(100% - var(--spacing) * 4);
     margin: 4px 8px;
     order: -1;
@@ -572,6 +614,21 @@
   .design-field-row > [data-attach] {
     margin-left: auto;
   }
+}
+/* The name is read like your words; grey only while an Agent works. */
+.design-field-row [data-who] {
+  color: var(--foreground);
+  font-weight: 400;
+}
+.design-field-row [data-who] > svg {
+  color: var(--icon-foreground);
+}
+.design-field-row [data-who]:disabled {
+  background: transparent;
+  color: var(--muted-foreground);
+}
+.design-field-row [data-who]:disabled > svg {
+  opacity: 0;
 }
 [data-who] > span:not(.harness-mark, .agent-face) {
   overflow: hidden;
@@ -594,4 +651,10 @@
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
+}
+
+/* Stop's sign is the Chat's own, small and filled. */
+:is(.design-canvas, .talk-answers) .chat-stop-mark.chat-stop-mark {
+  width: 10px;
+  height: 10px;
 }

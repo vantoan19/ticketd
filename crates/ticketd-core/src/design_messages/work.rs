@@ -201,7 +201,17 @@ impl Workspace {
             screens.extend(own);
             let mut seen = HashSet::new();
             screens.retain(|screen| seen.insert(screen.clone()));
-            let unchanged = !is_open && sent.result() == Some(None);
+            // An Agent that answered comments without opening the Design left no
+            // result either. Typed words say this on a line of their own.
+            let answered_only = state == AgentRequestState::Answered
+                && !sent.ask
+                && sent.result().is_none()
+                && sent.waiting_attempt_id.is_none()
+                && turn
+                    .as_ref()
+                    .is_some_and(|(.., state)| *state == ChatTurnState::Completed)
+                && self.saved_by_answer(&sent)?.is_none();
+            let unchanged = !is_open && (sent.result() == Some(None) || answered_only);
             let answer = if is_open {
                 None
             } else {

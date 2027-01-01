@@ -98,6 +98,7 @@ fn a_send_moves_from_the_work_in_progress_to_the_chapter_of_what_it_made() {
     assert_eq!(chapter, Some(second.version_id.as_str()));
     let answer = message.answer.as_ref().unwrap();
     assert_eq!(answer.text.as_deref(), Some("It is bigger now."));
+    assert!(answer.at.is_some(), "an ended turn says when");
     let change = answer.change.as_ref().unwrap();
     assert_eq!(
         (change.number, change.screens[0].title.as_str()),
@@ -256,11 +257,14 @@ fn another_computer_without_the_chat_reads_each_version_its_note_and_the_synced_
         .workspace
         .sync_upload_workspace(&remote, "Designs")
         .unwrap();
+    sent.desk.workspace.sync_now(&remote).unwrap();
     let folder = remote.folders().unwrap().remove(0).id;
     let there = tempfile::tempdir().unwrap();
     let mut reader = Workspace::open(there.path().join("workspace.sqlite3")).unwrap();
     connect(&mut reader, "Reader desktop");
-    let (other, _) = reader.sync_download_workspace(&remote, &folder).unwrap();
+    let (mut other, _) = reader.sync_download_workspace(&remote, &folder).unwrap();
+    let status = other.sync_now(&remote).unwrap();
+    assert_eq!(status.recovery, None, "{:?}", status.recovery_message);
 
     let query = DesignTalkQuery {
         artifact_id: sent.design.id.clone(),

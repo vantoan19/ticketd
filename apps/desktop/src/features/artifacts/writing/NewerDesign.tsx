@@ -2,7 +2,7 @@
  * A Design's unfinished work met a newer version: say so over the canvas,
  * then show what both make together and ask only where both changed the same thing.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import {
@@ -21,8 +21,8 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { useWrote } from "@/lib/workspace-reads";
-import { DesignBoard } from "../design/canvas/DesignBoard";
 import { CanvasNotice, CanvasPanel } from "../design/canvas/floats";
+import { ProposalContext, type Proposal } from "../design/canvas/proposal";
 import { destinationsOf, frameSource } from "../design/design-model";
 import { useDesignPreview } from "../design/use-design";
 import { useAttemptPreview } from "./use-attempt-preview";
@@ -37,7 +37,10 @@ export function NewerDesign({
   view,
   onLater,
   onSaved,
+  children,
 }: {
+  /** The viewer of the version that is current. */
+  children: ReactNode;
   detail: ArtifactAttemptDetail;
   /** The Artifact at its current version. */
   view: ArtifactView;
@@ -51,7 +54,7 @@ export function NewerDesign({
     view.current_version_id,
     decisions,
   );
-  // The unfinished work as it is, for the notice and for "Yours".
+  // The unfinished work as it is, for the notice and for its side of a choice.
   const contents = useMemo(() => {
     const files = new Map(
       detail.files.map((file) => [file.name, file.locator]),
@@ -111,8 +114,6 @@ export function NewerDesign({
     setBusy(false);
   }
 
-  const design = combining && combined ? combined.design : detail.design!;
-  const session = combining ? result.session : work.session;
   const current = view.current_number;
   const who = detail.agent ?? "this work";
   const problem = failed ?? failure;
@@ -194,31 +195,29 @@ export function NewerDesign({
     </CanvasPanel>
   );
 
+  const proposal: Proposal = {
+    over: panel || notice,
+    ...(combining &&
+      combined && {
+        shown: {
+          design: combined.design,
+          session: result.session,
+          screen: combined.choices.find((each) => each.screens.length)
+            ?.screens[0],
+        },
+      }),
+  };
   return (
     <>
       {!combining && problem && (
         <FailureAlert size="compact" failure={problem} />
       )}
-      <DesignBoard
-        // Coming to the result, stand at the first screen that asks something.
-        key={combining && combined ? "combined" : "work"}
-        design={design}
-        session={session}
-        pictures={null}
-        screen={
-          combining
-            ? combined?.choices.find((each) => each.screens.length)?.screens[0]
-            : undefined
-        }
-        frameStateOf={() => (session ? "ready" : "loading")}
-        incomplete={!session}
-        reserve={!!panel}
-        slots={{ overRight: panel || notice }}
-      />
+      <ProposalContext.Provider value={proposal}>
+        <div className="artifact-stage">{children}</div>
+      </ProposalContext.Provider>
     </>
   );
 }
-
 function combineSentence(combined: ArtifactCombined, current: number) {
   const { length } = combined.choices;
   if (!length) return `Your changes and v${current} fit together.`;
@@ -290,15 +289,26 @@ function Choice({
       <small>{from}</small>
     </label>
   );
-  const screen = choice.screens[0];
+  // Words are read in their rows; anything else is looked at too.
+  const words = choice.subject === "text" || choice.subject === "button text";
+  const screen = words ? undefined : choice.screens[0];
+  const now = `v${current}`;
+  const mine = agent ?? "You";
   return (
     <fieldset className="combine-choice">
       <legend>
         {choice.title} · {choice.subject}
       </legend>
-      {option("theirs", choice.theirs, `v${current}`)}
-      {option("yours", choice.yours, agent ?? "Yours")}
-      {screen && <Pictures view={view} yours={yours} screen={screen} />}
+      {option("theirs", choice.theirs, now)}
+      {option("yours", choice.yours, mine)}
+      {screen && (
+        <Pictures
+          view={view}
+          yours={yours}
+          screen={screen}
+          names={[now, mine]}
+        />
+      )}
     </fieldset>
   );
 }
@@ -308,10 +318,13 @@ function Pictures({
   view,
   yours,
   screen,
+  names,
 }: {
   view: ArtifactView;
   yours: Shown;
   screen: string;
+  /** As the rows above the pictures call the two sides. */
+  names: [string, string];
 }) {
   const { preview } = useDesignPreview(view.id, view.current_version_id);
   const theirs: Shown | null =
@@ -320,8 +333,8 @@ function Pictures({
       : null;
   return (
     <div className="combine-pictures">
-      <Picture label="Theirs" shown={theirs} screen={screen} />
-      <Picture label="Yours" shown={yours} screen={screen} />
+      <Picture label={names[0]} shown={theirs} screen={screen} />
+      <Picture label={names[1]} shown={yours} screen={screen} />
     </div>
   );
 }

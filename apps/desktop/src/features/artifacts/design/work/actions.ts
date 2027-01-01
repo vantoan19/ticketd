@@ -41,6 +41,31 @@ export function useActions(work: Work | null) {
         ),
       ),
     /**
+     * What waits in a Chat that holds it, taken back and asked of somebody else.
+     * Nothing of it was sent, so there is no second copy.
+     */
+    askInstead: (
+      jobs: WorkJob[],
+      typed: (job: WorkJob) => boolean,
+      to: string,
+      continues: string | null,
+    ) =>
+      run("ask somebody else", async () => {
+        for (const job of jobs) {
+          // Read before it is taken back: typed words go with their message.
+          const ask = typed(job);
+          await work!.client.removeQueued(job.chat_id, job.message_id!);
+          await designRequests.send({
+            request_id: crypto.randomUUID(),
+            artifact_id: work!.artifactId,
+            version_id: work!.versionId,
+            discussion_ids: ask ? [] : job.comments,
+            ...(ask && { words: job.words[0] }),
+            ...addressed(to, continues),
+          });
+        }
+      }),
+    /**
      * The same comments, to the same Chat or to another. Only for a request whose
      * turn is over, so it is certain to have arrived and is not a second copy.
      */
@@ -65,7 +90,22 @@ export function useActions(work: Work | null) {
   };
 }
 
-const dismissed = new Set<string>();
+/** Which endings the person closed, on this computer: closed stays closed. */
+const CLOSED = "ticketd.design-work-closed";
+const MOST = 200;
+
+function closed(): string[] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(CLOSED) ?? "[]");
+    return Array.isArray(value)
+      ? value.filter((each) => typeof each === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+const dismissed = new Set(closed());
 
 /** A line or notice about how a request ended goes when the person closes it. */
 export function useDismiss() {
@@ -75,6 +115,14 @@ export function useDismiss() {
     gone: (job: WorkJob) => dismissed.has(key(job)),
     dismiss: (job: WorkJob) => {
       dismissed.add(key(job));
+      try {
+        localStorage.setItem(
+          CLOSED,
+          JSON.stringify([...dismissed].slice(-MOST)),
+        );
+      } catch {
+        // Without storage it comes back next time.
+      }
       draw((n) => n + 1);
     },
   };

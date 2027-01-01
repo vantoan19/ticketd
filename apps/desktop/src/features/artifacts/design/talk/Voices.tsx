@@ -5,6 +5,7 @@ import {
   DesktopIcon,
   type DesktopIconName,
 } from "@/components/ui/desktop-icon";
+import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Time } from "@/components/ui/time";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -132,7 +133,8 @@ export function Sign({ pin }: { pin: TalkPin }) {
 
 /** A comment in a message: its pin, your words, and what they are about. */
 export function Pinned({ pin, current }: { pin: TalkPin; current: boolean }) {
-  const { goTo, resolve, versionNumber } = useTalkActions();
+  const { goTo, resolve, versionNumber, moveOf } = useTalkActions();
+  const move = moveOf?.(pin);
   const artifact = pin.pinned?.artifact;
   const where = pin.pinned ? whereIn(pin.pinned.locator) : [];
   const number = artifact && versionNumber(artifact.version_id);
@@ -168,6 +170,18 @@ export function Pinned({ pin, current }: { pin: TalkPin; current: boolean }) {
           )}
         </span>
       </button>
+      {move && (
+        <div className="talk-move">
+          <Button
+            type="button"
+            variant="edge"
+            size="compact"
+            onClick={move.run}
+          >
+            {move.label}
+          </Button>
+        </div>
+      )}
       {pin.shared && (
         <span className="talk-resolve">
           <IconButton
