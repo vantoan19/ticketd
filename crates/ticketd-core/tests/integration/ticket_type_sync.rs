@@ -23,7 +23,10 @@ fn change_setup(workspace: &mut Workspace, request_id: &str, change: SetupChange
         SetupAnswer::Applied(applied) => return applied.change,
         SetupAnswer::Review(preview) => request.basis = Some(preview.basis),
     }
-    match workspace.change_setup(request_id, &request).unwrap() {
+    match workspace
+        .change_setup(&format!("{request_id}-confirmed"), &request)
+        .unwrap()
+    {
         SetupAnswer::Applied(applied) => applied.change,
         SetupAnswer::Review(_) => panic!("current preview should be accepted"),
     }
@@ -434,4 +437,33 @@ fn a_type_edit_while_the_other_definition_waits_still_needs_review() {
         shown(&devices.workspaces[1], &ticket.reference).as_deref(),
         Some("Bug")
     );
+}
+
+#[test]
+fn a_typed_blocker_and_its_dependent_apply_in_one_sync_pass() {
+    let mut devices = Devices::new(&["Desk", "Laptop"]);
+    let writer = &mut devices.workspaces[0];
+    create_type(writer, "Bug", TypeEntries::default());
+    let first = writer.create_ticket("First synced ticket").unwrap();
+    let second = writer.create_ticket("Second synced ticket").unwrap();
+    // Files apply in GUID order. Send the dependent before the typed Ticket it names.
+    let (dependent, blocker) = if first.id < second.id {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    set_type(writer, &blocker.reference, Some("Bug"));
+    writer
+        .add_dependency(&blocker.reference, &dependent.reference, None)
+        .unwrap();
+    devices.sync(0);
+
+    let read = devices.sync(1);
+    assert_eq!((read.skipped, read.conflicts, read.uploaded), (0, 0, 0));
+    let peer = &devices.workspaces[1];
+    assert_eq!(shown(peer, &blocker.reference).as_deref(), Some("Bug"));
+    let imported = peer.show_ticket(&dependent.reference).unwrap();
+    assert_eq!(imported.prerequisites.len(), 1);
+    assert_eq!(imported.prerequisites[0].reference, blocker.reference);
+    assert!(imported.prerequisites[0].unresolved);
 }
