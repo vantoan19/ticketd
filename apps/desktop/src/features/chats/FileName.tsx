@@ -8,6 +8,7 @@ import {
   tailLength,
 } from "@/features/chats/files";
 import { Tooltip } from "@/components/ui/tooltip";
+import { openFileLineTarget } from "./chat-file-tabs";
 
 /** A path as its muted folder, cut from the start, then its name in ink. */
 export function PathText({ path, max }: { path: string; max?: number }) {
@@ -74,7 +75,7 @@ export function FileName({
   const keep = {
     "--keep": name.length - split + (split > 0 ? 1 : 0),
   } as CSSProperties;
-  if ((!open && !openDiff) || gone)
+  if ((!open && !preview) || gone)
     return (
       <Tooltip content={path}>
         <code className="chat-file-name" style={keep}>
@@ -100,6 +101,10 @@ export function FileName({
               },
               event.currentTarget,
             );
+            return;
+          }
+          if (preview) {
+            openFileLineTarget(path, undefined, preview, event.currentTarget);
             return;
           }
           void open?.(path).then(

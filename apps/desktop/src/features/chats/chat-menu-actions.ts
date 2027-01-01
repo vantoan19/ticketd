@@ -1,6 +1,8 @@
 import { useCopy } from "@/components/ui/use-copy";
 import { useStatusLine } from "@/components/ui/use-status-line";
-import type { LinkedRecord } from "@/features/chats/client";
+import { useChatClient, type LinkedRecord } from "@/features/chats/client";
+import { useContext } from "react";
+import { ChatFilesContext } from "./files";
 import { documentLinkMarkdown } from "@/features/documents/document-link";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { workspaceClient } from "@/lib/api/workspace";
@@ -11,12 +13,16 @@ import { fileManagerName } from "@/lib/platform";
  * record that owns the menu, which outlives the menu's rows, so a result still
  * reaches the status line after the menu closes.
  */
-export function useChatMenuActions() {
+export function useChatMenuActions(ownerChatId?: string) {
   const statusLine = useStatusLine();
+  const client = useChatClient();
+  const context = useContext(ChatFilesContext);
+  const chatId = ownerChatId ?? context.chatId;
   const { copy } = useCopy();
-  async function reveal(path: string) {
+  async function reveal(path: string, file = false) {
     try {
-      await workspaceClient.reveal(path);
+      if (file && chatId) await client.openFile(chatId, path, true);
+      else await workspaceClient.reveal(path);
     } catch (reason) {
       const failure = describeFailure(
         reason,
@@ -27,7 +33,7 @@ export function useChatMenuActions() {
         message: `${failure.title}. ${failure.sentence}`,
         details: failure.details,
         ...(failure.action === "retry" && {
-          action: { label: "Retry", run: () => void reveal(path) },
+          action: { label: "Retry", run: () => void reveal(path, file) },
         }),
       });
     }

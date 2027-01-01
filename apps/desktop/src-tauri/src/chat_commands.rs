@@ -1206,6 +1206,24 @@ pub fn chat_read_local_image(
     bridge.chats.read_local_image(&chat_id, &path)
 }
 
+#[tauri::command]
+pub fn chat_has_local_file(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    path: String,
+) -> Outcome<bool> {
+    bridge.chats.has_local_file(&chat_id, &path)
+}
+
+#[tauri::command]
+pub fn chat_preview_local_file(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    path: String,
+) -> Outcome<ticketd_core::ChatLocalFilePreview> {
+    bridge.chats.preview_local_file(&chat_id, &path)
+}
+
 /// Opens a file in the Chat's folder (a step's file, or one a turn changed) in the
 /// system's default app for its type, as attachments open. A program or script is
 /// shown in the file manager instead of being run. Fails as `gone` when the
@@ -1216,9 +1234,10 @@ pub fn chat_open_file(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
     path: String,
+    reveal: Option<bool>,
 ) -> Outcome<()> {
     let path = bridge.chats.file_in_folder(&chat_id, &path)?;
-    if crate::chats::runs_when_opened(&path) {
+    if reveal == Some(true) || crate::chats::runs_when_opened(&path) {
         return app
             .opener()
             .reveal_item_in_dir(&path)
@@ -2102,6 +2121,8 @@ command_family![
     chat_suggestions: blocking,
     chat_open_file: blocking,
     chat_read_local_image: blocking,
+    chat_has_local_file: blocking,
+    chat_preview_local_file: blocking,
     chat_file_diff: blocking,
     chat_open_folder: blocking,
     chat_git_status: blocking,

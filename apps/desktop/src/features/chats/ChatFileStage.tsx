@@ -10,6 +10,7 @@ import {
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -19,6 +20,13 @@ import {
 } from "react";
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { ArrowUpRight, Package } from "@/lib/icons";
@@ -46,10 +54,14 @@ import {
 } from "@/lib/api/describe-failure";
 import { BackgroundTaskStage } from "./BackgroundTaskStage";
 import { useChatGitCommitVersion } from "./chat-git";
-import { InlineDiffView } from "./InlineDiffView";
+import { InlineDiffView, languageOf } from "./InlineDiffView";
+import { ExternalLink } from "@/features/markdown/MarkdownDocument";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { OutputBox } from "./OutputBox";
 import type { OwnerTab } from "@/features/tabs/owner-tabs";
 import {
+  ChatError,
   chatImageSource,
   useChatClient,
   type ChatAttachmentPreview,
@@ -57,7 +69,8 @@ import {
 } from "./client";
 import "@/features/attachments/attachment-preview.css";
 
-type Result<T> = { value: T } | { failure: FailureDescription };
+type Result<T> =
+  { value: T } | { failure: FailureDescription; missing: boolean };
 
 export type QuickLookReadingPosition = {
   capture: () => Promise<void> | void;
@@ -75,7 +88,11 @@ function useStageRead<T>(read: () => Promise<T>, action: string) {
         if (shown) setResult({ value });
       },
       (error: unknown) => {
-        if (shown) setResult({ failure: describeFailure(error, action) });
+        if (shown)
+          setResult({
+            failure: describeFailure(error, action),
+            missing: error instanceof ChatError && error.code === "gone",
+          });
       },
     );
     return () => {
@@ -379,6 +396,8 @@ function SnapshotStage({
   retry,
   quickLook,
   readingPosition,
+  lineJump,
+  language,
 }: {
   title: string;
   preview: ChatAttachmentPreview;
@@ -386,6 +405,8 @@ function SnapshotStage({
   retry: () => void;
   quickLook?: boolean | undefined;
   readingPosition?: Ref<QuickLookReadingPosition> | undefined;
+  lineJump?: { line: number; id: number | undefined } | undefined;
+  language?: string | undefined;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const capturePaneSize = useRef<() => void>(null);
@@ -413,7 +434,8 @@ function SnapshotStage({
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
     if (
-      scroller?.closest("[data-chat-file-preview]") === document.activeElement
+      scroller?.closest("[data-chat-file-preview], [data-tab-stage-active]") ===
+      document.activeElement
     )
       scroller?.focus({ preventScroll: true });
   }, []);
@@ -454,6 +476,8 @@ function SnapshotStage({
             scope={{ total_bytes: size, shown_bytes: size, partial: false }}
             reachable={false}
             dismissFind={dismissFind}
+            lineJump={lineJump}
+            language={language}
           />
         );
       }
@@ -676,6 +700,145 @@ function LocalImageStage({
   );
 }
 
+function WorkingFileStage({
+  chatId,
+  tab,
+}: {
+  chatId: string;
+  tab: Extract<OwnerTab, { kind: "file" }>;
+}) {
+  const client = useChatClient();
+  const { path, title, line, jumpId } = tab;
+  const read = useCallback(
+    () => client.previewLocalFile(chatId, path),
+    [client, chatId, path],
+  );
+  const { result, attempt, retry } = useStageRead(read, "show the file");
+  const file = result && "value" in result ? result.value : undefined;
+  const [layout, setLayout] = useState<{
+    jump: number | undefined;
+    source: boolean;
+  }>();
+  const [openFailure, setOpenFailure] = useState<FailureDescription>();
+  const page = useRef<HTMLDivElement>(null);
+  const markdown = file?.kind === "text" && /\.(?:md|markdown)$/i.test(title);
+  const source =
+    layout && layout.jump === jumpId ? layout.source : line !== undefined;
+  const lineJump = useMemo(
+    () => (line === undefined ? undefined : { line, id: jumpId }),
+    [line, jumpId],
+  );
+  useLayoutEffect(() => {
+    if (
+      page.current?.closest(
+        "[data-chat-file-preview], [data-tab-stage-active]",
+      ) === document.activeElement
+    ) {
+      page.current?.focus({ preventScroll: true });
+    }
+  }, [result, source]);
+  return (
+    <InsetStage
+      path={path}
+      action={
+        <>
+          {markdown &&
+            (["Page", "Source"] as const).map((label) => (
+              <Button
+                key={label}
+                variant="ghost"
+                size="compact"
+                aria-pressed={source === (label === "Source")}
+                onClick={() =>
+                  setLayout({ jump: jumpId, source: label === "Source" })
+                }
+              >
+                {label}
+              </Button>
+            ))}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <IconButton label="File actions" size="icon-compact">
+                <DesktopIcon name="Ellipsis" />
+              </IconButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                disabled={!file}
+                onSelect={() => {
+                  setOpenFailure(undefined);
+                  void client
+                    .openFile(chatId, path)
+                    .catch((error: unknown) =>
+                      setOpenFailure(describeFailure(error, `open “${title}”`)),
+                    );
+                }}
+              >
+                <ArrowUpRight aria-hidden />
+                Open externally
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </>
+      }
+    >
+      {openFailure && <FailureState size="inline" failure={openFailure} />}
+      {!result ? (
+        <PreviewLoading />
+      ) : "failure" in result ? (
+        result.missing ? (
+          <FileUnavailable>
+            {title} is no longer in this folder.
+          </FileUnavailable>
+        ) : (
+          <FailureState failure={result.failure} onRetry={retry} />
+        )
+      ) : result.value.kind === "unsupported" ? (
+        <FileUnavailable>This file opens in another app.</FileUnavailable>
+      ) : result.value.kind === "text" && markdown && !source ? (
+        <div
+          ref={page}
+          className="attachment-preview-stage"
+          role="region"
+          aria-label={title}
+          tabIndex={0}
+        >
+          <div className="markdown-document p-4">
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm]}
+              components={{
+                a: ({ href, children }) =>
+                  href && /^https?:\/\//i.test(href) ? (
+                    <ExternalLink href={href}>{children}</ExternalLink>
+                  ) : (
+                    <span>{children}</span>
+                  ),
+                img: ({ src, alt }) =>
+                  src && /^https?:\/\//i.test(src) ? (
+                    <ExternalLink href={src}>{alt || src}</ExternalLink>
+                  ) : (
+                    <span>{alt}</span>
+                  ),
+              }}
+            >
+              {result.value.text}
+            </ReactMarkdown>
+          </div>
+        </div>
+      ) : (
+        <SnapshotStage
+          title={title}
+          preview={result.value}
+          attempt={attempt}
+          retry={retry}
+          lineJump={lineJump}
+          language={languageOf(path)}
+        />
+      )}
+    </InsetStage>
+  );
+}
+
 function OutputStage({
   chatId,
   tab,
@@ -726,6 +889,8 @@ export const ChatFileStage = memo(function ChatFileStage({
   readingPosition?: Ref<QuickLookReadingPosition> | undefined;
 }) {
   switch (tab.kind) {
+    case "file":
+      return <WorkingFileStage key={tab.key} chatId={chatId} tab={tab} />;
     case "attachment":
       return (
         <WorkspaceStage

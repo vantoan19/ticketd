@@ -898,6 +898,13 @@ export const chatImageSource = z
   .string()
   .regex(/^data:image\/(?:png|jpeg|gif|webp|bmp);base64,[A-Za-z0-9+/]+={0,2}$/);
 
+export const localFilePreviewSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("image"), src: chatImageSource }),
+  z.object({ kind: z.literal("text"), text: z.string() }),
+  z.object({ kind: z.literal("unsupported") }),
+]);
+export type LocalFilePreview = z.infer<typeof localFilePreviewSchema>;
+
 export const chatFileDiffSchema = z.object({
   path: z.string(),
   binary: z.boolean(),
@@ -2027,9 +2034,11 @@ export interface ChatClient {
    * named (relative to the folder) or one a turn changed (absolute). Fails with
    * `gone` when the file is no longer there; a path outside the folder fails.
    */
-  openFile(id: string, path: string): Promise<void>;
+  openFile(id: string, path: string, reveal?: boolean): Promise<void>;
   /** A passive image inside this Chat's folder, validated by the host. */
   readLocalImage(id: string, path: string): Promise<string>;
+  hasLocalFile(id: string, path: string): Promise<boolean>;
+  previewLocalFile(id: string, path: string): Promise<LocalFilePreview>;
   /** One bounded unified diff, preferring the captured patch of a Step or files report. */
   fileDiff(id: string, path: string, toolId?: string): Promise<ChatFileDiff>;
   /** A step's whole output, which views carry only the last lines of; null when there is none. */

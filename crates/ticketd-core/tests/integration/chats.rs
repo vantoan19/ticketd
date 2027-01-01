@@ -38,6 +38,75 @@ fn new_chat() -> NewChat {
     }
 }
 
+#[test]
+fn previews_only_regular_files_inside_the_chat_folder() {
+    use std::path::Path;
+    use ticketd_core::ChatLocalFilePreview;
+
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("work");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("stall.ts"), "const answer = 42;").unwrap();
+    std::fs::write(directory.path().join("private.txt"), "outside").unwrap();
+    let mut workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                execution_folder: folder.to_string_lossy().into_owned(),
+                ..new_chat()
+            },
+        )
+        .unwrap();
+
+    assert_eq!(
+        workspace
+            .chat_preview_local_file(&chat.id, Path::new("stall.ts"))
+            .unwrap(),
+        ChatLocalFilePreview::Text {
+            text: "const answer = 42;".into()
+        }
+    );
+    for denied in [
+        "../private.txt",
+        "missing.txt",
+        ".",
+        "//other/share/file.txt",
+    ] {
+        assert!(
+            workspace
+                .chat_preview_local_file(&chat.id, Path::new(denied))
+                .is_err()
+        );
+    }
+    #[cfg(windows)]
+    for denied in [
+        "NUL.txt",
+        "stall.ts:AlternateStream",
+        r"\\.\C:\stall.ts",
+        r"\\?\UNC\other\share\file.txt",
+    ] {
+        assert!(
+            !workspace
+                .chat_has_local_file(&chat.id, Path::new(denied))
+                .unwrap()
+        );
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(
+            directory.path().join("private.txt"),
+            folder.join("link.txt"),
+        )
+        .unwrap();
+        assert!(
+            !workspace
+                .chat_has_local_file(&chat.id, Path::new("link.txt"))
+                .unwrap()
+        );
+    }
+}
+
 // Clippy only exempts #[test] functions from the unwrap lint, not their helpers.
 #[allow(clippy::unwrap_used)]
 fn workspace_with_chat(dir: &tempfile::TempDir) -> (Workspace, Chat) {

@@ -78,18 +78,22 @@ test("Chat Markdown only draws an image accepted by the scoped host, with plain 
   );
 });
 
-test("uses a titled warning's first line as its heading and keeps title and body links", () => {
+test("uses a titled warning's first line as its heading and keeps title and body links", async () => {
   const open = vi.fn();
+  const client = createMockChatClient();
+  vi.spyOn(client, "hasLocalFile").mockResolvedValue(true);
   render(
-    <ChatMarkdown
-      chatId="c1"
-      folder="/work/project"
-      source={[
-        "> [!WARNING] Set the workspace in src/storage.rs:42",
-        "> Check src/storage.rs:43 before continuing.",
-      ].join("\n")}
-      onOpen={open}
-    />,
+    <ChatClientContext value={client}>
+      <ChatMarkdown
+        chatId="c1"
+        folder="/work/project"
+        source={[
+          "> [!WARNING] Set the workspace in src/storage.rs:42",
+          "> Check src/storage.rs:43 before continuing.",
+        ].join("\n")}
+        onOpen={open}
+      />
+    </ChatClientContext>,
   );
 
   const warning = screen.getByRole("note", {
@@ -99,7 +103,7 @@ test("uses a titled warning's first line as its heading and keeps title and body
     "Set the workspace in src/storage.rs:42Check src/storage.rs:43 before continuing.",
   );
   fireEvent.click(
-    within(warning).getByRole("button", { name: "src/storage.rs:42" }),
+    await within(warning).findByRole("button", { name: "src/storage.rs:42" }),
   );
   fireEvent.click(
     within(warning).getByRole("button", { name: "src/storage.rs:43" }),
@@ -107,23 +111,28 @@ test("uses a titled warning's first line as its heading and keeps title and body
   expect(open).toHaveBeenCalledTimes(2);
 });
 
-test("renders clickable file:line chips in prose while preserving inline code and URLs", () => {
+test("opens an existing file at its line and leaves missing paths as text", async () => {
   const onOpen = vi.fn();
+  const client = createMockChatClient();
+  vi.spyOn(client, "hasLocalFile").mockImplementation(async (_chat, path) =>
+    ["src/auth/tokens.ts", "docs/guide.md"].includes(path),
+  );
   render(
-    <ChatClientContext value={createMockChatClient()}>
+    <ChatClientContext value={client}>
       <ChatMarkdown
         chatId="c1"
         folder="/work/project"
-        source="See src/auth/tokens.ts:42 and `storage.rs:43`, call `inlineFn()`, and visit https://example.com:8080/foo.ts:12."
+        source="See src/auth/tokens.ts:42, `storage.rs:43`, and [the guide](docs/guide.md). Call `inlineFn()` and visit https://example.com:8080/foo.ts:12."
         onOpen={onOpen}
       />
     </ChatClientContext>,
   );
 
-  const chip1 = screen.getByRole("button", { name: "src/auth/tokens.ts:42" });
-  const chip2 = screen.getByRole("button", { name: "storage.rs:43" });
+  const chip1 = await screen.findByRole("button", {
+    name: "src/auth/tokens.ts:42",
+  });
+  expect(screen.queryByRole("button", { name: "storage.rs:43" })).toBeNull();
   expect(chip1.className).toContain("file-line-chip");
-  expect(chip2.className).toContain("file-line-chip");
 
   const code = screen.getByText("inlineFn()");
   expect(code.tagName).toBe("CODE");
@@ -132,14 +141,14 @@ test("renders clickable file:line chips in prose while preserving inline code an
 
   fireEvent.click(chip1);
   expect(onOpen).toHaveBeenCalledWith(
-    { kind: "diff", title: "tokens.ts", path: "src/auth/tokens.ts", line: 42 },
+    { kind: "file", title: "tokens.ts", path: "src/auth/tokens.ts", line: 42 },
     chip1,
   );
-
-  fireEvent.click(chip2);
+  const guide = await screen.findByRole("button", { name: "the guide" });
+  fireEvent.click(guide);
   expect(onOpen).toHaveBeenCalledWith(
-    { kind: "diff", title: "storage.rs", path: "storage.rs", line: 43 },
-    chip2,
+    { kind: "file", title: "guide.md", path: "docs/guide.md" },
+    guide,
   );
 });
 

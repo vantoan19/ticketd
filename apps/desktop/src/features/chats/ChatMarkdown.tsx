@@ -6,6 +6,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useState,
   type ReactNode,
 } from "react";
@@ -19,6 +20,7 @@ import { extensionLabel, fileType } from "@/features/attachments/file-words";
 import { AttachmentCardLink } from "@/features/markdown/AttachmentCardLink";
 import { AttachmentImage as InlineAttachmentImage } from "@/features/markdown/InlineImage";
 import {
+  LocalFileLinks,
   MarkdownDocument,
   type FileLineOpenHandler,
   type MarkdownProofItem,
@@ -573,6 +575,15 @@ const artifactCard = (uri: string, link: ReactNode) => (
   <LinkedArtifactCard uri={uri}>{link}</LinkedArtifactCard>
 );
 
+function pathFromLink(href: string) {
+  if (href.startsWith("#")) return null;
+  if (/^file:\/\/\//i.test(href)) {
+    const path = localChatImagePath(href.slice(7));
+    return path?.match(/^\/[a-z]:[/\\]/i) ? path.slice(1) : path;
+  }
+  return localChatImagePath(href);
+}
+
 export function ChatMarkdown({
   chatId,
   folder,
@@ -588,6 +599,23 @@ export function ChatMarkdown({
   artifactCards?: boolean | undefined;
   onOpen: OpenChatFile;
 }) {
+  const client = useChatClient();
+  const fileLinks = useMemo(() => {
+    const checks = new Map<string, Promise<boolean>>();
+    return {
+      pathFromLink,
+      check(path: string) {
+        if (!folder) return Promise.resolve(false);
+        const cached = checks.get(path);
+        if (cached) return cached;
+        // Keep passive lookups bounded even for an answer listing thousands of paths.
+        if (checks.size >= 64) return Promise.resolve(false);
+        const check = client.hasLocalFile(chatId, path).catch(() => false);
+        checks.set(path, check);
+        return check;
+      },
+    };
+  }, [client, chatId, folder]);
   const openTicket = useContext(TicketNavigation);
   const sendToChat = useContext(ChatSendToChatContext);
   const { links, trashed } = useContext(SentLinksContext);
@@ -663,21 +691,23 @@ export function ChatMarkdown({
 
   return (
     <AttachmentOpenInPane value={openAttachment}>
-      <MarkdownDocument
-        source={source}
-        chunkStarts={chunkStarts}
-        renderArtifactCard={artifactCards ? artifactCard : undefined}
-        attachmentCards
-        entityCards
-        titledCallouts
-        richMedia
-        select={openTicket ?? undefined}
-        renderUnattachedImage={renderImage}
-        renderTicketCard={renderTicketCard}
-        renderProofGroup={renderProofGroup}
-        onSendToChat={sendToChat}
-        onOpenFileLine={openFileLine}
-      />
+      <LocalFileLinks.Provider value={fileLinks}>
+        <MarkdownDocument
+          source={source}
+          chunkStarts={chunkStarts}
+          renderArtifactCard={artifactCards ? artifactCard : undefined}
+          attachmentCards
+          entityCards
+          titledCallouts
+          richMedia
+          select={openTicket ?? undefined}
+          renderUnattachedImage={renderImage}
+          renderTicketCard={renderTicketCard}
+          renderProofGroup={renderProofGroup}
+          onSendToChat={sendToChat}
+          onOpenFileLine={openFileLine}
+        />
+      </LocalFileLinks.Provider>
     </AttachmentOpenInPane>
   );
 }

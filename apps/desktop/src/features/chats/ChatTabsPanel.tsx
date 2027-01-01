@@ -195,7 +195,7 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
   emptyState?: ReactNode | undefined;
 }) {
   const client = useChatClient();
-  const menuActions = useChatMenuActions();
+  const menuActions = useChatMenuActions(snapshot.chat.id);
   const mainTabs = useOptionalMainObjectTabs();
   const recordContext = mainTabs?.extensions.recordContext;
   const { chat } = snapshot;
@@ -572,11 +572,13 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
                     isTabActive ? "flex min-h-0 flex-1 flex-col" : "hidden"
                   }
                   data-tab-stage-active={isTabActive ? "" : undefined}
+                  tabIndex={-1}
                   hidden={!isTabActive}
                   aria-hidden={!isTabActive || undefined}
                   inert={!isTabActive || undefined}
                   {...(tab.kind !== "sent" &&
-                    tab.kind !== "image" && {
+                    tab.kind !== "image" &&
+                    tab.kind !== "file" && {
                       role: "region",
                       "aria-label": tab.title,
                     })}
