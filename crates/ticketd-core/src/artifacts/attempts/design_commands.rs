@@ -902,6 +902,7 @@ impl Workspace {
                         });
                     }
                 }
+                Asking::Send(sent) if sent.ask => {}
                 Asking::Send(sent) => {
                     for (comment, words) in sent.comments(&self.connection)? {
                         let id = &comment.discussion_id;
@@ -923,7 +924,7 @@ impl Workspace {
             Err(refused) => Some(refused.words(attempt_id.is_some())),
         };
         // The older request with one comment takes no `design reply`.
-        let answer_note = (!mine.is_empty()
+        let legacy_answer = (!mine.is_empty()
             && mine
                 .iter()
                 .all(|&at| matches!(requests[at], Asking::Request(_))))
@@ -931,6 +932,11 @@ impl Workspace {
             "answer this comment in what you say at the end of your turn; it takes no \
              `design reply`"
                 .into()
+        });
+        let answer_note = legacy_answer.or_else(|| {
+            mine.iter()
+                .any(|&at| matches!(&requests[at], Asking::Send(sent) if sent.ask && !sent.answer))
+                .then(|| "answer this message in what you say at the end of your turn".into())
         });
         let missing = match self.artifact_design(artifact_id, Some(&start))? {
             ArtifactDesignStatus::Ready { design } => design.missing.unwrap_or_default(),

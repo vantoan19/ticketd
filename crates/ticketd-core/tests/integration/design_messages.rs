@@ -899,6 +899,9 @@ fn an_agent_is_told_places_in_pixels_or_as_a_share_of_the_screen() {
 fn words_typed_on_the_canvas_are_a_comment_that_closes_with_the_answer() {
     let mut sent = delivered(Some("Let people pay later"), false);
     assert_eq!(sent.desk.open_comments(&sent.design), 1);
+    let opened = sent.open("1");
+    assert!(opened.asked.is_empty());
+    assert!(opened.answer_note.unwrap().contains("end of your turn"));
     let line = sent
         .desk
         .workspace
