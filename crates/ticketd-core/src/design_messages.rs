@@ -1053,6 +1053,12 @@ fn share_answer(conn: &Connection, request_id: &str) -> Result<(), Error> {
 /// The person took their words back before they were sent: an answer's question stands
 /// again, and the comment made of typed words goes with its message.
 pub(crate) fn taken_back(conn: &Connection, message_id: &str) -> Result<(), Error> {
+    // New Design is not said yet again: the next words carry it.
+    conn.execute(
+        "UPDATE design_messages SET message_id = NULL
+         WHERE message_id = ?1 AND purpose = 'new'",
+        [message_id],
+    )?;
     // Not where another message, still there, carries the same comment.
     let comments: Vec<(String, String)> = conn
         .prepare_cached(
