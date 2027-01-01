@@ -123,7 +123,10 @@ function chats(
   return { client, calls };
 }
 
-function backend(jobs: Record<string, unknown>[]) {
+function backend(
+  jobs: Record<string, unknown>[],
+  attempt: Record<string, unknown> | null = null,
+) {
   const sent: Record<string, unknown>[] = [];
   mockIPC((command, payload) => {
     if (command === "artifact_design") return { status: "ready", design };
@@ -137,6 +140,7 @@ function backend(jobs: Record<string, unknown>[]) {
         pages: ["index.html"],
       };
     if (command === "design_work") return { jobs };
+    if (command === "artifact_attempt" && attempt) return attempt;
     if (command === "design_waiting") return [];
     if (command === "design_answerers")
       return {
@@ -190,6 +194,40 @@ describe("following an Agent on the canvas", () => {
     ).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     expect(calls.stop).toHaveBeenCalledWith("chat");
+  });
+
+  it("says that a screen this version does not have yet is drawn", async () => {
+    const later = { ...design.screens[0]!, id: "later", title: "Pay later" };
+    backend([job({ screens: ["later"], attempt_id: "attempt" })], {
+      id: "attempt",
+      artifact_id: "a",
+      artifact_type: "design",
+      title: "Checkout",
+      number: 2,
+      starting_version_id: "v",
+      state: "writing",
+      reason: null,
+      error: null,
+      error_code: null,
+      note: null,
+      agent: null,
+      chat_id: "chat",
+      started_at: "2026-12-22T10:00:00.000Z",
+      last_activity_at: "2026-12-22T10:00:00.000Z",
+      planned: 2,
+      done: 1,
+      unit: null,
+      missing: ["later"],
+      version_id: null,
+      chat: null,
+      parts: [],
+      files: [],
+      design: { ...design, screens: [...design.screens, later] },
+    });
+    const { client } = chats();
+    open(client);
+
+    expect(await screen.findByText("Codex is drawing Pay later")).toBeDefined();
   });
 
   it("queues what is typed for the Chat at work, which cannot be changed", async () => {

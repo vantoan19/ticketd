@@ -10,8 +10,12 @@ import { useWorkspaceChange } from "@/lib/workspace-change";
 export type CommentState = {
   /** What to say about it, if anything. */
   words: string | null;
+  /** The version its answer saved, which needs no words while it is on screen. */
+  answeredIn: string | null;
   /** Somebody works on it, so it is not sent again. */
   busy: boolean;
+  /** A turn works on it now and has saved no version yet. */
+  working: boolean;
   /** The reply that answers it, once there is one. */
   replyEntryId: string | null;
   /** The reply is the Agent's general answer, not one for this comment. */
@@ -53,11 +57,16 @@ export function commentStates(
     for (const comment of request.comments)
       states.set(comment.discussion_id, {
         words: words(request, comment.general),
+        answeredIn:
+          request.state === "answered" && !comment.general
+            ? (request.result?.version_id ?? null)
+            : null,
         busy:
           request.waiting_version !== null ||
           request.state === "waiting" ||
           request.state === "working" ||
           request.state === "unconfirmed",
+        working: request.state === "working" && !request.result,
         replyEntryId: comment.reply_entry_id,
         general: comment.general,
       });

@@ -353,6 +353,10 @@ button.talk-chapter:is(:hover, [aria-current]) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.talk-move {
+  align-self: flex-start;
+  margin: 4px 0 2px 28px;
+}
 /* Resolve and Reopen stand beside the words, and show when you come to them. */
 .talk-pin-row > .talk-resolve {
   position: absolute;

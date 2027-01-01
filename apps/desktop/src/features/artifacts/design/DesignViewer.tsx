@@ -35,13 +35,15 @@ import { DesignWorkProvider } from "./work/use-design-work";
 import { useUnfinished } from "./work/use-unfinished";
 import { useActions } from "./work/actions";
 import { WorkContext } from "./work/context";
-import { about, busy, phaseOf } from "./work/phase";
+import { busy, phaseOf, doing } from "./work/phase";
 import "./canvas/canvas.css";
 import "./comments/comments.css";
 import "./changes/changes.css";
 
 export type DesignViewerProps = {
   artifactId: string;
+  /** What the Design is called. */
+  name?: string | undefined;
   versionId: string;
   /** The ordinary preview, shown for a version with no usable list of screens. */
   fallback?: ReactNode;
@@ -124,6 +126,7 @@ const titlesOf = (design: ArtifactDesign | null) =>
 
 function Viewed({
   artifactId,
+  name,
   versionId,
   fallback,
   incomplete = false,
@@ -230,6 +233,7 @@ function Viewed({
     design: hand.design ?? soloDesign ?? null,
     marks: moved,
     old,
+    name,
   });
   const { choices, reviewing } = hand.actions;
   const design = hand.design;
@@ -429,10 +433,7 @@ function ReportWork({ report }: { report: (atWork: AtWork) => void }) {
     jobs.map((job) => [
       job.chat_id,
       {
-        words:
-          phaseOf(job) === "asks"
-            ? "needs you"
-            : `is changing ${about(job, work!.titles)}`,
+        words: phaseOf(job) === "asks" ? "needs you" : doing(job, work!),
         since: job.since,
         stop:
           job.chat_id === fieldStops ? undefined : () => void actions.stop(job),

@@ -22,6 +22,8 @@ export type PlaceMark = {
   waits?: boolean;
   /** An Agent answered there and you have not read it. */
   fresh?: boolean;
+  /** A turn works on a comment there now. */
+  working?: boolean;
   /** An Agent asks there; its mark stands in place of the number. */
   asker?: string;
   /** Each comment there, for a list when there are several. */
@@ -33,6 +35,7 @@ export type OlderPin = PlaceMark & {
   versionNumber: number;
   /** The comments there. */
   ids: string[];
+  items: { id: string; words: string }[];
 };
 
 /** Comments on exact places, for a Design, a deck or a workbook. */
@@ -40,6 +43,8 @@ export type PlaceMarks = {
   pins: PlaceMark[];
   /** Comments of earlier versions, which may be at home on this one too. */
   older?: OlderPin[] | undefined;
+  /** How many places already have a number, also those with no pin here. */
+  places?: number;
   /** Reads the comments at a pin. */
   open: (id: string) => void;
   /** Comments on a picked place, or moves the waiting comment there. */
@@ -83,6 +88,10 @@ export type PreviewDiscussion = {
   fieldPlace?: HTMLElement | null;
   /** A comment the conversation asks the canvas to open; `n` tells asks apart. */
   ask?: { id: string; n: number } | null;
+  /** Shows a comment on the version it was made on, open at its pin. */
+  showOriginal?: (discussionId: string) => void;
+  /** Moves a comment by hand to a part of the newest version. */
+  moveTo?: { number: number; run: (discussionId: string) => void } | undefined;
   /** Told that it is open. */
   onAsked?: () => void;
   /** Told which comment the canvas has open. */

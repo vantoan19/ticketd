@@ -27,19 +27,31 @@ function pinsWith(
   waiting: DesignWaiting[],
   current: string | null,
   writing: DesignPlace | null,
+  /** The places that have a number already. */
+  places: number,
 ): PlaceMark[] {
   const pins = new Map<string, PlaceMark>();
   for (const pin of shared) {
     const key = isDesignPlace(pin.locator) ? partKey(pin.locator) : pin.id;
-    pins.set(key, {
-      ...pin,
-      current:
-        pin.current ||
-        pin.id === current ||
-        !!pin.items?.some((item) => item.id === current),
-    });
+    // Threads of two versions can stand on one part: one pin that counts both.
+    const there = pins.get(key);
+    const also =
+      pin.current ||
+      pin.id === current ||
+      !!pin.items?.some((item) => item.id === current);
+    pins.set(
+      key,
+      there
+        ? {
+            ...there,
+            count: there.count + pin.count,
+            items: [...(there.items ?? []), ...(pin.items ?? [])],
+            current: there.current || also,
+          }
+        : { ...pin, current: also },
+    );
   }
-  let number = Math.max(0, ...shared.map((pin) => pin.number));
+  let number = Math.max(places, ...shared.map((pin) => pin.number));
   for (const each of waiting) {
     if (!isDesignPlace(each.locator) || each.gone) continue;
     // A reply belongs to the pin of its thread, which now waits.
@@ -163,8 +175,10 @@ export function useCanvasComments({
   design,
   marks,
   old,
+  name,
 }: {
   artifactId: string;
+  name?: string | undefined;
   versionId: string;
   member: string | undefined;
   design: ArtifactDesign | null;
@@ -175,7 +189,7 @@ export function useCanvasComments({
   // Read only where comments are, and only for a Design that has a canvas.
   const read = marks && design ? artifactId : null;
   const { waiting, reload } = useWaiting(read);
-  const send = useSend(read, versionId);
+  const send = useSend(read, versionId, name);
   const questions = useDesignQuestions(read);
   const [open, setOpen] = useState<OpenBox | null>(null);
   const [removed, setRemoved] = useState<DesignWaiting | null>(null);
@@ -348,12 +362,20 @@ export function useCanvasComments({
         old ? [] : waiting,
         current,
         open && !current ? open.place : null,
+        marks.places ?? 0,
       ),
       questions,
-    ).map((pin) => ({
-      ...pin,
-      fresh: !!pin.items?.some((item) => fresh.isFresh(item.id)),
-    })),
+    ).map((pin) => {
+      const working = !!pin.items?.some(
+        (item) => fresh.states?.get(item.id)?.working,
+      );
+      return {
+        ...pin,
+        working,
+        // A reply shows as unread with the version, or when the turn is over.
+        fresh: !working && !!pin.items?.some((item) => fresh.isFresh(item.id)),
+      };
+    }),
     open: openPin,
     pick: (locator) => {
       if (marks.relocating || !member || !isDesignPlace(locator))
@@ -385,6 +407,7 @@ export function useCanvasComments({
 
   const context: CanvasComments = {
     artifactId,
+    versionId,
     design,
     writable: !!marks && !old,
     waiting,

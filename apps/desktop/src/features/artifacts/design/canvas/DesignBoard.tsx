@@ -584,6 +584,7 @@ export function DesignBoard({
       missing,
       report: reportPicture,
       words,
+      watch: camera.watch,
       open: (id) => latest.current.open(id),
       play: can.play ? (id) => latest.current.play?.(id) : undefined,
       move: can.move ? (id) => latest.current.move?.(id) : undefined,
@@ -604,6 +605,7 @@ export function DesignBoard({
       can.comment,
       can.move,
       words,
+      camera.watch,
     ],
   );
 
@@ -879,9 +881,8 @@ export function DesignBoard({
       {picking && (
         <p className="design-hint" role="status">
           {marks?.relocating
-            ? "Choose a new location"
-            : "Select a spot to comment"}{" "}
-          · Esc to cancel
+            ? "Select a spot on this version. Esc cancels."
+            : "Select a spot to comment · Esc to cancel"}
         </p>
       )}
       {arranging.menu}
