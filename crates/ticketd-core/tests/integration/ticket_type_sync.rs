@@ -334,9 +334,17 @@ fn the_reader_release_projects_its_saved_choice_when_the_workspace_upgrades() {
         )
         .unwrap();
     previous.execute("DELETE FROM sync_dirty", []).unwrap();
+    let event_head: i64 = previous
+        .query_row(
+            "SELECT COALESCE(MAX(id), 0) FROM workspace_events",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
     drop(previous);
 
     let mut workspace = Workspace::open(&path).unwrap();
+    assert_eq!(workspace.workspace_event_head().unwrap(), event_head);
     let exported = workspace.export_sync_record(SyncKind::Ticket, id).unwrap();
     assert_eq!(exported.fields["type"], SyncValue::Text(bug.into()));
     assert!(workspace.dirty_records().unwrap().is_empty());
