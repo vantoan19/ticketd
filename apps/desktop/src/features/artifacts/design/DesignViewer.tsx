@@ -203,6 +203,7 @@ function Viewed({
     design: saved,
     session,
     old,
+    pins: discussion?.marks?.pins,
   });
   const moved = useMovedPins(drawn, discussion?.marks);
   const comments = useCanvasComments({

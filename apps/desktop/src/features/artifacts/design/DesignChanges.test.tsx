@@ -244,7 +244,7 @@ describe("what a new version changed", () => {
         : { status: "later" },
     );
     open();
-    await line("Comparing with v1…");
+    await line("Comparing…");
     drawn = true;
     await screen.findByText(
       "Nothing looks different from v1",
@@ -264,6 +264,83 @@ describe("what a new version changed", () => {
     );
     open();
     await line("Changed Payment");
+  });
+
+  it("gives no count and no list until every screen is compared", async () => {
+    let drawn = false;
+    backend({ maybe: ["bag"] } as never, ({ screen: id, versionId }) =>
+      id === "bag" && !drawn
+        ? { status: "later" }
+        : { status: "ready", url: versionId },
+    );
+    open();
+    const said = await line(changes.note);
+    within(said as HTMLElement).getByText("Comparing…");
+    expect(screen.queryByRole("button", { name: /screens|^Show/ })).toBeNull();
+    drawn = true;
+    await screen.findByRole("button", { name: "2 screens" }, { timeout: 5000 });
+    expect(screen.queryByText("Comparing…")).toBeNull();
+  });
+
+  it("compares first the screens whose comments were sent", async () => {
+    const asked: string[] = [];
+    mockIPC((command, payload) => {
+      if (command === "artifact_design") return { status: "ready", design };
+      if (command === "open_artifact_preview") return session;
+      if (command === "design_changes")
+        return { ...changes, changed: [], maybe: ["bag", "payment"] };
+      if (command === "design_picture") {
+        const { width, screen: id } = payload as {
+          width: number;
+          screen: string;
+        };
+        // The width the comparison asks for.
+        if (width === 400) asked.push(id);
+        return { status: "ready", url: "data:image/png;base64,AAAA" };
+      }
+      if (command === "design_requests")
+        return {
+          requests: [
+            {
+              result: { version_id: "v2", number: 2 },
+              comments: [{ discussion_id: "one" }],
+            },
+          ],
+          maker: null,
+        };
+      if (command === "design_waiting") return [];
+      if (command === "agent_list") return [];
+      return null;
+    });
+    open({
+      ...marks(),
+      pins: [
+        {
+          id: "one",
+          number: 1,
+          count: 1,
+          current: false,
+          items: [{ id: "one", words: "Wider" }],
+          locator: {
+            kind: "design",
+            screen: "payment",
+            state: null,
+            flow: null,
+            step: null,
+            title: "Payment",
+            selector: null,
+            words: "Whole screen",
+            control: false,
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+          },
+        },
+      ],
+    });
+    await waitFor(() => expect(asked.length).toBeGreaterThan(0));
+    expect(asked[0]).toBe("payment");
   });
 
   it("says when the version before can no longer be compared", async () => {

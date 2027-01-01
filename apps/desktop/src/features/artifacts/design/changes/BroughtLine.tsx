@@ -16,7 +16,7 @@ export function BroughtLine({
   by: string;
   /** Instead of the harness's mark, such as a Personal Agent's face. */
   mark?: ReactNode;
-  words: string;
+  words: string | null;
   /** Leads to what changed. */
   links?: ReactNode;
   actions?: ReactNode;
@@ -38,6 +38,7 @@ export function BroughtLine({
       actions={actions}
     >
       <span
+        className="design-brought-words"
         onPointerEnter={onPoint && (() => onPoint(true))}
         onPointerLeave={onPoint && (() => onPoint(false))}
       >

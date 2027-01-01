@@ -96,11 +96,18 @@ export function ChangesLine({ changes }: { changes: Changes }) {
   return (
     <BroughtLine
       by={changes.by}
-      words={changeWords(changes)}
+      // No count and no list before every screen is compared.
+      words={changes.compared ? changeWords(changes) : changes.changes.note}
       onPoint={(resting) => {
         if (!changes.before) changes.setFlash(resting);
       }}
-      links={<Links changes={changes} />}
+      links={
+        changes.compared ? (
+          <Links changes={changes} />
+        ) : (
+          <span className="design-brought-quiet">Comparing…</span>
+        )
+      }
       actions={
         <>
           {comparable && <BeforeNow changes={changes} />}

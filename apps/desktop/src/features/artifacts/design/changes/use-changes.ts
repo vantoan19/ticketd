@@ -1,9 +1,12 @@
 /** Follows what the shown version changed: which screens look different, and how. */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
 import { artifactDesign, type DesignChanges } from "@/lib/api/artifact-design";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import { designPictures } from "@/lib/api/design-picture";
+import { designRequests } from "@/lib/api/design-requests";
+import type { PlaceMark } from "../../preview-discussion";
+import { placeDestination } from "../design-comments";
 import { destinationsOf } from "../design-model";
 import { useDesignPreview } from "../use-design";
 import type { Changes } from "./context";
@@ -16,6 +19,45 @@ const AGAIN_MS = 2_000;
 const TRIES = 15;
 
 type Verdict = "different" | "same" | "unsure";
+
+/** The screens whose comments were sent to make this version. */
+async function askedScreens(
+  artifactId: string,
+  versionId: string,
+  pins: PlaceMark[],
+) {
+  const { requests } = await designRequests.list(artifactId);
+  const sent = new Set(
+    requests
+      .filter((each) => each.result?.version_id === versionId)
+      .flatMap((each) => each.comments.map((one) => one.discussion_id)),
+  );
+  return new Set(
+    pins.flatMap((pin) =>
+      pin.locator.kind === "design" &&
+      pin.items?.some((item) => sent.has(item.id))
+        ? [placeDestination(pin.locator)]
+        : [],
+    ),
+  );
+}
+
+/** The screens of the canvas that are on the glass now. */
+const inSight = () =>
+  new Set(
+    [...document.querySelectorAll<HTMLElement>("[data-screen]")]
+      .filter((each) => {
+        const box = each.getBoundingClientRect();
+        return (
+          box.width > 0 &&
+          box.right > 0 &&
+          box.bottom > 0 &&
+          box.left < window.innerWidth &&
+          box.top < window.innerHeight
+        );
+      })
+      .map((each) => each.dataset.screen),
+  );
 
 /** Compares one screen's two pictures, once both are drawn. */
 async function compare(
@@ -52,6 +94,7 @@ export function useChanges({
   design,
   session,
   old: looksBack,
+  pins,
 }: {
   artifactId: string;
   versionId: string;
@@ -59,6 +102,8 @@ export function useChanges({
   session: HtmlPreviewSession | null;
   /** An older version is on screen: nothing is new there. */
   old: boolean;
+  /** The comments, which say what was asked about. */
+  pins: PlaceMark[] | undefined;
 }): Changes | null {
   const key = `${artifactId}/${versionId}`;
   const [read, setRead] = useState<{
@@ -95,12 +140,28 @@ export function useChanges({
 
   const [verdicts, setVerdicts] = useState<Record<string, Verdict>>({});
   const maybe = changes?.maybe.join("\n") ?? "";
+  const readPins = useRef(pins ?? []);
+  useEffect(() => {
+    readPins.current = pins ?? [];
+  });
   useEffect(() => {
     if (!base || !maybe) return;
     let live = true;
     void (async () => {
-      // One at a time, behind the pictures the canvas itself asks for.
-      for (const id of maybe.split("\n")) {
+      const asked = await askedScreens(
+        artifactId,
+        versionId,
+        readPins.current,
+      ).catch(() => new Set<string>());
+      const left = maybe.split("\n");
+      // One at a time, behind the pictures the canvas itself asks for: those
+      // asked about first, then those in sight.
+      while (live && left.length) {
+        const seen = inSight();
+        const found = [asked, seen]
+          .map((wanted) => left.findIndex((each) => wanted.has(each)))
+          .find((at) => at >= 0);
+        const [id] = left.splice(found ?? 0, 1) as [string];
         const verdict = await compare(
           artifactId,
           [base, versionId],
