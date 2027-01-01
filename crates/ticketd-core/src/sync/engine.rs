@@ -535,6 +535,7 @@ fn remote_kind(kind: SyncKind) -> RemoteKind {
         SyncKind::Automation => RemoteKind::Automation,
         SyncKind::AgentMemory => RemoteKind::AgentMemory,
         SyncKind::ProjectStatus => RemoteKind::ProjectStatus,
+        SyncKind::TicketType => RemoteKind::TicketType,
         SyncKind::TicketField => RemoteKind::TicketField,
         SyncKind::TicketFieldOption => RemoteKind::TicketFieldOption,
         SyncKind::ProjectField => RemoteKind::ProjectField,
@@ -563,6 +564,7 @@ pub(super) fn dirty_kind(kind: SyncKind) -> RecordKind {
         SyncKind::Automation => RecordKind::Automation,
         SyncKind::AgentMemory => RecordKind::AgentMemory,
         SyncKind::ProjectStatus => RecordKind::ProjectStatus,
+        SyncKind::TicketType => RecordKind::TicketType,
         SyncKind::TicketField => RecordKind::TicketField,
         SyncKind::TicketFieldOption => RecordKind::TicketFieldOption,
         SyncKind::ProjectField => RecordKind::ProjectField,
@@ -680,6 +682,31 @@ fn stored(connection: &Connection, kind: SyncKind, id: &str) -> Result<Stored, E
         newer,
         has_displaced_tags,
     })
+}
+
+/// The reader release kept the type in the merge base or the pending merge.
+/// Project it before capture learns about chosen_type, so upgrading changes no uploads.
+pub(super) fn adopt_workflow_type_choices(connection: &Connection) -> Result<(), Error> {
+    let mut files = connection.prepare(
+        "SELECT f.id, COALESCE(f.wanted, f.content)
+         FROM sync_files f JOIN tickets t ON t.id = f.id
+         WHERE f.kind = 'ticket'
+           AND instr(COALESCE(f.wanted, f.content), char(10) || 'type: ') > 0",
+    )?;
+    let mut rows = files.query([])?;
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let file: String = row.get(1)?;
+        if let Ok(record) = SyncRecord::parse(&file)
+            && let Some(SyncValue::Text(chosen)) = record.fields.get(crate::sync_files::TICKET_TYPE)
+            && !record.holds_names()
+        {
+            connection
+                .prepare_cached("UPDATE tickets SET chosen_type = ?2 WHERE id = ?1")?
+                .execute(params![id, chosen])?;
+        }
+    }
+    Ok(())
 }
 
 fn store(connection: &Connection, kind: SyncKind, id: &str, stored: &Stored) -> Result<(), Error> {
@@ -1898,6 +1925,19 @@ fn merge_records(
     }
     let base_fields = base.map_or(&defaults, |base| &base.fields);
     let mut top = merge(base_fields, &local.fields, &remote.fields);
+    if local.kind == SyncKind::TicketType && base.is_none() {
+        let name = |record: &SyncRecord| match record.fields.get("name") {
+            Some(SyncValue::Text(name)) => crate::workflows::name_key(name),
+            _ => String::new(),
+        };
+        // Concurrent creation under the same key can differ only in capitalization.
+        if name(local) == name(remote)
+            && let Some(name) = remote.fields.get("name")
+        {
+            top.fields.insert("name".into(), name.clone());
+            top.conflicts.retain(|conflict| conflict.field != "name");
+        }
+    }
     // Where a status, an option or a field stands: nobody can answer a question about a
     // number, so the file's is taken and every desktop ends with it.
     top.conflicts.retain(|conflict| {
@@ -2589,6 +2629,7 @@ impl UploadStage {
             | SyncKind::TodayTick
             | SyncKind::ReviewDecision
             | SyncKind::ProjectStatus
+            | SyncKind::TicketType
             | SyncKind::TicketField
             | SyncKind::TicketFieldOption
             | SyncKind::ProjectField => Self::Records,
@@ -3538,6 +3579,7 @@ impl Workspace {
                                         SyncKind::AutomationAgent
                                             | SyncKind::Automation
                                             | SyncKind::ProjectStatus
+            | SyncKind::TicketType
                                     ) {
                                         check_automations = true;
                                     }

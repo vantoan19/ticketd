@@ -140,6 +140,7 @@ mod sync_capture;
 mod sync_devices;
 mod sync_engine;
 mod sync_files;
+mod ticket_type_sync;
 mod sync_merge;
 mod sync_setup;
 mod sync_setup_reads;

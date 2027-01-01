@@ -52,7 +52,7 @@ const PENDING_PAGE: usize = 50;
 /// a higher number is not rewritten from here.
 pub(super) const SHARED_FORMAT: u64 = 1;
 /// The `sync_files.kind` values of records, as opposed to the shared files.
-const RECORDS: &str = "('ticket', 'document', 'board', 'note', 'plan', 'project', 'project_status', 'ticket_field', 'ticket_field_option', 'project_field', 'automation_agent', 'automation', 'agent_memory', 'ticket_tag_layout', 'ticket_tag_appearance', 'attachment_tags', 'artifact', 'record_origin', 'discussion')";
+const RECORDS: &str = "('ticket', 'document', 'board', 'note', 'plan', 'project', 'project_status', 'ticket_type', 'ticket_field', 'ticket_field_option', 'project_field', 'automation_agent', 'automation', 'agent_memory', 'ticket_tag_layout', 'ticket_tag_appearance', 'attachment_tags', 'artifact', 'record_origin', 'discussion')";
 
 pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     connection.execute_batch(
@@ -569,6 +569,63 @@ struct Registry {
     other: BTreeMap<String, serde_json::Value>,
 }
 
+fn cached_registry(connection: &Connection) -> Result<Registry, Error> {
+    let cached = connection
+        .prepare_cached("SELECT content FROM sync_files WHERE kind = 'devices' AND id = ?1")?
+        .query_row([REGISTRY], |row| row.get::<_, Option<String>>(0))
+        .optional()?
+        .flatten();
+    match cached {
+        Some(content) => read_shared(content.as_bytes(), SHARED_FORMAT),
+        None => Ok(Registry::default()),
+    }
+}
+
+fn peer_devices(
+    registry: &Registry,
+    mine: Option<&str>,
+    include: impl Fn(&RegisteredDevice) -> bool,
+) -> Vec<SyncDevice> {
+    let mut devices: Vec<_> = registry
+        .devices
+        .iter()
+        .filter(|(id, device)| Some(id.as_str()) != mine && include(device))
+        .map(|(id, device)| SyncDevice {
+            id: id.clone(),
+            name: device.name.clone(),
+            code: device.code.clone(),
+            last_synced_at: device.last_synced_at.clone(),
+            this: false,
+        })
+        .collect();
+    devices.sort_by(|a, b| {
+        b.last_synced_at
+            .cmp(&a.last_synced_at)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    devices
+}
+
+pub(crate) fn workflow_compatibility_devices(
+    connection: &Connection,
+) -> Result<(Vec<SyncDevice>, Vec<SyncDevice>), Error> {
+    let state = state(connection)?;
+    if state.folder.is_none() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let registry = cached_registry(connection)?;
+    let peers = peer_devices(&registry, state.device_id.as_deref(), |device| {
+        device.reads.unwrap_or(24) < crate::sync_files::FILE_FORMAT_WITH_WORKFLOWS
+    });
+    let cutoff = chrono::Utc::now() - chrono::Duration::days(30);
+    Ok(peers.into_iter().partition(|device| {
+        device.last_synced_at
+            .as_deref()
+            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+            .is_none_or(|last| last >= cutoff)
+    }))
+}
+
 /// The version of a listed shared JSON file, to read it by. The device list
 /// and the Attachment list are far smaller than the most a record may be: one
 /// that is larger is not read into memory, and not replaced either.
@@ -1042,6 +1099,8 @@ named_pending_records! {
         "SELECT NULL, name FROM projects WHERE id = ?1",
     ProjectStatus("project_status", "d.id IN (SELECT id FROM project_statuses)") =>
         "SELECT NULL, name FROM project_statuses WHERE id = ?1",
+    TicketType("ticket_type", "d.id IN (SELECT id FROM ticket_types)") =>
+        "SELECT NULL, name FROM ticket_types WHERE id = ?1",
     TicketField("ticket_field", "d.id IN (SELECT id FROM ticket_fields)") =>
         "SELECT NULL, name FROM ticket_fields WHERE id = ?1",
     TicketFieldOption("ticket_field_option", "d.id IN (SELECT id FROM ticket_field_options)") =>
@@ -1181,19 +1240,7 @@ impl Workspace {
     /// first run it lists this computer alone.
     pub fn sync_devices(&self) -> Result<Vec<SyncDevice>, Error> {
         let state = state(&self.connection)?;
-        let cached: Option<String> = self
-            .connection
-            .query_row(
-                "SELECT content FROM sync_files WHERE kind = 'devices' AND id = ?1",
-                [REGISTRY],
-                |row| row.get::<_, Option<String>>(0),
-            )
-            .optional()?
-            .flatten();
-        let registry: Registry = match cached {
-            Some(content) => read_shared(content.as_bytes(), SHARED_FORMAT)?,
-            None => Registry::default(),
-        };
+        let registry = cached_registry(&self.connection)?;
         let mine = state.device_id.as_deref();
         let this = |id: &str, device: Option<&RegisteredDevice>| SyncDevice {
             id: id.to_owned(),
@@ -1202,28 +1249,19 @@ impl Workspace {
             last_synced_at: device.and_then(|device| device.last_synced_at.clone()),
             this: true,
         };
-        let mut others: Vec<SyncDevice> = registry
-            .devices
-            .iter()
-            .filter(|(id, _)| Some(id.as_str()) != mine)
-            .map(|(id, device)| SyncDevice {
-                id: id.clone(),
-                name: device.name.clone(),
-                code: device.code.clone(),
-                last_synced_at: device.last_synced_at.clone(),
-                this: false,
-            })
-            .collect();
-        others.sort_by(|a, b| {
-            b.last_synced_at
-                .cmp(&a.last_synced_at)
-                .then_with(|| a.name.cmp(&b.name))
-        });
+        let others = peer_devices(&registry, mine, |_| true);
         let first = match mine {
             Some(id) => this(id, registry.devices.get(id)),
             None => this("", None),
         };
         Ok(std::iter::once(first).chain(others).collect())
+    }
+
+    /// Other computers with a cached reader older than the ticket type format.
+    /// The first list is recent or unknown, and the second has its last change
+    /// more than 30 days ago.
+    pub fn workflow_compatibility_devices(&self) -> Result<(Vec<SyncDevice>, Vec<SyncDevice>), Error> {
+        workflow_compatibility_devices(&self.connection)
     }
 
     /// The `aws` program this desktop's person chose, if any. Unlike the bucket, it is kept
@@ -1543,7 +1581,7 @@ impl Workspace {
                     SyncDirection::Upload => {
                         count(
                             connection,
-                            "SELECT (SELECT COUNT(*) FROM tickets) + (SELECT COUNT(*) FROM documents) + (SELECT COUNT(*) FROM notes) + (SELECT COUNT(*) FROM plans) + (SELECT COUNT(*) FROM projects) + (SELECT COUNT(*) FROM project_statuses) + (SELECT COUNT(*) FROM ticket_fields) + (SELECT COUNT(*) FROM ticket_field_options) + (SELECT COUNT(*) FROM project_fields) + (SELECT COUNT(*) FROM automations) + (SELECT COUNT(*) FROM automation_agents) + (SELECT COUNT(*) FROM agent_memories) + (SELECT COUNT(*) FROM discussions) + (SELECT COUNT(*) FROM attachments WHERE kind = 'local_snapshot') + (SELECT COUNT(*) FROM portable_record_origins)",
+                            "SELECT (SELECT COUNT(*) FROM tickets) + (SELECT COUNT(*) FROM documents) + (SELECT COUNT(*) FROM notes) + (SELECT COUNT(*) FROM plans) + (SELECT COUNT(*) FROM projects) + (SELECT COUNT(*) FROM project_statuses) + (SELECT COUNT(*) FROM ticket_types) + (SELECT COUNT(*) FROM ticket_fields) + (SELECT COUNT(*) FROM ticket_field_options) + (SELECT COUNT(*) FROM project_fields) + (SELECT COUNT(*) FROM automations) + (SELECT COUNT(*) FROM automation_agents) + (SELECT COUNT(*) FROM agent_memories) + (SELECT COUNT(*) FROM discussions) + (SELECT COUNT(*) FROM attachments WHERE kind = 'local_snapshot') + (SELECT COUNT(*) FROM portable_record_origins)",
                         )? + super::ticket_tags::ids(connection, SyncKind::TicketTagLayout)?.len()
                             as u64
                             + super::ticket_tags::ids(connection, SyncKind::TicketTagAppearance)?

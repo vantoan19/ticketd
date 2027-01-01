@@ -9,7 +9,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{
     ASSIGNED_AGENT, DUPLICATE_RESTORE_PROJECT_STATUS, FIELD_PREFIX, PROJECT_STATUS, SyncKind,
-    SyncRecord, SyncValue, bad, is_guid, text,
+    SyncRecord, SyncValue, TICKET_TYPE, bad, is_guid, text,
 };
 use crate::statuses::{self, Named};
 use crate::{Error, Status, assigned_agent, fields};
@@ -61,7 +61,7 @@ impl SyncRecord {
         self.kind == SyncKind::Ticket
             && self.fields.iter().any(|(name, value)| match name.as_str() {
                 "status" => text(&self.fields, name).is_none_or(|s| s.parse::<Status>().is_err()),
-                PROJECT_STATUS | DUPLICATE_RESTORE_PROJECT_STATUS | ASSIGNED_AGENT => {
+                PROJECT_STATUS | DUPLICATE_RESTORE_PROJECT_STATUS | ASSIGNED_AGENT | TICKET_TYPE => {
                     text(&self.fields, name).is_none_or(|id| !is_guid(id))
                 }
                 _ => name.strip_prefix(FIELD_PREFIX).is_some_and(|key| {
@@ -102,6 +102,18 @@ pub(crate) fn resolve_ticket_names(
             &mut record.fields,
             ASSIGNED_AGENT.into(),
             SyncValue::Text(id),
+            &mut changed,
+        );
+    }
+    if let Some(choice) = text(&record.fields, TICKET_TYPE)
+        && !is_guid(choice)
+    {
+        let ticket_type = crate::workflows::resolve(c, choice)
+            .map_err(|error| line(TICKET_TYPE, error))?;
+        set_field(
+            &mut record.fields,
+            TICKET_TYPE.into(),
+            SyncValue::Text(ticket_type.id),
             &mut changed,
         );
     }

@@ -737,6 +737,10 @@ fn conflict(
                             (SyncKind::Ticket, "status", Some(SyncValue::Set(values))) => {
                                 names.status_name(values)
                             }
+                            (SyncKind::Ticket, "type", None) => "No ticket type".into(),
+                            (SyncKind::Ticket, "type", Some(SyncValue::Text(id))) => {
+                                names.named(id, Some(SyncKind::TicketType))
+                            }
                             _ => names.display(&field.field, value),
                         },
                     };
