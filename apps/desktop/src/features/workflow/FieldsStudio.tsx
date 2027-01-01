@@ -620,21 +620,24 @@ export function FieldsStudio({
             : "Workspace fields are available to tickets with or without a Project."}
         </p>
         {nativeTypes.length > 0 && (
-          <DraftPropertyPicker
-            label="Show the fields on"
-            display={previewType?.name ?? "No type"}
-            icon={
-              previewType ? (
-                <TicketTypeMark type={previewType} iconOnly />
-              ) : (
-                <DesktopIcon name="Tag" size={14} />
-              )
-            }
-            selected={previewType?.id ?? ""}
-            options={ticketTypeChoices(nativeTypes)}
-            disabled={false}
-            onSelect={setPreviewTypeId}
-          />
+          <div className="wf-preview-choice">
+            <span aria-hidden="true">Show the fields on</span>
+            <DraftPropertyPicker
+              label="Show the fields on"
+              display={previewType?.name ?? "No type"}
+              icon={
+                previewType ? (
+                  <TicketTypeMark type={previewType} iconOnly />
+                ) : (
+                  <DesktopIcon name="Tag" size={14} />
+                )
+              }
+              selected={previewType?.id ?? ""}
+              options={ticketTypeChoices(nativeTypes)}
+              disabled={false}
+              onSelect={setPreviewTypeId}
+            />
+          </div>
         )}
       </div>
       <div

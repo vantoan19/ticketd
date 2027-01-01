@@ -565,6 +565,7 @@ test("the type picker previews fields while keeping the sample ticket's values",
   const preview = screen.getByRole("region", { name: /On the ticket/ });
   expect(within(preview).getByText("No type")).toBeTruthy();
   expect(screen.getByText(/Type is available on every ticket/)).toBeTruthy();
+  expect(screen.getByText("Show the fields on")).toBeTruthy();
   expect(row(/^Headline, Text/).textContent).toContain("Not on this ticket");
   expect(row(/^Word count, Number/).textContent).toContain("450");
 

@@ -743,6 +743,7 @@ export function AutomationEditor({
               agent: (id) =>
                 agents.find((agent) => agent.id === id)?.name ?? id,
               projects,
+              workflow,
             }}
           />
           {left > 0 && (

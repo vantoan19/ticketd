@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -103,7 +104,10 @@ test("a first type names older computers before creation and offers Undo", async
       changes: [{ kind: "save_type", id: null, entries: { name: "Bug" } }],
     },
   });
-  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  const undo = await screen.findByRole("button", { name: "Undo" });
+  await act(async () => {
+    fireEvent.click(undo);
+  });
   expect(
     await screen.findByRole("heading", { name: "Ticket types", level: 1 }),
   ).toBeTruthy();
@@ -196,7 +200,10 @@ test("deleting a type refreshes the review when usage changes and preserves a ne
   ).toBeTruthy();
   fireEvent.click(deleteType);
   expect(await screen.findByText("No ticket types yet.")).toBeTruthy();
-  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  const undo = await screen.findByRole("button", { name: "Undo" });
+  await act(async () => {
+    fireEvent.click(undo);
+  });
   expect(
     await screen.findByRole("button", { name: "Open Design" }),
   ).toBeTruthy();
@@ -278,7 +285,10 @@ test("a type changes the Workspace field placement with one undoable write", asy
       checked: true,
     }),
   ).toBeTruthy();
-  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  const undo = await screen.findByRole("button", { name: "Undo" });
+  await act(async () => {
+    fireEvent.click(undo);
+  });
   expect(
     await screen.findByRole("switch", {
       name: "Bug has Severity",
@@ -459,7 +469,9 @@ test("the selected color stays named and checked after choosing another color an
   expect(
     within(colors).getByRole("radio", { name: "Purple", checked: true }),
   ).toBeTruthy();
-  fireEvent.click(undo);
+  await act(async () => {
+    fireEvent.click(undo);
+  });
   expect(await screen.findByText("Red")).toBeTruthy();
   expect(
     within(colors).getByRole("radio", { name: "Red", checked: true }),

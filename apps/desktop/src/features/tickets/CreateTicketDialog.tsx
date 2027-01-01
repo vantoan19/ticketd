@@ -533,7 +533,7 @@ function RecoveredCreateTicketDialog({
         const extra: [
           blockers?: string[],
           projectStatus?: string | undefined,
-          ticketType?: string,
+          ticketType?: string | undefined,
           fields?: Record<string, FieldInput>,
         ] = submission.submittedFields
           ? [
