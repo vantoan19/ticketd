@@ -301,14 +301,24 @@ impl Workspace {
             .local_usage_root(&stored)?
             .filter(|_| stored.ready)
             .ok_or_else(|| error("the worktree does not belong to this Workspace folder"))?;
+        self.claim_storage_folder_removal(&root, id)
+    }
+
+    // Scratch folders share the same process claims as managed worktrees, with
+    // the markers in their own Workspace-specific root.
+    pub(crate) fn claim_storage_folder_removal(
+        &self,
+        root: &Path,
+        id: Uuid,
+    ) -> Result<ManagedWorktreeRemovalClaim, Error> {
         let Some(terminal_lock) =
-            try_usage_lock(&root, id, TERMINAL_LOCK, fs2::FileExt::try_lock_exclusive)?
+            try_usage_lock(root, id, TERMINAL_LOCK, fs2::FileExt::try_lock_exclusive)?
         else {
             return Err(error(
                 "a terminal is using this worktree, or removal is already in progress",
             ));
         };
-        let Some(lock) = try_usage_lock(&root, id, CLAIM_LOCK, fs2::FileExt::try_lock_exclusive)?
+        let Some(lock) = try_usage_lock(root, id, CLAIM_LOCK, fs2::FileExt::try_lock_exclusive)?
         else {
             return Err(error(
                 "a Chat or Automation is using this worktree, or removal is already in progress",
@@ -323,6 +333,50 @@ impl Workspace {
             locks: Arc::from([lock]),
             _terminal_locks: Arc::from([terminal_lock]),
         })
+    }
+
+    pub(crate) fn scratch_folder_in_use(&self, root: &Path, id: Uuid) -> Result<bool, Error> {
+        usage_in_use_at(root, id)
+    }
+
+    fn scratch_folder_claim(
+        &self,
+        folder: &Path,
+        canonical: Option<&Path>,
+        lock_name: &str,
+    ) -> Result<Option<UsageLock>, Error> {
+        let root = self.managed_chat_folders()?;
+        let Ok(canonical_root) = FileIdentity::read(&root).and_then(|_| root.canonicalize()) else {
+            return Ok(None);
+        };
+        let child = folder
+            .ancestors()
+            .find_map(|path| crate::disk_storage::scratch_id(&root, path))
+            .or_else(|| {
+                canonical.and_then(|path| {
+                    path.ancestors()
+                        .find_map(|path| crate::disk_storage::scratch_id(&canonical_root, path))
+                })
+            });
+        let Some(id) = child else { return Ok(None) };
+        if !self.is_managed_scratch_folder(&root.join(id.to_string()))? {
+            return Ok(None);
+        }
+        let lock = try_usage_lock(
+            &canonical_root,
+            id,
+            lock_name,
+            fs2::FileExt::try_lock_shared,
+        )?
+        .ok_or_else(|| {
+            error("this Chat folder is being removed. Try again, or pick another folder")
+        })?;
+        if canonical != folder.canonicalize().ok().as_deref() || !folder.is_dir() {
+            return Err(error(
+                "the Chat folder changed. Check it again, or pick another folder",
+            ));
+        }
+        Ok(Some(lock))
     }
 
     /// Takes a shared claim for the actual working directory, including an alias
@@ -381,8 +435,12 @@ impl Workspace {
         let records = query
             .query_map([], StoredWorktree::read)?
             .collect::<Result<Vec<_>, _>>()?;
+        let mut locks: Vec<_> = self
+            .scratch_folder_claim(folder, canonical, lock_name)?
+            .into_iter()
+            .collect();
         if records.is_empty() {
-            return Ok(None);
+            return Ok((!locks.is_empty()).then(|| ManagedWorktreeUse(Arc::from(locks))));
         }
         #[cfg(target_os = "linux")]
         let mounts = canonical
@@ -394,7 +452,6 @@ impl Workspace {
             .flat_map(Path::ancestors)
             .filter_map(|ancestor| FileIdentity::read(ancestor).ok())
             .collect::<Vec<_>>();
-        let mut locks = Vec::new();
         for row in records {
             let mut stored = StoredWorktree::decode(row)?;
             let checkout = &stored.worktree.path;
