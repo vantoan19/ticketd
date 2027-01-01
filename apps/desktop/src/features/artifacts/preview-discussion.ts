@@ -32,6 +32,8 @@ export type PlaceMark = {
 
 /** An open comment made on an earlier version of the member on screen. */
 export type OlderPin = PlaceMark & {
+  /** The version it was made on. */
+  versionId: string;
   versionNumber: number;
   /** The comments there. */
   ids: string[];

@@ -89,6 +89,18 @@ describe("the part a pin was made on", () => {
     ).toBe(1);
   });
 
+  it("stays behind when the next card of a list moved up to its address", () => {
+    const card = (at: number, name: string) =>
+      element(`ul > li:nth-of-type(${at})`, `${name} card`);
+    const was = [card(1, "Print 1"), card(2, "Print 2"), card(3, "Print 3")];
+    const now = [card(1, "Print 1"), card(2, "Print 3")];
+    const pinned = place("ul > li:nth-of-type(2)", "Print 2 card");
+    expect(partFor(pinned, now, was)).toBeNull();
+    // New words at the address are the same part, reworded.
+    const renamed = [card(1, "Print 1"), card(2, "Poster")];
+    expect(partFor(pinned, renamed, was)?.words).toBe("Poster card");
+  });
+
   it("follows its words when a list changed its order", () => {
     const after = [
       element("ul > li:nth-of-type(1)", "Delivery button", 2),

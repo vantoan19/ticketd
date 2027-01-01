@@ -330,6 +330,7 @@ export function useArtifactDiscussions({
                     words: item.first_entry?.body ?? "",
                   })),
                   current: false,
+                  versionId: first.file!.pinned.artifact!.version_id,
                   versionNumber: first.file!.version_number!,
                 },
               ]
