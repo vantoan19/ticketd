@@ -474,7 +474,9 @@ function Viewed({
   return (
     <CommentsContext.Provider value={comments.marks ? comments.context : null}>
       <HandContext.Provider value={hand.actions}>
-        <ChangesContext.Provider value={comments.marks ? changes : null}>
+        <ChangesContext.Provider
+          value={comments.marks && !timeLineOpen ? changes : null}
+        >
           <TweakContext.Provider value={tweaks}>{canvas}</TweakContext.Provider>
           {/* The page of another version says its size before it is shown. */}
           {probe}

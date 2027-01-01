@@ -508,6 +508,9 @@ export function DesignBoard({
   };
   const header = useContext(CanvasHeaderContext);
   const timeLine = useContext(TimeLineContext);
+  useEffect(() => {
+    if (picking && !old && timeLine?.open) timeLine.close();
+  }, [picking, old, timeLine]);
   const comments = useContext(CommentsContext);
   const all = useRef(goAll);
   useLayoutEffect(() => {

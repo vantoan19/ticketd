@@ -5,8 +5,8 @@ import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
-  type CSSProperties,
   type MouseEvent,
 } from "react";
 import type { Node, NodeProps } from "@xyflow/react";
@@ -119,8 +119,23 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
   // A picture holds the version's page, so it is not shown over a changed one.
   const outdated = data.texts.length + data.values.length > 0;
   const url = outdated ? null : picture.url;
-  const [ground, setGround] = useState<{ url: string; dark: string | null }>();
-  const paper = changing && ground?.url === url ? ground?.dark : null;
+  const imageRef = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    if (!changing || !url) return;
+    const image = imageRef.current;
+    const page = image?.parentElement;
+    if (!image || !page) return;
+    const sample = () => {
+      const paper = darkPaper(image);
+      if (paper) page.style.setProperty("--picture-paper", paper);
+    };
+    if (image.complete && image.naturalWidth) sample();
+    else image.addEventListener("load", sample, { once: true });
+    return () => {
+      image.removeEventListener("load", sample);
+      page.style.removeProperty("--picture-paper");
+    };
+  }, [changing, url]);
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
   const frameRef = useMemo(() => ({ current: frame }), [frame]);
   /** The page being written in, which stays whatever arrives meanwhile. */
@@ -257,22 +272,8 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
       <div
         className="design-screen-page"
         data-frame={ready ? undefined : state}
-        data-dark-paper={paper ? "" : undefined}
-        style={
-          paper ? ({ "--picture-paper": paper } as CSSProperties) : undefined
-        }
       >
-        {url && (
-          <img
-            src={url}
-            alt=""
-            draggable={false}
-            onLoad={(event) => {
-              if (ground?.url !== url)
-                setGround({ url, dark: darkPaper(event.currentTarget) });
-            }}
-          />
-        )}
+        {url && <img ref={imageRef} src={url} alt="" draggable={false} />}
         {/* A live page stands on the paper by itself. */}
         {!url && !(outdated && data.live) && (
           <span className="design-screen-blank">
