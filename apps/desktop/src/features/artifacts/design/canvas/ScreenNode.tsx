@@ -5,7 +5,6 @@ import {
   useEffect,
   useId,
   useMemo,
-  useRef,
   useState,
   type MouseEvent,
 } from "react";
@@ -26,10 +25,10 @@ import type { DesignTextEdit, DesignValueEdit } from "@/lib/api/design-hand";
 import { CommentSurface, type Target } from "../CommentSurface";
 import { DesignPins } from "../DesignPins";
 import {
-  frameSource,
   type Destination,
   type FrameState,
 } from "../design-model";
+import { LivePage } from "./LivePage";
 import { ScreenMissing } from "./Missing";
 import { ScreenWords } from "../hand/ScreenWords";
 import { ScreenValues } from "../tweaks/ScreenValues";
@@ -77,47 +76,6 @@ function words(state: FrameState) {
   // The version before has it, and nothing new was written for it.
   if (state === "kept") return "Not changed";
   return state === "missing" ? "Not written" : "";
-}
-
-/** A live page over the picture, which shows once it has drawn. */
-function LivePage({
-  session,
-  item,
-  onFrame,
-}: {
-  session: HtmlPreviewSession;
-  item: Destination;
-  onFrame: (frame: HTMLIFrameElement | null) => void;
-}) {
-  const [source] = useState(() => frameSource(session, item.location));
-  const [drawn, setDrawn] = useState(false);
-  const pending = useRef(0);
-  useEffect(() => () => cancelAnimationFrame(pending.current), []);
-  return (
-    <iframe
-      ref={onFrame}
-      className="design-page"
-      data-drawn={drawn || undefined}
-      src={source}
-      aria-label={item.title}
-      sandbox="allow-scripts allow-same-origin"
-      // A page on the canvas stays silent.
-      allow="autoplay 'none'"
-      referrerPolicy="no-referrer"
-      // Nobody scrolls a page here, and a scroll bar would take room that the
-      // picture does not, so the text would wrap anew as the page turns live.
-      scrolling="no"
-      tabIndex={-1}
-      aria-hidden="true"
-      inert
-      onLoad={() => {
-        // Loaded is not yet drawn: the page shows two frames later.
-        pending.current = requestAnimationFrame(() => {
-          pending.current = requestAnimationFrame(() => setDrawn(true));
-        });
-      }}
-    />
-  );
 }
 
 function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
@@ -324,6 +282,7 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
             session={liveSession}
             item={item}
             onFrame={setFrame}
+            requirePreview={data.handed || !data.source}
           />
         )}
         {changing && <i className="design-screen-sheen" aria-hidden="true" />}

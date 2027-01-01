@@ -298,7 +298,7 @@ function Places({
         design={design}
         session={preview.session}
         frameStateOf={stateOf}
-        frameKeyOf={(id) => preview.screens.get(screenOf(id)) ?? ""}
+        frameKeyOf={(id) => preview.keyOf(screenOf(id))}
         pictures={null}
         pictureOf={(id) => {
           const written = contents.get(screenOf(id));

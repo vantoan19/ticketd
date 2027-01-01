@@ -31,7 +31,7 @@ export function useScreenPicture(
   );
   const [decoded, setDecoded] = useState<string | null>(null);
   const before = useDesignPicture(
-    width && !url && !decoded && !unavailable ? earlier : null,
+    width && !url && !decoded ? earlier : null,
     of,
   );
   const next = url ?? before.url;
@@ -48,7 +48,7 @@ export function useScreenPicture(
   }, [next]);
   // A picture stays until the next one is there. Walking past a version draws
   // none, and there the picture of another version does not stand in.
-  const gone = missing && (unavailable || !!source?.stored);
+  const gone = missing && !earlier && (unavailable || !!source?.stored);
   if ((!width || gone) && decoded !== null) setDecoded(null);
   return { url: width ? decoded : null, unavailable, why, warning };
 }

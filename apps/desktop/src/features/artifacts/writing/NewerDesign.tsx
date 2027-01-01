@@ -23,7 +23,9 @@ import {
 import { useWrote } from "@/lib/workspace-reads";
 import { CanvasNotice, CanvasPanel } from "../design/canvas/floats";
 import { ProposalContext, type Proposal } from "../design/canvas/proposal";
-import { destinationsOf, frameSource } from "../design/design-model";
+import { LivePage } from "../design/canvas/LivePage";
+import { useScreenPicture, type ScreenSource } from "../design/canvas/use-screen-picture";
+import { destinationsOf } from "../design/design-model";
 import { useDesignPreview } from "../design/use-design";
 import { useAttemptPreview } from "./use-attempt-preview";
 
@@ -162,7 +164,15 @@ export function NewerDesign({
             key={choice.id}
             choice={choice}
             view={view}
-            yours={{ design: detail.design!, session: work.session }}
+            yours={{
+              design: detail.design!,
+              session: work.session,
+              source: (id) => {
+                const screen = detail.design?.states.find((state) => state.id === id)?.screen ?? id;
+                const files = contents.get(screen);
+                return files === undefined ? null : { attemptId: detail.id, contents: files };
+              },
+            }}
             current={current}
             agent={detail.agent}
             onChoose={(side) =>
@@ -278,7 +288,11 @@ function useCombined(
   return { combined, failure, again: () => setCount((n) => n + 1) };
 }
 
-type Shown = { design: ArtifactDesign; session: HtmlPreviewSession | null };
+type Shown = {
+  design: ArtifactDesign;
+  session: HtmlPreviewSession | null;
+  source: (screen: string) => ScreenSource | null;
+};
 
 function Choice({
   choice,
@@ -346,14 +360,15 @@ function Pictures({
   names: [string, string];
 }) {
   const { preview } = useDesignPreview(view.id, view.current_version_id);
+  const saved = { artifactId: view.id, versionId: view.current_version_id };
   const theirs: Shown | null =
     preview.state === "open" && preview.status.status === "ready"
-      ? { design: preview.status.design, session: preview.session }
+      ? { design: preview.status.design, session: preview.session, source: () => saved }
       : null;
   return (
     <div className="combine-pictures">
       <Picture label={names[0]} shown={theirs} screen={screen} />
-      <Picture label={names[1]} shown={yours} screen={screen} />
+      <Picture label={names[1]} shown={yours} screen={screen} earlier={theirs?.design && destinationsOf(theirs.design).has(screen) ? saved : null} />
     </div>
   );
 }
@@ -362,13 +377,21 @@ function Picture({
   label,
   shown,
   screen,
+  earlier = null,
 }: {
   label: string;
   shown: Shown | null;
   screen: string;
+  earlier?: ScreenSource | null;
 }) {
   const item = shown && destinationsOf(shown.design).get(screen);
   const scale = item ? PICTURE_WIDTH / item.screen.width : 1;
+  const { url } = useScreenPicture(
+    shown?.source(screen) ?? earlier,
+    screen,
+    item ? PICTURE_WIDTH : null,
+    earlier,
+  );
   return (
     <figure>
       <div
@@ -379,16 +402,14 @@ function Picture({
             : PICTURE_HEIGHT,
         }}
       >
+        {url ? <img src={url} alt="" /> : item && <span>Preview unavailable</span>}
         {item && shown.session ? (
-          <iframe
-            aria-label={`${label}: ${item.title}`}
-            src={frameSource(shown.session, item.location)}
-            sandbox="allow-scripts allow-same-origin"
-            allow="autoplay 'none'"
-            referrerPolicy="no-referrer"
-            scrolling="no"
-            tabIndex={-1}
-            inert
+          <LivePage
+            key={shown.session.token}
+            label={`${label}: ${item.title}`}
+            session={shown.session}
+            item={item}
+            requirePreview
             style={{
               width: item.screen.width,
               height: item.screen.height,

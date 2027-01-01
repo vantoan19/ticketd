@@ -371,6 +371,53 @@ describe("following an Agent on the canvas", () => {
     },
   );
 
+  it("keeps a picture over an unfinished page that loads without a preview bridge", async () => {
+    backend(
+      [job({ attempt_id: "attempt", handed: ["payment"] })],
+      {
+        id: "attempt",
+        artifact_id: "a",
+        artifact_type: "design",
+        title: "Checkout",
+        number: 2,
+        starting_version_id: "v",
+        state: "unfinished",
+        reason: "stopped",
+        error: null,
+        error_code: null,
+        note: null,
+        agent: null,
+        chat_id: "chat",
+        started_at: "2026-12-22T10:00:00.000Z",
+        last_activity_at: "2026-12-22T10:00:00.000Z",
+        planned: 1,
+        done: 1,
+        unit: null,
+        missing: [],
+        version_id: null,
+        chat: null,
+        parts: [{ screen: design.screens[0], delivered: true, files: ["index.html"] }],
+        files: [],
+        design,
+      },
+      [],
+      false,
+      false,
+      () => ({ status: "ready", url: "data:image/png;base64,c2F2ZWQ=" }),
+    );
+    open(chats().client);
+
+    const frame = await screen.findByLabelText("Payment", { selector: "iframe" });
+    fireEvent.load(frame);
+    await act(async () => {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+      );
+    });
+    expect(frame).not.toHaveAttribute("data-drawn");
+    expect(document.querySelector('[data-screen="payment"] img')).toBeTruthy();
+  });
+
   it("keeps a screen's pins while what was drawn for it is being opened", async () => {
     backend([job({ attempt_id: "attempt", handed: ["payment"] })], {
       id: "attempt",
