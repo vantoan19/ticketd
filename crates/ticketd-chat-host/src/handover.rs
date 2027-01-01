@@ -22,8 +22,10 @@ use crate::{ChatHost, HarnessTarget, HostError, Inspection, LoginState};
 
 pub(crate) mod account;
 mod recovery;
+mod start;
 
 use account::{AccountApprovals, AccountTarget, Observation};
+use start::{AccountStartNotices, StartConfirmation};
 
 /// How long a destination has to report whether it is signed in.
 const SIGN_IN_CHECK_LIMIT: Duration = Duration::from_secs(10);
@@ -113,6 +115,7 @@ pub(crate) struct HandoverSignals {
     /// Why a destination's message was never tried, by handover, until it is saved.
     reasons: Mutex<HashMap<String, Reason>>,
     accounts: AccountApprovals,
+    account_notices: AccountStartNotices,
     /// Chats given back whose supervisor still belongs to the destination.
     stale: Mutex<HashSet<String>>,
     /// The handover, by Chat, that a Stop of the person found waiting.
@@ -127,6 +130,7 @@ impl Default for HandoverSignals {
             receive: Mutex::new(Some(receive)),
             reasons: Mutex::default(),
             accounts: AccountApprovals::default(),
+            account_notices: AccountStartNotices::default(),
             stale: Mutex::default(),
             stopped: Mutex::default(),
         }
@@ -218,6 +222,7 @@ impl HostLifecycle {
         // No supervisor outlives what made the marks be read again.
         self.handovers.stale().clear();
         self.handovers.accounts.clear();
+        self.handovers.account_notices.clear();
         for handover in &open {
             self.handovers.look_at(&handover.chat_id);
         }
@@ -380,7 +385,7 @@ impl ChatHost {
     async fn change_handover<T: Send + 'static>(
         &self,
         id: &str,
-        reapprove_sign_in: Option<fn(&T) -> bool>,
+        reapprove_sign_in: Option<StartConfirmation<T>>,
         change: impl FnOnce(&mut Workspace, &str) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, HostError> {
         self.serving()?;
@@ -394,13 +399,15 @@ impl ChatHost {
                 .await?;
             let _turn = host.handover_turns().take(&chat).await;
             host.replace_stale(&chat).await?;
-            let account = if reapprove_sign_in.is_some()
+            let account = if let Some(start) = &reapprove_sign_in
                 && let Some((target, needs_identity)) = host.account_to_reapprove(&id).await?
             {
                 let account = host.observe_handover_account(target).await;
-                account
-                    .may_confirm(target, needs_identity)
-                    .then_some(account)
+                (host
+                    .confirm_account_notice(&chat, &id, target, start.revision.as_deref(), &account)
+                    .await?
+                    && account.may_confirm(target, needs_identity))
+                .then_some(account)
             } else {
                 None
             };
@@ -408,9 +415,9 @@ impl ChatHost {
             let changed = host
                 .route_io(move |host| Ok(change(&mut *host.workspace()?, &lookup)?))
                 .await;
-            if let (Ok(outcome), Some(account), Some(started)) =
+            if let (Ok(outcome), Some(account), Some(start)) =
                 (&changed, account, reapprove_sign_in)
-                && started(outcome)
+                && (start.did_start)(outcome)
             {
                 host.inner_lifecycle()
                     .handovers
@@ -480,7 +487,11 @@ impl ChatHost {
         desktop_access: HandoverDesktopAccess,
     ) -> Result<ChatHandover, HostError> {
         let host = self.clone();
-        self.change_handover(id, Some(|(_, started)| *started), move |workspace, id| {
+        let confirmation = StartConfirmation {
+            revision: expected_revision.clone(),
+            did_start: |(_, started): &(ChatHandover, bool)| *started,
+        };
+        self.change_handover(id, Some(confirmation), move |workspace, id| {
             let chat = workspace.chat_handover(id)?.chat_id;
             let signals = &host.inner_lifecycle().handovers;
             let stopped = signals.noted_stop(&chat);
@@ -489,12 +500,13 @@ impl ChatHost {
                 expected_revision.as_deref(),
                 desktop_access,
             )?;
-            if started
-                && let Some(stopped) = stopped.filter(|stop| {
+            if started {
+                signals.account_notices.forget(&chat);
+                if let Some(stopped) = stopped.filter(|stop| {
                     stop.as_ref() == handover.id || stop.as_ref() == handover.request_id
-                })
-            {
-                signals.forget_stop(&chat, &stopped);
+                }) {
+                    signals.forget_stop(&chat, &stopped);
+                }
             }
             Ok((handover, started))
         })
@@ -639,12 +651,12 @@ impl ChatHost {
                 .inner_lifecycle()
                 .handovers
                 .accounts
-                .check(chat_id, &id, target, current)
+                .check(chat_id, &id, target, &current)
             {
                 Ok(approved) => approved,
                 Err((why, sentence)) => {
                     return self
-                        .wait_for_person(chat_id, &id, why, sentence.as_deref())
+                        .wait_for_account(chat_id, &id, why, sentence.as_deref(), current)
                         .await;
                 }
             }
@@ -1078,10 +1090,13 @@ impl ChatHost {
         let chat = chat_id.to_owned();
         self.route_io(move |host| {
             let open = host.workspace()?.open_chat_handover(&chat)?;
-            host.inner_lifecycle()
-                .handovers
+            let signals = &host.inner_lifecycle().handovers;
+            signals
                 .accounts
                 .retain(&chat, open.as_ref().map(|handover| handover.id.as_str()));
+            if open.is_none() {
+                signals.account_notices.forget(&chat);
+            }
             Ok(host
                 .advice_stops()
                 .set_hold(&chat, open.map(|handover| handover.id)))

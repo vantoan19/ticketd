@@ -60,7 +60,7 @@ impl AccountTarget {
     }
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct Observation {
     login: LoginState,
     identity: Option<String>,
@@ -135,7 +135,7 @@ impl AccountApprovals {
         chat: &str,
         handover: &str,
         target: AccountTarget,
-        current: Observation,
+        current: &Observation,
     ) -> Result<Option<String>, Reason> {
         if current.login == LoginState::SignedOut {
             return Err((HandoverWait::SignIn, None));
@@ -154,10 +154,10 @@ impl AccountApprovals {
                 Some("Review the Claude Code sign-in and start again.".to_owned()),
             ));
         }
-        if current.may_confirm(target, false) && approved == Some(&current) {
+        if current.may_confirm(target, false) && approved == Some(current) {
             Ok(
                 if target == AccountTarget::SystemCodex && current.login == LoginState::SignedIn {
-                    current.identity
+                    current.identity.clone()
                 } else {
                     None
                 },

@@ -485,6 +485,35 @@ impl Workspace {
         })
     }
 
+    /// Reissues a waiting notice whose external observation changed without changing its words.
+    pub fn renew_chat_handover_wait(
+        &mut self,
+        id: &str,
+        expected_revision: &str,
+    ) -> Result<Option<String>, Error> {
+        self.in_immediate_write(|workspace| {
+            let handover = pending(workspace, id)?;
+            if handover.wait_revision.as_deref() != Some(expected_revision)
+                || !matches!(
+                    handover.phase,
+                    HandoverPhase::Waiting | HandoverPhase::Review
+                )
+                || handover.waits != Some(HandoverWait::Changed)
+            {
+                return Ok(None);
+            }
+            let connection = &workspace.connection;
+            let revision = Uuid::new_v4().simple().to_string();
+            connection.execute(
+                "UPDATE chat_handovers SET wait_revision = ?2 WHERE id = ?1",
+                params![id, revision],
+            )?;
+            log(connection, &handover.chat_id, "chat", &handover.chat_id)?;
+            trim(connection, &handover.chat_id)?;
+            Ok(Some(revision))
+        })
+    }
+
     /// Take over now: the Turn no longer has to end by itself.
     pub fn take_over_chat_now(&mut self, id: &str) -> Result<ChatHandover, Error> {
         self.in_immediate_write(|workspace| {
@@ -901,9 +930,10 @@ pub(super) fn difference(
         let capital = chars.next()?.to_ascii_uppercase();
         format!("{capital}{} changed since you sent this.", chars.as_str())
     } else {
+        let (last, earlier) = subjects.split_last()?;
         format!(
-            "Review the changes to {} before starting.",
-            subjects.join(", ")
+            "Review the changes to {} and {last} before starting.",
+            earlier.join(", ")
         )
     };
     Some((HandoverWait::Changed, message))

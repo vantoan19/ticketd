@@ -131,6 +131,8 @@ async fn system_codex_subscription_without_a_personal_identity_waits_for_confirm
     h.f.host.check_handover(&h.f.chat).await.unwrap();
     assert!(submissions(&h.codex).is_empty());
     start_reviewed(&h, &row.id).await;
+    assert!(submissions(&h.codex).is_empty());
+    start_reviewed(&h, &row.id).await;
     h.f.host.check_handover(&h.f.chat).await.unwrap();
     settle(&h.f.host).await;
     assert_eq!(h.phase(&row.id), HandoverPhase::Accepted);
@@ -293,6 +295,10 @@ async fn waiting_handoff_to_claude_holds_for_a_changed_or_missing_identity() {
 
         h.claude.set_usage_identity(Some("claude-b"));
         start_reviewed(&h, &row.id).await;
+        if next.is_none() {
+            assert!(submissions(&h.claude).is_empty());
+            start_reviewed(&h, &row.id).await;
+        }
         h.f.host.check_handover(&h.f.chat).await.unwrap();
         settle(&h.f.host).await;
         assert_eq!(submissions(&h.claude).len(), 1);
