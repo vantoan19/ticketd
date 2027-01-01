@@ -58,12 +58,17 @@ export function useDesignPicture(
     );
     return () => clearTimeout(timer);
   }, [later, asked, retry]);
+  const status = picture.value?.status;
   return {
     /** Answered that there is none. */
     missing: !!picture.value && picture.value.status !== "ready",
     url: picture.value?.status === "ready" ? picture.value.url : null,
     unavailable:
-      picture.value?.status === "unavailable" ||
+      status === "unavailable" ||
+      status === "unsupported" ||
+      status === "stuck" ||
       (!picture.value && picture.failure !== null),
+    /** Why there never will be one: the computer, or a page that stops responding. */
+    why: status === "unsupported" || status === "stuck" ? status : null,
   };
 }

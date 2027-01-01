@@ -165,6 +165,11 @@ itself. Whoever writes a list later changes the text that is there and never wri
 it from ticketd's own types, so fields and entries it does not know stay in their
 order. IDs of pages, sections and notes each have their own set.
 
+## Amendment, 1 January 2027: no WebRTC
+
+The bridge takes `RTCPeerConnection` from a Design's frames before their first script,
+since the preview's network rule does not cover it.
+
 ## Amendment, 2027-01-01: an exported canvas ZIP is a Design
 
 A Design whose primary File is a ZIP with a `canvas.json` and its `.dc.html`

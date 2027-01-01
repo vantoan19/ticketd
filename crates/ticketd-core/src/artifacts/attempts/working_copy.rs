@@ -13,6 +13,7 @@ use std::{
 };
 
 use super::*;
+use crate::discussions::revisions;
 
 const PREFIX: &str = "design-";
 const RECORD: &str = ".copy.json";
@@ -553,6 +554,26 @@ impl Workspace {
         Ok(copy)
     }
 
+    /// Refuse where the folder is filled from another unfinished version: nothing reads it
+    /// for this one, so going on would leave what the Agent changed out, unsaid.
+    pub(super) fn require_own_copy(
+        &self,
+        attempt_id: &str,
+        scratchpad: &Path,
+    ) -> Result<(), Error> {
+        let record = read_record(&self.connection, attempt_id)?;
+        let key = key(&record.attempt);
+        let another = read_copy_record(scratchpad, key)
+            .is_some_and(|kept| !kept.attempt.is_empty() && kept.attempt != attempt_id);
+        if another && copy_folder(scratchpad, key).is_dir() {
+            return Err(invalid(format!(
+                "the folder holds another unfinished version; run `ticketd design open {key}`. \
+                 What you changed stays with that one"
+            )));
+        }
+        Ok(())
+    }
+
     /// Save what changed in the working copy into the unfinished version, and also hand
     /// over the screens in `hand_over` as they are. The attempt keeps its state: a
     /// stopped one stays stopped. Every caller that saves a folder comes here.
@@ -713,7 +734,7 @@ impl Workspace {
                 continue;
             }
             let last = kept.files.get(name);
-            if last == Some(&found.sha256) {
+            if member.is_some() && last == Some(&found.sha256) {
                 // The Agent did not touch it; the saved work moved on.
                 continue;
             }
@@ -729,7 +750,7 @@ impl Workspace {
                     && texts.iter().any(|text| text.contains(name.as_str()))
             {
                 changed.insert(name);
-            } else {
+            } else if last != Some(&found.sha256) {
                 kept.ignored.insert(name.clone(), found.sha256.clone());
                 copy.unknown.push(name.clone());
             }
@@ -945,6 +966,8 @@ impl Workspace {
             if attempt.chat_id.as_deref() != Some(chat_id)
                 || attempt.artifact_type != ArtifactType::Design
                 || attempt.done == 0
+                // The person decides about it; nobody else goes on with it.
+                || revisions::waits_on(&self.connection, &attempt.id)?
             {
                 continue;
             }
