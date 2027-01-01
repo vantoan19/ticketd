@@ -673,7 +673,15 @@ async fn a_switch_waits_through_a_restart_and_is_sent_once() {
     let mut h = Three::new("codex");
     h.f.send("Build the refund page.").await;
     h.takes("codex").await;
-    h.f.send("publish the branch").await;
+    h.f.host
+        .send(
+            &h.f.chat,
+            None,
+            "publish the branch",
+            ticketd_chat_host::SendMode::Queue,
+        )
+        .await
+        .unwrap();
     let begin = BeginHandover {
         cancel_restart: None,
         request_id: "switch".into(),
