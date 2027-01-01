@@ -1938,7 +1938,7 @@ describe("the Chat's box beside a Design, holding more than words", () => {
         screen.getByRole<HTMLButtonElement>("button", {
           name: queues ? "Queue" : "Send",
         }).disabled,
-      ).toBe(queues),
+      ).toBe(false),
     );
     await new Promise((resolve) => setTimeout(resolve, 20));
     const type = (words: string) => act(() => void box.setText(words, []));
