@@ -54,6 +54,7 @@ import {
 } from "./place-label";
 import { SendToChatDialog } from "./SendToChatDialog";
 import { useAsking } from "./use-asking";
+import { useWaiting } from "../design/comments/use-waiting";
 import { placeOn, useMoves } from "../design/changes/pin-moves";
 import { DesignTalk } from "../design/talk/DesignTalk";
 import {
@@ -576,9 +577,23 @@ export function useArtifactDiscussions({
     view?.artifact_type === "design" ? view.id : null,
   );
   const asks = open ? null : spokenQuestion(questions, null);
-  const buttonLabel = asks
-    ? `Discussion, ${asks.asked_by} asks you`
-    : "Discussion";
+  // A Design's button counts what is open, comments that still wait included.
+  const { waiting } = useWaiting(asTalk ? view.id : null);
+  const openCount = asTalk
+    ? new Set([
+        ...items.filter((item) => !item.resolved_at).map((item) => item.id),
+        ...waiting
+          .filter((each) => !each.reply && !each.gone)
+          .map((each) => each.discussion_id),
+      ]).size
+    : 0;
+  const buttonLabel = [
+    "Discussion",
+    openCount ? `${openCount} open` : null,
+    asks ? `${asks.asked_by} asks you` : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
   const dot = asks && (
     <span className="talk-asks">
       <StatusDot tone="attention" />
@@ -608,6 +623,7 @@ export function useArtifactDiscussions({
       >
         <DesktopIcon name="MessagesSquare" />
         <span className="artifact-bar-word">Discussion</span>
+        {openCount > 0 && <span className="ui-count">{openCount}</span>}
         {dot}
       </Button>
     ));
