@@ -202,9 +202,14 @@ export function DesignBoard({
   );
   const linked = screen && destinations.has(screen) ? screen : null;
   const [left] = useState(() => (screen || picture ? undefined : resume));
+  // A list of one screen has nothing to choose from, so you stand at it.
+  const only =
+    !picture && destinations.size === 1
+      ? [...destinations.keys()][0]!
+      : null;
   const start =
     linked ??
-    (left?.screen && destinations.has(left.screen) ? left.screen : null);
+    (left?.screen && destinations.has(left.screen) ? left.screen : only);
   // The page shown, and the screen to stand at when it comes.
   const [shownAt, setShownAt] = useState(() => ({
     page:

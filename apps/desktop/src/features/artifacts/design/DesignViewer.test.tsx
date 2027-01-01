@@ -115,6 +115,12 @@ describe("a Design on its canvas", () => {
     vi.restoreAllMocks();
   });
 
+  it("opens on the screen of a list that has only one", async () => {
+    backend({ ...design, screens: design.screens.slice(0, 1), states: [] });
+    render(viewer());
+    await waitFor(() => expect(openScreens()).toEqual(["Bag"]));
+  });
+
   it("shows the ordinary preview and opens nothing without a usable list", async () => {
     const asked: string[] = [];
     mockIPC((command) => {
