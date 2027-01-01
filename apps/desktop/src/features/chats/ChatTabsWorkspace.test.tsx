@@ -201,21 +201,6 @@ test("New Design keeps the pending question reachable as the canvas takes turns 
           title: "Gift cards",
           activity: "waiting",
         }),
-        items: [
-          {
-            id: "delivery-question",
-            at: "2027-01-01T10:00:00Z",
-            kind: "request",
-            request: "question",
-            title: "How should people receive the gift card?",
-            options: [
-              { id: "email", label: "Email it" },
-              { id: "print", label: "Print at home" },
-            ],
-            free_text: true,
-            state: "pending",
-          },
-        ],
       },
     ],
     { tabs },
@@ -227,9 +212,33 @@ test("New Design keeps the pending question reachable as the canvas takes turns 
     selected: true,
   });
   await screen.findByText("You can close this tab before work starts.");
+  const layout = design.closest(".chat-layout")!;
+
+  resize(layout, 700);
+  await user.click(screen.getByRole("button", { name: "Tabs" }));
+  expect(design).toBeVisible();
+  act(() =>
+    client.push(chatId, {
+      id: "delivery-question",
+      at: "2027-01-01T10:00:00Z",
+      kind: "request",
+      request: "question",
+      title: "How should people receive the gift card?",
+      options: [
+        { id: "email", label: "Email it" },
+        { id: "print", label: "Print at home" },
+      ],
+      free_text: true,
+      state: "pending",
+    }),
+  );
   const email = await screen.findByRole("button", { name: "Email it" });
   const print = screen.getByRole("button", { name: "Print at home" });
-  const layout = design.closest(".chat-layout")!;
+  expect(email.closest("[inert]")).toBeNull();
+  expect(design).not.toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Tabs" }));
+  expect(design).toBeVisible();
+  expect(email.closest("[inert]")).toBeTruthy();
 
   resize(layout, 1344);
   email.focus();
