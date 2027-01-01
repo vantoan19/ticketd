@@ -46,6 +46,7 @@ export function destinationChat(
   choice: HandoverTo,
   options: HarnessOptions | undefined,
   reason?: string | undefined,
+  permissionReason?: string,
 ): ChatState {
   const models = options?.models ?? [];
   // A handoff may name the model by what it is called rather than by its id.
@@ -58,7 +59,8 @@ export function destinationChat(
   const efforts = models.find((one) => one.id === model)?.efforts ?? [];
   const effort =
     choice.effort ?? to.effort ?? efforts.find((one) => one.is_default)?.id;
-  const permission = choice.permission ?? to.permission?.id;
+  const permission =
+    choice.permission ?? (reason ? to.permission?.id : undefined);
   return {
     ...chat,
     harness: { ...to.harness },
@@ -72,7 +74,7 @@ export function destinationChat(
           to.permission?.label,
         ),
         permission,
-        reason,
+        permissionReason ?? reason,
       ),
     },
   };

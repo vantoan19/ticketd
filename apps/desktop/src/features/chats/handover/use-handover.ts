@@ -18,6 +18,7 @@ import { linksOf, type Token } from "@/features/chats/composer-mentions";
 import { draftOf, type ComposerDraft } from "@/features/chats/drafts";
 import type {
   BriefEdit,
+  HandoverAccountReview,
   HandoverChoices,
   HandoverPreview,
   HandoverTo,
@@ -39,6 +40,9 @@ export interface HandoverPick {
   leftOut: readonly string[];
   /** Changes to the excerpts, replayed in order. */
   edits: readonly BriefEdit[];
+  /** Pin the displayed account across changes to the draft and the brief. */
+  accountReview?: { label: string; marker: HandoverAccountReview };
+  accountReviewRequired?: true;
 }
 
 export type HandoverSettings = Pick<
@@ -113,6 +117,14 @@ export function picked(
     },
     leftOut: previous?.leftOut ?? [],
     edits: previous?.edits ?? [],
+    ...(sameDestination &&
+      previous.accountReview && {
+        accountReview: previous.accountReview,
+      }),
+    ...(sameDestination &&
+      previous.accountReviewRequired && {
+        accountReviewRequired: true,
+      }),
   };
 }
 
@@ -148,10 +160,54 @@ export function useHandoverPick(chatId: string) {
   const clear = useCallback(() => store.set(null), [store]);
   const settle = useCallback(
     (settings: HandoverSettings) =>
-      store.update((last) => ({
-        ...last,
-        choice: { ...last.choice, ...settings },
-      })),
+      store.update((last) =>
+        last.accountReviewRequired && settings.permission
+          ? last
+          : { ...last, choice: { ...last.choice, ...settings } },
+      ),
+    [store],
+  );
+  const reviewAccount = useCallback(
+    (asked: HandoverPick, preview: HandoverPreview) => {
+      const current = store.snapshot();
+      const label = preview.to.account;
+      const marker = preview.account_review;
+      if (
+        !label ||
+        !marker ||
+        !current ||
+        current.to !== asked.to ||
+        current.accountReview ||
+        current.accountReviewRequired !== asked.accountReviewRequired
+      )
+        return;
+      const { accountReviewRequired, ...kept } = current;
+      const permission = preview.to.permission?.id;
+      store.set({
+        ...kept,
+        ...(accountReviewRequired &&
+          permission && {
+            choice: { ...current.choice, permission },
+          }),
+        accountReview: { label, marker },
+      });
+    },
+    [store],
+  );
+  const accountChanged = useCallback(
+    (asked: HandoverPick) => {
+      const current = store.snapshot();
+      if (!current || current.to !== asked.to) return false;
+      const next: HandoverPick = {
+        ...current,
+        choice: { ...current.choice },
+        accountReviewRequired: true,
+      };
+      delete next.accountReview;
+      delete next.choice.permission;
+      store.set(next);
+      return true;
+    },
     [store],
   );
   const keep = useCallback(
@@ -204,9 +260,12 @@ export function useHandoverPick(chatId: string) {
       links: LinkRef[],
       attachments: { name: string; dataUrl: string }[],
       restartAt?: string | null,
+      previewAccount?: HandoverAccountReview,
     ) => {
       const current = store.snapshot();
-      if (!current || !client.sendHandover) return;
+      if (!current || current.accountReviewRequired || !client.sendHandover)
+        return "keep_draft" as const;
+      const accountReview = current.accountReview?.marker ?? previewAccount;
       const input = {
         chat_id: chatId,
         to: current.choice,
@@ -214,6 +273,7 @@ export function useHandoverPick(chatId: string) {
         // nothing runs.
         timing: "after_turn" as const,
         ...(restartAt && { cancel_restart: restartAt }),
+        ...(accountReview && { account_review: accountReview }),
         text,
         links,
         attachments,
@@ -256,7 +316,18 @@ export function useHandoverPick(chatId: string) {
     [client, draft, store],
   );
 
-  return { pick, choose, clear, settle, keep, edit, send, takeBack };
+  return {
+    pick,
+    choose,
+    clear,
+    settle,
+    reviewAccount,
+    accountChanged,
+    keep,
+    edit,
+    send,
+    takeBack,
+  };
 }
 
 /**

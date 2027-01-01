@@ -2689,8 +2689,10 @@ function Conversation({
           quotedMessage(quotes, text),
           [...linksToSend, ...quoteLinks(quotes)],
           attachmentsToSend,
-        ).then(() => {
-          if (draft.belongsToWorkspace()) clearQuotes(id, quotes);
+        ).then((result) => {
+          if (result !== "keep_draft" && draft.belongsToWorkspace())
+            clearQuotes(id, quotes);
+          return result;
         }),
       ),
       "send the message",

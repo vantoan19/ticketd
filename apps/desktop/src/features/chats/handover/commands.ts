@@ -123,9 +123,18 @@ export const previewSectionSchema = z.object({
   editable: z.boolean(),
 });
 
+const handoverAccountReviewSchema = z.object({
+  harness: z.string().min(1),
+  identity: z.string().min(1),
+});
+
+/** The device-local account observation Send must match. */
+export type HandoverAccountReview = z.infer<typeof handoverAccountReviewSchema>;
+
 /** What the destination would get. Reading it saves nothing. */
 export const handoverPreviewSchema = z.object({
   to: handoverPartySchema,
+  account_review: handoverAccountReviewSchema.optional(),
   sections: z.array(previewSectionSchema),
   /** Excerpts that are not sent: those with no room, and those taken out. */
   left_out: z.array(
@@ -170,6 +179,7 @@ export interface SendHandover {
   timing: HandoverState["timing"];
   /** The scheduled restart that sending cancels: the time the person was shown. */
   cancel_restart?: string | undefined;
+  account_review?: HandoverAccountReview;
   text: string;
   attachments: ChatAttachmentInput[];
   links: LinkRef[];

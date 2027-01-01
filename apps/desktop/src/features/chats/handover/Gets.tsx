@@ -447,6 +447,7 @@ export function Gets({
   refreshing,
   problem,
   emptyExcerpt,
+  onReviewAccount,
   pick,
   onKeep,
   onEdit,
@@ -459,6 +460,7 @@ export function Gets({
   refreshing: boolean;
   problem: string | undefined;
   emptyExcerpt: boolean;
+  onReviewAccount?: () => void;
   pick: HandoverPick;
   onKeep: (sectionId: string, kept: boolean) => void;
   onEdit: (change: BriefEdit) => void;
@@ -466,19 +468,31 @@ export function Gets({
 }) {
   const editingOnly = refreshing || Boolean(problem) || emptyExcerpt;
   const over = !editingOnly && Boolean(preview?.over);
+  const account = pick.accountReview?.label ?? preview?.to.account;
+  const review = !editingOnly ? onReviewAccount : undefined;
   const hasEdits = pick.edits.some((edit) => edit.action === "text");
   const out =
     pick.leftOut.length +
     pick.edits.filter((each) => each.action === "remove").length;
   return (
-    <Popover>
+    <Popover
+      onOpenChange={(open) => {
+        if (open) review?.();
+      }}
+    >
       <PopoverTrigger asChild>
         <Button
           type="button"
-          variant={over ? "secondary" : "ghost"}
-          size={over ? "compact" : "quiet"}
+          variant={review || over ? "secondary" : "ghost"}
+          size={review || over ? "compact" : "quiet"}
         >
-          {over ? "Shorten" : out > 0 ? `${out} left out` : `What ${name} gets`}
+          {review
+            ? "Review account"
+            : over
+              ? "Shorten"
+              : out > 0
+                ? `${out} left out`
+                : `What ${name} gets`}
         </Button>
       </PopoverTrigger>
       <PopoverContent
@@ -492,9 +506,9 @@ export function Gets({
           {(refreshing || (problem && !emptyExcerpt)) && (
             <p role="status">{refreshing ? "Refreshing preview…" : problem}</p>
           )}
-          {!editingOnly && preview?.to.account && (
+          {!editingOnly && account && (
             <p className="handover-records-note wrap-anywhere">
-              Account: {preview.to.account}
+              Account: {account}
             </p>
           )}
           {preview && (!editingOnly || hasEdits) && (
