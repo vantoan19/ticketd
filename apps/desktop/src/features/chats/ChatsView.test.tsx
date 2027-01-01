@@ -5535,10 +5535,12 @@ test("what arrived while the Chat was not open is marked New, never your own mes
     const client = await open(
       one({ id: "c1", title: "Limiter" }, [youSaid, inTurn(reply("r1", "Hi"))]),
     );
+    await waitFor(() => expect(client.readThroughs.at(-1)).toBe("r1"));
     openMenu("Chat actions");
     fireEvent.click(
       await screen.findByRole("menuitem", { name: "Close Chat" }),
     );
+    await screen.findByRole("heading", { name: "What should we work on?" });
     client.push("c1", { ...youSaid, id: "u2", text: "And the IPs?" });
     client.push("c1", reply("r2", "Done for IPs too."));
     fireEvent.click(await screen.findByRole("button", { name: /^Limiter/ }));
@@ -5561,6 +5563,7 @@ test("what arrived while the Chat was not open is marked New, never your own mes
     fireEvent.click(
       await screen.findByRole("menuitem", { name: "Close Chat" }),
     );
+    await screen.findByRole("heading", { name: "What should we work on?" });
     fireEvent.click(await screen.findByRole("button", { name: /^Limiter/ }));
     expect(await screen.findByText("Done for IPs too.")).toBeTruthy();
     expect(screen.queryByRole("separator", { name: /^New since/ })).toBeNull();
