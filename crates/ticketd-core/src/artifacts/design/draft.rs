@@ -17,7 +17,7 @@ use super::{
 };
 use crate::artifacts::{ArtifactRevision, ArtifactSaveStatus, ArtifactSource, NewArtifactMember};
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
-use crate::{Error, Workspace, write_scope};
+use crate::{AgentRequestState, ArtifactAttemptState, Error, Workspace, write_scope};
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
@@ -458,6 +458,75 @@ impl Workspace {
             version_id: save.artifact.version.id,
             number: save.artifact.version.number,
         })
+    }
+
+    /// The version a Send or Ask of `request_id` is to carry, for a person who looked at
+    /// `seen`: their edits by hand become one version first. While an Agent works on the
+    /// Design the edits stay in the draft, to be put on top of what it saves. Repeating
+    /// a Send answers what it answered before.
+    pub fn design_hand_for_send(
+        &mut self,
+        request_id: &str,
+        artifact_id: &str,
+        seen: &str,
+    ) -> Result<String, Error> {
+        let sent: Option<String> = self
+            .connection
+            .prepare_cached(
+                "SELECT version_id FROM design_messages
+                 WHERE request_id = ?1 AND purpose IN ('change', 'ask')",
+            )?
+            .query_row([request_id], |row| row.get(0))
+            .optional()?;
+        if let Some(version) = sent {
+            return Ok(version);
+        }
+        let Some(draft) = row(&self.connection, artifact_id)?.filter(|row| row.done > 0) else {
+            return Ok(seen.to_owned());
+        };
+        if self.design_is_being_worked_on(artifact_id)? {
+            return Ok(seen.to_owned());
+        }
+        let current = current_version(&self.connection, artifact_id)?;
+        let carried = self.carried(artifact_id, &current, &draft)?;
+        if !carried.choices.is_empty() {
+            return Err(refused("decide the edit that needs review before you send"));
+        }
+        // Saved before, and stopped before the draft was let go.
+        if carried.steps.is_empty() {
+            write_scope::run(&self.connection, |tx| forget(tx, artifact_id))?;
+            return Ok(current);
+        }
+        let saved = self.save_design_hand(
+            &format!("{request_id}.hand"),
+            artifact_id,
+            "Edited by hand",
+        )?;
+        match saved {
+            DesignHandSave::Saved { version_id, .. } => Ok(version_id),
+            DesignHandSave::Newer => Err(refused(
+                "a newer version arrived while your edits were saved; send again",
+            )),
+        }
+    }
+
+    /// An Agent has a request under way or is writing a version.
+    fn design_is_being_worked_on(&self, artifact_id: &str) -> Result<bool, Error> {
+        let asked = self
+            .design_requests(artifact_id)?
+            .requests
+            .iter()
+            .any(|request| match request.state {
+                AgentRequestState::Working | AgentRequestState::Unconfirmed => true,
+                // A paused queue delivers nothing until the person says so.
+                AgentRequestState::Waiting => !request.paused,
+                _ => false,
+            });
+        Ok(asked
+            || self
+                .artifact_attempts(Some(artifact_id))?
+                .iter()
+                .any(|attempt| attempt.state == ArtifactAttemptState::Writing))
     }
 
     /// The text of a version's list of screens, and the names and roles of its members.

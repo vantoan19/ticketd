@@ -5,8 +5,8 @@
 use std::{fs, io::Read as _, path::Path};
 
 use ticketd_core::{
-    Artifact, ArtifactRevision, ArtifactSource, ArtifactType, CombineSide, DesignEdit, DesignHand,
-    DesignHandSave, DesignPosition, DesignThing, DesignWords, NewArtifact, NewArtifactMember,
+    Artifact, ArtifactAttemptTarget, ArtifactRevision, ArtifactSource, ArtifactType, CombineSide, DesignEdit, DesignHand,
+    DesignHandSave, DesignPosition, DesignThing, DesignWords, NewArtifact, NewArtifactAttempt, NewArtifactMember,
     WordsRefused, Workspace,
 };
 
@@ -534,4 +534,86 @@ fn an_edit_of_words_that_are_not_certain_is_not_kept() {
     );
     assert!(kept.is_err());
     assert!(desk.steps().is_empty());
+}
+
+#[test]
+fn a_send_saves_the_draft_once_and_carries_that_version() {
+    let mut desk = desk();
+    let seen = desk.current().version.id;
+    desk.keep(vec![moved("shop", None, at(0, 0))]);
+
+    let carried = desk
+        .workspace
+        .design_hand_for_send("send", &desk.design.id, &seen)
+        .unwrap();
+
+    assert_eq!(desk.current().version.id, carried);
+    assert_eq!(desk.current().version.number, 2);
+    assert_eq!(desk.steps(), Vec::<Vec<DesignEdit>>::new());
+    // The app stopped before the message left, and the person sends again.
+    desk.reopen();
+    let again = desk
+        .workspace
+        .design_hand_for_send("again", &desk.design.id, &carried)
+        .unwrap();
+    assert_eq!(again, carried);
+    assert_eq!(desk.current().version.number, 2);
+}
+
+#[test]
+fn a_send_does_not_save_while_an_agent_writes_the_design() {
+    let mut desk = desk();
+    let seen = desk.current().version.id;
+    desk.keep(vec![moved("shop", None, at(0, 0))]);
+    let list = desk.dir.path().join("ticketd-design.json");
+    fs::write(&list, LIST).unwrap();
+    desk.workspace
+        .start_artifact_attempt(
+            "attempt",
+            NewArtifactAttempt {
+                target: ArtifactAttemptTarget::Artifact {
+                    artifact_id: desk.design.id.clone(),
+                    expected_version_id: None,
+                },
+                design: Some(list),
+                unit: None,
+                total: None,
+                primary: None,
+                note: None,
+                agent: Some("designer".into()),
+            },
+        )
+        .unwrap();
+
+    let carried = desk
+        .workspace
+        .design_hand_for_send("send", &desk.design.id, &seen)
+        .unwrap();
+
+    assert_eq!(carried, seen);
+    assert_eq!(desk.current().version.id, seen);
+    assert_eq!(desk.steps().len(), 1);
+}
+
+#[test]
+fn a_send_waits_for_a_choice_that_is_open() {
+    let mut desk = desk();
+    let edit = text_edit(&desk, "pay", "Pay now", "Place order");
+    desk.keep(vec![edit]);
+    agent_saves(
+        &mut desk,
+        "agent",
+        &PAY.replace("Pay now", "Buy"),
+        LIST,
+    );
+    let seen = desk.current().version.id;
+
+    let refused = desk
+        .workspace
+        .design_hand_for_send("send", &desk.design.id, &seen)
+        .unwrap_err();
+
+    assert!(refused.to_string().contains("needs review"), "{refused}");
+    assert_eq!(desk.current().version.id, seen);
+    assert_eq!(desk.steps().len(), 1);
 }
