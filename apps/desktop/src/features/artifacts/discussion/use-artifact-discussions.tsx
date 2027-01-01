@@ -944,6 +944,7 @@ export function useArtifactDiscussions({
     preview: {
       onFacts: setFacts,
       fieldPlace,
+      coversCanvas: narrow,
       ask,
       onAsked: asked,
       onMissing,

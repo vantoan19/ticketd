@@ -60,7 +60,9 @@ export function showRect(
   beside: Beside = {},
   pad = padding(size),
 ): View {
-  const { left, right } = beside;
+  // A compact Chat tab fits the entire selected screen inside its 20px
+  // margins. Only a standalone viewer reserves room for neighbouring screens.
+  const { left, right }: Beside = size.besideChat ? {} : beside;
   const edge = (gap: number | undefined) => (gap === undefined ? pad.x : PEEK);
   const height = size.height - pad.top - pad.bottom;
   const z = clamp(

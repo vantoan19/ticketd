@@ -180,6 +180,15 @@ describe("the open screen in a small window of 480 by 600", () => {
     expect(view.x + (row[1]!.x + 195) * view.z).toBeCloseTo(390);
   });
 
+  it("centres Payment in the Chat tab without shrinking it to expose both neighbours", () => {
+    const size = { width: 519, height: 744, besideChat: true };
+    const view = openView(row[1]!, size, row);
+    expect(view.y).toBeCloseTo(44);
+    expect(view.z * 720).toBeCloseTo(628);
+    expect(view.x + (row[1]!.x + 195) * view.z).toBeCloseTo(size.width / 2);
+    expect(view.z).toBe(openView(row[1]!, size).z);
+  });
+
   it("takes the room of the field beside a Chat, which has only the line", () => {
     const view = openView(row[1]!, { ...window, besideChat: true }, row);
     expect(Math.round(view.z * 100)).toBe(56);

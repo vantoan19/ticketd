@@ -86,6 +86,8 @@ export type PreviewDiscussion = {
   onDoing?: (atWork: AtWork) => void;
   /** Where the canvas's field stands while a Design's conversation is open. */
   fieldPlace?: HTMLElement | null;
+  /** A covering Discussion leaves the canvas where it was underneath. */
+  coversCanvas?: boolean;
   /** A comment the conversation asks the canvas to open; `n` tells asks apart. */
   ask?: {
     id: string;

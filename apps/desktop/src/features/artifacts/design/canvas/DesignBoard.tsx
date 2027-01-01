@@ -202,7 +202,8 @@ export function DesignBoard({
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const measured = useElementSize(root);
   const besideChat = !!useContext(BesideChatContext);
-  const talking = !!useContext(PreviewDiscussionContext)?.fieldPlace;
+  const discussion = useContext(PreviewDiscussionContext);
+  const talking = !!discussion?.fieldPlace && !discussion.coversCanvas;
   const size = useMemo(
     () => ({ ...measured, besideChat, talking }),
     [measured, besideChat, talking],
