@@ -230,7 +230,7 @@ export function DesignBoard({
   const [entries, setEntries] = useState(false);
   // An imported canvas's missing files are said once the entries are.
   const [missingSaid, setMissingSaid] = useState(!design.missing?.length);
-  const lacking = !leftOut && !missingSaid;
+  const lacking = !leftOut && !missingSaid && !!design.missing?.length;
   const missing = useMemo(
     () => new Map(design.missing?.map((each) => [each.screen, each])),
     [design],

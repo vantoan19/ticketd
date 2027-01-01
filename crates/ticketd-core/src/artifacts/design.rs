@@ -250,27 +250,7 @@ impl Workspace {
                 .map(|member| member.name.as_str())
                 .collect();
             let mut design = parse(&bytes, Some(&self.version_pages(version)?), &removed)?;
-            // Only a converted canvas carries ticketd's script.
-            if version
-                .members
-                .iter()
-                .any(|member| member.name == claude::RUNTIME_NAME)
-            {
-                design.missing = missing(
-                    None,
-                    &design,
-                    &|path| version.members.iter().any(|member| member.name == path),
-                    &mut |path| {
-                        let member = version.members.iter().find(|member| member.name == path)?;
-                        let mut bytes = Vec::new();
-                        self.open_member(member)
-                            .ok()?
-                            .read_to_end(&mut bytes)
-                            .ok()?;
-                        Some(bytes)
-                    },
-                );
-            }
+            design.missing = self.converted_lacks(&version.members, &design);
             Ok(design)
         };
         match checked() {
@@ -336,6 +316,37 @@ impl Workspace {
                 ARTIFACT_DESIGN_MEMBER,
             )
         }))
+    }
+}
+
+impl Workspace {
+    /// What the screens of a converted canvas lack, from the Files that hold it. Only a
+    /// converted canvas carries ticketd's script. A screen whose page is not among the
+    /// Files is still to be written and lacks nothing yet.
+    pub(super) fn converted_lacks(
+        &self,
+        members: &[super::ArtifactMember],
+        design: &ArtifactDesign,
+    ) -> Option<Vec<DesignMissing>> {
+        let member = |path: &str| members.iter().find(|member| member.name == path);
+        member(claude::RUNTIME_NAME)?;
+        let mut written = design.clone();
+        written
+            .screens
+            .retain(|screen| member(&screen.destination.file).is_some());
+        missing(
+            None,
+            &written,
+            &|path| member(path).is_some(),
+            &mut |path| {
+                let mut bytes = Vec::new();
+                self.open_attempt_member(member(path)?)
+                    .ok()?
+                    .read_to_end(&mut bytes)
+                    .ok()?;
+                Some(bytes)
+            },
+        )
     }
 }
 
