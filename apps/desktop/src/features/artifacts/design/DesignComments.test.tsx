@@ -432,18 +432,12 @@ describe("asking in the field on a Design", () => {
     mocked = true;
     open(marks());
     const words = await field();
-    await screen.findByText(
-      "The original Chat is in Trash. Choose who continues with this Design.",
-    );
-    screen.getByRole("button", { name: "Choose" });
+    await screen.findByText("The original Chat is in Trash");
+    screen.getByRole("button", { name: "Choose Agent" });
+    // Somebody new is offered, and the field says so before anything goes.
+    await screen.findByText(/Sending starts a new Chat/);
 
     fireEvent.change(words, { target: { value: "Make the total bigger" } });
-    enter(words);
-
-    expect(
-      screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled,
-    ).toBe(true);
-    expect(words.value).toBe("Make the total bigger");
     expect(at.sent("design_send")).toEqual([]);
     // Words are kept by Design; the next test starts empty.
     fireEvent.change(words, { target: { value: "" } });
@@ -574,6 +568,25 @@ describe("comments on a Design", () => {
     });
     await waitFor(() => expect(pin.getAttribute("aria-current")).toBe("true"));
   });
+
+  it("lets the notice of a deleted comment leave by itself", async () => {
+    const at = backend();
+    mocked = true;
+    open(marks());
+    const { words } = await boxOnPay();
+
+    fireEvent.change(words, { target: { value: "Make it wider" } });
+    fireEvent.keyDown(words, { key: "Escape" });
+    await waitFor(() => expect(at.sent("design_waiting_keep")).toHaveLength(1));
+    fireEvent.click(await screen.findByRole("button", { name: "1 comment" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete comment" }));
+    await screen.findByText("Deleted a comment.");
+
+    await waitFor(
+      () => expect(screen.queryByText("Deleted a comment.")).toBeNull(),
+      { timeout: 10_000 },
+    );
+  }, 20_000);
 
   it("keeps the words however the box closes, and undoes the bin", async () => {
     const at = backend();

@@ -41,6 +41,8 @@ export type CanvasComments = {
   /** Answers one; true once the words are away. */
   answer: (question: DesignQuestion, words: string) => Promise<boolean>;
   removed: DesignWaiting | null;
+  /** The chance to undo has passed. */
+  forget: () => void;
   /** Reads what waits again. */
   reload: () => void;
   /** Opens what a pin stands for: a comment that waits, or what was said. */

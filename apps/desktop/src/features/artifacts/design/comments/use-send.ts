@@ -126,8 +126,6 @@ function workingRow(job: WorkJob, list: Answerer[]): Answerer {
 function usual(found: DesignAnswerers): Answerer | null {
   if (found.default)
     return found.list.find((row) => row.value === found.default) ?? null;
-  // The person chooses where the Chat that made it cannot be asked.
-  if (found.away) return null;
   const usable = found.list.filter((row) => row.kind === "harness" && !row.off);
   const last = rememberedHarness();
   return usable.find((row) => row.harness === last) ?? usable[0] ?? null;
@@ -145,9 +143,12 @@ export function useSend(artifactId: string | null, versionId: string) {
   const beside = useContext(BesideChatContext)?.chatId;
   const list = found?.list ?? [];
   const stored = kept(artifactId);
+  /** The new Chat a Send made, until the list of who answers holds it. */
+  const [made, setMade] = useState<Answerer | null>(null);
   // A choice made just now holds even when it is gone: nothing goes elsewhere unsaid.
   const asked = picked
-    ? (list.find((each) => each.value === picked) ?? null)
+    ? (list.find((each) => each.value === picked) ??
+      (made?.value === picked ? made : null))
     : (list.find((each) => each.value === stored) ??
       (found ? usual(found) : null));
   // While an Agent works it cannot change hands: what is sent waits for that Chat.
@@ -209,7 +210,10 @@ export function useSend(artifactId: string | null, versionId: string) {
       request.current = null;
       setWhy(null);
       // The new Chat answers from now on, not one more new one.
-      if (!beside && !to.startsWith(CHAT)) choose(CHAT + done.chat_id);
+      if (!beside && !to.startsWith(CHAT)) {
+        if (row) setMade({ ...row, value: CHAT + done.chat_id, kind: "chat" });
+        choose(CHAT + done.chat_id);
+      }
       return true;
     } catch (error) {
       // Answered elsewhere meanwhile: these words are kept under the question.

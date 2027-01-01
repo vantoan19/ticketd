@@ -1174,3 +1174,36 @@ fn an_answer_to_typed_words_without_a_change_keeps_what_was_said() {
     assert_eq!(request.result.unwrap().number, None);
     assert_eq!(request.answer.as_deref(), Some("They already do."));
 }
+
+#[test]
+fn a_design_saved_from_the_command_line_here_has_no_chat_to_miss() {
+    let desk = desk();
+    let path = desk.dir.path().join("workspace.sqlite3");
+    let source = desk.dir.path().join("cli.html");
+    fs::write(&source, "<p>cli</p>").unwrap();
+    let mut cli = Workspace::open(path).unwrap();
+    cli.act_from_command_line().unwrap();
+    let design = cli
+        .save_artifact(
+            "cli",
+            NewArtifact {
+                title: "From the command line".into(),
+                summary: None,
+                artifact_type: ArtifactType::Design,
+                members: vec![NewArtifactMember {
+                    name: Some("cli.html".into()),
+                    role: "page".into(),
+                    source: ArtifactSource::Path(source),
+                }],
+                primary: None,
+                agent: Some("Codex".into()),
+                alternative_of: None,
+                note: None,
+            },
+        )
+        .unwrap();
+
+    let found = desk.workspace.design_answerers(&design.id).unwrap();
+
+    assert_eq!(found.away, None);
+}

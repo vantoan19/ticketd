@@ -10,6 +10,7 @@ import { useWorkspaceChange } from "@/lib/workspace-change";
 import "@/features/chats/shared-notes.css";
 import { ChatQuestionCard } from "../questions/ChatQuestionCard";
 import { spokenQuestion, useDesignQuestions } from "../questions/use-questions";
+import { useLeaves } from "./use-leaves";
 import { BesideChatContext, takeWithWords, type BesideDesign } from "./beside";
 import { sendingWords } from "./part";
 import { savesFirst } from "./saves-first";
@@ -37,6 +38,7 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
   const { waiting, reload } = useWaiting(design.artifactId);
   const send = useSend(design.artifactId, design.versionId);
   const [removed, setRemoved] = useState<DesignWaiting | null>(null);
+  const hold = useLeaves(removed, () => setRemoved(null));
   const held = heldBeside(waiting, send.held);
   const count = toCarry(waiting, send.held).length;
   // What this Chat asked about the Design beside it.
@@ -146,7 +148,7 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
           </div>
         ))}
         {removed && (
-          <p role="status" className="chat-notes-row">
+          <p role="status" className="chat-notes-row" {...hold}>
             Deleted a comment.
             <Button
               type="button"

@@ -10,6 +10,7 @@ import { CommentsContext } from "../comments/context";
 import { FieldLine } from "../comments/FieldLine";
 import { Unchanged } from "../comments/unchanged";
 import { useActions, useDismiss } from "./actions";
+import { heldBecause } from "./held";
 import { WorkContext } from "./context";
 import { ChooseAnother, Mark, Next, RequestCard } from "./parts";
 import { about, phaseOf, shownJob } from "./phase";
@@ -47,7 +48,56 @@ export function useWorkLine() {
   const next = (
     <Next jobs={queued} takeBack={(each) => void actions.takeBack(each)} />
   );
-  if (!job) return queued.length ? next : null;
+  const openChat = (chatId: string) =>
+    requests && (
+      <Button
+        variant="edge"
+        size="compact"
+        onClick={() =>
+          requests.requestChat({ kind: "open", chatId, retention: "active" })
+        }
+      >
+        Open Chat
+      </Button>
+    );
+  if (!job) {
+    const held = queued.find((each) => heldBecause(each));
+    if (!held) return queued.length ? next : null;
+    const same = queued.filter((each) => each.chat_id === held.chat_id);
+    return (
+      <>
+        <FieldLine
+          mark={<Mark job={held} />}
+          wrap
+          actions={
+            <>
+              {openChat(held.chat_id)}
+              <ChooseAnother
+                work={work}
+                job={held}
+                moves
+                onChoose={(to, continues) =>
+                  void actions.askInstead(
+                    same,
+                    (each) =>
+                      !!comments?.send.requests.find(
+                        (sent) => sent.request_id === each.request_id,
+                      )?.ask,
+                    to,
+                    continues,
+                  )
+                }
+              />
+            </>
+          }
+        >
+          {heldBecause(held)}
+          {actions.failure && <span> {actions.failure}</span>}
+        </FieldLine>
+        {next}
+      </>
+    );
+  }
   const phase = phaseOf(job);
   const name = job.name;
   const close = (
@@ -100,26 +150,7 @@ export function useWorkLine() {
       );
     case "unconfirmed":
       return (
-        <FieldLine
-          mark={mark}
-          actions={
-            requests && (
-              <Button
-                variant="edge"
-                size="compact"
-                onClick={() =>
-                  requests.requestChat({
-                    kind: "open",
-                    chatId: job.chat_id,
-                    retention: "active",
-                  })
-                }
-              >
-                Open Chat
-              </Button>
-            )
-          }
-        >
+        <FieldLine mark={mark} actions={openChat(job.chat_id)}>
           Not certain that {name} got it.
         </FieldLine>
       );

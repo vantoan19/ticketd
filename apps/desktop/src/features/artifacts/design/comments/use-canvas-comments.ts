@@ -355,6 +355,7 @@ export function useCanvasComments({
     questions,
     answer: (question, words) => send.send([], words, undefined, question),
     removed,
+    forget: () => setRemoved(null),
     reload,
     openPin,
     listing,

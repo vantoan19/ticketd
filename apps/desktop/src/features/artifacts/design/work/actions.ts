@@ -41,6 +41,31 @@ export function useActions(work: Work | null) {
         ),
       ),
     /**
+     * What waits in a Chat that holds it, taken back and asked of somebody else.
+     * Nothing of it was sent, so there is no second copy.
+     */
+    askInstead: (
+      jobs: WorkJob[],
+      typed: (job: WorkJob) => boolean,
+      to: string,
+      continues: string | null,
+    ) =>
+      run("ask somebody else", async () => {
+        for (const job of jobs) {
+          // Read before it is taken back: typed words go with their message.
+          const ask = typed(job);
+          await work!.client.removeQueued(job.chat_id, job.message_id!);
+          await designRequests.send({
+            request_id: crypto.randomUUID(),
+            artifact_id: work!.artifactId,
+            version_id: work!.versionId,
+            discussion_ids: ask ? [] : job.comments,
+            ...(ask && { words: job.words[0] }),
+            ...addressed(to, continues),
+          });
+        }
+      }),
+    /**
      * The same comments, to the same Chat or to another. Only for a request whose
      * turn is over, so it is certain to have arrived and is not a second copy.
      */

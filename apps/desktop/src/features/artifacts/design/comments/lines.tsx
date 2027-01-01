@@ -3,11 +3,14 @@ import { useContext, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
+import { WorkContext } from "../work/context";
+import { phaseOf } from "../work/phase";
 import { BesideChatContext } from "./beside";
 import { CommentsContext } from "./context";
 import { FieldLine } from "./FieldLine";
 import { sendingWords } from "./part";
 import { Unchanged } from "./unchanged";
+import { useLeaves } from "./use-leaves";
 import { AnswererMark } from "./WhoAnswers";
 
 function action(label: string, run: () => void) {
@@ -27,9 +30,14 @@ function useOwnField() {
 
 export function useRemovedLine() {
   const comments = useContext(CommentsContext);
-  if (!comments?.removed) return null;
+  // An approval is not to be covered by a notice.
+  const asks = useContext(WorkContext)?.jobs.some(
+    (job) => phaseOf(job) === "asks",
+  );
+  const hold = useLeaves(comments?.removed, () => comments?.forget());
+  if (!comments?.removed || asks) return null;
   return (
-    <FieldLine actions={action("Undo", () => void comments.undo())}>
+    <FieldLine hold={hold} actions={action("Undo", () => void comments.undo())}>
       Deleted a comment.
     </FieldLine>
   );
@@ -48,18 +56,15 @@ export function useFailedLine() {
 export function useCannotAnswerLine() {
   const comments = useOwnField();
   if (!comments) return null;
-  const { row, found, setMenu } = comments.send;
+  const { row, setMenu } = comments.send;
   const off = row?.off;
-  const words = row
-    ? off && `${row.name} cannot answer: ${off.replace(/\.$/, "")}.`
-    : found?.away && `${found.away} Choose who continues with this Design.`;
-  if (!words) return null;
+  if (!off) return null;
   return (
     <FieldLine
       mark={<DesktopIcon name="TriangleAlert" size={14} />}
-      actions={action(row ? "Choose another" : "Choose", () => setMenu(true))}
+      actions={action("Choose another", () => setMenu(true))}
     >
-      {words}
+      {row.name} cannot answer: {off.replace(/\.$/, "")}.
     </FieldLine>
   );
 }
@@ -77,8 +82,6 @@ export function useNewChatLine() {
   const { row, found, chosen } = comments.send;
   if (!row || !chosen || row.kind === "chat") return null;
   const earlier = found?.continues?.title;
-  // With nothing to continue and nothing to explain, there is nothing to warn of.
-  if (!earlier && !row.uses) return null;
   return (
     <FieldLine
       mark={

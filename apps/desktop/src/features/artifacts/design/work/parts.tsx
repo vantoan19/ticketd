@@ -46,10 +46,13 @@ export function ChooseAnother({
   work,
   job,
   onChoose,
+  moves,
 }: {
   work: Work;
   job: WorkJob;
   onChoose: (to: string, continues: string | null) => void;
+  /** Choosing moves what waits, so the field's own list is not enough. */
+  moves?: boolean;
 }) {
   const send = useSend(work.artifactId, work.versionId);
   const choose = useFieldChooser();
@@ -57,7 +60,7 @@ export function ChooseAnother({
     (each) => !each.off && each.value !== `chat:${job.chat_id}`,
   );
   const continues = send.found?.continues?.chat_id ?? null;
-  if (choose)
+  if (choose && !moves)
     return (
       <Button variant="edge" size="compact" onClick={choose}>
         Choose another

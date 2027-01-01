@@ -59,8 +59,6 @@ export function FieldSlot() {
   // to say. A ticket writes its line as a hook in its own folder and adds it
   // at its place; every hook runs each time.
   const lines = [
-    // a deleted comment or note, with Undo
-    useRemovedLine(),
     // a Send that failed
     useFailedLine(),
     // who was chosen cannot answer
@@ -69,6 +67,8 @@ export function FieldSlot() {
     useHandLine(),
     // an Agent's question waits for you (T-AX747)
     useQuestionLine(),
+    // a deleted comment or note, with Undo: never over what needs the person
+    useRemovedLine(),
     // an Agent works, asks or was stopped (T-UB1206, T-AX747)
     useWorkLine(),
     useOnTheWayLine(),

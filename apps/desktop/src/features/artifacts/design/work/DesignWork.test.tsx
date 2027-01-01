@@ -290,6 +290,44 @@ describe("following an Agent on the canvas", () => {
     expect(calls.removeQueued).toHaveBeenCalledWith("chat", "queued");
   });
 
+  it("says why what waits cannot go, and asks somebody else", async () => {
+    const { sent } = backend([
+      job({
+        request_id: "later",
+        message_id: "queued",
+        state: "waiting",
+        turn_id: null,
+        comments: ["c3"],
+        words: ["Let people pay later"],
+      }),
+    ]);
+    const { client, calls } = chats({
+      activity: "idle",
+      queue: [{ id: "queued" }],
+      queue_paused: true,
+    });
+    open(client);
+
+    expect(
+      await screen.findByText("This Chat’s queue is paused."),
+    ).toBeDefined();
+    expect(screen.getByRole("button", { name: "Open Chat" })).toBeDefined();
+    fireEvent.pointerDown(
+      screen.getByRole("button", { name: "Choose another" }),
+      { button: 0, ctrlKey: false, pointerType: "mouse" },
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "First draft" }),
+    );
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(calls.removeQueued).toHaveBeenCalledWith("chat", "queued");
+    expect(sent[0]).toMatchObject({
+      chat_id: "maker",
+      discussion_ids: ["c3"],
+    });
+  });
+
   it("offers Continue after a Stop", async () => {
     backend([job({ state: "stopped", turn_state: "interrupted" })]);
     const { client, calls } = chats({ activity: "interrupted" });
