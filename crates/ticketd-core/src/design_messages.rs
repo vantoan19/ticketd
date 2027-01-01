@@ -1361,15 +1361,45 @@ impl Workspace {
             }
             let words = match waiting {
                 Some((reply, _)) => reply,
-                None => thread
-                    .entries
-                    .first()
-                    .map(|entry| entry.body.clone())
-                    .ok_or(Error::EmptyComment)?,
+                None => self.unanswered_words(id)?,
             };
             comments.push((id.clone(), words));
         }
         Ok(comments)
+    }
+
+    /// What goes again for a comment with nothing waiting: the words of the latest
+    /// request that took it, where that one ended without a result or an own reply,
+    /// else the newest the person wrote there. Never an Agent's words.
+    fn unanswered_words(&self, discussion_id: &str) -> Result<String, Error> {
+        let conn = &self.connection;
+        let sent = read_sent(
+            conn,
+            "request_id IN (SELECT request_id FROM design_message_comments
+                            WHERE discussion_id = ?1)",
+            &[&discussion_id],
+        )?;
+        let states = states(conn, &sent)?;
+        // One whose message is gone, taken back, says nothing.
+        let latest = sent
+            .iter()
+            .zip(states)
+            .filter_map(|(sent, state)| Some((sent, state?)))
+            .last();
+        if let Some((sent, AgentRequestState::Unanswered | AgentRequestState::Stopped)) = latest
+            && sent.result().is_none()
+            && !sent.awaits_person(conn)?
+            && let Some((comment, words)) = sent
+                .comments(conn)?
+                .into_iter()
+                .find(|(comment, _)| comment.discussion_id == discussion_id)
+            && (comment.reply_entry_id.is_none() || comment.general)
+        {
+            return Ok(words);
+        }
+        crate::discussions::newest_by_person(conn, discussion_id)?.ok_or_else(|| {
+            Error::Artifact("reply with what you want changed, then send it".into())
+        })
     }
 
     /// Where an Ask's comment goes and what was in sight, checked against the version.

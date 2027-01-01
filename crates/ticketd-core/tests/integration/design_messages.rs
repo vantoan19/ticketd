@@ -12,7 +12,7 @@ use ticketd_core::{
     Addressing, AgentChanges, AgentHarness, AgentRequestState, Artifact, ArtifactAttemptReason,
     ArtifactAttemptState, ArtifactPin, ArtifactRevision, ArtifactSource, ArtifactType,
     ChatObservation, ChatOwner, ChatSubmissionIntent, ChatTurnOrigin, ChatTurnStarter,
-    ChatTurnState, DesignAnswer, DesignChanges, DesignCommand, DesignLookPages, DesignOpened,
+    ChatTurnState, DesignAnswer, DesignChanges, DesignCommand, DesignDraft, DesignLookPages, DesignOpened,
     DesignOutcome, DesignRequest, DesignWorkJob, DiscussionSource, Error, FileLocator, NewArtifact,
     NewArtifactMember, NewChat, RunsWith, Workspace,
 };
@@ -1247,6 +1247,74 @@ fn a_request_without_a_result_gives_its_comments_back() {
     sent.deliver(&again, "2");
     sent.say_and_end("2", "The total is already big.", ChatTurnState::Completed);
     assert_eq!(sent.held(), []);
+}
+
+#[test]
+fn a_reply_that_goes_again_carries_its_own_words_not_the_comments_first() {
+    let mut sent = sent();
+    sent.say_and_end("1", "Done", ChatTurnState::Completed);
+    let reply = DesignDraft {
+        artifact_id: sent.design.id.clone(),
+        version_id: sent.design.version.id.clone(),
+        discussion_id: Some(sent.comment.clone()),
+        spot: None,
+        words: "No, make it blue".into(),
+        note: false,
+        revision: 0,
+    };
+    sent.desk.workspace.keep_design_comment(&reply).unwrap();
+    let replied = sent.send_again("reply");
+    sent.deliver(&replied, "2");
+    sent.say_and_end("2", "I hit a limit", ChatTurnState::Failed);
+
+    sent.send_again("once-more");
+
+    let text = sent.text_of("once-more");
+    assert!(text.contains("No, make it blue"), "{text}");
+    assert!(!text.contains("Make the total bigger"), "{text}");
+}
+
+impl Sent {
+    /// A fresh Send of the one comment: the queued message.
+    fn send_again(&mut self, request_id: &str) -> String {
+        let changes = DesignChanges {
+            artifact_id: self.design.id.clone(),
+            version_id: self.design.version.id.clone(),
+            discussion_ids: vec![self.comment.clone()],
+            ..DesignChanges::default()
+        };
+        self.desk.post(request_id, &self.desk.chat.clone(), &changes)
+    }
+
+    fn text_of(&self, request_id: &str) -> String {
+        let changes = DesignChanges {
+            artifact_id: self.design.id.clone(),
+            version_id: self.design.version.id.clone(),
+            discussion_ids: vec![self.comment.clone()],
+            ..DesignChanges::default()
+        };
+        self.desk
+            .workspace
+            .design_changes_message(request_id, &changes)
+            .unwrap()
+    }
+}
+
+impl Desk {
+    /// Send as the app does: the record, then the message that carries it.
+    fn post(&mut self, request_id: &str, chat: &str, changes: &DesignChanges) -> String {
+        self.workspace
+            .prepare_design_changes(request_id, chat, changes)
+            .unwrap();
+        let text = self
+            .workspace
+            .design_changes_message(request_id, changes)
+            .unwrap();
+        self.workspace
+            .save_chat_input(Some(request_id), chat, &text)
+            .unwrap()
+            .id
+    }
 }
 
 #[test]
