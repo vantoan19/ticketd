@@ -345,6 +345,8 @@ const LAZY_ASYNC_METHODS = [
   "hasLocalFile",
   "previewLocalFile",
   "refreshFile",
+  "openRecording",
+  "closeRecording",
   "previewClickedFile",
   "fileDiff",
   "turnChanges",
