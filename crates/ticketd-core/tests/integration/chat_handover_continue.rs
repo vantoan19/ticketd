@@ -1249,3 +1249,67 @@ fn every_message_of_a_handed_over_chat_keeps_the_agent_it_went_to() {
         assert_eq!(entry.responsible_for, responsible);
     }
 }
+
+#[test]
+fn a_former_owner_asked_as_a_guest_does_not_supply_default_handoff_context() {
+    let mut f = fixture();
+    for (index, to) in [f.reviewer.clone(), f.security.clone(), f.reviewer.clone()]
+        .into_iter()
+        .enumerate()
+    {
+        let id = f.begin_to(to);
+        let attempt = format!("handoff-{index}");
+        let request = f.request(&id, &attempt, "Take over the retry work.");
+        let opening = f
+            .workspace
+            .claim_chat_handover(&request)
+            .unwrap()
+            .message_id
+            .unwrap();
+        if index == 2 {
+            let Addressing::Addressed(input) =
+                f.workspace.address_chat_input(&f.chat, &opening).unwrap()
+            else {
+                panic!("opening is addressed");
+            };
+            assert!(
+                input
+                    .sections
+                    .iter()
+                    .any(|s| s.body.contains("OWNER-MARKER"))
+            );
+            assert!(
+                input
+                    .sections
+                    .iter()
+                    .all(|s| !s.body.contains("GUEST-MARKER"))
+            );
+        }
+        f.workspace
+            .record_chat_dispatch(
+                &f.chat,
+                &opening,
+                &attempt,
+                ChatDispatch::Direct(ChatSubmissionIntent::NewTurn),
+                None,
+            )
+            .unwrap();
+        f.observe(vec![acknowledged(&attempt)]);
+        match index {
+            0 => f.said(None, "EARLIER-OWNER-MARKER", "reviewer"),
+            1 => {
+                f.said(None, "OWNER-MARKER", "security");
+                let former = f.reviewer.clone();
+                f.said(Some(&former), "GUEST-MARKER", "guest");
+            }
+            _ => {
+                let next = f.addressed("next", "And the totals?").unwrap();
+                assert!(
+                    next.sections
+                        .iter()
+                        .all(|s| !s.body.contains("GUEST-MARKER"))
+                );
+            }
+        }
+    }
+}
