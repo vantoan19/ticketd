@@ -1,5 +1,4 @@
 import type { Ref } from "react";
-import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenu,
@@ -8,10 +7,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
-import {
-  SettingsList,
-  SettingsRow,
-} from "@/features/settings/layout/SettingsList";
+import { SettingsList } from "@/features/settings/layout/SettingsList";
 import { TicketTypeMark } from "@/features/ticket-types/TicketTypeMark";
 import type { Project } from "@/lib/api/client";
 import type { WorkflowSetup } from "@/lib/api/ticket-types";
@@ -19,6 +15,8 @@ import {
   EVERYDAY_WORKFLOW_ID,
   type Workflow,
 } from "@/lib/api/workflow-contract";
+import { useRead } from "@/lib/workspace-reads/use-read";
+import { statusesRead, visibleSteps } from "./steps";
 import { WorkflowRow } from "./WorkflowDirectory";
 
 export function ProjectWorkflowDirectory({
@@ -64,36 +62,69 @@ export function ProjectWorkflowDirectory({
     ...local.filter((copy) => !ordered.includes(copy)),
   ];
   const everyday = workflows.find(({ id }) => id === EVERYDAY_WORKFLOW_ID);
-  const kept =
-    project.status_source === "built_in" || project.status_source === "private";
+  const builtIn = project.status_source === "built_in";
+  const kept = builtIn || project.status_source === "private";
+  const keptStatuses = useRead(statusesRead, project.id, {
+    active: kept,
+  }).value;
+  const keptName = builtIn ? "Built-in statuses" : "Project statuses";
+  const keptOwner = builtIn ? "built_in" : project.id;
+  const keptTypes = setup.ticket_types.filter(({ id }) =>
+    follows.some(
+      ({ ticket_type_id, workflow_id }) =>
+        ticket_type_id === id && workflow_id === keptOwner,
+    ),
+  );
+  const keepsUntyped = follows.some(
+    ({ ticket_type_id, workflow_id }) =>
+      ticket_type_id === null && workflow_id === keptOwner,
+  );
   return (
     <div className="wf-directory">
-      {kept ? (
+      <p className="wf-directory-note">
+        {kept
+          ? `${project.name} keeps its ${keptName.toLowerCase()}.`
+          : local.length === 0
+            ? `${project.name} uses the Workspace’s workflows.`
+            : `${project.name} uses the Workspace’s workflows, except its own ${new Intl.ListFormat().format(local.map(({ name }) => name))}.`}{" "}
+        Counts show tickets in {project.name}.
+      </p>
+      {kept && (
         <SettingsList role="list" aria-label="Kept statuses">
-          <SettingsRow
-            role="listitem"
-            title={
-              project.status_source === "built_in"
-                ? "Built-in statuses"
-                : "Project statuses"
+          <WorkflowRow
+            name={keptName}
+            description={
+              <span className="flex flex-wrap gap-x-3">
+                {keptTypes.map((type) => (
+                  <TicketTypeMark key={type.id} type={type} />
+                ))}
+                {keepsUntyped && (
+                  <span>
+                    {keptTypes.length > 0
+                      ? "and tickets without a type"
+                      : "Tickets without a type"}
+                  </span>
+                )}
+              </span>
             }
-            description={`Counts show tickets in ${project.name}.`}
-            openLabel="Open kept statuses"
             onOpen={onOpenKept}
+            steps={keptStatuses ? visibleSteps(keptStatuses) : []}
             trailing={
-              <Button size="sm" variant="outline" onClick={onUseWorkspace}>
-                Use the Workspace’s workflows
-              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <IconButton label={`More for ${keptName}`}>
+                    <DesktopIcon name="Ellipsis" />
+                  </IconButton>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={onUseWorkspace}>
+                    Use the Workspace’s workflows
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             }
           />
         </SettingsList>
-      ) : (
-        <p className="wf-directory-note">
-          {local.length === 0
-            ? `${project.name} uses the Workspace’s workflows.`
-            : `${project.name} uses the Workspace’s workflows, except its own ${new Intl.ListFormat().format(local.map(({ name }) => name))}.`}{" "}
-          Counts show tickets in {project.name}.
-        </p>
       )}
       {workflows.some(({ id }) => id !== EVERYDAY_WORKFLOW_ID) && (
         <SettingsList role="list" aria-label={`Workflows in ${project.name}`}>
