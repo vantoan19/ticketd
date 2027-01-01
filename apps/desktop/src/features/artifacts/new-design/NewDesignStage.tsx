@@ -68,7 +68,6 @@ export function NewDesignStage({
             <span className="new-design-state">
               {shown.state === "writing" ? "In progress" : "Unfinished"}
             </span>
-            {canvas.actions}
           </div>
           <CanvasHeaderContext.Provider value={canvas.header}>
             <AttemptStage

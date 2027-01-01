@@ -463,7 +463,12 @@ export function TicketHeader({
                   <span className="ticket-header-divider" aria-hidden="true" />
                 )}
                 {newDesign && !compact && (
-                  <Button variant="edge" size="control" onClick={newDesign}>
+                  <Button
+                    variant="edge"
+                    size="control"
+                    data-new-design=""
+                    onClick={newDesign}
+                  >
                     <DesktopIcon name="PenTool" size={14} />
                     New Design
                   </Button>
