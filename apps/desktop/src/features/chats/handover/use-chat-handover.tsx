@@ -234,6 +234,7 @@ export function useChatHandover({
   }
 
   let queue: ReactNode;
+  let waitingStatus: string | undefined;
   if (held) {
     const words = waitingWords(held, {
       signedIn,
@@ -242,6 +243,7 @@ export function useChatHandover({
         answering && held.from.agent && answering.id !== held.from.agent.id,
       ),
     });
+    waitingStatus = words.sentence;
     const message = (queued: ChatState["queue"][number]): WaitingMessage => ({
       id: queued.id,
       text: queued.text,
@@ -403,6 +405,7 @@ export function useChatHandover({
     addressed,
     line,
     queue,
+    waitingStatus,
     shownChat,
     controls,
     send,

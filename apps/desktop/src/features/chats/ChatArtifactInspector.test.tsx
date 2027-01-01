@@ -32,6 +32,10 @@ import {
   type MockChat,
 } from "@/features/chats/mock-client";
 import { pickHandover } from "@/features/chats/handover/use-handover";
+import {
+  handoverSituation,
+  SITUATION_PARTIES,
+} from "@/features/chats/handover/situations";
 import { clearQuoteDrafts } from "@/features/chats/quotes";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { closeBackLayer } from "@/lib/back-layers";
@@ -1231,6 +1235,98 @@ test("re-clicking an already-active artifact from transcript while viewing Ticke
   await user.keyboard("{Enter}");
   expect(
     within(inspector).getByRole("tab", { name: "T-KQ29", selected: true }),
+  ).toBeTruthy();
+});
+
+test("the floating composer sends Builder's answer while Reviewer waits", async () => {
+  const base = inspectorChat();
+  const handover = handoverSituation("queued", {
+    to: {
+      ...SITUATION_PARTIES.security,
+      agent: SITUATION_PARTIES.reviewer.agent,
+    },
+  });
+  const { client } = setup({
+    chat: {
+      ...base.chat,
+      harness: SITUATION_PARTIES.builder.harness,
+      activity: "waiting",
+      turn_running: true,
+      handover,
+    },
+    items: [
+      ...(base.items ?? []),
+      {
+        id: "req-question",
+        kind: "request",
+        request: "question",
+        title: "Builder asks what to do when Redis is unreachable",
+        options: [{ id: "open", label: "Fail open" }],
+        free_text: true,
+        state: "pending",
+        at: "2026-12-08T12:00:00Z",
+      },
+    ],
+  });
+  const answer = vi.spyOn(client, "answer");
+  const queue = vi.spyOn(client, "queue");
+  const send = vi.spyOn(client, "send");
+  const sendHandover = vi.spyOn(client, "sendHandover");
+  const user = userEvent.setup();
+  await openChat("Inspector conversation", 1600);
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  await user.click(
+    within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
+  );
+  const inspector = await screen.findByRole("complementary", { name: "Tabs" });
+  await user.click(
+    within(inspector).getByRole("button", { name: "Expand Tabs" }),
+  );
+  const floating = within(
+    inspector.querySelector<HTMLElement>(".floating-composer-pill")!,
+  );
+  const box = floating.getByRole("textbox") as HTMLTextAreaElement;
+  const text = "Wait up to ten seconds";
+  expect(box.placeholder).toBe("Answer, or pick above");
+  box.focus();
+  await user.keyboard(text);
+  expect(floating.getByRole("button", { name: "Send" })).toHaveProperty(
+    "disabled",
+    false,
+  );
+  expect(
+    floating.getByText("Reviewer takes over after this turn"),
+  ).toBeTruthy();
+  expect(
+    within(floating.getByRole("group", { name: "Harness settings" })).getByRole(
+      "button",
+      { name: /^Codex/ },
+    ),
+  ).toBeTruthy();
+  await user.keyboard("{Enter}");
+
+  await waitFor(() =>
+    expect(answer).toHaveBeenCalledExactlyOnceWith(
+      "chat-insp",
+      "req-question",
+      { text },
+    ),
+  );
+  expect(queue).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+  expect(sendHandover).not.toHaveBeenCalled();
+  expect((await client.openChat("chat-insp")).chat.queue).toEqual([]);
+  await waitFor(() => expect(box.placeholder).toMatch(/^Queue/));
+  expect(
+    floating.getByText("Reviewer takes over after this turn"),
+  ).toBeTruthy();
+  expect(
+    within(floating.getByRole("group", { name: "Harness settings" })).getByRole(
+      "button",
+      { name: /^Claude Code/ },
+    ),
   ).toBeTruthy();
 });
 
