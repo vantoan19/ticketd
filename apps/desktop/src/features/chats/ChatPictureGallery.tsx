@@ -28,37 +28,10 @@ import {
   type TranscriptItem,
 } from "./client";
 import { usePictureSource } from "./step-picture-availability";
-
-type Entry = {
-  picture: StepPicture;
-  step: string;
-  owner: string | null;
-  name: string;
-  at: string;
-};
+import { stepScreenshots, type StepScreenshot } from "./step-screenshots";
 
 const pageSize = 8;
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
-
-function screenshots(items: readonly TranscriptItem[]) {
-  const entries = new Map<string, Entry>();
-  for (const item of items) {
-    if (item.kind !== "steps") continue;
-    for (const [index, step] of item.steps.entries()) {
-      for (const picture of step.pictures ?? []) {
-        if (picture.kind !== "screenshot" || entries.has(picture.id)) continue;
-        entries.set(picture.id, {
-          picture,
-          step: `${item.id}:${index}`,
-          owner: item.owner ?? null,
-          name: step.target || "Screenshot",
-          at: item.at,
-        });
-      }
-    }
-  }
-  return Array.from(entries.values());
-}
 
 function GalleryThumbnail({
   chatId,
@@ -98,7 +71,7 @@ export function ChatPictureGallery({
   loadingEarlier?: boolean | undefined;
   onShowInChat?: ((step: string, owner: string | null) => void) | undefined;
 }) {
-  const entries = useMemo(() => screenshots(items), [items]);
+  const entries = useMemo(() => stepScreenshots(items), [items]);
   const newest = entries.at(-1)?.picture.id;
   const initialChoice = requested === newest ? undefined : requested;
   const [lastRequest, setLastRequest] = useState(request);
@@ -234,7 +207,7 @@ function GalleryOriginal({
   onShowInChat,
 }: {
   chatId: string;
-  entry: Entry;
+  entry: StepScreenshot;
   links: readonly LinkedRecord[];
   onShowInChat: () => void;
 }) {

@@ -71,6 +71,8 @@ import type {
 } from "@/features/chats/ChatFloatingComposer";
 import { RightChatSidebar } from "@/features/chats/RightChatSidebar";
 import type { AgentTreeState } from "@/features/chats/SubAgentTree";
+import { SubAgentPicturesContext } from "@/features/chats/sub-agent-context";
+import { stepScreenshots } from "@/features/chats/step-screenshots";
 import {
   MainObjectDocumentNavigationProvider,
   MIN_MAIN_WIDTH,
@@ -155,6 +157,7 @@ import {
   type QueueEditStatus,
   type RequestAnswer,
   type ItemOf,
+  type StepPicture,
   type SubAgent,
   type TranscriptItem,
   type ViewResponse,
@@ -3610,6 +3613,17 @@ export const ChatDetail = memo(function ChatDetail({
   const savingSlowly = useWaitingDelay(Boolean(chat?.saving_history));
   const agents = chat?.sub_agents;
   const items = snapshot?.items;
+  const screenshotItems = textDeltaRoot(items ?? EMPTY_ITEMS);
+  const subAgentPictures = useMemo(() => {
+    const byOwner = new Map<string, StepPicture[]>();
+    for (const { owner, picture } of stepScreenshots(screenshotItems)) {
+      if (!owner || !picture.width || !picture.height) continue;
+      const pictures = byOwner.get(owner);
+      if (pictures) pictures.push(picture);
+      else byOwner.set(owner, [picture]);
+    }
+    return byOwner;
+  }, [screenshotItems]);
   const chatQueue = chat?.queue;
   const chatAgentsKey = useMemo(() => {
     const parts: string[] = [];
@@ -4917,7 +4931,7 @@ export const ChatDetail = memo(function ChatDetail({
         </div>
       )}
       {snapshot && (
-        <>
+        <SubAgentPicturesContext value={subAgentPictures}>
           {canFind && find.search && (
             <ChatSearchBar
               inputRef={find.input}
@@ -5001,7 +5015,7 @@ export const ChatDetail = memo(function ChatDetail({
               visible={visible}
             />
           )}
-        </>
+        </SubAgentPicturesContext>
       )}
       {drop.over && (
         <div

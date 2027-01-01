@@ -10,7 +10,10 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { ChatClientContext } from "@/features/chats/client";
+import {
+  ChatClientContext,
+  type TranscriptItem,
+} from "@/features/chats/client";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
 import { useChatFeature } from "@/features/chats/use-chats";
@@ -28,6 +31,7 @@ import {
   codexChat,
   DEMO,
   failedChat,
+  heroChat,
   subAgentFixtures,
 } from "@/features/chats/sub-agent-fixtures";
 
@@ -55,8 +59,8 @@ afterEach(() => {
 async function open(
   chat: MockChat,
   onOpenTicket: ((reference: string) => void) | null = null,
+  client = createMockChatClient({ chats: [chat] }),
 ) {
-  const client = createMockChatClient({ chats: [chat] });
   render(
     <TicketNavigation.Provider value={onOpenTicket}>
       <ChatClientContext value={client}>
@@ -83,6 +87,108 @@ async function open(
   await screen.findByRole("heading", { name: chat.chat.title });
   return client;
 }
+
+test("each Sub-agent keeps its newest available screenshot from work through completion", async () => {
+  const active = [{ status: "running" as const, startedAgo: 1000, work: [] }];
+  const running = heroChat(
+    { bypass: active, tests: active, docs: active },
+    { replied: false },
+  );
+  const captures = [
+    [DEMO.bypass, "Before correction"],
+    [DEMO.bypass, "After correction"],
+    [DEMO.tests, "Test output"],
+    [DEMO.docs, "Docs preview"],
+  ] as const;
+  const ids = captures.map(
+    (_, index) => `00000000-0000-4000-8000-00000000000${index}`,
+  );
+  const pictures = captures.map(
+    ([agent, target], index) =>
+      ({
+        kind: "steps",
+        id: `capture-${index}`,
+        at: `2027-01-01T10:00:0${index}Z`,
+        owner: agent.id,
+        turn_id: `${agent.id}:run-1`,
+        steps: [
+          {
+            kind: "other",
+            target,
+            state: "done",
+            pictures: [
+              {
+                id: ids[index]!,
+                kind: "screenshot",
+                width: 320,
+                height: 180,
+              },
+            ],
+          },
+        ],
+      }) satisfies TranscriptItem,
+  );
+  const chat = {
+    ...running,
+    chat: { ...running.chat, id: "c-subagent-screenshots" },
+    items: [...(running.items ?? []), ...pictures.slice(0, -1)],
+  };
+  const client = createMockChatClient({ chats: [chat] });
+  const available = new Set(ids.slice(0, -1));
+  vi.spyOn(client, "listStepPictures").mockImplementation(async () => [
+    ...available,
+  ]);
+  vi.spyOn(client, "readStepPicture").mockResolvedValue(
+    Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10),
+  );
+  await open(chat, null, client);
+
+  const screenshot = (agent: (typeof captures)[number][0]) => ({
+    name: `Open screenshot from ${agent.title}`,
+  });
+  const first = await screen.findByRole("button", screenshot(DEMO.bypass));
+  expect(screen.getByRole("button", screenshot(DEMO.tests))).toBeTruthy();
+  expect(screen.queryByRole("button", screenshot(DEMO.docs))).toBeNull();
+  available.add(ids[3]!);
+  act(() => client.push(chat.chat.id, pictures[3]!));
+  await screen.findByRole("button", screenshot(DEMO.docs), undefined, {
+    timeout: 4000,
+  });
+  fireEvent.click(first);
+  const gallery = await screen.findByRole("region", { name: "Screenshots" });
+  expect(within(gallery).getByText("After correction")).toBeTruthy();
+
+  const { finished } = subAgentFixtures();
+  act(() => {
+    for (const item of finished.items ?? [])
+      if (item.kind === "sub_agent") client.push(chat.chat.id, item);
+  });
+  await screen.findByRole("button", {
+    name: /^Sub-agent Find limiter bypasses, finished/,
+  });
+  available.delete(ids[1]!);
+  await waitFor(() => expect(first.isConnected).toBe(false), { timeout: 4000 });
+  fireEvent.click(await screen.findByRole("button", screenshot(DEMO.bypass)));
+  expect(await within(gallery).findByText("Before correction")).toBeTruthy();
+  expect(screen.getByRole("button", screenshot(DEMO.tests))).toBeTruthy();
+  expect(screen.getByRole("button", screenshot(DEMO.docs))).toBeTruthy();
+
+  available.delete(ids[0]!);
+  await waitFor(
+    () =>
+      expect(screen.queryByRole("button", screenshot(DEMO.bypass))).toBeNull(),
+    { timeout: 4000 },
+  );
+  fireEvent.click(
+    within(gallery).getByRole("button", { name: "Show in Chat" }),
+  );
+  const stepPictures = await screen.findAllByRole("group", {
+    name: "Step pictures",
+  });
+  expect(
+    await within(stepPictures[0]!).findByText("Preview expired"),
+  ).toBeTruthy();
+});
 
 const row = (name: RegExp | string) =>
   screen.getByRole("button", { name: name });

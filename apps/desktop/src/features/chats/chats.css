@@ -3739,6 +3739,20 @@ button.web-source-pill {
   position: absolute;
   inset: 0;
 }
+.chat-subagent-row:has(.chat-subagent-picture) {
+  flex-wrap: wrap;
+}
+.chat-subagent-picture {
+  position: relative;
+  flex: 0 0 100%;
+  grid-column: 1 / -1;
+  padding-inline-start: 26px;
+}
+.chat-subagent-picture > .chat-step-picture {
+  display: block;
+  width: min(100%, 240px);
+  height: 120px;
+}
 .chat-subagent-badge {
   display: inline-flex;
   flex: none;
