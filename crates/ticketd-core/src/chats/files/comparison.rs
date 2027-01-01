@@ -591,7 +591,7 @@ impl ComparisonFiles {
                 return None;
             }
             let pictures = [picture(before)?, picture(after)?];
-            let size = pictures.iter().map(String::len).sum();
+            let size = pictures.iter().map(String::len).sum::<usize>();
             if size > self.remaining {
                 return None;
             }
