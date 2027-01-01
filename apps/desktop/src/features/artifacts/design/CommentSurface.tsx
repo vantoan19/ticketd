@@ -49,7 +49,7 @@ export function CommentSurface({
   destination: Destination;
   frame: RefObject<HTMLIFrameElement | null>;
   onPick: (target: Target) => void;
-  onLeave: () => void;
+  onLeave: () => boolean;
 }) {
   const [elements, setElements] = useState<HtmlPreviewElement[]>([]);
   const [hover, setHover] = useState<HtmlPreviewElement | null>(null);
@@ -174,8 +174,14 @@ export function CommentSurface({
             : -1) + (event.shiftKey ? -1 : 1);
       if (next < 0 || next >= elements.length) return;
       setHover(elements[next]!);
-    } else if (event.key === "Escape") onLeave();
-    else return;
+    } else if (event.key === "Escape") {
+      // With nothing open, comment mode ends and the screen keeps the keys.
+      if (!onLeave())
+        surface.current
+          ?.closest("[data-screen]")
+          ?.querySelector<HTMLElement>(".design-screen-pick")
+          ?.focus({ preventScroll: true });
+    } else return;
     event.preventDefault();
     event.stopPropagation();
   };

@@ -865,18 +865,25 @@ describe("comments on a Design", () => {
     screen.getByRole("application", { name: /^Comment on Payment/ });
   });
 
-  it("goes back to all screens with Escape", async () => {
+  it("leaves comment mode with Escape and stays, then goes back with the next", async () => {
     open(marks());
     await comment();
     fireEvent.keyDown(
       await screen.findByRole("application", { name: /^Comment on/ }),
       { key: "Escape" },
     );
+
+    const page = screen.getByRole("button", { name: "Payment" });
+    await waitFor(() => expect(document.activeElement).toBe(page));
+    screen.getByRole("application", { name: /^Comment on/ });
+
+    fireEvent.keyDown(page, { key: "Escape" });
     await waitFor(() =>
       expect(
         screen.queryByRole("application", { name: /^Comment on/ }),
       ).toBeNull(),
     );
+    expect(document.activeElement).toBe(page);
   });
 
   it("draws a screen with pins above the ones that follow it", async () => {

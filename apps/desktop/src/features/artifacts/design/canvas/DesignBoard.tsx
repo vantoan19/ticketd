@@ -527,11 +527,11 @@ export function DesignBoard({
               ),
             );
           },
-          // Escape closes a column first, then the screen.
           leave: () => {
             if (picking) leaveComment();
             else if (comments?.open) comments.close();
-            else if (!closeBackLayer(LAYER.column)) goAll();
+            else return closeBackLayer(LAYER.column);
+            return true;
           },
         }
       : undefined,
@@ -567,7 +567,7 @@ export function DesignBoard({
         ? {
             start: (id) => latest.current.comment?.start(id),
             pick: (d, target) => latest.current.comment?.pick(d, target),
-            leave: () => latest.current.comment?.leave(),
+            leave: () => !!latest.current.comment?.leave(),
           }
         : undefined,
     }),
