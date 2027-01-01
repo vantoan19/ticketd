@@ -666,6 +666,7 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
                       working={chat.activity === "working"}
                       canReview={canReview}
                       onShowDraft={showDraft}
+                      items={snapshot.items}
                     />
                   )}
                 </div>

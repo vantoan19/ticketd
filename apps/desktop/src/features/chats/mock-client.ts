@@ -1789,6 +1789,7 @@ export function createMockChatClient(
     },
     hasLocalFile: async () => false,
     previewLocalFile: async () => ({ kind: "unsupported" }),
+    refreshFile: async () => null,
     previewClickedFile: async () => ({ kind: "unsupported" }),
     fileDiff: async (_id, path) => ({ path, binary: false, hunks: [] }),
     turnChanges: async () => ({ files: [], commands: [], incomplete: false }),

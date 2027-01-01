@@ -929,12 +929,20 @@ export const chatImageSource = z
   .string()
   .regex(/^data:image\/(?:png|jpeg|gif|webp|bmp);base64,[A-Za-z0-9+/]+={0,2}$/);
 
-export const localFilePreviewSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("image"), src: chatImageSource }),
-  z.object({ kind: z.literal("svg"), text: z.string() }),
-  z.object({ kind: z.literal("text"), text: z.string() }),
-  z.object({ kind: z.literal("unsupported") }),
-]);
+export const localFilePreviewSchema = z
+  .discriminatedUnion("kind", [
+    z.object({ kind: z.literal("image"), src: chatImageSource }),
+    z.object({ kind: z.literal("svg"), text: z.string() }),
+    z.object({ kind: z.literal("text"), text: z.string() }),
+    z.object({ kind: z.literal("unsupported") }),
+  ])
+  .and(
+    z.object({
+      refresh_id: z.string().optional(),
+      size: z.number().int().nonnegative().optional(),
+      modified_ms: z.number().int().optional(),
+    }),
+  );
 export type LocalFilePreview = z.infer<typeof localFilePreviewSchema>;
 
 export const chatFileDiffSchema = z.object({
@@ -2096,6 +2104,7 @@ export interface ChatClient {
   listStepPictures(chatId: string): Promise<string[]>;
   hasLocalFile(id: string, path: string): Promise<boolean | "ask">;
   previewLocalFile(id: string, path: string): Promise<LocalFilePreview>;
+  refreshFile(id: string, refreshId: string): Promise<LocalFilePreview | null>;
   previewClickedFile(
     id: string,
     path: string,

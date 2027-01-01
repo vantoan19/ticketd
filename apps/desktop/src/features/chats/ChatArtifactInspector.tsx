@@ -1000,6 +1000,7 @@ export function ChatArtifactInspector({
                     working={chat.activity === "working"}
                     canReview={canReview}
                     onShowDraft={showDraft}
+                    items={items}
                     quickLook={quickLook && isStageActive}
                     readingPosition={isStageActive ? readerPosition : undefined}
                   />

@@ -6,6 +6,7 @@ import type { ChatArtifactFile } from "@/lib/api/artifacts";
 import type { Attachment } from "@/lib/api/attachments";
 import {
   useCallback,
+  useContext,
   memo,
   useEffect,
   useImperativeHandle,
@@ -19,7 +20,14 @@ import {
   type Ref,
 } from "react";
 import { Button } from "@/components/ui/button";
-import { clickedPreview, type WorkingFile } from "./chat-file-tabs";
+import {
+  clickedPreview,
+  CurrentFileOpener,
+  turnChangesTarget,
+  type WorkingFile,
+} from "./chat-file-tabs";
+import { useWorkingFileHistory } from "./working-file-history";
+import { fileCounts } from "./reports";
 import { FailureState } from "@/components/ui/failure-alert";
 import { EmptyState } from "@/components/ui/empty-state";
 import { draftOf } from "./drafts";
@@ -46,6 +54,7 @@ import { PreviewStage } from "@/features/attachments/PreviewStage";
 import { StaticHtmlStage } from "@/features/attachments/StaticHtmlStage";
 import { SvgStage } from "@/features/attachments/SvgStage";
 import { TextStage } from "@/features/attachments/TextStage";
+import { formatSize } from "@/features/attachments/format-size";
 import { ViewBar, ViewBarGroup } from "@/features/attachments/ViewBar";
 import {
   openBlocked,
@@ -74,11 +83,13 @@ import {
   useChatClient,
   type ChatAttachmentPreview,
   type ChatClient,
+  type TranscriptItem,
 } from "./client";
 import "@/features/attachments/attachment-preview.css";
 
 type Result<T> =
-  { value: T } | { failure: FailureDescription; missing: boolean };
+  | { value: T }
+  | { failure: FailureDescription; missing: boolean; replaced?: boolean };
 
 export type QuickLookReadingPosition = {
   capture: () => Promise<void> | void;
@@ -125,6 +136,7 @@ function useStageRead<T>(read: () => Promise<T>, action: string, live = false) {
   }, [read, action, attempt, live]);
   return {
     result,
+    setResult,
     attempt,
     refreshFailed,
     retry: () => {
@@ -424,6 +436,7 @@ function SnapshotStage({
   lineJump,
   language,
   views,
+  editedLines,
 }: {
   title: string;
   preview: ChatAttachmentPreview;
@@ -434,6 +447,7 @@ function SnapshotStage({
   lineJump?: { line: number; id: number | undefined } | undefined;
   language?: string | undefined;
   views?: ReactNode;
+  editedLines?: ReadonlySet<number> | undefined;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const capturePaneSize = useRef<() => void>(null);
@@ -506,6 +520,7 @@ function SnapshotStage({
             lineJump={lineJump}
             language={language}
             views={views}
+            editedLines={editedLines}
           />
         );
       }
@@ -851,10 +866,14 @@ function LocalImageStage({
 function WorkingFileStage({
   chatId,
   tab,
+  active,
+  items,
   onShowDraft,
 }: {
   chatId: string;
   tab: WorkingFile;
+  active: boolean;
+  items: readonly TranscriptItem[];
   onShowDraft?: (() => void) | undefined;
 }) {
   const client = useChatClient();
@@ -867,11 +886,50 @@ function WorkingFileStage({
     if ("error" in current) throw current.error;
     return current.value;
   }, [client, chatId, path, current]);
-  const { result, attempt, retry } = useStageRead(read, "show the file");
+  const { result, setResult, attempt, retry } = useStageRead(
+    read,
+    "show the file",
+  );
   const file = result && "value" in result ? result.value : undefined;
-  const [scoped, setScoped] = useState(false);
+  const refreshId = file?.refresh_id;
+  const open = useContext(CurrentFileOpener);
+  const { readAt, change, marked } = useWorkingFileHistory(
+    client,
+    chatId,
+    items,
+    path,
+    active && file?.kind === "text" ? file.text : undefined,
+  );
   useEffect(() => {
-    if (!current || !file) return;
+    if (!active || !refreshId) return;
+    let shown = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const check = async () => {
+      try {
+        const next = await client.refreshFile(chatId, refreshId);
+        if (!shown) return;
+        if (next) setResult({ value: next });
+        if (!next || next.refresh_id === refreshId)
+          timer = setTimeout(check, 1500);
+      } catch (error) {
+        if (!shown) return;
+        setResult({
+          failure: describeFailure(error, "refresh the file"),
+          missing: error instanceof ChatError && error.code === "gone",
+          replaced: error instanceof ChatError && error.code === "replaced",
+        });
+      }
+    };
+    timer = setTimeout(check, 1500);
+    return () => {
+      shown = false;
+      clearTimeout(timer);
+    };
+  }, [active, chatId, client, refreshId, setResult]);
+  const [scoped, setScoped] = useState(false);
+  const hasFile = file !== undefined;
+  useEffect(() => {
+    if (!current || !hasFile) return;
     let active = true;
     void client.hasLocalFile(chatId, path).then(
       (found) => {
@@ -882,7 +940,7 @@ function WorkingFileStage({
     return () => {
       active = false;
     };
-  }, [current, file, client, chatId, path]);
+  }, [current, hasFile, client, chatId, path]);
   const [layout, setLayout] = useState<{
     jump: number | undefined;
     source: boolean;
@@ -926,32 +984,79 @@ function WorkingFileStage({
     <InsetStage
       path={path}
       action={
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <IconButton label="File actions" size="icon-compact">
-              <DesktopIcon name="Ellipsis" />
-            </IconButton>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem
-              disabled={!file || Boolean(current && !scoped)}
-              onSelect={() => {
-                setOpenFailure(undefined);
-                void client
-                  .openFile(chatId, path)
-                  .catch((error: unknown) =>
-                    setOpenFailure(describeFailure(error, `open “${title}”`)),
-                  );
-              }}
+        <>
+          {change && open && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="compact"
+              onClick={(event) =>
+                open(
+                  turnChangesTarget(
+                    change.id,
+                    change.scope,
+                    change.file.open_path,
+                  ),
+                  event.currentTarget,
+                )
+              }
             >
-              <ArrowUpRight aria-hidden />
-              Open externally
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+              Changes
+              {change.file.added_lines != null &&
+              change.file.removed_lines != null
+                ? " " + fileCounts(change.file)
+                : ""}
+            </Button>
+          )}
+          {file?.size !== undefined && (
+            <span className="chat-fine">
+              {formatSize(file.size)}
+              {file.modified_ms !== undefined && (
+                <>
+                  {" "}
+                  ·{" "}
+                  {new Date(file.modified_ms).toLocaleTimeString(undefined, {
+                    hour: "numeric",
+                    minute: "2-digit",
+                  })}
+                </>
+              )}
+            </span>
+          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <IconButton label="File actions" size="icon-compact">
+                <DesktopIcon name="Ellipsis" />
+              </IconButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                disabled={!file || Boolean(current && !scoped)}
+                onSelect={() => {
+                  setOpenFailure(undefined);
+                  void client
+                    .openFile(chatId, path)
+                    .catch((error: unknown) =>
+                      setOpenFailure(describeFailure(error, `open “${title}”`)),
+                    );
+                }}
+              >
+                <ArrowUpRight aria-hidden />
+                Open externally
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </>
       }
     >
       {openFailure && <FailureState size="inline" failure={openFailure} />}
+      {file?.modified_ms !== undefined &&
+        readAt !== undefined &&
+        file.modified_ms > readAt && (
+          <div className="px-4 py-2 text-muted-foreground" role="status">
+            Changed since the agent read it
+          </div>
+        )}
       {!result ? (
         <PreviewLoading />
       ) : "failure" in result ? (
@@ -980,6 +1085,13 @@ function WorkingFileStage({
                 </Button>
               )
             }
+          />
+        ) : result.replaced ? (
+          <EmptyState
+            anchor="center"
+            icon={<File aria-hidden />}
+            title="The original file changed"
+            description="A different file now has this name. Open it again to see the new file."
           />
         ) : current &&
           "error" in current &&
@@ -1035,6 +1147,7 @@ function WorkingFileStage({
           lineJump={lineJump}
           language={languageOf(path)}
           views={views}
+          editedLines={marked}
         />
       )}
     </InsetStage>
@@ -1082,6 +1195,7 @@ export const ChatFileStage = memo(function ChatFileStage({
   working = false,
   canReview = true,
   onShowDraft,
+  items,
   quickLook,
   readingPosition,
 }: {
@@ -1091,6 +1205,7 @@ export const ChatFileStage = memo(function ChatFileStage({
   working?: boolean;
   canReview?: boolean;
   onShowDraft?: (() => void) | undefined;
+  items?: readonly TranscriptItem[];
   quickLook?: boolean | undefined;
   readingPosition?: Ref<QuickLookReadingPosition> | undefined;
 }) {
@@ -1098,10 +1213,17 @@ export const ChatFileStage = memo(function ChatFileStage({
     case "file":
       return (
         <WorkingFileStage
-          key={tab.key + ":" + ((tab as WorkingFile)[clickedPreview]?.id ?? "")}
+          key={JSON.stringify([
+            chatId,
+            tab.key,
+            tab.path,
+            (tab as WorkingFile)[clickedPreview]?.id,
+          ])}
           chatId={chatId}
           tab={tab}
+          active={active}
           onShowDraft={canReview ? onShowDraft : undefined}
+          items={items ?? []}
         />
       );
     case "attachment":

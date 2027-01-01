@@ -213,6 +213,7 @@ export type BridgeCommand =
   | "chat_list_step_pictures"
   | "chat_has_local_file"
   | "chat_preview_local_file"
+  | "chat_refresh_file"
   | "chat_preview_clicked_file"
   | "chat_read_through"
   | "chat_refresh_harness_target"

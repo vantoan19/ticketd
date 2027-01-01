@@ -40,6 +40,10 @@
   overflow: hidden;
 }
 
+.attachment-preview-stage.diff-review-scroller[data-variant="chat"] {
+  gap: 0;
+}
+
 .file-stage-toolbar {
   display: flex;
   flex: none;

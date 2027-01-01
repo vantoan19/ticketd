@@ -113,6 +113,7 @@ export const chatFailureCodes = [
   "stale",
   "gone",
   "not_regular_file",
+  "replaced",
   "failed",
   "workspace_locked",
   "project_archived",
