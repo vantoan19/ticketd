@@ -2149,6 +2149,10 @@ pub struct Chats {
     /// Starts on tickets go one at a time, so that two clicks make one Chat.
     ticket_starts: tokio::sync::Mutex<()>,
     planning_starts: tokio::sync::Mutex<()>,
+    #[cfg(test)]
+    planning_now: Mutex<Option<chrono::DateTime<Local>>>,
+    #[cfg(test)]
+    planning_finish_attempts: AtomicU64,
     /// Planning Turns of handoffs that are already followed.
     followed_openings: Mutex<HashSet<String>>,
     /// A restore waits here for in-flight New Chat, worktree, and sub-agent link writes.
@@ -2263,6 +2267,10 @@ impl Chats {
             worktree_creations: tokio::sync::RwLock::new(()),
             ticket_starts: tokio::sync::Mutex::new(()),
             planning_starts: tokio::sync::Mutex::new(()),
+            #[cfg(test)]
+            planning_now: Mutex::default(),
+            #[cfg(test)]
+            planning_finish_attempts: AtomicU64::new(0),
             followed_openings: Mutex::default(),
             restore_owner: tokio::sync::Mutex::new(()),
             host: Mutex::new(None),
