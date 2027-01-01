@@ -159,6 +159,10 @@ impl Vocabulary {
         }
     }
 
+    pub(crate) fn has_alias(&self, fields: &Fields) -> bool {
+        self.extract(fields).alias.is_some()
+    }
+
     pub(crate) fn conflict_value(&self, fields: &Fields) -> Result<Option<SyncValue>, Error> {
         Self::value(&self.extract(fields))
     }

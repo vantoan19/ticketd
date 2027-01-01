@@ -1791,6 +1791,55 @@ fn merge_status_pairs(base: Option<&Fields>, local: &Fields, remote: &Fields, me
     }
 }
 
+/// Compare status spellings in the workflow where the resulting classification lives.
+fn normalize_classification_status_review(
+    connection: &Connection,
+    base: &Fields,
+    local: &Fields,
+    remote: &Fields,
+    merged: &mut Merged,
+) -> Result<(), Error> {
+    if !merged
+        .conflicts
+        .iter()
+        .any(|conflict| conflict.field == "status")
+    {
+        return Ok(());
+    }
+    use crate::sync_files::text;
+    let kind = |fields: &Fields| {
+        text(fields, "status").and_then(|kind| kind.parse::<crate::Status>().ok())
+    };
+    let (before, local_kind, remote_kind) = (kind(base), kind(local), kind(remote));
+    match (local_kind, remote_kind) {
+        (Some(ours), Some(theirs)) if ours == theirs => {
+            let project = text(&merged.fields, "project");
+            let type_id = crate::sync_files::effective_file_type(connection, &merged.fields)?;
+            let carried = |fields: &Fields| {
+                let step = text(fields, PROJECT_STATUS);
+                crate::statuses::carried_for_type(
+                    connection,
+                    step,
+                    project,
+                    type_id.as_deref(),
+                    ours,
+                )
+            };
+            if carried(local)? == carried(remote)? {
+                take_pair(merged, remote, STATUS_PAIR);
+            }
+        }
+        (Some(ours), Some(theirs)) if Some(ours) == before && Some(theirs) != before => {
+            take_pair(merged, remote, STATUS_PAIR);
+        }
+        (Some(ours), Some(theirs)) if Some(theirs) == before && Some(ours) != before => {
+            take_pair(merged, local, STATUS_PAIR);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 fn topic_role(fields: &Fields) -> bool {
     matches!(
         fields.get("role"),
@@ -2069,13 +2118,11 @@ fn merge_records(
         settle_discussion(&mut top);
     }
     if local.kind == SyncKind::Ticket {
-        if let Some(connection) = connection {
-            classification::Vocabulary::load(connection)?.reconcile(
-                base_fields,
-                &local.fields,
-                &remote.fields,
-                &mut top,
-            )?;
+        let vocabulary = connection
+            .map(classification::Vocabulary::load)
+            .transpose()?;
+        if let Some(vocabulary) = &vocabulary {
+            vocabulary.reconcile(base_fields, &local.fields, &remote.fields, &mut top)?;
         }
         merge_status_pairs(
             base.map(|base| &base.fields),
@@ -2083,6 +2130,19 @@ fn merge_records(
             &remote.fields,
             &mut top,
         );
+        if let (Some(connection), Some(vocabulary)) = (connection, vocabulary)
+            && [base_fields, &local.fields, &remote.fields]
+                .into_iter()
+                .any(|fields| vocabulary.has_alias(fields))
+        {
+            normalize_classification_status_review(
+                connection,
+                base_fields,
+                &local.fields,
+                &remote.fields,
+                &mut top,
+            )?;
+        }
     }
     settle_source(base, local, remote, &mut top);
     // The status a Duplicate returns to is bookkeeping, not a decision. Two
@@ -2302,7 +2362,7 @@ pub(crate) fn preserve_status_during_type_projection(
 ) -> Result<(), Error> {
     let saved = stored(connection, SyncKind::Ticket, id)?;
     if let Some(intended) = local_view(connection, SyncKind::Ticket, id, &saved, None)? {
-        project(text(&intended, PROJECT_STATUS))?;
+        project(crate::sync_files::text(&intended.fields, PROJECT_STATUS))?;
         keep_type_status_choices(connection, vec![(id.to_owned(), intended, saved)])
     } else {
         project(None)

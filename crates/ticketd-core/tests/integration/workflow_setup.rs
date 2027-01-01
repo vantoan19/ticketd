@@ -1060,8 +1060,32 @@ fn moving_2500_tickets_rolls_back_on_a_late_failure_and_succeeds_as_one_setup_ch
 fn converting_type_tags_is_reviewed_and_undo_keeps_later_ticket_text() {
     let (_dir, mut workspace) = work();
     let ticket = workspace.create_ticket("A printer stops").unwrap();
-    workspace
+    let group = workspace
         .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let scope = ticketd_core::TicketTagMove {
+        destination: ticketd_core::TicketTagMoveDestination::Scope {
+            id: group.id,
+            scope: [
+                ticketd_core::TagCollection::Tickets,
+                ticketd_core::TagCollection::Documents,
+                ticketd_core::TagCollection::Files,
+            ]
+            .into_iter()
+            .collect(),
+        },
+        tags: Vec::new(),
+    };
+    let scope_preview = workspace.preview_ticket_tag_move(&scope).unwrap();
+    workspace
+        .write(
+            Some("share-group-scope"),
+            WriteRequest::ApplyTicketTagMove {
+                change: scope,
+                basis: scope_preview.basis,
+                choices: Vec::new(),
+            },
+        )
         .unwrap();
     let tag = workspace
         .ticket_tag_vocabulary()
@@ -1187,4 +1211,126 @@ fn conversion_undo_refuses_to_invalidate_a_later_explicit_use_of_a_new_type() {
         assert_eq!(current.ticket_type.unwrap().id, tag.id);
         assert!(current.tags.is_empty());
     }
+}
+
+#[test]
+fn conversion_projects_a_named_workflow_and_writes_only_an_explicit_reviewed_step() {
+    use ticketd_core::sync::RecordKind;
+
+    for explicit in [false, true] {
+        let (_dir, mut workspace) = work();
+        configure_bug_workflow(&mut workspace);
+        workspace
+            .add_workspace_status(
+                "Repair Queue",
+                Status::InProgress,
+                TicketTagColor::Teal,
+                None,
+            )
+            .unwrap();
+        let ticket = workspace.create_ticket("Recut sleeve").unwrap();
+        let original = workspace
+            .change_ticket(
+                &ticket.reference,
+                TicketPatch {
+                    project_status: Some("Repair Queue".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        workspace
+            .create_ticket_tag_group("Type", &["defect".into()])
+            .unwrap();
+        workspace.add_tag(&ticket.reference, "defect").unwrap();
+        let tag = workspace.ticket_tag_vocabulary().unwrap().tags.remove(0);
+        let bug = workspace.ticket_type("Bug").unwrap();
+        let mut request = setup_request(serde_json::json!([
+            {"kind":"take_tags","choices":[{
+                "tag_id":tag.id, "decision":{"kind":"existing_type","type_id":bug.id}
+            }]}
+        ]));
+        for dirty in workspace.dirty_records().unwrap() {
+            assert!(workspace.clear_dirty(&dirty).unwrap());
+        }
+        let preview = workspace.preview_setup(&request).unwrap();
+        assert_eq!(preview.mappings.len(), 1);
+        assert_eq!(preview.mappings[0].suggested.id, BUG_FIX);
+        assert_eq!(preview.mappings[0].source.name, "Repair Queue");
+        if explicit {
+            request
+                .moves
+                .insert(preview.mappings[0].key.clone(), BUG_DONE.into());
+        }
+        request.basis = Some(preview.basis);
+        let conversion = applied(
+            workspace
+                .change_setup("convert-to-workflow", &request)
+                .unwrap(),
+        );
+        let converted = workspace.show_ticket(&ticket.reference).unwrap();
+        assert_eq!(
+            converted.place.unwrap().step.id,
+            if explicit { BUG_DONE } else { BUG_FIX }
+        );
+        assert_eq!(
+            workspace
+                .dirty_records()
+                .unwrap()
+                .iter()
+                .any(|dirty| dirty.kind == RecordKind::Ticket),
+            explicit
+        );
+        let undone = workspace
+            .undo_setup("undo-workflow-conversion", &conversion.change)
+            .unwrap();
+        assert!(undone.skipped_tickets.is_empty());
+        let restored = workspace.show_ticket(&ticket.reference).unwrap();
+        assert_eq!(restored.status, original.status);
+        assert_eq!(restored.project_status, original.project_status);
+        assert!(restored.ticket_type.is_none());
+        assert_eq!(restored.tags, ["defect"]);
+    }
+}
+
+#[test]
+fn a_failure_during_projection_rolls_back_definitions_and_every_ticket() {
+    let (dir, mut workspace) = work();
+    workspace
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let first = workspace.create_ticket("First").unwrap();
+    let second = workspace.create_ticket("Second").unwrap();
+    for ticket in [&first, &second] {
+        workspace.add_tag(&ticket.reference, "bug").unwrap();
+    }
+    let tag = workspace.ticket_tag_vocabulary().unwrap().tags.remove(0);
+    let mut request = setup_request(serde_json::json!([
+        {"kind":"take_tags","choices":[{
+            "tag_id":tag.id, "decision":{"kind":"new_type","name":"Bug"}
+        }]}
+    ]));
+    request.basis = Some(workspace.preview_setup(&request).unwrap().basis);
+    let raw = Connection::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let last = [&first.id, &second.id].into_iter().max().unwrap();
+    raw.execute_batch(&format!(
+        "CREATE TRIGGER fixture_reject_last_alias BEFORE UPDATE OF type_tag ON tickets
+         WHEN NEW.id = '{last}' AND NEW.type_tag IS NOT NULL
+         BEGIN SELECT RAISE(ABORT, 'interrupted conversion'); END;"
+    ))
+    .unwrap();
+    let dirty = workspace.dirty_records().unwrap();
+    let head = workspace.workspace_event_head().unwrap();
+    assert!(
+        workspace
+            .change_setup("interrupted-conversion", &request)
+            .is_err()
+    );
+    assert!(workspace.workflow_setup().unwrap().ticket_types.is_empty());
+    for ticket in [first, second] {
+        let current = workspace.show_ticket(&ticket.reference).unwrap();
+        assert!(current.ticket_type.is_none());
+        assert_eq!(current.tags, ["bug"]);
+    }
+    assert_eq!(workspace.dirty_records().unwrap(), dirty);
+    assert_eq!(workspace.workspace_event_head().unwrap(), head);
 }

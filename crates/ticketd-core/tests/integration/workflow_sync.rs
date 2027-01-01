@@ -187,3 +187,65 @@ fn seeded_type_tag_story_has_one_visible_choice_and_keeps_each_clean_file() {
         }
     }
 }
+
+#[test]
+fn two_offline_conversions_choose_one_deterministic_live_alias() {
+    let mut devices = Devices::new(&["First conversion", "Second conversion", "Observes"]);
+    let first = &mut devices.workspaces[0];
+    first
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let ticket = first.create_ticket("Paper tray sticks").unwrap();
+    first.add_tag(&ticket.reference, "bug").unwrap();
+    let mut definitions: SetupRequest = serde_json::from_value(serde_json::json!({
+        "changes": [
+            {"kind": "save_type", "entries": {"name": "Defect"}},
+            {"kind": "save_type", "entries": {"name": "Repair"}}
+        ],
+        "basis": null
+    }))
+    .unwrap();
+    let preview = first.preview_setup(&definitions).unwrap();
+    definitions.basis = Some(preview.basis);
+    let SetupAnswer::Applied(types) = first.change_setup("two-types", &definitions).unwrap() else {
+        panic!("type setup should be applied");
+    };
+    let targets = types
+        .setup
+        .ticket_types
+        .into_iter()
+        .map(|kind| kind.id)
+        .collect::<Vec<_>>();
+    for peer in 0..3 {
+        devices.sync(peer);
+    }
+    let key = RemoteKey::new(RemoteKind::Ticket, &ticket.id);
+    let original = devices.desks.file(&key);
+    for (peer, target) in targets.iter().enumerate() {
+        let workspace = &mut devices.workspaces[peer];
+        let tag = workspace.ticket_tag_vocabulary().unwrap().tags.remove(0);
+        let mut request: SetupRequest = serde_json::from_value(serde_json::json!({
+            "changes": [{"kind":"take_tags","choices":[{
+                "tag_id":tag.id,
+                "decision":{"kind":"existing_type","type_id":target}
+            }]}],
+            "basis":null
+        }))
+        .unwrap();
+        request.basis = Some(workspace.preview_setup(&request).unwrap().basis);
+        assert!(matches!(
+            workspace.change_setup("competing-claim", &request).unwrap(),
+            SetupAnswer::Applied(_)
+        ));
+    }
+    for peer in [1, 0, 2, 1] {
+        devices.sync(peer);
+    }
+    let winner = targets.iter().min().unwrap();
+    for workspace in &devices.workspaces {
+        let row = workspace.show_ticket(&ticket.reference).unwrap();
+        assert_eq!(&row.ticket_type.unwrap().id, winner);
+        assert!(row.tags.is_empty());
+    }
+    assert_eq!(devices.desks.file(&key), original);
+}

@@ -11,14 +11,35 @@ use super::{StoredType, TicketType, TypeEntries, count, name_key, save_type, val
 use crate::{Error, events, tags, ticket_tag_groups};
 
 pub(super) fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
-    connection.execute_batch(
-        "ALTER TABLE tickets ADD COLUMN type_tag TEXT;
-         ALTER TABLE ticket_types ADD COLUMN took_tags TEXT NOT NULL DEFAULT '[]';
+    // A tag-derived and a native type can be created independently under the
+    // same original name. Their IDs are stable, so keep both definitions.
+    let legacy: bool =
+        connection.pragma_query_value(None, "legacy_alter_table", |row| row.get(0))?;
+    connection.pragma_update(None, "legacy_alter_table", true)?;
+    let schema = connection.execute_batch(
+        "CREATE TABLE ticket_types_with_aliases (
+             id TEXT NOT NULL PRIMARY KEY, key TEXT NOT NULL, name TEXT NOT NULL,
+             about TEXT NOT NULL DEFAULT '', icon TEXT NOT NULL DEFAULT '',
+             color TEXT NOT NULL DEFAULT 'neutral', position INTEGER NOT NULL DEFAULT 0,
+             description TEXT NOT NULL DEFAULT '', agent_id TEXT, instructions TEXT NOT NULL DEFAULT '',
+             trashed INTEGER NOT NULL DEFAULT 0, workflow_id TEXT,
+             took_tags TEXT NOT NULL DEFAULT '[]');
+         INSERT INTO ticket_types_with_aliases (
+             id, key, name, about, icon, color, position, description, agent_id,
+             instructions, trashed, workflow_id
+         ) SELECT id, key, name, about, icon, color, position, description, agent_id,
+             instructions, trashed, workflow_id FROM ticket_types;
+         DROP TABLE ticket_types;
+         ALTER TABLE ticket_types_with_aliases RENAME TO ticket_types;
+         ALTER TABLE tickets ADD COLUMN type_tag TEXT;
          CREATE INDEX tickets_type_tag ON tickets(type_tag) WHERE type_tag IS NOT NULL;
          CREATE TABLE kept_type_tags (
              tag_id TEXT PRIMARY KEY REFERENCES ticket_tag_definitions(id) ON DELETE CASCADE
-         );",
-    )?;
+         );"
+    );
+    connection.pragma_update(None, "legacy_alter_table", legacy)?;
+    schema?;
+    crate::sync::capture::capture_ticket_types(connection)?;
     crate::sync::capture::migrate_unchanged_tickets(connection)?;
     connection.execute_batch(
         "DROP TRIGGER workspace_event_ticket_type;
@@ -31,7 +52,40 @@ pub(super) fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
                  CASE (SELECT applying FROM sync_capture) WHEN 1 THEN 'workspace_sync' ELSE 'person' END;
          END;",
     )?;
+    if !crate::format::defer_fresh_triggers_active_on(connection)? {
+        adopt_waiting_aliases(connection)?;
+    }
     Ok(())
+}
+
+fn adopt_waiting_aliases(connection: &Connection) -> Result<(), Error> {
+    let pending = connection
+        .prepare_cached(
+            "SELECT COALESCE(f.wanted, f.content) FROM sync_files f
+          JOIN ticket_types t ON t.id = f.id
+         WHERE f.kind = 'ticket_type'
+           AND instr(COALESCE(f.wanted, f.content), char(10) || 'took_tags:') > 0",
+        )?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut affected = BTreeSet::new();
+    quietly(connection, || {
+        for bytes in pending {
+            let Ok(record) = crate::SyncRecord::parse(&bytes) else {
+                continue;
+            };
+            if let Some(crate::SyncValue::Set(names)) = record.fields.get("took_tags") {
+                connection
+                    .prepare_cached("UPDATE ticket_types SET took_tags = ?2 WHERE id = ?1")?
+                    .execute(params![record.id, serde_json::to_string(names)?])?;
+                affected.extend(names.iter().cloned());
+            }
+        }
+        for name in affected {
+            refresh_tag(connection, &name)?;
+        }
+        Ok(())
+    })
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -214,6 +268,7 @@ pub(super) fn plan(
     let mut affected = BTreeSet::new();
     let mut basis_members = Vec::new();
     let mut replacements = BTreeMap::new();
+    let has_types = types.values().any(|stored| !stored.trashed);
     let mut rows = Vec::new();
     let mut kept = Vec::new();
     for tag in candidates {
@@ -228,7 +283,7 @@ pub(super) fn plan(
             [id] => Some(TagConversionDecision::ExistingType {
                 type_id: (*id).clone(),
             }),
-            [] => Some(TagConversionDecision::NewType {
+            [] if !has_types => Some(TagConversionDecision::NewType {
                 name: title(&tag.name),
             }),
             _ => None,
@@ -269,6 +324,7 @@ pub(super) fn plan(
         return Err(validation("the Type tag group is not used on tickets"));
     }
     let ready = complete
+        && !all_tickets.is_empty()
         && rows.len() == selected.len()
         && !rows.is_empty()
         && rows
