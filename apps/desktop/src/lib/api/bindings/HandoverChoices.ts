@@ -2,6 +2,7 @@
 import type { HandoverChoice } from "./HandoverChoice";
 import type { HandoverHarness } from "./HandoverHarness";
 import type { HandoverParty } from "./HandoverParty";
+import type { HandoverStopFacts } from "./HandoverStopFacts";
 
 /**
  * Who the Chat is with now and who could take over.
@@ -22,4 +23,9 @@ running: boolean,
 /**
  * When the handoff can take place, the default first: `now`, `after_turn`, `stop`.
  */
-timings: Array<string>, restart_at?: string, };
+timings: Array<string>, restart_at?: string,
+/**
+ * What stopping now would end, while something runs. Edits and changes in services
+ * that were already made remain whatever is chosen.
+ */
+would_stop?: HandoverStopFacts, };

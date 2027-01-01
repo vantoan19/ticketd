@@ -4,10 +4,10 @@
 
 use rusqlite::{Connection, params};
 use ticketd_core::{
-    AgentChanges, AgentHarness, BeginHandover, BriefEdit, BriefKind, BriefOmission,
-    ChatObservation, ChatOwner, ChatSessionOrigin, ChatSubmissionIntent, ChatToolState,
-    ChatTurnState, ContinueHandover, HandoverBrief, HandoverTiming, HandoverTo, MemoryScope,
-    NewAgentMemory, NewChat, RunsWith, Workspace,
+    AgentChanges, AgentHarness, BackgroundTaskKind, BeginHandover, BriefEdit, BriefKind,
+    BriefOmission, ChatObservation, ChatOwner, ChatSessionOrigin, ChatSubmissionIntent,
+    ChatToolState, ChatTurnState, ContinueHandover, HandoverBrief, HandoverTiming, HandoverTo,
+    MemoryScope, NewAgentMemory, NewChat, RunsWith, Workspace,
 };
 
 struct Fixture {
@@ -587,6 +587,94 @@ fn a_large_attachment_is_named_and_not_copied() {
         .map(|section| section.body.len())
         .sum();
     assert!(sent < 2_000);
+}
+
+#[test]
+fn a_command_left_behind_by_a_stop_is_listed_as_it_was_run_and_can_be_removed() {
+    let mut f = fixture();
+    f.said("Start the server", "Starting.");
+    f.step(
+        "spawned",
+        r#"{"command":"npm run serve"}"#,
+        ChatToolState::Completed,
+    );
+    for (native, tool, command) in [
+        ("served", Some("spawned"), None),
+        ("watched", None, Some("tail -f server.log")),
+        ("built", None, Some("make assets")),
+    ] {
+        f.observe(vec![ChatObservation::BackgroundTaskStarted {
+            native_id: native.into(),
+            run_id: None,
+            kind: BackgroundTaskKind::Command,
+            owner: None,
+            tool_id: tool.map(Into::into),
+            turn_id: Some(format!("turn-{}", f.said)),
+            title: None,
+            command: command.map(Into::into),
+            output_file: None,
+        }]);
+    }
+    let database = f.database();
+    // Stopped, still running with its program lost, and one that ended with its exit.
+    for (native, state, exit) in [
+        ("served", "stopped", None),
+        ("watched", "lost", None),
+        ("built", "completed", Some(0)),
+    ] {
+        database
+            .execute(
+                "UPDATE chat_background_tasks SET state = ?2, exit_code = ?3 WHERE native_id = ?1",
+                rusqlite::params![native, state, exit],
+            )
+            .unwrap();
+    }
+    let handover = f.handover();
+
+    let brief = f.brief(&handover);
+
+    let unfinished: Vec<&str> = bodies(&brief)
+        .into_iter()
+        .filter(|body| body.contains("No result was recorded"))
+        .collect();
+    assert_eq!(
+        unfinished,
+        [
+            "`npm run serve`: No result was recorded. Check before running it again.",
+            "`tail -f server.log`: No result was recorded. Check before running it again.",
+        ]
+    );
+
+    let served = unfinished[0].to_owned();
+    let id = id_of(&brief, &served);
+    f.workspace
+        .edit_chat_handover_brief(&handover, &[BriefEdit::Remove { id }])
+        .unwrap();
+    let brief = f.brief(&handover);
+    assert!(!bodies(&brief).contains(&served.as_str()));
+    assert_eq!(omitted(&brief, BriefOmission::Removed), [served.as_str()]);
+
+    // As many commands as a list holds still leave room for a recorded result.
+    f.step(
+        "checked",
+        r#"{"command":"npm test","exitCode":0}"#,
+        ChatToolState::Completed,
+    );
+    for number in 0..10 {
+        f.observe(vec![ChatObservation::BackgroundTaskStarted {
+            native_id: format!("watch-{number}"),
+            run_id: None,
+            kind: BackgroundTaskKind::Command,
+            owner: None,
+            tool_id: None,
+            turn_id: Some(format!("turn-{}", f.said)),
+            title: None,
+            command: Some(format!("watch {number}")),
+            output_file: None,
+        }]);
+    }
+    let brief = f.brief(&handover);
+    assert!(bodies(&brief).iter().any(|body| body.contains("npm test")));
 }
 
 #[test]

@@ -1219,16 +1219,23 @@ impl Supervisor {
         }
         // Confirm process exit even when there is no native turn to interrupt.
         // The next message opens the session again.
-        self.sub_agents.stopping_for_person = Some(running);
-        let unconfirmed = self.stop_runtime(StopReason::Quit).await;
-        self.sub_agents.stopping_for_person = None;
-        match unconfirmed {
+        match self.close_for_person(running).await {
             Some(reason) => {
                 self.notice(format!("Stopping the harness was not confirmed: {reason}"));
                 Err(HostError::SubAgentNotStopped(reason))
             }
             None => Ok(()),
         }
+    }
+
+    /// Closes the harness because the person asked: what still runs is recorded as
+    /// stopped by them once the exit is confirmed. `running` is how many sub-agents the
+    /// Chat says were stopped, when no turn says it was.
+    pub(super) async fn close_for_person(&mut self, running: usize) -> Option<String> {
+        self.sub_agents.stopping_for_person = Some(running);
+        let unconfirmed = self.stop_runtime(StopReason::Quit).await;
+        self.sub_agents.stopping_for_person = None;
+        unconfirmed
     }
 
     /// Records a sub-agent's reasoning or files as the tool record that keeps it, owned by

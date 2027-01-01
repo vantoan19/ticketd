@@ -151,6 +151,15 @@ export function mockHandovers(host: HandoverHost) {
         running: host.turnRuns(chat),
         timings: host.turnRuns(chat) ? ["after_turn", "stop"] : ["now"],
         restart_at: chat.continue_at ?? undefined,
+        would_stop: host.turnRuns(chat)
+          ? {
+              turn: true,
+              sub_agents: 0,
+              background_tasks: 0,
+              advice: 0,
+              stay_running: 0,
+            }
+          : undefined,
       });
     },
     async beginHandover(input: BeginHandover) {
@@ -302,7 +311,10 @@ export function mockHandovers(host: HandoverHost) {
       const state = host.chat(chatId).handover;
       if (!state)
         throw new ChatError("stale", "That handoff is no longer open.");
-      const left = state.outstanding.filter((work) => work.id !== workId);
+      const left =
+        workId === "all"
+          ? []
+          : state.outstanding.filter((work) => work.id !== workId);
       host.set(chatId, { ...state, outstanding: left });
       return handoverCheckSchema.parse({ outstanding: left });
     },

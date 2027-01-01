@@ -727,6 +727,14 @@ impl Supervisor {
                             };
                             let _ = reply.send(result);
                         }
+                        Command::StopForHandover(reply) => {
+                            let result = if self.shutting_down {
+                                Err(HostError::Quitting)
+                            } else {
+                                Box::pin(self.stop_for_handover()).await
+                            };
+                            let _ = reply.send(result);
+                        }
                         Command::StopOrdinary(reply) => {
                             let result = if self.shutting_down {
                                 Err(HostError::Quitting)

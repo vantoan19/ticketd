@@ -82,15 +82,16 @@ fn a_chat_that_runs_is_handed_off_after_its_turn_never_now() {
         None
     );
 
-    for (timing, why) in [
-        (HandoverTiming::Now, "running"),
-        (HandoverTiming::Stop, "yet"),
-    ] {
-        let request = request(&f, "no", timing);
-        let refused = f.workspace.begin_chat_handover(&request).unwrap_err();
-        assert!(refused.to_string().contains(why), "{refused}");
-    }
+    let now = request(&f, "no", HandoverTiming::Now);
+    let refused = f.workspace.begin_chat_handover(&now).unwrap_err();
+    assert!(refused.to_string().contains("running"), "{refused}");
     assert_eq!(f.workspace.open_chat_handover(&f.chat).unwrap(), None);
+
+    // Stop and review holds first; the Chat host then stops the work.
+    let stop = request(&f, "stop", HandoverTiming::Stop);
+    let id = f.workspace.begin_chat_handover(&stop).unwrap().id;
+    assert_eq!(f.phase(&id), HandoverPhase::Waiting);
+    f.workspace.cancel_chat_handover(&id).unwrap();
 
     let id = waiting(&mut f, "after");
     assert_eq!(f.phase(&id), HandoverPhase::Waiting);

@@ -61,6 +61,18 @@ export const handoverChoicesSchema = z.object({
   /** When the handoff can take place, the default first. */
   timings: z.array(z.enum(["now", "after_turn", "stop"])),
   restart_at: z.string().optional(),
+  /** What stopping now would end. Edits and outside changes already made remain. */
+  would_stop: z
+    .object({
+      turn: z.boolean(),
+      sub_agents: z.number().int().nonnegative(),
+      background_tasks: z.number().int().nonnegative(),
+      /** Questions to other Agents that are not answered yet. */
+      advice: z.number().int().nonnegative(),
+      /** Sub-agents and tasks that only stopping everything ends. */
+      stay_running: z.number().int().nonnegative(),
+    })
+    .optional(),
 });
 
 export type HandoverChoices = ValidatedWire<

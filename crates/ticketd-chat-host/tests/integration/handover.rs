@@ -9,6 +9,8 @@ use std::time::Duration;
 mod after_turn;
 mod r#continue;
 mod release;
+mod stop;
+mod stop_program;
 mod switch;
 
 use crate::settle::settle;

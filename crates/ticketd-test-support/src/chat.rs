@@ -84,6 +84,8 @@ struct State {
     child_interrupt_holds: VecDeque<oneshot::Receiver<()>>,
     stop_task_holds: VecDeque<oneshot::Receiver<()>>,
     close_outcome: CloseOutcome,
+    /// What each opened session runs as a real program, if any.
+    program: Option<ProgramSpec>,
     close_holds: VecDeque<oneshot::Receiver<()>>,
     /// What the next live program still reports while it closes.
     closing_reports: Vec<EventKind>,
@@ -98,6 +100,27 @@ struct State {
     /// Whether the harness answers a new turn with its identity. Claude Code does not:
     /// it takes the input and names the turn only when it starts processing it.
     acknowledges_new_turn: bool,
+}
+
+/// A real program: its executable, arguments and extra environment.
+#[derive(Debug, Clone)]
+struct ProgramSpec {
+    executable: std::path::PathBuf,
+    arguments: Vec<String>,
+    environment: Vec<(String, std::ffi::OsString)>,
+}
+
+impl ProgramSpec {
+    fn command(&self) -> std::process::Command {
+        let mut command = std::process::Command::new(&self.executable);
+        command
+            .args(&self.arguments)
+            .envs(self.environment.iter().map(|(name, value)| (name, value)))
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        command
+    }
 }
 
 #[derive(Debug)]
@@ -164,6 +187,7 @@ impl FakeAdapter {
                 child_interrupt_holds: VecDeque::new(),
                 stop_task_holds: VecDeque::new(),
                 close_outcome: CloseOutcome::Confirmed { exit_code: Some(0) },
+                program: None,
                 close_holds: VecDeque::new(),
                 closing_reports: Vec::new(),
                 opens: Vec::new(),
@@ -351,6 +375,21 @@ impl FakeAdapter {
 
     pub fn script_interrupt(&self, outcome: InterruptOutcome) {
         self.state().interrupt_outcomes.push_back(outcome);
+    }
+
+    /// Every session opened from now runs this real program, which a close ends
+    /// with everything it started, as a Harness's runtime does.
+    pub fn run_program_on_open(
+        &self,
+        executable: std::path::PathBuf,
+        arguments: Vec<String>,
+        environment: Vec<(String, std::ffi::OsString)>,
+    ) {
+        self.state().program = Some(ProgramSpec {
+            executable,
+            arguments,
+            environment,
+        });
     }
 
     pub fn set_close_outcome(&self, outcome: CloseOutcome) {
@@ -586,7 +625,14 @@ impl HarnessAdapter for FakeAdapter {
     /// Opening replaces any live runtime, whose stream then ends.
     async fn open(&self, request: OpenRequest) -> Result<OpenedRuntime, Problem> {
         // A real program is marked as it is spawned, before the open is answered.
-        let program = ticketd_chat_host::test_hooks::mark_opening_program();
+        let spec = self.state().program.clone();
+        let process = spec
+            .as_ref()
+            .and_then(|spec| ticketd_chat_host::test_hooks::start_program(spec.command()).ok());
+        let program = match spec {
+            Some(_) => None,
+            None => ticketd_chat_host::test_hooks::mark_opening_program(),
+        };
         let hold = self.state().open_holds.pop_front();
         self.open_attempts.send_modify(|seen| *seen += 1);
         if let Some(hold) = hold {
@@ -627,6 +673,7 @@ impl HarnessAdapter for FakeAdapter {
                 generation,
                 fake: self.clone(),
                 program: Mutex::new(program),
+                process: Mutex::new(process),
             }),
             events,
             capabilities: state.capabilities.clone(),
@@ -640,6 +687,7 @@ struct FakeRuntime {
     fake: FakeAdapter,
     /// The mark a real program would leave, until a close confirms its exit.
     program: Mutex<Option<ticketd_core::ProgramMark>>,
+    process: Mutex<Option<ticketd_chat_host::test_hooks::FakeProgram>>,
 }
 
 impl Drop for FakeRuntime {
@@ -917,6 +965,21 @@ impl HarnessRuntime for FakeRuntime {
                 .take()
         {
             mark.confirm_exit();
+        }
+        let process = matches!(outcome, CloseOutcome::Confirmed { .. })
+            .then(|| {
+                self.process
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take()
+            })
+            .flatten();
+        if let Some(process) = process
+            && let Err(cause) = process.end().await
+        {
+            return CloseOutcome::Unconfirmed {
+                reason: cause.to_string(),
+            };
         }
         outcome
     }

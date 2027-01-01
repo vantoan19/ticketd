@@ -577,17 +577,23 @@ impl Chat<'_> {
         if self.private {
             return Ok(Vec::new());
         }
-        let mut records = Vec::new();
+        // A command run again replaces what it did before, and one that went to the
+        // background is named by its task, not again by the Step that started it.
+        let mut seen = HashSet::new();
+        let mut records = self.unended_background_commands(&mut seen)?;
         let mut statement = self.connection.prepare_cached(
-            "SELECT id, position, turn_id, state, input, COALESCE(started_at, '') FROM chat_tools
-             WHERE chat_id = ?1 AND position > ?2 AND sub_agent_id IS NULL
-             ORDER BY position DESC LIMIT ?3",
+            "SELECT s.id, s.position, s.turn_id, s.state, s.input, COALESCE(s.started_at, ''),
+                    EXISTS (SELECT 1 FROM chat_turns t
+                            WHERE t.id = s.turn_id AND t.state = 'interrupted')
+             FROM chat_tools s
+             WHERE s.chat_id = ?1 AND s.position > ?2 AND s.sub_agent_id IS NULL
+             ORDER BY s.position DESC LIMIT ?3",
         )?;
         let mut rows = statement.query(params![self.id, self.fresh, STEPS_READ])?;
-        // A command run again replaces what it did before.
-        let mut seen = HashSet::new();
+        // The Steps have their own room, so commands left running never hide a result.
+        let named = records.len();
         while let Some(row) = rows.next()? {
-            if records.len() == RECORDS {
+            if records.len() - named == RECORDS {
                 break;
             }
             let state: String = row.get(3)?;
@@ -599,7 +605,11 @@ impl Chat<'_> {
                 continue;
             }
             let shown = shown_command(&command);
-            let unended = exit.is_none() && matches!(state.as_str(), "running" | "unknown");
+            // A Harness may call a command it was stopped in failed, without an exit.
+            let stopped: bool = row.get(6)?;
+            let unended = exit.is_none()
+                && (matches!(state.as_str(), "running" | "unknown")
+                    || stopped && state == "failed" && !runs_tests(&command));
             let (kind, title, body, caution) = if unended {
                 (
                     BriefKind::Effect,
@@ -657,6 +667,33 @@ impl Chat<'_> {
         for call in calls {
             records.push(call?);
         }
+        // Asked for, and nobody answered before the request was withdrawn.
+        let mut statement = self.connection.prepare_cached(
+            "SELECT c.id, c.connector, c.tool, c.target, c.turn_id, c.started_at
+             FROM connector_calls c
+             JOIN chat_interactions a ON a.id = 'connector-approval:' || c.id
+                 AND a.chat_id = c.chat_id AND a.state = 'expired'
+             WHERE c.chat_id = ?1 AND c.kind <> 'read' AND c.state = 'not_made'
+                 AND c.sent_at IS NULL
+             ORDER BY c.started_at DESC LIMIT ?2",
+        )?;
+        let calls = statement.query_map(params![self.id, RECORDS as i64], |row| {
+            let (id, connector, tool, target): (String, String, String, String) =
+                (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
+            Ok(Excerpt::new(
+                format!("call:{id}"),
+                BriefKind::Effect,
+                "Change not approved",
+                format!(
+                    "A change in {connector} ({tool}: {target}) was never approved, so it \
+                     was not sent."
+                ),
+            )
+            .at(row.get(5)?, i64::MAX, BriefSource::Turn(row.get(4)?)))
+        })?;
+        for call in calls {
+            records.push(call?);
+        }
         let mut statement = self.connection.prepare_cached(
             "SELECT id, adviser_name, lead_turn_id, created_at FROM advice_requests
              WHERE lead_chat_id = ?1 AND state = 'cancelled' ORDER BY rowid DESC LIMIT ?2",
@@ -685,6 +722,51 @@ impl Chat<'_> {
             });
         }
         records.sort_by(|a, b| a.section.at.cmp(&b.section.at));
+        Ok(records)
+    }
+}
+
+impl Chat<'_> {
+    /// Commands that went to the background and have no exit: still marked running,
+    /// stopped, or lost with their program. Not every Harness reports an exit for one
+    /// that completed, so a completed one is not listed.
+    fn unended_background_commands(
+        &self,
+        seen: &mut HashSet<String>,
+    ) -> Result<Vec<Excerpt>, Error> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT k.id, k.position, k.turn_id, k.started_at,
+                    COALESCE(k.command,
+                        CASE WHEN json_valid(s.input) THEN json_extract(s.input, '$.command') END,
+                        k.title)
+             FROM chat_background_tasks k LEFT JOIN chat_tools s ON s.id = k.tool_id
+             WHERE k.chat_id = ?1 AND k.position > ?2 AND k.kind = 'command'
+                 AND k.exit_code IS NULL AND k.state IN ('running', 'stopped', 'lost')
+             ORDER BY k.position DESC LIMIT ?3",
+        )?;
+        let mut rows = statement.query(params![self.id, self.fresh, RECORDS as i64])?;
+        let mut records = Vec::new();
+        while let Some(row) = rows.next()? {
+            let Some(command) = row.get::<_, Option<String>>(4)? else {
+                continue;
+            };
+            let shown = shown_command(&command);
+            if !seen.insert(command) {
+                continue;
+            }
+            let id: String = row.get(0)?;
+            let mut excerpt = Excerpt::new(
+                format!("task:{id}"),
+                BriefKind::Effect,
+                "Unfinished command",
+                format!("`{shown}`: No result was recorded. Check before running it again."),
+            );
+            excerpt.section.at = row.get(3)?;
+            excerpt.section.source = row.get::<_, Option<String>>(2)?.map(BriefSource::Turn);
+            excerpt.section.caution = true;
+            excerpt.position = row.get(1)?;
+            records.push(excerpt);
+        }
         Ok(records)
     }
 }

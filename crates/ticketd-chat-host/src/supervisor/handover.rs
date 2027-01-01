@@ -7,7 +7,7 @@ use std::sync::Arc;
 use ticketd_core::{ChatReleaseRecords, ChatSessionOrigin, Error, HandoverPhase, HandoverTarget};
 use tokio::time::{Instant, timeout};
 
-use super::background_tasks::task_label;
+use super::background_tasks::{TaskStop, ask_task_stops, task_label};
 use super::{
     Command, DispatchProgress, Done, INTERRUPT_TIMEOUT, QUEUE_READ_RETRY, Reply, StopState,
     Supervisor,
@@ -21,6 +21,9 @@ use crate::{
 };
 
 mod recovery;
+
+/// The work ID that stands for all of it: the program is closed with whatever runs.
+const STOP_EVERYTHING: &str = "all";
 
 /// The host asks a fresh supervisor to open the destination and give it the message.
 pub(crate) struct OpeningRequest {
@@ -106,6 +109,9 @@ pub(super) struct Watch {
     /// during it is not about outgoing work. It outlives `opening`; a later handover
     /// of the same Chat has another ID.
     opens_for: Option<String>,
+    /// The Turn was asked to stop by itself or for the handover: its end says nothing
+    /// about the sub-agents that run beside it, which end when the Harness says so.
+    pub(super) leaves_helpers: bool,
     /// How much was saved, and whether the Chat was quiet, when last compared.
     seen: Option<(u64, bool)>,
 }
@@ -328,6 +334,7 @@ impl Supervisor {
             generation,
             expected_turn: active.native.clone(),
         };
+        self.handover.leaves_helpers = true;
         self.stop = Some(StopState::Requested);
         self.stop_deadline = Some(Instant::now() + INTERRUPT_TIMEOUT);
         tokio::spawn(async move {
@@ -341,12 +348,112 @@ impl Supervisor {
         });
     }
 
+    /// The handover's own Stop: asks the Harness to end the Turn, and each sub-agent
+    /// and background task it can stop by itself. It closes nothing, so what can only
+    /// end with the program stays listed until the person stops everything.
+    pub(super) async fn stop_for_handover(&mut self) -> Result<(), HostError> {
+        self.processed_stop_epoch = self.lifecycle.advice_stops().epoch(&self.chat_id);
+        self.expire_part_questions();
+        self.continue_state.cancel();
+        self.clear_continue_at_if_set().await;
+        self.fence_queue_dispatch();
+        // Nothing is to be told to the main agent after a Stop.
+        self.sub_agents.drop_finished();
+        if let Some(dispatch) = self.dispatching.as_mut() {
+            dispatch.finished.clear();
+        }
+        // Where the Harness can stop sub-agents, its Stop of the Turn ends them with it,
+        // as the person's own Stop does. Where it can't, they run on and stay named.
+        self.handover.leaves_helpers = !self.stops_alone(OutstandingKind::SubAgent);
+        if self.active.is_some() {
+            self.interrupt();
+        } else if self.unconfirmed_start.is_some()
+            || self.dispatching.as_ref().is_some_and(|d| d.starts_turn)
+        {
+            self.stop_when_turn_known = true;
+            self.stop = Some(StopState::Requested);
+            self.stop_deadline = Some(Instant::now() + INTERRUPT_TIMEOUT);
+        } else {
+            self.stop_helpers_at_rest().await;
+        }
+        self.views.invalidate_live();
+        Ok(())
+    }
+
+    /// With no Turn to stop, each sub-agent and task is asked by itself. One that
+    /// refuses is still named, and one that ended is gone by itself.
+    async fn stop_helpers_at_rest(&mut self) {
+        if self.stops_alone(OutstandingKind::SubAgent) {
+            let sub_agents: Vec<String> = self
+                .sub_agents
+                .running_titles()
+                .map(|(native, _)| native.to_owned())
+                .collect();
+            for native in sub_agents {
+                let _ = self.stop_sub_agent(&native).await;
+            }
+        }
+        let Some(runtime) = &self.runtime else {
+            return;
+        };
+        let (handle, generation, done) = (
+            runtime.handle.clone(),
+            runtime.generation,
+            self.done.clone(),
+        );
+        // The ones this Harness can stop; their ends arrive as events.
+        let tasks = self.stop_requests_for(None, TaskStop::Person);
+        tokio::spawn(async move {
+            ask_task_stops(&handle, generation, &done, tasks).await;
+        });
+    }
+
+    /// Whether this Chat's Harness can stop one of these without closing.
+    fn stops_alone(&self, kind: OutstandingKind) -> bool {
+        self.adapter.as_ref().is_some_and(|adapter| {
+            let harness = adapter.harness();
+            match kind {
+                OutstandingKind::SubAgent => harness.sub_agents.stop,
+                OutstandingKind::BackgroundTask => harness.background_tasks.stop,
+                _ => false,
+            }
+        })
+    }
+
+    /// The person's choice to close the program although something still runs. Release
+    /// then asks for the same proof of its exit as ever.
+    async fn stop_everything(&mut self) -> Result<(), HostError> {
+        let chat = self.chat_id.clone();
+        let waiting = self
+            .read_workspace_command(move |core| core.open_chat_handover(&chat))
+            .await?
+            .is_some_and(|handover| handover.phase == HandoverPhase::Waiting);
+        // Later the program is the destination's, or there is none.
+        if !waiting || self.runtime.is_none() {
+            return Ok(());
+        }
+        let running = if self.active.is_none() {
+            self.sub_agents.running_titles().count()
+        } else {
+            0
+        };
+        self.preserve_model_and_effort_for_reopen();
+        // Nothing is recorded as ended before the exit is confirmed.
+        self.handover.leaves_helpers = true;
+        // An unconfirmed exit keeps the program listed.
+        let _ = self.close_for_person(running).await;
+        self.handover.leaves_helpers = false;
+        Ok(())
+    }
+
     pub(super) async fn stop_handover_work(&mut self, work_id: &str) -> Result<Release, HostError> {
         if !self.held() {
             return Err(Error::Chat("This Chat has no pending handoff.".to_owned()).into());
         }
         let listed = self.outstanding_work(false).await?;
-        if let Some(work) = listed.outstanding.iter().find(|work| work.id == work_id) {
+        if work_id == STOP_EVERYTHING {
+            self.stop_everything().await?;
+        } else if let Some(work) = listed.outstanding.iter().find(|work| work.id == work_id) {
             if !work.stoppable {
                 return Err(Error::Chat(
                     "This cannot be stopped on its own. Wait for it to end.".to_owned(),
@@ -560,9 +667,8 @@ impl Supervisor {
             ));
         }
 
-        let harness = self.adapter.as_ref().map(|adapter| adapter.harness());
-        let stops_sub_agents = harness.is_some_and(|harness| harness.sub_agents.stop);
-        let stops_tasks = harness.is_some_and(|harness| harness.background_tasks.stop);
+        let stops_sub_agents = self.stops_alone(OutstandingKind::SubAgent);
+        let stops_tasks = self.stops_alone(OutstandingKind::BackgroundTask);
         let sub_agent = |id: &str, title: &str| OutstandingWork {
             stoppable: stops_sub_agents,
             stopping,
@@ -577,7 +683,11 @@ impl Supervisor {
             }
         }
         if self.has_pending_sub_agent_start() {
-            found.push(sub_agent("starting", "A sub-agent that is starting"));
+            // It has no ID yet to be asked by.
+            found.push(OutstandingWork {
+                stoppable: false,
+                ..sub_agent("starting", "A sub-agent that is starting")
+            });
         }
 
         let task = |id: &str, title: String| OutstandingWork {

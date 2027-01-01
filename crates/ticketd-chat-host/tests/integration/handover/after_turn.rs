@@ -26,7 +26,7 @@ impl Fixture {
         self.core().chat_outgoing_end(&self.chat).unwrap()
     }
 
-    fn interrupts(&self) -> usize {
+    pub(super) fn interrupts(&self) -> usize {
         self.fake
             .written()
             .iter()
@@ -34,7 +34,7 @@ impl Fixture {
             .count()
     }
 
-    fn task_stops(&self) -> usize {
+    pub(super) fn task_stops(&self) -> usize {
         self.fake
             .written()
             .iter()

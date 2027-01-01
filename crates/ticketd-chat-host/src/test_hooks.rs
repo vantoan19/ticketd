@@ -78,3 +78,28 @@ pub(crate) fn warm_opener(path: &std::path::Path) -> crate::WorkspaceOpener {
 pub fn mark_opening_program() -> Option<ticketd_core::ProgramMark> {
     crate::stdio::opening_chat_marks()?.reserve().ok()
 }
+
+/// A real program standing in for a Harness's: started in a process group or Job of
+/// its own and marked for the Chat, as an adapter starts one.
+pub struct FakeProgram(crate::stdio::Process);
+
+/// Call it during `open`.
+pub fn start_program(command: std::process::Command) -> std::io::Result<FakeProgram> {
+    let marks = crate::stdio::opening_chat_marks();
+    crate::stdio::Process::spawn(command.into(), None, marks.as_ref()).map(FakeProgram)
+}
+
+impl FakeProgram {
+    /// Ends it and everything it started, and confirms that they are gone.
+    pub async fn end(mut self) -> std::io::Result<()> {
+        use crate::stdio::ChildProcess as _;
+        self.0.kill().await;
+        self.0.wait().await.map(drop)
+    }
+}
+
+impl std::fmt::Debug for FakeProgram {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("FakeProgram")
+    }
+}

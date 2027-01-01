@@ -758,13 +758,8 @@ impl Workspace {
                         "Something is still running in this Chat. Hand off after this Turn.",
                     ));
                 }
-                HandoverTiming::Stop => {
-                    return Err(invalid(
-                        "Stopping and handing off in one step is not available yet. Stop the \
-                         Turn, or hand off after it.",
-                    ));
-                }
-                HandoverTiming::Now | HandoverTiming::AfterTurn => {}
+                // The Chat host stops the work once this hold is saved.
+                HandoverTiming::Now | HandoverTiming::AfterTurn | HandoverTiming::Stop => {}
             }
 
             let participant = addressing::participant(connection, chat_id)?;

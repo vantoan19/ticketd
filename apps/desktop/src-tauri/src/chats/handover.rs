@@ -9,9 +9,9 @@ use ticketd_chat_host::{
 };
 use ticketd_core::harnesses::{PermissionChoice, descriptor};
 use ticketd_core::{
-    Agent, BeginHandover, ChatAttachment, CodexAccount, ContinueHandover, HandoverBlockerCode,
-    HandoverDraft, HandoverPhase, HandoverReview, HandoverTiming, HandoverTo, PartVersion,
-    Workspace,
+    AdviceState, Agent, BeginHandover, ChatAttachment, CodexAccount, ContinueHandover,
+    HandoverBlockerCode, HandoverDraft, HandoverPhase, HandoverReview, HandoverTiming, HandoverTo,
+    PartVersion, Workspace,
 };
 use uuid::Uuid;
 
@@ -47,6 +47,24 @@ pub struct HandoverChoices {
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restart_at: Option<String>,
+    /// What stopping now would end, while something runs. Edits and changes in services
+    /// that were already made remain whatever is chosen.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub would_stop: Option<HandoverStopFacts>,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Serialize)]
+pub struct HandoverStopFacts {
+    pub turn: bool,
+    pub sub_agents: usize,
+    pub background_tasks: usize,
+    /// Questions asked of other Agents that are not answered yet.
+    pub advice: usize,
+    /// Of the sub-agents and background tasks, those this Harness cannot stop by
+    /// themselves. Only stopping everything ends them.
+    pub stay_running: usize,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -416,6 +434,11 @@ fn choices(
             usage: known.usage(),
         });
     }
+    let would_stop = if running {
+        Some(stop_facts(workspace, chat_id, &chat.harness)?)
+    } else {
+        None
+    };
     Ok(HandoverChoices {
         from,
         agents,
@@ -428,6 +451,33 @@ fn choices(
             vec![HandoverTiming::Now]
         },
         restart_at: chat.continue_at,
+        would_stop,
+    })
+}
+
+fn stop_facts(workspace: &Workspace, chat_id: &str, harness: &str) -> Outcome<HandoverStopFacts> {
+    let records = workspace.chat_release_records(chat_id)?;
+    let harness = descriptor(harness);
+    let sub_agents = records.sub_agents.len();
+    let background_tasks = records.background_tasks.len();
+    let staying = |stops: bool, count: usize| if stops { 0 } else { count };
+    let advice = workspace
+        .advice_asked_in(chat_id)?
+        .iter()
+        .filter(|advice| matches!(advice.state, AdviceState::Waiting | AdviceState::Asking))
+        .count();
+    Ok(HandoverStopFacts {
+        turn: records.active_turn.is_some(),
+        sub_agents,
+        background_tasks,
+        advice,
+        stay_running: staying(
+            harness.is_some_and(|harness| harness.sub_agents.stop),
+            sub_agents,
+        ) + staying(
+            harness.is_some_and(|harness| harness.background_tasks.stop),
+            background_tasks,
+        ),
     })
 }
 

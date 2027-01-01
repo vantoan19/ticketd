@@ -224,6 +224,9 @@ pub(crate) enum Command {
     HandoverChanged(Reply<()>),
     /// Proves the held Chat's work has ended, closing its program once it can.
     Release(Reply<crate::Release>),
+    /// The Stop a handover begins with. Not the person's separate Stop, so it does not
+    /// cancel the handover.
+    StopForHandover(Reply<()>),
     /// Stops one thing a held Chat has not finished, and answers with what is left.
     StopHandoverWork {
         work_id: String,
@@ -676,7 +679,10 @@ impl CommandSender {
     async fn deliver(&self, command: Command) -> Result<(), Box<Command>> {
         // Stamp before waiting for space, so newer Stop also fences old blocked senders.
         let refused = match command {
-            Command::Stop(_) | Command::StopOrdinary(_) | Command::Shutdown(..) => {
+            Command::Stop(_)
+            | Command::StopOrdinary(_)
+            | Command::StopForHandover(_)
+            | Command::Shutdown(..) => {
                 let stop_epoch = self.stop_epoch.fetch_add(1, Ordering::Relaxed) + 1;
                 self.control
                     .send(RoutedCommand {
@@ -1422,7 +1428,7 @@ impl Supervisor {
         } = routed;
         if matches!(command, Command::Shutdown(..))
             || !self.shutting_down
-                && (matches!(command, Command::Stop(_))
+                && (matches!(command, Command::Stop(_) | Command::StopForHandover(_))
                     || self.unattended.is_none() && matches!(command, Command::StopOrdinary(_)))
         {
             self.accepted_stop_epoch = self.accepted_stop_epoch.max(stop_epoch);
@@ -1470,7 +1476,7 @@ impl Supervisor {
                 let _ = reply.send(Ok(()));
                 None
             }
-            Command::Stop(reply) => {
+            Command::Stop(reply) | Command::StopForHandover(reply) => {
                 let _ = reply.send(Ok(()));
                 None
             }
@@ -1493,6 +1499,7 @@ impl Supervisor {
             | Command::AskConnectorApproval { .. }
             | Command::StopSubAgent { .. }
             | Command::StopBackgroundTask { .. }
+            | Command::StopForHandover(_)
             | Command::StopHandoverWork { .. }
             | Command::SendSubAgent { .. }
             | Command::PrepareQueueEdit { .. }
@@ -1666,6 +1673,13 @@ impl Supervisor {
                     self.stop_requested(false).await.map(|()| true)
                 };
                 let _ = reply.send(stopped);
+            }
+            Command::StopForHandover(reply) => {
+                let _ = reply.send(if self.shutting_down {
+                    Err(HostError::Quitting)
+                } else {
+                    self.stop_for_handover().await
+                });
             }
             Command::StopInput { message_id, reply } => {
                 let _ = reply.send(self.stop_input(message_id).await);
@@ -2847,6 +2861,7 @@ impl Supervisor {
     /// later wake or message would be dispatched, and the Chat would read as working.
     fn request_stop(&mut self, pause_queue: bool) -> Result<(), HostError> {
         self.end_opening(STOPPED_BEFORE_SENT);
+        self.handover.leaves_helpers = false;
         self.fence_queue_dispatch();
         let paused = if pause_queue {
             self.stage_stop_pause()
@@ -6108,7 +6123,8 @@ impl Supervisor {
                     self.sub_agents.keep_background();
                     // Takeover also shows Stop in the dock. Its remaining background
                     // sub-agents are attributed to ticketd once closing is confirmed.
-                    if stopped && self.shut_down_for != Some(StopReason::TakenOver) {
+                    let alone = std::mem::take(&mut self.handover.leaves_helpers);
+                    if stopped && !alone && self.shut_down_for != Some(StopReason::TakenOver) {
                         self.end_sub_agents_stopped(&mut Vec::new(), None);
                     }
                     self.chat_admission = None;

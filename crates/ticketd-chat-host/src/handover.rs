@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use ticketd_core::{
     BeginHandover, ChatHandover, ContinueHandover, Error, HandoverPhase, HandoverTarget,
-    HandoverTo, Workspace,
+    HandoverTiming, HandoverTo, Workspace,
 };
 use tokio::sync::mpsc;
 
@@ -207,6 +207,12 @@ impl ChatHost {
                 .await;
             host.sync_hold(&chat).await;
             host.tell_supervisor(&chat).await;
+            if let Ok(saved) = &saved
+                && saved.timing == HandoverTiming::Stop
+                && saved.phase == HandoverPhase::Waiting
+            {
+                host.stop_to_hand_over(&chat).await;
+            }
             // The row is answered at once; its first step follows.
             host.start_handover_loop();
             host.inner_lifecycle().handovers.look_at(&chat);
@@ -214,6 +220,16 @@ impl ChatHost {
         })
         .await
         .map_err(|_| HostError::Quitting)?
+    }
+
+    /// Stop and review: what the person's Stop does, advisers and withdrawn questions
+    /// included, without closing a program that has more to end. What it could not
+    /// stop is what the handover then waits for.
+    async fn stop_to_hand_over(&self, chat_id: &str) {
+        let stop = self.ask(chat_id, Command::StopForHandover);
+        if self.stop_with_advisers(chat_id, stop).await.is_err() {
+            tracing::warn!("a handoff could not stop everything it asked to");
+        }
     }
 
     /// Asks whether the held Chat's program and everything it started have ended, and

@@ -161,6 +161,7 @@ fn a_running_chat_offers_after_the_turn_first_and_keeps_its_queue() {
         (offered.running, offered.timings),
         (false, vec![HandoverTiming::Now])
     );
+    assert!(offered.would_stop.is_none());
 
     f.workspace
         .record_chat_observations(
@@ -189,6 +190,18 @@ fn a_running_chat_offers_after_the_turn_first_and_keeps_its_queue() {
         )
     );
     assert!(offered.agents.iter().any(|choice| choice.blocker.is_none()));
+    // Said before anything happens, so the person knows what stopping would end.
+    let stops = offered.would_stop.unwrap();
+    assert_eq!(
+        (
+            stops.turn,
+            stops.sub_agents,
+            stops.background_tasks,
+            stops.advice,
+            stops.stay_running
+        ),
+        (true, 0, 0, 0, 0)
+    );
 }
 
 #[test]

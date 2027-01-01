@@ -58,7 +58,7 @@ impl Fixture {
     }
 
     /// Opens a change on the running Turn, waiting for approval.
-    fn open_change(&self) -> NewChange {
+    pub(super) fn open_change(&self) -> NewChange {
         let mut core = self.core();
         let tool = ReviewedConnectorTool::new(
             DEVELOPMENT_CONNECTOR,
@@ -93,6 +93,18 @@ impl Fixture {
         };
         core.open_connector_change(&change, false, || true).unwrap();
         change
+    }
+
+    /// As if the approved change had left for the service.
+    pub(super) fn mark_sending(&self, change: &NewChange) {
+        rusqlite::Connection::open(&self.path)
+            .unwrap()
+            .execute(
+                "UPDATE connector_calls SET state = 'sending', sent_at = '2027-01-01T00:00:00Z'
+                 WHERE id = ?1",
+                [change.id.to_string()],
+            )
+            .unwrap();
     }
 
     fn change_state(&self, change: &NewChange) -> String {
@@ -377,6 +389,17 @@ async fn a_change_waiting_for_approval_is_closed_as_not_sent() {
 
     assert!(asked.await.unwrap().is_err());
     assert_eq!(f.change_state(&change), "not_made");
+    // The review says so, for the next Agent to ask again.
+    let id = f.core().open_chat_handover(&f.chat).unwrap().unwrap().id;
+    let brief = f.core().chat_handover_brief(&id).unwrap();
+    assert!(
+        brief
+            .sections
+            .iter()
+            .any(|section| section.body.contains("never approved")),
+        "{:?}",
+        brief.sections
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -384,14 +407,7 @@ async fn a_change_being_sent_is_outstanding_until_it_settles() {
     let f = Fixture::new(FakeAdapter::codex());
     f.send("first").await;
     let change = f.open_change();
-    rusqlite::Connection::open(&f.path)
-        .unwrap()
-        .execute(
-            "UPDATE connector_calls SET state = 'sending', sent_at = '2027-01-01T00:00:00Z'
-             WHERE id = ?1",
-            [change.id.to_string()],
-        )
-        .unwrap();
+    f.mark_sending(&change);
     f.end_turn().await;
     f.begin().await;
 
