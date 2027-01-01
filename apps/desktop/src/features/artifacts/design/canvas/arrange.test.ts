@@ -79,7 +79,8 @@ describe("the arrangement of a Design's screens", () => {
       ["declined", 0, 1000],
       ["empty", 0, 2000],
     ]);
-    expect(laid.titles).toEqual([
+    // Each is also told its room, which is another test's matter.
+    expect(laid.titles).toMatchObject([
       { id: "buy", title: "buy", x: 0, y: -20 },
       { id: "fail", title: "fail", x: 0, y: 980 },
       { id: "", title: "Other", x: 0, y: 1980 },
