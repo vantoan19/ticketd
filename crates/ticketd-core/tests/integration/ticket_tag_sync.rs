@@ -156,7 +156,15 @@ fn reconcile_historical_choice(displaced: bool) {
         );
         assert!(!encoded.fields.contains_key("tags"));
 
+        let ticket_type = SyncValue::Text("00000000-0000-4000-8000-000000000001".into());
         if let Some(displaced_ticket) = delayed_ticket {
+            let displaced_ticket = if reenter {
+                displaced_ticket
+            } else {
+                let mut typed = SyncRecord::parse(&displaced_ticket).unwrap();
+                typed.fields.insert("type".into(), ticket_type.clone());
+                typed.to_markdown()
+            };
             let (layout_version, _) = devices.desks.file(&layout);
             let status = devices.workspaces[1]
                 .sync_now_with_upload_progress(&devices.remote, &mut |progress| {
@@ -249,6 +257,9 @@ fn reconcile_historical_choice(displaced: bool) {
                 stored.fields["tags"],
                 SyncValue::Set(["design".into()].into())
             );
+            if displaced {
+                assert_eq!(stored.fields.get("type"), Some(&ticket_type));
+            }
         }
         assert_eq!(
             laptop.show_ticket(&ticket.reference).unwrap().tags,

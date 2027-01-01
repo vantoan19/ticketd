@@ -28,6 +28,7 @@ use std::{
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::{
@@ -61,6 +62,7 @@ macro_rules! sql_now {
 }
 /// The header comment naming the desktop that wrote a file.
 const DEVICE_LINE: &str = "# synced from: ";
+const AUTOMATION_UPLOAD_MARKER: &str = "# upload attempt: ";
 const STATUS_ORIGIN_LINE: &str = "# status origin: ";
 const EVIDENCE_WRITER_LINE: &str = "# evidence history writer: ";
 const PAGED_EVIDENCE_LINE: &str = "# paged evidence cache: ";
@@ -195,6 +197,7 @@ struct UploadPayload {
     text: String,
     ticket_format: Option<i64>,
     page_evidence_history: bool,
+    has_upload_receipt: bool,
 }
 
 enum RemoteUploadOutcome {
@@ -251,9 +254,23 @@ fn execute_remote_upload(
             let replaced = match payload.stored.version.as_deref() {
                 // A conditional write was refused if anything had slipped in.
                 Some(expected)
-                    if expected != file.version && !remote.capabilities().conditional_writes =>
+                    if expected != file.version
+                        && !remote.capabilities().conditional_writes
+                        && (!payload.has_upload_receipt
+                            || payload.stored.file.as_deref() == Some(file.file_id.as_str())) =>
                 {
-                    replaced_revision(remote, folder, &key, expected, &file.version)
+                    replaced_revision(
+                        remote,
+                        folder,
+                        &key,
+                        expected,
+                        &file.version,
+                        if payload.has_upload_receipt {
+                            RevisionHistory::Required
+                        } else {
+                            RevisionHistory::BestEffort
+                        },
+                    )
                 }
                 _ => Ok(None),
             };
@@ -714,6 +731,9 @@ fn store(connection: &Connection, kind: SyncKind, id: &str, stored: &Stored) -> 
 fn store_written(connection: &Connection, upload: DisplacedRecord) -> Result<(), Error> {
     let (kind, file) = (upload.written.kind, upload.published);
     let id = file.key.id;
+    if kind == SyncKind::Automation {
+        clear_displaced_record(connection, kind, &id)?;
+    }
     let content = if may_keep(connection, &upload.written)? {
         let mut text = upload.written.to_markdown();
         if let Some(origin) = upload.written_origin.as_deref()
@@ -2063,38 +2083,28 @@ fn clear_stale_guide_choice(
     Ok(false)
 }
 
-fn unapplied_record(
-    connection: &Connection,
-    record: &SyncRecord,
-    fully_applied: bool,
-    vocab: Option<&ticket_tags::TagVocabulary>,
-) -> Result<(Option<SyncRecord>, Option<SyncRecord>), Error> {
-    if fully_applied {
-        return Ok((None, None));
-    }
-    // A missing Attachment identity has no applied state. An existing
-    // Attachment with no tags has an empty sidecar instead.
-    let applied = find_record_with_vocab(connection, record.kind, &record.id, vocab)?
-        .or_else(|| (record.kind == SyncKind::TicketTagLayout).then(ticket_tags::empty_layout));
-    Ok((Some(record.clone()), applied))
-}
-
 /// Preserve fields the Workspace cannot yet store when the merged record
 /// differs from the remote head, including removal of an existing field.
 fn pending_record(
     connection: &Connection,
     merged: &SyncRecord,
-    published: &SyncRecord,
+    published: Option<&SyncRecord>,
     fully_applied: bool,
     vocab: Option<&ticket_tags::TagVocabulary>,
 ) -> Result<(Option<SyncRecord>, Option<SyncRecord>), Error> {
-    let unpublished = merged.has_different_unstored_workflow_entries(published);
-    let (wanted, mut applied) =
-        unapplied_record(connection, merged, fully_applied && !unpublished, vocab)?;
-    if let Some(applied) = &mut applied {
+    let unpublished = published
+        .is_some_and(|published| merged.has_different_unstored_workflow_entries(published));
+    if fully_applied && !unpublished {
+        return Ok((None, None));
+    }
+    // A missing Attachment identity has no applied state. An existing
+    // Attachment with no tags has an empty sidecar instead.
+    let mut applied = find_record_with_vocab(connection, merged.kind, &merged.id, vocab)?
+        .or_else(|| (merged.kind == SyncKind::TicketTagLayout).then(ticket_tags::empty_layout));
+    if let (Some(applied), Some(published)) = (&mut applied, published) {
         applied.retain_workflow_entries(published);
     }
-    Ok((wanted, applied))
+    Ok((Some(merged.clone()), applied))
 }
 
 fn settle_stranded_tickets(
@@ -2109,7 +2119,8 @@ fn settle_stranded_tickets(
             continue;
         };
         crate::statuses::reshow(connection, &id)?;
-        (stored.wanted, stored.applied) = unapplied_record(connection, &intended, false, None)?;
+        (stored.wanted, stored.applied) =
+            pending_record(connection, &intended, stored.base.as_ref(), false, None)?;
         // A ticket that never synced is found by its mark, not by its missing state.
         if stored.version.is_none() {
             mark_dirty(connection, RecordKind::Ticket, &id)?;
@@ -2459,6 +2470,12 @@ fn made_no_earlier(created: &str, known: Option<&str>) -> bool {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RevisionHistory {
+    BestEffort,
+    Required,
+}
+
 /// The text of a version another device wrote between this device's last sync
 /// and its update, when the storage accepted the update anyway. Drive checks
 /// the expected version just before it uploads, so a write landing in between
@@ -2470,29 +2487,34 @@ fn replaced_revision(
     key: &RemoteKey,
     expected: &str,
     written: &str,
+    history: RevisionHistory,
 ) -> Result<Option<String>, Error> {
+    if written == expected {
+        return Ok(None);
+    }
     let revisions = match remote.revisions(folder, key) {
         Ok(revisions) => revisions,
-        Err(RemoteError::NotFound) => return Ok(None),
+        Err(RemoteError::NotFound) if history == RevisionHistory::BestEffort => return Ok(None),
         Err(error) => return Err(error.into()),
     };
     let before = revisions
         .iter()
         .position(|revision| revision.version == written)
         .and_then(|ours| ours.checked_sub(1))
-        .map(|index| revisions[index].version.as_str());
-    let fits = |version: &str| {
-        revisions
-            .iter()
-            .any(|revision| revision.version == version && revision.size <= MAX_FILE_BYTES)
+        .map(|index| &revisions[index]);
+    let Some(before) = before else {
+        return match history {
+            RevisionHistory::BestEffort => Ok(None),
+            RevisionHistory::Required => Err(RemoteError::NotFound.into()),
+        };
     };
-    let Some(before) = before.filter(|before| *before != expected && fits(before)) else {
+    if before.version == expected || before.size > MAX_FILE_BYTES {
         return Ok(None);
-    };
+    }
     let mut bytes = Vec::new();
-    match remote.download(folder, key, before, &mut bytes) {
+    match remote.download(folder, key, &before.version, &mut bytes) {
         Ok(()) => Ok(String::from_utf8(bytes).ok()),
-        Err(RemoteError::NotFound) => Ok(None),
+        Err(RemoteError::NotFound) if history == RevisionHistory::BestEffort => Ok(None),
         Err(error) => Err(error.into()),
     }
 }
@@ -2635,9 +2657,8 @@ struct DisplacedTagAssignments {
 // Device-local sync state. Rebinding the device clears it with the merge bases.
 const DISPLACED_RECORD: &str = "displaced-paged-record";
 
-/// An upload that is stored. It is kept as a receipt while the file it displaced
-/// still has to be found or merged: until then the record keeps its old merge
-/// base and waits.
+/// An upload awaiting confirmation or recovery of the file it displaced.
+/// Until then the record keeps its old merge base and waits.
 #[derive(Serialize, Deserialize)]
 struct DisplacedRecord {
     /// The displaced file. `None` while the storage has not said whether there
@@ -2645,6 +2666,10 @@ struct DisplacedRecord {
     root: Option<String>,
     #[serde(default)]
     recovery: Option<DisplacedRecovery>,
+    /// Digest of the exact Automation update whose response has not been saved.
+    /// Until it is confirmed, `published` names the prior file and version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unconfirmed: Option<[u8; 32]>,
     published: RemoteFile,
     written: SyncRecord,
     written_origin: Option<String>,
@@ -2862,7 +2887,7 @@ impl Workspace {
             .cloned()
             .collect();
         let mut tickets_changed = false;
-        let held = self.retry_displaced_records(remote, folder, &mut tickets_changed)?;
+        let held = self.retry_displaced_records(remote, folder, &listing, &mut tickets_changed)?;
         let arrived = self.download(remote, folder, listing, &held, &mut tickets_changed)?;
         self.withdraw_agreed_conflicts()?;
         self.retry_waiting(&arrived, &mut tickets_changed)?;
@@ -2916,6 +2941,7 @@ impl Workspace {
         &mut self,
         remote: &dyn RemoteStorage,
         folder: &str,
+        listing: &[RemoteFile],
         tickets_changed: &mut bool,
     ) -> Result<BTreeSet<RemoteKey>, Error> {
         let receipts = {
@@ -2931,16 +2957,41 @@ impl Workspace {
             let mut record: DisplacedRecord = serde_json::from_str(&receipt)?;
             let kind = record.written.kind;
             let key = record.published.key.clone();
-            let found = if record.root.is_none()
-                && let Some(expected) = stored(&self.connection, kind, &key.id)?.version
+            let found = self
+                .confirm_automation_upload(remote, folder, listing, &mut record)
+                .and_then(|confirmed| {
+                    if !confirmed {
+                        clear_displaced_record(&self.connection, kind, &key.id)?;
+                        return Ok(DisplacedMerge::HoldForNextListing);
+                    }
+                    if record.root.is_none()
+                        && let Some(expected) = stored(&self.connection, kind, &key.id)?.version
+                    {
+                        let written = &record.published.version;
+                        replaced_revision(
+                            remote,
+                            folder,
+                            &key,
+                            &expected,
+                            written,
+                            if kind == SyncKind::Automation {
+                                RevisionHistory::Required
+                            } else {
+                                RevisionHistory::BestEffort
+                            },
+                        )
+                        .map(|root| record.root = root)?;
+                    }
+                    self.merge_displaced(remote, folder, &mut record)
+                });
+            if kind == SyncKind::Automation
+                && !listing
+                    .iter()
+                    .any(|file| file.key == key && file.version == record.published.version)
             {
-                let written = &record.published.version;
-                replaced_revision(remote, folder, &key, &expected, written)
-                    .map(|root| record.root = root)
-            } else {
-                Ok(())
-            };
-            match found.and_then(|()| self.merge_displaced(remote, folder, &mut record)) {
+                held.insert(key.clone());
+            }
+            match found {
                 Ok(DisplacedMerge::HoldForNextListing) => {
                     // The listing was read before recovery and can still point to
                     // the displaced upload. The next pass sees the current head.
@@ -2951,7 +3002,7 @@ impl Workspace {
                         *tickets_changed = true;
                     }
                 }
-                // Its pages have not arrived yet.
+                // The displaced file or its history is temporarily unavailable.
                 Err(Error::Remote(RemoteError::NotFound)) => {
                     held.insert(key);
                 }
@@ -2983,7 +3034,66 @@ impl Workspace {
         Ok(held)
     }
 
-    /// Merge the file that an upload displaced. False when it displaced none.
+    /// A listed head can lag the write. Check the revision history's head
+    /// and its exact bytes, marked uniquely when this desktop sent them.
+    fn confirm_automation_upload(
+        &self,
+        remote: &dyn RemoteStorage,
+        folder: &str,
+        listing: &[RemoteFile],
+        record: &mut DisplacedRecord,
+    ) -> Result<bool, Error> {
+        let Some(attempt) = record.unconfirmed else {
+            return Ok(true);
+        };
+        let key = &record.published.key;
+        let listed = listing.iter().find(|file| file.key == *key);
+        if listed.is_some_and(|file| file.file_id != record.published.file_id) {
+            return Ok(false);
+        }
+        let revisions = match remote.revisions(folder, key) {
+            Ok(revisions) => revisions,
+            Err(RemoteError::NotFound) if listed.is_none() => {
+                // A missing listing or unavailable history alone does not prove
+                // the file disappeared. Check the old version before releasing it.
+                return match remote.download(
+                    folder,
+                    key,
+                    &record.published.version,
+                    &mut std::io::sink(),
+                ) {
+                    Err(RemoteError::NotFound) => Ok(false),
+                    Ok(()) => Err(RemoteError::NotFound.into()),
+                    Err(error) => Err(error.into()),
+                };
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let head = revisions.last().ok_or(RemoteError::NotFound)?;
+        if listed.is_some_and(|file| {
+            !revisions
+                .iter()
+                .any(|revision| revision.version == file.version)
+        }) {
+            return Err(RemoteError::NotFound.into());
+        }
+        if head.version == record.published.version
+            || (head.size != 0 && head.size != record.published.size)
+        {
+            return Ok(false);
+        }
+        let mut bytes = Vec::new();
+        remote.download(folder, key, &head.version, &mut bytes)?;
+        if <[u8; 32]>::from(Sha256::digest(bytes)) != attempt {
+            return Ok(false);
+        }
+        record.unconfirmed = None;
+        record.published.version.clone_from(&head.version);
+        store_displaced_record(&self.connection, record)?;
+        Ok(true)
+    }
+
+    /// Merge the file that an upload displaced, if it had a predecessor to recover.
     fn merge_displaced(
         &mut self,
         remote: &dyn RemoteStorage,
@@ -3049,10 +3159,21 @@ impl Workspace {
                 Err(RemoteError::PreconditionFailed {
                     current: Some(head),
                 }) if head.version != recovery.expected => {
-                    // A different head took over. Leave the prior merge base and
-                    // pending local edit intact for an ordinary pull next pass.
-                    clear_displaced_record(&self.connection, kind, &key.id)?;
-                    return Ok(DisplacedMerge::HoldForNextListing);
+                    // Drive may report the recovery write as a different head
+                    // if it lost the response and cannot confirm the checksum.
+                    let mut bytes = Vec::new();
+                    if head.file_id == record.published.file_id
+                        && head.size == recovery.root.len() as u64
+                    {
+                        remote.download(folder, key, &head.version, &mut bytes)?;
+                    }
+                    if bytes != recovery.root.as_bytes() {
+                        // A different head took over. Keep the old merge base for
+                        // an ordinary pull next pass.
+                        clear_displaced_record(&self.connection, kind, &key.id)?;
+                        return Ok(DisplacedMerge::HoldForNextListing);
+                    }
+                    *head
                 }
                 Err(RemoteError::PreconditionFailed { .. }) => {
                     // Drive can return no head after a failed update while the
@@ -3064,9 +3185,20 @@ impl Workspace {
                 }
                 Err(error) => return Err(error.into()),
             };
-            if let Some(root) =
-                replaced_revision(remote, folder, key, &recovery.expected, &restored.version)?
-            {
+            if restored.file_id != record.published.file_id {
+                // The old file is gone. A content-identical replacement has no
+                // predecessor from the old file's history.
+                clear_displaced_record(&self.connection, kind, &key.id)?;
+                return Ok(DisplacedMerge::HoldForNextListing);
+            }
+            if let Some(root) = replaced_revision(
+                remote,
+                folder,
+                key,
+                &recovery.expected,
+                &restored.version,
+                RevisionHistory::Required,
+            )? {
                 record.recovery = Some(DisplacedRecovery {
                     expected: restored.version,
                     root,
@@ -4138,7 +4270,7 @@ impl Workspace {
                 mark_dirty(connection, dirty_kind(kind), id)?;
             }
             (stored.wanted, stored.applied) = pending_record(
-                connection, &merged, &published, missing.is_empty() && noted, vocab,
+                connection, &merged, Some(&published), missing.is_empty() && noted, vocab,
             )?;
             stored.base = Some(published);
             store(connection, kind, id, &stored)?;
@@ -4261,21 +4393,13 @@ impl Workspace {
                         }
                         let noted =
                             note_removals(&workspace.connection, &wanted, arrived.contains(&id))?;
-                        (stored.wanted, stored.applied) = match &stored.base {
-                            Some(base) => pending_record(
-                                &workspace.connection,
-                                &wanted,
-                                base,
-                                missing.is_empty() && noted,
-                                Some(&vocab),
-                            )?,
-                            None => unapplied_record(
-                                &workspace.connection,
-                                &wanted,
-                                missing.is_empty() && noted,
-                                Some(&vocab),
-                            )?,
-                        };
+                        (stored.wanted, stored.applied) = pending_record(
+                            &workspace.connection,
+                            &wanted,
+                            stored.base.as_ref(),
+                            missing.is_empty() && noted,
+                            Some(&vocab),
+                        )?;
                         store(&workspace.connection, kind, &id, &stored)
                     })?;
                     if kind == SyncKind::TicketTagLayout {
@@ -4348,9 +4472,10 @@ impl Workspace {
                     )?;
                     let connection = &workspace.connection;
                     let noted = note_removals(connection, &local, false)?;
-                    (saved.wanted, saved.applied) = unapplied_record(
+                    (saved.wanted, saved.applied) = pending_record(
                         connection,
                         &local,
+                        saved.base.as_ref(),
                         missing.is_empty() && noted,
                         Some(&vocab),
                     )?;
@@ -4856,7 +4981,12 @@ impl Workspace {
                 Some(&mut label_cache),
             )? {
                 PreparedUpload::Skipped => tracker.step(),
-                PreparedUpload::Ready(payload) => prepared.push((dirty, payload)),
+                PreparedUpload::Ready(mut payload) => {
+                    if kind == SyncKind::Automation && !remote.capabilities().conditional_writes {
+                        self.record_automation_upload(&mut payload)?;
+                    }
+                    prepared.push((dirty, payload));
+                }
             }
         }
         if prepared.is_empty() {
@@ -4935,6 +5065,7 @@ impl Workspace {
                                 DisplacedRecord {
                                     root: None,
                                     recovery: None,
+                                    unconfirmed: None,
                                     published: *file,
                                     written: local,
                                     written_origin: status_origin_of(&text).map(str::to_owned),
@@ -5127,7 +5258,45 @@ impl Workspace {
             text,
             ticket_format,
             page_evidence_history,
+            has_upload_receipt: false,
         })))
+    }
+
+    /// Record the exact attempted update before Drive can change its head.
+    fn record_automation_upload(&self, payload: &mut UploadPayload) -> Result<(), Error> {
+        let (Some(version), Some(file_id)) = (&payload.stored.version, &payload.stored.file) else {
+            return Ok(());
+        };
+        let Some(first_line) = payload.text.find('\n') else {
+            return Ok(());
+        };
+        payload.text.insert_str(
+            first_line + 1,
+            &format!("{AUTOMATION_UPLOAD_MARKER}{}\n", Uuid::new_v4()),
+        );
+        if payload.text.len() as u64 > MAX_FILE_BYTES {
+            return Ok(());
+        }
+        payload.has_upload_receipt = true;
+        store_displaced_record(
+            &self.connection,
+            &DisplacedRecord {
+                root: None,
+                recovery: None,
+                unconfirmed: Some(Sha256::digest(payload.text.as_bytes()).into()),
+                published: RemoteFile {
+                    key: RemoteKey::new(RemoteKind::Automation, &payload.id),
+                    name: payload.display_name.clone(),
+                    version: version.clone(),
+                    size: payload.text.len() as u64,
+                    file_id: file_id.clone(),
+                    created: payload.stored.file_created.clone().unwrap_or_default(),
+                },
+                written: payload.local.clone(),
+                written_origin: None,
+                written_paged: false,
+            },
+        )
     }
 
     fn notify_oversized(
@@ -5194,6 +5363,7 @@ impl Workspace {
                     let record = DisplacedRecord {
                         root: None,
                         recovery: None,
+                        unconfirmed: None,
                         published: *file,
                         written: local,
                         written_origin: status_origin_of(&text).map(str::to_owned),
@@ -5226,6 +5396,7 @@ impl Workspace {
                 let mut record = DisplacedRecord {
                     root,
                     recovery: None,
+                    unconfirmed: None,
                     published: *file,
                     written: local,
                     written_origin: status_origin_of(&text).map(str::to_owned),

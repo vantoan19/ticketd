@@ -4037,14 +4037,14 @@ pub(crate) fn set_aside_run_prompts(
         .collect::<Result<Vec<_>, _>>()?;
     match automation_prompt_receipt(connection, chat_id)? {
         Some(AutomationPromptReceipt::Marked(id)) => ids.push(id),
-        Some(AutomationPromptReceipt::Unmarked(id)) => {
-            // The ID alone cannot distinguish the person's input from an old Prompt.
-            // Keep the row for review without automatically dispatching it on takeover.
-            if read_message(connection, &id)?.is_some_and(|message| message.queued) {
-                connection.execute("UPDATE chats SET queue_paused = 1 WHERE id = ?1", [chat_id])?;
-            }
+        // The ID alone cannot distinguish the person's input from an old Prompt.
+        // Keep the row for review without automatically dispatching it on takeover.
+        Some(AutomationPromptReceipt::Unmarked(id))
+            if read_message(connection, &id)?.is_some_and(|message| message.queued) =>
+        {
+            connection.execute("UPDATE chats SET queue_paused = 1 WHERE id = ?1", [chat_id])?;
         }
-        None => {}
+        Some(AutomationPromptReceipt::Unmarked(_)) | None => {}
     }
     let mut settled = false;
     for id in ids {
