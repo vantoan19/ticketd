@@ -126,7 +126,9 @@ impl Workspace {
     pub fn managed_chat_folders(&self) -> Result<PathBuf, Error> {
         let mut root = self.file_path()?.into_os_string();
         root.push(".chats");
-        Ok(crate::projects::simplify_path_for_storage(PathBuf::from(root)))
+        Ok(crate::projects::simplify_path_for_storage(PathBuf::from(
+            root,
+        )))
     }
 
     fn chat_storage_folder(
