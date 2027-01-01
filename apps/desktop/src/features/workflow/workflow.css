@@ -786,3 +786,128 @@
 .wf-panel-add > .ui-button:hover {
   color: var(--foreground);
 }
+
+/* Settings directory. The step strip wraps under the name in a narrow pane. */
+.wf-directory {
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 768px;
+  margin-inline: auto;
+  padding-block: 16px 24px;
+}
+.wf-directory-note {
+  margin: 0 0 16px;
+  color: var(--muted-foreground);
+}
+.wf-directory-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
+  min-inline-size: 0;
+}
+.wf-step-strip {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wf-step-strip-cell {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  min-inline-size: 24px;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
+}
+.wf-step-strip-line {
+  flex: 0 1 18px;
+  min-inline-size: 6px;
+  margin-block-start: 8px;
+  border-block-start: 1px solid var(--control-boundary);
+}
+.wf-directory-total {
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@container cfg-column (width < 600px) {
+  .wf-directory-row {
+    flex-wrap: wrap;
+  }
+  .wf-directory-row .settings-list-row-detail {
+    flex: 1 0 100%;
+    order: 3;
+  }
+}
+
+.wf-flow[data-view="list"] {
+  --wf-gap: 20px;
+  --wf-tall: 1;
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: var(--wf-gap);
+  max-inline-size: 768px;
+  margin-inline: auto;
+}
+.wf-flow[data-view="list"] .wf-step {
+  display: block;
+}
+.wf-flow[data-view="list"] .wf-shift {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 0 12px;
+  transform: translateY(var(--wf-shift, 0));
+}
+.wf-flow[data-view="list"] .wf-card {
+  flex: 1 1 180px;
+  inline-size: auto;
+}
+.wf-flow[data-view="list"] .wf-line {
+  inset: calc(-1 * var(--wf-gap)) auto auto 0;
+  inline-size: 100%;
+  block-size: var(--wf-gap);
+  justify-items: start;
+  padding-inline-start: 24px;
+}
+.wf-flow[data-view="list"] .wf-line::before {
+  inset: 0 auto 0 36px;
+  border-block-start: 0;
+  border-inline-start: 1px solid var(--control-boundary);
+}
+.wf-flow[data-view="list"] .wf-add {
+  justify-self: start;
+}
+.wf-flow[data-view="list"] .wf-land {
+  inset: 24px 24px auto;
+  inline-size: auto;
+  block-size: var(--wf-own);
+  transform: translateY(var(--wf-at));
+}
+.wf-flow[data-view="list"] .wf-end {
+  inline-size: auto;
+  block-size: auto;
+  place-items: start;
+  padding-inline-start: 20px;
+}
+.wf-flow[data-view="list"] .wf-end::before {
+  inset: calc(-1 * var(--wf-gap)) auto auto 36px;
+  inline-size: 0;
+  block-size: var(--wf-gap);
+  border-block-start: 0;
+  border-inline-start: 1px dashed var(--input);
+}
+.wf-flow[data-view="list"] .wf-here {
+  flex-flow: row wrap;
+  min-block-size: 0;
+  padding: 0;
+}
+.wf-flow[data-view="list"] .wf-here::before {
+  display: none;
+}

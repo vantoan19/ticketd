@@ -169,13 +169,16 @@ test("Settings opens Workflow on Workspace and selecting a Project reads its own
   );
 
   expect(
-    await screen.findByText("The Workspace uses the built-in statuses."),
-  ).toBeTruthy();
-  expect(
     screen.getByRole("heading", {
       name: "Workflow",
       description: "See statuses and fields for this Workspace or a Project.",
     }),
+  ).toBeTruthy();
+  await user.click(
+    await screen.findByRole("button", { name: "Open Everyday" }),
+  );
+  expect(
+    await screen.findByText("The Workspace uses the built-in statuses."),
   ).toBeTruthy();
   await waitFor(() =>
     expect(bridge.ticketReads).toContainEqual(
@@ -203,6 +206,36 @@ test("Settings opens Workflow on Workspace and selecting a Project reads its own
       ["workspace_statuses", "project_statuses"].includes(command),
     ),
   ).toBe(true);
+});
+
+test("Everyday keeps the open step while switching views and returns focus to its workflow row", async () => {
+  const user = userEvent.setup();
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <SettingsWorkflow projects={[]} />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+
+  const opener = await screen.findByRole("button", { name: "Open Everyday" });
+  expect(bridge.ticketReads).toEqual([]);
+  await user.click(opener);
+  expect(document.activeElement).toBe(
+    screen.getByRole("heading", { name: "Everyday" }),
+  );
+  await user.click(await card("Scheduled"));
+  await user.click(screen.getByRole("radio", { name: "List" }));
+  expect(
+    screen.getByRole("radio", { name: "List" }).getAttribute("aria-checked"),
+  ).toBe("true");
+  expect((await card("Scheduled")).getAttribute("aria-pressed")).toBe("true");
+  await user.click(screen.getByRole("radio", { name: "Board" }));
+  expect((await card("Scheduled")).getAttribute("aria-pressed")).toBe("true");
+  await user.click(screen.getByRole("button", { name: "Back to Workflow" }));
+  expect(document.activeElement).toBe(
+    await screen.findByRole("button", { name: "Open Everyday" }),
+  );
 });
 
 test("a sharing Project asks who a status edit applies to and opens the same status", async () => {
@@ -253,8 +286,12 @@ test("a sharing Project asks who a status edit applies to and opens the same sta
   });
   expect(editor.value).toBe("Scheduled");
   await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: "Back to Workflow" }));
   await user.click(screen.getByRole("radio", { name: "Fields" }));
-  await user.click(screen.getByRole("radio", { name: "Statuses" }));
+  await user.click(screen.getByRole("radio", { name: "Workflows" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Open Everyday" }),
+  );
   await card("Scheduled");
   expect(screen.queryByRole("textbox", { name: "Status name" })).toBeNull();
   expect(
@@ -615,6 +652,9 @@ test("Workspace deletion requires a second confirmation when impact changes", as
   expect(
     screen.getByText(/Used by Marketing and tickets without a Project/),
   ).toBeTruthy();
+  await user.click(
+    await screen.findByRole("button", { name: "Open Everyday" }),
+  );
   await user.click(await card("Scheduled"));
   expect(bridge.ticketReads).toContainEqual(
     expect.objectContaining({
@@ -674,6 +714,9 @@ test("canceling a Workspace kind preview leaves the status and tickets unchanged
         <SettingsWorkflow projects={[]} />
       </StatusLineRegion>
     </TestReads>,
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Open Everyday" }),
   );
   await user.click(await card("Scheduled"));
   await user.click(screen.getByRole("radio", { name: "In review" }));
