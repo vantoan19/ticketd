@@ -722,10 +722,13 @@ const BUG_QUEUE: &str = "7b1de497-fd55-47fa-87e8-e29b8f0af48b";
 const BUG_FIX: &str = "c337a4d5-b8b1-43fa-8986-9e2d05eca05e";
 const BUG_DONE: &str = "f1293f00-94c7-4342-9473-de89ea34bb65";
 
+#[allow(clippy::expect_used)]
 fn setup_request(changes: serde_json::Value) -> SetupRequest {
-    serde_json::from_value(serde_json::json!({ "changes": changes })).unwrap()
+    serde_json::from_value(serde_json::json!({ "changes": changes }))
+        .expect("valid workflow setup request in the test")
 }
 
+#[allow(clippy::expect_used)]
 fn configure_bug_workflow(workspace: &mut Workspace) -> AppliedSetup {
     let request = setup_request(serde_json::json!([
         { "kind": "save_type", "entries": { "name": "Bug" } },
@@ -738,7 +741,11 @@ fn configure_bug_workflow(workspace: &mut Workspace) -> AppliedSetup {
           "entries": { "name": "Fixed", "kind": "Done" } },
         { "kind": "follow", "ticket_type": "Bug", "workflow": FIXING }
     ]));
-    applied(workspace.change_setup("configure-bugs", &request).unwrap())
+    applied(
+        workspace
+            .change_setup("configure-bugs", &request)
+            .expect("configured Bug workflow in the test"),
+    )
 }
 
 #[test]
