@@ -84,7 +84,7 @@ function HunkLines({ hunk }: { hunk: Hunk }) {
   return groups.map((group, index) =>
     group.context ? (
       <details key={index}>
-        <summary className="cursor-pointer px-3 py-1 text-muted-foreground focus-visible:outline-ring">
+        <summary className="cursor-pointer px-3 py-1 text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring">
           {plural(group.rows.length, "unchanged line")}
         </summary>
         {group.rows}
@@ -115,7 +115,7 @@ export function TurnChangesStage({
     <div
       className="attachment-preview-stage q-scroll min-h-0 min-w-0 flex-1 overflow-auto bg-(--surface)"
       role="region"
-      aria-label="Turn Changes"
+      aria-label="Recorded file changes"
       tabIndex={0}
     >
       {changes.commands.some(commandMayHaveChangedFiles) && (
@@ -142,7 +142,7 @@ export function TurnChangesStage({
                 : undefined
             }
             tabIndex={-1}
-            className="sticky top-0 z-10 border-y bg-(--surface) px-3 py-2 font-mono break-anywhere focus-visible:outline-ring"
+            className="sticky top-0 z-10 border-y bg-(--surface) px-3 py-2 font-mono break-anywhere focus-visible:outline-2 focus-visible:outline-ring"
           >
             <PathText path={file.path} />
           </h3>

@@ -66,5 +66,7 @@ export function modeOfTab(tab: TabTarget | undefined): InspectMode {
 /** Focuses a file preview region when present, or falls back to the panel itself. */
 export function focusChatFilePreview(panel: HTMLElement | null) {
   const reader = panel?.querySelector<HTMLElement>(".attachment-preview-stage");
-  (reader ?? panel)?.focus({ preventScroll: true });
+  if (!reader?.contains(document.activeElement)) {
+    (reader ?? panel)?.focus({ preventScroll: true });
+  }
 }

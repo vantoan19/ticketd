@@ -1173,7 +1173,17 @@ impl Session {
                 }
                 Value::Object(kept)
             });
-        let detail = tool_detail(title, "tool_use", merged.as_ref().unwrap_or(input));
+        let observed = merged.as_ref().unwrap_or(input);
+        let detail = if let Some(mut fields) = observed
+            .as_object()
+            .filter(|fields| fields.contains_key("ticketd_patch"))
+            .cloned()
+        {
+            fields.remove("ticketd_patch");
+            tool_detail(title, "tool_use", &Value::Object(fields))
+        } else {
+            tool_detail(title, "tool_use", observed)
+        };
         if previous.is_some_and(|(name, kept)| name == title && kept.payload() == detail.payload())
         {
             return;

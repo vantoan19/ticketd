@@ -409,14 +409,20 @@ impl Tool {
                     _ => None,
                 })
                 .collect();
-            if next_files != self.files {
+            if !next_files.is_empty() && next_files != self.files {
+                self.files = next_files;
                 non_output_changed = true;
             }
-            self.files = next_files;
             self.content_output = content_text(&content).map(|text| output_tail(&text));
             let reported: Vec<_> = content
                 .into_iter()
-                .filter(|part| matches!(part, acp::ToolCallContent::Diff(_)))
+                .filter_map(|part| match part {
+                    acp::ToolCallContent::Diff(mut diff) => {
+                        diff.meta = None;
+                        Some(acp::ToolCallContent::Diff(diff))
+                    }
+                    _ => None,
+                })
                 .collect();
             // Content updates may carry only output. Keep the latest bounded diff evidence.
             if !reported.is_empty() {

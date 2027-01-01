@@ -11,7 +11,7 @@ import {
 } from "@/features/markdown/attachment-order";
 import type { Attachment } from "@/lib/api/attachments";
 import { createContext } from "react";
-import type { OpenChatFile } from "./chat-file-tabs";
+import { turnChangesScope, type OpenChatFile } from "./chat-file-tabs";
 import type { TabTarget } from "@/features/tabs/owner-tabs";
 
 /**
@@ -136,8 +136,6 @@ export function linkedMessageFiles(
   if (item) fileDestinations.set(item, links);
   return links;
 }
-
-import { turnChangesScope } from "./chat-file-tabs";
 
 export function conversationFiles(
   items: readonly TranscriptItem[],
