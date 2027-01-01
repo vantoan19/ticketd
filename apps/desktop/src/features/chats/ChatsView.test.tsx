@@ -5117,9 +5117,7 @@ test.each(["standard", "summary"] as const)(
         within(results).getByText("Rate-limit failed login attempts"),
       ).toBeTruthy();
       expect(
-        within(results).getByRole("button", {
-          name: "Open src/auth/limiter.ts diff",
-        }),
+        within(results).getByRole("button", { name: "1 file changed" }),
       ).toBeTruthy();
       if (density === "summary") {
         expect(log.queryByRole("button", { name: "Ran npm test" })).toBeNull();
@@ -5148,6 +5146,29 @@ test.each(["standard", "summary"] as const)(
       ).toBeTruthy();
       expect(
         within(settledResults).getByRole("button", { name: "Open T-12" }),
+      ).toBeTruthy();
+      vi.spyOn(client, "turnChanges").mockResolvedValue({
+        files: [
+          {
+            path: "src/auth/limiter.ts",
+            paths: ["src/auth/limiter.ts", "/work/src/auth/limiter.ts"],
+            diffs: [],
+            from: null,
+            incomplete: true,
+          },
+        ],
+        commands: [],
+        incomplete: false,
+      });
+      fireEvent.click(
+        within(settledResults).getByRole("button", { name: "1 file changed" }),
+      );
+      await screen.findByRole("tab", { name: "Turn Changes", selected: true });
+      const stage = await screen.findByRole("region", {
+        name: "Recorded file changes",
+      });
+      expect(
+        within(stage).getByRole("heading", { name: /limiter\.ts/ }),
       ).toBeTruthy();
     } finally {
       setTranscriptDetail("standard");
