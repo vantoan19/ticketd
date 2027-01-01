@@ -131,7 +131,7 @@ async fn a_claude_picture_is_readable_only_in_its_live_chat_and_never_present_in
             finished += 1;
             assert!(!detail.payload().contains(&png));
             assert!(!output.unwrap_or_default().contains(&png));
-            pictures = crate::claude_step_pictures(detail.payload());
+            pictures = crate::read_step_pictures(detail.payload());
             if finished == 1 {
                 assert!(pictures.is_empty());
             }

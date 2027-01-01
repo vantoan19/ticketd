@@ -1004,19 +1004,20 @@ impl ChatHost {
         self.inner.board.snapshot()
     }
 
-    /// Reads an inline Step picture while the Claude Code session retains it in memory.
+    /// Reads an inline Step picture while its Harness session retains it in memory.
     pub fn read_step_picture(&self, chat_id: &str, id: &str, original: bool) -> Option<Vec<u8>> {
         self.inner
             .adapters
-            .get(ticketd_core::harnesses::CLAUDE_CODE.key.as_str())?
-            .read_step_picture(chat_id, id, original)
+            .values()
+            .find_map(|adapter| adapter.read_step_picture(chat_id, id, original))
     }
 
     pub fn list_step_pictures(&self, chat_id: &str) -> Vec<String> {
         self.inner
             .adapters
-            .get(ticketd_core::harnesses::CLAUDE_CODE.key.as_str())
-            .map_or_else(Vec::new, |adapter| adapter.list_step_pictures(chat_id))
+            .values()
+            .flat_map(|adapter| adapter.list_step_pictures(chat_id))
+            .collect()
     }
 
     /// Live state of one Chat, without cloning the rest of the board.

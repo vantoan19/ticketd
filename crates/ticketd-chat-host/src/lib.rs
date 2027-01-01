@@ -38,6 +38,7 @@ mod runtime;
 mod scripted;
 mod stdio;
 pub mod step_kind;
+mod step_pictures;
 mod subscription;
 mod supervisor;
 #[cfg(any(test, feature = "test-support"))]
@@ -61,7 +62,6 @@ pub use addressed::AddressSource;
 pub use advice::{AdviceClock, AdviceCoordinator, with_advice};
 pub use caller::{CallerAdmission, CallerError, CallerIdentity};
 pub use claude::{BRIDGE_SIDECAR_NAME, ClaudeAdapter, read_claude_steps};
-pub use claude::{StepPicture, StepPictureKind, StepPictureSource, claude_step_pictures};
 pub use codex::{
     CodexAccounts, CodexAdapter, CodexSignIn, CodexUpdate, InstallError as CodexInstallError,
     InstallStage as CodexInstallStage, ManagedCodex,
@@ -72,6 +72,7 @@ pub use preview::overlay_live_item;
 #[cfg(all(debug_assertions, unix))]
 pub use recording::prepare_harness_recording;
 pub use registry::{HostResources, REGISTRATIONS, Registration, registration};
+pub use step_pictures::{StepPicture, StepPictureKind, StepPictureSource, read_step_pictures};
 pub use subscription::{
     ChatUpdate, SUBSCRIBER_BACKLOG_BYTES, SUBSCRIBER_BACKLOG_ITEMS, Subscription,
 };

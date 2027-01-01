@@ -57,7 +57,7 @@ pub(super) struct Options {
     pub output_poll: Duration,
     /// What `inspect` reported, shared by every bridge the adapter starts.
     pub inspected: Inspected,
-    pub pictures: super::pictures::Pictures,
+    pub pictures: crate::step_pictures::Pictures,
 }
 
 /// What `inspect` reported about an executable, by its path, size and modified time:
@@ -72,7 +72,7 @@ impl Default for Options {
             close_timeout: ADAPTER_CLOSE_TIMEOUT,
             output_poll: Duration::from_secs(1),
             inspected: Inspected::default(),
-            pictures: super::pictures::Pictures::default(),
+            pictures: crate::step_pictures::Pictures::default(),
         }
     }
 }

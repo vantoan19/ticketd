@@ -1,4 +1,4 @@
-//! Owns the working bytes of Claude Code's inline tool pictures for live sessions.
+//! Owns the working bytes of inline Step pictures for live Harness sessions.
 
 use std::collections::VecDeque;
 use std::io::Cursor;
@@ -20,13 +20,14 @@ const MAX_DIMENSION: u32 = 4096;
 const MAX_PIXELS: u32 = 8 * 1024 * 1024;
 // At most twice the width of an ordinary inline tile for a typical wide screenshot.
 const THUMBNAIL_EDGE: u32 = 600;
-pub(super) const DETAIL_FIELD: &str = "ticketd_step_pictures";
+pub(crate) const DETAIL_FIELD: &str = "ticketd_step_pictures";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StepPictureKind {
     Screenshot,
     OpenedImage,
+    GeneratedImage,
     ToolImage,
 }
 
@@ -35,6 +36,7 @@ pub enum StepPictureKind {
 pub enum StepPictureSource {
     #[default]
     Inline,
+    UnverifiedFile,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,7 +50,7 @@ pub struct StepPicture {
 }
 
 /// Saved records carry only the dimensions, kind and an opaque instance-local ID.
-pub fn claude_step_pictures(input: &str) -> Vec<StepPicture> {
+pub fn read_step_pictures(input: &str) -> Vec<StepPicture> {
     if !input.contains(DETAIL_FIELD) {
         return Vec::new();
     }
@@ -68,7 +70,8 @@ pub fn claude_step_pictures(input: &str) -> Vec<StepPicture> {
                     Uuid::parse_str(&picture.id).is_ok_and(|id| id.to_string() == picture.id)
                         && match (picture.width, picture.height) {
                             (Some(width), Some(height)) => {
-                                (1..=MAX_DIMENSION).contains(&width)
+                                picture.source == StepPictureSource::Inline
+                                    && (1..=MAX_DIMENSION).contains(&width)
                                     && (1..=MAX_DIMENSION).contains(&height)
                                     && width * height <= MAX_PIXELS
                             }
@@ -79,6 +82,18 @@ pub fn claude_step_pictures(input: &str) -> Vec<StepPicture> {
                 .collect()
         },
     )
+}
+
+impl StepPicture {
+    pub(crate) fn unverified_file(kind: StepPictureKind) -> Self {
+        Self {
+            id: Uuid::new_v4().to_string(),
+            kind,
+            width: None,
+            height: None,
+            source: StepPictureSource::UnverifiedFile,
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -173,25 +188,20 @@ impl SessionPictures {
         cache.bytes = cache.items.iter().map(Entry::bytes).sum();
     }
 
-    pub(super) fn record(&self, inputs: &[Value], tool: &str) -> Vec<StepPicture> {
-        let kind = if tool == "Read" {
-            StepPictureKind::OpenedImage
-        } else if tool.to_ascii_lowercase().contains("screenshot") {
-            StepPictureKind::Screenshot
-        } else {
-            StepPictureKind::ToolImage
-        };
+    pub(super) fn record<'a>(
+        &self,
+        kind: StepPictureKind,
+        inputs: impl DoubleEndedIterator<Item = Option<&'a str>>,
+    ) -> Vec<StepPicture> {
+        let inputs = inputs.rev().take(MAX_RESULT_PICTURES).collect::<Vec<_>>();
         let mut remaining = MAX_ENCODED_BYTES;
         inputs
-            .iter()
-            .skip(inputs.len().saturating_sub(MAX_RESULT_PICTURES))
+            .into_iter()
+            .rev()
             .map(|input| {
                 let id = Uuid::new_v4().to_string();
-                let dimensions = input["data"].as_str().and_then(|data| {
+                let dimensions = input.and_then(|data| {
                     remaining = remaining.checked_sub(data.len())?;
-                    if input["media_type"] != "image/png" {
-                        return None;
-                    }
                     let decoded = decode(data)?;
                     let entry = Entry {
                         session: self.session,
@@ -276,7 +286,7 @@ mod tests {
                 {"id": id, "kind":"opened_image", "width":320, "height":200}
             ]
         });
-        let pictures = claude_step_pictures(&record.to_string());
+        let pictures = read_step_pictures(&record.to_string());
         assert_eq!(pictures.len(), 1);
         assert_eq!(pictures[0].id, id);
         assert_eq!(pictures[0].source, StepPictureSource::Inline);
@@ -294,8 +304,7 @@ mod tests {
             .write_to(&mut png, ImageFormat::Png)
             .unwrap();
         let original_bytes = png.get_ref().len();
-        let encoded =
-            serde_json::json!({"media_type":"image/png","data":STANDARD.encode(png.into_inner())});
+        let encoded = STANDARD.encode(png.into_inner());
         let pictures = Pictures::default();
         let mut sessions = Vec::new();
         let mut ids = Vec::new();
@@ -303,8 +312,14 @@ mod tests {
         for index in 0..10 {
             let chat = format!("synthetic-chat-{index}");
             let session = pictures.session(chat.clone());
-            let first = session.record(std::slice::from_ref(&encoded), "take_screenshot");
-            let second = session.record(std::slice::from_ref(&encoded), "take_screenshot");
+            let first = session.record(
+                StepPictureKind::Screenshot,
+                std::iter::once(Some(encoded.as_str())),
+            );
+            let second = session.record(
+                StepPictureKind::Screenshot,
+                std::iter::once(Some(encoded.as_str())),
+            );
             let original = pictures.read(&chat, &second[0].id, true).unwrap();
             let thumbnail = pictures.read(&chat, &second[0].id, false).unwrap();
             assert_eq!(original.len(), original_bytes);

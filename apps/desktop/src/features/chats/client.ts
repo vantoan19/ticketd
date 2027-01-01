@@ -563,15 +563,20 @@ export type TicketdCall = z.infer<typeof ticketdCallSchema>;
 const stepPictureSchema = z
   .object({
     id: z.string().uuid(),
-    kind: z.enum(["screenshot", "opened_image", "tool_image"]),
+    kind: z.enum([
+      "screenshot",
+      "opened_image",
+      "generated_image",
+      "tool_image",
+    ]),
     width: z.number().int().min(1).max(4096).nullable(),
     height: z.number().int().min(1).max(4096).nullable(),
-    source: z.literal("inline").optional(),
+    source: z.enum(["inline", "unverified_file"]).optional(),
   })
-  .refine(({ width, height }) =>
+  .refine(({ width, height, source }) =>
     width === null || height === null
       ? width === height
-      : width * height <= 8 * 1024 * 1024,
+      : source !== "unverified_file" && width * height <= 8 * 1024 * 1024,
   );
 export type StepPicture = z.infer<typeof stepPictureSchema>;
 

@@ -113,16 +113,11 @@ pub(crate) fn read_codex_steps(mut evidence: ToolEvidence<'_>) -> Vec<ToolStep> 
             };
             vec![StepAction::Web(web).into()]
         }
-        Some("imageView") => vec![
-            StepAction::Read(ReadAction::Files(
-                field("path")
-                    .map(|path| ReadTarget {
-                        path: path.to_owned(),
-                        lines: None,
-                    })
-                    .into_iter()
-                    .collect(),
-            ))
+        Some("imageView") if let Some(path) = field("path") => vec![
+            StepAction::Read(ReadAction::Files(vec![ReadTarget {
+                path: path.to_owned(),
+                lines: None,
+            }]))
             .into(),
         ],
         None if let Some(paths) = evidence.name.strip_prefix("Edit ") => {
