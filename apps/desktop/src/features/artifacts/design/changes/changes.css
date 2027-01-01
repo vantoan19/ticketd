@@ -94,13 +94,16 @@
     display: none;
   }
 }
-/* Beside a Chat the line is as wide as what it says. */
-.design-field:has([data-short]) {
-  justify-self: center;
+/* The result stands alone beside Chat, level with the zoom control. */
+.artifact-tab .design-line[data-short] {
+  min-height: 44px;
+  padding-right: 8px;
 }
-/* A line measured for its container has no width of its own. */
-.design-line[data-short] {
-  container-type: normal;
+.design-line [data-compare] {
+  margin-right: 4px;
+}
+.design-line .ui-button[data-size="compact"] {
+  padding-inline: 8px;
 }
 .design-line[data-short] .design-brought-words {
   max-width: 220px;

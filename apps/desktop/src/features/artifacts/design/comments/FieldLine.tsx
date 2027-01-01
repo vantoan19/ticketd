@@ -20,7 +20,7 @@ export function FieldLine({
   actions?: ReactNode;
   /** The words may take a second line: they say what to do. */
   wrap?: boolean;
-  /** Only as wide as what it says, with its words cut short. */
+  /** The shortened line shown beside Chat. */
   short?: boolean;
   /** What keeps a line that leaves by itself while somebody is at it. */
   hold?: HTMLAttributes<HTMLDivElement>;

@@ -32,14 +32,18 @@ function Links({ changes }: { changes: Changes }) {
   if (!different.length) return null;
   if (different.length === 1)
     return (
-      <Button variant="ghost" size="sm" onClick={() => open(different[0]!.id)}>
+      <Button
+        variant="ghost"
+        size="compact"
+        onClick={() => open(different[0]!.id)}
+      >
         Show {different[0]!.title}
       </Button>
     );
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm">
+        <Button variant="ghost" size="compact">
           {different.length} screens
           <DesktopIcon name="ChevronDown" size={12} />
         </Button>
@@ -82,6 +86,7 @@ function BeforeNow({ changes }: { changes: Changes }) {
   const held = useRef(false);
   return (
     <span
+      data-compare=""
       onPointerDownCapture={(event) => {
         const pressed = (event.target as Element).closest("[role=radio]");
         if (pressed?.textContent !== "Before") return;
@@ -145,7 +150,7 @@ function Resolve({
   return (
     <Button
       variant="ghost"
-      size="sm"
+      size="compact"
       aria-label={`Resolve ${count} ${count === 1 ? "comment" : "comments"}`}
       disabled={busy}
       onClick={() => void resolve()}

@@ -518,6 +518,7 @@ describe("what a new version changed", () => {
       name: "Resolve 2 comments",
     });
     expect(button.textContent).toBe("Resolve 2");
+    expect(button.dataset.size).toBe("compact");
     fireEvent.click(button);
     await screen.findByText("Not resolved. Try again.");
     fireEvent.click(screen.getByRole("button", { name: /^Resolve/ }));

@@ -6,11 +6,15 @@
 }
 .design-time {
   --design-time-side: 96px;
+  --design-time-edge: 16px;
   position: absolute;
-  bottom: 16px;
+  bottom: var(--design-time-edge);
   left: max(var(--design-time-side), calc(50% - 310px));
   z-index: 6;
-  width: min(620px, calc(100% - var(--design-time-side) - 16px));
+  width: min(
+    620px,
+    calc(100% - var(--design-time-side) - var(--design-time-edge))
+  );
   border-radius: var(--radius-tray);
   background: var(--popover);
   color: var(--foreground);
@@ -18,6 +22,10 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   cursor: default;
+}
+.artifact-tab .design-time {
+  --design-time-side: 82px;
+  --design-time-edge: 12px;
 }
 .design-time-line {
   display: flex;
