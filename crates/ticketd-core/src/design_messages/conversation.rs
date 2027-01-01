@@ -13,9 +13,7 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 use serde::{Deserialize, Serialize};
 
 use super::{Sent, sent_rows, states, work::turn_of};
-use crate::chats::addressing::{
-    ParticipantKey, continued_turns, final_words, turns_answering,
-};
+use crate::chats::addressing::{ParticipantKey, continued_turns, final_words, turns_answering};
 use crate::format::{Storage, named::Migration};
 use crate::{
     AgentRequestState, ArtifactType, ChatTurnState, DesignQuestion, Error, FileRevisionRef,
