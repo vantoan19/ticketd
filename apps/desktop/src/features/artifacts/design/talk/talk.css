@@ -1,18 +1,13 @@
 /* Discussion of a Design: a conversation, version by version. The column is the one
    Discussion has everywhere; these are its words. */
 
-.artifacts-page > .artifact-discussions.design-talk {
-  width: 380px;
-}
-.artifacts-page[data-discussion-covers] > .artifact-discussions.design-talk {
-  width: 100%;
-}
+/* Beside a Chat it is as wide as on the full page, and what lies under it gives way. */
 .artifact-tab[data-discussion-beside] > .artifact-tab-under {
-  margin-right: 380px;
+  margin-right: var(--discussion-width);
 }
 .artifact-tab[data-discussion-beside] > .artifact-discussions.design-talk {
   left: auto;
-  width: 380px;
+  width: var(--discussion-width);
   border-left: 1px solid var(--border);
 }
 
