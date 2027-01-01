@@ -1793,8 +1793,9 @@ test("occluded cold start keeps continuous skeleton instead of flashing No ticke
 
 test("ordinary List browsing leaves ticket type setup unread until a view control needs it", async () => {
   bridge.invoke.mockImplementation(async (command, args) =>
-    bridgeDefault(command, args),
+    command === "find_tickets_with_updates" ? [] : bridgeDefault(command, args),
   );
+  setPreference("ticketLayout", "list");
   setPreference("ticketGrouping", "status");
   const { result } = renderHook(() => useTicketWorkspace(vi.fn(), vi.fn()), {
     wrapper: TestReads,
