@@ -251,6 +251,49 @@ const WAITING_HANDOFF = {
   since: "2027-01-01T10:48:00Z",
 } satisfies HandoverState;
 
+test("a private reply arriving while a handoff waits is announced without identifying the sender", async () => {
+  const handover: HandoverState = {
+    ...WAITING_HANDOFF,
+    timing: "after_turn",
+    running: true,
+  };
+  const readWaitingReply = vi.fn(async () => "A retry can charge twice");
+  const { mock } = await open({ handover }, { client: { readWaitingReply } });
+  const notice = "A private reply is waiting.";
+  const statusesBeforeReply = screen.getAllByRole("status");
+  expect(screen.queryByText(notice)).toBeNull();
+
+  act(() =>
+    mock.patch("c1", {
+      handover: {
+        ...handover,
+        replies: [
+          {
+            advice_id: "reply",
+            adviser_name: "Security Expert",
+            asked_by: "Builder",
+            standing: { kind: "held" },
+          },
+        ],
+      },
+    }),
+  );
+
+  const announcement = (await screen.findByText(notice)).closest(
+    '[role="status"]',
+  );
+  expect(statusesBeforeReply).toContain(announcement);
+  expect(announcement?.textContent).toBe(notice);
+  expect(
+    screen.queryByText(/Security Expert|A retry can charge twice/),
+  ).toBeNull();
+  expect(screen.queryByRole("button", { name: "Read it" })).toBeNull();
+  expect(readWaitingReply).not.toHaveBeenCalled();
+
+  act(() => mock.patch("c1", { handover: undefined }));
+  await waitFor(() => expect(screen.queryByText(notice)).toBeNull());
+});
+
 test("an unconfirmed exit leaves the message editable and removable", async () => {
   const checkHandover = vi.fn(async () => ({ outstanding: [] }));
   const startHandover = vi.fn(async () => {});

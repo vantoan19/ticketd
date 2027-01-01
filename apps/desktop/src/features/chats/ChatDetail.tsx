@@ -220,6 +220,7 @@ import {
 import { HandoverChatContext } from "@/features/chats/handover/chat-context";
 import {
   HeldMessages,
+  HeldReplyStatus,
   PrivateReplies,
 } from "@/features/chats/handover/Afterwards";
 import {
@@ -3277,6 +3278,7 @@ function Conversation({
                           )}
                         />
                       )}
+                      <HeldReplyStatus chat={chat} />
                       {!handingOff && (
                         <PrivateReplies
                           chat={chat}
