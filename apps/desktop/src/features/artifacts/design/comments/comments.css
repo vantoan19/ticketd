@@ -539,6 +539,18 @@
 .design-field-row [data-attach] {
   color: var(--icon-foreground);
 }
+.design-field-row [data-comments] {
+  height: 28px;
+  gap: 6px;
+  padding: 0 8px;
+  background: var(--accent);
+  color: var(--foreground);
+  font-weight: 400;
+}
+.design-field-row [data-comments]:hover,
+.design-field-row [data-comments][aria-expanded="true"] {
+  background: var(--track);
+}
 .design-field-row [data-comments] > svg {
   color: var(--tag-purple-glyph);
 }
