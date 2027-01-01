@@ -253,6 +253,7 @@ function isConnectorDenyOption(option: IndexedOption["option"]): boolean {
 
 function Request({
   request,
+  showEditLineNumbers,
   position,
   count,
   onStep,
@@ -270,6 +271,7 @@ function Request({
   focusTitle = false,
 }: {
   request: PendingRequest;
+  showEditLineNumbers: boolean;
   /** Names the Chat's linked records by their titles. */
   name: RecordName;
   asker?: RequestAsker;
@@ -655,6 +657,7 @@ function Request({
           <ProposedEditPreview
             requestId={request.id}
             edits={request.proposed_edits}
+            showLineNumbers={showEditLineNumbers}
           />
         )}
         {command && (
@@ -1212,6 +1215,7 @@ export function ActivityDock({
             <Request
               key={request.id}
               request={request}
+              showEditLineNumbers={chat.harness.id === "codex"}
               position={activeIndex + 1}
               count={requests.length}
               onStep={stepRequest}

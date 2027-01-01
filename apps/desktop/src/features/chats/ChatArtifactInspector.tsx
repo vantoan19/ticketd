@@ -995,6 +995,7 @@ export function ChatArtifactInspector({
                 >
                   <ChatFileStage
                     chatId={chat.id}
+                    harnessId={chat.harness.id}
                     tab={tab}
                     active={isStageActive}
                     working={chat.activity === "working"}

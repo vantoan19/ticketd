@@ -661,6 +661,7 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
                   ) : (
                     <ChatFileStage
                       chatId={chat.id}
+                      harnessId={chat.harness.id}
                       tab={tab}
                       active={isTabActive}
                       working={chat.activity === "working"}
