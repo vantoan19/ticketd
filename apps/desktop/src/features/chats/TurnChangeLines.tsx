@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, type CSSProperties } from "react";
 import { useNearViewport } from "@/features/attachments/use-near-viewport";
 import { diffWords } from "@/features/sync-review/text-diff";
 import { plural } from "@/lib/format";
@@ -72,7 +72,12 @@ function LineCell({ row }: { row: NumberedLine | undefined }) {
       : diffWords(peer.text, line.text).after;
   return (
     <div className="diff-line-row" data-kind={line.kind}>
-      <span className="diff-line-number">{number}</span>
+      <span
+        className="diff-line-number self-start whitespace-nowrap"
+        style={{ flexBasis: "var(--turn-change-gutter)" }}
+      >
+        {number}
+      </span>
       <code
         className="min-w-0 flex-1 font-mono wrap-anywhere whitespace-pre-wrap data-[kind=add]:text-icon-positive data-[kind=remove]:text-(--error-foreground)"
         data-kind={line.kind}
@@ -108,12 +113,15 @@ const ESTIMATED_ROW_HEIGHT = 20;
 
 function ChangeChunk({ rows, columns }: { rows: Row[]; columns: boolean }) {
   const [ref, near] = useNearViewport<HTMLDivElement>("pane");
-  const [height, setHeight] = useState(0);
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node || !near || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
-      if (node.offsetHeight > 0) setHeight(node.offsetHeight);
+      if (node.offsetHeight > 0)
+        node.style.setProperty(
+          "--measured-change-height",
+          `${node.offsetHeight}px`,
+        );
     });
     observer.observe(node);
     return () => observer.disconnect();
@@ -124,7 +132,9 @@ function ChangeChunk({ rows, columns }: { rows: Row[]; columns: boolean }) {
       style={
         near
           ? undefined
-          : { height: height || rows.length * ESTIMATED_ROW_HEIGHT }
+          : {
+              height: `var(--measured-change-height, ${rows.length * ESTIMATED_ROW_HEIGHT}px)`,
+            }
       }
     >
       {near &&
@@ -149,29 +159,38 @@ export function TurnChangeLines({
   hunk: Hunk;
   columns: boolean;
 }) {
-  return changeGroups(hunk, columns).map((group, index) => {
-    const chunks = Array.from(
-      { length: Math.ceil(group.rows.length / ROWS_PER_CHUNK) },
-      (_, chunk) => {
-        const start = chunk * ROWS_PER_CHUNK;
-        return (
-          <ChangeChunk
-            key={`${columns}-${chunk}`}
-            rows={group.rows.slice(start, start + ROWS_PER_CHUNK)}
-            columns={columns}
-          />
+  const lastNumber = Math.max(
+    hunk.old_start + hunk.old_count,
+    hunk.new_start + hunk.new_count,
+  );
+  const gutter = `max(28px, ${String(lastNumber).length}ch)`;
+  return (
+    <div style={{ "--turn-change-gutter": gutter } as CSSProperties}>
+      {changeGroups(hunk, columns).map((group, index) => {
+        const chunks = Array.from(
+          { length: Math.ceil(group.rows.length / ROWS_PER_CHUNK) },
+          (_, chunk) => {
+            const start = chunk * ROWS_PER_CHUNK;
+            return (
+              <ChangeChunk
+                key={`${columns}-${chunk}`}
+                rows={group.rows.slice(start, start + ROWS_PER_CHUNK)}
+                columns={columns}
+              />
+            );
+          },
         );
-      },
-    );
-    return group.context ? (
-      <details key={index}>
-        <summary className="cursor-pointer px-3 py-1 text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring">
-          {plural(group.rows.length, "unchanged line")}
-        </summary>
-        {chunks}
-      </details>
-    ) : (
-      <div key={index}>{chunks}</div>
-    );
-  });
+        return group.context ? (
+          <details key={index}>
+            <summary className="cursor-pointer px-3 py-1 text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring">
+              {plural(group.rows.length, "unchanged line")}
+            </summary>
+            {chunks}
+          </details>
+        ) : (
+          <div key={index}>{chunks}</div>
+        );
+      })}
+    </div>
+  );
 }

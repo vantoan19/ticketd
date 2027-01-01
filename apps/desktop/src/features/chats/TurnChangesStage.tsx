@@ -1,4 +1,11 @@
-import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  useContext,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { ChevronDown, ChevronRight, File } from "@/lib/icons";
@@ -21,12 +28,14 @@ export function TurnChangesStage({
   jumpId,
   onShowUncommitted,
   allowCurrentFile = true,
+  comparisonControls,
 }: {
   changes: TurnChanges;
   path: string | undefined;
   jumpId: number | undefined;
   onShowUncommitted?: (() => void) | undefined;
   allowCurrentFile?: boolean;
+  comparisonControls?: ReactNode;
 }) {
   const target = useRef<HTMLHeadingElement>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -64,17 +73,21 @@ export function TurnChangesStage({
 
   return (
     <div ref={stage} className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {wide && (
-        <div className="file-stage-toolbar justify-end">
-          <Button
-            type="button"
-            variant="ghost"
-            size="compact"
-            aria-pressed={columns}
-            onClick={() => setPreferColumns((current) => !current)}
-          >
-            Two columns
-          </Button>
+      {(comparisonControls || wide) && (
+        <div className="file-stage-toolbar">
+          {comparisonControls}
+          {wide && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="compact"
+              className="ml-auto"
+              aria-pressed={columns}
+              onClick={() => setPreferColumns((current) => !current)}
+            >
+              Two columns
+            </Button>
+          )}
         </div>
       )}
       <div
