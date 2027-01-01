@@ -12,6 +12,7 @@ import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { App } from "@/app/App";
 import { preloadAllLazyViews } from "@/app/lazy-view";
 import type { FindFilter, Ticket } from "@/lib/api/client";
+import { EVERYDAY_WORKFLOW_ID } from "@/lib/api/workflow-contract";
 import { deferred } from "@/lib/workspace-reads/test-support";
 import {
   bridgeDefault,
@@ -709,6 +710,52 @@ test.each([
 );
 
 test("moving to another Project says which status the ticket has now", async () => {
+  const original = ticket(3, "In progress", "Scheduled");
+  const moved = { ...ticket(3, "In progress"), project_id: vault.id };
+  const moveRequest = {
+    tickets: [original.reference],
+    to: { kind: "project", id: vault.id },
+  };
+  const basis = "move-to-vault";
+  const change = "moved-to-vault";
+  const mappingKey = `${EVERYDAY_WORKFLOW_ID}:scheduled`;
+  const suggested = {
+    id: "builtin-0",
+    name: "In progress",
+    kind: "In progress",
+    color: "neutral",
+  };
+  const fallback = bridge.invoke.getMockImplementation();
+  bridge.invoke.mockImplementation((command, args) => {
+    if (command === "change_tickets") {
+      if (!args.request.basis)
+        return {
+          kind: "asks",
+          basis,
+          mappings: [
+            {
+              key: mappingKey,
+              source: { ...original.project_status, kind: original.status },
+              workflow_id: EVERYDAY_WORKFLOW_ID,
+              count: 1,
+              choices: [suggested],
+              suggested,
+            },
+          ],
+        };
+      saved = saved.map((item) =>
+        item.reference === moved.reference ? moved : item,
+      );
+      return { kind: "applied", change, tickets: [moved] };
+    }
+    if (command === "undo_change_tickets" && args.change === change) {
+      saved = saved.map((item) =>
+        item.reference === original.reference ? original : item,
+      );
+      return { tickets: [original], skipped_tickets: [] };
+    }
+    return fallback?.(command, args);
+  });
   await open();
   fireEvent.click(
     document.querySelector<HTMLElement>(`[data-ticket-reference="T-KQ3"]`)!,
@@ -718,17 +765,35 @@ test("moving to another Project says which status the ticket has now", async () 
   await settle(20);
   fireEvent.click(screen.getByRole("option", { name: /Vault/ }));
   await settle(20);
+  expect(bridge.invoke).toHaveBeenCalledWith("change_tickets", {
+    requestId: expect.any(String),
+    request: moveRequest,
+  });
+  const review = within(
+    screen.getByRole("dialog", { name: "Move T-KQ3 to Vault?" }),
+  );
+  expect(
+    review.getByRole("combobox", { name: "New status for Scheduled" })
+      .textContent,
+  ).toContain("In progress");
+  fireEvent.click(review.getByRole("button", { name: "Move ticket" }));
+  await settle(20);
+  expect(bridge.invoke).toHaveBeenCalledWith("change_tickets", {
+    requestId: expect.any(String),
+    request: { ...moveRequest, basis, moves: { [mappingKey]: suggested.id } },
+  });
   expect(
     screen.getByText("Moved to Vault. Scheduled is now In progress."),
   ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   await settle(20);
-  // Moving back alone would give Drafting, its kind's default.
-  expect(changes()[1]).toMatchObject({
-    project_id: "press",
-    status: "In progress",
-    project_status: "scheduled",
+  expect(bridge.invoke).toHaveBeenCalledWith("undo_change_tickets", {
+    requestId: expect.any(String),
+    change,
   });
+  expect(
+    screen.getByRole("button", { name: "Status: Scheduled" }),
+  ).toBeTruthy();
 });
 
 test.each(scopes)("the %s filter labels a deleted status", async (scope) => {
