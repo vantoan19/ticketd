@@ -509,6 +509,9 @@
   outline: 1px solid var(--control-boundary);
   outline-offset: -1px;
 }
+.design-field-row [data-attach] {
+  color: var(--icon-foreground);
+}
 .design-field-row [data-comments] > svg {
   color: var(--tag-purple-glyph);
 }
