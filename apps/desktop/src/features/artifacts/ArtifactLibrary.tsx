@@ -313,7 +313,8 @@ export function ArtifactLibrary({
               </DropdownMenuTrigger>
               <DropdownMenuContent
                 align="start"
-                className="artifact-add-menu w-51.5"
+                rowRadius="segment"
+                className="w-51.5"
               >
                 <DropdownMenuItem onSelect={onNewDesign}>
                   <DesktopIcon name={typeIcons.design} size="inherit" />

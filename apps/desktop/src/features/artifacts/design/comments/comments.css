@@ -686,7 +686,6 @@
 }
 [data-who-list] [role="menuitem"]:has(.design-who-row) {
   min-height: 50px;
-  border-radius: var(--radius-segment);
 }
 .design-who-mark {
   display: grid;

@@ -110,6 +110,7 @@ export function WhoAnswers({
         // Under the box, so that its words stay readable.
         side={inBox ? "bottom" : "top"}
         align="start"
+        rowRadius="segment"
         data-who-list=""
         data-box-part=""
       >

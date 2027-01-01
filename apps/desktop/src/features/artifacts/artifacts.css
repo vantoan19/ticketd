@@ -65,10 +65,6 @@
   line-height: var(--text-ui-line);
 }
 
-.artifact-add-menu [role="menuitem"] {
-  border-radius: var(--radius-segment);
-}
-
 /* Search and filters */
 .artifacts-tools {
   display: flex;
