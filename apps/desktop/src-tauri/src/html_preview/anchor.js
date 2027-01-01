@@ -17,7 +17,14 @@ function previewAnchors(doc) {
       if (node.matches(UNREAD)) return "";
       if (node.tagName === "IMG") return node.getAttribute("alt") ?? "";
     }
-    return Array.from(node.childNodes, words).join("");
+    const text = Array.from(node.childNodes, words).join("");
+    // A part drawn on its own line reads apart from its neighbours.
+    return node.nodeType === 1 && apart(node) ? ` ${text} ` : text;
+  }
+  function apart(element) {
+    if (element.tagName === "BR") return true;
+    const display = doc.defaultView?.getComputedStyle(element).display;
+    return !!display && display !== "inline" && display !== "contents";
   }
   const clean = (text) => text.replace(/\s+/g, " ").trim();
   const read = (node) => clean(words(node));
