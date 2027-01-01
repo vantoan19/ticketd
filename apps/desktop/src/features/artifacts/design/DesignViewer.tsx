@@ -251,7 +251,11 @@ function Viewed({
     asked?.at && place === undefined
       ? [
           ...(discussion?.marks?.older ?? []),
-          { id: asked.id, locator: asked.at.locator },
+          {
+            id: asked.id,
+            locator: asked.at.locator,
+            versionId: asked.at.versionId,
+          },
         ]
       : discussion?.marks?.older;
   const comments = useCanvasComments({
@@ -467,6 +471,7 @@ function Viewed({
           {discussion?.onDoing && <ReportWork report={discussion.onDoing} />}
           {session && listed && (
             <PinProbe
+              artifactId={artifactId}
               versionId={drawn}
               design={(status as { design: ArtifactDesign }).design}
               session={session}

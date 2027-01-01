@@ -33,7 +33,7 @@ function List({
               type="button"
               onClick={() => onOpen(item.id)}
             >
-              <b>{at + 1}</b>
+              <b>{item.number}</b>
               {item.words}
             </button>
           </li>

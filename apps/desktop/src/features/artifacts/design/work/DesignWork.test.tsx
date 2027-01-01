@@ -10,7 +10,10 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatClientContext, type ChatClient } from "@/features/chats/client";
 import { TestReads } from "@/lib/workspace-reads/testing";
-import { PreviewDiscussionContext } from "../../preview-discussion";
+import {
+  PreviewDiscussionContext,
+  type PlaceMarks,
+} from "../../preview-discussion";
 import { DesignViewer } from "../DesignViewer";
 
 window.ResizeObserver = class {
@@ -145,6 +148,9 @@ function backend(
       };
     if (command === "design_work") return { jobs };
     if (command === "artifact_attempt" && attempt) return attempt;
+    // Its preview is still on the way.
+    if (command === "open_artifact_attempt_preview")
+      return new Promise(() => {});
     if (command === "design_waiting") return [];
     if (command === "design_answerers")
       return {
@@ -174,11 +180,13 @@ function backend(
   return { sent };
 }
 
-function open(client: ChatClient, solo?: string) {
+function open(client: ChatClient, solo?: string, shown: PlaceMarks = marks) {
   render(
     <TestReads>
       <ChatClientContext value={client}>
-        <PreviewDiscussionContext.Provider value={{ onFacts: vi.fn(), marks }}>
+        <PreviewDiscussionContext.Provider
+          value={{ onFacts: vi.fn(), marks: shown }}
+        >
           <DesignViewer
             artifactId="a"
             versionId="v"
@@ -237,6 +245,70 @@ describe("following an Agent on the canvas", () => {
     open(client);
 
     expect(await screen.findByText("Codex is drawing Pay later")).toBeDefined();
+  });
+
+  it("keeps a screen's pins while what was drawn for it is being opened", async () => {
+    backend([job({ attempt_id: "attempt", handed: ["payment"] })], {
+      id: "attempt",
+      artifact_id: "a",
+      artifact_type: "design",
+      title: "Checkout",
+      number: 2,
+      starting_version_id: "v",
+      state: "writing",
+      reason: null,
+      error: null,
+      error_code: null,
+      note: null,
+      agent: null,
+      chat_id: "chat",
+      started_at: "2026-12-22T10:00:00.000Z",
+      last_activity_at: "2026-12-22T10:00:00.000Z",
+      planned: 1,
+      done: 1,
+      unit: null,
+      missing: [],
+      version_id: null,
+      chat: null,
+      parts: [{ screen: design.screens[0], delivered: true, files: [] }],
+      files: [],
+      design,
+    });
+    const { client } = chats();
+    open(client, undefined, {
+      ...marks,
+      pins: [
+        {
+          id: "d1",
+          number: 1,
+          count: 1,
+          current: false,
+          locator: {
+            kind: "design",
+            screen: "payment",
+            state: null,
+            flow: null,
+            step: null,
+            title: "Payment",
+            selector: null,
+            words: "Area",
+            control: false,
+            x: 100,
+            y: 100,
+            width: 100,
+            height: 100,
+          },
+        },
+      ],
+    });
+
+    // The screen waits for its page; its comment does not go meanwhile.
+    await waitFor(() =>
+      expect(document.querySelector('[data-frame="loading"]')).not.toBeNull(),
+    );
+    expect(
+      screen.getByRole("button", { name: "Comment 1 on Area" }),
+    ).toBeDefined();
   });
 
   it("shows the work on a Design of one page without a list too", async () => {
