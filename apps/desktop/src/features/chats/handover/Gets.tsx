@@ -334,19 +334,28 @@ function SentWith({
           shorten something. Your message is never cut.
         </p>
       )}
-      {left.length > 0 && (
+      {(left.length > 0 || preview.more_left_out) && (
         <div className="handover-left-out">
-          <button
-            type="button"
-            aria-expanded={adding}
-            onClick={() => setAdding(!adding)}
-          >
-            {left.length === 1
-              ? "1 earlier message is left out"
-              : `${left.length} earlier messages are left out`}
-            <DesktopIcon name="ChevronDown" size={14} />
-          </button>
-          {adding && (
+          {left.length > 0 && (
+            <button
+              type="button"
+              aria-expanded={adding}
+              onClick={() => setAdding(!adding)}
+            >
+              {preview.more_left_out
+                ? "Earlier messages are left out"
+                : left.length === 1
+                  ? "1 earlier message is left out"
+                  : `${left.length} earlier messages are left out`}
+              <DesktopIcon name="ChevronDown" size={14} />
+            </button>
+          )}
+          {preview.more_left_out && (adding || left.length === 0) && (
+            <p className="handover-records-note">
+              Some older messages aren’t listed.
+            </p>
+          )}
+          {adding && left.length > 0 && (
             <ul>
               {left.map(({ section }) => (
                 <li key={section.id}>

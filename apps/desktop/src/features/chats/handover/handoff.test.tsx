@@ -359,6 +359,31 @@ test("the preview follows new words and ignores a late answer for an older draft
   expect(screen.queryByText("Charges are batched.")).toBeNull();
 });
 
+test("a shortened omission list explains that it does not show every earlier message", async () => {
+  const plain = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
+  });
+  const { user, pickReviewer } = await open({
+    preview: async (input) => ({
+      ...(await plain.previewHandover!(input)),
+      more_left_out: true,
+    }),
+  });
+  await pickReviewer();
+  await user.click(screen.getByRole("button", { name: "What Reviewer gets" }));
+  await screen.findByText("Sent with your message");
+
+  await user.click(
+    screen.getByRole("button", { name: "Earlier messages are left out" }),
+  );
+  expect(screen.getByText("Some older messages aren’t listed.")).toBeTruthy();
+  expect(
+    screen.getByRole("button", {
+      name: "Add “The first write now records its key.”",
+    }),
+  ).toBeTruthy();
+});
+
 test("the preview identifies different service choices and checks it could not make", async () => {
   const plain = createMockChatClient({
     chats: [{ chat: chatState({ id: "c1", title: "Retry" }) }],
