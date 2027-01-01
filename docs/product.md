@@ -289,6 +289,8 @@ A ticket can name one saved Agent. A person assigns it from the ticket (the **A*
 
 ### Native Chats
 
+- **Turn checks.** The results retain the latest observed outcome of each recognized test, linter, type check or build, including after Stop. A failed check opens to its output. Results identify recorded changes after the check and say **No checks ran** when recorded code changes went unchecked. A later success on the same command in the same folder, or on the same action and target in that Turn, settles the earlier failure. An intervening recorded test edit is called out separately.
+
 - **Step pictures.** Claude Code Steps show verified inline PNG previews with an on-demand full-size view. ticketd keeps the working bytes and thumbnails in bounded memory. The Step stays in the Chat after a preview expires. Viewing and zooming keep the image on this device.
 
 - **Launch-ready harness supervision ([ADR 0030](adr/0030-chats-are-available-at-launch.md)):** Chats supervise the person's installed harnesses (Claude Code, Codex, Antigravity) under the harness's own authentication, billing, and native session. A Chat is standalone and optionally links to Projects, tickets, Documents, and Plans.

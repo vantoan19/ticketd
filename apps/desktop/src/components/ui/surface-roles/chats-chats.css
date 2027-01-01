@@ -2975,6 +2975,9 @@ button.chat-steps:hover .chat-step-command {
   color: var(--error-foreground);
   font-weight: inherit;
 }
+.chat-pane [data-test-changed] {
+  color: var(--foreground);
+}
 .chat-pane
   :is([data-step-row], [data-step-detail])
   :is(.chat-file-name, .chat-path) {
