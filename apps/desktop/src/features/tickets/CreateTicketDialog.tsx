@@ -858,6 +858,7 @@ function RecoveredCreateTicketDialog({
             {(types.length > 0 || chosenTypeId) && (
               <DraftPropertyPicker
                 label="Type"
+                {...(!chosenTypeId && { buttonText: "Type" })}
                 display={
                   chosenType?.name ??
                   (chosenTypeId ? "Unavailable type" : "No type")
@@ -866,7 +867,7 @@ function RecoveredCreateTicketDialog({
                   chosenType ? (
                     <TicketTypeMark type={chosenType} iconOnly />
                   ) : (
-                    <DesktopIcon name="Tag" size={14} />
+                    <DesktopIcon name="Shapes" size={14} />
                   )
                 }
                 selected={chosenTypeId ?? ""}

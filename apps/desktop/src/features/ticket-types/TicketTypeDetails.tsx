@@ -27,7 +27,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip } from "@/components/ui/tooltip";
 import { agentsRead } from "@/features/agents/reads";
 import { LazyMarkdownEditor } from "@/features/markdown/LazyMarkdownEditor";
-import { Ellipsis, Layers, Trash2, Workflow } from "@/features/settings/icons";
+import { Ellipsis, Shapes, Trash2, Workflow } from "@/features/settings/icons";
 import { SettingsDrillIn } from "@/features/settings/layout/SettingsDrillIn";
 import {
   SettingsList,
@@ -46,8 +46,14 @@ import { ticketTagColors } from "@/lib/api/ticket-tag-groups";
 import type { TicketType, TypeEntries } from "@/lib/api/ticket-types";
 import { useRead } from "@/lib/workspace-reads";
 
+import "./ticket-type-details.css";
+
 type Save = (entries: TypeEntries) => Promise<void>;
 const noDefault = "none";
+
+function colorName(color: string) {
+  return color.charAt(0).toUpperCase() + color.slice(1);
+}
 
 function useSaveAction<T>(save: (value: T) => Promise<void>) {
   const pending = useRef(false);
@@ -121,16 +127,18 @@ function TypeText({
       description={caption}
     >
       {kind === "markdown" ? (
-        <LazyMarkdownEditor
-          label={label}
-          value={input}
-          onChange={setDraft}
-          onPendingChange={setPendingMarkdown}
-          chrome="compact"
-          showAttachmentButton={false}
-          placeholder="Write a starting description…"
-          contentClassName="min-h-32"
-        />
+        <div className="rounded-(--radius) bg-muted p-2">
+          <LazyMarkdownEditor
+            label={label}
+            value={input}
+            onChange={setDraft}
+            onPendingChange={setPendingMarkdown}
+            chrome="compact"
+            showAttachmentButton={false}
+            placeholder="Write a starting description…"
+            contentClassName="min-h-32"
+          />
+        </div>
       ) : kind === "instructions" ? (
         <Textarea {...textField} rows={4} />
       ) : (
@@ -209,7 +217,7 @@ export function TicketTypeDetails({
   return (
     <SettingsDrillIn
       parent="ticket-types"
-      icon={Layers}
+      icon={Shapes}
       label={type.name}
       lede={type.about}
       iconContent={
@@ -411,6 +419,7 @@ export function TicketTypeDetails({
           />
           <SettingsRow
             title="Color"
+            description={colorName(type.color)}
             trailing={
               <RadioGroup.Root
                 aria-label="Color"
@@ -425,18 +434,20 @@ export function TicketTypeDetails({
                 className="flex flex-wrap gap-1"
               >
                 {ticketTagColors.map((color) => {
-                  const label = color.charAt(0).toUpperCase() + color.slice(1);
+                  const label = colorName(color);
                   return (
-                    <Tooltip key={color} content={label}>
-                      <RadioGroup.Item
-                        value={color}
-                        onFocus={(event) => event.preventDefault()}
-                        aria-label={label}
-                        className="grid size-7 shrink-0 place-items-center rounded-full data-[state=checked]:inset-ring-2 data-[state=checked]:inset-ring-foreground focus-visible:outline-2 focus-visible:outline-ring"
-                      >
-                        <TagChoiceIcon color={color} size="swatch" />
-                      </RadioGroup.Item>
-                    </Tooltip>
+                    <RadioGroup.Item
+                      key={color}
+                      value={color}
+                      aria-label={label}
+                      className="ticket-type-swatch size-7 shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-ring"
+                    >
+                      <Tooltip content={label}>
+                        <span className="grid size-full place-items-center">
+                          <TagChoiceIcon color={color} size="swatch" />
+                        </span>
+                      </Tooltip>
+                    </RadioGroup.Item>
                   );
                 })}
               </RadioGroup.Root>

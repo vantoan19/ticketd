@@ -11,6 +11,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Tooltip } from "@/components/ui/tooltip";
+import { AgentFace } from "@/features/agents/AgentFace";
+import { agentsRead } from "@/features/agents/reads";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { Plus } from "@/features/settings/icons";
 import {
@@ -47,7 +50,7 @@ import {
   type TicketType,
   type TypeEntries,
 } from "@/lib/api/ticket-types";
-import { useWrote } from "@/lib/workspace-reads";
+import { useRead, useWrote } from "@/lib/workspace-reads";
 import {
   fillWorkflowSetup,
   useWorkflowCounts,
@@ -92,6 +95,10 @@ export function TicketTypesPage({
 }) {
   const types = useWorkflowSetup();
   const counts = useWorkflowCounts(null);
+  const agents = useRead(agentsRead, null, {
+    active:
+      types.value?.ticket_types.some(({ agent_id }) => !!agent_id) ?? false,
+  }).value;
   const wrote = useWrote();
   const line = useStatusLine();
   const [selected, setSelected] = useState<string | null>(null);
@@ -357,37 +364,57 @@ export function TicketTypesPage({
         {types.value &&
           (types.value.ticket_types.length ? (
             <SettingsList role="list" aria-label="Ticket types">
-              {types.value.ticket_types.map((type) => (
-                <SettingsRow
-                  key={type.id}
-                  role="listitem"
-                  leading={
-                    <SettingsRowTile>
-                      <TagChoiceIcon
-                        color={type.color}
-                        size="tile"
-                        icon={
-                          type.icon
-                            ? { kind: "builtin", glyph: type.icon }
-                            : null
-                        }
-                      />
-                    </SettingsRowTile>
-                  }
-                  title={type.name}
-                  description={type.about}
-                  detail={
-                    counts.value &&
-                    countLabel(counts.value.ticket_types[type.id] ?? 0)
-                  }
-                  openLabel={`Open ${type.name}`}
-                  onOpen={(button) => {
-                    rowOpener.current = button;
-                    setReturned(false);
-                    setSelected(type.id);
-                  }}
-                />
-              ))}
+              {types.value.ticket_types.map((type) => {
+                const agent = agents?.find(({ id }) => id === type.agent_id);
+                return (
+                  <SettingsRow
+                    key={type.id}
+                    role="listitem"
+                    leading={
+                      <SettingsRowTile>
+                        <TagChoiceIcon
+                          color={type.color}
+                          size="tile"
+                          icon={
+                            type.icon
+                              ? { kind: "builtin", glyph: type.icon }
+                              : null
+                          }
+                        />
+                      </SettingsRowTile>
+                    }
+                    title={type.name}
+                    description={type.about}
+                    detail={
+                      <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                        {agent && (
+                          <Tooltip content={agent.name}>
+                            <span
+                              role="img"
+                              aria-label={`Default Agent, ${agent.name}`}
+                            >
+                              <AgentFace agent={agent} size={20} />
+                            </span>
+                          </Tooltip>
+                        )}
+                        {counts.value && (
+                          <span className="text-muted-foreground">
+                            {countLabel(
+                              counts.value.ticket_types[type.id] ?? 0,
+                            )}
+                          </span>
+                        )}
+                      </span>
+                    }
+                    openLabel={`Open ${type.name}`}
+                    onOpen={(button) => {
+                      rowOpener.current = button;
+                      setReturned(false);
+                      setSelected(type.id);
+                    }}
+                  />
+                );
+              })}
             </SettingsList>
           ) : (
             <p className="text-muted-foreground text-sm">
