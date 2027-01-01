@@ -5,9 +5,11 @@ import type { useWorkflowChange } from "./use-workflow-change";
 
 export function WorkflowName({
   workflow,
+  displayName = workflow.name,
   operation,
 }: {
   workflow: Workflow;
+  displayName?: string;
   operation: ReturnType<typeof useWorkflowChange>;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
@@ -79,7 +81,7 @@ export function WorkflowName({
         setDraft(workflow.name);
       }}
     >
-      {workflow.name}
+      {displayName}
     </button>
   );
 }

@@ -792,6 +792,7 @@ test("a classification conflict shows a ticket type and a legacy tag as read-onl
         primed={{
           fills: [
             fillWorkflowSetup({
+              follows: [],
               ticket_types: [
                 {
                   id: "bug-type",

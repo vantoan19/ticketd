@@ -1059,6 +1059,9 @@ enum Command {
     },
     /// List Workspace ticket types or read one with `types show NAME`
     Types {
+        /// Read the type’s effective Workflow in this Project
+        #[arg(long, global = true)]
+        project: Option<String>,
         #[command(subcommand)]
         command: Option<TypesCommand>,
     },
@@ -5714,8 +5717,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             },
             None => return Err("workspace status was not printed".into()),
         },
-        Command::Types { command } => {
-            return ticket_types::run(command, &workspace, output);
+        Command::Types { project, command } => {
+            return ticket_types::run(command, &workspace, project.as_deref(), output);
         }
         Command::Workflows { project, command } => {
             return ticket_types::workflows(command, &workspace, project.as_deref(), output);

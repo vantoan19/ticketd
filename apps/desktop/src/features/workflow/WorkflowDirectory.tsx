@@ -87,8 +87,8 @@ export function WorkflowDirectory({
   return (
     <div className="wf-directory">
       <p className="wf-directory-note">
-        Each ticket type follows one workflow. The numbers are the tickets at
-        each step now.
+        Each ticket type follows one workflow. Counts include all Projects and
+        tickets without a Project.
       </p>
       {reach}
       {failure && (
@@ -166,7 +166,7 @@ export function WorkflowDirectory({
   );
 }
 
-function WorkflowRow({
+export function WorkflowRow({
   name,
   description,
   trailing,

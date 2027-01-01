@@ -1,3 +1,9 @@
+import { ProjectTypeWorkflowPicker } from "./ProjectTypeWorkflowPicker";
+import type { Project } from "@/lib/api/client";
+import type {
+  ProjectTypeChoice,
+  WorkflowFollow,
+} from "@/lib/api/workflow-contract";
 import {
   EVERYDAY_WORKFLOW_ID,
   type Workflow as WorkflowDefinition,
@@ -186,6 +192,9 @@ export function TicketTypeDetails({
   onOpenWorkflow,
   workflows,
   onFollow,
+  projects = [],
+  follows = [],
+  onFollowInProject,
 }: {
   type: TicketType;
   onBack: () => void;
@@ -197,14 +206,22 @@ export function TicketTypeDetails({
   onOpenWorkflow?: (id: string) => void;
   workflows: readonly WorkflowDefinition[];
   onFollow: (workflow: string | null, name: string) => void;
+  projects?: readonly Project[];
+  follows?: readonly WorkflowFollow[];
+  onFollowInProject?: (
+    project: string,
+    choice: ProjectTypeChoice | null,
+    label: string,
+  ) => void;
 }) {
   const workflowId = type.workflow_id ?? EVERYDAY_WORKFLOW_ID;
   const workflow = workflows.find(({ id }) => id === workflowId);
   const choices = workflows.filter(
-    ({ steps, id }) =>
-      id === EVERYDAY_WORKFLOW_ID ||
-      (steps.some(({ start }) => start) &&
-        steps.some(({ kind }) => kind === "Done")),
+    ({ steps, id, project_id }) =>
+      project_id === null &&
+      (id === EVERYDAY_WORKFLOW_ID ||
+        (steps.some(({ start }) => start) &&
+          steps.some(({ kind }) => kind === "Done"))),
   );
   const agents = useRead(agentsRead, null);
   const look = useSaveAction(onSave);
@@ -305,6 +322,15 @@ export function TicketTypeDetails({
               openText: "Open",
             })}
           />
+          {onFollowInProject && (
+            <ProjectTypeWorkflowPicker
+              projects={projects}
+              follows={follows}
+              workflows={workflows}
+              workspaceWorkflow={workflow?.name ?? "Everyday"}
+              onChange={onFollowInProject}
+            />
+          )}
         </SettingsList>
       </SettingsSection>
 
