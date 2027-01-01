@@ -17,7 +17,7 @@ export function useScreenPicture(
   screen: string,
   width: number | null,
 ) {
-  const { url, unavailable, why, missing } = useDesignPicture(
+  const { url, unavailable, why, missing, warning } = useDesignPicture(
     width ? source : null,
     {
       screen,
@@ -40,5 +40,5 @@ export function useScreenPicture(
   }, [url]);
   // The picture of another version does not stand in for one that is not there.
   if ((!width || missing) && decoded !== null) setDecoded(null);
-  return { url: width ? decoded : null, unavailable, why };
+  return { url: width ? decoded : null, unavailable, why, warning };
 }

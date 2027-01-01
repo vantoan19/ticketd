@@ -383,6 +383,19 @@ export function DesignBoard({
     },
     [version],
   );
+  // Said once, until closed.
+  const [warning, setWarning] = useState<{
+    words: string;
+    closed: boolean;
+  } | null>(null);
+  const warn = useCallback(
+    (words: string) =>
+      setWarning((now) =>
+        now?.words === words ? now : { words, closed: false },
+      ),
+    [],
+  );
+  const warned = !!warning && !warning.closed;
   const unpictured =
     !pictures || Object.values(arrived).includes("unsupported");
 
@@ -500,6 +513,7 @@ export function DesignBoard({
     pictures,
     slots,
     report: reportPicture,
+    warn,
     open: (id) => open(id),
     play: playable ? startPlay : undefined,
     move: arranging.move,
@@ -549,6 +563,7 @@ export function DesignBoard({
       slots,
       missing,
       report: reportPicture,
+      warn,
       words,
       open: (id) => latest.current.open(id),
       play: can.play ? (id) => latest.current.play?.(id) : undefined,
@@ -566,6 +581,7 @@ export function DesignBoard({
       slots,
       missing,
       reportPicture,
+      warn,
       can.play,
       can.comment,
       can.move,
@@ -820,9 +836,16 @@ export function DesignBoard({
             onClose={() => setMissingSaid(true)}
           />
         )}
+        {warned && !leftOut && !lacking && !play && (
+          <CanvasNotice
+            sentence={warning.words}
+            onClose={() => setWarning({ ...warning, closed: true })}
+          />
+        )}
         {!leftOut &&
           !reserve &&
           !lacking &&
+          !warned &&
           !picture &&
           slow &&
           waiting &&

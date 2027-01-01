@@ -63,6 +63,11 @@ export function useDesignPicture(
     /** Answered that there is none. */
     missing: !!picture.value && picture.value.status !== "ready",
     url: picture.value?.status === "ready" ? picture.value.url : null,
+    /** Why the picture was not written to disk. */
+    warning:
+      picture.value?.status === "ready"
+        ? (picture.value.warning ?? null)
+        : null,
     unavailable:
       status === "unavailable" ||
       status === "unsupported" ||

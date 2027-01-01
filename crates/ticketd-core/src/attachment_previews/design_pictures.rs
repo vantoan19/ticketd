@@ -7,9 +7,11 @@
 //! writer lock that File removal holds, so one that finishes late is refused.
 
 use std::{
+    collections::VecDeque,
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
+    sync::{LazyLock, Mutex, MutexGuard, PoisonError},
     time::SystemTime,
 };
 
@@ -17,11 +19,49 @@ use rusqlite::Connection;
 use sha2::{Digest, Sha256};
 
 use super::{ArtifactAttemptHtmlSession, ArtifactHtmlSession, reject_link};
-use crate::{Error, Workspace, artifacts, attachments::attachment_directory};
+use crate::{Error, FailureKind, Workspace, artifacts, attachments::attachment_directory};
 
 /// What the store may hold. The pictures used longest ago go first.
 const DESIGN_PICTURE_STORE_BYTES: u64 = 500 * 1024 * 1024;
 const SUFFIX: &str = ".design-pictures";
+/// What pictures that could not be written may take of memory until ticketd quits.
+const UNKEPT_BYTES: usize = 64 * 1024 * 1024;
+
+/// Pictures the disk did not take, so that they are not drawn again and again.
+#[derive(Default)]
+struct Unkept {
+    /// By the path each would have, the oldest first.
+    pictures: VecDeque<(PathBuf, Vec<u8>)>,
+    /// The stores that could not be written to last, and why.
+    failed: Vec<(PathBuf, FailureKind)>,
+}
+
+static UNKEPT: LazyLock<Mutex<Unkept>> = LazyLock::new(Mutex::default);
+
+fn unkept() -> MutexGuard<'static, Unkept> {
+    UNKEPT.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Unkept {
+    fn get(&self, path: &Path) -> Option<Vec<u8>> {
+        self.pictures
+            .iter()
+            .find(|(held, _)| held == path)
+            .map(|(_, picture)| picture.clone())
+    }
+
+    fn hold(&mut self, path: PathBuf, picture: &[u8]) {
+        self.pictures.retain(|(held, _)| *held != path);
+        self.pictures.push_back((path, picture.to_vec()));
+        let mut total: usize = self.pictures.iter().map(|(_, each)| each.len()).sum();
+        while total > UNKEPT_BYTES {
+            let Some((_, oldest)) = self.pictures.pop_front() else {
+                break;
+            };
+            total -= oldest.len();
+        }
+    }
+}
 
 /// Which picture of a version: a screen or state, how large and in which theme.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -64,6 +104,9 @@ fn file_name(key: &DesignPictureKey) -> String {
 }
 
 fn discard(folder: &Path) {
+    unkept()
+        .pictures
+        .retain(|(held, _)| !held.starts_with(folder));
     // Never follow a link out of the store.
     if reject_link(folder).is_err() {
         return;
@@ -124,7 +167,8 @@ impl Workspace {
         let version = self.artifact(artifact_id, Some(version_id))?.version;
         let folder = version_folder(&self.connection, &version.id)?;
         let path = folder.join(self.picture_file(&version.id, key)?);
-        if !path.exists() {
+        let held = unkept().get(&path);
+        if held.is_none() && !path.exists() {
             return Ok(None);
         }
         // A removal this computer only heard of is caught here.
@@ -141,6 +185,9 @@ impl Workspace {
         if removed {
             discard(&folder);
             return Ok(None);
+        }
+        if held.is_some() {
+            return Ok(held);
         }
         reject_link(&path).map_err(|failure| Error::Attachment(failure.message))?;
         let picture = match fs::read(&path) {
@@ -179,6 +226,22 @@ impl Workspace {
     }
 }
 
+impl Workspace {
+    /// Why the last picture drawn here could not be written, as a sentence for the
+    /// person. None while pictures are being kept.
+    pub fn design_pictures_not_kept(&self) -> Result<Option<&'static str>, Error> {
+        let root = root_of(attachment_directory(&self.connection)?);
+        Ok(unkept()
+            .failed
+            .iter()
+            .find(|(store, _)| *store == root)
+            .map(|(_, why)| match why {
+                FailureKind::DiskFull => "ticketd can't keep pictures: the disk is full.",
+                _ => "ticketd can't keep pictures on this computer.",
+            }))
+    }
+}
+
 impl ArtifactHtmlSession {
     /// Keeps a picture drawn from this session's pages. `false` when a File the
     /// session reads was removed or its version released since it was opened, or one
@@ -195,9 +258,19 @@ impl ArtifactHtmlSession {
                 return Ok(false);
             }
             let folder = version_folder(&workspace.connection, self.version_id())?;
-            fs::create_dir_all(&folder)?;
-            let name = workspace.picture_file(self.version_id(), key)?;
-            write_whole(&folder.join(name), png)?;
+            let path = folder.join(workspace.picture_file(self.version_id(), key)?);
+            let written = fs::create_dir_all(&folder)
+                .map_err(Error::from)
+                .and_then(|()| write_whole(&path, png));
+            let root = root_of(attachment_directory(&workspace.connection)?);
+            let mut unkept = unkept();
+            unkept.failed.retain(|(store, _)| *store != root);
+            if let Err(error) = written {
+                unkept.failed.push((root, error.kind()));
+                unkept.hold(path, png);
+                return Err(error);
+            }
+            unkept.pictures.retain(|(held, _)| *held != path);
             folder
         };
         if let Some(root) = folder.parent() {

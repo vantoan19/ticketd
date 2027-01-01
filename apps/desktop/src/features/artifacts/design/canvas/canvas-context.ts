@@ -39,6 +39,8 @@ export type CanvasActions = {
   /** What screens of an imported canvas lack, by the screen's ID. */
   missing?: ReadonlyMap<string, DesignMissing> | undefined;
   report: (id: string, picture: PictureReport) => void;
+  /** Says why pictures are not written to disk. */
+  warn?: ((warning: string) => void) | undefined;
   open: (id: string) => void;
   play?: ((id: string) => void) | undefined;
   /** Writing words on a live screen; absent where nothing is edited by hand. */

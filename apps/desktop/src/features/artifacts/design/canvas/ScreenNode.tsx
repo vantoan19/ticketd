@@ -121,7 +121,7 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
     item.id,
     data.width,
   );
-  const { unavailable, why } = picture;
+  const { unavailable, why, warning } = picture;
   // A picture holds the version's page, so it is not shown over a changed one.
   const outdated = data.texts.length + data.values.length > 0;
   const url = outdated ? null : picture.url;
@@ -156,7 +156,7 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
           );
         }
       : undefined;
-  const { report } = canvas;
+  const { report, warn } = canvas;
   const pictured = url !== null;
   const aboutId = useId();
   // What a screen reader hears after the name.
@@ -176,6 +176,9 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
         unavailable ? "unavailable" : pictured ? "ready" : "none",
       );
   }, [report, item.id, unavailable, why, pictured]);
+  useEffect(() => {
+    if (warning) warn?.(warning);
+  }, [warn, warning]);
   // A page that hangs would stop all of ticketd, so only the person runs it.
   const stuck = why === "stuck";
   const none =

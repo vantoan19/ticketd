@@ -40,7 +40,12 @@ const LARGEST_VIEWPORT: u32 = 4096;
 #[serde(tag = "status", rename_all = "snake_case")]
 pub(crate) enum DesignPicture {
     // The url is a `data:` address of the PNG.
-    Ready { url: String },
+    // `warning` says why the picture was not written to disk.
+    Ready {
+        url: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        warning: Option<String>,
+    },
     // There is none yet: ask again later.
     Later,
     // This screen has none to give: the Design has no page for it, or it was released
@@ -54,10 +59,11 @@ pub(crate) enum DesignPicture {
 
 const PNG_URL: &str = "data:image/png;base64,";
 
-fn ready(png: &[u8]) -> DesignPicture {
+fn ready(png: &[u8], warning: Option<&str>) -> DesignPicture {
     let data = base64::engine::general_purpose::STANDARD.encode(png);
     DesignPicture::Ready {
         url: format!("{PNG_URL}{data}"),
+        warning: warning.map(str::to_owned),
     }
 }
 
@@ -367,6 +373,10 @@ pub(crate) async fn design_picture(
             return Ok((None, None));
         };
         let kept = workspace.design_picture(&job.artifact, &job.version, &job.key)?;
+        let kept = match kept {
+            Some(png) => Some((png, workspace.design_pictures_not_kept()?)),
+            None => None,
+        };
         Ok::<_, ticketd_core::Error>((Some(job), kept))
     })
     .await
@@ -377,7 +387,7 @@ pub(crate) async fn design_picture(
         Err(_) => return Ok(unread(open_workspace, of.0, of.1).await),
     };
     let job = match found {
-        (_, Some(png)) => return Ok(ready(&png)),
+        (_, Some((png, warning))) => return Ok(ready(&png, warning)),
         (Some(job), None) => job,
         (None, None) => return Ok(DesignPicture::Unavailable),
     };
@@ -623,8 +633,15 @@ async fn take(
     let session = Arc::clone(session);
     let key = job.key.clone();
     let kept = blocking(move || {
-        let kept = session.keep_picture(&*open_workspace()?, &key, &png)?;
-        Ok::<_, ticketd_core::Error>(kept.then(|| ready(&png)))
+        let workspace = open_workspace()?;
+        match session.keep_picture(&workspace, &key, &png) {
+            Ok(kept) => Ok::<_, ticketd_core::Error>(kept.then(|| ready(&png, None))),
+            // A picture the disk did not take is shown all the same.
+            Err(error) => match workspace.design_pictures_not_kept()? {
+                Some(warning) => Ok(Some(ready(&png, Some(warning)))),
+                None => Err(error),
+            },
+        }
     })
     .await;
     match kept {
@@ -648,7 +665,7 @@ pub(crate) async fn save_design_picture(
     destination: String,
 ) -> Result<bool, BridgeFailure> {
     let picture = design_picture(app, artifact_id, version_id, screen, width, dark, None).await?;
-    let DesignPicture::Ready { url } = picture else {
+    let DesignPicture::Ready { url, .. } = picture else {
         return Ok(false);
     };
     blocking(move || write_picture(&url, destination.as_ref()))

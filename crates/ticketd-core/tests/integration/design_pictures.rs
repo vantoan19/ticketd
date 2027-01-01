@@ -320,3 +320,29 @@ fn a_picture_is_not_kept_when_a_file_could_not_be_read_while_it_was_drawn() {
     assert!(!session.keep_picture(&workspace, &pay, b"bare").unwrap());
     assert_eq!(kept(&workspace, &saved, &pay), None);
 }
+
+#[test]
+fn a_picture_the_disk_does_not_take_is_held_until_its_design_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&database).unwrap();
+    let (saved, style) = styled(&mut workspace, dir.path());
+    // A file where the store would be: nothing can be written into it.
+    let store = dir
+        .path()
+        .join("workspace.sqlite3.attachments.design-pictures");
+    fs::write(&store, b"").unwrap();
+    let (_, session) = workspace
+        .open_artifact_html_preview(&saved.id, &saved.version.id)
+        .unwrap();
+    let pay = key("pay", false);
+    assert_eq!(workspace.design_pictures_not_kept().unwrap(), None);
+
+    assert!(session.keep_picture(&workspace, &pay, b"styled").is_err());
+
+    assert_eq!(kept(&workspace, &saved, &pay), Some(b"styled".to_vec()));
+    assert!(workspace.design_pictures_not_kept().unwrap().is_some());
+    // It still goes with the File it showed.
+    quarantined_elsewhere(&database, &style);
+    assert_eq!(kept(&workspace, &saved, &pay), None);
+}

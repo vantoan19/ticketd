@@ -312,6 +312,18 @@ describe("a Design on its canvas", () => {
     },
   );
 
+  it("shows a picture the disk did not take, and says why", async () => {
+    const warning = "ticketd can't keep pictures: the disk is full.";
+    backend(design, {
+      status: "ready",
+      url: "data:image/png;base64,AAAA",
+      warning,
+    });
+    render(viewer());
+
+    await screen.findByText(warning);
+  });
+
   it("runs at most four pages where there are no pictures", async () => {
     const many = {
       screens: Array.from({ length: 6 }, (_, at) => ({
