@@ -338,7 +338,7 @@ pub(crate) struct Sent {
     /// Words typed on the canvas, an answer to a design question, and New Design: the
     /// result is an ordinary version, nothing is linked.
     pub(crate) ask: bool,
-    answer: bool,
+    pub(crate) answer: bool,
     /// New Design: its Design is made by its first save.
     pub(crate) new: bool,
     has_result: bool,
