@@ -145,6 +145,9 @@ pub struct TicketTag {
     /// Notes on boards that are not in Trash.
     #[serde(default)]
     pub note_usage_count: u64,
+    /// This tag means a type when applied to a ticket.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub converted_to_type: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -175,6 +178,19 @@ impl TicketTagGroupSelection {
         require_scoped_group(scope, &self.group_id, TagCollection::Tickets)?;
         let previous = selected(scope, &ticket_id, &self.group_id)?;
         let next = tag_name_in_group(scope, &self.group_id, self.tag_id.as_deref())?;
+        if let Some(tag) = next.as_deref() {
+            if crate::workflows::change_assignment_by_tag(scope, &ticket_id, tag, true, agent)? {
+                return Ok(());
+            }
+            crate::workflows::preserve_type_before_group_tag(
+                scope,
+                &ticket_id,
+                &self.group_id,
+                agent,
+            )?;
+        } else if previous.is_none() {
+            crate::workflows::clear_type_in_tag_group(scope, &ticket_id, &self.group_id, agent)?;
+        }
         crate::sync::ticket_tags::supersede_waiting_choice(
             scope,
             crate::TagCollection::Tickets,
@@ -300,7 +316,11 @@ impl Workspace {
                             COALESCE(doc_counts.cnt, 0),
                             COALESCE(att_counts.cnt, 0),
                             COALESCE(art_counts.cnt, 0),
-                            COALESCE(note_counts.cnt, 0)
+                            COALESCE(note_counts.cnt, 0),
+                            EXISTS (
+                                SELECT 1 FROM ticket_types t, json_each(t.took_tags) a
+                                 WHERE t.trashed = 0 AND a.value = definition.tag_name
+                            )
                        FROM ticket_tag_definitions AS definition
                        LEFT JOIN ticket_counts ON ticket_counts.tag_name = definition.tag_name
                        LEFT JOIN doc_counts ON doc_counts.tag_name = definition.tag_name
@@ -309,7 +329,11 @@ impl Workspace {
                        LEFT JOIN note_counts ON note_counts.tag_name = definition.tag_name
                       ORDER BY definition.tag_name",
                 )?
-                .query_map([], tag_from_row)?
+                .query_map([], |row| {
+                    let mut tag = tag_from_row(row)?;
+                    tag.converted_to_type = row.get(11)?;
+                    Ok(tag)
+                })?
                 .collect::<Result<_, _>>()?;
             Ok(TicketTagVocabulary {
                 groups,
@@ -460,9 +484,31 @@ impl Workspace {
             require_scoped_group(scope, group_id, TagCollection::Tickets)?;
             let previous = selected(scope, &ticket_id, group_id)?;
             if previous.as_ref().map(|tag| tag.id.as_str()) != expected_tag_id {
-                return Err(Error::TicketTagGroupValueChanged(reference.to_owned()));
+                let matches_alias = previous.is_none()
+                    && match tag_name_in_group(scope, group_id, expected_tag_id) {
+                        Ok(Some(tag)) => {
+                            crate::workflows::alias_matches_ticket(scope, &ticket_id, &tag)?
+                        }
+                        Ok(None) | Err(Error::TicketTagNotInGroup | Error::TicketTagNotFound) => {
+                            false
+                        }
+                        Err(error) => return Err(error),
+                    };
+                if !matches_alias {
+                    return Err(Error::TicketTagGroupValueChanged(reference.to_owned()));
+                }
             }
             let next = tag_name_in_group(scope, group_id, next_tag_id)?;
+            if let Some(tag) = next.as_deref() {
+                if crate::workflows::change_assignment_by_tag(scope, &ticket_id, tag, true, None)? {
+                    return Ok(());
+                }
+                crate::workflows::preserve_type_before_group_tag(
+                    scope, &ticket_id, group_id, None,
+                )?;
+            } else if previous.is_none() {
+                crate::workflows::clear_type_in_tag_group(scope, &ticket_id, group_id, None)?;
+            }
             crate::sync::ticket_tags::supersede_waiting_choice(
                 scope,
                 crate::TagCollection::Tickets,
@@ -570,6 +616,7 @@ fn tag_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TicketTag> {
         file_usage_count: row.get(8)?,
         artifact_usage_count: row.get(9)?,
         note_usage_count: row.get(10)?,
+        converted_to_type: false,
     })
 }
 

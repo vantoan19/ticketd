@@ -1430,3 +1430,501 @@ fn overrides_merge_per_project_and_the_new_policy_is_format_25() {
         .unwrap();
     assert_eq!(elsewhere.place.unwrap().workflow.id, FIXING);
 }
+
+#[test]
+fn converting_type_tags_is_reviewed_and_undo_keeps_later_ticket_text() {
+    let (_dir, mut workspace) = work();
+    let ticket = workspace.create_ticket("A printer stops").unwrap();
+    let group = workspace
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let scope = ticketd_core::TicketTagMove {
+        destination: ticketd_core::TicketTagMoveDestination::Scope {
+            id: group.id.clone(),
+            scope: [
+                ticketd_core::TagCollection::Tickets,
+                ticketd_core::TagCollection::Documents,
+                ticketd_core::TagCollection::Files,
+            ]
+            .into_iter()
+            .collect(),
+        },
+        tags: Vec::new(),
+    };
+    let scope_preview = workspace.preview_ticket_tag_move(&scope).unwrap();
+    workspace
+        .write(
+            Some("share-group-scope"),
+            WriteRequest::ApplyTicketTagMove {
+                change: scope,
+                basis: scope_preview.basis,
+                choices: Vec::new(),
+            },
+        )
+        .unwrap();
+    let tag = workspace
+        .ticket_tag_vocabulary()
+        .unwrap()
+        .tags
+        .into_iter()
+        .find(|tag| tag.name == "bug")
+        .unwrap();
+    workspace.add_tag(&ticket.reference, "bug").unwrap();
+    let document = workspace.create_document(Some("Test cases"), "").unwrap();
+    workspace
+        .set_document_tag(&document.id, "bug", true)
+        .unwrap();
+    let file = workspace
+        .import_attachment_bytes("test-file", "cases.txt", b"cases", |_, _| true)
+        .unwrap();
+    workspace.set_attachment_tag(&file.id, "bug", true).unwrap();
+
+    let mut request: SetupRequest = serde_json::from_value(serde_json::json!({
+        "changes": [{"kind":"take_tags","choices":[{
+            "tag_id":tag.id,
+            "decision":{"kind":"new_type","name":"Bug"}
+        }]}],
+        "basis":null
+    }))
+    .unwrap();
+    let preview = workspace.preview_setup(&request).unwrap();
+    let SetupAnswer::Review(_) = workspace.change_setup("needs-review", &request).unwrap() else {
+        panic!("conversion must be reviewed");
+    };
+    request.basis = Some(preview.basis);
+    let before = workspace.workspace_event_head().unwrap();
+    let conversion = applied(workspace.change_setup("convert", &request).unwrap());
+    assert_eq!(
+        workspace.change_setup("convert", &request).unwrap(),
+        SetupAnswer::Applied(conversion.clone())
+    );
+    let converted = workspace.show_ticket(&ticket.reference).unwrap();
+    assert_eq!(converted.status, ticket.status);
+    assert_eq!(converted.ticket_type.unwrap().id, tag.id);
+    assert!(!converted.tags.iter().any(|tag| tag == "bug"));
+    assert!(
+        workspace
+            .workspace_events_after(before, 20)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(workspace.restore_points().unwrap().points.len(), 1);
+    assert_eq!(workspace.document_tags(&document.id).unwrap(), ["bug"]);
+    assert_eq!(workspace.attachment_tags(&file.id).unwrap(), ["bug"]);
+
+    let selection = workspace.create_ticket("Chosen by an old picker").unwrap();
+    let chosen = workspace
+        .set_ticket_tag_group_value(&selection.reference, &group.id, None, Some(&tag.id))
+        .unwrap();
+    assert_eq!(chosen.ticket_type.unwrap().id, tag.id);
+    let cleared = workspace
+        .set_ticket_tag_group_value(&selection.reference, &group.id, Some(&tag.id), None)
+        .unwrap();
+    assert!(cleared.ticket_type.is_none());
+
+    workspace
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                body: Some("Still blocked when offline.".into()),
+                ..TicketPatch::default()
+            },
+        )
+        .unwrap();
+    workspace
+        .undo_setup("undo-convert", &conversion.change)
+        .unwrap();
+    let undone = workspace.show_ticket(&ticket.reference).unwrap();
+    assert_eq!(undone.body, "Still blocked when offline.");
+    assert!(undone.ticket_type.is_none());
+    assert!(undone.tags.iter().any(|tag| tag == "bug"));
+    assert_eq!(workspace.document_tags(&document.id).unwrap(), ["bug"]);
+    assert_eq!(workspace.attachment_tags(&file.id).unwrap(), ["bug"]);
+}
+
+#[test]
+fn conversion_needs_a_restore_point_before_the_first_setup_write() {
+    let (_dir, mut workspace) = work();
+    workspace
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let ticket = workspace.create_ticket("Unreadable drive").unwrap();
+    workspace.add_tag(&ticket.reference, "bug").unwrap();
+    let tag = workspace.ticket_tag_vocabulary().unwrap().tags.remove(0);
+    let mut request: SetupRequest = serde_json::from_value(serde_json::json!({
+        "changes": [{"kind":"take_tags","choices":[{
+            "tag_id":tag.id,
+            "decision":{"kind":"new_type","name":"Bug"}
+        }]}],
+        "basis":null
+    }))
+    .unwrap();
+    request.basis = Some(workspace.preview_setup(&request).unwrap().basis);
+    std::fs::write(workspace.restore_points_folder().unwrap(), "blocked").unwrap();
+    assert!(workspace.change_setup("failed-convert", &request).is_err());
+    assert!(workspace.workflow_setup().unwrap().ticket_types.is_empty());
+    assert_eq!(
+        workspace.show_ticket(&ticket.reference).unwrap().tags,
+        ["bug"]
+    );
+}
+
+#[test]
+fn conversion_undo_refuses_to_invalidate_a_later_explicit_use_of_a_new_type() {
+    let (_dir, mut workspace) = work();
+    workspace
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let original = workspace.create_ticket("Original bug").unwrap();
+    let later = workspace.create_ticket("Additional bug").unwrap();
+    workspace.add_tag(&original.reference, "bug").unwrap();
+    let tag = workspace.ticket_tag_vocabulary().unwrap().tags.remove(0);
+    let mut request: SetupRequest = serde_json::from_value(serde_json::json!({
+        "changes": [{"kind":"take_tags","choices":[{
+            "tag_id":tag.id,
+            "decision":{"kind":"new_type","name":"Bug"}
+        }]}],
+        "basis":null
+    }))
+    .unwrap();
+    request.basis = Some(workspace.preview_setup(&request).unwrap().basis);
+    let conversion = applied(workspace.change_setup("take-bug", &request).unwrap());
+    workspace
+        .change_ticket(&later.reference, patch(Some(&tag.id)))
+        .unwrap();
+    let error = workspace
+        .undo_setup("undo-used", &conversion.change)
+        .unwrap_err();
+    assert!(error.to_string().contains("Bug"));
+    for ticket in [original, later] {
+        let current = workspace.show_ticket(&ticket.reference).unwrap();
+        assert_eq!(current.ticket_type.unwrap().id, tag.id);
+        assert!(current.tags.is_empty());
+    }
+}
+
+#[test]
+fn conversion_projects_a_named_workflow_and_writes_only_an_explicit_reviewed_step() {
+    use ticketd_core::sync::RecordKind;
+
+    for explicit in [false, true] {
+        let (_dir, mut workspace) = work();
+        configure_bug_workflow(&mut workspace);
+        workspace
+            .add_workspace_status(
+                "Repair Queue",
+                Status::InProgress,
+                TicketTagColor::Teal,
+                None,
+            )
+            .unwrap();
+        let ticket = workspace.create_ticket("Recut sleeve").unwrap();
+        let original = workspace
+            .change_ticket(
+                &ticket.reference,
+                TicketPatch {
+                    project_status: Some("Repair Queue".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        workspace
+            .create_ticket_tag_group("Type", &["defect".into()])
+            .unwrap();
+        workspace.add_tag(&ticket.reference, "defect").unwrap();
+        let tag = workspace.ticket_tag_vocabulary().unwrap().tags.remove(0);
+        let bug = workspace.ticket_type("Bug").unwrap();
+        let mut request = setup_request(serde_json::json!([
+            {"kind":"take_tags","choices":[{
+                "tag_id":tag.id, "decision":{"kind":"existing_type","type_id":bug.id}
+            }]}
+        ]));
+        for dirty in workspace.dirty_records().unwrap() {
+            assert!(workspace.clear_dirty(&dirty).unwrap());
+        }
+        let preview = workspace.preview_setup(&request).unwrap();
+        assert_eq!(preview.mappings.len(), 1);
+        assert_eq!(preview.mappings[0].suggested.id, BUG_FIX);
+        assert_eq!(preview.mappings[0].source.name, "Repair Queue");
+        if explicit {
+            request
+                .moves
+                .insert(preview.mappings[0].key.clone(), BUG_DONE.into());
+        }
+        request.basis = Some(preview.basis);
+        let conversion = applied(
+            workspace
+                .change_setup("convert-to-workflow", &request)
+                .unwrap(),
+        );
+        let converted = workspace.show_ticket(&ticket.reference).unwrap();
+        assert_eq!(
+            converted.place.unwrap().step.id,
+            if explicit { BUG_DONE } else { BUG_FIX }
+        );
+        assert_eq!(
+            workspace
+                .dirty_records()
+                .unwrap()
+                .iter()
+                .any(|dirty| dirty.kind == RecordKind::Ticket),
+            explicit
+        );
+        let undone = workspace
+            .undo_setup("undo-workflow-conversion", &conversion.change)
+            .unwrap();
+        assert!(undone.skipped_tickets.is_empty());
+        let restored = workspace.show_ticket(&ticket.reference).unwrap();
+        assert_eq!(restored.status, original.status);
+        assert_eq!(restored.project_status, original.project_status);
+        assert!(restored.ticket_type.is_none());
+        assert_eq!(restored.tags, ["defect"]);
+    }
+}
+
+#[test]
+fn a_failure_during_projection_rolls_back_definitions_and_every_ticket() {
+    let (dir, mut workspace) = work();
+    workspace
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let first = workspace.create_ticket("First").unwrap();
+    let second = workspace.create_ticket("Second").unwrap();
+    for ticket in [&first, &second] {
+        workspace.add_tag(&ticket.reference, "bug").unwrap();
+    }
+    let tag = workspace.ticket_tag_vocabulary().unwrap().tags.remove(0);
+    let mut request = setup_request(serde_json::json!([
+        {"kind":"take_tags","choices":[{
+            "tag_id":tag.id, "decision":{"kind":"new_type","name":"Bug"}
+        }]}
+    ]));
+    request.basis = Some(workspace.preview_setup(&request).unwrap().basis);
+    let raw = Connection::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let last = [&first.id, &second.id].into_iter().max().unwrap();
+    raw.execute_batch(&format!(
+        "CREATE TRIGGER fixture_reject_last_alias BEFORE UPDATE OF type_tag ON tickets
+         WHEN NEW.id = '{last}' AND NEW.type_tag IS NOT NULL
+         BEGIN SELECT RAISE(ABORT, 'interrupted conversion'); END;"
+    ))
+    .unwrap();
+    let dirty = workspace.dirty_records().unwrap();
+    let head = workspace.workspace_event_head().unwrap();
+    let error = workspace
+        .change_setup("interrupted-conversion", &request)
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("interrupted conversion"),
+        "{error}"
+    );
+    assert!(workspace.workflow_setup().unwrap().ticket_types.is_empty());
+    for ticket in [first, second] {
+        let current = workspace.show_ticket(&ticket.reference).unwrap();
+        assert!(current.ticket_type.is_none());
+        assert_eq!(current.tags, ["bug"]);
+    }
+    assert_eq!(workspace.dirty_records().unwrap(), dirty);
+    assert_eq!(workspace.workspace_event_head().unwrap(), head);
+}
+
+#[test]
+fn turning_a_type_back_restores_legacy_tags_and_rewrites_only_explicit_assignments() {
+    use ticketd_core::sync::RecordKind;
+
+    let (_dir, mut workspace) = work();
+    workspace
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let old = workspace.create_ticket("Original bug").unwrap();
+    let new = workspace.create_ticket("New bug").unwrap();
+    workspace.add_tag(&old.reference, "bug").unwrap();
+    let tag = workspace.ticket_tag_vocabulary().unwrap().tags.remove(0);
+    let mut request = setup_request(serde_json::json!([
+        {"kind":"take_tags","choices":[{
+            "tag_id":tag.id, "decision":{"kind":"new_type","name":"Bug"}
+        }]}
+    ]));
+    request.basis = Some(workspace.preview_setup(&request).unwrap().basis);
+    workspace
+        .change_setup("convert-before-return", &request)
+        .unwrap();
+    workspace
+        .change_ticket(&new.reference, patch(Some(&tag.id)))
+        .unwrap();
+    for dirty in workspace.dirty_records().unwrap() {
+        assert!(workspace.clear_dirty(&dirty).unwrap());
+    }
+
+    let mut turn_back = setup_request(serde_json::json!([
+        {"kind":"turn_type_back_into_tag","id":tag.id}
+    ]));
+    turn_back.basis = Some(workspace.preview_setup(&turn_back).unwrap().basis);
+    let returned = applied(workspace.change_setup("return-to-tag", &turn_back).unwrap());
+    for ticket in [&old, &new] {
+        let current = workspace.show_ticket(&ticket.reference).unwrap();
+        assert!(current.ticket_type.is_none());
+        assert_eq!(current.tags, ["bug"]);
+    }
+    let tickets = workspace
+        .dirty_records()
+        .unwrap()
+        .into_iter()
+        .filter(|dirty| dirty.kind == RecordKind::Ticket)
+        .map(|dirty| dirty.id)
+        .collect::<Vec<_>>();
+    assert_eq!(tickets.as_slice(), std::slice::from_ref(&new.id));
+
+    workspace
+        .undo_setup("undo-return", &returned.change)
+        .unwrap();
+    let original_file = workspace
+        .export_sync_record(ticketd_core::SyncKind::Ticket, &old.id)
+        .unwrap();
+    let explicit_file = workspace
+        .export_sync_record(ticketd_core::SyncKind::Ticket, &new.id)
+        .unwrap();
+    assert!(!original_file.fields.contains_key("type"));
+    assert_eq!(
+        explicit_file.fields.get("type"),
+        Some(&ticketd_core::SyncValue::Text(tag.id.clone()))
+    );
+
+    for ticket in [old, new] {
+        let current = workspace.show_ticket(&ticket.reference).unwrap();
+        assert_eq!(current.ticket_type.unwrap().id, tag.id);
+        assert!(current.tags.is_empty());
+    }
+}
+
+#[test]
+fn a_legacy_tag_automation_watches_the_type_after_conversion() {
+    use ticketd_core::{AutomationDefinition, Condition, NotifyTarget, Step, StepAction, Trigger};
+
+    let (_dir, mut workspace) = work();
+    workspace
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let old = workspace.create_ticket("Earlier bug").unwrap();
+    workspace.add_tag(&old.reference, "bug").unwrap();
+    let automation = workspace
+        .create_automation(AutomationDefinition {
+            name: "Report bugs".into(),
+            trigger: Some(Trigger::TagAdded { tag: "bug".into() }),
+            conditions: vec![Condition::Tag {
+                tag: "bug".into(),
+                has: true,
+            }],
+            steps: vec![Step {
+                id: "notify".into(),
+                action: StepAction::Notify {
+                    text: "Bug assigned".into(),
+                    opens: NotifyTarget::Ticket,
+                    on_failure: None,
+                },
+            }],
+        })
+        .unwrap();
+    workspace
+        .set_automation_enabled(&automation.id, true)
+        .unwrap();
+    let tag = workspace.ticket_tag_vocabulary().unwrap().tags.remove(0);
+    let mut request = setup_request(serde_json::json!([
+        {"kind":"take_tags","choices":[{
+            "tag_id":tag.id, "decision":{"kind":"new_type","name":"Bug"}
+        }]}
+    ]));
+    let preview = workspace.preview_setup(&request).unwrap();
+    assert_eq!(
+        preview.tag_conversion.as_ref().unwrap().tags[0].automation_count,
+        1
+    );
+    request.basis = Some(preview.basis);
+    workspace
+        .change_setup("convert-for-automation", &request)
+        .unwrap();
+    assert_eq!(workspace.queue_automation_runs().unwrap(), 0);
+    let recent = workspace.create_ticket("Recent bug").unwrap();
+    workspace
+        .change_ticket(&recent.reference, patch(Some(&tag.id)))
+        .unwrap();
+    assert_eq!(workspace.queue_automation_runs().unwrap(), 1);
+    assert!(
+        workspace
+            .show_ticket(&recent.reference)
+            .unwrap()
+            .tags
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_converted_type_tag_keeps_its_project_override_through_copy_and_undo() {
+    let (dir, mut workspace) = work();
+    let studio = workspace
+        .create_project("Studio", dir.path().to_str().unwrap())
+        .unwrap();
+    let built_in = ticketd_core::ProjectStatusSource::BuiltIn;
+    let preview = workspace
+        .preview_project_status_source(&studio.id, built_in)
+        .unwrap();
+    workspace
+        .change_project_status_source(&studio.id, built_in, &preview)
+        .unwrap();
+    configure_bug_workflow(&mut workspace);
+    let override_request = setup_request(serde_json::json!([
+        { "kind": "follow_in_project", "project": studio.id, "ticket_type": "Bug",
+          "choice": { "kind": "workflow", "id": FIXING } }
+    ]));
+    applied(
+        workspace
+            .change_setup("studio-bug-workflow", &override_request)
+            .unwrap(),
+    );
+    workspace
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let bug = workspace.ticket_type("Bug").unwrap();
+    let ticket = workspace
+        .create_ticket_in_project("Legacy bug", Some(&studio.id))
+        .unwrap();
+    workspace.add_tag(&ticket.reference, "bug").unwrap();
+    let tag = workspace.ticket_tag_vocabulary().unwrap().tags.remove(0);
+    let mut convert = setup_request(serde_json::json!([
+        { "kind": "take_tags", "choices": [{
+            "tag_id": tag.id, "decision": { "kind": "existing_type", "type_id": bug.id }
+        }] }
+    ]));
+    let preview = workspace.preview_setup(&convert).unwrap();
+    assert_eq!(preview.mappings[0].suggested.id, BUG_QUEUE);
+    convert.basis = Some(preview.basis);
+    applied(
+        workspace
+            .change_setup("convert-studio-bug", &convert)
+            .unwrap(),
+    );
+    let converted = workspace.show_ticket(&ticket.reference).unwrap();
+    assert_eq!(converted.place.unwrap().workflow.id, FIXING);
+    assert!(converted.tags.is_empty());
+
+    let copy = setup_request(serde_json::json!([
+        { "kind": "copy_project_workflow", "project": studio.id, "workflow": FIXING }
+    ]));
+    let copied = applied(
+        workspace
+            .change_setup("copy-for-tag-derived-bug", &copy)
+            .unwrap(),
+    );
+    let placed = workspace.show_ticket(&ticket.reference).unwrap();
+    assert_eq!(placed.ticket_type.unwrap().id, bug.id);
+    assert_ne!(placed.place.unwrap().workflow.id, FIXING);
+    let export = workspace.export().unwrap();
+    assert_eq!(export["tickets"][0]["chosen_type"], serde_json::Value::Null);
+    assert_eq!(export["tickets"][0]["type_tag"], "bug");
+
+    workspace
+        .undo_setup("undo-tag-derived-copy", &copied.change)
+        .unwrap();
+    let placed = workspace.show_ticket(&ticket.reference).unwrap();
+    assert_eq!(placed.ticket_type.unwrap().id, bug.id);
+    assert_eq!(placed.place.unwrap().step.id, BUG_QUEUE);
+}

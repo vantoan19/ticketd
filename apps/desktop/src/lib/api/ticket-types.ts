@@ -14,6 +14,8 @@ import {
 } from "./workflow-contract";
 import type { SetupChange as WireSetupChange } from "./bindings/SetupChange";
 import type { ChangeTicketsRequest } from "./bindings/ChangeTicketsRequest";
+import type { TagConversionDecision as WireTagConversionDecision } from "./bindings/TagConversionDecision";
+import type { TagConversionOffer as WireTagConversionOffer } from "./bindings/TagConversionOffer";
 import type { SetupAnswer as WireSetupAnswer } from "./bindings/SetupAnswer";
 import type { SetupPreview as WireSetupPreview } from "./bindings/SetupPreview";
 import type { SetupRequest as WireSetupRequest } from "./bindings/SetupRequest";
@@ -25,7 +27,6 @@ import type { ValidatedWire } from "./validated-wire";
 
 export type { TicketTypeRef } from "./ticket-type-ref";
 export type { ChangeTicketsRequest } from "./bindings/ChangeTicketsRequest";
-export type SetupChange = WireSetupChange | WorkflowChange;
 export type { TypeEntries } from "./bindings/TypeEntries";
 
 const ticketTypeSchema = lazySchema(() =>
@@ -34,16 +35,30 @@ const ticketTypeSchema = lazySchema(() =>
     description: g.string(),
     agent_id: g.string().nullable(),
     instructions: g.string(),
+    took_tags: g.array(g.string()).optional(),
     workflow_id: g.string().nullable().default(null),
   }),
 );
 export type TicketType = ValidatedWire<typeof ticketTypeSchema, WireTicketType>;
 
+const tagConversionDecisionSchema = g.discriminatedUnion("kind", [
+  g.object({ kind: g.literal("new_type"), name: g.string() }),
+  g.object({ kind: g.literal("existing_type"), type_id: g.string() }),
+  g.object({ kind: g.literal("keep_tag") }),
+]);
+
+export type TagConversionDecision = ValidatedWire<
+  typeof tagConversionDecisionSchema,
+  WireTagConversionDecision
+>;
+
+export type SetupChange = WireSetupChange | WorkflowChange;
+
 // Rust also accepts an omitted Option at this boundary.
 export type SetupRequest = Omit<WireSetupRequest, "basis" | "changes"> & {
-  changes: SetupChange[];
   moves?: StatusMoves;
   basis?: NonNullable<WireSetupRequest["basis"]>;
+  changes: SetupChange[];
 };
 
 const setupSchema = lazySchema(() =>
@@ -61,9 +76,36 @@ export type WorkflowSetup = ValidatedWire<
   WireWorkflowSetup
 >;
 
+const tagConversionOfferSchema = g.object({
+  group_name: g.string(),
+  ticket_count: g.number().int().nonnegative(),
+  tag_count: g.number().int().nonnegative(),
+});
+export type TagConversionOffer = ValidatedWire<
+  typeof tagConversionOfferSchema,
+  WireTagConversionOffer
+>;
+
+const tagConversionPreviewSchema = g.object({
+  offer: tagConversionOfferSchema,
+  tags: g.array(
+    g.object({
+      tag_id: g.string(),
+      name: g.string(),
+      ticket_count: g.number().int().nonnegative(),
+      field_count: g.number().int().nonnegative(),
+      automation_count: g.number().int().nonnegative(),
+      keeps_chosen_type_count: g.number().int().nonnegative(),
+      decision: tagConversionDecisionSchema.nullable(),
+    }),
+  ),
+  ready: g.boolean(),
+});
+
 const countsSchema = lazySchema(() =>
   g.object({
     ticket_types: g.record(g.string(), g.number().int().nonnegative()),
+    tag_conversion_offer: tagConversionOfferSchema.optional(),
     steps: g
       .record(g.string(), g.number().int().nonnegative())
       .default(() => ({})),
@@ -73,6 +115,7 @@ const countsSchema = lazySchema(() =>
 const previewSchema = lazySchema(() =>
   g.object({
     basis: g.string(),
+    tag_conversion: tagConversionPreviewSchema.optional(),
     affected_tickets: g.number().int().nonnegative(),
     affected_automations: g.number().int().nonnegative().optional(),
     requires_review: g.boolean().default(false),
@@ -98,6 +141,8 @@ const answerSchema = lazySchema(() =>
     previewSchema.extend({ kind: g.literal("review") }),
   ]),
 );
+export type SetupAnswer = ValidatedWire<typeof answerSchema, WireSetupAnswer>;
+
 const undoneSchema = lazySchema(() =>
   g.object({
     setup: setupSchema,
@@ -141,7 +186,7 @@ export const ticketTypesClient = {
   async changeSetup(
     requestId: string,
     request: SetupRequest,
-  ): Promise<ValidatedWire<typeof answerSchema, WireSetupAnswer>> {
+  ): Promise<SetupAnswer> {
     return answerSchema.parse(
       await invoke("change_setup", { requestId, request }),
     );

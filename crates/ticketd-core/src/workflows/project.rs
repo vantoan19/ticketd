@@ -5,12 +5,12 @@ use crate::{ProjectStatusSource, statuses};
 
 pub(super) const MIGRATION: Migration = Migration {
     id: "workflows.project-overrides",
-    requires: &["workflows.status-ownership"],
+    requires: &["ticket-types.tag-conversion"],
     apply: migrate,
     tables: &[
         Table::exported(
             "ticket_types",
-            "id, key, name, about, icon, color, position, description, agent_id, instructions, trashed, workflow_id, projects",
+            "id, key, name, about, icon, color, position, description, agent_id, instructions, trashed, workflow_id, took_tags, projects",
             Moves,
         ),
         Table::exported_with_omissions(
@@ -35,10 +35,12 @@ fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
              id TEXT NOT NULL PRIMARY KEY, record TEXT NOT NULL
          );",
     )?;
+    statuses::migrate_project_workflow_ticket_rules(connection)?;
     if !crate::format::defer_fresh_triggers_active_on(connection)? {
         adopt_project_choices(connection)?;
+        super::tag_conversion::adopt_waiting_aliases(connection)?;
     }
-    statuses::migrate_project_workflow_ticket_rules(connection)
+    Ok(())
 }
 
 /// The format-25 reader kept these choices beside the build's local projection.
@@ -364,6 +366,7 @@ pub(super) fn carry_later_tickets(
             connection,
             &ticket,
             ticket.chosen.as_deref(),
+            ticket.type_tag.as_deref(),
             &destination,
             old.as_deref(),
             None,

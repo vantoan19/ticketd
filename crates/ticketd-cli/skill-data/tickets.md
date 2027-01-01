@@ -21,6 +21,11 @@ Normal results exclude trash. Use `--limit` from 1 to 100 (default 50). Values
 outside that range fail argument validation. For the next page, advance
 `--offset` by the number returned. Stop when a page is empty.
 
+After a Type tag is converted in Settings, `--tag` finds tickets of that
+type. `add-tag` assigns it and `remove-tag` clears it when it matches the
+ticket's current type. The type appears in `ticket_type` in the ticket JSON.
+Documents and Files keep their own tag assignments.
+
 `--field NAME=VALUE` filters by a Project's field and `--no-field-value NAME`
 includes tickets without a value; `--assigned-agent AGENT` and
 `--no-assigned-agent` do the same for the Agent. Repeating a field finds any of

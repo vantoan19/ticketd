@@ -5,7 +5,7 @@ use rusqlite::{Row, params};
 use serde::Serialize;
 use uuid::Uuid;
 
-use super::{StorageItem, scratch};
+use super::StorageItem;
 use crate::{Error, Workspace, WorktreeRemovalBlocker, managed_worktrees::error};
 
 #[derive(Debug, Serialize)]
@@ -139,17 +139,28 @@ impl Workspace {
                 })
                 .collect::<Result<Vec<_>, Error>>()?;
             let root = self.managed_chat_folders()?;
-            let prefix = format!("{}{}", root.display(), std::path::MAIN_SEPARATOR);
+            // Opening an existing SQLite file can add the Windows verbatim
+            // prefix. Include both spellings saved by earlier Chat creation.
+            let root_text = root.to_str().ok_or_else(|| error("invalid Chat folder path"))?;
+            let prefixes = crate::projects::stored_path_variants(root_text)
+                .into_iter()
+                .map(|root| format!("{root}{}", std::path::MAIN_SEPARATOR))
+                .collect::<Vec<_>>();
             let mut scratch = connection.prepare_cached(
-                "WITH folders AS (
-                  SELECT c.execution_folder AS path, c.title,
-                    substr(c.execution_folder, length(?1) + 1) AS id,
-                    row_number() OVER (
-                      PARTITION BY c.execution_folder ORDER BY c.created_at, c.id
-                    ) AS position
-                  FROM chats c
-                  WHERE c.folder_managed != 0 AND length(c.execution_folder) = length(?1) + 36
-                    AND substr(c.execution_folder, 1, length(?1)) = ?1
+                "WITH prefixes(root) AS (SELECT ?1 UNION ALL SELECT ?2 WHERE ?2 IS NOT NULL),
+                local_chats AS (
+                  SELECT c.execution_folder AS path, c.title, c.created_at, c.id AS chat_id,
+                    substr(c.execution_folder, length(prefixes.root) + 1) AS id
+                  FROM chats c JOIN prefixes
+                    ON length(c.execution_folder) = length(prefixes.root) + 36
+                    AND substr(c.execution_folder, 1, length(prefixes.root)) = prefixes.root
+                  WHERE c.folder_managed != 0
+                ),
+                folders AS (
+                  SELECT id, path, title, row_number() OVER (
+                    PARTITION BY id ORDER BY created_at, chat_id
+                  ) AS position
+                  FROM local_chats
                 )
                 SELECT f.id, COALESCE(f.title, 'Untitled Chat'), NULL, f.path,
                     m.bytes, m.measured_at, m.last_file_edit, m.reclaimable_bytes, m.blocker
@@ -158,9 +169,11 @@ impl Workspace {
                 WHERE f.position = 1 AND COALESCE(m.blocker, '') != json_quote('removed')
                 ORDER BY f.id",
             )?;
-            for record in scratch.query_map([prefix], Record::read)? {
+            for record in scratch.query_map(params![&prefixes[0], prefixes.get(1)], Record::read)? {
                 let record = record?;
-                if let Some(id) = scratch::scratch_id(&root, &record.path) {
+                if let Ok(id) = Uuid::parse_str(&record.id)
+                    && record.id == id.to_string()
+                {
                     rows.push(record.into_row(StorageItem::ChatFolder(id))?);
                 }
             }

@@ -2291,9 +2291,11 @@ mod workflows;
 pub use workflows::{
     AppliedSetup, ChangeTicketsRequest, ChangedTickets, MappingGroup, ProjectTypeChoice,
     ProjectWorkflowEdit, ReviewedTicketsAnswer, ReviewedTicketsRequest, SetupAnswer, SetupChange,
-    SetupPreview, SetupRequest, SetupUndone, StatusChoice, StepEntries, TicketDestination,
-    TicketPlace, TicketType, TicketTypeName, TicketTypeRef, TypeEntries, UndoneTickets, Workflow,
-    WorkflowCounts, WorkflowFollow, WorkflowRef, WorkflowSetup, WorkflowStep,
+    SetupPreview, SetupRequest, SetupUndone, StatusChoice, StepEntries, TagConversionChoice,
+    TagConversionDecision, TagConversionOffer, TagConversionPreview, TagConversionRow,
+    TicketDestination, TicketPlace, TicketType, TicketTypeName, TicketTypeRef, TypeEntries,
+    UndoneTickets, Workflow, WorkflowCounts, WorkflowFollow, WorkflowRef, WorkflowSetup,
+    WorkflowStep,
 };
 
 /// Isolated home directory for `perf-lab` builds (`TICKETD_PERF_HOME`), returning

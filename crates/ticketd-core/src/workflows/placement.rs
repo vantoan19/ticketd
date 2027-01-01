@@ -21,6 +21,8 @@ pub(super) struct Move {
     pub(super) group: Option<String>,
     #[serde(default)]
     pub(super) copied: bool,
+    #[serde(default)]
+    pub(super) derived_alias: bool,
 }
 
 pub(super) struct Moves {
@@ -216,20 +218,35 @@ pub(super) fn plan_setup(
     }
     let mut owners = BTreeMap::new();
     let mut steps = BTreeMap::new();
-    let mut pairs = connection
-        .prepare_cached("SELECT DISTINCT project_id, chosen_type, type_id FROM tickets")?;
+    let mut pairs = connection.prepare_cached(
+        "SELECT DISTINCT project_id, chosen_type, type_id, type_tag IS NOT NULL FROM tickets",
+    )?;
     let pairs = pairs.query_map([], |row| {
         Ok((
             row.get::<_, Option<String>>(0)?,
             row.get::<_, Option<String>>(1)?,
             row.get::<_, Option<String>>(2)?,
+            row.get::<_, bool>(3)?,
         ))
     })?;
     for pair in pairs {
-        let (project, chosen, previous_type) = pair?;
+        let (project, chosen, previous_type, has_alias) = pair?;
+        let is_live = |id: &String| new_types.get(id).is_some_and(|kind| !kind.trashed);
         let live_type = chosen
             .as_ref()
-            .filter(|id| new_types.get(*id).is_some_and(|stored| !stored.trashed))
+            .filter(|id| is_live(id))
+            .or_else(|| previous_type.as_ref().filter(|id| is_live(id)))
+            .cloned();
+        let derived_alias = has_alias
+            && chosen
+                .as_ref()
+                .is_none_or(|id| old_types.get(id).is_none_or(|kind| kind.trashed))
+            && previous_type
+                .as_ref()
+                .is_some_and(|id| new_types.get(id).is_some_and(|kind| kind.trashed));
+        let next_chosen = chosen
+            .as_ref()
+            .filter(|id| derived_alias || new_types.get(*id).is_none_or(|kind| !kind.trashed))
             .cloned();
         let policy = |projects: &BTreeMap<String, project::Policy>| {
             project.as_ref().and_then(|id| projects.get(id)).cloned()
@@ -252,7 +269,8 @@ pub(super) fn plan_setup(
             steps_for(old_owners, old.as_deref()),
             steps_for(new_owners, new.as_deref()),
         );
-        if old == new && !definitions_changed && previous_type == live_type {
+        if old == new && !definitions_changed && previous_type == live_type && chosen == next_chosen
+        {
             continue;
         }
         for owner in [&old, &new].into_iter().flatten() {
@@ -263,7 +281,10 @@ pub(super) fn plan_setup(
                 steps.insert(owner.clone(), owner_steps(connection, Some(owner))?);
             }
         }
-        owners.insert((project, chosen, previous_type), (old, new, live_type));
+        owners.insert(
+            (project, chosen, previous_type, has_alias),
+            (old, new, live_type, next_chosen, derived_alias),
+        );
     }
     if owners.is_empty() {
         return Ok(Moves {
@@ -277,6 +298,7 @@ pub(super) fn plan_setup(
          JOIN tickets t ON t.project_id IS json_extract(f.value, '$[0]')
                        AND t.chosen_type IS json_extract(f.value, '$[1]')
                        AND t.type_id IS json_extract(f.value, '$[2]')
+                       AND (t.type_tag IS NOT NULL) = json_extract(f.value, '$[3]')
          ORDER BY t.id",
     ))?;
     let mut groups = BTreeMap::new();
@@ -290,8 +312,9 @@ pub(super) fn plan_setup(
             position.project.clone(),
             before.chosen.clone(),
             position.type_id.clone(),
+            before.type_tag.is_some(),
         );
-        let Some((old, new, live_type)) = owners.get(&key) else {
+        let Some((old, new, live_type, chosen, derived_alias)) = owners.get(&key) else {
             continue;
         };
         let mut destination = position.clone();
@@ -392,16 +415,88 @@ pub(super) fn plan_setup(
                 ));
             }
         }
-        if &destination != position || live_type != &before.chosen || group.is_some() {
+        if &destination != position || chosen != &before.chosen || group.is_some() {
             tickets.push(Move {
                 before,
-                chosen: live_type.clone(),
+                chosen: chosen.clone(),
                 destination,
                 source_status,
                 group,
                 copied,
+                derived_alias: *derived_alias,
             });
         }
+    }
+    Ok(Moves {
+        tickets,
+        groups: groups.into_values().collect(),
+    })
+}
+
+pub(super) fn plan_tag_conversion(
+    connection: &Connection,
+    replacements: &BTreeMap<String, String>,
+    owners: &BTreeMap<String, StoredWorkflow>,
+    types: &BTreeMap<String, StoredType>,
+    projects: &BTreeMap<String, project::Policy>,
+) -> Result<Moves, Error> {
+    let mut groups = BTreeMap::new();
+    let mut tickets = Vec::new();
+    for (id, next) in replacements {
+        let before = ticket_assignment(connection, id)?;
+        let Some(position) = before.position.as_ref() else {
+            continue;
+        };
+        let project_id = position.project.as_deref();
+        let policy = project_id.and_then(|id| projects.get(id));
+        let old_owner = project::owner(
+            owners,
+            project_id,
+            policy,
+            position.type_id.as_ref().and_then(|id| types.get(id)),
+        );
+        let new_owner = project::owner(owners, project_id, policy, types.get(next));
+        if old_owner == new_owner {
+            continue;
+        }
+        let owned_steps = |owner: Option<&str>| {
+            if owner.is_some_and(|id| !owners.contains_key(id)) {
+                owner_steps(connection, owner)
+            } else {
+                Ok(steps_for(owners, owner).to_vec())
+            }
+        };
+        let old_steps = owned_steps(old_owner)?;
+        let new_steps = owned_steps(new_owner)?;
+        let source = shown(&old_steps, position);
+        let source_status = stored(&source);
+        let default = || {
+            step_for_kind(&new_steps, position.kind)
+                .map(StatusChoice::from)
+                .unwrap_or_else(|| virtual_choice(position.kind))
+        };
+        let proposed = match position.step.as_ref() {
+            Some(_) => exact(&new_steps, &source)
+                .filter(|step| step.kind == position.kind)
+                .unwrap_or_else(default),
+            None => default(),
+        };
+        let group = mapping(&mut groups, source, new_owner, &proposed, &new_steps);
+        let destination = Position {
+            project: position.project.clone(),
+            type_id: Some(next.clone()),
+            kind: position.kind,
+            step: stored(&proposed),
+        };
+        tickets.push(Move {
+            chosen: before.chosen.clone(),
+            before,
+            destination,
+            source_status,
+            group: Some(group),
+            copied: false,
+            derived_alias: true,
+        });
     }
     Ok(Moves {
         tickets,
@@ -499,6 +594,7 @@ pub(super) fn plan_home(
         source_status: stored(&source),
         group,
         copied: false,
+        derived_alias: false,
     }))
 }
 
@@ -563,6 +659,7 @@ pub(super) fn write(
     connection: &Connection,
     before: &Assignment,
     chosen: Option<&str>,
+    type_tag: Option<&str>,
     destination: &Position,
     source_status: Option<&str>,
     agent: Option<&str>,
@@ -574,7 +671,7 @@ pub(super) fn write(
     connection
         .prepare_cached(
             "UPDATE tickets SET project_id = ?1, chosen_type = ?2, type_id = ?3,
-             status = ?4, project_status_id = ?5 WHERE id = ?6",
+             status = ?4, project_status_id = ?5, type_tag = ?7 WHERE id = ?6",
         )?
         .execute(params![
             destination.project,
@@ -582,15 +679,18 @@ pub(super) fn write(
             destination.type_id,
             destination.kind.to_string(),
             destination.step,
-            before.id
+            before.id,
+            type_tag,
         ])?;
-    record_type_change(
-        connection,
-        &before.id,
-        before.chosen.as_deref(),
-        chosen,
-        agent,
-    )?;
+    if before.chosen.as_deref() != chosen || before.type_tag.as_deref() != type_tag {
+        record_type_change(
+            connection,
+            &before.id,
+            previous.type_id.as_deref().or(before.chosen.as_deref()),
+            destination.type_id.as_deref().or(chosen),
+            agent,
+        )?;
+    }
     if previous.project != destination.project {
         history::record(
             connection,

@@ -278,7 +278,7 @@ test("every page opens with its title and one job line, and no page says changes
       "Quick capture",
       "Create tickets and Documents from the menu bar or any app on this computer.",
     ],
-    ["Storage", "Local worktrees and attachment storage."],
+    ["Storage", "Local worktrees, Chat folders and attachment storage."],
     [
       "Backups & export",
       "Where this Workspace lives, copies you can go back to, and how to take it with you.",
