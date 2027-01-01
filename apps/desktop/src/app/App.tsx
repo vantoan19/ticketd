@@ -1219,6 +1219,7 @@ function AppContent() {
   // Ticket reads, so the loaded List and an open ticket show them at once.
   const reportChange = useTicketChanged();
   const createTicket = async (...args: Parameters<typeof create>) => {
+    if (!args[6]) setCreateType(undefined);
     if (firstRun) setFirstCreated(true);
     try {
       const reference = await create(...args);
