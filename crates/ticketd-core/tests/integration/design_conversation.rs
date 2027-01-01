@@ -96,7 +96,15 @@ fn a_stopped_message_says_whether_the_turn_kept_any_work() {
             message.state,
             Some(ticketd_core::AgentRequestState::Stopped)
         );
-        assert_eq!(message.answer.as_ref().unwrap().kept, changed);
+        let job = sent
+            .desk
+            .workspace
+            .design_work(&sent.design.id)
+            .unwrap()
+            .jobs
+            .remove(0);
+        assert_eq!(job.kept, changed);
+        assert_eq!(message.answer.as_ref().unwrap().kept, job.kept);
     }
 }
 

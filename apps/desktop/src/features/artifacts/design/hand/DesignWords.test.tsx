@@ -280,6 +280,7 @@ describe("fixing a word by hand", () => {
         screens: ["payment"],
         handed: ["payment"],
         attempt_id: "attempt",
+        kept: false,
         unchanged: false,
         answer: null,
       },

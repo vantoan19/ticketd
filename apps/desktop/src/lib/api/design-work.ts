@@ -32,6 +32,7 @@ const workSchema = lazySchema(() =>
         screens: z.array(z.string()),
         handed: z.array(z.string()),
         attempt_id: z.string().nullable(),
+        kept: z.boolean(),
         unchanged: z.boolean(),
         answer: z.string().nullable(),
       }),
