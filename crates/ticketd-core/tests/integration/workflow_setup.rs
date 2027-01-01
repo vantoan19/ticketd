@@ -1078,6 +1078,25 @@ fn one_project_copy_preserves_the_step_and_is_independent_of_workspace_edits() {
         .create_ticket_with_patch("Workspace bug", None, None, patch(Some("Bug")))
         .unwrap();
 
+    let everyday_only = TicketFilter {
+        workspace_status_scope: true,
+        ..Default::default()
+    };
+    assert!(
+        workspace
+            .find_ticket_rows(&everyday_only)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        workspace
+            .count_board_with_layout(&everyday_only)
+            .unwrap()
+            .counts
+            .total(),
+        0
+    );
+
     let copy = setup_request(serde_json::json!([
         { "kind": "copy_project_workflow", "project": studio.id, "workflow": FIXING }
     ]));
