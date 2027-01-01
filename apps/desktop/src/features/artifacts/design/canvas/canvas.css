@@ -801,15 +801,10 @@
     display: none;
   }
 }
-/* A small window keeps the zoom out of the way. */
-.design-body {
-  container: design-body / inline-size;
-}
-@container design-body (width < 520px) {
-  .design-zoom.wb-zoom {
-    bottom: 12px;
-    left: 12px;
-  }
+/* Beside a Chat the zoom keeps out of the way. */
+.artifact-tab .design-zoom.wb-zoom {
+  bottom: 12px;
+  left: 12px;
 }
 
 /* Beside the list it is only a picture: one click opens it. */

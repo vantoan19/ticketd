@@ -6,9 +6,11 @@ import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { ArrowUp } from "@/lib/icons";
+import { TIGHT } from "../canvas/camera";
 import { destinationsOf } from "../design-model";
 import { questionOfChosen } from "../questions/use-questions";
 import { HandContext } from "../hand/context";
+import { useElementSize } from "../use-design";
 import { useActions } from "../work/actions";
 import { WorkContext } from "../work/context";
 import type { CanvasComments } from "./context";
@@ -55,6 +57,9 @@ export function CommentField({
     [],
   );
   const here = useHere(viewer);
+  const { width } = useElementSize(viewer as HTMLElement | null);
+  // A narrow field has no room to name the screen.
+  const tight = width > 0 && width < TIGHT;
   const unsaved = useContext(HandContext)?.unsaved ?? 0;
   const { waiting, send, design, artifactId } = comments;
   const actions = useActions(useContext(WorkContext));
@@ -147,7 +152,9 @@ export function CommentField({
                 : asked
                   ? `Answer ${asked.asked_by}, or ask for something else…`
                   : at
-                    ? `Click a part to comment, or ask about ${at}…`
+                    ? tight
+                      ? "Click a part, or ask…"
+                      : `Click a part to comment, or ask about ${at}…`
                     : "Ask for a change or a new screen…"
           }
           value={words}

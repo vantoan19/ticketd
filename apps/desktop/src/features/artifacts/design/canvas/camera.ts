@@ -16,7 +16,7 @@ type Point = { x: number; y: number };
 export const MIN_ZOOM = 0.02;
 export const MAX_ZOOM = 4;
 /** Below this width the field at the bottom takes two lines. */
-const TIGHT = 760;
+export const TIGHT = 760;
 /** How far a screen's edge stays inside the window while you move. */
 const KEPT = 120;
 const BOTTOM = 80;

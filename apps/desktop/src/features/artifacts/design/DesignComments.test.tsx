@@ -480,6 +480,23 @@ describe("asking in the field on a Design", () => {
   });
 });
 
+describe("the field of a narrow canvas", () => {
+  it("says in few words what can be done at the open screen", async () => {
+    const width = vi
+      .spyOn(HTMLElement.prototype, "clientWidth", "get")
+      .mockReturnValue(480);
+    try {
+      open(marks());
+      await comment();
+      const ask = await field();
+
+      await waitFor(() => expect(ask.placeholder).toBe("Click a part, or ask…"));
+    } finally {
+      width.mockRestore();
+    }
+  });
+});
+
 describe("comments on a Design", () => {
   it("lets a comment wait beside the part it names, without pressing it", async () => {
     const at = backend();

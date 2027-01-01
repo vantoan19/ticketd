@@ -133,7 +133,17 @@ export function ArtifactViewer({
                 />
               ),
             }
-          : narrow
+          : full
+            ? {
+                leading: (
+                  <ReturnCrumb
+                    origin="Artifacts"
+                    label="Back to library"
+                    onReturn={onBack}
+                  />
+                ),
+              }
+            : narrow
             ? {
                 leading: (
                   <IconButton label="Back to library" onClick={onBack}>
