@@ -1889,8 +1889,6 @@ impl ChatHost {
         let stopped = self
             .stop_with_advisers(chat_id, self.ask(chat_id, Command::Stop))
             .await;
-        // Trash cancels a handover itself. A note left here would act on a later Stop.
-        self.inner_lifecycle().handovers.take_stopped(chat_id);
         stopped?;
         // No step or Continue of its handover runs while the Chat is trashed.
         let _turn = self.handover_turns().take(chat_id).await;
@@ -1902,6 +1900,7 @@ impl ChatHost {
             self.tell_supervisor(chat_id).await;
         }
         if cancelled {
+            self.inner_lifecycle().handovers.discard_stop(chat_id);
             // The handover may have moved the Chat to its destination and back, so
             // the next request must reach a supervisor of the program it names now.
             self.replace_after_give_back(chat_id).await;

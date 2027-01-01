@@ -24,9 +24,6 @@ mod recovery;
 /// to make the message wait.
 const SIGN_IN_CHECK_LIMIT: Duration = Duration::from_secs(10);
 
-/// How often a Stop asks a Workspace that refuses to note it: half a minute.
-const STOP_ATTEMPTS: u32 = 60;
-
 /// The longest pause before a step that failed is tried again.
 const LONGEST_RETRY_PAUSE: Duration = Duration::from_secs(30);
 
@@ -104,7 +101,7 @@ pub(crate) struct HandoverSignals {
     /// Chats given back whose supervisor still belongs to the destination.
     stale: Mutex<HashSet<String>>,
     /// The handover, by Chat, that a Stop of the person found waiting.
-    stopped: Mutex<HashMap<String, String>>,
+    stopped: Mutex<HashMap<String, Arc<str>>>,
 }
 
 impl Default for HandoverSignals {
@@ -162,21 +159,33 @@ impl HandoverSignals {
         self.stopped
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(chat_id.to_owned(), handover_id.to_owned());
+            .insert(chat_id.to_owned(), Arc::from(handover_id));
     }
 
-    fn stop_noted(&self, chat_id: &str) -> bool {
+    fn noted_stop(&self, chat_id: &str) -> Option<Arc<str>> {
         self.stopped
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .contains_key(chat_id)
+            .get(chat_id)
+            .cloned()
     }
 
-    pub(crate) fn take_stopped(&self, chat_id: &str) -> Option<String> {
+    fn forget_stop(&self, chat_id: &str, marked: &Arc<str>) {
+        let mut stopped = self.stopped.lock().unwrap_or_else(PoisonError::into_inner);
+        // A Stop pressed during a save is a different decision, even for the same row.
+        if stopped
+            .get(chat_id)
+            .is_some_and(|current| Arc::ptr_eq(current, marked))
+        {
+            stopped.remove(chat_id);
+        }
+    }
+
+    pub(crate) fn discard_stop(&self, chat_id: &str) {
         self.stopped
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .remove(chat_id)
+            .remove(chat_id);
     }
 
     pub(crate) fn stale(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
@@ -283,11 +292,15 @@ impl ChatHost {
     pub async fn start_handover(&self, id: &str) -> Result<ChatHandover, HostError> {
         let host = self.clone();
         self.change_handover(id, move |workspace, id| {
+            let chat = workspace.chat_handover(id)?.chat_id;
+            let signals = &host.inner_lifecycle().handovers;
+            let stopped = signals.noted_stop(&chat);
             let started = workspace.start_chat_handover(id)?;
-            // A Stop from before this click is answered by it.
-            host.inner_lifecycle()
-                .handovers
-                .take_stopped(&started.chat_id);
+            if let Some(stopped) = stopped
+                .filter(|stop| stop.as_ref() == started.id || stop.as_ref() == started.request_id)
+            {
+                signals.forget_stop(&chat, &stopped);
+            }
             Ok(started)
         })
         .await
@@ -311,7 +324,8 @@ impl ChatHost {
                 .route_io(move |host| Ok(host.workspace()?.chat_handover(&lookup)?.chat_id))
                 .await?;
             let _turn = host.handover_turns().take(&chat).await;
-            host.inner_lifecycle().handovers.take_stopped(&chat);
+            let signals = &host.inner_lifecycle().handovers;
+            let stopped = signals.noted_stop(&chat);
             let taken = host
                 .route_io(move |host| Ok(host.workspace()?.take_over_chat_now(&id)?))
                 .await;
@@ -319,6 +333,11 @@ impl ChatHost {
             if let Ok(taken) = &taken
                 && taken.phase == HandoverPhase::Waiting
             {
+                if let Some(stopped) = stopped
+                    .filter(|stop| stop.as_ref() == taken.id || stop.as_ref() == taken.request_id)
+                {
+                    signals.forget_stop(&chat, &stopped);
+                }
                 host.stop_to_hand_over(&chat).await;
             }
             host.inner_lifecycle().handovers.look_at(&chat);
@@ -491,7 +510,7 @@ impl ChatHost {
             .route_io(move |host| {
                 // A Stop since the step began wins over the claim.
                 if host.advice_stops().epoch(&chat) != stop_epoch
-                    || host.inner_lifecycle().handovers.stop_noted(&chat)
+                    || host.inner_lifecycle().handovers.noted_stop(&chat).is_some()
                 {
                     return Err(Error::HandoverWaits {
                         why: HandoverWait::Stopped,
@@ -564,7 +583,7 @@ impl ChatHost {
         // Any Stop from here on keeps the message unsent.
         let stop_epoch = self.advice_stops().epoch(chat_id);
         self.replace_stale(chat_id).await?;
-        self.mark_stopped(chat_id).await;
+        self.mark_stopped(chat_id).await?;
         let chat = chat_id.to_owned();
         let open = self
             .route_io(move |host| Ok(host.workspace()?.open_chat_handover(&chat)?))
@@ -745,69 +764,49 @@ impl ChatHost {
     /// The person's Stop of a Chat whose message waits: it now waits for their click,
     /// the Queue stays paused and no restart comes back.
     pub(crate) async fn cancel_stopped_handover(&self, chat_id: &str) {
-        if !self.inner_lifecycle().handovers.stop_noted(chat_id) {
+        if self
+            .inner_lifecycle()
+            .handovers
+            .noted_stop(chat_id)
+            .is_none()
+        {
             return;
         }
         let _turn = self.handover_turns().take(chat_id).await;
-        self.mark_stopped(chat_id).await;
+        // On a storage error the step retries with the same mark still in memory.
+        let _ = self.mark_stopped(chat_id).await;
         self.sync_hold(chat_id).await;
         self.tell_supervisor(chat_id).await;
         self.inner_lifecycle().handovers.look_at(chat_id);
     }
 
     /// Saves a noted Stop on the row. The caller holds the Chat's handover turn.
-    async fn mark_stopped(&self, chat_id: &str) {
-        let Some(id) = self.inner_lifecycle().handovers.take_stopped(chat_id) else {
-            return;
+    async fn mark_stopped(&self, chat_id: &str) -> Result<(), HostError> {
+        let signals = &self.inner_lifecycle().handovers;
+        let Some(marked) = signals.noted_stop(chat_id) else {
+            return Ok(());
         };
-        // A busy Workspace must not turn a Stop into a message that goes on, so ask
-        // again while the handover turn keeps every step out.
-        for attempt in 1..=STOP_ATTEMPTS {
-            let id = id.clone();
-            let marked = self
-                .route_io(move |host| {
-                    Ok(host
-                        .workspace()?
-                        .hold_chat_handover(&id, HandoverWait::Stopped, None)?)
-                })
-                .await;
-            match marked {
-                Ok(()) => break,
-                // The handoff went on meanwhile, and asking again changes nothing.
-                Err(HostError::Core(error)) if is_refusal(&error) => break,
-                Err(_) => {}
+        let chat = chat_id.to_owned();
+        let found = Arc::clone(&marked);
+        self.route_io(move |host| {
+            let mut workspace = host.workspace()?;
+            if let Some(row) = workspace.open_chat_handover(&chat)?
+                && (found.as_ref() == row.id || found.as_ref() == row.request_id)
+            {
+                // A Stop can see the request ID of a hold that was still being saved.
+                workspace.hold_chat_handover(&row.id, HandoverWait::Stopped, None)?;
             }
-            if attempt == STOP_ATTEMPTS || self.serving().is_err() {
-                tracing::warn!("a Stop could not be noted on the Chat's handoff");
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(500)).await;
-        }
+            Ok(())
+        })
+        .await?;
+        signals.forget_stop(chat_id, &marked);
+        Ok(())
     }
 
     /// Releases the hold. The Queue stays paused.
     pub async fn cancel_handover(&self, id: &str) -> Result<ChatHandover, HostError> {
-        self.serving()?;
-        let host = self.clone();
-        let id = id.to_owned();
-        tokio::spawn(async move {
-            let lookup = id.clone();
-            let chat = host
-                .route_io(move |host| Ok(host.workspace()?.chat_handover(&lookup)?.chat_id))
-                .await?;
-            let _turn = host.handover_turns().take(&chat).await;
-            host.replace_stale(&chat).await?;
-            let cancelled = host
-                .route_io(move |host| Ok(host.workspace()?.cancel_chat_handover(&id)?))
-                .await;
-            host.sync_hold(&chat).await;
-            host.tell_supervisor(&chat).await;
-            // A row that could not be read back is read again.
-            host.inner_lifecycle().handovers.look_at(&chat);
-            cancelled
-        })
-        .await
-        .map_err(|_| HostError::Quitting)?
+        self.change_handover(id, |workspace, id| workspace.cancel_chat_handover(id))
+            .await
     }
 
     /// Whether a handover holds this Chat, by its saved row. A read that fails says it

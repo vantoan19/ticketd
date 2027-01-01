@@ -23,6 +23,7 @@ mod agents;
 mod journey;
 mod kinds;
 mod limit;
+mod stop_mark;
 
 /// What a program reports about its model: the chosen one, which one replied when that
 /// was another, and the ones it offers, each with its name and the model it runs.
