@@ -143,6 +143,11 @@ impl AutomationRunner {
     /// Workspace is busy or unreadable) is tried again at the next tick, which also
     /// ends any run the failure left Running. Blocking.
     fn pass(&self) -> bool {
+        if let Err(error) =
+            (self.open_workspace)().and_then(|workspace| workspace.tidy_storage(chrono::Utc::now()))
+        {
+            tracing::debug!(error_kind = error.kind().code(), %error, "Storage cleanup pass could not start");
+        }
         let mut failing = self.failing.lock().unwrap_or_else(PoisonError::into_inner);
         match self.get().and_then(|runner| runner.tick()) {
             Ok(busy) => {

@@ -13,6 +13,9 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_i
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+/// A waiting step shared by all workflow owners, regardless of its display name.
+pub(crate) const NEEDS_INFO_STATUS_ID: &str = "3e080ae5-dc6d-57cf-af73-01430aa6bbdb";
+
 mod source_choice;
 
 pub use source_choice::{
@@ -117,9 +120,6 @@ fn migrate_origin_ids(connection: &Transaction<'_>) -> Result<(), Error> {
     )?;
     Ok(())
 }
-
-/// The immutable waiting status shared by all workflow owners.
-pub(crate) const NEEDS_INFO_STATUS_ID: &str = "3e080ae5-dc6d-57cf-af73-01430aa6bbdb";
 
 /// The default status of `kind` in `project`, both SQL expressions: empty when the
 /// Project has none, so the built-in status applies.
@@ -488,7 +488,6 @@ enum TicketStatusRules {
     Shared,
     Chosen,
     Typed,
-    Outcomes,
     ProjectWorkflows,
 }
 
@@ -496,7 +495,7 @@ pub(crate) fn migrate_typed_ticket_rules(connection: &Transaction<'_>) -> Result
     migrate_ticket_rules(connection, TicketStatusRules::Typed)
 }
 
-pub(crate) fn install_outcome_status_rules(connection: &Transaction<'_>) -> Result<(), Error> {
+pub(crate) fn install_waiting_status(connection: &Transaction<'_>) -> Result<(), Error> {
     let applying: i64 =
         connection.query_row("SELECT applying FROM sync_capture", [], |row| row.get(0))?;
     connection.execute("UPDATE sync_capture SET applying = 1", [])?;
@@ -510,7 +509,7 @@ pub(crate) fn install_outcome_status_rules(connection: &Transaction<'_>) -> Resu
         "CREATE INDEX tickets_waiting_for_answer ON tickets(project_status_id)
            WHERE project_status_id = '{NEEDS_INFO_STATUS_ID}';"
     ))?;
-    migrate_ticket_rules(connection, TicketStatusRules::Outcomes)
+    Ok(())
 }
 
 pub(crate) fn migrate_project_workflow_ticket_rules(
@@ -537,7 +536,7 @@ fn migrate_ticket_rules(
                 &original_typed_owner_sql(&owner, &format!("{row}.type_id")),
                 &kind,
             ),
-            TicketStatusRules::ProjectWorkflows | TicketStatusRules::Outcomes => default_sql(
+            TicketStatusRules::ProjectWorkflows => default_sql(
                 &owner_sql_for_type(&owner, &format!("{row}.type_id")),
                 &kind,
             ),
@@ -559,20 +558,15 @@ fn migrate_ticket_rules(
         TicketStatusRules::Shared => legacy_owner_sql("NEW.project_id"),
         TicketStatusRules::Chosen => owner_sql("NEW.project_id"),
         TicketStatusRules::Typed => original_typed_owner_sql("NEW.project_id", "NEW.type_id"),
-        TicketStatusRules::ProjectWorkflows | TicketStatusRules::Outcomes => {
-            owner_sql_for_type("NEW.project_id", "NEW.type_id")
-        }
+        TicketStatusRules::ProjectWorkflows => owner_sql_for_type("NEW.project_id", "NEW.type_id"),
     };
     let paired_columns = match rules {
-        TicketStatusRules::Typed
-        | TicketStatusRules::ProjectWorkflows
-        | TicketStatusRules::Outcomes => "status, project_id, project_status_id, type_id",
+        TicketStatusRules::Typed | TicketStatusRules::ProjectWorkflows => {
+            "status, project_id, project_status_id, type_id"
+        }
         _ => "status, project_id, project_status_id",
     };
-    let valid_owner = if matches!(
-        rules,
-        TicketStatusRules::ProjectWorkflows | TicketStatusRules::Outcomes
-    ) {
+    let valid_owner = if matches!(rules, TicketStatusRules::ProjectWorkflows) {
         format!(
             "(project_id IS {new_owner} OR (id = '{NEEDS_INFO_STATUS_ID}' AND project_id IS char(1)))"
         )

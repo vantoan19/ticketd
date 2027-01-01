@@ -126,9 +126,9 @@ impl Workspace {
     pub fn managed_chat_folders(&self) -> Result<PathBuf, Error> {
         let mut root = self.file_path()?.into_os_string();
         root.push(".chats");
-        Ok(crate::projects::simplify_path_for_storage(PathBuf::from(
-            root,
-        )))
+        // Keep the Workspace spelling for new Chat folders, including the
+        // Windows verbatim prefix when the opened Workspace uses it.
+        Ok(PathBuf::from(root))
     }
 
     fn chat_storage_folder(
@@ -182,12 +182,27 @@ impl Workspace {
     }
 
     fn scratch_has_active_chat(&self, folder: &Folder) -> Result<bool, Error> {
+        let saved = folder
+            .saved_path
+            .to_str()
+            .map(crate::projects::stored_path_variants);
+        let canonical = folder.path();
+        let canonical = canonical
+            .to_str()
+            .map(crate::projects::stored_path_variants);
+        let saved = saved.as_deref().unwrap_or_default();
+        let canonical = canonical.as_deref().unwrap_or_default();
         Ok(self.connection.query_row(
             "SELECT EXISTS(
                 SELECT 1 FROM chats c JOIN chat_turns t ON t.chat_id = c.id
-                  WHERE c.execution_folder IN (?1, ?2) AND t.state = 'active'
+                  WHERE c.execution_folder IN (?1, ?2, ?3, ?4) AND t.state = 'active'
             )",
-            params![folder.saved_path.to_str(), folder.path().to_str()],
+            params![
+                saved.first(),
+                saved.get(1),
+                canonical.first(),
+                canonical.get(1)
+            ],
             |row| row.get(0),
         )?)
     }
@@ -258,6 +273,43 @@ impl Workspace {
             Err(blocker) => review.blocker = Some(blocker),
         }
         Ok(review)
+    }
+
+    /// The cleanup may remove a trusted scratch folder only with an atomic
+    /// empty-directory removal. A zero-byte file or an empty child still stays.
+    pub(super) fn tidy_empty_chat_folder(&self, id: Uuid) -> Result<(), Error> {
+        let Ok(folder) = self.chat_storage_folder(id)? else {
+            return Ok(());
+        };
+        if std::fs::read_dir(folder.path())?.next().is_some() {
+            return Ok(());
+        }
+        let review = self.review_chat_storage(id, StorageDepth::Everything)?;
+        if review.fingerprint.is_none() {
+            return Ok(());
+        }
+        let Ok(_claim) = self.claim_storage_folder_removal(&folder.root, id) else {
+            return Ok(());
+        };
+        if self.scratch_has_active_chat(&folder)?
+            || !folder.unchanged()
+            || !self.is_managed_scratch_folder(&folder.saved_path)?
+        {
+            return Ok(());
+        }
+        match std::fs::remove_dir(folder.path()) {
+            Ok(()) => self.save_storage_inspection(
+                StorageItem::ChatFolder(id),
+                Inspection::blocked(None, WorktreeRemovalBlocker::Removed),
+            ),
+            Err(cause)
+                if cause.kind() == std::io::ErrorKind::DirectoryNotEmpty
+                    || cause.kind() == std::io::ErrorKind::NotFound =>
+            {
+                Ok(())
+            }
+            Err(cause) => Err(cause.into()),
+        }
     }
 
     pub(super) fn free_chat_storage(

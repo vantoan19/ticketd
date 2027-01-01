@@ -197,6 +197,11 @@ function RowContext({ chat }: { chat: ChatSummary }) {
           size={12}
         />
         <Reference>{ticket.reference}</Reference>
+        {ticket.project_status && (
+          <span className="chat-row-context-name" aria-hidden="true">
+            {ticket.project_status.name}
+          </span>
+        )}
         {more.length > 0 && <span>+{more.length}</span>}
       </span>
     );

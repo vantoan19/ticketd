@@ -577,3 +577,71 @@ test("on a sorted Board a moved card stands first until the column is read", asy
   ].map(([name]) => name);
   expect([...new Set(cards)]).toEqual(["Ticket 1", "Ticket 5"]);
 });
+
+test("a waiting ticket has one lane even when a workflow has a step of the same name", async () => {
+  const useFixture = bridge.invoke.getMockImplementation()!;
+  const waiting = {
+    id: "3e080ae5-dc6d-57cf-af73-01430aa6bbdb",
+    name: "Needs info",
+    kind: "Todo",
+    color: "orange",
+    default: false,
+  };
+  const custom = { ...waiting, id: "custom-question", color: "teal" };
+  saved = [
+    { ...ticket(1, "Todo"), project_status: waiting },
+    { ...ticket(2, "Todo"), project_status: custom },
+  ];
+  const layout = {
+    scope: "kinds",
+    columns: [],
+    filter_statuses: [custom],
+    waiting,
+  };
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "board_status_layout") return layout;
+    if (command === "count_tickets")
+      return {
+        ...counts((args as { filter: FindFilter }).filter),
+        layout,
+        project_statuses: { [waiting.id]: 1, [custom.id]: 1 },
+      };
+    if (command === "find_ticket_rows") {
+      const { filter, withContinuation } = args as {
+        filter: FindFilter & { board_kind?: string };
+        withContinuation?: boolean;
+      };
+      if (filter.board_kind) {
+        const rows = matching(filter)
+          .filter(
+            (row) =>
+              row.status === filter.board_kind &&
+              row.project_status?.id !== waiting.id,
+          )
+          .map((item) => ({
+            ...compactFixture(item),
+            project_status: item.project_status,
+          }));
+        return withContinuation ? { rows, next_offset: null } : rows;
+      }
+    }
+    return useFixture(command, args);
+  });
+  await openBoard();
+  expect(
+    within(column("Todo")).getByRole("button", { name: /T-KQ2\b.*Ticket 2/ }),
+  ).toBeTruthy();
+  expect(
+    within(column("Todo")).queryByRole("button", { name: /T-KQ1\b.*Ticket 1/ }),
+  ).toBeNull();
+  expect(
+    within(column("Needs info")).getByRole("button", {
+      name: /T-KQ1\b.*Ticket 1/,
+    }),
+  ).toBeTruthy();
+  expect(
+    within(column("Needs info")).queryByRole("button", {
+      name: /Add Needs info ticket/,
+    }),
+  ).toBeNull();
+});

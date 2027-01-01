@@ -6,7 +6,10 @@ import type {
   Ticket,
   ExternalSource,
 } from "@/lib/api/client";
-import type { Workflow } from "@/lib/api/workflow-contract";
+import {
+  NEEDS_INFO_STATUS_ID,
+  type Workflow,
+} from "@/lib/api/workflow-contract";
 import type { SourceEntry } from "@/lib/api/sources";
 import { ticketStatuses, type TicketStatus } from "@/lib/statuses";
 import {
@@ -36,6 +39,25 @@ export function attribution(
   return entry ? `Changed on ${entry.source.name}` : agent;
 }
 
+/** A compact row's step can identify its workflow without reading a full Ticket. */
+export function ticketWorkflowColumns(
+  ticket: Pick<BrowseTicket, "project_id" | "project_status" | "place">,
+  projects: readonly Project[],
+  workspaceStatuses: readonly ProjectStatusColumn[],
+  workflows?: readonly Workflow[],
+) {
+  const owned = ticket.place
+    ? workflows?.find(({ id }) => id === ticket.place?.workflow.id)
+    : ticket.project_status &&
+      workflows?.find(({ steps }) =>
+        steps.some(({ id }) => id === ticket.project_status?.id),
+      );
+  return (
+    owned?.steps ??
+    statusColumnsFor(ticket.project_id, projects, workspaceStatuses)
+  );
+}
+
 /**
  * The ticket's named statuses or built-in kinds, filtered by its source.
  */
@@ -45,14 +67,17 @@ export function ticketStatusOptions(
   workspaceStatuses: readonly ProjectStatusColumn[],
   workflows?: readonly Workflow[],
 ): readonly BoardColumnSpec[] {
-  const kinds = ticketStatusChoices(ticket);
-  const owned =
-    ticket.place &&
-    workflows?.find(({ id }) => id === ticket.place?.workflow.id);
-  const statuses =
-    owned?.steps ??
-    statusColumnsFor(ticket.project_id, projects, workspaceStatuses);
-  if (!statuses?.length)
+  const waiting = ticket.project_status?.id === NEEDS_INFO_STATUS_ID;
+  const kinds = ticketStatusChoices(ticket).filter(
+    (kind) => !waiting || kind === "Canceled" || kind === "Duplicate",
+  );
+  const statuses = ticketWorkflowColumns(
+    ticket,
+    projects,
+    workspaceStatuses,
+    workflows,
+  );
+  if (waiting || !statuses?.length)
     return kinds.map((kind) => ({
       id: kind,
       kind: kind as TicketStatus,

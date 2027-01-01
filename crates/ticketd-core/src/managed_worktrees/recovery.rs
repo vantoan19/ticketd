@@ -16,10 +16,10 @@ use super::{
 use crate::{Chat, Error};
 
 mod registration;
+pub(super) use registration::{clear_original_registration, recovery_branch};
 use registration::{
-    clear_original_registration, prepare_registration, recovery_admin, recovery_branch,
-    restore_missing_gitfile, retire_unpublished_registration, unlock_recovery_registration,
-    verify_tip,
+    prepare_registration, recovery_admin, restore_missing_gitfile, retire_unpublished_registration,
+    unlock_recovery_registration, verify_tip,
 };
 
 #[derive(Deserialize, Serialize)]
@@ -155,6 +155,9 @@ impl Workspace {
         let claim = self.lock_managed_worktree_removal(id)?;
         // A Storage operation could have finished since the first read.
         stored = self.recovery_record(id)?;
+        if stored.creation.cleanup_staged {
+            self.finish_automatic_retirement(&mut stored, &claim)?;
+        }
         if !stored
             .creation
             .repository_identity
@@ -190,6 +193,7 @@ impl Workspace {
             }
             require_absent(&stored.worktree.path)?;
             let (branch, commit) = recovery_branch(&stored)?;
+            self.check_worktree_space(root)?;
             let (intent, stage) = RestoreIntent::stage(root, branch, commit)?;
             stored.creation.restoring = Some(intent);
             self.save_recovery_receipt(&stored)?;
@@ -366,7 +370,7 @@ fn require_absent(path: &Path) -> Result<(), Error> {
     }
 }
 
-fn publish_directory(staged: &Path, destination: &Path) -> Result<(), Error> {
+pub(super) fn publish_directory(staged: &Path, destination: &Path) -> Result<(), Error> {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     let published = rustix::fs::renameat_with(
         rustix::fs::CWD,

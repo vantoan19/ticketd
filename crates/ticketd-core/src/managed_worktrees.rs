@@ -104,6 +104,8 @@ struct Creation {
     removed_branch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     removing_branch: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    cleanup_staged: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     removal_commit: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -839,6 +841,10 @@ impl Workspace {
             ));
         }
         checkout.require_available()?;
+        let _use = self
+            .acquire_managed_worktree_use(path)?
+            .ok_or_else(|| error("the selected worktree is unavailable"))?;
+        self.record_worktree_chosen_for_chat(id)?;
         Ok(checkout)
     }
 
@@ -1254,11 +1260,11 @@ impl Workspace {
         let stored = match self.stored_worktree(id)? {
             Some(stored) => {
                 stored.match_request(source, ticket_id, options)?;
-                stored
+                return self.ensure_worktree_checkout(&root, stored, false);
             }
             None => self.reserve_worktree(&root, id, source, ticket_id, options, None)?,
         };
-        self.ensure_worktree_checkout(&root, stored)
+        self.ensure_worktree_checkout(&root, stored, true)
     }
 
     fn worktree_creation_lock(root: &Path) -> Result<File, Error> {
@@ -1280,6 +1286,7 @@ impl Workspace {
         &self,
         root: &Path,
         mut stored: StoredWorktree,
+        space_checked: bool,
     ) -> Result<ManagedWorktree, Error> {
         let hooks = stored.hooks();
         let worktree = &mut stored.worktree;
@@ -1304,6 +1311,9 @@ impl Workspace {
                 return Err(error(
                     "the reserved worktree folder is no longer empty. Choose another folder",
                 ));
+            }
+            if !space_checked {
+                self.check_worktree_space(root)?;
             }
             ensure_branch(worktree, creation, hooks)?;
             let git_destination = crate::restore::reported_path(worktree.path.clone());
@@ -1338,6 +1348,7 @@ impl Workspace {
             Ok(admin) => admin,
             Err(_) => {
                 let admin = pending_admin(worktree, creation)?;
+                self.check_worktree_space(root)?;
                 pending::populate(worktree, creation, &admin, hooks)?;
                 verify_pending(worktree, creation)?
             }
@@ -1385,6 +1396,7 @@ impl Workspace {
                 }
             })
             .collect();
+        self.check_worktree_space(root)?;
         let folder = tempfile::Builder::new()
             .prefix(&format!("{leaf}-"))
             .tempdir_in(root)?;
@@ -1401,6 +1413,7 @@ impl Workspace {
             }),
             removed_branch: None,
             removing_branch: None,
+            cleanup_staged: false,
             removal_commit: None,
             requested_branch: None,
             removed_at: None,

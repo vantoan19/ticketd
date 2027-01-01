@@ -18,6 +18,10 @@ workspace_status_scope: boolean, plan: string | null, status: Status | null,
  */
 board_unmapped_status: boolean,
 /**
+ * Intersect the view's status filter with a Board's ordinary kind lane.
+ */
+board_kind?: Status,
+/**
  * Project statuses by ID; a ticket passes with the kind above or one of these.
  */
 project_statuses: Array<string>, tags: Array<string>,

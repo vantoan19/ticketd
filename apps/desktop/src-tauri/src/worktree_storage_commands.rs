@@ -235,6 +235,17 @@ pub async fn storage_free(review: StorageReview) -> Result<AppliedStorageReview,
 }
 
 #[tauri::command]
+pub async fn storage_keep(id: Uuid, keep: bool) -> Result<StorageSnapshot, BridgeFailure> {
+    blocking(move || {
+        let workspace = open_workspace()?;
+        workspace.keep_worktree(id, keep)?;
+        Ok(workspace.storage()?)
+    })
+    .await
+    .map_err(BridgeFailure::from)?
+}
+
+#[tauri::command]
 pub fn storage_open_folder(app: tauri::AppHandle, item: StorageItem) -> Result<(), BridgeFailure> {
     let folder = open_workspace()?
         .storage_folder(item)?
@@ -249,6 +260,7 @@ command_family![
     storage_measure,
     storage_review,
     storage_free,
+    storage_keep,
     storage_open_folder: blocking,
     worktree_storage_preview_removal,
     worktree_storage_remove,

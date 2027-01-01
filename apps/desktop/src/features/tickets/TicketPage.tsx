@@ -63,6 +63,7 @@ import {
 import { TicketEditor } from "@/features/tickets/TicketEditor";
 import { useTicketTrash } from "@/features/tickets/use-ticket-trash";
 import type { Project } from "@/lib/api/client";
+import { invoke } from "@/lib/api/bridge-failure";
 import { useOpenTicket } from "./open-ticket";
 import { showsDecisionCardInPlan } from "./ticket-outcomes";
 import { TicketDecisionCard, type DecisionFocus } from "./TicketDecisionCard";
@@ -141,6 +142,17 @@ export function TicketPage({
   const followRevision = active && visible;
   const revision = useLatchedWorkspaceChange(followRevision);
   const seenTime = useTicketSeenTime(ticket.id, reading);
+  const finished =
+    ticket.status === "Done" ||
+    ticket.status === "Canceled" ||
+    ticket.status === "Duplicate";
+  useEffect(() => {
+    if (reading && visible && finished) {
+      void invoke("record_ticket_opened", {
+        reference: ticket.reference,
+      }).catch(() => {});
+    }
+  }, [reading, visible, finished, ticket.reference]);
   const [representedUpdate, setRepresentedUpdate] =
     useState<LatestUpdate | null>(null);
   const [updateTarget, setUpdateTarget] = useState<NoteTarget | null>(null);

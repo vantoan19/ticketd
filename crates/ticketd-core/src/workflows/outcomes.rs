@@ -44,7 +44,7 @@ fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
         );
         ALTER TABLE record_origins ADD COLUMN workflow_outcome TEXT;",
     )?;
-    crate::statuses::install_outcome_status_rules(connection)?;
+    crate::statuses::install_waiting_status(connection)?;
     crate::sync::capture::migrate_workflow_outcome_capture(connection)
 }
 

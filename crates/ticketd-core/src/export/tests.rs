@@ -206,28 +206,24 @@ fn file_export_batches_writes_without_changing_the_snapshot() {
     let mut baseline = WriteCount::default();
     original_export(&mut baseline, &snapshot);
     let mut measured = WriteCount::default();
+    let mut file = File::create(&path).unwrap();
     workspace
-        .export_file_with(
-            &path,
-            |file, data| {
-                write_export(
-                    CountedWriter {
-                        writer: file,
-                        count: &mut measured,
-                    },
-                    data,
-                )
-            },
-            File::sync_all,
-        )
+        .export_to(CountedWriter {
+            writer: &mut file,
+            count: &mut measured,
+        })
         .unwrap();
+    drop(file);
 
     let actual = std::fs::read(&path).unwrap();
     assert_eq!(actual, expected);
     assert_eq!(actual.last(), Some(&b'\n'));
+    // Size the budget by the snapshot and allow one extra write because a
+    // serialization fragment can flush the buffer before it is completely full.
+    let budget = actual.len().div_ceil(64 * 1024) + 1;
     assert!(
-        measured.0 <= 8,
-        "{} bytes: {} original writes, {} candidate writes (limit 8)",
+        measured.0 <= budget && budget < baseline.0,
+        "{} bytes: {} original writes, {} buffered writes (limit {budget})",
         actual.len(),
         baseline.0,
         measured.0

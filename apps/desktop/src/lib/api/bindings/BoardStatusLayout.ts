@@ -5,4 +5,8 @@ import type { ProjectStatusColumn } from "./ProjectStatusColumn";
 /**
  * The effective status definitions of a Board or grouped list.
  */
-export type BoardStatusLayout = { scope: BoardStatusScope, columns: Array<ProjectStatusColumn>, };
+export type BoardStatusLayout = { scope: BoardStatusScope, columns: Array<ProjectStatusColumn>,
+/**
+ * Names that can be filtered on a mixed Board.
+ */
+filter_statuses?: Array<ProjectStatusColumn>, waiting?: ProjectStatusColumn, };

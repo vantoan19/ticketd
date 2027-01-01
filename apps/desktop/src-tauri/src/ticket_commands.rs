@@ -22,6 +22,12 @@ pub(super) fn show_ticket(reference: String) -> Result<ShownTicket, BridgeFailur
         .map_err(BridgeFailure::from)
 }
 
+#[tauri::command]
+fn record_ticket_opened(reference: String) -> Result<(), BridgeFailure> {
+    open_workspace()?.record_ticket_opened(&reference, chrono::Utc::now())?;
+    Ok(())
+}
+
 #[derive(serde::Serialize)]
 #[serde(untagged)]
 enum TicketPage {
@@ -122,8 +128,7 @@ fn count_snapshot(
                 .find_ticket_metadata(&filter, Some(MetadataSelection::Ids(ids)), false)?
                 .items
             {
-                if !summary.layout.columns.is_empty()
-                    && let Some(shown) = ticket.project_status
+                if let Some(shown) = ticket.project_status
                     && summary.project_statuses.contains_key(&shown.id)
                 {
                     counted_statuses.insert(ticket.id.clone(), shown.id);
@@ -551,6 +556,7 @@ fn set_parent(reference: String, parent: Option<String>) -> Result<Ticket, Bridg
 
 command_family![
     show_ticket: blocking,
+    record_ticket_opened: blocking,
     search_tickets: blocking,
     find_tickets_with_updates: blocking,
     find_ticket_rows: blocking,

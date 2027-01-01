@@ -6439,6 +6439,40 @@ mod tests {
     }
 
     #[test]
+    fn project_workflow_overrides_are_format_25_wire_fields() {
+        let workflow = "6fe8dbcc-c59f-494e-b040-8036c478699d";
+        let type_id = crate::ticket_tag_groups::id_for_name("bug");
+        let override_key = format!("in_{ID}");
+        for (input, field, value) in [
+            (
+                format!(
+                    "---\nkind: project\nformat: 25\nid: {ID}\nname: Studio\nstatus_source: built_in\ntyped_tickets: types\n---\n"
+                ),
+                "typed_tickets",
+                "types",
+            ),
+            (
+                format!(
+                    "---\nkind: ticket_type\nformat: 25\nid: {type_id}\nkey: bug\nname: Bug\ncolor: red\nposition: \"1\"\ntook_tags: [bug]\n{override_key}: {workflow}\n---\n"
+                ),
+                override_key.as_str(),
+                workflow,
+            ),
+        ] {
+            let record = SyncRecord::parse(&input).unwrap();
+            assert_eq!(record.fields[field], SyncValue::Text(value.into()));
+            let written = record.to_markdown();
+            assert!(written.contains("\nformat: 25\n"), "{written}");
+            assert!(
+                written.contains(&format!("\n{field}: \"{value}\"\n")),
+                "{written}"
+            );
+            assert_eq!(SyncRecord::parse(&written).unwrap(), record);
+            assert!(SyncRecord::parse(&input.replace("format: 25", "format: 24")).is_err());
+        }
+    }
+
+    #[test]
     fn a_workflow_step_requires_storage_support_even_when_the_reader_knows_format_25() {
         let connection = Connection::open_in_memory().unwrap();
         let owner = "6fe8dbcc-c59f-494e-b040-8036c478699d";
@@ -6695,7 +6729,7 @@ review_decision: dismissed changed_at deferred_until
         let format_25 = format_24
             .replace(
                 "project_status: project name status_kind color position default trashed workspace\n",
-                "workflow: name about project copy_of position trashed\nproject_status: project name status_kind color position default trashed workspace workflow start\nticket_type: key name about icon color position description agent instructions trashed workflow\n",
+                "workflow: name about project copy_of position trashed\nproject_status: project name status_kind color position default trashed workspace workflow start\nticket_type: key name about icon color position description agent instructions trashed took_tags workflow\n",
             )
             .replace(
                 "source_provider_icon_svg group_values\n",

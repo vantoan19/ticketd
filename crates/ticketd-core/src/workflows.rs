@@ -831,12 +831,6 @@ fn apply_copy_edits(
         .iter()
         .map(|step| (step.id.clone(), step_id(&step.id)))
         .collect::<BTreeMap<_, _>>();
-    if source == EVERYDAY && source_steps.is_empty() {
-        step_ids.extend(definitions::virtual_steps().into_iter().map(|step| {
-            let copied = step_id(&step.id);
-            (step.id, copied)
-        }));
-    }
     for edit in edits {
         if let ProjectWorkflowEdit::SaveStep { id: Some(id), .. } = edit {
             step_ids.entry(id.clone()).or_insert_with(|| step_id(id));
