@@ -96,6 +96,7 @@ export function TextStage({
   dismissFind,
   lineJump,
   language,
+  views,
 }: StageSource<string> & {
   scope: Scope;
   /** Bumped by Retry: the text is read again. */
@@ -109,6 +110,7 @@ export function TextStage({
   dismissFind?: Ref<() => boolean> | undefined;
   lineJump?: { line: number; id: number | undefined } | undefined;
   language?: string | undefined;
+  views?: ReactNode;
 }) {
   const key = `${workspace}/${file.id}/${attempt}`;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -167,6 +169,7 @@ export function TextStage({
       dismissFind={dismissFind}
       lineJump={lineJump}
       language={language}
+      views={views}
     />
   );
 }
@@ -176,7 +179,7 @@ export function TextStage({
  * every other file is its lines.
  */
 function TextViews(
-  props: Omit<ComponentProps<typeof TextLines>, "views" | "startFinding">,
+  props: Omit<ComponentProps<typeof TextLines>, "startFinding">,
 ) {
   const { name, index, scope, keysRef } = props;
   const table = useMemo(
@@ -254,7 +257,7 @@ function TextLines({
   dismissFind?: Ref<() => boolean> | undefined;
   lineJump?: { line: number; id: number | undefined } | undefined;
   language?: string | undefined;
-  /** The Table and Text choice of a CSV file. */
+  /** Alternate views of this file, such as a table or rendered page. */
   views?: ReactNode;
   /** Find was asked for from the table: it opens with the text. */
   startFinding?: boolean;

@@ -225,8 +225,14 @@ test("a working Markdown file has a passive page and a source view", async () =>
   expect(
     screen.getByRole("link", { name: "Remote chart" }).getAttribute("href"),
   ).toBe("https://example.test/chart.png");
-  fireEvent.click(screen.getByRole("button", { name: "Source" }));
+  const source = screen.getByRole("button", { name: "Source" });
+  expect(source.closest(".view-bar")).toBeTruthy();
+  fireEvent.click(source);
   expect(await screen.findByText("# Results")).toBeTruthy();
+  const page = screen.getByRole("button", { name: "Page" });
+  expect(page.closest(".view-bar")).toBeTruthy();
+  fireEvent.click(page);
+  expect(await screen.findByRole("heading", { name: "Results" })).toBeTruthy();
 });
 
 test("sent HTML opens as a static sandboxed snapshot and can be exported", async () => {

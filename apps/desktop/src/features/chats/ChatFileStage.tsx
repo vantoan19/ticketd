@@ -42,6 +42,7 @@ import { PreviewStage } from "@/features/attachments/PreviewStage";
 import { StaticHtmlStage } from "@/features/attachments/StaticHtmlStage";
 import { SvgStage } from "@/features/attachments/SvgStage";
 import { TextStage } from "@/features/attachments/TextStage";
+import { ViewBar, ViewBarGroup } from "@/features/attachments/ViewBar";
 import {
   openBlocked,
   storedBlocked,
@@ -401,6 +402,7 @@ function SnapshotStage({
   readingPosition,
   lineJump,
   language,
+  views,
 }: {
   title: string;
   preview: ChatAttachmentPreview;
@@ -410,6 +412,7 @@ function SnapshotStage({
   readingPosition?: Ref<QuickLookReadingPosition> | undefined;
   lineJump?: { line: number; id: number | undefined } | undefined;
   language?: string | undefined;
+  views?: ReactNode;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const capturePaneSize = useRef<() => void>(null);
@@ -481,6 +484,7 @@ function SnapshotStage({
             dismissFind={dismissFind}
             lineJump={lineJump}
             language={language}
+            views={views}
           />
         );
       }
@@ -775,6 +779,23 @@ function WorkingFileStage({
   const markdown = file?.kind === "text" && /\.(?:md|markdown)$/i.test(title);
   const source =
     layout && layout.jump === jumpId ? layout.source : line !== undefined;
+  const views = markdown && (
+    <ViewBarGroup label="View">
+      {(["Page", "Source"] as const).map((label) => (
+        <Button
+          key={label}
+          variant="ghost"
+          size="compact"
+          aria-pressed={source === (label === "Source")}
+          onClick={() =>
+            setLayout({ jump: jumpId, source: label === "Source" })
+          }
+        >
+          {label}
+        </Button>
+      ))}
+    </ViewBarGroup>
+  );
   const lineJump = useMemo(
     () => (line === undefined ? undefined : { line, id: jumpId }),
     [line, jumpId],
@@ -792,45 +813,29 @@ function WorkingFileStage({
     <InsetStage
       path={path}
       action={
-        <>
-          {markdown &&
-            (["Page", "Source"] as const).map((label) => (
-              <Button
-                key={label}
-                variant="ghost"
-                size="compact"
-                aria-pressed={source === (label === "Source")}
-                onClick={() =>
-                  setLayout({ jump: jumpId, source: label === "Source" })
-                }
-              >
-                {label}
-              </Button>
-            ))}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <IconButton label="File actions" size="icon-compact">
-                <DesktopIcon name="Ellipsis" />
-              </IconButton>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem
-                disabled={!file || Boolean(current && !scoped)}
-                onSelect={() => {
-                  setOpenFailure(undefined);
-                  void client
-                    .openFile(chatId, path)
-                    .catch((error: unknown) =>
-                      setOpenFailure(describeFailure(error, `open “${title}”`)),
-                    );
-                }}
-              >
-                <ArrowUpRight aria-hidden />
-                Open externally
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <IconButton label="File actions" size="icon-compact">
+              <DesktopIcon name="Ellipsis" />
+            </IconButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem
+              disabled={!file || Boolean(current && !scoped)}
+              onSelect={() => {
+                setOpenFailure(undefined);
+                void client
+                  .openFile(chatId, path)
+                  .catch((error: unknown) =>
+                    setOpenFailure(describeFailure(error, `open “${title}”`)),
+                  );
+              }}
+            >
+              <ArrowUpRight aria-hidden />
+              Open externally
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       }
     >
       {openFailure && <FailureState size="inline" failure={openFailure} />}
@@ -858,12 +863,12 @@ function WorkingFileStage({
       ) : result.value.kind === "text" && markdown && !source ? (
         <div
           ref={page}
-          className="attachment-preview-stage"
+          className="attachment-preview-stage working-page"
           role="region"
           aria-label={title}
           tabIndex={0}
         >
-          <div className="markdown-document p-4">
+          <div className="markdown-document">
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
               components={{
@@ -884,6 +889,7 @@ function WorkingFileStage({
               {result.value.text}
             </ReactMarkdown>
           </div>
+          <ViewBar label="View">{views}</ViewBar>
         </div>
       ) : (
         <SnapshotStage
@@ -893,6 +899,7 @@ function WorkingFileStage({
           retry={retry}
           lineJump={lineJump}
           language={languageOf(path)}
+          views={views}
         />
       )}
     </InsetStage>
