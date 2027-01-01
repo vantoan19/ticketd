@@ -55,7 +55,10 @@ fn begin(f: &mut Fixture, request: &str, harness: &str) -> Result<ChatHandover, 
 /// its session, Turn, Sub-agent and Background task the same.
 fn answer(f: &mut Fixture, attempt: &str, turn: &str, harness: &str, text: &str) {
     // One session never names two runs alike; the other Harness names its own the same.
-    let run = if turn == "third" { "later" } else { "run" };
+    let run = match turn {
+        "third" | "fifth" => "later",
+        _ => "run",
+    };
     f.observe(vec![
         ChatObservation::SessionIdentified {
             native_session_id: "shared".into(),
@@ -319,6 +322,7 @@ fn a_plain_chat_goes_to_another_harness_and_back_and_keeps_who_did_what() {
         "codex",
         "Done.",
     );
+    exchange(&mut f, "fifth", "codex", "And credits?", "Credits too.");
 
     for reopened in [false, true] {
         if reopened {
@@ -329,31 +333,33 @@ fn a_plain_chat_goes_to_another_harness_and_back_and_keeps_who_did_what() {
         assert_eq!(f.workspace.chat_binding(&f.chat).unwrap(), binding + 2);
         assert_eq!(opens(&f), on("codex", Some("shared")));
         assert_eq!(
-            harnesses_of_turns(&f, &["first", "second", "third", "fourth"]),
-            ["codex", "claude-code", "claude-code", "codex"]
+            harnesses_of_turns(&f, &["first", "second", "third", "fourth", "fifth"]),
+            ["codex", "claude-code", "claude-code", "codex", "codex"]
         );
-        let own = [
-            ("first", "codex"),
-            ("second", "claude-code"),
-            // The same session naming the task again replaces its own run.
-            ("third", "claude-code"),
-            ("fourth", "codex"),
-        ];
         assert_eq!(
             tasks(&f),
-            own.into_iter()
-                .filter(|(turn, _)| *turn != "second")
-                .map(|(turn, harness)| (
-                    Some(turn.to_owned()),
-                    Some(format!("{harness} task")),
-                    BackgroundTaskState::Completed,
-                    format!("{turn} output"),
-                ))
-                .collect::<Vec<_>>()
+            // The same session naming the task again replaces its own run.
+            [
+                ("first", "codex"),
+                ("third", "claude-code"),
+                ("fifth", "codex"),
+            ]
+            .into_iter()
+            .map(|(turn, harness)| (
+                Some(turn.to_owned()),
+                Some(format!("{harness} task")),
+                BackgroundTaskState::Completed,
+                format!("{turn} output"),
+            ))
+            .collect::<Vec<_>>()
         );
         let (sessions, runs, dividers) = history_names(&f);
         assert_eq!(sessions, ["codex", "claude-code", "codex"]);
-        assert_eq!(runs, ["codex", "claude-code", "claude-code", "codex"]);
+        // The earlier program's "later" is no reason to take this one's for a late report.
+        assert_eq!(
+            runs,
+            ["codex", "claude-code", "claude-code", "codex", "codex"]
+        );
         assert_eq!(
             dividers,
             [

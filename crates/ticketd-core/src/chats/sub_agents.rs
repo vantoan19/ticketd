@@ -414,15 +414,19 @@ fn without_prompt(payload: &str) -> Result<String, Error> {
 }
 
 /// The newest run of a record, with its record ID.
-fn latest_run(connection: &Connection, record: &str) -> Result<Option<ChatSubAgentRun>, Error> {
+fn latest_run(
+    connection: &Connection,
+    record: &str,
+    since: i64,
+) -> Result<Option<ChatSubAgentRun>, Error> {
     let run = connection
         .prepare_cached(&format!(
             "SELECT {RUN_COLUMNS}, (SELECT native_id FROM chat_sub_agents WHERE id = sub_agent_id)
              FROM chat_sub_agent_runs
-             WHERE sub_agent_id = ?1 AND terminal_only = 0
+             WHERE sub_agent_id = ?1 AND position > ?2 AND terminal_only = 0
              ORDER BY run DESC LIMIT 1"
         ))?
-        .query_row([record], |row| {
+        .query_row(params![record, since], |row| {
             Ok((run_from_row(row)?, row.get::<_, String>(14)?))
         })
         .optional()?;
@@ -457,6 +461,7 @@ fn same_run(latest: &ChatSubAgentRun, incoming: Option<&str>) -> bool {
 fn late(
     connection: &Connection,
     record: &str,
+    since: i64,
     latest: &ChatSubAgentRun,
     incoming: Option<&str>,
 ) -> Result<bool, Error> {
@@ -468,9 +473,11 @@ fn late(
     }
     Ok(connection
         .prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM chat_sub_agent_runs WHERE sub_agent_id = ?1 AND native_run_id = ?2 AND (run < ?3 OR terminal_only = 1))",
+            "SELECT EXISTS(SELECT 1 FROM chat_sub_agent_runs WHERE sub_agent_id = ?1 AND native_run_id = ?2 AND position > ?3 AND (run < ?4 OR terminal_only = 1))",
         )?
-        .query_row(params![record, incoming, latest.run], |row| row.get(0))?)
+        .query_row(params![record, incoming, since, latest.run], |row| {
+            row.get(0)
+        })?)
 }
 
 fn touch_record(connection: &Connection, chat_id: &str, record: &str) -> Result<(), Error> {
@@ -484,6 +491,8 @@ pub(super) fn observe(
     chat_id: &str,
     change: Change<'_>,
 ) -> Result<(), Error> {
+    // A run from before a handover is another program's, whatever it was named.
+    let since = super::handover::program_position(connection, chat_id)?;
     match change {
         Change::Started {
             native_id,
@@ -502,11 +511,9 @@ pub(super) fn observe(
                 .prepare_cached("SELECT payload FROM chat_sub_agents WHERE id = ?1")?
                 .query_row([&record], |row| row.get(0))
                 .optional()?;
-            // A run from before a handover is another program's, whatever it was named.
-            let since = super::handover::program_position(connection, chat_id)?;
-            let latest = latest_run(connection, &record)?.filter(|run| run.position > since);
+            let latest = latest_run(connection, &record, since)?;
             if let Some(latest) = &latest
-                && late(connection, &record, latest, native_run_id)?
+                && late(connection, &record, since, latest, native_run_id)?
             {
                 // Output of a run the record already left: it changes nothing, not even
                 // what the record says of the current run.
@@ -592,8 +599,8 @@ pub(super) fn observe(
             else {
                 return Ok(());
             };
-            if let Some(latest) = latest_run(connection, &record)?
-                && late(connection, &record, &latest, native_run_id)?
+            if let Some(latest) = latest_run(connection, &record, since)?
+                && late(connection, &record, since, &latest, native_run_id)?
             {
                 return Ok(());
             }
@@ -623,11 +630,11 @@ pub(super) fn observe(
                 return Err(invalid("a sub-agent run cannot end as running"));
             }
             let record = record_id(chat_id, native_id);
-            let Some(latest) = latest_run(connection, &record)? else {
+            let Some(latest) = latest_run(connection, &record, since)? else {
                 return Ok(());
             };
             if latest.state != ChatSubAgentState::Running
-                || late(connection, &record, &latest, native_run_id)?
+                || late(connection, &record, since, &latest, native_run_id)?
             {
                 return Ok(());
             }
@@ -662,11 +669,12 @@ pub(super) fn record_terminal_input(
         return Err(invalid("a sub-agent run cannot end as running"));
     }
     let record = record_id(chat_id, native_id);
+    let since = super::handover::program_position(connection, chat_id)?;
     let known: bool = connection
         .prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM chat_sub_agent_runs WHERE sub_agent_id = ?1 AND native_run_id = ?2)",
+            "SELECT EXISTS(SELECT 1 FROM chat_sub_agent_runs WHERE sub_agent_id = ?1 AND native_run_id = ?2 AND position > ?3)",
         )?
-        .query_row(params![record, native_run_id], |row| row.get(0))?;
+        .query_row(params![record, native_run_id, since], |row| row.get(0))?;
     if known {
         return Ok(());
     }
