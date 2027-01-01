@@ -137,10 +137,12 @@ async fn a_handoff_starts_afresh_whoever_answered_here_as_a_guest() {
     h.answers("builder-2").await;
     assert!(!resumed("builder-1"));
 
+    // The earlier guest session has no durable account binding.
     assert_eq!(
         h.invites(&keeper, "ask-keeper-again", "And you?").await,
-        SessionStart::Resume(NativeSessionId::new("keeper-1"))
+        SessionStart::New
     );
+    assert!(!resumed("keeper-1"));
 }
 
 #[tokio::test(start_paused = true)]
