@@ -72,6 +72,30 @@ fn comments(entries: &[DesignTalkEntry]) -> Vec<&str> {
 }
 
 #[test]
+fn a_stopped_message_says_whether_the_turn_kept_any_work() {
+    for changed in [false, true] {
+        let mut sent = sent();
+        if changed {
+            let opened = sent.open("1");
+            std::fs::write(opened.folder.join("bag.html"), "<p>bigger</p>").unwrap();
+            sent.desk.workspace.take_over_design_copies(&sent.scratchpad);
+        }
+        sent.desk
+            .workspace
+            .stop_chat_attempts(&sent.desk.chat, "1")
+            .unwrap();
+        sent.say_and_end("1", "Stopping", ChatTurnState::Interrupted);
+
+        let page = sent.talk(DesignTalkQuery::default());
+        let [(_, message)] = messages(&page.entries)[..] else {
+            panic!("expected one message");
+        };
+        assert_eq!(message.state, Some(ticketd_core::AgentRequestState::Stopped));
+        assert_eq!(message.answer.as_ref().unwrap().kept, changed);
+    }
+}
+
+#[test]
 fn a_send_moves_from_the_work_in_progress_to_the_chapter_of_what_it_made() {
     let mut sent = sent();
 

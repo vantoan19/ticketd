@@ -59,6 +59,7 @@ const pageSchema = lazySchema(() => {
         harness: z.string(),
         text: z.string().nullable(),
         change: change.nullable(),
+        kept: z.boolean(),
         question: questionSchema.nullable(),
       })
       .nullable(),

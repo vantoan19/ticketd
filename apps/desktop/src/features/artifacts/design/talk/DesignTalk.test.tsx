@@ -83,6 +83,7 @@ const message = entry("m:1", "v2", {
       text: "Done.",
       change: null,
       question: null,
+      kept: false,
     },
   },
 });
@@ -104,6 +105,7 @@ const working = entry("m:2", null, {
       text: null,
       change: null,
       question: null,
+      kept: false,
     },
   },
 });
@@ -193,6 +195,38 @@ function open(extra: Partial<ComponentProps<typeof DesignTalk>> = {}) {
 }
 
 describe("the conversation about a Design", () => {
+  it("says what was kept when the Agent was stopped", async () => {
+    backend(
+      [false, true].map((kept) =>
+        entry(`stopped:${kept}`, null, {
+          kind: "message",
+          message: {
+            ...(working.body.message as Record<string, unknown>),
+            message_id: `stopped:${kept}`,
+            state: "stopped",
+            answer: {
+              by: "Codex",
+              at,
+              agent_id: null,
+              harness: "codex",
+              text: null,
+              change: null,
+              question: null,
+              kept,
+            },
+          },
+        }),
+      ),
+    );
+    open();
+    expect(
+      await screen.findByText("You stopped Codex. What it made is kept."),
+    ).toBeVisible();
+    expect(
+      screen.getByText("You stopped Codex. Nothing was changed."),
+    ).toBeVisible();
+  });
+
   it("darkens a version's head only while that version is looked back at", async () => {
     backend();
     open();

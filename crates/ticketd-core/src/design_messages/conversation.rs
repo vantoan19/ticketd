@@ -172,6 +172,8 @@ pub struct DesignTalkAnswer {
     /// The last words of the turn.
     pub text: Option<String>,
     pub change: Option<DesignTalkChange>,
+    /// The stopped turn left unfinished work behind.
+    pub kept: bool,
     /// A question the Agent asked on the way.
     pub question: Option<DesignQuestion>,
 }
@@ -813,6 +815,19 @@ impl Workspace {
                 let at = conn
                     .prepare_cached("SELECT ended_at FROM chat_turns WHERE id = ?1")?
                     .query_row([turn], |row| row.get(0))?;
+                let kept = if said.state == Some(AgentRequestState::Stopped) {
+                    change.is_some()
+                        || conn
+                            .prepare_cached(
+                                "SELECT EXISTS(SELECT 1 FROM artifact_attempts a
+                                 JOIN artifact_attempt_parts p ON p.attempt_id = a.id
+                                 WHERE a.artifact_id = ?1 AND a.chat_id = ?2
+                                   AND a.stopped_turn = ?3)",
+                            )?
+                            .query_row(params![artifact_id, said.chat_id, turn], |row| row.get(0))?
+                } else {
+                    false
+                };
                 Some(DesignTalkAnswer {
                     by,
                     at,
@@ -820,6 +835,7 @@ impl Workspace {
                     harness,
                     text: text.filter(|_| !trashed),
                     change,
+                    kept,
                     question: said.question.clone(),
                 })
             }
