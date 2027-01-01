@@ -15,7 +15,7 @@ import {
   useDesignRequests,
 } from "../../discussion/design-states";
 import type { PinItem } from "./pins";
-import { toSend, useSend } from "./use-send";
+import { heldBeside, toCarry, useSend } from "./use-send";
 import { takePictures } from "./pictures";
 import { useDesignQuestions } from "../questions/use-questions";
 import type { DesignQuestion } from "@/lib/api/design-questions";
@@ -328,7 +328,7 @@ export function useCanvasComments({
     const pictures = takePictures(artifactId);
     if (!pictures) return false;
     const sent = await send.send(
-      toSend(now).map((each) => each.discussion_id),
+      toCarry(now, send.held),
       words,
       undefined,
       undefined,
@@ -411,11 +411,13 @@ export function useCanvasComments({
     design,
     writable: !!marks && !old,
     waiting,
+    held: heldBeside(waiting, send.held),
     open,
     send,
     questions,
     answer: (question, words) => send.send([], words, undefined, question),
     removed,
+    forget: () => setRemoved(null),
     reload,
     openPin,
     listing,

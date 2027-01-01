@@ -511,3 +511,69 @@ test("a Design beside the list is a picture, and Open and Escape go there and ba
   fireEvent.click(back);
   await screen.findByRole("button", { name: "Open" });
 });
+
+test("a version saved from the person's choice is not held on to", async () => {
+  const view = { ...artifactView, links: [] };
+  const attempt = {
+    id: "attempt",
+    artifact_id: view.id,
+    title: view.title,
+    artifact_type: view.artifact_type,
+    number: 2,
+    starting_version_id: "before",
+    state: "unfinished",
+    reason: "save_failed",
+    error: "a newer version was saved first",
+    error_code: "newer_version",
+    note: null,
+    agent: "Designer",
+    chat_id: null,
+    started_at: "2026-12-01T10:00:00Z",
+    last_activity_at: "2026-12-01T10:05:00Z",
+    planned: 1,
+    done: 1,
+    unit: null,
+    missing: [],
+    version_id: null,
+  };
+  const opened: unknown[] = [];
+  let saved = false;
+  mockIPC((command, args) => {
+    if (command === "artifact_library")
+      return { entries: [entry(view.id)], total: 1 };
+    if (command === "artifact_open") {
+      opened.push((args as { versionId: string | null }).versionId);
+      return view;
+    }
+    if (command === "artifact_attempts") return saved ? [] : [attempt];
+    if (command === "artifact_attempt")
+      return { ...attempt, parts: [], files: [], design: null, chat: null };
+    if (command === "retry_artifact_attempt") return { status: "conflict" };
+    if (command === "finish_artifact_attempt") {
+      saved = true;
+      return { status: "saved", artifact_id: view.id, version_id: "newest" };
+    }
+    return undefined;
+  });
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
+      <ArtifactsPage
+        places={{ recall: () => undefined, remember: () => {} }}
+        onOpenChat={() => {}}
+        links={{ ticket: () => {}, plan: () => {}, document: () => {} }}
+      />
+    </TestReads>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Save again" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Apply to current/ }),
+  );
+  await waitFor(() => expect(saved).toBe(true));
+  act(() => signal.change());
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Save again" })).toBeNull(),
+  );
+  // Naming it would keep the viewer there when the next version comes.
+  expect(opened).not.toContain("newest");
+});

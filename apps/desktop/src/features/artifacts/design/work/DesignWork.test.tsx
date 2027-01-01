@@ -126,10 +126,14 @@ function chats(
 function backend(
   jobs: Record<string, unknown>[],
   attempt: Record<string, unknown> | null = null,
+  held: { discussion_id: string; words: string }[] = [],
+  /** One page and no list of screens. */
+  listless = false,
 ) {
   const sent: Record<string, unknown>[] = [];
   mockIPC((command, payload) => {
-    if (command === "artifact_design") return { status: "ready", design };
+    if (command === "artifact_design")
+      return listless ? { status: "none" } : { status: "ready", design };
     if (command === "open_artifact_preview")
       return {
         url: `http://127.0.0.1:4000/p/${secret}/index.html`,
@@ -159,7 +163,7 @@ function backend(
         away: null,
       };
     if (command === "design_requests")
-      return { requests: [], maker: { chat_id: "maker", title: null } };
+      return { requests: [], maker: { chat_id: "maker", title: null }, held };
     if (command === "agent_list") return [];
     if (command === "design_send") {
       sent.push((payload as { send: Record<string, unknown> }).send);
@@ -170,12 +174,17 @@ function backend(
   return { sent };
 }
 
-function open(client: ChatClient) {
+function open(client: ChatClient, solo?: string) {
   render(
     <TestReads>
       <ChatClientContext value={client}>
         <PreviewDiscussionContext.Provider value={{ onFacts: vi.fn(), marks }}>
-          <DesignViewer artifactId="a" versionId="v" member="index.html" />
+          <DesignViewer
+            artifactId="a"
+            versionId="v"
+            member="index.html"
+            solo={solo}
+          />
         </PreviewDiscussionContext.Provider>
       </ChatClientContext>
     </TestReads>,
@@ -228,6 +237,20 @@ describe("following an Agent on the canvas", () => {
     open(client);
 
     expect(await screen.findByText("Codex is drawing Pay later")).toBeDefined();
+  });
+
+  it("shows the work on a Design of one page without a list too", async () => {
+    backend([job()], null, [], true);
+    const { client, calls } = chats();
+    open(client, "Gift card");
+
+    expect(
+      await screen.findByText(/Codex is changing/, undefined, {
+        timeout: 4000,
+      }),
+    ).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(calls.stop).toHaveBeenCalledWith("chat");
   });
 
   it("queues what is typed for the Chat at work, which cannot be changed", async () => {
@@ -304,6 +327,43 @@ describe("following an Agent on the canvas", () => {
     expect(calls.removeQueued).toHaveBeenCalledWith("chat", "queued");
   });
 
+  it("says why what waits cannot go, and asks somebody else", async () => {
+    const { sent } = backend([
+      job({
+        request_id: "later",
+        message_id: "queued",
+        state: "waiting",
+        turn_id: null,
+        comments: ["c3"],
+        words: ["Let people pay later"],
+      }),
+    ]);
+    const { client, calls } = chats({
+      activity: "idle",
+      queue: [{ id: "queued" }],
+      queue_paused: true,
+    });
+    open(client);
+
+    expect(
+      await screen.findByText("This Chat’s queue is paused."),
+    ).toBeDefined();
+    fireEvent.pointerDown(
+      screen.getByRole("button", { name: "Choose another" }),
+      { button: 0, ctrlKey: false, pointerType: "mouse" },
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "First draft" }),
+    );
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(calls.removeQueued).toHaveBeenCalledWith("chat", "queued");
+    expect(sent[0]).toMatchObject({
+      chat_id: "maker",
+      discussion_ids: ["c3"],
+    });
+  });
+
   it("offers Continue after a Stop", async () => {
     backend([job({ state: "stopped", turn_state: "interrupted" })]);
     const { client, calls } = chats({ activity: "interrupted" });
@@ -352,6 +412,37 @@ describe("following an Agent on the canvas", () => {
     });
   });
 
+  it("gives the comments of a request without a result back to the field", async () => {
+    const { sent } = backend(
+      [job({ state: "unanswered", turn_state: "failed" })],
+      null,
+      [
+        { discussion_id: "c1", words: "Make the total bigger" },
+        { discussion_id: "c2", words: "Say what it costs" },
+      ],
+    );
+    const { client } = chats({ activity: "failed" });
+    open(client);
+
+    await screen.findByPlaceholderText("Add anything else…");
+    screen.getByRole("button", { name: "2 comments" });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ discussion_ids: ["c1", "c2"] });
+  });
+
+  it("opens who answers after a failure, beside trying again", async () => {
+    backend([job({ state: "unanswered", turn_state: "failed" })]);
+    const { client } = chats({ activity: "failed" });
+    open(client);
+
+    await screen.findByRole("button", { name: "Try again" });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Choose another" }),
+    );
+    expect(await screen.findByRole("menu")).toBeDefined();
+  });
+
   it("says that nothing changed, with the Agent's words", async () => {
     backend([
       job({
@@ -365,9 +456,10 @@ describe("following an Agent on the canvas", () => {
     open(client);
 
     expect(
-      await screen.findByText("The card fields already have labels."),
+      await screen.findByText(
+        "The card fields already have labels. No new version was saved.",
+      ),
     ).toBeDefined();
-    expect(screen.getByText(/No new version was saved/)).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     await waitFor(() =>
       expect(screen.queryByText(/No new version was saved/)).toBeNull(),

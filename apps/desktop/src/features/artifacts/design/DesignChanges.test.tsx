@@ -89,6 +89,7 @@ function backend(
   }),
   requests: unknown[] = [],
 ) {
+  const asked = vi.fn();
   mockIPC((command, payload) => {
     if (command === "artifact_design") return { status: "ready", design };
     if (command === "open_artifact_preview") return session;
@@ -96,10 +97,14 @@ function backend(
     if (command === "design_picture")
       return picture(payload as { versionId: string; screen: string });
     if (command === "design_waiting") return [];
-    if (command === "design_requests") return { requests, maker: null };
+    if (command === "design_requests") {
+      asked();
+      return { requests, maker: null, held: [] };
+    }
     if (command === "agent_list") return [];
     return null;
   });
+  return { asked };
 }
 
 const marks = (older: PlaceMarks["older"] = []): PlaceMarks => ({
@@ -362,10 +367,12 @@ describe("what a new version changed", () => {
               harness: "codex",
               agent_id: null,
               note: null,
+              answer: null,
               changed: [],
             },
           ],
           maker: null,
+          held: [],
         };
       if (command === "design_waiting") return [];
       if (command === "agent_list") return [];
@@ -435,10 +442,12 @@ describe("what a new version changed", () => {
               harness: "codex",
               agent_id: null,
               note: null,
+              answer: null,
               changed: [],
             },
           ],
           maker: null,
+          held: [],
         };
       if (command === "design_waiting") return [];
       if (command === "agent_list") return [];
@@ -496,6 +505,37 @@ describe("what a new version changed", () => {
     backend({ comparable: false, changed: [] } as never);
     open();
     await line(`${changes.note} · v1 can no longer be compared`);
+    expect(screen.queryByRole("radio", { name: "Before" })).toBeNull();
+  });
+
+  it("is past once a later request has ended without a version", async () => {
+    const request = (id: string, state: string, number: number | null) => ({
+      request_id: id,
+      chat_id: "c",
+      message_id: id,
+      version_id: "v1",
+      state,
+      paused: false,
+      result: number == null ? null : { version_id: "v2", number },
+      waiting_version: null,
+      comments: [],
+      ask: false,
+      answered_by: "Codex",
+      harness: "codex",
+      agent_id: null,
+      note: null,
+      answer: null,
+      changed: [],
+    });
+    const { asked } = backend({}, undefined, [
+      request("r1", "answered", 2),
+      request("r2", "unanswered", null),
+    ]);
+    open();
+
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    // Long enough for the line to have been drawn if it were going to be.
+    await new Promise((done) => setTimeout(done, 100));
     expect(screen.queryByRole("radio", { name: "Before" })).toBeNull();
   });
 

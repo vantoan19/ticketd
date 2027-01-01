@@ -8,6 +8,7 @@ import {
   designRequests,
   type Answerer,
   type DesignAnswerers,
+  type DesignHeldComment,
   type DesignLooking,
 } from "@/lib/api/design-requests";
 import { describeFailure } from "@/lib/api/describe-failure";
@@ -26,6 +27,23 @@ import { BesideChatContext } from "./beside";
 /** What a Send takes: not notes, and nothing gone or already on its way. */
 export const toSend = (waiting: DesignWaiting[]) =>
   waiting.filter((each) => !each.note && !each.gone && !each.sending);
+
+const NONE: DesignHeldComment[] = [];
+
+/** The held comments that do not wait themselves. */
+export const heldBeside = (
+  waiting: DesignWaiting[],
+  held: DesignHeldComment[],
+) =>
+  held.filter(
+    (each) => !waiting.some((one) => one.discussion_id === each.discussion_id),
+  );
+
+/** Every comment the next Send takes along. */
+export const toCarry = (waiting: DesignWaiting[], held: DesignHeldComment[]) =>
+  [...toSend(waiting), ...heldBeside(waiting, held)].map(
+    (each) => each.discussion_id,
+  );
 
 const CHAT = "chat:";
 const key = (artifactId: string) => `ticketd.design-who.${artifactId}`;
@@ -109,8 +127,6 @@ function workingRow(job: WorkJob, list: Answerer[]): Answerer {
 function usual(found: DesignAnswerers): Answerer | null {
   if (found.default)
     return found.list.find((row) => row.value === found.default) ?? null;
-  // The person chooses where the Chat that made it cannot be asked.
-  if (found.away) return null;
   const usable = found.list.filter((row) => row.kind === "harness" && !row.off);
   const last = rememberedHarness();
   return usable.find((row) => row.harness === last) ?? usable[0] ?? null;
@@ -135,11 +151,17 @@ export function useSend(
   const beside = useContext(BesideChatContext)?.chatId;
   const list = found?.list ?? [];
   const stored = kept(artifactId);
+  /** The new Chat a Send made, until the list of who answers holds it. */
+  const [made, setMade] = useState<Answerer | null>(null);
   // A choice made just now holds even when it is gone: nothing goes elsewhere unsaid.
+  // A Chat kept from before that is gone with the Design's own is not held to.
+  const remembered = list.find(
+    (each) => each.value === stored && !(found?.away && each.off),
+  );
   const asked = picked
-    ? (list.find((each) => each.value === picked) ?? null)
-    : (list.find((each) => each.value === stored) ??
-      (found ? usual(found) : null));
+    ? (list.find((each) => each.value === picked) ??
+      (made?.value === picked ? made : null))
+    : (remembered ?? (found ? usual(found) : null));
   // While an Agent works it cannot change hands: what is sent waits for that Chat.
   const jobs = useContext(WorkContext)?.jobs ?? [];
   const working = shownJob(
@@ -210,7 +232,10 @@ export function useSend(
       request.current = null;
       setWhy(null);
       // The new Chat answers from now on, not one more new one.
-      if (!beside && !to.startsWith(CHAT)) choose(CHAT + done.chat_id);
+      if (!beside && !to.startsWith(CHAT)) {
+        if (row) setMade({ ...row, value: CHAT + done.chat_id, kind: "chat" });
+        choose(CHAT + done.chat_id);
+      }
       return true;
     } catch (error) {
       // Answered elsewhere meanwhile: these words are kept under the question.
@@ -243,6 +268,8 @@ export function useSend(
     boxMenu,
     setBoxMenu,
     requests: sent?.requests ?? [],
+    /** Comments of a request that ended without a result. */
+    held: sent?.held ?? NONE,
     send,
     busy,
     failed: why !== null,

@@ -9,11 +9,11 @@ use std::path::PathBuf;
 use ticketd_core::app_channel::AppCaller;
 use ticketd_core::{
     Addressing, AgentChanges, AgentHarness, AgentRequestState, Artifact, ArtifactAttemptReason,
-    ArtifactAttemptState, ArtifactPin, ArtifactSource, ArtifactType, ChatObservation, ChatOwner,
-    ChatSubmissionIntent, ChatTurnOrigin, ChatTurnStarter, ChatTurnState, DesignAnswer,
-    DesignChanges, DesignCommand, DesignOpened, DesignOutcome, DesignRequest, DesignWorkJob,
-    DiscussionSource, Error, FileLocator, NewArtifact, NewArtifactMember, NewChat, RunsWith,
-    Workspace,
+    ArtifactAttemptState, ArtifactPin, ArtifactRevision, ArtifactSource, ArtifactType,
+    ChatObservation, ChatOwner, ChatSubmissionIntent, ChatTurnOrigin, ChatTurnStarter,
+    ChatTurnState, DesignAnswer, DesignChanges, DesignCommand, DesignOpened, DesignOutcome,
+    DesignRequest, DesignWorkJob, DiscussionSource, Error, FileLocator, NewArtifact,
+    NewArtifactMember, NewChat, RunsWith, Workspace,
 };
 
 pub(crate) struct Desk {
@@ -857,4 +857,364 @@ fn stopping_only_the_unfinished_version_also_stops_the_turn_that_writes_it() {
     sent.say_and_end("2", "Waiting", ChatTurnState::Completed);
     sent.start("3", ChatTurnStarter::TicketdContinue);
     sent.change_and_save("3");
+}
+
+impl Sent {
+    /// Queue a Send of one more comment on the version the person looked at first.
+    fn queue(&mut self, request_id: &str, words: &str) -> String {
+        let design = self.design.clone();
+        let chat = self.desk.chat.clone();
+        self.desk.send_comment(&design, &chat, request_id, words)
+    }
+
+    /// Deliver a queued message as a turn of its own.
+    fn deliver(&mut self, message_id: &str, turn: &str) {
+        let chat = self.desk.chat.clone();
+        self.desk.deliver(&chat, message_id, turn);
+    }
+
+    /// The person saves a version by their own hand.
+    fn save_by_hand(&mut self) {
+        let path = self.desk.dir.path().join("hand.html");
+        fs::write(&path, "<p>by hand</p>").unwrap();
+        let screens = self.desk.dir.path().join("v1/ticketd-design.json");
+        let current = self.desk.workspace.artifact(&self.design.id, None).unwrap();
+        let members = [
+            ("ticketd-design.json", "design", screens),
+            ("bag.html", "page", path),
+        ]
+        .into_iter()
+        .map(|(name, role, path)| NewArtifactMember {
+            name: Some(name.into()),
+            role: role.into(),
+            source: ArtifactSource::Path(path),
+        })
+        .collect();
+        self.desk
+            .workspace
+            .revise_artifact(
+                "by-hand",
+                &self.design.id,
+                ArtifactRevision {
+                    expected_version_id: current.current_version_id,
+                    members,
+                    primary: Some("bag.html".into()),
+                    agent: None,
+                    note: None,
+                },
+            )
+            .unwrap();
+    }
+
+    /// Open, change the screen to `page` and save: the outcome and what number it made.
+    fn change_to(&mut self, turn: &str, page: &str) -> (DesignOutcome, Option<u32>) {
+        let opened = self.open(turn);
+        fs::write(opened.folder.join("bag.html"), page).unwrap();
+        self.saved(turn)
+    }
+
+    fn saved(&mut self, turn: &str) -> (DesignOutcome, Option<u32>) {
+        match self.save(turn).unwrap() {
+            DesignAnswer::Save(saved) => (saved.outcome, saved.version.map(|v| v.number)),
+            other => panic!("expected a save, got {other:?}"),
+        }
+    }
+}
+
+impl Desk {
+    /// A Send of one new comment on `design` into `chat`: the queued message.
+    fn send_comment(
+        &mut self,
+        design: &Artifact,
+        chat: &str,
+        request_id: &str,
+        words: &str,
+    ) -> String {
+        let comment = self
+            .workspace
+            .start_artifact_discussion(
+                &design.id,
+                &design.version.id,
+                "bag.html",
+                &FileLocator::Whole,
+                words,
+                None,
+            )
+            .unwrap()
+            .id;
+        let changes = DesignChanges {
+            artifact_id: design.id.clone(),
+            version_id: design.version.id.clone(),
+            discussion_ids: vec![comment],
+            ..DesignChanges::default()
+        };
+        self.workspace
+            .prepare_design_changes(request_id, chat, &changes)
+            .unwrap();
+        self.workspace
+            .save_chat_input(Some(request_id), chat, words)
+            .unwrap()
+            .id
+    }
+
+    fn deliver(&mut self, chat: &str, message_id: &str, turn: &str) {
+        let attempt_id = format!("attempt-{turn}");
+        self.workspace
+            .record_chat_submission(chat, message_id, &attempt_id, ChatSubmissionIntent::NewTurn)
+            .unwrap();
+        self.workspace
+            .record_chat_observations(
+                chat,
+                vec![
+                    ChatObservation::SubmissionAcknowledged {
+                        attempt_id: attempt_id.clone(),
+                    },
+                    ChatObservation::TurnStarted {
+                        turn_id: turn.into(),
+                        native_turn_id: None,
+                        origin: None,
+                    },
+                    ChatObservation::SubmissionProcessing {
+                        attempt_id,
+                        turn_id: turn.into(),
+                    },
+                ],
+            )
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_queued_request_goes_on_from_what_the_same_chat_saved_meanwhile() {
+    let mut sent = sent();
+    let second = sent.queue("second", "Say what it costs");
+    let dropped = sent.queue("third", "Never mind this");
+    let chat = sent.desk.chat.clone();
+    sent.desk
+        .workspace
+        .withdraw_chat_input(&chat, &dropped)
+        .unwrap();
+    sent.change_and_save("1");
+    sent.say_and_end("1", "Done", ChatTurnState::Completed);
+
+    let told = sent
+        .desk
+        .workspace
+        .design_message_context(&chat, &second)
+        .unwrap()
+        .unwrap();
+    assert!(told.contains("You have saved version 2 since"), "{told}");
+    sent.deliver(&second, "2");
+    let opened = sent.open("2");
+    assert_eq!(opened.starts_from.as_ref().unwrap().number, 2);
+    assert_eq!(opened.current, None);
+    assert_eq!(
+        fs::read_to_string(opened.folder.join("bag.html")).unwrap(),
+        "<p>bigger</p>"
+    );
+    assert_eq!(
+        sent.change_to("2", "<p>bigger, with a price</p>"),
+        (DesignOutcome::Saved, Some(3))
+    );
+}
+
+#[test]
+fn a_hand_edit_between_two_requests_leaves_the_choice_to_the_person() {
+    let mut sent = sent();
+    let second = sent.queue("second", "Say what it costs");
+    sent.change_and_save("1");
+    sent.say_and_end("1", "Done", ChatTurnState::Completed);
+    sent.save_by_hand();
+
+    sent.deliver(&second, "2");
+    assert_eq!(sent.open("2").starts_from.unwrap().number, 1);
+    assert_eq!(
+        sent.change_to("2", "<p>priced</p>").0,
+        DesignOutcome::PersonDecides
+    );
+}
+
+#[test]
+fn a_hand_edit_during_the_turn_leaves_the_choice_to_the_person() {
+    let mut sent = sent();
+    let second = sent.queue("second", "Say what it costs");
+    sent.change_and_save("1");
+    sent.say_and_end("1", "Done", ChatTurnState::Completed);
+
+    sent.deliver(&second, "2");
+    let opened = sent.open("2");
+    sent.save_by_hand();
+    fs::write(opened.folder.join("bag.html"), "<p>priced</p>").unwrap();
+    assert_eq!(sent.saved("2").0, DesignOutcome::PersonDecides);
+}
+
+#[test]
+fn a_version_of_another_chat_leaves_the_choice_to_the_person() {
+    let mut sent = sent();
+    let second = sent.queue("second", "Say what it costs");
+    sent.say_and_end("1", "Nothing yet", ChatTurnState::Completed);
+
+    let first = std::mem::take(&mut sent.desk.chat);
+    let other = sent
+        .desk
+        .workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: sent.desk.dir.path().to_str().unwrap().into(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap()
+        .id;
+    sent.desk.chat = other;
+    let theirs = sent.queue("theirs", "Make it blue");
+    sent.deliver(&theirs, "other");
+    sent.change_and_save("other");
+    sent.desk.chat = first;
+
+    sent.deliver(&second, "2");
+    assert_eq!(sent.open("2").starts_from.unwrap().number, 1);
+    assert_eq!(
+        sent.change_to("2", "<p>priced</p>").0,
+        DesignOutcome::PersonDecides
+    );
+}
+
+impl Sent {
+    fn held(&self) -> Vec<(String, String)> {
+        self.desk
+            .workspace
+            .design_requests(&self.design.id)
+            .unwrap()
+            .held
+            .into_iter()
+            .map(|held| (held.discussion_id, held.words))
+            .collect()
+    }
+}
+
+#[test]
+fn a_request_without_a_result_gives_its_comments_back() {
+    let mut sent = sent();
+    assert_eq!(sent.held(), []);
+    sent.say_and_end("1", "I hit a limit", ChatTurnState::Failed);
+
+    let back = [(sent.comment.clone(), "Make the total bigger".to_owned())];
+    assert_eq!(sent.held(), back);
+
+    // They go along with the next Send, and are not held while it is on its way.
+    let changes = DesignChanges {
+        artifact_id: sent.design.id.clone(),
+        version_id: sent.design.version.id.clone(),
+        discussion_ids: vec![sent.comment.clone()],
+        ..DesignChanges::default()
+    };
+    sent.desk
+        .workspace
+        .prepare_design_changes("again", &sent.desk.chat, &changes)
+        .unwrap();
+    let again = sent
+        .desk
+        .workspace
+        .save_chat_input(Some("again"), &sent.desk.chat, "Once more")
+        .unwrap()
+        .id;
+    assert_eq!(sent.held(), []);
+
+    // A request that ends with an answer is done with them.
+    sent.deliver(&again, "2");
+    sent.say_and_end("2", "The total is already big.", ChatTurnState::Completed);
+    assert_eq!(sent.held(), []);
+}
+
+#[test]
+fn typed_words_taken_back_while_they_wait_leave_no_comment() {
+    let mut desk = desk();
+    let design = desk.artifact("checkout", ArtifactType::Design);
+    let changes = DesignChanges {
+        artifact_id: design.id.clone(),
+        version_id: design.version.id.clone(),
+        words: Some("Let people pay later".into()),
+        ..DesignChanges::default()
+    };
+    desk.workspace
+        .prepare_design_changes("ask", &desk.chat, &changes)
+        .unwrap();
+    let queued = desk
+        .workspace
+        .save_chat_input(Some("ask"), &desk.chat, "Let people pay later")
+        .unwrap();
+    assert_eq!(desk.open_comments(&design), 1);
+
+    desk.workspace
+        .withdraw_chat_input(&desk.chat, &queued.id)
+        .unwrap();
+
+    // Nothing reached anybody: not open, and not among the resolved either.
+    let left = desk
+        .workspace
+        .discussions(&DiscussionSource::artifact(&design.id), true, 50, 0)
+        .unwrap()
+        .discussions;
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[test]
+fn an_answer_to_typed_words_without_a_change_keeps_what_was_said() {
+    let mut sent = delivered(Some("Do the card fields have labels?"), false);
+
+    sent.say_and_end("1", "They already do.", ChatTurnState::Completed);
+
+    let request = sent.request();
+    assert_eq!(request.state, AgentRequestState::Answered);
+    assert_eq!(request.result.unwrap().number, None);
+    assert_eq!(request.answer.as_deref(), Some("They already do."));
+}
+
+#[test]
+fn a_design_saved_from_the_command_line_here_has_no_chat_to_miss() {
+    let desk = desk();
+    let path = desk.dir.path().join("workspace.sqlite3");
+    let source = desk.dir.path().join("cli.html");
+    fs::write(&source, "<p>cli</p>").unwrap();
+    let mut cli = Workspace::open(path).unwrap();
+    cli.act_from_command_line().unwrap();
+    let design = cli
+        .save_artifact(
+            "cli",
+            NewArtifact {
+                title: "From the command line".into(),
+                summary: None,
+                artifact_type: ArtifactType::Design,
+                members: vec![NewArtifactMember {
+                    name: Some("cli.html".into()),
+                    role: "page".into(),
+                    source: ArtifactSource::Path(source),
+                }],
+                primary: None,
+                agent: Some("Codex".into()),
+                alternative_of: None,
+                note: None,
+            },
+        )
+        .unwrap();
+
+    let found = desk.workspace.design_answerers(&design.id).unwrap();
+
+    assert_eq!(found.away, None);
+}
+
+#[test]
+fn comments_answered_without_opening_the_design_changed_nothing() {
+    let mut sent = sent();
+
+    sent.say_and_end("1", "The total is big enough.", ChatTurnState::Completed);
+
+    let job = sent.work().remove(0);
+    assert!(job.unchanged);
+    assert_eq!(job.answer.as_deref(), Some("The total is big enough."));
 }

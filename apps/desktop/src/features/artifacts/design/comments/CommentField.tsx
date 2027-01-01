@@ -69,7 +69,7 @@ export function CommentField({
   const row = useRef<HTMLFormElement | null>(null);
   const here = useHere(viewer);
   const unsaved = useContext(HandContext)?.unsaved ?? 0;
-  const { waiting, send, design, artifactId } = comments;
+  const { waiting, held, send, design, artifactId } = comments;
   const actions = useActions(useContext(WorkContext));
   const { working } = send;
   const pictures = useFieldPictures(artifactId, row);
@@ -79,7 +79,8 @@ export function CommentField({
   };
   if (inChat || !comments.writable) return null;
   const at = design && here ? destinationsOf(design).get(here)?.title : null;
-  const count = toSend(waiting).length;
+  const count = toSend(waiting).length + held.length;
+  const shown = waiting.length + held.length;
   const said = words.trim();
   // Words with no place, while the one you write to asks, are its answer.
   const asked = count
@@ -112,7 +113,7 @@ export function CommentField({
   };
   return (
     <>
-      {(inTalk || listed) && waiting.length > 0 && (
+      {(inTalk || listed) && shown > 0 && (
         <ul className="design-tray" aria-label="Waiting comments">
           {waiting.map((each) => (
             <li key={each.discussion_id}>
@@ -136,6 +137,17 @@ export function CommentField({
               )}
             </li>
           ))}
+          {held.map((each) => (
+            <li key={each.discussion_id}>
+              <DesktopIcon name="MessageSquare" size={14} />
+              <button
+                type="button"
+                onClick={() => comments.openPin(each.discussion_id, true)}
+              >
+                {each.words}
+              </button>
+            </li>
+          ))}
         </ul>
       )}
       <FieldPictures pictures={pictures} busy={send.busy} />
@@ -152,20 +164,18 @@ export function CommentField({
         {(actions.failure || pictures.failure) && (
           <span role="alert">{actions.failure || pictures.failure}</span>
         )}
-        {!inTalk && waiting.length > 0 && (
+        {!inTalk && shown > 0 && (
           <Button
             type="button"
             variant="ghost"
             size="control"
             data-comments=""
             aria-expanded={listed}
-            aria-label={
-              waiting.length === 1 ? "1 comment" : `${waiting.length} comments`
-            }
+            aria-label={shown === 1 ? "1 comment" : `${shown} comments`}
             onClick={() => setListed(!listed)}
           >
             <DesktopIcon name="MessageSquare" />
-            {waiting.length}
+            {shown}
           </Button>
         )}
         <textarea
@@ -176,7 +186,7 @@ export function CommentField({
               ? "What should happen with it?"
               : working
                 ? "Queue a change…"
-                : waiting.length
+                : shown
                   ? "Add anything else…"
                   : asked
                     ? `Answer ${asked.asked_by}, or ask for something else…`

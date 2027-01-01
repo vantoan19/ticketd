@@ -104,14 +104,14 @@ export function FieldSlot() {
   // One line says what happened: the first of these with something to say. A ticket writes its line as a hook in its own folder and adds it
   // at its place; every hook runs each time.
   const lines = [
-    // a deleted comment or note, with Undo
-    useRemovedLine(),
     // a Send that failed
     useFailedLine(),
     // who was chosen cannot answer
     useCannotAnswerLine(),
     // your own unsaved edits
     useHandLine(),
+    // a deleted comment or note, with Undo: never over what needs the person
+    useRemovedLine(),
     // an Agent works, asks or was stopped
     useWorkLine(),
     useOnTheWayLine(),

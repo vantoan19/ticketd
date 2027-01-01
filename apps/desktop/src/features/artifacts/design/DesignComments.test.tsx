@@ -145,6 +145,7 @@ function backend(
   stands: {
     who?: unknown;
     requests?: unknown[];
+    held?: unknown[];
     questions?: unknown[];
     /** How many Sends fail before one leaves. */
     refuses?: number;
@@ -162,6 +163,7 @@ function backend(
       return {
         requests: stands.requests ?? [],
         maker: { chat_id: "maker", title: null },
+        held: stands.held ?? [],
       };
     if (command === "design_questions") return stands.questions ?? [];
     if (command === "design_answerers") return stands.who ?? answerers;
@@ -586,18 +588,12 @@ describe("asking in the field on a Design", () => {
     mocked = true;
     open(marks());
     const words = await field();
-    await screen.findByText(
-      "The original Chat is in Trash. Choose who continues with this Design.",
-    );
-    screen.getByRole("button", { name: "Choose" });
+    await screen.findByText("The original Chat is in Trash");
+    screen.getByRole("button", { name: "Choose Agent" });
+    // Somebody new is offered, and the field says so before anything goes.
+    await screen.findByText(/Sending starts a new Chat/);
 
     fireEvent.change(words, { target: { value: "Make the total bigger" } });
-    enter(words);
-
-    expect(
-      screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled,
-    ).toBe(true);
-    expect(words.value).toBe("Make the total bigger");
     expect(at.sent("design_send")).toEqual([]);
     // Words are kept by Design; the next test starts empty.
     fireEvent.change(words, { target: { value: "" } });
@@ -623,6 +619,7 @@ describe("asking in the field on a Design", () => {
           harness: "zed",
           agent_id: null,
           note: null,
+          answer: null,
           changed: [],
         },
       ],
@@ -637,6 +634,45 @@ describe("asking in the field on a Design", () => {
     expect(at.sent("design_send")[0]).toEqual({
       send: expect.objectContaining({ discussion_ids: ["d9"] }),
     });
+  });
+});
+
+describe("an answer without a new version", () => {
+  it("says what the Agent said first, and that nothing was saved", async () => {
+    backend([], {
+      requests: [
+        {
+          request_id: "r-same",
+          chat_id: "maker",
+          message_id: "m1",
+          version_id: "v",
+          state: "answered",
+          paused: false,
+          result: null,
+          waiting_version: null,
+          comments: [
+            { discussion_id: "d9", reply_entry_id: "e1", general: true },
+          ],
+          ask: true,
+          answered_by: "Zed",
+          harness: "zed",
+          agent_id: null,
+          note: null,
+          answer: "The card fields already have labels. I checked all three.",
+          changed: [],
+        },
+      ],
+    });
+    mocked = true;
+    open(marks());
+
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("status").map((each) => each.textContent?.trim()),
+      ).toContain(
+        "The card fields already have labels. No new version was saved.",
+      ),
+    );
   });
 });
 
@@ -737,6 +773,25 @@ describe("comments on a Design", () => {
     });
     await waitFor(() => expect(pin.getAttribute("aria-current")).toBe("true"));
   });
+
+  it("lets the notice of a deleted comment leave by itself", async () => {
+    const at = backend();
+    mocked = true;
+    open(marks());
+    const { words } = await boxOnPay();
+
+    fireEvent.change(words, { target: { value: "Make it wider" } });
+    fireEvent.keyDown(words, { key: "Escape" });
+    await waitFor(() => expect(at.sent("design_waiting_keep")).toHaveLength(1));
+    fireEvent.click(await screen.findByRole("button", { name: "1 comment" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete comment" }));
+    await screen.findByText("Deleted a comment.");
+
+    await waitFor(
+      () => expect(screen.queryByText("Deleted a comment.")).toBeNull(),
+      { timeout: 10_000 },
+    );
+  }, 20_000);
 
   it("keeps the words however the box closes, and undoes the bin", async () => {
     const at = backend();

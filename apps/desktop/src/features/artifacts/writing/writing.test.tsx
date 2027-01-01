@@ -2,9 +2,11 @@
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useContext } from "react";
 import type { ArtifactAttempt } from "@/lib/api/artifact-attempts";
 import type { ArtifactView } from "@/lib/api/artifacts";
 import { renderWithReads } from "@/test/render-with-reads";
+import { ProposalContext } from "../design/canvas/proposal";
 import { DesignBoard } from "../design/canvas/DesignBoard";
 import type { FrameState } from "../design/design-model";
 import { VersionHistory } from "../history/VersionHistory";
@@ -260,6 +262,17 @@ describe("a Design overtaken by a newer version", () => {
     controls: [],
     omitted: [],
   };
+  /** Stands for the viewer of the current version: its field and what floats on it. */
+  function Viewer() {
+    const proposal = useContext(ProposalContext);
+    return (
+      <>
+        {proposal?.over}
+        <textarea aria-label="Ask" />
+        {proposal?.shown && <p>What would be saved</p>}
+      </>
+    );
+  }
   const combined = (chosen: "yours" | "theirs" | null) => ({
     current_version_id: "v4",
     current_number: 4,
@@ -308,14 +321,18 @@ describe("a Design overtaken by a newer version", () => {
         {...actions}
         onSaved={onSaved}
       >
-        <p>Current</p>
+        <Viewer />
       </AttemptStage>,
     );
 
     await screen.findByText(
       "Mira saved v4 while Designer worked from v3. Both versions are safe.",
     );
+    // The field stays under the notice and under what would be saved.
+    screen.getByRole("textbox", { name: "Ask" });
     fireEvent.click(screen.getByRole("button", { name: "Apply to current" }));
+    await screen.findByText("What would be saved");
+    screen.getByRole("textbox", { name: "Ask" });
     const save = await screen.findByRole("button", { name: "Save version" });
     expect((save as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("radio", { name: /Pay \$76/ }));

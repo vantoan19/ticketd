@@ -2,13 +2,14 @@
  * The one line above the field. Every ticket that has something to say there
  * draws it with this, and FieldSlot chooses which one stands.
  */
-import type { ReactNode } from "react";
+import type { HTMLAttributes, ReactNode } from "react";
 
 export function FieldLine({
   mark,
   children,
   actions,
   wrap,
+  hold,
 }: {
   /** A harness's mark, an Agent's face or an icon. */
   mark?: ReactNode;
@@ -18,9 +19,16 @@ export function FieldLine({
   actions?: ReactNode;
   /** The words may take a second line: they say what to do. */
   wrap?: boolean;
+  /** What keeps a line that leaves by itself while somebody is at it. */
+  hold?: HTMLAttributes<HTMLDivElement>;
 }) {
   return (
-    <div role="status" className="design-line" data-wrap={wrap || undefined}>
+    <div
+      {...hold}
+      role="status"
+      className="design-line"
+      data-wrap={wrap || undefined}
+    >
       {mark}
       <p>{children}</p>
       {actions && <span>{actions}</span>}

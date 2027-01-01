@@ -12,6 +12,7 @@ import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
 import { keepDesignPlace, type DesignLastPlace } from "../last-place";
 import { PreviewDiscussionContext, type AtWork } from "../preview-discussion";
+import { ProposalContext } from "./canvas/proposal";
 import { DesignBoard, type DesignBoardProps } from "./canvas/DesignBoard";
 import { PicturePaneContext } from "./canvas/picture-pane";
 import { BesideChatContext } from "./comments/beside";
@@ -104,11 +105,15 @@ export function DesignViewer(props: DesignViewerProps) {
     preview.state === "open" && preview.status.status === "ready"
       ? preview.status.design
       : null;
-  const titles = useMemo(() => titlesOf(found), [found]);
+  const alone = standsAlone(solo, preview);
+  const titles = useMemo(
+    () => (alone ? new Map([[SOLO_SCREEN, solo!]]) : titlesOf(found)),
+    [found, alone, solo],
+  );
   // Around the whole viewer: what is typed goes to whoever is at work.
   return (
     <DesignWorkProvider
-      artifactId={found?.screens.length ? artifactId : null}
+      artifactId={found?.screens.length || alone ? artifactId : null}
       versionId={preview.state === "open" ? preview.versionId : versionId}
       titles={titles}
     >
@@ -116,6 +121,16 @@ export function DesignViewer(props: DesignViewerProps) {
     </DesignWorkProvider>
   );
 }
+
+/** Whether the version is one page without a list, which opens as one screen. */
+const standsAlone = (
+  solo: string | undefined,
+  preview: ReturnType<typeof useDesignPreview>["preview"],
+) =>
+  solo !== undefined &&
+  preview.state === "open" &&
+  preview.status.status === "none" &&
+  preview.session?.pages.length === 1;
 
 const titlesOf = (design: ArtifactDesign | null) =>
   new Map(
@@ -147,11 +162,9 @@ function Viewed({
   ReturnType<typeof useDesignPreview> & { settled: string }) {
   const discussion = useContext(PreviewDiscussionContext);
   const picture = useContext(PicturePaneContext);
-  const alone =
-    solo !== undefined &&
-    preview.state === "open" &&
-    preview.status.status === "none" &&
-    preview.session?.pages.length === 1;
+  const proposal = useContext(ProposalContext);
+  const over = proposal?.over;
+  const alone = standsAlone(solo, preview);
   const {
     design: soloDesign,
     probe,
@@ -250,6 +263,7 @@ function Viewed({
       overRight: (
         <>
           {DESIGN_SLOTS.overRight}
+          {over}
           <ReviewPanel
             onComment={
               member && design && commentable
@@ -309,6 +323,7 @@ function Viewed({
       values,
       keep,
       drop,
+      over,
     ],
   );
   // A box opened on one version does not follow to another.
@@ -352,7 +367,13 @@ function Viewed({
     );
   const { status } = preview;
   const listed = status.status === "ready" && status.design.screens.length > 0;
-  if (!listed && !alone) return <>{fallback}</>;
+  if (!listed && !alone)
+    return (
+      <>
+        {over}
+        {fallback}
+      </>
+    );
   const shown = listed
     ? (hand.design ?? (status as { design: ArtifactDesign }).design)
     : soloDesign;
@@ -363,7 +384,21 @@ function Viewed({
         {probe}
       </div>
     );
-  const canvas = (
+  const proposed = proposal?.shown;
+  const canvas = proposed ? (
+    // What would be saved is looked at; nothing is pinned or edited on it.
+    <DesignBoard
+      key="proposed"
+      design={proposed.design}
+      session={proposed.session}
+      pictures={null}
+      screen={proposed.screen}
+      frameStateOf={() => (proposed.session ? "ready" : "loading")}
+      incomplete={!proposed.session}
+      reserve
+      slots={slots}
+    />
+  ) : (
     <WorkBoard
       // An earlier version shows what it had, not what is being written.
       current={!old && listed}
@@ -398,7 +433,9 @@ function Viewed({
       // The field stands for your unsaved edits too.
       slots={slots}
       // In a narrow window the controls are a sheet along the bottom.
-      reserve={reviewed || (tweaking !== null && window.innerWidth > 640)}
+      reserve={
+        !!proposal || reviewed || (tweaking !== null && window.innerWidth > 640)
+      }
     />
   );
   return (
