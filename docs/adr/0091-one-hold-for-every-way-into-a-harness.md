@@ -71,3 +71,14 @@ time goes on. A time that ran or was cancelled meanwhile needs no agreement.
 
 A restart prompt already being written when the hold begins is not given up: its
 Turn is waited for like any other.
+
+## Amendment, 2027-01-01: Sending is the approval
+
+[ADR 0093](0093-sending-a-handoff-is-the-approval.md) replaces the review that
+Continue sent. The one input that passes the hold is the saved message's own
+admission.
+
+A Stop of the whole Chat no longer cancels a handover. It makes the saved
+message wait until the person starts it, and a kept restart is dropped. The
+message and its files belong to one handover: cancelling does not carry them to
+the next one, and editing takes them back.
