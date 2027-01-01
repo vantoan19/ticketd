@@ -2702,6 +2702,20 @@ impl Tracker {
         })
     }
 
+    /// The current Turn lost contact with its Harness or was cut short by quitting.
+    pub fn interrupted_turn(&self) -> Option<(&ChatTurn, &'static str)> {
+        let turn = self.last_turn.as_ref()?;
+        let title = match TurnEnding::of(turn)? {
+            TurnEnding::ContactLost(_) => "Turn interrupted",
+            TurnEnding::StoppedByTicketd(StopReason::Quit) => StopReason::Quit.words(),
+            TurnEnding::Completed
+            | TurnEnding::Failed { .. }
+            | TurnEnding::StoppedByPerson
+            | TurnEnding::StoppedByTicketd(_) => return None,
+        };
+        Some((turn, title))
+    }
+
     /// What the person decided about the approval asked for each tool call.
     pub fn decided(&self) -> &Decided {
         &self.decided
@@ -4814,6 +4828,18 @@ pub fn chat_state(
     let activity = activity(live, tracker);
     let opening = opening(activity, live.opening);
     let problem = problem(chat, live, tracker, around);
+    let problem = problem.or_else(|| {
+        let (turn, title) = tracker.interrupted_turn()?;
+        if activity != "interrupted" || around.checked_turn.as_ref() == Some(&turn.id) {
+            return None;
+        }
+        Some(Problem {
+            title: title.to_owned(),
+            message: Some("Work already saved is kept.".to_owned()),
+            past: true,
+            ..Problem::default()
+        })
+    });
     let storage_problem = match (&live.problem, &problem) {
         (Some(ChatProblem::StorageFailed { detail }), Some(primary))
             if matches!(
@@ -5580,6 +5606,74 @@ mod tests {
         let storage = state.storage_problem.unwrap();
         assert_eq!(storage.kind, ChatProblemKind::Failed);
         assert!(storage.message.unwrap().contains("Could not write history"));
+    }
+
+    #[test]
+    fn a_saved_quit_or_loss_offers_recovery_but_stop_and_provider_errors_keep_their_outcomes() {
+        for (ending, state, title) in [
+            (
+                TurnEnding::StoppedByTicketd(StopReason::Quit),
+                ChatTurnState::Interrupted,
+                Some("Stopped when ticketd quit"),
+            ),
+            (
+                TurnEnding::ContactLost(None),
+                ChatTurnState::Unknown,
+                Some("Turn interrupted"),
+            ),
+            (
+                TurnEnding::StoppedByPerson,
+                ChatTurnState::Interrupted,
+                None,
+            ),
+            (
+                TurnEnding::Failed {
+                    kind: ProblemKind::Other,
+                    message: Some("Provider returned an error".to_owned()),
+                    resets_at: None,
+                },
+                ChatTurnState::Failed,
+                None,
+            ),
+        ] {
+            let turn = ChatItem::Turn(ChatTurn {
+                model: None,
+                harness: "codex".to_owned(),
+                id: "turn".to_owned(),
+                position: 1,
+                native_turn_id: None,
+                state,
+                detail: ending.detail(),
+                problem: None,
+                problem_resets_at: None,
+                ending: Some(ending.key()),
+                started_at: "2026-11-10T10:00:00Z".to_owned(),
+                ended_at: Some("2026-11-10T10:00:40Z".to_owned()),
+                origin: None,
+                branch_point_id: None,
+            });
+            let tracker = Tracker::from_items(&[turn]);
+            let chat = chat(None);
+            let live = ChatLive::idle();
+            let around = Surroundings::default();
+            let opened = chat_state(&chat, &live, &tracker, &around);
+            assert_eq!(
+                opened
+                    .problem
+                    .as_ref()
+                    .map(|problem| problem.title.as_str()),
+                title
+            );
+            let checked = Surroundings {
+                checked_turn: Some("turn".to_owned()),
+                ..around
+            };
+            assert!(
+                chat_state(&chat, &live, &tracker, &checked)
+                    .problem
+                    .is_none()
+            );
+        }
     }
 
     #[test]

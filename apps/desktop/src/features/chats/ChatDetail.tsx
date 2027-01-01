@@ -449,6 +449,7 @@ export function ProblemNotice({
   flat = false,
   inPicker = false,
   canStop = false,
+  interrupted = false,
 }: {
   problem: Problem;
   harness: string;
@@ -460,6 +461,7 @@ export function ProblemNotice({
   inPicker?: boolean;
   /** Stop can still reach the agent. */
   canStop?: boolean;
+  interrupted?: boolean;
 }) {
   const notice = problemNotice(
     problem.path
@@ -518,7 +520,9 @@ export function ProblemNotice({
       (problem.past
         ? "The last turn stopped there; your work so far is kept."
         : "Your work so far is kept.")
-    : notice.body;
+    : interrupted
+      ? (problem.message ?? notice.body)
+      : notice.body;
   const content = (
     <>
       {inPicker ? (
@@ -3298,6 +3302,11 @@ function Conversation({
                             onAction={onNotice}
                             resumeButton={resumeButton}
                             canStop={canStopFromComposer}
+                            interrupted={
+                              chat.activity === "interrupted" &&
+                              problem.kind === "failed" &&
+                              problem.past === true
+                            }
                             folderPicker={folderPicker}
                             {...((problem.kind === "usage_limit" ||
                               problem.kind === "failed") && {
