@@ -720,6 +720,7 @@ test("a dormant private status keeps its Automation label and stays out of choic
 
 test("type trigger and condition save the live type ID and show its name on the card", async () => {
   const steps = await open({}, undefined, {
+    workflows: [],
     ticket_types: [
       {
         id: "fix",

@@ -430,7 +430,7 @@ export function SettingsWorkflow({
                 setDialog(undefined);
                 if (named?.id === dialogWorkflow.id) {
                   setNamedId(undefined);
-                  returningId.current = undefined;
+                  setReturningId(undefined);
                   returning.current = true;
                 }
               },
