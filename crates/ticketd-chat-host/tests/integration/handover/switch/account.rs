@@ -138,6 +138,43 @@ async fn system_codex_subscription_without_a_personal_identity_waits_for_confirm
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_second_login_change_requires_its_own_start_notice() {
+    let h = Three::new("claude-code");
+    h.codex.set_usage_identity(Some("subscription-a"));
+    h.f.send("Finish the current task.").await;
+    let running = h.takes("claude-code").await;
+    let mut request = codex_switch(&h);
+    request.begin.timing = HandoverTiming::AfterTurn;
+    let id = h.f.host.send_handover(request).await.unwrap().id;
+
+    h.codex.set_usage_identity(Some("subscription-b"));
+    h.ends("claude-code", running).await;
+    h.f.host.check_handover(&h.f.chat).await.unwrap();
+    settle(&h.f.host).await;
+    let shown = h.f.core().chat_handover(&id).unwrap();
+    assert_eq!(shown.waits, Some(HandoverWait::Changed));
+
+    h.codex.set_usage_identity(Some("subscription-c"));
+    for _ in 0..2 {
+        h.f.host
+            .start_handover_with_access(&id, shown.wait_revision.clone(), Default::default())
+            .await
+            .unwrap();
+        h.f.host.check_handover(&h.f.chat).await.unwrap();
+        settle(&h.f.host).await;
+        assert!(submissions(&h.codex).is_empty());
+        let still_waiting = h.f.core().chat_handover(&id).unwrap();
+        assert_eq!(still_waiting.waits, Some(HandoverWait::Changed));
+        assert_ne!(still_waiting.wait_revision, shown.wait_revision);
+    }
+
+    start_reviewed(&h, &id).await;
+    h.f.host.check_handover(&h.f.chat).await.unwrap();
+    settle(&h.f.host).await;
+    assert_eq!(submissions(&h.codex).len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn system_codex_non_subscription_login_needs_no_subscription_identity() {
     let h = Three::new("claude-code");
     h.codex.set_usage_identity(None);
