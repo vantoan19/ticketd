@@ -300,6 +300,8 @@ export type BridgeCommand =
   | "design_note_keep"
   | "design_picture"
   | "design_answerers"
+  | "design_questions"
+  | "design_questions_open"
   | "design_requests"
   | "design_sent_lines"
   | "design_send"

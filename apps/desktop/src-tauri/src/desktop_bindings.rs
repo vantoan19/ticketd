@@ -183,6 +183,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         ticketd_core::ChatArtifactFile,
         ticketd_core::ArtifactOriginChat,
         ticketd_core::DesignRequests,
+        ticketd_core::DesignQuestion,
         ticketd_core::DesignSentLine,
         chats::DesignAnswerersView,
         ticketd_core::DesignWork,

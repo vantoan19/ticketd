@@ -8,6 +8,8 @@
 use std::{collections::BTreeMap, path::Path};
 
 use super::working_copy::copy_folder;
+
+mod ask;
 use super::*;
 use crate::app_channel::AppCaller;
 use crate::chats::addressing::{ParticipantKey, turns_answering};
@@ -15,6 +17,7 @@ use crate::design_messages::{self, Sent};
 use crate::discussions::revisions::{self, Request};
 use crate::harnesses::{HARNESS_DESCRIPTORS, find_descriptor};
 use crate::{ArtifactDesignStatus, DesignMissing, FileLocator, artifacts};
+pub use ask::{DesignAsked, DesignPartFound, DesignPartPage, design_part};
 
 /// The failure kind of a save that met a newer current version.
 const NEWER_VERSION: &str = "newer_version";
@@ -46,6 +49,17 @@ pub enum DesignCommand {
         design: String,
         comment: String,
         text: String,
+        request_id: String,
+    },
+    /// Ask the person one question about a screen or a part.
+    Ask {
+        design: String,
+        question: String,
+        screen: Option<String>,
+        /// The part's own words.
+        part: Option<String>,
+        /// Up to three ready answers, the recommended one first.
+        answers: Vec<String>,
         request_id: String,
     },
 }
@@ -122,6 +136,7 @@ pub enum DesignAnswer {
     Save(DesignSaved),
     Reply(DesignReplied),
     Look(DesignLooked),
+    Ask(DesignAsked),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -613,6 +628,10 @@ impl Workspace {
                 caller,
                 check,
             )?)),
+            // Without the desktop's page to read, a part is not looked for.
+            command @ DesignCommand::Ask { .. } => Ok(DesignAnswer::Ask(
+                self.design_ask(command, None, caller, scratchpad, check)?,
+            )),
             // The desktop draws them; see `design_look`.
             DesignCommand::Look { .. } => Err(invalid("only the desktop can draw a Design")),
         }

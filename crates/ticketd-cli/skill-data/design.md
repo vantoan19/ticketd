@@ -148,6 +148,17 @@ commands without a permission question:
 4. Reply to each comment `open` listed:
    `ticketd design reply ARTIFACT_ID --comment ID --text "Done"`.
 
+## Ask back
+
+Ask only when the answer changes what is made: a gap you found, or the next
+step. Save first. One question at a time, then end your turn; the answer starts
+a new one.
+
+`ticketd design ask ARTIFACT_ID --question "Keep the address after a decline?" --screen pay --part "Pay button" --answer "Keep it" --answer "Clear it"`
+
+The ready answers, at most three, are real alternatives, the recommended one
+first. The person may also answer in their own words.
+
 ## Look
 
 In a ticketd Chat, `ticketd design look ARTIFACT_ID` pictures the screens you

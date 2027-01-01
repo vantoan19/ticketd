@@ -393,6 +393,18 @@ impl Workspace {
         Ok((folder, note))
     }
 
+    /// Whether a file that ticketd put into the folder, or took from it, is different
+    /// there now.
+    pub(super) fn design_folder_changed(&self, scratchpad: &Path, artifact_id: &str) -> bool {
+        let folder = copy_folder(scratchpad, artifact_id);
+        fs::symlink_metadata(&folder).is_ok_and(|found| found.is_dir())
+            && read_copy_record(scratchpad, artifact_id).is_some_and(|kept| {
+                kept.files
+                    .iter()
+                    .any(|(name, digest)| path_digest(&folder.join(name)).as_ref() != Some(digest))
+            })
+    }
+
     /// Drop an unfinished version of a Design that holds nothing its starting version does
     /// not, so that a turn that changed nothing leaves nothing behind. The folder stays.
     fn discard_if_nothing_new(&mut self, key: &str, copy: &DesignCopy) -> Result<(), Error> {

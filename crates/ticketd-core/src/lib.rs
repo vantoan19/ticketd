@@ -57,10 +57,10 @@ pub use artifacts::{
     MissingArtifactMember, NewArtifact, NewArtifactMember,
 };
 pub use artifacts::{
-    DESIGN_TOOL, DesignAnswer, DesignCommand, DesignComment, DesignFault, DesignFaultKind,
-    DesignLook, DesignLookPages, DesignLookScreen, DesignLooked, DesignOpened, DesignOutcome,
-    DesignReplied, DesignSaved, DesignScreenFile, DesignSeen, DesignVersion, DrawnPage,
-    design_faults,
+    DESIGN_TOOL, DesignAnswer, DesignAsked, DesignCommand, DesignComment, DesignFault,
+    DesignFaultKind, DesignLook, DesignLookPages, DesignLookScreen, DesignLooked, DesignOpened,
+    DesignOutcome, DesignPartFound, DesignPartPage, DesignReplied, DesignSaved, DesignScreenFile,
+    DesignSeen, DesignVersion, DrawnPage, design_faults, design_part,
 };
 pub use artifacts::{DesignCopy, DesignCopySkip, has_design_copy};
 pub use office::{
@@ -136,6 +136,7 @@ pub use participation::{
 };
 mod design_answerers;
 mod design_messages;
+mod design_questions;
 mod design_waiting;
 mod documents;
 mod note_links;
@@ -152,6 +153,7 @@ pub use design_messages::{
     DesignRequestComment, DesignRequestResult, DesignRequests, DesignSentLine, DesignWork,
     DesignWorkJob,
 };
+pub use design_questions::DesignQuestion;
 pub use design_waiting::{DesignDraft, DesignSending, DesignSpot, DesignWaiting};
 pub use documents::{
     Document, DocumentInstructionProject, DocumentPatch, DocumentPlanContext, DocumentSearchResult,

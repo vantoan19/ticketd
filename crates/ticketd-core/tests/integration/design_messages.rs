@@ -15,10 +15,10 @@ use ticketd_core::{
     NewArtifact, NewArtifactMember, NewChat, RunsWith, Workspace,
 };
 
-struct Desk {
-    dir: tempfile::TempDir,
-    workspace: Workspace,
-    chat: String,
+pub(crate) struct Desk {
+    pub(crate) dir: tempfile::TempDir,
+    pub(crate) workspace: Workspace,
+    pub(crate) chat: String,
 }
 
 fn desk() -> Desk {
@@ -284,16 +284,16 @@ const SCREENS: &str = r#"{"screens":[
     {"id":"bag","title":"Bag","size":{"width":390,"height":844},"file":"bag.html"}]}"#;
 
 /// One Send with one comment, delivered in turn "1" of the Chat.
-struct Sent {
-    desk: Desk,
-    design: Artifact,
-    comment: String,
-    scratchpad: PathBuf,
+pub(crate) struct Sent {
+    pub(crate) desk: Desk,
+    pub(crate) design: Artifact,
+    pub(crate) comment: String,
+    pub(crate) scratchpad: PathBuf,
     /// The Agent the Chat's sessions answer as, where it is one's Home.
     participant: Option<String>,
 }
 
-fn sent() -> Sent {
+pub(crate) fn sent() -> Sent {
     delivered(None, false)
 }
 
@@ -431,7 +431,7 @@ fn delivered(typed: Option<&str>, home: bool) -> Sent {
 }
 
 impl Sent {
-    fn observe(&mut self, observations: Vec<ChatObservation>) {
+    pub(crate) fn observe(&mut self, observations: Vec<ChatObservation>) {
         self.desk
             .workspace
             .record_chat_observations(&self.desk.chat, observations)
@@ -439,7 +439,7 @@ impl Sent {
     }
 
     /// A turn that no message started.
-    fn start(&mut self, turn: &str, by: ChatTurnStarter) {
+    pub(crate) fn start(&mut self, turn: &str, by: ChatTurnStarter) {
         self.observe(vec![ChatObservation::TurnStarted {
             turn_id: turn.into(),
             native_turn_id: None,
@@ -450,7 +450,7 @@ impl Sent {
         }]);
     }
 
-    fn say_and_end(&mut self, turn: &str, words: &str, state: ChatTurnState) {
+    pub(crate) fn say_and_end(&mut self, turn: &str, words: &str, state: ChatTurnState) {
         self.observe(vec![
             ChatObservation::AssistantText {
                 message_id: format!("words-{turn}"),
@@ -471,7 +471,11 @@ impl Sent {
         self.desk.workspace.publish_agent_answers().unwrap();
     }
 
-    fn command(&mut self, turn: &str, command: DesignCommand) -> Result<DesignAnswer, Error> {
+    pub(crate) fn command(
+        &mut self,
+        turn: &str,
+        command: DesignCommand,
+    ) -> Result<DesignAnswer, Error> {
         let caller = AppCaller {
             chat_id: self.desk.chat.clone(),
             turn_id: Some(turn.into()),
@@ -483,7 +487,7 @@ impl Sent {
             .design_command(command, &caller, &self.scratchpad, &|| Ok(()))
     }
 
-    fn open(&mut self, turn: &str) -> DesignOpened {
+    pub(crate) fn open(&mut self, turn: &str) -> DesignOpened {
         let design = self.design.id.clone();
         match self.command(turn, DesignCommand::Open { design }).unwrap() {
             DesignAnswer::Open(opened) => *opened,
@@ -491,7 +495,7 @@ impl Sent {
         }
     }
 
-    fn save(&mut self, turn: &str) -> Result<DesignAnswer, Error> {
+    pub(crate) fn save(&mut self, turn: &str) -> Result<DesignAnswer, Error> {
         self.save_as(turn, &format!("save-{turn}"))
     }
 
@@ -508,7 +512,7 @@ impl Sent {
     }
 
     /// Open the Design in this turn, change its screen and save.
-    fn change_and_save(&mut self, turn: &str) {
+    pub(crate) fn change_and_save(&mut self, turn: &str) {
         let opened = self.open(turn);
         assert!(opened.may_save, "{:?}", opened.why_not);
         fs::write(opened.folder.join("bag.html"), "<p>bigger</p>").unwrap();

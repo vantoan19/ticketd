@@ -9,6 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::DesignQuestion;
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde::{Deserialize, Serialize};
 
@@ -208,6 +209,9 @@ pub struct DesignChanges {
     pub words: Option<String>,
     #[serde(default)]
     pub looking: Option<DesignLooking>,
+    /// The Discussion of the design question that `words` answer.
+    #[serde(default)]
+    pub answers: Option<String>,
 }
 
 impl DesignChanges {
@@ -219,7 +223,7 @@ impl DesignChanges {
     }
 
     fn is_ask(&self) -> bool {
-        self.discussion_ids.is_empty() && self.typed().is_some()
+        self.answers.is_none() && self.discussion_ids.is_empty() && self.typed().is_some()
     }
 }
 
@@ -305,16 +309,20 @@ pub(crate) struct Sent {
     pub(crate) version_id: String,
     pub(crate) sent_to: Option<String>,
     generation: String,
-    /// Words typed on the canvas: its result is an ordinary version, nothing is linked.
+    /// Words typed on the canvas or an answer to a design question: its result is an
+    /// ordinary version, nothing is linked.
     pub(crate) ask: bool,
+    answer: bool,
     has_result: bool,
     result_version_id: Option<String>,
     waiting_attempt_id: Option<String>,
 }
 
 const SENT: &str = "SELECT request_id, chat_id, message_id, artifact_id, version_id, sent_to,
-    generation, has_result, result_version_id, waiting_attempt_id, purpose = 'ask'
-    FROM design_messages WHERE purpose IN ('change', 'ask') AND message_id IS NOT NULL";
+    generation, has_result, result_version_id, waiting_attempt_id, purpose IN ('ask', 'answer'),
+    purpose = 'answer'
+    FROM design_messages
+    WHERE purpose IN ('change', 'ask', 'answer') AND message_id IS NOT NULL";
 
 fn read_sent(
     conn: &Connection,
@@ -344,6 +352,7 @@ fn sent_rows(
             result_version_id: row.get(8)?,
             waiting_attempt_id: row.get(9)?,
             ask: row.get(10)?,
+            answer: row.get(11)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -698,6 +707,7 @@ pub(crate) fn input_saved(conn: &Connection, input: &SavedInput<'_>) -> Result<(
             .collect::<Result<_, _>>()?;
         refuse_if_on_its_way(conn, input.request_id, &comments)?;
         share_ask(conn, input.request_id)?;
+        share_answer(conn, input.request_id)?;
     }
     if !input.by_person {
         return Ok(());
@@ -749,6 +759,44 @@ fn share_ask(conn: &Connection, request_id: &str) -> Result<(), Error> {
             Some(&looked.pinned),
             &words,
         )?;
+    }
+    Ok(())
+}
+
+/// An answer closes its question in the write that saves the answer.
+fn share_answer(conn: &Connection, request_id: &str) -> Result<(), Error> {
+    let answer: Option<(String, String)> = conn
+        .prepare_cached(
+            "SELECT c.discussion_id, c.words FROM design_messages m
+             JOIN design_message_comments c ON c.request_id = m.request_id
+             WHERE m.request_id = ?1 AND m.purpose = 'answer'",
+        )?
+        .query_row([request_id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    let Some((discussion_id, words)) = answer else {
+        return Ok(());
+    };
+    if crate::discussions::exists(conn, &discussion_id)? {
+        crate::discussions::add_answer(conn, &discussion_id, &words)?;
+        crate::discussions::set_resolved(conn, &discussion_id, true)?;
+    }
+    Ok(())
+}
+
+/// The person took an answer back before it was sent: its question stands again.
+pub(crate) fn taken_back(conn: &Connection, message_id: &str) -> Result<(), Error> {
+    let questions: Vec<String> = conn
+        .prepare_cached(
+            "SELECT c.discussion_id FROM design_messages m
+             JOIN design_message_comments c ON c.request_id = m.request_id
+             WHERE m.message_id = ?1 AND m.purpose = 'answer'",
+        )?
+        .query_map([message_id], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    for discussion_id in questions {
+        if crate::discussions::exists(conn, &discussion_id)? {
+            crate::discussions::set_resolved(conn, &discussion_id, false)?;
+        }
     }
     Ok(())
 }
@@ -811,6 +859,17 @@ impl Workspace {
             return Err(Error::EmptyRequestId);
         }
         let ask = changes.is_ask();
+        let answered = match &changes.answers {
+            Some(question) => Some(self.answered_question(request_id, question, changes)?),
+            None => None,
+        };
+        let purpose = if answered.is_some() {
+            DesignPurpose::Answer
+        } else if ask {
+            DesignPurpose::Ask
+        } else {
+            DesignPurpose::Change
+        };
         let (comments, looked) = match changes.typed().filter(|_| ask) {
             Some(words) => (
                 vec![(
@@ -819,10 +878,39 @@ impl Workspace {
                 )],
                 Some(serde_json::to_string(&self.looked(changes)?)?),
             ),
-            None => (self.design_changes_comments(changes)?, None),
+            None => match &answered {
+                Some((question, words)) => {
+                    (vec![(question.discussion_id.clone(), words.clone())], None)
+                }
+                None => (self.design_changes_comments(changes)?, None),
+            },
         };
-        let recipient = match &changes.agent_id {
-            Some(agent) => Some(agent.clone()),
+        // An answer goes to the one who asked, while its Chat can still be reached.
+        let asker = answered
+            .as_ref()
+            .map(|(question, _)| question)
+            .filter(|question| question.chat_id.is_some());
+        if let Some(question) = asker
+            && (question.chat_id.as_deref() != Some(chat_id)
+                || changes
+                    .agent_id
+                    .as_ref()
+                    .is_some_and(|agent| question.agent_id.as_ref() != Some(agent)))
+        {
+            return Err(Error::Artifact(
+                "another Agent asked this; send your words as a new request, or answer the one \
+                 who asked"
+                    .into(),
+            ));
+        }
+        let recipient = match asker.map_or(changes.agent_id.as_ref(), |q| q.agent_id.as_ref()) {
+            Some(agent) => {
+                if asker.is_some() {
+                    self.prepare_chat_input(request_id, chat_id, Some(agent), &[])?;
+                }
+                Some(agent.clone())
+            }
+            None if asker.is_some() => None,
             None => {
                 let (agent, address) = self.design_recipient(request_id, chat_id)?;
                 if let Some(agent) = agent.as_deref().filter(|_| address) {
@@ -835,7 +923,7 @@ impl Workspace {
             let known: Vec<(String, String, Option<String>, String)> = tx
                 .prepare_cached(
                     "SELECT artifact_id, version_id, sent_to, chat_id FROM design_messages
-                     WHERE request_id = ?1 AND purpose IN ('change', 'ask')",
+                     WHERE request_id = ?1 AND purpose IN ('change', 'ask', 'answer')",
                 )?
                 .query_map([request_id], |row| {
                     Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
@@ -853,7 +941,7 @@ impl Workspace {
                     && *version_id == changes.version_id
                     && (changes.agent_id.is_none() || *sent_to == changes.agent_id)
                     && chat == chat_id
-                    && if ask {
+                    && if ask || answered.is_some() {
                         tx.query_row(
                             "SELECT words = ?2 FROM design_message_comments WHERE request_id = ?1",
                             params![request_id, comments[0].1],
@@ -879,12 +967,7 @@ impl Workspace {
                     changes.artifact_id,
                     chat_id,
                     changes.version_id,
-                    if ask {
-                        DesignPurpose::Ask
-                    } else {
-                        DesignPurpose::Change
-                    }
-                    .as_str(),
+                    purpose.as_str(),
                     recipient,
                     workspace_generation(tx)?,
                     looked,
@@ -897,10 +980,44 @@ impl Workspace {
                      VALUES (?1, ?2, ?3, ?4, ?5)",
                     params![request_id, chat_id, position, discussion_id, words],
                 )?;
-                crate::design_waiting::sent_with(tx, request_id, discussion_id)?;
+                if purpose != DesignPurpose::Answer {
+                    crate::design_waiting::sent_with(tx, request_id, discussion_id)?;
+                }
             }
             Ok(())
         })
+    }
+
+    /// The question that `changes` answers and the answer's words. A question that has
+    /// its answer keeps further words too, and nothing more is sent from this computer.
+    fn answered_question(
+        &mut self,
+        request_id: &str,
+        question: &str,
+        changes: &DesignChanges,
+    ) -> Result<(DesignQuestion, String), Error> {
+        let words = changes.typed().ok_or(Error::EmptyComment)?;
+        let words = crate::discussions::comment_body(words)?.to_owned();
+        let found = crate::design_questions::question(&self.connection, question)?
+            .filter(|found| found.artifact_id == changes.artifact_id)
+            .filter(|_| changes.discussion_ids.is_empty())
+            .ok_or_else(|| Error::Artifact("that is not a question about this Design".into()))?;
+        let repeated: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM design_messages WHERE request_id = ?1)",
+            [request_id],
+            |row| row.get(0),
+        )?;
+        if !found.open && !repeated {
+            self.in_immediate_write(|workspace| {
+                crate::discussions::add_answer(&workspace.connection, question, &words)
+            })?;
+            return Err(Error::Artifact(
+                "this question already has its answer. Your words were added to it, and \
+                 nothing more was sent"
+                    .into(),
+            ));
+        }
+        Ok((found, words))
     }
 
     /// Who a Send into an existing Chat goes to, and whether its message has to be
@@ -927,7 +1044,8 @@ impl Workspace {
             .connection
             .prepare_cached(
                 "SELECT sent_to FROM design_messages
-                 WHERE chat_id = ?1 AND request_id != ?2 AND purpose IN ('change', 'ask')
+                 WHERE chat_id = ?1 AND request_id != ?2
+                   AND purpose IN ('change', 'ask', 'answer')
                    AND message_id IS NOT NULL
                  ORDER BY rowid DESC LIMIT 1",
             )?
@@ -1022,11 +1140,12 @@ impl Workspace {
         let mut statement = self.connection.prepare_cached(
             "SELECT m.message_id, m.artifact_id, m.version_id, a.title, v.number, m.looking,
                     (SELECT count(*) FROM design_message_comments c
-                     WHERE c.request_id = m.request_id)
+                     WHERE c.request_id = m.request_id), m.purpose = 'answer'
              FROM design_messages m
              JOIN artifacts a ON a.id = m.artifact_id
              JOIN artifact_versions v ON v.id = m.version_id
-             WHERE m.chat_id = ?1 AND m.message_id IS NOT NULL AND m.purpose IN ('change', 'ask')
+             WHERE m.chat_id = ?1 AND m.message_id IS NOT NULL
+               AND m.purpose IN ('change', 'ask', 'answer')
              ORDER BY m.rowid",
         )?;
         let mut rows = statement.query([chat_id])?;
@@ -1034,6 +1153,7 @@ impl Workspace {
         while let Some(row) = rows.next()? {
             let looking: Option<String> = row.get(5)?;
             let line = match looking {
+                None if row.get(7)? => "Your answer".to_owned(),
                 Some(looking) => serde_json::from_str::<Looked>(&looking)?.line(),
                 None => match row.get::<_, u32>(6)? {
                     1 => "1 comment".to_owned(),
@@ -1104,6 +1224,11 @@ impl Workspace {
         request_id: &str,
         changes: &DesignChanges,
     ) -> Result<String, Error> {
+        if let Some((question, words)) = changes.answers.as_ref().zip(changes.typed()) {
+            let question = crate::design_questions::question(&self.connection, question)?
+                .ok_or_else(|| Error::Artifact("that question is not there any more".into()))?;
+            return Ok(format!("Answer to “{}”: {words}", question.question));
+        }
         // An Ask's message is the person's words and nothing else.
         if let Some(words) = changes.typed().filter(|_| changes.is_ask()) {
             return Ok(words.to_owned());
@@ -1293,6 +1418,11 @@ impl Workspace {
                  {} ({}).",
                 version.title, version.version.number, sent.version_id
             );
+            if sent.answer {
+                text.push_str(&self.answer_context(&sent)?);
+                told.push(text);
+                continue;
+            }
             if sent.ask {
                 text.push_str(&self.ask_context(&sent)?);
                 told.push(text);
@@ -1345,6 +1475,40 @@ impl Workspace {
              `ticketd design open {id}`, edit the folder it names, and run `ticketd design save \
              {id} --note \"…\"` once. End your turn with a short answer: it is shown with their \
              words, so do not run `ticketd design reply`."
+        ));
+        Ok(text)
+    }
+
+    /// What an answer says: the question as it was asked, the answer, and what it allows.
+    fn answer_context(&self, sent: &Sent) -> Result<String, Error> {
+        let mut text = String::new();
+        for (comment, words) in sent.comments(&self.connection)? {
+            let Some(question) =
+                crate::design_questions::question(&self.connection, &comment.discussion_id)?
+            else {
+                continue;
+            };
+            text.push_str(&format!(
+                "\nThe message answers the design question {} asked: \"{}\"",
+                question.asked_by, question.question
+            ));
+            if !question.answers.is_empty() {
+                text.push_str(&format!(
+                    " Ready answers were: {}.",
+                    question.answers.join("; ")
+                ));
+            }
+            if let Some(place) = question.pinned.as_ref().and_then(place) {
+                text.push_str(&format!("\nIt is about {place}."));
+            }
+            text.push_str(&format!("\nThe answer: {words}"));
+        }
+        let id = &sent.artifact_id;
+        text.push_str(&format!(
+            "\nIf the answer changes the Design, run `ticketd design open {id}`, edit the folder \
+             it names, and run `ticketd design save {id} --note \"…\"`. End your turn with a \
+             short answer: it is shown under theirs, so do not run `ticketd design reply`. The \
+             answer approves no command."
         ));
         Ok(text)
     }

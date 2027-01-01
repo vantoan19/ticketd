@@ -38,11 +38,11 @@ pub(crate) use attempts::replaced_zip;
 pub use attempts::{
     ArtifactAttempt, ArtifactAttemptAdd, ArtifactAttemptDetail, ArtifactAttemptFinish,
     ArtifactAttemptPart, ArtifactAttemptReason, ArtifactAttemptState, ArtifactAttemptTarget,
-    ArtifactCombined, ArtifactCombinedSave, DESIGN_TOOL, DesignAnswer, DesignCommand,
+    ArtifactCombined, ArtifactCombinedSave, DESIGN_TOOL, DesignAnswer, DesignAsked, DesignCommand,
     DesignComment, DesignCopy, DesignCopySkip, DesignFault, DesignFaultKind, DesignLook,
-    DesignLookPages, DesignLookScreen, DesignLooked, DesignOpened, DesignOutcome, DesignReplied,
-    DesignSaved, DesignScreenFile, DesignSeen, DesignVersion, DrawnPage, NewArtifactAttempt,
-    design_faults, has_design_copy,
+    DesignLookPages, DesignLookScreen, DesignLooked, DesignOpened, DesignOutcome, DesignPartFound,
+    DesignPartPage, DesignReplied, DesignSaved, DesignScreenFile, DesignSeen, DesignVersion,
+    DrawnPage, NewArtifactAttempt, design_faults, design_part, has_design_copy,
 };
 pub use design::{
     ARTIFACT_DESIGN_MEMBER, ArtifactDesign, ArtifactDesignStatus, CombineChoice, CombineSide,

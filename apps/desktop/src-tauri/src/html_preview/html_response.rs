@@ -21,7 +21,7 @@ const DESIGN_CSP: &str = concat!(
 
 const PASSIVE_DOCUMENT_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox;";
 const BRIDGE: &str = include_str!("bridge.js");
-const ANCHOR: &str = include_str!("anchor.js");
+pub(crate) const ANCHOR: &str = include_str!("anchor.js");
 const FAILURE_BRIDGE: &str = r#"({ parentOrigin, scope, nonce }) => {
   if (parent === self || parent !== top || !location.pathname.startsWith(scope)) return;
   const path = decodeURIComponent(location.pathname.slice(scope.length));
