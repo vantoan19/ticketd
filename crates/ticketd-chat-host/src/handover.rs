@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use ticketd_core::today::is_planning_claim;
 use ticketd_core::{
-    ChatHandover, CodexAccount, ContinueHandover, Error, HandoverPhase, HandoverTarget,
-    HandoverTiming, HandoverWait, SendHandover, TakenBack, Workspace,
+    ChatHandover, CodexAccount, ContinueHandover, Error, HandoverDesktopAccess, HandoverPhase,
+    HandoverTarget, HandoverTiming, HandoverWait, SendHandover, TakenBack, Workspace,
 };
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
@@ -303,12 +303,21 @@ impl ChatHost {
 
     /// The person's click on a waiting message. Clicking twice sends once.
     pub async fn start_handover(&self, id: &str) -> Result<ChatHandover, HostError> {
+        self.start_handover_with_access(id, HandoverDesktopAccess::default())
+            .await
+    }
+
+    pub async fn start_handover_with_access(
+        &self,
+        id: &str,
+        desktop_access: HandoverDesktopAccess,
+    ) -> Result<ChatHandover, HostError> {
         let host = self.clone();
         self.change_handover(id, move |workspace, id| {
             let chat = workspace.chat_handover(id)?.chat_id;
             let signals = &host.inner_lifecycle().handovers;
             let stopped = signals.noted_stop(&chat);
-            let started = workspace.start_chat_handover(id)?;
+            let started = workspace.start_chat_handover_with_access(id, desktop_access)?;
             if let Some(stopped) = stopped
                 .filter(|stop| stop.as_ref() == started.id || stop.as_ref() == started.request_id)
             {

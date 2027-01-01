@@ -960,9 +960,20 @@ impl Chats {
         Ok(())
     }
 
-    pub(crate) async fn start_handover(self: &Arc<Self>, handover_id: &str) -> Outcome<()> {
+    pub(crate) async fn handover_chat_id(self: &Arc<Self>, handover_id: String) -> Outcome<String> {
+        self.handover_work(move |workspace, _| Ok(workspace.chat_handover(&handover_id)?.chat_id))
+            .await
+    }
+
+    pub(crate) async fn start_handover(
+        self: &Arc<Self>,
+        handover_id: &str,
+        desktop_access: HandoverDesktopAccess,
+    ) -> Outcome<()> {
         let host = self.host_async().await?;
-        let started = host.start_handover(handover_id).await?;
+        let started = host
+            .start_handover_with_access(handover_id, desktop_access)
+            .await?;
         Self::told(&started.chat_id, &host).await;
         Ok(())
     }

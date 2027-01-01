@@ -87,8 +87,15 @@ async fn take_over_chat_now(bridge: State<'_, ChatBridge>, handover_id: String) 
 
 /// The person's click on a waiting message. Clicking twice sends once.
 #[tauri::command]
-async fn start_chat_handover(bridge: State<'_, ChatBridge>, handover_id: String) -> Outcome<()> {
-    bridge.chats().start_handover(&handover_id).await
+async fn start_chat_handover(
+    bridge: State<'_, ChatBridge>,
+    terminals: State<'_, Arc<TerminalRegistry>>,
+    broker: State<'_, Arc<ReadBroker>>,
+    handover_id: String,
+) -> Outcome<()> {
+    let chat_id = bridge.chats().handover_chat_id(handover_id.clone()).await?;
+    let access = desktop_access(Arc::clone(&terminals), Arc::clone(&broker), chat_id).await;
+    bridge.chats().start_handover(&handover_id, access).await
 }
 
 /// For Edit: cancels the handoff and returns its message.

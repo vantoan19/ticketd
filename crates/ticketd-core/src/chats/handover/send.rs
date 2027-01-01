@@ -8,9 +8,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    BeginHandover, BriefEdit, ChatHandover, ContinueHandover, HandoverAccess,
-    HandoverAccessSnapshot, HandoverBrief, HandoverDesktopAccess, HandoverPhase, HandoverReview,
-    HandoverTiming, HandoverTo, PartVersion, brief, draft, kinds,
+    BeginHandover, BriefEdit, ChatHandover, ContinueHandover, HandoverAccess, HandoverBrief,
+    HandoverDesktopAccess, HandoverPhase, HandoverReview, HandoverTiming, HandoverTo, PartVersion,
+    brief, draft, kinds,
     review::{fingerprint, pending},
 };
 use crate::chats::{
@@ -228,17 +228,10 @@ impl Workspace {
                     ],
                 )?;
             }
-            let chat = read_chat(&workspace.connection, &handover.chat_id)?;
-            let access = workspace.access_of(&chat)?;
-            let snapshot = HandoverAccessSnapshot {
-                folder: access.folder,
-                records: access.records,
-                desktop: request.desktop_access.clone(),
-            };
             // Sending cancels the planned restart the person agreed to lose.
             workspace.connection.execute(
                 "UPDATE chat_handovers SET draft = ?2, left_out = ?3, sign_in = ?4, sent = ?5,
-                     continue_at = NULL, access_snapshot = ?6
+                     continue_at = NULL
                  WHERE id = ?1",
                 params![
                     id,
@@ -250,7 +243,6 @@ impl Workspace {
                         .map(serde_json::to_string)
                         .transpose()?,
                     sent,
-                    serde_json::to_string(&snapshot)?,
                 ],
             )?;
             let handover = pending(workspace, id)?;
@@ -264,6 +256,7 @@ impl Workspace {
                 return Err(invalid(message));
             }
             workspace.agree(&handover)?;
+            workspace.save_handover_access(&handover, request.desktop_access.clone())?;
             pending(workspace, id)
         })
     }
@@ -353,6 +346,14 @@ impl Workspace {
     /// and an end that is already known never makes it wait again. Repeating it, or
     /// asking after the message went on, returns the row.
     pub fn start_chat_handover(&mut self, id: &str) -> Result<ChatHandover, Error> {
+        self.start_chat_handover_with_access(id, HandoverDesktopAccess::default())
+    }
+
+    pub fn start_chat_handover_with_access(
+        &mut self,
+        id: &str,
+        desktop_access: HandoverDesktopAccess,
+    ) -> Result<ChatHandover, Error> {
         self.in_immediate_write(|workspace| {
             let handover = pending(workspace, id)?;
             match handover.phase {
@@ -371,6 +372,7 @@ impl Workspace {
             let handover = pending(workspace, id)?;
             // Gone work or a deleted Agent says so here, and the row keeps waiting.
             workspace.agree(&handover)?;
+            workspace.save_handover_access(&handover, desktop_access)?;
             log(&workspace.connection, chat_id, "chat", chat_id)?;
             trim(&workspace.connection, chat_id)?;
             pending(workspace, id)

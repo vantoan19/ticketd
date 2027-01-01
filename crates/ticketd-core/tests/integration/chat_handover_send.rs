@@ -513,4 +513,13 @@ fn the_access_list_keeps_records_and_desktop_metadata_as_they_were_at_send() {
         "Planning terminal"
     );
     assert!(reopened.chat_linked_records(&f.chat).unwrap().is_empty());
+
+    f.workspace
+        .hold_chat_handover(&id, HandoverWait::Stopped, None)
+        .unwrap();
+    f.workspace.start_chat_handover(&id).unwrap();
+    let (_, snapshot) = reopened.chat_handover_sent_details(&id).unwrap();
+    let snapshot = snapshot.unwrap();
+    assert!(snapshot.records.is_empty());
+    assert!(snapshot.desktop.terminals.is_none());
 }

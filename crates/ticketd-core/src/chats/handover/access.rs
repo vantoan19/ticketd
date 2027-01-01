@@ -2,8 +2,10 @@
 //! any of it is sent. It is read with the functions that later answer the Agent, so
 //! the list and the answers cannot differ.
 
+use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
+use super::ChatHandover;
 use super::review::{fingerprint, pending};
 use crate::chats::read_chat;
 use crate::connector_calls::{ConnectorToolKey, ToolChoice, ToolKindChoices, policy};
@@ -96,6 +98,25 @@ impl Workspace {
             let handover = pending(workspace, handover_id)?;
             workspace.access_of(&read_chat(&workspace.connection, &handover.chat_id)?)
         })
+    }
+
+    pub(super) fn save_handover_access(
+        &self,
+        handover: &ChatHandover,
+        desktop: HandoverDesktopAccess,
+    ) -> Result<(), Error> {
+        let chat = read_chat(&self.connection, &handover.chat_id)?;
+        let access = self.access_of(&chat)?;
+        let snapshot = HandoverAccessSnapshot {
+            folder: access.folder,
+            records: access.records,
+            desktop,
+        };
+        self.connection.execute(
+            "UPDATE chat_handovers SET access_snapshot = ?2 WHERE id = ?1",
+            params![handover.id, serde_json::to_string(&snapshot)?],
+        )?;
+        Ok(())
     }
 
     pub(super) fn access_of(&self, chat: &Chat) -> Result<HandoverAccess, Error> {
