@@ -138,6 +138,9 @@ function Answer({
   }
   const replies = message.pins.filter((pin) => pin.reply);
   const { text, change, question } = answer;
+  const said = !!text && !!question && saysAlready(text, question.question);
+  // Words about the change, or that end with the question, stand after the picture.
+  const after = said || replies.length > 0;
   if (!text && !change && !replies.length && !question) return null;
   return (
     <Theirs
@@ -158,13 +161,13 @@ function Answer({
           ))}
         </div>
       )}
-      {text && !replies.length && (
+      {text && !after && (
         <div className="talk-words">
           <Words chatId={message.chat_id} source={text} />
         </div>
       )}
       {change && <Shots change={change} pins={message.pins} />}
-      {text && replies.length > 0 && (
+      {text && after && (
         <div className="talk-words">
           <Words chatId={message.chat_id} source={text} />
         </div>
@@ -173,7 +176,7 @@ function Answer({
         <Question
           question={question}
           current={current}
-          said={!!text && saysAlready(text, question.question)}
+          said={said}
         />
       )}
     </Theirs>
