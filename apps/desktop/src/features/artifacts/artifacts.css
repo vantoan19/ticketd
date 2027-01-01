@@ -183,7 +183,12 @@
     gap: 0;
     padding-inline-end: 8px;
   }
-  .artifacts-search {
+  /* Make room for a long view name or the clear button while filtering. */
+  .artifacts-search:is(
+    [data-filtered],
+    :focus-within,
+    :has(input:not(:placeholder-shown))
+  ) {
     gap: 4px;
     padding-inline-end: 4px;
   }
@@ -195,10 +200,19 @@
   .artifacts-search .artifact-pick.is-view > svg {
     flex: none;
   }
-  .artifacts-search > svg,
-  .artifacts-search-rule {
+  .artifacts-search:is(
+      [data-filtered],
+      :focus-within,
+      :has(input:not(:placeholder-shown))
+    )
+    > :is(svg, .artifacts-search-rule) {
     display: none;
   }
+}
+.artifacts-page[data-compact-library]
+  .artifacts-viewer
+  .ui-shell-notice-slot:empty {
+  display: none;
 }
 
 /* The library list */

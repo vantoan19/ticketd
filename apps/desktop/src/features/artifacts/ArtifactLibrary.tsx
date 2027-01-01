@@ -330,7 +330,10 @@ export function ArtifactLibrary({
         }
       />
       <div className="artifacts-tools">
-        <div className="artifacts-search">
+        <div
+          className="artifacts-search"
+          data-filtered={byProject || filters.view !== "all" || undefined}
+        >
           <Choice
             variant="view"
             label="Library view"
