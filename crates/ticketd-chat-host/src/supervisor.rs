@@ -3148,6 +3148,10 @@ impl Supervisor {
                     let task_runs = workspace
                         .chat_background_task_runs(&admission_chat.id)
                         .unwrap_or_default();
+                    // A first start that failed did not use what the person picked.
+                    let unused = workspace
+                        .chat_unused_start_picks(&admission_chat.id)
+                        .unwrap_or_default();
                     // After a restart the folder may hold work nobody saved yet.
                     crate::scratchpad::keep_work(&mut workspace, &admission_chat.id);
                     crate::scratchpad::sweep(&workspace);
@@ -3165,6 +3169,7 @@ impl Supervisor {
                         saved_agent,
                         task_runs,
                         scratchpad,
+                        unused,
                     ))
                 });
                 let cli_fut = tokio::task::spawn_blocking(crate::cli::executable);
@@ -3183,6 +3188,7 @@ impl Supervisor {
                     saved_agent,
                     task_runs,
                     scratchpad,
+                    unused,
                 ) = match admission {
                     Ok(admission) => admission,
                     Err(message) => {
@@ -3210,6 +3216,17 @@ impl Supervisor {
                 // Reading the context runs the CLI and can take seconds: off the async threads,
                 // after admission locks in the execution folder and before claiming the harness start.
                 request.scratchpad = scratchpad.clone();
+                if ordinary_chat {
+                    let settings = &mut request.settings;
+                    if settings.model.is_none() && !settings.forget_recorded_model {
+                        settings.model = unused.model;
+                        settings.effort = settings.effort.take().or(unused.effort);
+                    }
+                    // A permission chosen since creation is in the Chat's record.
+                    if request.recorded_settings.is_none() {
+                        settings.permission = settings.permission.take().or(unused.permission);
+                    }
+                }
                 let context = match source {
                     Some(source) => {
                         tokio::task::spawn_blocking(move || source(&chat_id, scratchpad.as_deref()))

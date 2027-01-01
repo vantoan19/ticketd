@@ -731,6 +731,14 @@ pub struct ChatStartPicks<'a> {
     pub codex_account: Option<&'a CodexAccount>,
 }
 
+/// The settings a person picked for a Chat that no session has run with yet.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct UnusedStartPicks {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub permission: Option<String>,
+}
+
 pub enum ChatCreationReplay {
     Exact(Chat),
     /// A saved request from before the requested settings were recorded.
@@ -4451,6 +4459,29 @@ impl Workspace {
                 .map(serde_json::from_value)
                 .transpose()?,
         ))
+    }
+
+    /// What the request that created this Chat picked, until a session used it: none
+    /// once a turn ran or a session reported its model.
+    pub fn chat_unused_start_picks(&self, chat_id: &str) -> Result<UnusedStartPicks, Error> {
+        let picks: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT json_extract(request, '$.start_picks') FROM request_outcomes, chats
+                 WHERE chats.id = ?1
+                   AND json_extract(request, '$.operation') = 'create_chat'
+                   AND json_extract(outcome, '$') = ?1
+                   AND json_extract(chats.effective_settings, '$.model') IS NULL
+                   AND NOT EXISTS(SELECT 1 FROM chat_turns WHERE chat_id = ?1)",
+                [chat_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        Ok(picks
+            .map(|picks| serde_json::from_str(&picks))
+            .transpose()?
+            .unwrap_or_default())
     }
 
     /// Finds the Chat created by this request without starting a new write.
