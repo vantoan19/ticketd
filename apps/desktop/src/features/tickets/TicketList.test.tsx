@@ -1155,3 +1155,29 @@ test("a type change updates only the affected row", () => {
   expect(screen.getByRole("button", { name: /Second.*Bug/ })).toBeTruthy();
   expect(new Set(rowDraws)).toEqual(new Set(["T-KQ2"]));
 });
+
+test("the type grouping shows whole-result counts, retains row statuses, and starts a ticket in its group", () => {
+  const bug = { id: "bug", name: "Bug", color: "red", icon: "Bug" } as const;
+  const onAdd = vi.fn();
+  renderList(
+    [ticket({ ticket_type: bug, status: "In review" }), inStatus(2, "Todo")],
+    {
+      typeGrouping: {
+        counts: [
+          { ticket_type: bug, count: 63 },
+          { ticket_type: null, count: 1 },
+        ],
+        onAdd,
+      },
+    },
+  );
+  expect(
+    screen
+      .getAllByRole("heading", { level: 2 })
+      .map((item) => item.textContent),
+  ).toEqual(["Bug", "No type"]);
+  expect(screen.getByText("63")).toBeTruthy();
+  expect(screen.getByRole("img", { name: "In review" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Add Bug ticket" }));
+  expect(onAdd).toHaveBeenCalledWith("bug", expect.any(HTMLButtonElement));
+});

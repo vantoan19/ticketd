@@ -6,6 +6,7 @@ import {
   Braces,
   CircleDot,
   MessageSquare,
+  Shapes,
   SquarePen,
   Tag,
   X,
@@ -33,6 +34,8 @@ import {
   type AutomationCondition,
   type StepChange,
 } from "@/features/automations/client";
+import { TypeTargetPick } from "./TriggerPanel";
+import type { CardNames } from "./flow-cards";
 import type { Project } from "@/lib/api/client";
 import { directStatuses } from "@/lib/statuses";
 
@@ -188,6 +191,11 @@ const CHANGES = [
     icon: <CircleDot aria-hidden="true" />,
   },
   {
+    value: "set_ticket_type",
+    label: "Set the ticket type",
+    icon: <Shapes aria-hidden="true" />,
+  },
+  {
     value: "post_update",
     label: "Post an update",
     icon: <MessageSquare aria-hidden="true" />,
@@ -204,9 +212,11 @@ export function ChangeTicketFields({
   automationName,
   projects = [],
   conditions = [],
+  names,
   onChange,
 }: {
   change: StepChange;
+  names?: CardNames | undefined;
   automationName: string;
   projects?: Project[];
   conditions?: AutomationCondition[];
@@ -238,6 +248,8 @@ export function ChangeTicketFields({
   const choose = (action: StepChange["action"]) => {
     if (action === change.action) return;
     if (action === "set_status") onChange({ action, status: "Done" });
+    else if (action === "set_ticket_type")
+      onChange({ action, ticket_type: "" });
     else if (action === "post_update") onChange({ action, text: "" });
     // Add and remove keep the tag when one becomes the other.
     else onChange({ action, tag: "tag" in change ? change.tag : "" });
@@ -251,7 +263,12 @@ export function ChangeTicketFields({
           icon={<SquarePen aria-hidden />}
           value={change.action}
           onValueChange={choose}
-          options={[...CHANGES]}
+          options={CHANGES.filter(
+            ({ value }) =>
+              value !== "set_ticket_type" ||
+              value === change.action ||
+              names?.workflow?.ticket_types.length,
+          )}
         />
       </div>
       {(change.action === "add_tag" || change.action === "remove_tag") && (
@@ -280,9 +297,21 @@ export function ChangeTicketFields({
               change.project_status,
               projects,
               workspaceStatuses,
+              names?.deletedStatuses,
             )}
             onValueChange={setStatus}
             options={statusOptions}
+          />
+        </div>
+      )}
+      {change.action === "set_ticket_type" && (
+        <div className="flow-panel-section">
+          <span aria-hidden="true">Ticket type</span>
+          <TypeTargetPick
+            label="Ticket type"
+            value={change.ticket_type}
+            workflow={names?.workflow}
+            onChange={(ticket_type) => onChange({ ...change, ticket_type })}
           />
         </div>
       )}

@@ -96,6 +96,8 @@ struct CountedTickets {
     counted_statuses: std::collections::BTreeMap<String, String>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     project_statuses: std::collections::BTreeMap<String, u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ticket_types: Option<Vec<ticketd_core::TicketTypeCount>>,
 }
 
 // A refresh may see some pending writes and miss others. Read just those
@@ -107,6 +109,9 @@ fn count_snapshot(
 ) -> Result<CountedTickets, ticketd_core::Error> {
     workspace.read(|w| {
         let summary = w.count_board_with_layout(&filter)?;
+        let ticket_types = (filter.order == ticketd_core::TicketOrder::Type)
+            .then(|| w.count_ticket_types(&filter))
+            .transpose()?;
         let mut counted: std::collections::BTreeMap<_, _> =
             moving.iter().map(|id| (id.clone(), None)).collect();
         let mut counted_statuses = std::collections::BTreeMap::new();
@@ -133,6 +138,7 @@ fn count_snapshot(
             counted,
             counted_statuses,
             project_statuses: summary.project_statuses,
+            ticket_types,
         })
     })
 }

@@ -829,3 +829,45 @@ fn cli_filters_attachment_search_before_paging_and_keeps_ticket_groups_scoped() 
         String::from_utf8_lossy(&error.stderr).contains("Review stage' does not apply to Tickets")
     );
 }
+
+#[test]
+fn list_and_search_filter_by_any_named_type_and_no_type() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut workspace = ticketd_core::Workspace::open(root.join("workspace.sqlite3")).unwrap();
+    for name in ["Bug", "Feature"] {
+        save_type(
+            &mut workspace,
+            name,
+            None,
+            ticketd_core::TypeEntries {
+                name: Some(name.into()),
+                ..Default::default()
+            },
+        );
+    }
+    let bug = json(root, &["create", "Print defect", "--type", "Bug"]);
+    let feature = json(root, &["create", "Print preview", "--type", "Feature"]);
+    let untyped = json(root, &["create", "Print invoice"]);
+    json(root, &["create", "File receipt"]);
+
+    let list = json(root, &["list", "--type=buG", "--type", "Feature"]);
+    assert_eq!(list[0]["reference"], feature["reference"]);
+    assert_eq!(list[1]["reference"], bug["reference"]);
+    assert_eq!(list.as_array().unwrap().len(), 2);
+    for args in [
+        &["search", "Print", "--type", "Bug", "--no-type"][..],
+        &["search", "--type", "Bug", "--no-type", "--", "Print"][..],
+    ] {
+        let found = json(root, args);
+        assert_eq!(found[0]["reference"], untyped["reference"]);
+        assert_eq!(found[1]["reference"], bug["reference"]);
+        assert_eq!(found.as_array().unwrap().len(), 2);
+    }
+
+    let empty = json(root, &["list", "--no-type"]);
+    assert_eq!(empty.as_array().unwrap().len(), 2);
+    let unknown = invoke(root, &["list", "--type", "Missing type"]);
+    assert_eq!(unknown.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("Missing type"));
+}

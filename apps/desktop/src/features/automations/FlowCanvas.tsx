@@ -33,6 +33,7 @@ import {
   MessageSquare,
   Pencil,
   Play,
+  Shapes,
   Split,
   SquarePen,
   Tag,
@@ -75,6 +76,7 @@ import {
   stepCard,
   triggerCard,
   type Card,
+  type CardNames,
 } from "@/features/automations/flow-cards";
 import { useCardSize } from "./use-card-size";
 import { FlowView } from "@/features/automations/FlowView";
@@ -124,6 +126,12 @@ const TICKET_TRIGGERS = [
     note: "You or a command assigns one",
     icon: Bot,
   },
+  {
+    kind: "ticket_type_changed",
+    label: "Ticket type changed",
+    note: "To a ticket type you choose",
+    icon: Shapes,
+  },
 ] as const;
 /** The triggers that start a run without a ticket, under their own heading. */
 const OTHER_TRIGGERS = [
@@ -170,6 +178,7 @@ type Actions = {
 type CanvasContext = Actions & {
   /** The Automation starts without a ticket, so no step can change one. */
   ticketless: boolean;
+  canChooseType: boolean;
 };
 const ActionsContext = createContext<CanvasContext | null>(null);
 function useActions(): CanvasContext {
@@ -180,12 +189,14 @@ function useActions(): CanvasContext {
 
 /** What starts it, as rows: the ⋯ menu lists them, and the right-click menu offers them under Change trigger. */
 function TriggerRows() {
-  const { onChooseTrigger } = useActions();
+  const { onChooseTrigger, canChooseType } = useActions();
   const { Item, Label, Separator } = useMenuParts();
   return (
     <>
       <Label>A ticket changes</Label>
-      {TICKET_TRIGGERS.map(({ kind, label, icon: Icon, ...rest }) => (
+      {TICKET_TRIGGERS.filter(
+        ({ kind }) => canChooseType || kind !== "ticket_type_changed",
+      ).map(({ kind, label, icon: Icon, ...rest }) => (
         <Item
           key={kind}
           className="items-start whitespace-normal"
@@ -619,6 +630,7 @@ const edgeTypes = { drawn: DrawnEdge };
  */
 export function FlowCanvas({
   definition,
+  names,
   problems,
   agents,
   projects,
@@ -629,6 +641,7 @@ export function FlowCanvas({
   ...actions
 }: {
   definition: AutomationDefinition;
+  names?: CardNames | undefined;
   /** Whether its runs act on a ticket; without one no step can change a ticket. */
   hasTicket: boolean;
   /** For the name of a project an If checks for. */
@@ -667,9 +680,9 @@ export function FlowCanvas({
   const { nodes, edges } = useMemo(() => {
     const cards = new Map(
       [
-        triggerCard(trigger, only, projects, workspaceStatuses),
+        triggerCard(trigger, only, projects, workspaceStatuses, names),
         ...everyStep(steps).map((step) =>
-          stepCard(step, agents, projects, catalog, workspaceStatuses),
+          stepCard(step, agents, projects, catalog, workspaceStatuses, names),
         ),
       ].map((card) => [card.id, card]),
     );
@@ -759,6 +772,7 @@ export function FlowCanvas({
     arrived,
     catalog,
     workspaceStatuses,
+    names,
     across,
   ]);
   const {
@@ -769,6 +783,10 @@ export function FlowCanvas({
     onSetFailurePath,
   } = actions;
   const ticketless = !hasTicket;
+  const canChooseType = Boolean(
+    names?.workflow?.ticket_types.length ||
+    trigger?.kind === "ticket_type_changed",
+  );
   const context = useMemo(
     () => ({
       onSelect,
@@ -777,6 +795,7 @@ export function FlowCanvas({
       onDeleteStep,
       onSetFailurePath,
       ticketless,
+      canChooseType,
     }),
     [
       onSelect,
@@ -785,6 +804,7 @@ export function FlowCanvas({
       onDeleteStep,
       onSetFailurePath,
       ticketless,
+      canChooseType,
     ],
   );
   return (

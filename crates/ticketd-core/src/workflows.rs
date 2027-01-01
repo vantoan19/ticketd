@@ -38,6 +38,11 @@ pub(crate) const STORAGE: Storage = Storage {
             ),
             Table::omitted("workflow_undo", "device-local receipts for Undo of ticket types and setup", Unchanged),
         ],
+    }, Migration {
+        id: "ticket-types.effective-events",
+        requires: &["ticket-types"],
+        apply: migrate_effective_events,
+        tables: &[],
     }],
 };
 
@@ -64,6 +69,22 @@ fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
              INSERT INTO workspace_events (type, ticket_id, previous, current, actor)
              SELECT 'ticket.updated', NEW.id,
                  json_object('ticket_type', OLD.chosen_type), json_object('ticket_type', NEW.chosen_type),
+                 CASE (SELECT applying FROM sync_capture) WHEN 1 THEN 'workspace_sync' ELSE 'person' END;
+         END;",
+    )?;
+    Ok(())
+}
+
+fn migrate_effective_events(connection: &Transaction<'_>) -> Result<(), Error> {
+    // A definition resolving on arrival is a projection change. Only a write that
+    // changes the chosen and effective type is a ticket change.
+    connection.execute_batch(
+        "DROP TRIGGER IF EXISTS workspace_event_ticket_type;
+         CREATE TRIGGER workspace_event_ticket_type AFTER UPDATE OF chosen_type ON tickets
+         WHEN OLD.chosen_type IS NOT NEW.chosen_type AND OLD.type_id IS NOT NEW.type_id BEGIN
+             INSERT INTO workspace_events (type, ticket_id, previous, current, actor)
+             SELECT 'ticket.updated', NEW.id,
+                 json_object('ticket_type', OLD.type_id), json_object('ticket_type', NEW.type_id),
                  CASE (SELECT applying FROM sync_capture) WHEN 1 THEN 'workspace_sync' ELSE 'person' END;
          END;",
     )?;
@@ -134,6 +155,16 @@ pub struct TypeEntries {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkflowSetup {
     pub ticket_types: Vec<TicketType>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional = nullable))]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deleted_ticket_types: Vec<TicketTypeName>,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TicketTypeName {
+    pub id: String,
+    pub name: String,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -172,6 +203,9 @@ pub struct SetupRequest {
 pub struct SetupPreview {
     pub basis: String,
     pub affected_tickets: u32,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub affected_automations: Option<u32>,
     pub older_devices: Vec<SyncDevice>,
     pub inactive_devices: Vec<SyncDevice>,
 }
@@ -318,6 +352,14 @@ pub(crate) fn ref_sql(row: &str) -> String {
     )
 }
 
+pub(crate) fn list_ref_sql(row: &str, has_types: bool) -> String {
+    if has_types {
+        ref_sql(row)
+    } else {
+        "NULL".to_owned()
+    }
+}
+
 pub(crate) fn instructions_sql(row: &str) -> String {
     format!(
         "CASE WHEN {row}.type_id IS NOT NULL THEN
@@ -327,11 +369,17 @@ pub(crate) fn instructions_sql(row: &str) -> String {
 }
 
 pub(crate) fn setup(connection: &Connection) -> Result<WorkflowSetup, Error> {
+    let (deleted, live): (Vec<_>, Vec<_>) = read_types(connection)?
+        .into_iter()
+        .partition(|stored| stored.trashed);
     Ok(WorkflowSetup {
-        ticket_types: read_types(connection)?
+        ticket_types: live.into_iter().map(|stored| stored.ticket_type).collect(),
+        deleted_ticket_types: deleted
             .into_iter()
-            .filter(|stored| !stored.trashed)
-            .map(|stored| stored.ticket_type)
+            .map(|stored| TicketTypeName {
+                id: stored.ticket_type.id,
+                name: stored.ticket_type.name,
+            })
             .collect(),
     })
 }
@@ -505,11 +553,14 @@ fn ticket_assignment(connection: &Connection, id: &str) -> Result<Assignment, Er
         .query_row([id], assignment)?)
 }
 
+type PausedAutomations = Vec<(String, crate::AutomationDefinition)>;
+
 struct SetupPlan {
     preview: SetupPreview,
     types: Vec<TypeWrite>,
     tickets: Vec<Assignment>,
     fields: Vec<FieldPlacement>,
+    paused: PausedAutomations,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -582,18 +633,32 @@ fn plan_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupPl
     } else {
         (Vec::new(), Vec::new())
     };
-    let reviewed =
-        serde_json::to_vec(&(&types, &tickets, &fields, &older_devices, &inactive_devices))?;
+    let removed = types
+        .iter()
+        .filter(|change| change.after.trashed)
+        .map(|change| change.after.ticket_type.id.as_str())
+        .collect::<HashSet<_>>();
+    let paused = crate::automations::enabled_using_types(connection, &removed)?;
+    let reviewed = serde_json::to_vec(&(
+        &types,
+        &tickets,
+        &fields,
+        &older_devices,
+        &inactive_devices,
+        &paused,
+    ))?;
     Ok(SetupPlan {
         preview: SetupPreview {
             basis: format!("{:x}", Sha256::digest(reviewed)),
             affected_tickets: count(tickets.len()),
+            affected_automations: (!paused.is_empty()).then(|| count(paused.len())),
             older_devices,
             inactive_devices,
         },
         types,
         tickets,
         fields,
+        paused,
     })
 }
 
@@ -748,6 +813,8 @@ enum Undo {
         types: Vec<TypeWrite>,
         tickets: Vec<AssignmentWrite>,
         fields: Vec<FieldPlacement>,
+        #[serde(default)]
+        paused: PausedAutomations,
     },
     Tickets {
         tickets: Vec<AssignmentWrite>,
@@ -789,6 +856,7 @@ fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupA
         types,
         tickets,
         fields,
+        paused,
     } = plan_setup(connection, request)?;
     let delete = types.iter().any(|change| change.after.trashed);
     let warn = !preview.older_devices.is_empty() || !preview.inactive_devices.is_empty();
@@ -797,6 +865,9 @@ fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupA
         return Ok(SetupAnswer::Review(preview));
     }
     with_setup_actor(connection, || {
+        for (id, _) in &paused {
+            crate::automations::switch_off(connection, id)?;
+        }
         for change in &types {
             store_type(connection, &change.after)?;
             let was_live = change.before.as_ref().is_some_and(|kind| !kind.trashed);
@@ -823,6 +894,7 @@ fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupA
                 types,
                 tickets: assignments,
                 fields,
+                paused,
             },
         )?;
         Ok(SetupAnswer::Applied(AppliedSetup {
@@ -874,6 +946,7 @@ fn undo_setup(connection: &Connection, change: &str) -> Result<SetupUndone, Erro
         types,
         tickets,
         fields,
+        paused,
     } = take_undo(connection, change)?
     else {
         return Err(validation("this is a ticket change, not a setup change"));
@@ -925,6 +998,14 @@ fn undo_setup(connection: &Connection, change: &str) -> Result<SetupUndone, Erro
                 )?;
             }
         }
+        let removed = types
+            .iter()
+            .filter(|write| write.before.as_ref().is_none_or(|before| before.trashed))
+            .map(|write| write.after.ticket_type.id.as_str())
+            .collect();
+        for (id, _) in crate::automations::enabled_using_types(connection, &removed)? {
+            crate::automations::switch_off(connection, &id)?;
+        }
         for written in types {
             let after = written.after;
             let before = written.before.unwrap_or_else(|| StoredType {
@@ -937,6 +1018,15 @@ fn undo_setup(connection: &Connection, change: &str) -> Result<SetupUndone, Erro
             }
         }
         let (restored, skipped) = undo_assignments(connection, tickets)?;
+        for (id, previous) in paused {
+            match crate::automations::load_definition(connection, &id) {
+                Ok(current) if current == previous => {
+                    crate::automations::switch_on_again(connection, &id)?
+                }
+                Ok(_) | Err(Error::AutomationNotFound(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
         Ok(SetupUndone {
             setup: setup(connection)?,
             restored_tickets: count(restored.len()),

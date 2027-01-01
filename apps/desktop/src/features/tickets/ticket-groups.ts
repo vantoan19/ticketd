@@ -1,4 +1,5 @@
 import type { StatusCounts, BrowseTicket } from "@/lib/api/client";
+import type { TicketTypeRef } from "@/lib/api/ticket-type-ref";
 import { workflowStatuses } from "@/lib/statuses";
 import {
   builtInBoardColumns,
@@ -56,4 +57,43 @@ export function groupTickets(
           ]
         : [];
     });
+}
+
+type TypeCount = NonNullable<StatusCounts["ticket_types"]>[number];
+
+export function groupTicketsByType(
+  tickets: BrowseTicket[],
+  counts: readonly TypeCount[],
+  shownAs: (ticket: BrowseTicket) => BrowseTicket,
+) {
+  const byType = new Map<
+    string | null,
+    {
+      type: TicketTypeRef | null;
+      count: number;
+      tickets: BrowseTicket[];
+    }
+  >();
+  for (const { ticket_type: type, count } of counts)
+    byType.set(type?.id ?? null, { type, count, tickets: [] });
+  for (const ticket of tickets) {
+    const type = shownAs(ticket).ticket_type ?? null;
+    const id = type?.id ?? null;
+    const group = byType.get(id);
+    if (group) group.tickets.push(ticket);
+    else byType.set(id, { type, tickets: [ticket], count: 0 });
+  }
+  const untyped = byType.get(null);
+  byType.delete(null);
+  return [...byType.values(), ...(untyped ? [untyped] : [])]
+    .filter(({ tickets }) => tickets.length)
+    .map(({ type, tickets, count }) => ({
+      status: `type:${type?.id ?? ""}`,
+      kind: undefined,
+      name: type?.name ?? "No type",
+      color: undefined,
+      type,
+      count: Math.max(count, tickets.length),
+      tickets,
+    }));
 }

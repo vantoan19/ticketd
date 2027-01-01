@@ -244,7 +244,7 @@ pub use statuses::{
 mod search;
 pub use search::{
     ActiveTicket, Availability, BoardCardImage, PrerequisiteCounts, SourcePill, TicketFilter,
-    TicketOrder, TicketRow, TicketTagGroupFilter,
+    TicketOrder, TicketRow, TicketTagGroupFilter, TicketTypeCount, TicketTypeFilter,
 };
 mod sync_files;
 pub use sync_files::{MissingTarget, SyncKind, SyncPart, SyncPartKind, SyncRecord, SyncValue};
@@ -2280,8 +2280,8 @@ pub use ticket_change::{PlanTicketMove, SendBackOutcome, TicketChange};
 mod workflows;
 pub use workflows::{
     AppliedSetup, ChangeTicketsRequest, ChangedTickets, SetupAnswer, SetupChange, SetupPreview,
-    SetupRequest, SetupUndone, TicketType, TicketTypeRef, TypeEntries, UndoneTickets,
-    WorkflowCounts, WorkflowSetup,
+    SetupRequest, SetupUndone, TicketType, TicketTypeName, TicketTypeRef, TypeEntries,
+    UndoneTickets, WorkflowCounts, WorkflowSetup,
 };
 
 /// Isolated home directory for `perf-lab` builds (`TICKETD_PERF_HOME`), returning

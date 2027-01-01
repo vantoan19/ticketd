@@ -33,7 +33,8 @@ use crate::{Error, Status, Workspace};
 
 /// The version of the stored definition's shape. A later shape bumps it and
 /// converts older records when it reads them.
-const SCHEMA_VERSION: u32 = 2;
+const SCHEMA_VERSION: u32 = 3;
+const STATUS_SCHEMA_VERSION: u32 = 2;
 /// The shape of a definition that names no Project status and no newer trigger. It is
 /// still written as this one, so that an older ticketd keeps reading it.
 const FIRST_SCHEMA_VERSION: u32 = 1;
@@ -93,6 +94,9 @@ pub enum Trigger {
     ActivityCreated,
     /// A person or a command on this computer assigns an Agent to a ticket.
     AgentAssigned,
+    TicketTypeChanged {
+        to: Option<String>,
+    },
     Schedule {
         schedule: Schedule,
     },
@@ -145,11 +149,21 @@ pub enum Weekday {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Condition {
     /// The ticket's project is one of these project ids.
-    Project { any_of: Vec<String> },
+    Project {
+        any_of: Vec<String>,
+    },
     /// The ticket's source is one of these.
-    Source { any_of: Vec<String> },
+    Source {
+        any_of: Vec<String>,
+    },
+    TicketType {
+        any_of: Vec<String>,
+    },
     /// The ticket has, or does not have, this tag.
-    Tag { tag: String, has: bool },
+    Tag {
+        tag: String,
+        has: bool,
+    },
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -243,6 +257,9 @@ pub enum StepChange {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         project_status: Option<String>,
     },
+    SetTicketType {
+        ticket_type: String,
+    },
     PostUpdate {
         text: String,
     },
@@ -260,6 +277,10 @@ pub enum NotifyTarget {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Check {
+    TicketType {
+        ticket_type: Option<String>,
+        is: bool,
+    },
     Tag {
         tag: String,
         has: bool,
@@ -311,6 +332,10 @@ pub struct Automation {
     pub arrived_off: bool,
     /// Empty when it can be switched on. In the order the steps run.
     pub problems: Vec<AutomationProblem>,
+    /// Tombstones referenced by this definition, for names shown on its cards.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional = nullable))]
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub deleted_statuses: std::collections::BTreeMap<String, String>,
     /// Whether its runs act on a ticket. One started by a schedule or by hand has
     /// none: its conditions are kept but not asked, and it takes no ticket step.
     pub has_ticket: bool,
@@ -393,6 +418,7 @@ struct Existing {
     agents: HashSet<String>,
     /// Every Project status by id: its name, and whether it was deleted.
     statuses: HashMap<String, (String, bool)>,
+    ticket_types: HashMap<String, (String, bool)>,
 }
 
 impl Existing {
@@ -402,6 +428,26 @@ impl Existing {
             Some((_, false)) => None,
             Some((name, true)) => Some(format!("The status {name} was deleted")),
             None => Some("Needs a status that is on this computer".to_owned()),
+        }
+    }
+    fn deleted_statuses(
+        &self,
+        definition: &AutomationDefinition,
+    ) -> std::collections::BTreeMap<String, String> {
+        named_statuses(definition)
+            .into_iter()
+            .filter_map(|id| match self.statuses.get(id) {
+                Some((name, true)) => Some((id.to_owned(), name.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn type_gone(&self, id: &str) -> Option<String> {
+        match self.ticket_types.get(id) {
+            Some((_, false)) => None,
+            Some((name, true)) => Some(format!("The ticket type {name} was deleted")),
+            None => Some("Needs a ticket type that is on this computer".to_owned()),
         }
     }
 }
@@ -422,7 +468,9 @@ fn named_statuses(definition: &AutomationDefinition) -> Vec<&str> {
                 StepAction::If { checks, .. } => {
                     found.extend(checks.iter().filter_map(|check| match check {
                         Check::Status { project_status, .. } => project_status.as_deref(),
-                        Check::Tag { .. } | Check::Project { .. } => None,
+                        Check::Tag { .. } | Check::Project { .. } | Check::TicketType { .. } => {
+                            None
+                        }
                     }));
                 }
                 StepAction::RunAgent { .. }
@@ -451,6 +499,72 @@ fn named_statuses(definition: &AutomationDefinition) -> Vec<&str> {
     found
 }
 
+/// Includes incomplete type controls so their definitions still get schema 3.
+fn type_uses(definition: &AutomationDefinition) -> Vec<Option<&str>> {
+    fn collect<'a>(steps: &'a [Step], found: &mut Vec<Option<&'a str>>) {
+        for step in steps {
+            match &step.action {
+                StepAction::ChangeTicket {
+                    change: Some(StepChange::SetTicketType { ticket_type }),
+                    ..
+                } => found.push(Some(ticket_type)),
+                StepAction::If { checks, .. } => {
+                    for check in checks {
+                        if let Check::TicketType { ticket_type, .. } = check {
+                            found.push(ticket_type.as_deref());
+                        }
+                    }
+                }
+                _ => {}
+            }
+            for path in step.action.paths() {
+                collect(path, found);
+            }
+        }
+    }
+
+    let mut found = Vec::new();
+    if let Some(Trigger::TicketTypeChanged { to }) = &definition.trigger {
+        found.push(to.as_deref());
+    }
+    for condition in &definition.conditions {
+        if let Condition::TicketType { any_of } = condition {
+            if any_of.is_empty() {
+                found.push(None);
+            }
+            found.extend(any_of.iter().map(|id| Some(id.as_str())));
+        }
+    }
+    collect(&definition.steps, &mut found);
+    found
+}
+
+fn named_types(definition: &AutomationDefinition) -> impl Iterator<Item = &str> {
+    type_uses(definition)
+        .into_iter()
+        .flatten()
+        .filter(|id| !id.is_empty())
+}
+
+pub(crate) fn has_unavailable_type(
+    connection: &Connection,
+    definition: &AutomationDefinition,
+) -> Result<bool, Error> {
+    let mut types = named_types(definition).peekable();
+    if types.peek().is_none() {
+        return Ok(false);
+    }
+    let mut statement = connection.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM ticket_types WHERE id = ?1 AND trashed = 0)",
+    )?;
+    for id in types {
+        if !statement.query_row([id], |row| row.get::<_, bool>(0))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// What stops this definition from being switched on.
 fn problems(definition: &AutomationDefinition, existing: &Existing) -> Vec<AutomationProblem> {
     let mut found = Vec::new();
@@ -460,6 +574,7 @@ fn problems(definition: &AutomationDefinition, existing: &Existing) -> Vec<Autom
             Some("Needs a tag")
         }
         Some(Trigger::StatusChanged { to: None, .. }) => Some("Needs a status"),
+        Some(Trigger::TicketTypeChanged { to: None }) => Some("Needs a ticket type"),
         Some(Trigger::Schedule { schedule }) => match schedule {
             Schedule::EveryHours { hours: 0 } => Some("Needs a number of hours"),
             Schedule::Weekly { time, weekdays }
@@ -478,29 +593,44 @@ fn problems(definition: &AutomationDefinition, existing: &Existing) -> Vec<Autom
         Condition::Project { any_of } if any_of.is_empty() => Some("A condition needs a project"),
         Condition::Source { any_of } if any_of.is_empty() => Some("A condition needs a source"),
         Condition::Tag { tag, .. } if blank(tag) => Some("A condition needs a tag"),
-        Condition::Project { .. } | Condition::Source { .. } | Condition::Tag { .. } => None,
+        Condition::TicketType { any_of } if any_of.is_empty() => {
+            Some("A condition needs a ticket type")
+        }
+        Condition::Project { .. }
+        | Condition::Source { .. }
+        | Condition::Tag { .. }
+        | Condition::TicketType { .. } => None,
     };
     let has_ticket = definition.trigger.as_ref().is_none_or(Trigger::has_ticket);
     // Conditions are about a ticket. An Automation that starts without one keeps
     // them, for when its trigger changes back, and is not held up by them.
-    let trigger_needs = trigger_needs.map(str::to_owned).or_else(|| {
-        let Some(Trigger::StatusChanged {
-            to_project_status,
-            from_project_status,
-            ..
-        }) = &definition.trigger
-        else {
-            return None;
-        };
-        existing
-            .gone(to_project_status.as_ref())
-            .or_else(|| existing.gone(from_project_status.as_ref()))
-    });
+    let trigger_needs = trigger_needs
+        .map(str::to_owned)
+        .or_else(|| match &definition.trigger {
+            Some(Trigger::StatusChanged {
+                to_project_status,
+                from_project_status,
+                ..
+            }) => existing
+                .gone(to_project_status.as_ref())
+                .or_else(|| existing.gone(from_project_status.as_ref())),
+            Some(Trigger::TicketTypeChanged { to: Some(id) }) => existing.type_gone(id),
+            _ => None,
+        });
     let trigger_needs = trigger_needs.or_else(|| {
-        has_ticket
-            .then(|| definition.conditions.iter().find_map(condition_needs))
-            .flatten()
-            .map(str::to_owned)
+        if !has_ticket {
+            return None;
+        }
+        definition.conditions.iter().find_map(|condition| {
+            condition_needs(condition)
+                .map(str::to_owned)
+                .or_else(|| match condition {
+                    Condition::TicketType { any_of } => {
+                        any_of.iter().find_map(|id| existing.type_gone(id))
+                    }
+                    _ => None,
+                })
+        })
     });
     if let Some(message) = trigger_needs {
         found.push(AutomationProblem {
@@ -530,8 +660,15 @@ fn step_problems(
                 change: Some(StepChange::SetStatus { project_status, .. }),
                 ..
             } => existing.gone(project_status.as_ref()),
+            StepAction::ChangeTicket {
+                change: Some(StepChange::SetTicketType { ticket_type }),
+                ..
+            } => existing.type_gone(ticket_type),
             StepAction::If { checks, .. } => checks.iter().find_map(|check| match check {
                 Check::Status { project_status, .. } => existing.gone(project_status.as_ref()),
+                Check::TicketType { ticket_type, .. } => {
+                    ticket_type.as_ref().and_then(|id| existing.type_gone(id))
+                }
                 Check::Tag { .. } | Check::Project { .. } => None,
             }),
             StepAction::RunAgent { .. }
@@ -579,6 +716,9 @@ fn step_needs(
             None => Some("Needs a change"),
             Some(StepChange::AddTag { tag } | StepChange::RemoveTag { tag }) => tag_needed(tag),
             Some(StepChange::PostUpdate { text }) => blank(text).then_some("Needs text"),
+            Some(StepChange::SetTicketType { ticket_type }) => {
+                blank(ticket_type).then_some("Needs a ticket type")
+            }
             Some(StepChange::SetStatus { .. }) => None,
         },
         StepAction::Notify { text, .. } => blank(text).then_some("Needs a message"),
@@ -592,7 +732,10 @@ fn step_needs(
                 Check::Project {
                     project_id: None, ..
                 } => Some("Needs a project"),
-                Check::Status { .. } | Check::Project { .. } => None,
+                Check::TicketType {
+                    ticket_type: None, ..
+                } => Some("Needs a ticket type"),
+                Check::Status { .. } | Check::Project { .. } | Check::TicketType { .. } => None,
             })
         }
     }
@@ -702,8 +845,10 @@ fn encode(definition: &AutomationDefinition) -> Result<String, Error> {
     let newer = definition.trigger == Some(Trigger::AgentAssigned)
         || !named_statuses(definition).is_empty();
     serde_json::to_string(&Stored {
-        schema_version: if newer {
+        schema_version: if !type_uses(definition).is_empty() {
             SCHEMA_VERSION
+        } else if newer {
+            STATUS_SCHEMA_VERSION
         } else {
             FIRST_SCHEMA_VERSION
         },
@@ -715,13 +860,14 @@ fn encode(definition: &AutomationDefinition) -> Result<String, Error> {
 }
 
 pub(crate) fn decode(name: String, stored: &str) -> Result<AutomationDefinition, Error> {
-    let stored: Stored = serde_json::from_str(stored)
-        .map_err(|error| Error::InvalidAutomation(error.to_string()))?;
-    if stored.schema_version > SCHEMA_VERSION {
+    let invalid = |error: serde_json::Error| Error::InvalidAutomation(error.to_string());
+    let version: StoredVersion = serde_json::from_str(stored).map_err(invalid)?;
+    if version.schema_version > SCHEMA_VERSION {
         return Err(Error::InvalidAutomation(format!(
             "'{name}' was made by a newer ticketd"
         )));
     }
+    let stored: Stored = serde_json::from_str(stored).map_err(invalid)?;
     Ok(AutomationDefinition {
         name,
         trigger: stored.trigger,
@@ -739,7 +885,31 @@ fn existing(connection: &Connection) -> Result<Existing, Error> {
         .prepare_cached("SELECT id, name, trashed FROM project_statuses")?
         .query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?
         .collect::<Result<_, _>>()?;
-    Ok(Existing { agents, statuses })
+    let ticket_types = connection
+        .prepare_cached("SELECT id, name, trashed FROM ticket_types")?
+        .query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?
+        .collect::<Result<_, _>>()?;
+    Ok(Existing {
+        agents,
+        statuses,
+        ticket_types,
+    })
+}
+
+/// Enabled definitions that will pause when any of these types is removed.
+pub(crate) fn enabled_using_types(
+    connection: &Connection,
+    removed: &HashSet<&str>,
+) -> Result<Vec<(String, AutomationDefinition)>, Error> {
+    if removed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut paused = load_definitions(connection, true, None)?
+        .into_iter()
+        .filter(|(_, definition)| named_types(definition).any(|id| removed.contains(id)))
+        .collect::<Vec<_>>();
+    paused.sort_by(|(a, _), (b, _)| a.cmp(b));
+    Ok(paused)
 }
 
 /// The ids of the Automations that are on here and name this Project status.
@@ -786,7 +956,7 @@ fn fenced_definition(body: &str) -> Option<&str> {
 /// Whether the text of a sync file holds a definition that an older ticketd cannot read.
 pub(crate) fn has_newer_shape(body: &str) -> bool {
     fenced_definition(body)
-        .and_then(|json| serde_json::from_str::<Stored>(json).ok())
+        .and_then(|json| serde_json::from_str::<StoredVersion>(json).ok())
         .is_some_and(|stored| stored.schema_version > FIRST_SCHEMA_VERSION)
 }
 
@@ -862,6 +1032,7 @@ pub(crate) fn load(connection: &Connection, id: Option<&str>) -> Result<Vec<Auto
             Ok(Automation {
                 id,
                 problems: problems(&definition, &existing),
+                deleted_statuses: existing.deleted_statuses(&definition),
                 has_ticket: definition.trigger.as_ref().is_none_or(Trigger::has_ticket),
                 enabled,
                 // A by-hand Automation is never on, here or anywhere.
@@ -914,6 +1085,26 @@ pub(crate) fn from_file_body(body: &str) -> Result<String, Error> {
         ));
     }
     encode(&definition)
+}
+
+/// A type-aware Automation arriving before its definitions waits like a typed ticket.
+pub(crate) fn missing_type_definition(
+    connection: &Connection,
+    body: &str,
+) -> Result<Option<String>, Error> {
+    if !requires_workflow_format(body) {
+        return Ok(None);
+    }
+    let stored = from_file_body(body)?;
+    let definition = decode(String::new(), &stored)?;
+    let mut exists =
+        connection.prepare_cached("SELECT EXISTS(SELECT 1 FROM ticket_types WHERE id = ?1)")?;
+    for id in named_types(&definition) {
+        if !exists.query_row([id], |row| row.get::<_, bool>(0))? {
+            return Ok(Some(id.to_owned()));
+        }
+    }
+    Ok(None)
 }
 
 /// Before Workspace sync replaces an Automation's definition with `stored`: a
@@ -1207,6 +1398,7 @@ impl Workspace {
             return Ok(Automation {
                 id: id.to_owned(),
                 problems: before_problems,
+                deleted_statuses: existing.deleted_statuses(&before_definition),
                 has_ticket,
                 enabled,
                 arrived_off,
@@ -1247,6 +1439,7 @@ impl Workspace {
         Ok(Automation {
             id: id.to_owned(),
             problems: new_problems,
+            deleted_statuses: existing.deleted_statuses(&definition),
             has_ticket,
             enabled: final_enabled,
             arrived_off,

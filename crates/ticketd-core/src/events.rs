@@ -285,8 +285,8 @@ pub(crate) fn fold_into_creation(connection: &Connection, since: i64) -> Result<
     connection
         .prepare_cached(&format!(
             "UPDATE workspace_events SET current = (
-                 SELECT json_patch(json_patch({created}, CASE WHEN chosen_type IS NULL THEN '{{}}'
-                     ELSE json_object('ticket_type', chosen_type) END),
+                 SELECT json_patch(json_patch({created}, CASE WHEN type_id IS NULL THEN '{{}}'
+                     ELSE json_object('ticket_type', type_id) END),
                      CASE WHEN chosen_type IS NOT NULL AND assigned_agent_id IS NOT NULL
                      THEN json_object('assigned_agent', assigned_agent_id) ELSE '{{}}' END)
                    FROM tickets WHERE tickets.id = ticket_id)

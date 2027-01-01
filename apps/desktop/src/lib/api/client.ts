@@ -392,6 +392,10 @@ export type TicketTagGroupFilter = {
   tag_ids: string[];
   include_empty: boolean;
 };
+export type TicketTypeFilter = {
+  ids: string[];
+  include_empty: boolean;
+};
 export type FindFilter = {
   query: string;
   project: string | null;
@@ -407,6 +411,7 @@ export type FindFilter = {
   tags: string[];
   tag_ids?: string[];
   tag_groups?: TicketTagGroupFilter[];
+  ticket_types?: TicketTypeFilter;
   availability: string | null;
   family: string | null;
   /** Only tickets a provider owns, or only local ones; null for all. */
@@ -416,7 +421,7 @@ export type FindFilter = {
   /** The order within `order`; unset is newest first. */
   sort?: TicketSort;
   /** "Workflow" pages through In progress, In review, Todo, Done, Canceled, Duplicate. */
-  order?: "Newest" | "Workflow";
+  order?: "Newest" | "Workflow" | "Type";
   limit: number;
   offset: number;
 };
@@ -440,6 +445,14 @@ export const statusCountsSchema = lazySchema(() =>
     project_statuses: g.record(g.string(), g.number()).optional(),
     unmapped_statuses: kindCountsSchema.optional(),
     layout: boardStatusLayoutSchema.optional(),
+    ticket_types: g
+      .array(
+        g.object({
+          ticket_type: ticketTypeRefSchema.nullable(),
+          count: g.number().int().nonnegative(),
+        }),
+      )
+      .optional(),
     ...kindCountsSchema.shape,
     /** Every ticket of the result, summed by the core. */
     total: g.number().int().nonnegative(),

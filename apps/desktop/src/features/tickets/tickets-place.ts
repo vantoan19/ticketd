@@ -1,5 +1,5 @@
 import type { FieldChoice } from "./field-views";
-import type { TicketTagGroupFilter } from "@/lib/api/client";
+import type { TicketTagGroupFilter, TicketTypeFilter } from "@/lib/api/client";
 
 /**
  * What a ticket scope (All tickets, Ready, In progress, a Project, Trash)
@@ -14,6 +14,7 @@ export interface TicketsPlace {
     availability: string;
     tags: string;
     tagGroups: TicketTagGroupFilter[];
+    typeFilter?: TicketTypeFilter | undefined;
     family: string;
     source: string;
     fieldChoices?: FieldChoice[];

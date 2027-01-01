@@ -2,4 +2,4 @@
 import type { Schedule } from "./Schedule";
 import type { Status } from "./Status";
 
-export type Trigger = { "kind": "ticket_created" } | { "kind": "ticket_updated" } | { "kind": "status_changed", to: Status | null, from: Status | null, to_project_status?: string, from_project_status?: string, } | { "kind": "tag_added", tag: string, } | { "kind": "tag_removed", tag: string, } | { "kind": "activity_created" } | { "kind": "agent_assigned" } | { "kind": "schedule", schedule: Schedule, } | { "kind": "by_hand" };
+export type Trigger = { "kind": "ticket_created" } | { "kind": "ticket_updated" } | { "kind": "status_changed", to: Status | null, from: Status | null, to_project_status?: string, from_project_status?: string, } | { "kind": "tag_added", tag: string, } | { "kind": "tag_removed", tag: string, } | { "kind": "activity_created" } | { "kind": "agent_assigned" } | { "kind": "ticket_type_changed", to: string | null, } | { "kind": "schedule", schedule: Schedule, } | { "kind": "by_hand" };

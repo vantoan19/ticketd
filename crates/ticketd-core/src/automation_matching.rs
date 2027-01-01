@@ -13,6 +13,7 @@ pub(crate) const LOCAL_SOURCE: &str = "local";
 /// What the conditions test, read from the ticket as it is when the event is matched.
 pub(crate) struct TicketFacts {
     pub project_id: Option<String>,
+    pub ticket_type: Option<String>,
     /// The provider that owns the ticket ("github"), or `LOCAL_SOURCE`.
     pub source: String,
     pub tags: Vec<String>,
@@ -21,7 +22,9 @@ pub(crate) struct TicketFacts {
 pub(crate) fn event_kind(trigger: Option<&Trigger>) -> Option<WorkspaceEventType> {
     match trigger? {
         Trigger::TicketCreated => Some(WorkspaceEventType::TicketCreated),
-        Trigger::TicketUpdated => Some(WorkspaceEventType::TicketUpdated),
+        Trigger::TicketUpdated | Trigger::TicketTypeChanged { .. } => {
+            Some(WorkspaceEventType::TicketUpdated)
+        }
         Trigger::StatusChanged { .. } => Some(WorkspaceEventType::TicketStatusChanged),
         Trigger::TagAdded { .. } => Some(WorkspaceEventType::TicketTagAdded),
         Trigger::TagRemoved { .. } => Some(WorkspaceEventType::TicketTagRemoved),
@@ -89,6 +92,12 @@ pub(crate) fn matches_trigger(trigger: Option<&Trigger>, event: &WorkspaceEvent)
                     }),
                 }
         }
+        Some(Trigger::TicketTypeChanged { to }) => {
+            was("ticket_type") != now("ticket_type")
+                && to
+                    .as_deref()
+                    .is_some_and(|id| now("ticket_type").and_then(Value::as_str) == Some(id))
+        }
         // Clearing the Agent assigns none.
         Some(Trigger::AgentAssigned) => now("assigned_agent").is_some_and(|agent| !agent.is_null()),
         Some(Trigger::TagAdded { tag }) => now("tag").and_then(Value::as_str) == Some(tag.as_str()),
@@ -106,6 +115,10 @@ impl TicketFacts {
                 .project_id
                 .as_ref()
                 .is_some_and(|project| any_of.contains(project)),
+            Condition::TicketType { any_of } => self
+                .ticket_type
+                .as_ref()
+                .is_some_and(|id| any_of.contains(id)),
             Condition::Source { any_of } => any_of.contains(&self.source),
             Condition::Tag { tag, has } => self.tags.contains(tag) == *has,
         })

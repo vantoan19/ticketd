@@ -21,6 +21,7 @@ export const failureCodes = [
   "cycle",
   "conflict",
   "ticket_type",
+  "invalid_ticket_field",
   "invalid_project_remote",
   "project_remote_taken",
   "project_archived",

@@ -266,6 +266,7 @@ impl Error {
     pub fn bridge_code(&self) -> &'static str {
         match self {
             Self::TicketType(_) => "ticket_type",
+            Self::TicketField(_) => "invalid_ticket_field",
             Self::BatchOperation { .. } => "batch_operation",
             Self::DependencyReviewChanged
             | Self::SyncReviewChanged
