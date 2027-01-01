@@ -218,5 +218,8 @@ export function stopsWords({ from, would_stop }: HandoverState) {
         ].filter((part) => typeof part === "string"),
       )
     : "";
-  return `Stops ${nameOf(from)}${also ? `, ${also}` : ""} first. Its edits stay.`;
+  const advice = would_stop?.advice
+    ? ` Withdraws ${counted(would_stop.advice, "unanswered Advice question")}.`
+    : "";
+  return `Stops ${nameOf(from)}${also ? `, ${also}` : ""} first.${advice} Edits and changes already made in outside services stay.`;
 }
