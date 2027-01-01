@@ -738,16 +738,21 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
       localFilePreviewSchema.parse(
         await call("chat_preview_local_file", { chatId: id, path }),
       ),
+    openRecording: async (chatId, recordingId) =>
+      z
+        .string()
+        .regex(/^http:\/\/127\.0\.0\.1:[0-9]{1,5}\/recording\/[a-f0-9]{32}$/)
+        .parse(await call("chat_open_recording", { chatId, recordingId })),
+    closeRecording: (recordingId) =>
+      run("chat_close_recording", { recordingId }),
     refreshFile: async (chatId, refreshId, before) =>
-      localFilePreviewSchema
-        .nullable()
-        .parse(
-          await call("chat_refresh_file", {
-            chatId,
-            refreshId,
-            ...(before !== undefined && { before }),
-          }),
-        ),
+      localFilePreviewSchema.nullable().parse(
+        await call("chat_refresh_file", {
+          chatId,
+          refreshId,
+          ...(before !== undefined && { before }),
+        }),
+      ),
     fileDiff: async (id, path, toolId) =>
       chatFileDiffSchema.parse(
         await call("chat_file_diff", {

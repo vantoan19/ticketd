@@ -52,7 +52,7 @@ import { ImageStage } from "@/features/attachments/ImageStage";
 import { PdfStage, type StageKeys } from "@/features/attachments/PdfStage";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
 import { useHistoricalPreview } from "@/features/attachments/use-historical-preview";
-import { PreviewStage } from "@/features/attachments/PreviewStage";
+import { Media, PreviewStage } from "@/features/attachments/PreviewStage";
 import { StaticHtmlStage } from "@/features/attachments/StaticHtmlStage";
 import { SvgStage } from "@/features/attachments/SvgStage";
 import { TextStage } from "@/features/attachments/TextStage";
@@ -968,6 +968,15 @@ function WorkingFileStage({
     source: boolean;
   }>();
   const [openFailure, setOpenFailure] = useState<FailureDescription>();
+  const canOpenExternally = file !== undefined && (!current || scoped);
+  const openExternally = () => {
+    setOpenFailure(undefined);
+    void client
+      .openFile(chatId, path)
+      .catch((error: unknown) =>
+        setOpenFailure(describeFailure(error, `open “${title}”`)),
+      );
+  };
   const page = useRef<HTMLDivElement>(null);
   const retainViewFocus = useRef(false);
   const selectedView = useCallback((button: HTMLButtonElement | null) => {
@@ -1041,10 +1050,14 @@ function WorkingFileStage({
                 : ""}
             </Button>
           )}
-          {(file?.size !== undefined || file?.kind === "log") && (
+          {(file?.size !== undefined ||
+            file?.kind === "log" ||
+            file?.kind === "recording") && (
             <span className="chat-fine">
               {formatSize(
-                file.kind === "log" ? file.total_bytes : (file.size ?? 0),
+                file.kind === "log" || file.kind === "recording"
+                  ? file.total_bytes
+                  : (file.size ?? 0),
               )}
               {file.modified_ms !== undefined && (
                 <>
@@ -1066,15 +1079,8 @@ function WorkingFileStage({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem
-                disabled={!file || Boolean(current && !scoped)}
-                onSelect={() => {
-                  setOpenFailure(undefined);
-                  void client
-                    .openFile(chatId, path)
-                    .catch((error: unknown) =>
-                      setOpenFailure(describeFailure(error, `open “${title}”`)),
-                    );
-                }}
+                disabled={!canOpenExternally}
+                onSelect={openExternally}
               >
                 <ArrowUpRight aria-hidden />
                 Open externally
@@ -1175,6 +1181,15 @@ function WorkingFileStage({
           retry={retry}
           attempt={attempt}
         />
+      ) : result.value.kind === "recording" ? (
+        <WorkingRecordingStage
+          key={result.value.recording_id}
+          title={title}
+          chatId={chatId}
+          recording={result.value}
+          active={active}
+          openExternally={canOpenExternally ? openExternally : undefined}
+        />
       ) : result.value.kind === "text" && markdown && !source ? (
         <div
           ref={page}
@@ -1225,6 +1240,93 @@ function WorkingFileStage({
         />
       )}
     </InsetStage>
+  );
+}
+
+function WorkingRecordingStage({
+  title,
+  chatId,
+  recording,
+  active,
+  openExternally,
+}: {
+  title: string;
+  chatId: string;
+  recording: Extract<LocalFilePreview, { kind: "recording" }>;
+  active: boolean;
+  openExternally: (() => void) | undefined;
+}) {
+  const client = useChatClient();
+  const id = recording.recording_id;
+  const [url, setUrl] = useState<string>();
+  const [failure, setFailure] = useState<string>();
+  const release = useCallback(() => {
+    void client.closeRecording(id).catch(() => {});
+  }, [client, id]);
+  useEffect(() => {
+    let mounted = true;
+    let opened = false;
+    // Strict Mode rehearses the effect before the one-time receipt is consumed.
+    queueMicrotask(() => {
+      if (!mounted) return;
+      opened = true;
+      void client.openRecording(chatId, id).then(
+        (source) => {
+          if (mounted) setUrl(source);
+        },
+        () => {
+          if (mounted)
+            setFailure(
+              "The recording could not be opened. Open the file again to retry.",
+            );
+        },
+      );
+    });
+    return () => {
+      mounted = false;
+      if (opened) release();
+    };
+  }, [client, chatId, id, release]);
+  if (failure)
+    return (
+      <EmptyState
+        anchor="center"
+        icon={<File aria-hidden />}
+        title="Couldn’t play the recording"
+        description={failure}
+        action={
+          openExternally && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={openExternally}
+            >
+              Open externally
+            </Button>
+          )
+        }
+      />
+    );
+  if (!url) return <PreviewLoading />;
+  return (
+    <div className="attachment-preview-stage" role="region" aria-label={title}>
+      <div className="attachment-preview-canvas">
+        <Media
+          name={title}
+          mime={recording.media_type}
+          url={url}
+          crossOrigin="anonymous"
+          active={active}
+          onError={() => {
+            release();
+            setFailure(
+              "This recording may use a codec the desktop viewer cannot play.",
+            );
+          }}
+        />
+      </div>
+    </div>
   );
 }
 

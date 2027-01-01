@@ -559,7 +559,7 @@ fn connection_permit(
     Arc::clone(shared).try_acquire_owned().ok()
 }
 
-async fn read_head(stream: &mut TcpStream) -> io::Result<Option<Vec<u8>>> {
+pub(crate) async fn read_head(stream: &mut TcpStream) -> io::Result<Option<Vec<u8>>> {
     let mut head = Vec::new();
     let mut chunk = [0u8; 1024];
     while head.len() < MAX_HEADER_BYTES {
@@ -1083,7 +1083,7 @@ fn authorize_artifact_attempt<W: std::ops::Deref<Target = Workspace>>(
     ))
 }
 
-fn parent_origin(webview: &tauri::WebviewWindow) -> Result<String, BridgeFailure> {
+pub(crate) fn parent_origin(webview: &tauri::WebviewWindow) -> Result<String, BridgeFailure> {
     let failure = || BridgeFailure::plain("Could not locate the desktop viewer.");
     let url = webview.url().map_err(|_| failure())?;
     match url.scheme() {

@@ -1,18 +1,32 @@
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use ticketd_core::{
-    Chat, ChatFilePreviewReceipt, ChatFileRefreshError, ChatLocalFilePreview,
+    Chat, ChatFilePreviewReceipt, ChatFileRefreshError, ChatLocalFilePreview, ChatRecording,
     ClickedChatFileConsent, RefreshableChatFilePreview, preview_clicked_chat_file_with_refresh,
     preview_local_chat_file_with_refresh,
 };
 use uuid::Uuid;
+
+use crate::chat_recording::RecordingListener;
 
 use super::{
     ChatFailure, Chats, Outcome, RESTORING_WORKSPACE, failed, local_file_failure, lock, stale,
 };
 
 const MAX_FILE_PREVIEWS: usize = 128;
+const MAX_RECORDINGS: usize = 32;
+const RECORDING_OPEN_TIMEOUT: Duration = Duration::from_secs(30);
+
+pub(super) struct RecordingPreview {
+    id: Uuid,
+    chat_id: String,
+    folder: String,
+    opened: Instant,
+    source: Option<ChatRecording>,
+    listener: Option<RecordingListener>,
+}
 
 #[derive(Clone)]
 pub(super) struct FilePreviewReceipt {
@@ -29,6 +43,8 @@ pub struct ChatFilePreview {
     preview: ChatLocalFilePreview,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     refresh: Option<RefreshFields>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recording_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -63,7 +79,7 @@ impl Chats {
         &self,
         chat: &Chat,
         generation: u64,
-        (preview, source): RefreshableChatFilePreview,
+        (preview, source, recording): RefreshableChatFilePreview,
     ) -> Outcome<ChatFilePreview> {
         let mut restore = lock(&self.restore_state);
         if restore.replacing || restore.generation != generation {
@@ -88,7 +104,72 @@ impl Chats {
                 modified_ms,
             })
         });
-        Ok(ChatFilePreview { preview, refresh })
+        let recording_id = if let Some(recording) = recording {
+            restore.recordings.retain(|entry| {
+                entry.listener.is_some() || entry.opened.elapsed() < RECORDING_OPEN_TIMEOUT
+            });
+            if restore.recordings.len() == MAX_RECORDINGS {
+                return Err(failed(
+                    "Close a recording tab before opening another recording.",
+                ));
+            }
+            let id = Uuid::new_v4();
+            restore.recordings.push(RecordingPreview {
+                id,
+                chat_id: chat.id.clone(),
+                folder: chat.execution_folder.clone(),
+                opened: Instant::now(),
+                source: Some(recording),
+                listener: None,
+            });
+            Some(id.simple().to_string())
+        } else {
+            None
+        };
+        Ok(ChatFilePreview {
+            preview,
+            refresh,
+            recording_id,
+        })
+    }
+
+    pub fn open_recording(
+        &self,
+        chat_id: &str,
+        recording_id: &str,
+        origin: String,
+    ) -> Outcome<String> {
+        let expired = || stale("This recording preview expired. Open the file again.");
+        let id = Uuid::parse_str(recording_id).map_err(|_| expired())?;
+        let generation = lock(&self.restore_state).generation;
+        let chat = self.preview_chat(chat_id, generation)?;
+        let mut restore = lock(&self.restore_state);
+        if restore.replacing || restore.generation != generation {
+            return Err(failed(RESTORING_WORKSPACE));
+        }
+        let entry = restore
+            .recordings
+            .iter_mut()
+            .find(|entry| {
+                entry.id == id
+                    && entry.chat_id == chat_id
+                    && entry.folder == chat.execution_folder
+                    && entry.opened.elapsed() < RECORDING_OPEN_TIMEOUT
+            })
+            .ok_or_else(expired)?;
+        let source = entry.source.take().ok_or_else(expired)?;
+        let (url, listener) = RecordingListener::start(source, origin)
+            .map_err(|_| failed("Could not start the recording player."))?;
+        entry.listener = Some(listener);
+        Ok(url)
+    }
+
+    pub fn close_recording(&self, recording_id: &str) {
+        if let Ok(id) = Uuid::parse_str(recording_id) {
+            lock(&self.restore_state)
+                .recordings
+                .retain(|entry| entry.id != id);
+        }
     }
 
     pub fn preview_local_file(&self, chat_id: &str, path: &str) -> Outcome<ChatFilePreview> {
@@ -198,9 +279,10 @@ impl Chats {
             Ok(Some((preview, _))) if before.is_some() => Ok(Some(ChatFilePreview {
                 preview,
                 refresh: None,
+                recording_id: None,
             })),
             Ok(Some((preview, receipt))) => self
-                .keep_file_preview(&chat, generation, (preview, Some(receipt)))
+                .keep_file_preview(&chat, generation, (preview, Some(receipt), None))
                 .map(Some),
             Ok(None) => Ok(None),
             Err(error) => {

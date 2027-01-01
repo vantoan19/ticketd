@@ -143,7 +143,7 @@ impl ChatFailure {
     }
 }
 
-fn failed(message: impl Into<String>) -> ChatFailure {
+pub(super) fn failed(message: impl Into<String>) -> ChatFailure {
     ChatFailure {
         code: "failed",
         message: message.into(),
@@ -2071,6 +2071,7 @@ struct RestoreState {
     replacing: bool,
     generation: u64,
     file_previews: VecDeque<file_previews::FilePreviewReceipt>,
+    recordings: Vec<file_previews::RecordingPreview>,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -2637,6 +2638,7 @@ impl Chats {
                 let mut restore = lock(&chats.restore_state);
                 restore.generation += 1;
                 restore.file_previews.clear();
+                restore.recordings.clear();
             }
             let restored = tokio::task::spawn_blocking(move || replace(backup))
                 .await

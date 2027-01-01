@@ -80,7 +80,8 @@ mod tests {
         let head = "before\n".repeat(1024);
         let tail = "INFO synthetic import page completed ✓\r\n".repeat(131_072);
         std::fs::write(&path, format!("{head}{tail}after\n")).unwrap();
-        let (preview, receipt) = preview_local_chat_file_with_refresh(dir.path(), &path).unwrap();
+        let (preview, receipt, _) =
+            preview_local_chat_file_with_refresh(dir.path(), &path).unwrap();
         let ChatLocalFilePreview::Log { page } = preview else {
             panic!("expected a paged log");
         };

@@ -8,12 +8,16 @@ use sha2::{Digest, Sha256};
 use crate::Error;
 
 use super::{
-    ChatLocalFilePreview, ChatLogPage, OpenedLocalFile, ScopedPath, local_preview_limit,
-    local_unreadable, log_page, open_local, preview_local_bytes,
+    ChatLocalFilePreview, ChatLogPage, ChatRecording, OpenedLocalFile, ScopedPath,
+    local_preview_limit, local_unreadable, log_page, open_local, preview_local_bytes,
 };
 
 /// A checked local preview and its optional in-memory authority to reread the source.
-pub type RefreshableChatFilePreview = (ChatLocalFilePreview, Option<ChatFilePreviewReceipt>);
+pub type RefreshableChatFilePreview = (
+    ChatLocalFilePreview,
+    Option<ChatFilePreviewReceipt>,
+    Option<ChatRecording>,
+);
 
 /// Identifies the opened file and its revision without keeping open handles.
 #[derive(Clone, Debug)]
@@ -200,6 +204,16 @@ pub(super) fn preview_with_refresh(
     opened: OpenedLocalFile,
     refreshable: bool,
 ) -> Result<RefreshableChatFilePreview, Error> {
+    if ChatRecording::recognizes(path) {
+        return Ok(match ChatRecording::probe(&opened)? {
+            Some(recording) => (recording.preview(), None, Some(recording)),
+            None => (
+                local_unreadable("This recording format could not be recognized."),
+                None,
+                None,
+            ),
+        });
+    }
     let receipt = refreshable
         .then(|| ChatFilePreviewReceipt::capture(scope, path, &opened).ok())
         .flatten();
@@ -207,12 +221,16 @@ pub(super) fn preview_with_refresh(
         let receipt = receipt.filter(|receipt| {
             FileRevision::read(&opened.file).is_ok_and(|revision| revision == receipt.revision)
         });
-        return Ok((ChatLocalFilePreview::Log { page }, receipt));
+        return Ok((ChatLocalFilePreview::Log { page }, receipt, None));
     }
     let Some(bytes) = opened.read_bounded(local_preview_limit(path))? else {
-        return Ok((local_unreadable("This file is too large to preview."), None));
+        return Ok((
+            local_unreadable("This file is too large to preview."),
+            None,
+            None,
+        ));
     };
     let receipt =
         receipt.and_then(|mut receipt| receipt.finish(&opened.file, &bytes).then_some(receipt));
-    Ok((preview_local_bytes(path, bytes), receipt))
+    Ok((preview_local_bytes(path, bytes), receipt, None))
 }

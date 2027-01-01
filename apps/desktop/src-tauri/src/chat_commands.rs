@@ -1318,6 +1318,23 @@ pub fn chat_refresh_file(
     }
 }
 
+#[tauri::command]
+pub fn chat_open_recording(
+    window: tauri::WebviewWindow,
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    recording_id: String,
+) -> Outcome<String> {
+    let origin = crate::html_preview::parent_origin(&window)
+        .map_err(|_| crate::chats::failed("Could not locate the recording player."))?;
+    bridge.chats.open_recording(&chat_id, &recording_id, origin)
+}
+
+#[tauri::command]
+pub fn chat_close_recording(bridge: State<'_, ChatBridge>, recording_id: String) {
+    bridge.chats.close_recording(&recording_id);
+}
+
 /// Opens a file in the Chat's folder (a step's file, or one a turn changed) in the
 /// system's default app for its type, as attachments open. A program or script is
 /// shown in the file manager instead of being run. Fails as `gone` when the
@@ -2226,6 +2243,8 @@ command_family![
     chat_preview_local_file: blocking,
     chat_preview_clicked_file: blocking,
     chat_refresh_file: blocking,
+    chat_open_recording: blocking,
+    chat_close_recording,
     chat_file_diff: blocking,
     chat_turn_changes: blocking,
     ticket_commit_changes: blocking,

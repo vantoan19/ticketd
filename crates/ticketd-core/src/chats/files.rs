@@ -14,8 +14,10 @@ use super::invalid;
 mod comparison;
 pub use comparison::{ChatGitComparison, GitChanges, GitComparisonScope};
 mod log_page;
+mod recording;
 mod refresh;
 pub use log_page::ChatLogPage;
+pub use recording::ChatRecording;
 pub use refresh::{
     ChatFilePreviewReceipt, ChatFileRefreshError, RefreshableChatFilePreview,
     preview_local_chat_file_with_refresh,
@@ -716,6 +718,10 @@ pub(super) fn read_in_folder(folder: &Path, path: &Path, limit: u64) -> Result<V
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ChatLocalFilePreview {
+    Recording {
+        media_type: &'static str,
+        total_bytes: u64,
+    },
     Text {
         text: String,
     },
@@ -869,6 +875,12 @@ impl Workspace {
 }
 
 fn preview_local_file(path: &Path, file: &OpenedLocalFile) -> Result<ChatLocalFilePreview, Error> {
+    if ChatRecording::recognizes(path) {
+        return Ok(ChatRecording::probe(file)?.map_or_else(
+            || local_unreadable("This recording format could not be recognized."),
+            |recording| recording.preview(),
+        ));
+    }
     if let Some(page) = log_page::preview(path, file)? {
         return Ok(ChatLocalFilePreview::Log { page });
     }
@@ -976,7 +988,10 @@ pub fn preview_clicked_chat_file(
     path: &Path,
     consent: impl FnMut(ClickedChatFileConsent<'_>) -> bool,
 ) -> Result<Option<ChatLocalFilePreview>, Error> {
-    Ok(preview_clicked_chat_file_with_refresh(folder, path, consent)?.map(|(preview, _)| preview))
+    Ok(
+        preview_clicked_chat_file_with_refresh(folder, path, consent)?
+            .map(|(preview, _, _)| preview),
+    )
 }
 
 pub fn preview_clicked_chat_file_with_refresh(

@@ -24,6 +24,7 @@ mod chat_clipboard;
 mod chat_commands;
 mod chat_drop;
 mod chat_git;
+mod chat_recording;
 mod chat_reports;
 mod chat_ticketd;
 mod chat_view;
