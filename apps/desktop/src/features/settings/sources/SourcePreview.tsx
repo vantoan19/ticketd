@@ -1,12 +1,16 @@
 import { Button } from "@/components/ui/button";
 import { StatusLabel } from "@/components/ui/status-label";
 import { SourceLink } from "@/features/tickets/SourceLink";
+import {
+  capitalize,
+  itemNames,
+} from "@/features/settings/plugins/plugin-folder-words";
 import type { DiscoveryPreview } from "@/lib/api/sources";
 import "./sources.css";
 
 export function SourcePreview({
   preview,
-  items = { one: "issue", many: "issues" },
+  items = itemNames(),
   discoveryNote,
   refresh,
   busy,
@@ -55,9 +59,7 @@ export function SourcePreview({
           <table className="source-table">
             <thead>
               <tr>
-                <th scope="col">
-                  {items.one.charAt(0).toUpperCase() + items.one.slice(1)}
-                </th>
+                <th scope="col">{capitalize(items.one)}</th>
                 <th scope="col">Title</th>
                 <th scope="col">In ticketd</th>
               </tr>
