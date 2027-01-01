@@ -611,7 +611,7 @@ fn refused(why: &str) -> Error {
 }
 
 /// The list after an edit must be read as well as before it.
-fn check(before: &str, after: &str) -> Result<(), Error> {
+pub(super) fn check(before: &str, after: &str) -> Result<(), Error> {
     if after.len() as u64 > MANIFEST_BYTES {
         return Err(refused("the list of screens would be larger than 256 KiB"));
     }

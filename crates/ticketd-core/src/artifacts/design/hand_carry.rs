@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{
     ARTIFACT_DESIGN_MEMBER, CombineChoice, CombineSide, DesignEdit, DesignPosition, DesignThing,
     controls::find_property,
-    draft::{apply_one, position_of, string, value},
+    draft::{apply_one, check, position_of, string, value},
     hand_words::{Pages, changed},
     list,
     words::{address_of, find_words, words_at},
@@ -147,7 +147,12 @@ impl Onto<'_> {
         };
         let bytes = match self.pages.get(file) {
             Some(bytes) => bytes.clone(),
-            None => self.workspace.page_bytes(member)?,
+            // Too large, or its File was removed: as good as gone.
+            None => match self.workspace.page_bytes(member) {
+                Ok(bytes) => bytes,
+                Err(Error::Artifact(_)) => return Ok(None),
+                Err(error) => return Err(error),
+            },
         };
         Ok(Some((member, bytes)))
     }
@@ -427,16 +432,67 @@ impl Onto<'_> {
         })
     }
 
-    /// Makes a kept edit, so that the next one finds what it left.
+    /// Makes a kept edit, so that the next one finds what it left. Nothing changes
+    /// when it cannot be made.
     fn make(&mut self, edit: &DesignEdit) -> Result<(), Error> {
-        self.list = apply_one(&self.list, edit)?;
+        let list = apply_one(&self.list, edit)?;
+        check(&self.list, &list)?;
         if let DesignEdit::Text { file, .. } | DesignEdit::Value { file, .. } = edit
             && let Some((_, page)) = self.page(file)?
-            && let Ok(page) = changed(&page, edit)
         {
+            let page = changed(&page, edit)?;
             self.pages.insert(file.clone(), page);
         }
+        self.list = list;
         Ok(())
+    }
+
+    /// An edit the newer version leaves no room for: only theirs can be taken.
+    fn no_room(&self, edit: &DesignEdit) -> Outcome {
+        let thing = |keys: &[&str], id: &str, field: &str| {
+            entry(&self.list, keys, id)
+                .and_then(|now| string(&now, field))
+                .unwrap_or_default()
+        };
+        let section = |id: &str| thing(&["sections"], id, "title");
+        let note = |id: &str| thing(&["notes"], id, "text");
+        let (subject, id, yours, theirs) = match edit {
+            DesignEdit::Move { id, .. } => ("screen", id.clone(), "Moved", String::new()),
+            DesignEdit::SectionTitle { id, to, .. }
+            | DesignEdit::AddSection { id, title: to, .. } => {
+                ("title", id.clone(), to.as_str(), section(id))
+            }
+            DesignEdit::RemoveSection { id, .. } => ("title", id.clone(), "", section(id)),
+            DesignEdit::NoteText { id, to, .. } | DesignEdit::AddNote { id, text: to, .. } => {
+                ("note", id.clone(), to.as_str(), note(id))
+            }
+            DesignEdit::RemoveNote { id, .. } => ("note", id.clone(), "", note(id)),
+            DesignEdit::Text {
+                screen,
+                address,
+                to,
+                ..
+            } => (
+                "text",
+                format!("{screen}:{address}"),
+                to.as_str(),
+                String::new(),
+            ),
+            DesignEdit::Value {
+                screen,
+                variable,
+                to,
+                ..
+            } => (
+                "value",
+                format!("{screen}:{variable}"),
+                to.as_str(),
+                String::new(),
+            ),
+        };
+        let shown = id.split(':').next().unwrap_or_default();
+        let choice = question(subject, &id, self.title_of(shown), yours, &theirs);
+        self.ask(choice, None)
     }
 }
 
@@ -464,7 +520,8 @@ impl Workspace {
         let mut onto = Onto {
             workspace: self,
             list: listed(onto_version)?,
-            was: listed(from_version)?,
+            // Only for the names of what is gone, so the draft reads without it.
+            was: listed(from_version).unwrap_or_else(|_| "{}".into()),
             members,
             pages: Pages::new(),
             decisions,
@@ -492,11 +549,18 @@ impl Workspace {
             for (index, edit) in step.iter().enumerate() {
                 let person = index + 1 == step.len();
                 at += 1;
-                match onto.edit(edit, person, &all[at..])? {
-                    Outcome::Keep(edit) => {
-                        onto.make(&edit)?;
-                        kept.push(edit);
+                let mut outcome = onto.edit(edit, person, &all[at..])?;
+                if let Outcome::Keep(edit) = &outcome {
+                    match onto.make(edit) {
+                        Ok(()) => {}
+                        // What was only written down along with a move is let go.
+                        Err(Error::Artifact(_)) if !person => outcome = Outcome::Drop,
+                        Err(Error::Artifact(_)) => outcome = onto.no_room(edit),
+                        Err(error) => return Err(error),
                     }
+                }
+                match outcome {
+                    Outcome::Keep(edit) => kept.push(edit),
                     Outcome::Drop => lost |= person,
                     Outcome::Ask(choice) => {
                         lost |= person;

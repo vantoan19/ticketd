@@ -637,3 +637,76 @@ fn a_send_waits_for_a_choice_that_is_open() {
     // The edit still waits for its answer.
     assert_eq!(hand(&desk).choices.len(), 1);
 }
+
+/// `LIST` with more sections after "buy".
+fn with_section(section: &str) -> String {
+    LIST.replace(
+        "\"tone\": \"calm\" }]",
+        &format!("\"tone\": \"calm\" }}, {section}]"),
+    )
+}
+
+#[test]
+fn removing_a_title_that_a_newer_version_filled_asks_instead_of_failing() {
+    let mut desk = desk();
+    let empty = with_section(r#"{ "id": "later", "title": "Later" }"#);
+    agent_saves(&mut desk, "one", PAY, &empty);
+    desk.keep(vec![DesignEdit::RemoveSection {
+        id: "later".into(),
+        from: "Later".into(),
+    }]);
+    let filled = with_section(r#"{ "id": "later", "title": "Later", "screens": ["pay"] }"#);
+    let newer = agent_saves(&mut desk, "two", PAY, &filled);
+
+    let waiting = hand(&desk);
+    let [choice] = waiting.choices.as_slice() else {
+        panic!("{:?}", waiting.choices);
+    };
+    assert_eq!(
+        (choice.can_yours, choice.can_theirs, choice.theirs.as_str()),
+        (false, true, "Later")
+    );
+    let choice = choice.id.clone();
+    desk.workspace
+        .step_design_hand(&desk.design.id, true)
+        .unwrap();
+    desk.workspace
+        .step_design_hand(&desk.design.id, false)
+        .unwrap();
+    desk.workspace
+        .decide_design_hand(&desk.design.id, &choice, CombineSide::Theirs)
+        .unwrap();
+    let sent = desk
+        .workspace
+        .design_hand_for_send("send", &desk.design.id, &newer.version.id)
+        .unwrap();
+    assert_eq!(sent, newer.version.id);
+}
+
+#[test]
+fn a_section_written_down_with_a_move_gives_way_to_the_newer_versions_own() {
+    let mut desk = desk();
+    desk.keep(vec![
+        DesignEdit::AddSection {
+            id: "later".into(),
+            title: "Later".into(),
+            page: String::new(),
+            position: at(0, -80),
+        },
+        moved("pay", Some(at(470, 0)), at(900, 0)),
+    ]);
+    let list = with_section(r#"{ "id": "later", "title": "Their own" }"#);
+    agent_saves(&mut desk, "one", PAY, &list);
+
+    let waiting = hand(&desk);
+    assert!(waiting.choices.is_empty(), "{:?}", waiting.choices);
+    assert_eq!(
+        waiting.steps,
+        [vec![moved("pay", Some(at(470, 0)), at(900, 0))]]
+    );
+    let saved = save(&mut desk);
+    assert_eq!(
+        desk.contents(&saved, "ticketd-design.json"),
+        list.replace("{ \"x\": 470, \"y\": 0 }", "{ \"x\": 900, \"y\": 0 }")
+    );
+}
