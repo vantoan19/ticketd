@@ -14,8 +14,8 @@ use crate::format::{
     Storage, Table,
 };
 use crate::{
-    Error, SyncDevice, Ticket, TicketPatch, TicketTagColor, Workspace, events, history, read_scope,
-    ticket_change, write_scope,
+    Error, Ticket, TicketPatch, TicketTagColor, Workspace, events, history, read_scope,
+    sync::SyncDevice, ticket_change, write_scope,
 };
 
 pub(crate) const STORAGE: Storage = Storage {
