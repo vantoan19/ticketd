@@ -162,6 +162,10 @@
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
+/* The two 112px pictures and their fieldset need the wider review panel. */
+.canvas-panel:has(.combine-pictures) {
+  width: 296px;
+}
 .combine-pictures {
   display: flex;
   justify-content: space-between;

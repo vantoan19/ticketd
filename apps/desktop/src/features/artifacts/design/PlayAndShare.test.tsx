@@ -306,6 +306,9 @@ describe("the menu of a screen", () => {
     }
     fireEvent.keyDown(screenOf("More for Payment"), { key: "Enter" });
     expect(await rows()).toEqual(all);
+    expect(screen.getByRole("menu").getAttribute("data-row-radius")).toBe(
+      "segment",
+    );
   });
 
   it("offers the open screen's menu to the menu key after a click", async () => {

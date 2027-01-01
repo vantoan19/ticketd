@@ -643,7 +643,7 @@
 /* The close control has the same weight on each floating surface. */
 :is(.canvas-notice, .design-line, .design-time-actions, .canvas-panel)
   .ui-button[data-size="icon-compact"] {
-  gap: 6px;
+  gap: 8px;
   color: var(--icon-foreground);
 }
 
@@ -727,8 +727,13 @@
 .canvas-panel > header > strong {
   min-width: 0;
   font-size: var(--text-row);
-  line-height: var(--text-row-line);
+  line-height: 21px;
   font-weight: 500;
+}
+@media (max-width: 870px) {
+  .canvas-panel {
+    width: 256px;
+  }
 }
 .canvas-panel input[type="search"] {
   flex: none;
@@ -1041,12 +1046,17 @@
   color: var(--foreground);
   background: var(--ghost-hover);
 }
-@container artifact-main (width < 600px) {
+@container artifact-main (width < 480px) {
+  .artifacts-viewer [data-tweaks-button] .design-word {
+    display: none;
+  }
   .artifacts-viewer [data-tweaks-button] {
     width: 28px;
     min-width: 28px;
     padding: 0;
   }
+}
+@container artifact-main (width < 600px) {
   .artifacts-viewer
     > .ui-pane-header:has(.design-path)
     [data-artifact-discussion]:has(> .ui-count) {
@@ -1062,7 +1072,6 @@
     inset-inline-end: 3px;
   }
   .artifacts-viewer [data-play-button] .design-word,
-  .artifacts-viewer [data-tweaks-button] .design-word,
   .artifacts-viewer
     > .ui-pane-header:has(.design-path)
     .ui-return-crumb-origin {
