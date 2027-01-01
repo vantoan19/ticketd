@@ -19,6 +19,10 @@ arrived_off: boolean,
  */
 problems: Array<AutomationProblem>,
 /**
+ * Tombstones referenced by this definition, for names shown on its cards.
+ */
+deleted_statuses?: { [key in string]: string },
+/**
  * Whether its runs act on a ticket. One started by a schedule or by hand has
  * none: its conditions are kept but not asked, and it takes no ticket step.
  */
