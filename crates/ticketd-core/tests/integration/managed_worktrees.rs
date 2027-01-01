@@ -1226,3 +1226,59 @@ fn a_linux_bind_mount_of_a_subdirectory_is_claimed_as_worktree_use() {
         .claim_managed_worktree_removal(checkout.id)
         .unwrap();
 }
+
+#[test]
+fn two_workspace_handles_prepare_one_checkout_each_for_a_ticket_and_a_plan() {
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("source");
+    repository(&source);
+    let database = temp.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&database).unwrap();
+    let project = workspace
+        .create_project("Project", source.to_str().unwrap())
+        .unwrap();
+    let ticket = workspace
+        .create_ticket_in_project("Ticket", Some(&project.id))
+        .unwrap();
+    let plan = workspace.create_plan("Plan").unwrap();
+    let owners = [
+        ticketd_core::WorktreeOwner::Ticket(ticket.id),
+        ticketd_core::WorktreeOwner::Plan(plan.id),
+    ];
+    for (owner, prefix) in owners.into_iter().zip(["ticket", "plan"]) {
+        let begin = std::sync::Barrier::new(2);
+        let checkouts = std::thread::scope(|scope| {
+            let start = |suffix| {
+                let mut workspace = Workspace::open(&database).unwrap();
+                begin.wait();
+                workspace
+                    .prepare_owned_worktree(
+                        &owner,
+                        Uuid::new_v4(),
+                        &source,
+                        &NewManagedWorktree {
+                            base_ref: "main".into(),
+                            branch: format!("ticketd/{prefix}-{suffix}"),
+                        },
+                    )
+                    .unwrap()
+            };
+            let left = scope.spawn(move || start("first"));
+            let right = scope.spawn(move || start("second"));
+            [left.join().unwrap(), right.join().unwrap()]
+        });
+        assert_eq!(checkouts[0], checkouts[1]);
+        assert_eq!(
+            workspace.managed_worktree_owner(checkouts[0].id).unwrap(),
+            Some(owner)
+        );
+    }
+    assert_eq!(workspace.managed_worktrees().unwrap().len(), 2);
+    assert_eq!(
+        git(&source, &["worktree", "list", "--porcelain"])
+            .lines()
+            .filter(|line| line.starts_with("worktree "))
+            .count(),
+        3,
+    );
+}

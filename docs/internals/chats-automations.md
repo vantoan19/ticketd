@@ -33,7 +33,7 @@ Architecture for desktop-hosted coding-agent Chats (`crates/ticketd-chat-host`, 
 
 ## Managed worktrees
 
-Core records worktree ownership (`project`, base commit, checkout path, Git admin/shared dirs) via replayable first-send requests. `ChatHost` holds an external shared usage claim and per-child PID/boot-ID markers across nested folders and aliases to detect surviving processes after host exit. Removal previews verify Git registration, tracked/untracked/ignored files, and branch/commit under an exclusive claim before invoking `git worktree remove` with a crash-recoverable removal marker.
+The local worktree record survives removal of its checkout ([ADR 0088](../adr/0088-a-worktree-record-outlives-its-folder.md)). The core serializes owner creation, with a unique index for Ticket and Plan owners, and verifies the repository and target path before recovery. A removal receipt preserves the last branch, while recovery records the replacement directory identity before Git writes to it. The core can fill missing tracked files after interruption, preserving edits and refusing conflicting registrations. A backup opened under a different Workspace path retains links to old worktrees but only manages its own worktree root. `ChatHost` holds a shared usage claim and per-child PID/boot-ID markers across nested folders and aliases to detect surviving processes after host exit. Storage verifies Git registration, tracked, untracked and ignored files, and the branch and commit before removal under an exclusive claim.
 
 ## Automation runner
 
