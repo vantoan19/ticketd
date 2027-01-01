@@ -27,29 +27,10 @@ import {
   type DiffReviewSide,
 } from "./diff-review-drafts";
 import { addQuote } from "./quotes";
+import { languageOf } from "@/features/markdown/code-language";
 import "./diff-review.css";
 
 const prefix = { context: " ", add: "+", remove: "-" } as const;
-const languages = new Map([
-  ["ts", "typescript"],
-  ["tsx", "typescript"],
-  ["js", "javascript"],
-  ["jsx", "javascript"],
-  ["mjs", "javascript"],
-  ["cjs", "javascript"],
-  ["rs", "rust"],
-  ["py", "python"],
-  ["md", "markdown"],
-  ["sh", "bash"],
-  ["html", "xml"],
-  ["svg", "xml"],
-]);
-
-export function languageOf(path: string) {
-  const extension =
-    path.split(/[/\\]/).at(-1)?.split(".").at(-1)?.toLowerCase() ?? "";
-  return languages.get(extension) ?? extension;
-}
 
 type OpenDraft = {
   line: number;
