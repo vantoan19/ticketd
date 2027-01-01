@@ -12459,3 +12459,21 @@ async fn today_second_agent_gets_its_own_git_worktree_or_a_warning_in_a_shared_f
         }
     }
 }
+
+#[tokio::test]
+async fn a_chat_started_for_new_design_keeps_its_first_message_as_the_request() {
+    let f = Fixture::new().await;
+    let created = f
+        .chats
+        .create(NewChatInput {
+            new_design: true,
+            ..f.input("A gift card")
+        })
+        .await
+        .unwrap();
+    settle().await;
+    let found = f.chats.workspace().unwrap().design_new(&created.chat_id);
+    let found = found.unwrap().expect("the Chat started a New Design");
+    assert_eq!(found.attempt_id, None);
+    assert_eq!(found.artifact_id, None);
+}
