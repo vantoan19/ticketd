@@ -113,6 +113,7 @@ fn files_live_in_a_visible_folder_identified_by_properties_with_readable_names()
         "plans",
         "projects",
         "project_statuses",
+        "ticket_types",
         "ticket_fields",
         "ticket_field_options",
         "project_fields",
