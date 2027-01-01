@@ -8,6 +8,9 @@ const LABELS: Record<string, string> = {
   "parent data_source_id": "Inside",
   "issue id": "Issue ID",
   "state name": "Status",
+  "targetStatus name": "Status",
+  "fields id": "Field",
+  "edits localId": "Block",
   "team id": "Team ID",
   "team key": "Team",
 };
