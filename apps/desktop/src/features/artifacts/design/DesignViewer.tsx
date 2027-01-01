@@ -35,7 +35,7 @@ import { DesignWorkProvider } from "./work/use-design-work";
 import { useUnfinished } from "./work/use-unfinished";
 import { useActions } from "./work/actions";
 import { WorkContext } from "./work/context";
-import { about, busy, phaseOf } from "./work/phase";
+import { busy, phaseOf, doing } from "./work/phase";
 import "./canvas/canvas.css";
 import "./comments/comments.css";
 import "./changes/changes.css";
@@ -429,10 +429,7 @@ function ReportWork({ report }: { report: (atWork: AtWork) => void }) {
     jobs.map((job) => [
       job.chat_id,
       {
-        words:
-          phaseOf(job) === "asks"
-            ? "needs you"
-            : `is changing ${about(job, work!.titles)}`,
+        words: phaseOf(job) === "asks" ? "needs you" : doing(job, work!),
         since: job.since,
         stop:
           job.chat_id === fieldStops ? undefined : () => void actions.stop(job),

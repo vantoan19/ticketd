@@ -12,7 +12,7 @@ import { FieldLine } from "../comments/FieldLine";
 import { useActions, useDismiss } from "./actions";
 import { WorkContext } from "./context";
 import { ChooseAnother, Mark, Next, RequestCard } from "./parts";
-import { about, phaseOf, shownJob } from "./phase";
+import { doing, phaseOf, shownJob } from "./phase";
 import "./work.css";
 
 const clock = (at: number) =>
@@ -88,7 +88,7 @@ export function useWorkLine() {
       return (
         <>
           <FieldLine mark={mark} actions={stop}>
-            {name} is changing {about(job, work.titles)}
+            {name} {doing(job, work)}
             {job.since && (
               // Read once with the words, not every second.
               <span aria-hidden="true">
