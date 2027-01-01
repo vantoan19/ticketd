@@ -67,6 +67,7 @@ struct State {
     inspection: Inspection,
     usage_identity: Option<String>,
     handover_account_probes: usize,
+    identity_after_handover_probe: Option<String>,
     capabilities: Capabilities,
     attachment_refusal: Option<Refusal>,
     image_input: Option<bool>,
@@ -174,6 +175,7 @@ impl FakeAdapter {
                 usage_identity: (harness.key.as_str() == "codex")
                     .then(|| "fake-codex-subscription".to_owned()),
                 handover_account_probes: 0,
+                identity_after_handover_probe: None,
                 capabilities,
                 attachment_refusal: None,
                 image_input: None,
@@ -253,6 +255,11 @@ impl FakeAdapter {
 
     pub fn set_usage_identity(&self, identity: Option<&str>) {
         self.state().usage_identity = identity.map(str::to_owned);
+    }
+
+    /// Reports the current account once, then signs in as a different one.
+    pub fn change_identity_after_handover_probe(&self, next: &str) {
+        self.state().identity_after_handover_probe = Some(next.to_owned());
     }
 
     pub fn handover_account_probes(&self) -> usize {
@@ -598,12 +605,16 @@ impl HarnessAdapter for FakeAdapter {
             Inspection::Installed { login, .. } => login,
             _ => LoginState::Unknown,
         };
-        HandoverAccountProbe::with_binding(
+        let observed = HandoverAccountProbe::with_binding(
             login,
             state.usage_identity.clone(),
             nonce,
             &[state.usage_identity.as_deref()],
-        )
+        );
+        if let Some(identity) = state.identity_after_handover_probe.take() {
+            state.usage_identity = Some(identity);
+        }
+        observed
     }
 
     async fn options(&self) -> Result<HarnessOptions, String> {
