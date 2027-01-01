@@ -764,6 +764,7 @@ fn a_request_made_during_the_work_waits_behind_it() {
                 agent_id: None,
                 words: None,
                 looking: None,
+                answers: None,
             },
         )
         .unwrap();
