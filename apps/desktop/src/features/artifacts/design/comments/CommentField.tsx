@@ -39,7 +39,10 @@ const typed = new Map<string, string>();
 export function CommentField({
   inChat,
   comments,
+  viewer,
 }: {
+  /** The canvas the field belongs to, wherever it stands. */
+  viewer: Element | null;
   /** The comments wait in the Chat's box, so there is no second field here. */
   inChat: boolean;
   comments: CanvasComments;
@@ -48,12 +51,6 @@ export function CommentField({
     () => typed.get(comments.artifactId) ?? "",
   );
   const [listed, setListed] = useState(false);
-  const [viewer, setViewer] = useState<Element | null>(null);
-  const attach = useCallback(
-    (form: HTMLFormElement | null) =>
-      setViewer(form?.closest(".design-viewer") ?? null),
-    [],
-  );
   const here = useHere(viewer);
   const unsaved = useContext(HandContext)?.unsaved ?? 0;
   const { waiting, send, design, artifactId } = comments;
@@ -72,7 +69,7 @@ export function CommentField({
     ? null
     : questionOfChosen(comments.questions, send.chosen);
   const ready = !!(count || said) && !!send.chosen && !send.busy;
-  const go = async (viewer: Element | null) => {
+  const go = async () => {
     if (!ready) return;
     const sent = count
       ? await comments.sendAll(said || undefined)
@@ -111,11 +108,10 @@ export function CommentField({
         </ul>
       )}
       <form
-        ref={attach}
         className="design-field-row"
         onSubmit={(event) => {
           event.preventDefault();
-          void go(event.currentTarget.closest(".design-viewer"));
+          void go();
         }}
       >
         <WhoAnswers send={send} />

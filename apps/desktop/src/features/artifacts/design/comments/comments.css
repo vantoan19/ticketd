@@ -443,7 +443,11 @@
   box-shadow: var(--shadow-large);
   pointer-events: all;
 }
-.design-field:empty {
+.design-field-host {
+  display: contents;
+}
+.design-field:empty,
+.design-field:has(> .design-field-host:empty) {
   display: none;
 }
 .design-line {

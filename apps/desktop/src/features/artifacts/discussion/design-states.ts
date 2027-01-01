@@ -12,8 +12,6 @@ export type CommentState = {
   words: string | null;
   /** Somebody works on it, so it is not sent again. */
   busy: boolean;
-  /** Its request was answered, so nothing waits for it. */
-  answered: boolean;
   /** The reply that answers it, once there is one. */
   replyEntryId: string | null;
   /** The reply is the Agent's general answer, not one for this comment. */
@@ -60,31 +58,10 @@ export function commentStates(
           request.state === "waiting" ||
           request.state === "working" ||
           request.state === "unconfirmed",
-        answered: request.state === "answered",
         replyEntryId: comment.reply_entry_id,
         general: comment.general,
       });
   return states;
-}
-
-/** The reply under which each request's result for a comment belongs, by outcome. */
-export function outcomeReplies(
-  requests: Request[],
-): ReadonlyMap<string, string> {
-  return new Map(
-    requests.flatMap((request) =>
-      request.comments.flatMap((comment): [string, string][] =>
-        comment.reply_entry_id
-          ? [
-              [
-                `${request.request_id}:${comment.discussion_id}`,
-                comment.reply_entry_id,
-              ],
-            ]
-          : [],
-      ),
-    ),
-  );
 }
 
 /** Null until read, and for what is not a Design. */

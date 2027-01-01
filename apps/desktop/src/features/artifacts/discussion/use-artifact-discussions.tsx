@@ -3,10 +3,11 @@
  * pins on the version on screen. A pin names one exact version, member and place; moving
  * it is the person's own relocation, and writing a comment starts no Chat.
  */
-import { useContext, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
+import { StatusDot } from "@/components/ui/status-dot";
 import { DiscussionPanel } from "@/features/discussions/DiscussionPanel";
 import type { Quote } from "@/features/discussions/PanelShell";
 import { formatTime } from "@/features/discussions/media-time";
@@ -34,6 +35,8 @@ import {
 } from "@/lib/api/discussions";
 import { ArtifactThumb, type ThumbSource } from "../ArtifactThumb";
 import type {
+  Answerer,
+  AtWork,
   PlaceMarks,
   PreviewDiscussion,
   PreviewFacts,
@@ -42,12 +45,6 @@ import type { ArtifactSpotTarget } from "../use-shown-place";
 import type { ViewerPlace } from "../viewer-place";
 import { ArtifactDiscussionList } from "./ArtifactDiscussionList";
 import { ArtifactThread } from "./ArtifactThread";
-import { DesignSendDialog } from "./DesignSendDialog";
-import {
-  commentStates,
-  outcomeReplies,
-  useDesignRequests,
-} from "./design-states";
 import {
   placeHeading,
   placeIdentity,
@@ -58,6 +55,13 @@ import {
 import { SendToChatDialog } from "./SendToChatDialog";
 import { useAsking } from "./use-asking";
 import { placeOn, useMoves } from "../design/changes/pin-moves";
+import { DesignTalk } from "../design/talk/DesignTalk";
+import {
+  spokenQuestion,
+  useDesignQuestions,
+} from "../design/questions/use-questions";
+import type { TalkChange, TalkPin } from "@/lib/api/design-conversation";
+import { ChatFeatureContext } from "@/features/chats/use-chats";
 import "./discussion.css";
 
 /** Open and resolved are counted apart, so every page of both is read. */
@@ -81,6 +85,8 @@ function numberOf(item: Discussion, items: Discussion[]) {
   );
   return place?.number ?? 1;
 }
+
+const NOBODY: AtWork = new Map();
 
 export function viewerPlaceOf(locator: FileLocator): ViewerPlace | undefined {
   if (locator.kind === "design")
@@ -125,9 +131,9 @@ export function useArtifactDiscussions({
   narrow?: boolean;
   /** Set in a tab, which can be kept mounted out of view. The panel covers its preview,
       the button is an icon, and the way back from a Chat is left to the page. */
-  tab?: { active: boolean };
+  tab?: { active: boolean; beside?: boolean };
 }) {
-  const narrow = oneAtATime || tab !== undefined;
+  const narrow = oneAtATime || (tab !== undefined && !tab.beside);
   const returns = tab === undefined;
   const active = tab?.active ?? true;
   const openTicket = useContext(TicketNavigation);
@@ -256,19 +262,6 @@ export function useArtifactDiscussions({
     return () => window.removeEventListener("keydown", cancel, true);
   }, [cancelable]);
   const asking = useAsking(artifactId, open);
-  const design = useDesignRequests(
-    view?.artifact_type === "design" ? artifactId : null,
-    open && active,
-  );
-  const states = design.found && commentStates(design.found.requests);
-  const replyOf = outcomeReplies(design.found?.requests ?? []);
-  // The comments the open send dialog is about.
-  const [together, setTogether] = useState<{
-    artifactId: string;
-    comments: Discussion[];
-  } | null>(null);
-  const sendTogether = (comments: Discussion[]) =>
-    view && setTogether({ artifactId: view.id, comments });
   // What the open Send to Chat dialog is about.
   const [sending, setSending] = useState<FeedbackSubject | null>(null);
 
@@ -564,28 +557,44 @@ export function useArtifactDiscussions({
     );
   };
 
+  // While the Discussion is closed, its button says that an Agent asks you.
+  const questions = useDesignQuestions(
+    view?.artifact_type === "design" ? view.id : null,
+  );
+  const asks = open ? null : spokenQuestion(questions, null);
+  const buttonLabel = asks
+    ? `Discussion, ${asks.asked_by} asks you`
+    : "Discussion";
+  const dot = asks && (
+    <span className="talk-asks">
+      <StatusDot tone="attention" />
+    </span>
+  );
   const toggleProps = {
     ref: toggle,
     type: "button" as const,
     "aria-pressed": open,
     "data-artifact-discussion": true,
+    "data-asks": asks ? true : undefined,
     onClick: found.toggleOpen,
   };
   const button =
     view &&
     (tab ? (
-      <IconButton label="Discussion" size="icon-compact" {...toggleProps}>
+      <IconButton label={buttonLabel} size="icon-compact" {...toggleProps}>
         <DesktopIcon name="MessagesSquare" />
+        {dot}
       </IconButton>
     ) : (
       <Button
         variant="ghost"
         size="control"
-        aria-label="Discussion"
+        aria-label={buttonLabel}
         {...toggleProps}
       >
         <DesktopIcon name="MessagesSquare" />
         <span className="artifact-bar-word">Discussion</span>
+        {dot}
       </Button>
     ));
 
@@ -629,125 +638,176 @@ export function useArtifactDiscussions({
     view?.artifact_type === "design" &&
     !view.unresolved &&
     view.version_id !== view.current_version_id;
-  const panel = view && open && !aside && (
-    <DiscussionPanel
-      className="artifact-discussions"
-      active={active}
-      takesFocus={narrow}
-      groups={[{ label: "On the Artifact", items }]}
-      words={placeHeading}
-      view={found.view}
-      onView={(next) => {
-        endRelocation();
-        found.setView(next);
-      }}
-      failure={list.failure}
-      onRetry={list.reload}
-      resolved={list.resolved}
-      onResolved={list.setResolved}
+  const oldRow = closed && view && (
+    <div className="artifact-discussion-old">
+      <span>You are looking at v{view.number}.</span>
+      <Button
+        type="button"
+        variant="edge"
+        size="compact"
+        onClick={() => onOpenVersion(view.id, view.current_version_id)}
+      >
+        Back to v{view.current_number}
+      </Button>
+    </div>
+  );
+
+  // A Design's Discussion is one conversation, and leads to places on its canvas.
+  const asTalk = view?.artifact_type === "design";
+  const { requestChat } = useContext(ChatFeatureContext);
+  const [fieldPlace, setFieldPlace] = useState<HTMLElement | null>(null);
+  const [ask, setAsk] = useState<{ id: string; n: number } | null>(null);
+  const askCount = useRef(0);
+  // Once opened it is forgotten: a canvas drawn again does not open it twice.
+  const asked = useCallback(() => setAsk(null), []);
+  const [onCanvas, setOnCanvas] = useState<string | null>(null);
+  const [atWork, setAtWork] = useState<AtWork>(NOBODY);
+  const answerer = useRef<Answerer>(null);
+  const setAnswerer = useCallback((next: Answerer | null) => {
+    answerer.current = next;
+  }, []);
+  const showAt = (toVersion: string, place: ViewerPlace | undefined) => {
+    if (!view) return;
+    if (narrow) found.close();
+    onShowPlace({
+      versionId: toVersion,
+      member: view.files.find((file) => file.primary)?.name ?? shownMember,
+      place,
+    });
+  };
+  const goTo = (pin: TalkPin) => {
+    const spot = pin.pinned?.artifact;
+    const locator = pin.pinned?.locator;
+    if (!spot || !locator) return;
+    // A comment that found its part on the version on screen is there.
+    const here = placeOn(versionId, pin.discussion_id);
+    showAt(here ? versionId : spot.version_id, viewerPlaceOf(here ?? locator));
+    setAsk({ id: pin.discussion_id, n: ++askCount.current });
+  };
+  const talk = view && (
+    <DesignTalk
+      artifactId={view.id}
+      versionId={view.version_id}
+      current={onCanvas}
+      changed={list.reloadKey}
       onClose={found.close}
-      fresh={closed ? null : found.fresh}
-      below={
-        closed && (
-          <div className="artifact-discussion-old">
-            <span>You are looking at v{view.number}.</span>
-            <Button
-              type="button"
-              variant="edge"
-              size="compact"
-              onClick={() => onOpenVersion(view.id, view.current_version_id)}
-            >
-              Back to v{view.current_number}
-            </Button>
-          </div>
+      showVersion={(toVersion) => {
+        if (narrow) found.close();
+        onOpenVersion(view.id, toVersion);
+      }}
+      goTo={goTo}
+      showChange={(change: TalkChange, screen: string) =>
+        showAt(change.version_id, { kind: "screen", id: screen, focus: true })
+      }
+      openChat={(chatId, messageId) =>
+        requestChat({
+          kind: "open",
+          chatId,
+          retention: "active",
+          ...(messageId && { messageId }),
+        })
+      }
+      resolve={(id, resolved) =>
+        void list.write(
+          JSON.stringify(["resolve", id, resolved]),
+          resolved ? "resolve the comment" : "reopen the comment",
+          (requestId) => discussions.setResolved(id, resolved, requestId),
         )
       }
-      ownList={{
-        body: (
-          <ArtifactDiscussionList
-            items={items}
-            versionId={versionId}
-            asking={asking}
-            current={listed ? current : undefined}
-            send={states ? { states, onSend: sendTogether } : undefined}
-            onOpen={(id) => {
-              found.setView(id);
-              const file = items.find((item) => item.id === id)?.file;
-              const at = file?.pinned.artifact;
-              const place = file && viewerPlaceOf(file.pinned.locator);
-              // A deck or workbook goes to the place; a Design keeps its view.
-              if (
-                at?.version_id === versionId &&
-                place &&
-                place.kind !== "screen"
-              )
-                onShowPlace({ versionId, member: at.member, place });
-            }}
-          />
-        ),
-        footer: closed ? null : found.composer(null),
-      }}
-      thread={(item, chrome) => (
-        <ArtifactThread
-          view={view}
-          onOpenVersion={onOpenVersion}
-          onReviewDraft={onReviewDraft}
-          design={
-            states
-              ? {
-                  state: states.get(item.id),
-                  replyOf,
-                  ask: () => sendTogether([item]),
-                }
-              : undefined
-          }
-          discussion={item}
-          chrome={chrome}
-          readOnly={!!closed}
-          selection={null}
-          canSelect={false}
-          whole="File"
-          quote={quoteOf(item)}
-          location={locationOf(item)}
-          issue={issueOf(item)}
-          reloadKey={`${list.reloadKey}:${found.revision}`}
-          write={list.write}
-          onResolved={() => found.setView(item.id)}
-          onSaved={list.reload}
-          onOpenTicket={openTicket ?? undefined}
-          aboveComposer={sendBar(item.id)}
-          references={view.links}
-        />
-      )}
+      doing={(chatId) => atWork.get(chatId)}
+      answer={async (question, words) =>
+        (await answerer.current?.(question, words)) ?? false
+      }
+      numberOf={(id) =>
+        groups.find((group) =>
+          [...group.open, ...group.resolved].some((item) => item.id === id),
+        )?.number
+      }
+      footer={
+        <>
+          {oldRow}
+          <div className="design-field" ref={setFieldPlace} />
+        </>
+      }
     />
   );
 
-  const sendDialog = view &&
-    design.found &&
-    together?.artifactId === view.id && (
-      <DesignSendDialog
-        view={view}
-        comments={together.comments}
-        maker={design.found.maker}
-        write={list.write}
-        onSent={() => {
-          design.reload();
-          list.reload();
+  const panel =
+    view && open && !aside && asTalk ? (
+      talk
+    ) : view && open && !aside ? (
+      <DiscussionPanel
+        className="artifact-discussions"
+        active={active}
+        takesFocus={narrow}
+        groups={[{ label: "On the Artifact", items }]}
+        words={placeHeading}
+        view={found.view}
+        onView={(next) => {
+          endRelocation();
+          found.setView(next);
         }}
-        onClose={() => setTogether(null)}
+        failure={list.failure}
+        onRetry={list.reload}
+        resolved={list.resolved}
+        onResolved={list.setResolved}
+        onClose={found.close}
+        fresh={found.fresh}
+        ownList={{
+          body: (
+            <ArtifactDiscussionList
+              items={items}
+              versionId={versionId}
+              asking={asking}
+              current={listed ? current : undefined}
+              onOpen={(id) => {
+                found.setView(id);
+                const file = items.find((item) => item.id === id)?.file;
+                const at = file?.pinned.artifact;
+                const place = file && viewerPlaceOf(file.pinned.locator);
+                // A deck or workbook goes to the place; a Design keeps its view.
+                if (
+                  at?.version_id === versionId &&
+                  place &&
+                  place.kind !== "screen"
+                )
+                  onShowPlace({ versionId, member: at.member, place });
+              }}
+            />
+          ),
+          footer: found.composer(null),
+        }}
+        thread={(item, chrome) => (
+          <ArtifactThread
+            view={view}
+            onOpenVersion={onOpenVersion}
+            onReviewDraft={onReviewDraft}
+            discussion={item}
+            chrome={chrome}
+            readOnly={false}
+            selection={null}
+            canSelect={false}
+            whole="File"
+            quote={quoteOf(item)}
+            location={locationOf(item)}
+            issue={issueOf(item)}
+            reloadKey={`${list.reloadKey}:${found.revision}`}
+            write={list.write}
+            onResolved={() => found.setView(item.id)}
+            onSaved={list.reload}
+            onOpenTicket={openTicket ?? undefined}
+            aboveComposer={sendBar(item.id)}
+            references={view.links}
+          />
+        )}
       />
-    );
+    ) : null;
 
   return {
     button,
     panel,
-    /** Send to Chat or a Design's request, over whichever panel opened it. */
-    dialog: (
-      <>
-        {dialog}
-        {sendDialog}
-      </>
-    ),
+    /** Send to Chat, over whichever panel opened it. */
+    dialog,
     /** Puts the whole version on screen into a Chat draft. */
     sendVersion: () => {
       if (view) setSending({ artifactId: view.id, versionId: view.version_id });
@@ -757,6 +817,12 @@ export function useArtifactDiscussions({
     /** For the preview of the File on screen. */
     preview: {
       onFacts: setFacts,
+      fieldPlace,
+      ask,
+      onAsked: asked,
+      onCurrent: setOnCanvas,
+      onDoing: setAtWork,
+      setAnswerer,
       overlay: found.overlay,
       pin: picture
         ? {

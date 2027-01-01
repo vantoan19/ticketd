@@ -72,7 +72,7 @@ fn screen_of(locator: &FileLocator) -> Option<String> {
 }
 
 /// The turn that answers a message now, and when it started.
-fn turn_of(
+pub(super) fn turn_of(
     conn: &Connection,
     message_id: &str,
 ) -> Result<Option<(String, String, ChatTurnState)>, Error> {

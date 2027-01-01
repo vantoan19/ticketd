@@ -1,0 +1,451 @@
+/* Discussion of a Design: a conversation, version by version. The column is the one
+   Discussion has everywhere; these are its words. */
+
+.artifacts-page > .artifact-discussions.design-talk {
+  width: 380px;
+}
+.artifacts-page[data-discussion-covers] > .artifact-discussions.design-talk {
+  width: 100%;
+}
+.artifact-tab[data-discussion-beside] > .artifact-tab-under {
+  margin-right: 380px;
+}
+.artifact-tab[data-discussion-beside] > .artifact-discussions.design-talk {
+  left: auto;
+  width: 380px;
+  border-left: 1px solid var(--border);
+}
+
+/* The scrollbar always has its own room, so the words end where the field does. */
+.design-talk .discussion-scroll {
+  overflow-y: scroll;
+}
+.artifact-discussions.design-talk .discussion-body {
+  gap: 0;
+  max-width: none;
+  padding: 0 calc(var(--spacing) * 3 - var(--scrollbar-size))
+    calc(var(--spacing) * 3) calc(var(--spacing) * 3);
+}
+.design-talk .discussion-foot {
+  padding: 0 12px 12px;
+}
+.design-talk .discussion-foot .design-field {
+  border: 1px solid var(--hairline);
+  box-shadow: none;
+}
+/* The column is narrow: your words get their own row, over who answers. */
+.design-talk .design-field-row {
+  flex-wrap: wrap;
+}
+.design-talk .design-field-row textarea {
+  flex: 1 0 100%;
+  order: -1;
+}
+.design-talk .design-field-row > [data-field-send] {
+  margin-left: auto;
+}
+.design-talk
+  .discussion-foot:not(:has(.design-field-host > *, .artifact-discussion-old)) {
+  display: none;
+}
+.design-talk .discussion-bar-actions {
+  gap: 8px;
+}
+/* Each filter is as wide as its words, so a large count cuts none of them. */
+.design-talk .discussion-bar .ui-segmented {
+  grid-auto-columns: auto;
+  flex: none;
+}
+.design-talk .discussion-bar h2 {
+  flex: none;
+}
+
+/* A chapter: what this version changed. It stays in sight while you read in it. */
+.design-talk h3 {
+  position: sticky;
+  top: 8px;
+  z-index: 2;
+  margin: 0;
+  font-size: inherit;
+}
+/* Words that scroll away never show in the gap over a chapter that stays. */
+.design-talk section::before {
+  content: "";
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: block;
+  height: 8px;
+  background: var(--background);
+}
+.talk-chapter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  color: var(--foreground);
+  font: inherit;
+  font-size: var(--text-ui);
+  text-align: start;
+}
+.talk-chapter > b {
+  flex: none;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.talk-chapter > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.talk-chapter > time {
+  flex: none;
+  color: var(--muted-foreground);
+}
+button.talk-chapter:is(:hover, [aria-current]) {
+  background: var(--accent);
+}
+.talk-part {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  margin: 0;
+  padding: 16px 4px 20px;
+  list-style: none;
+}
+.talk-part > li {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  border-radius: var(--radius);
+}
+.talk-part > li:empty {
+  display: none;
+}
+.talk-none {
+  margin: 0;
+  padding: 16px 4px;
+  color: var(--muted-foreground);
+}
+
+/* You, at the right. */
+.talk-mine {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+.talk-bubble {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 86%;
+  padding: 8px 12px;
+  border-radius: var(--radius-panel) var(--radius-panel) var(--radius-segment)
+    var(--radius-panel);
+  background: var(--accent);
+  color: var(--foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+:is(.talk-bubble, .talk-theirs) p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.talk-plain {
+  white-space: pre-wrap;
+}
+.talk-from,
+.talk-from button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-align: start;
+}
+.talk-from button:hover,
+.talk-by > button:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.talk-quiet,
+.talk-event {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.talk-right {
+  text-align: end;
+}
+.talk-event {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+/* An Agent, at the left: its mark, then everything under its name. */
+.talk-theirs {
+  position: relative;
+  padding-left: 32px;
+}
+.talk-by {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.talk-by > :is(b, button) {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-weight: 500;
+}
+.talk-by > span:not(.talk-face, .talk-spin) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.talk-by > :is(time, [aria-hidden]:not(.talk-spin)) {
+  flex: none;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.talk-spin {
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid var(--border);
+  border-top-color: var(--foreground);
+  border-radius: 50%;
+  animation: var(--animate-spin);
+}
+.talk-face {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+}
+.talk-face > :first-child {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--foreground);
+}
+.talk-words {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+  color: var(--foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.talk-shots + .talk-words {
+  margin-top: 12px;
+}
+[data-artifact-discussion][data-asks] {
+  position: relative;
+}
+.talk-asks {
+  display: flex;
+}
+.artifact-tab [data-artifact-discussion] .talk-asks {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+}
+.talk-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+.talk-on {
+  display: flex;
+  gap: 8px;
+}
+
+/* The same pin as on the canvas, small. */
+.talk-sign {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: var(--icon-foreground);
+}
+.talk-sign .design-anchor {
+  position: relative;
+  /* Scrolled words pass under the chapter that stays. */
+  z-index: auto;
+  width: 20px;
+  height: 20px;
+  box-shadow: none;
+  translate: none;
+}
+.talk-pin-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  scroll-margin: 56px 0 16px;
+}
+.talk-pinned {
+  display: flex;
+  gap: 8px;
+  margin: 0 -6px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--radius-segment);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  scroll-margin: 56px 0 16px;
+}
+.talk-pinned:is(:hover, [aria-current]) {
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
+}
+/* A long name gives way, so the screen's name always shows. */
+.talk-pinned small {
+  display: flex;
+  gap: 4px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.talk-pinned:is(:hover, [aria-current]) small {
+  color: inherit;
+}
+.talk-pinned small > span {
+  flex: none;
+}
+.talk-pinned small > span:first-child {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Resolve and Reopen stand beside the words, and show when you come to them. */
+.talk-pin-row > .talk-resolve {
+  position: absolute;
+  top: 0;
+  right: 100%;
+  margin-right: 14px;
+  opacity: 0;
+}
+.talk-pin-row:is(:hover, :focus-within) > .talk-resolve {
+  opacity: 1;
+}
+
+/* What came of it, as a picture. */
+.talk-shots {
+  container-type: inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.talk-shot {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 100%;
+  padding: 8px 8px 6px;
+  border: 0;
+  border-radius: var(--radius-card);
+  background: var(--recessed);
+  color: var(--muted-foreground);
+  font: inherit;
+  text-align: start;
+}
+.talk-shot:hover {
+  background: var(--accent);
+}
+.talk-shot > svg {
+  align-self: center;
+  margin-bottom: 24px;
+}
+.talk-cut {
+  --s: 0.36;
+  display: block;
+  width: calc(390px * var(--s));
+}
+.talk-cut > span {
+  display: block;
+  height: calc(434px * var(--s));
+  overflow: hidden;
+  border-radius: var(--radius-segment);
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--sheet-ring);
+}
+.talk-cut img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.talk-cut > small {
+  display: block;
+  overflow: hidden;
+  margin-top: 6px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@container (max-width: 322px) {
+  .talk-cut {
+    --s: 0.315;
+  }
+}
+.talk-shots:has(> :nth-child(3)) .talk-cut {
+  --s: 0.18;
+}
+.talk-shots:has(> :nth-child(3)) .talk-cut > span {
+  height: 104px;
+}
+.talk-rest {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 104px;
+  font-variant-numeric: tabular-nums;
+}
+.talk-latest {
+  display: flex;
+  justify-content: center;
+  padding: 6px 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .talk-spin {
+    animation: none;
+  }
+}

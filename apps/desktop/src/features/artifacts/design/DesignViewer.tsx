@@ -3,6 +3,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -10,9 +11,10 @@ import { FailureState } from "@/components/ui/failure-alert";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
 import { keepDesignPlace, type DesignLastPlace } from "../last-place";
-import { PreviewDiscussionContext } from "../preview-discussion";
+import { PreviewDiscussionContext, type AtWork } from "../preview-discussion";
 import { DesignBoard, type DesignBoardProps } from "./canvas/DesignBoard";
 import { PicturePaneContext } from "./canvas/picture-pane";
+import { BesideChatContext } from "./comments/beside";
 import { CommentsContext } from "./comments/context";
 import { HandContext } from "./hand/context";
 import { useHand } from "./hand/use-hand";
@@ -31,6 +33,9 @@ import { useDesignPreview } from "./use-design";
 import { DESIGN_SLOTS } from "./versions/slots";
 import { DesignWorkProvider } from "./work/use-design-work";
 import { useUnfinished } from "./work/use-unfinished";
+import { useActions } from "./work/actions";
+import { WorkContext } from "./work/context";
+import { about, busy, phaseOf } from "./work/phase";
 import "./canvas/canvas.css";
 import "./comments/comments.css";
 import "./changes/changes.css";
@@ -305,6 +310,26 @@ function Viewed({
   // A box opened on one version does not follow to another.
   const { close } = comments.context;
   useEffect(() => close, [close, drawn]);
+  // The conversation leads to a comment once its pin is on the canvas.
+  const asked = discussion?.ask;
+  const onCurrent = discussion?.onCurrent;
+  const answered = useRef(0);
+  useEffect(() => {
+    if (!asked || answered.current === asked.n || drawn !== versionId) return;
+    // Not yet while the Design or its pins are still being read.
+    if (!comments.context.openPin(asked.id)) return;
+    answered.current = asked.n;
+    discussion?.onAsked?.();
+  });
+  // The conversation answers by the same way as the field and the box.
+  const setAnswerer = discussion?.setAnswerer;
+  const { answer, writable: takesWords } = comments.context;
+  useEffect(() => {
+    setAnswerer?.(takesWords ? answer : null);
+    return () => setAnswerer?.(null);
+  });
+  const opened = comments.context.open?.start.discussion_id ?? null;
+  useEffect(() => onCurrent?.(opened), [onCurrent, opened]);
   useEffect(() => {
     if (ready && member)
       onFacts?.({ member, picture: false, places: null, exact: "design" });
@@ -377,6 +402,7 @@ function Viewed({
       <HandContext.Provider value={hand.actions}>
         <ChangesContext.Provider value={comments.marks ? changes : null}>
           <TweakContext.Provider value={tweaks}>{canvas}</TweakContext.Provider>
+          {discussion?.onDoing && <ReportWork report={discussion.onDoing} />}
           {session && listed && (
             <PinProbe
               versionId={drawn}
@@ -389,6 +415,47 @@ function Viewed({
       </HandContext.Provider>
     </CommentsContext.Provider>
   );
+}
+
+/** Tells the conversation who is at work, in the canvas's words. */
+function ReportWork({ report }: { report: (atWork: AtWork) => void }) {
+  const work = useContext(WorkContext);
+  const actions = useActions(work);
+  const comments = useContext(CommentsContext);
+  const inChat = !!useContext(BesideChatContext);
+  const fieldStops = inChat ? undefined : comments?.send.working?.chat_id;
+  const jobs = (work?.jobs ?? []).filter((job) => busy(phaseOf(job)));
+  const atWork = new Map(
+    jobs.map((job) => [
+      job.chat_id,
+      {
+        words:
+          phaseOf(job) === "asks"
+            ? "needs you"
+            : `is changing ${about(job, work!.titles)}`,
+        since: job.since,
+        stop:
+          job.chat_id === fieldStops ? undefined : () => void actions.stop(job),
+      },
+    ]),
+  );
+  const key = JSON.stringify(
+    [...atWork].map(([chat, each]) => [chat, each.words, !!each.stop]),
+  );
+  const told = useRef("");
+  useEffect(() => {
+    if (told.current === key) return;
+    told.current = key;
+    report(atWork);
+  });
+  useEffect(
+    () => () => {
+      told.current = "";
+      report(new Map());
+    },
+    [report],
+  );
+  return null;
 }
 
 /** The board of a version, with what an Agent has made of it so far on top. */
