@@ -352,7 +352,7 @@
   border-bottom-right-radius: var(--radius-sm);
   background: var(--accent);
 }
-.design-theirs > div {
+.design-theirs > div:first-child {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -360,12 +360,12 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
-.design-theirs > div > time {
+.design-theirs > div:first-child > time {
   margin-left: auto;
   color: var(--muted-foreground);
 }
 /* A harness is marked in the same square as an Agent's face. */
-.design-theirs > div > .harness-mark {
+.design-theirs > div:first-child > .harness-mark {
   display: grid;
   place-items: center;
   width: 24px;
@@ -394,6 +394,12 @@
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+}
+/* The resolved notice has the same separation as a reply. */
+.design-box-foot.design-closed:has(> span:not(:empty)) {
+  min-height: 44px;
+  margin-top: 12px;
+  padding: 8px 8px 8px 14px;
 }
 .design-closed > span {
   flex: 1;

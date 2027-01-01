@@ -5,6 +5,10 @@
   gap: 6px;
   margin-top: 8px;
 }
+.design-theirs > .design-answers {
+  margin-block-start: 10px;
+  margin-inline-start: 32px;
+}
 .design-line .design-answers {
   flex-wrap: nowrap;
   gap: 4px;
@@ -30,6 +34,7 @@
   padding-inline: 0;
 }
 .design-reply-own {
+  margin-top: 12px;
   border-top: 1px solid var(--hairline);
 }
 
