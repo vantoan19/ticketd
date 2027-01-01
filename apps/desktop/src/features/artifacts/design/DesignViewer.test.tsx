@@ -453,25 +453,30 @@ function glass(id: string) {
 }
 
 /** Whether any screen is on the glass of 1000 by 800. */
-const anyInSight = () =>
-  design.screens.some(({ id }) => {
+const anyInSight = (screens: { id: string }[] = design.screens) =>
+  screens.some(({ id }) => {
     const { x, y, z } = glass(id);
     return x < 1000 && x + 340 * z > 0 && y < 800 && y + 648 * z > 0;
   });
 
 describe("the canvas whatever the app does", () => {
   beforeEach(room);
+  const plain = window.ResizeObserver;
   afterEach(() => {
     cleanup();
     clearMocks();
     vi.restoreAllMocks();
+    window.ResizeObserver = plain;
   });
 
   /** A desktop whose draft can arrange every screen anew. */
   function arranged() {
     let far: { x: number; y: number } | null = null;
     mockIPC((command) => {
-      if (command === "artifact_design") return { status: "ready", design };
+      // No state: the draft below moves the screens, and a state left behind
+      // would count as a screen in sight.
+      if (command === "artifact_design")
+        return { status: "ready", design: { ...design, states: [] } };
       if (command === "open_artifact_preview") return session;
       if (command === "design_hand")
         return (
@@ -549,6 +554,63 @@ describe("the canvas whatever the app does", () => {
     fireEvent.keyDown(canvas(), { key: "Escape" });
     expect(openScreens()).toEqual([]);
     expect(anyInSight()).toBe(true);
+  });
+
+  it("keeps a screen in sight when a smaller room leaves it behind", async () => {
+    const resized = new Set<() => void>();
+    window.ResizeObserver = class {
+      constructor(private told: ResizeObserverCallback) {}
+      observe() {
+        resized.add(() => this.told([], this));
+      }
+      unobserve() {}
+      disconnect() {}
+    };
+    await shown(arranged().signal);
+    // Only the right edge of the last screen is left, at the left of the glass.
+    fireEvent.wheel(canvas(), { deltaX: 5_000, deltaY: 0 });
+    const before = glass("Payment");
+
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300);
+    act(() => resized.forEach((tell) => tell()));
+
+    const after = glass("Payment");
+    expect(after).not.toEqual(before);
+    expect(after.x).toBeLessThan(300);
+    expect(after.x + 340 * after.z).toBeGreaterThan(0);
+  });
+
+  it("keeps a screen in sight when a version drops the one in front", async () => {
+    const without = { ...design, screens: [design.screens[1]!], states: [] };
+    mockIPC((command, input) => {
+      if (command === "artifact_design")
+        return {
+          status: "ready",
+          design:
+            (input as { versionId: string }).versionId === "v"
+              ? { ...design, states: [] }
+              : without,
+        };
+      if (command === "open_artifact_preview") return session;
+      return null;
+    });
+    const version = (versionId: string) => (
+      <TestReads>
+        <DesignViewer artifactId="a" versionId={versionId} />
+      </TestReads>
+    );
+    const { rerender } = render(version("v"));
+    await screen.findByRole("button", { name: "Payment" });
+    // Only the left edge of the first screen is left, at the right of the glass.
+    fireEvent.wheel(canvas(), { deltaX: -5_000, deltaY: 0 });
+    expect(glass("Payment").x).toBeGreaterThan(1000);
+
+    rerender(version("v2"));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Bag" })).toBeNull(),
+    );
+
+    expect(anyInSight(without.screens)).toBe(true);
   });
 
   it("stops moving when the release of a drag was lost", async () => {
@@ -1178,7 +1240,8 @@ describe("a Design with one page and no list", () => {
       if (command === "open_artifact_preview") {
         const [token, page] =
           versions[(input as { versionId: string }).versionId]!;
-        return { ...session, token, pages: [page] };
+        const url = `${session.origin}/p/${token}/index.html`;
+        return { ...session, url, token, pages: [page] };
       }
       return null;
     });
