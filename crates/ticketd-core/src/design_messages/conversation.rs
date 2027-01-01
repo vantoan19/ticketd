@@ -172,6 +172,8 @@ pub struct DesignTalkAnswer {
     /// The last words of the turn.
     pub text: Option<String>,
     pub change: Option<DesignTalkChange>,
+    /// The stopped turn left unfinished work behind.
+    pub kept: bool,
     /// A question the Agent asked on the way.
     pub question: Option<DesignQuestion>,
 }
@@ -291,8 +293,7 @@ struct Item {
     place: Place,
     what: What,
     open: bool,
-    /// Something that can be open or resolved.
-    talk: bool,
+    resolved: bool,
 }
 
 /// A Discussion on the Design, as the index reads it.
@@ -358,7 +359,7 @@ impl Workspace {
                 place: Place(number, id.clone(), String::new(), format!("v:{id}")),
                 what: What::Chapter,
                 open: false,
-                talk: false,
+                resolved: false,
             });
             if let Some(from) = &version.restored_from {
                 let at = version.origin.created_at.clone();
@@ -369,7 +370,7 @@ impl Workspace {
                         version.origin.agent(),
                     ),
                     open: false,
-                    talk: false,
+                    resolved: false,
                 });
             }
         }
@@ -384,17 +385,29 @@ impl Workspace {
                 ),
                 what: What::Approved(origin.agent()),
                 open: false,
-                talk: false,
+                resolved: false,
             });
         }
+        let mut typed_discussions = HashSet::new();
+        let mut open_messages = 0;
         for (index, message) in said.iter().enumerate() {
-            let pins = message
-                .sent
-                .as_ref()
-                .filter(|sent| !sent.ask)
-                .map(|sent| sent.comments(conn))
-                .transpose()?
-                .unwrap_or_default();
+            let mut pins = Vec::new();
+            let mut plain = true;
+            if let Some(sent) = &message.sent {
+                plain = !sent.answer && (sent.ask || message.mention);
+                if sent.ask && !sent.answer && !sent.new {
+                    typed_discussions.extend(
+                        sent.comments(conn)?
+                            .into_iter()
+                            .map(|(comment, _)| comment.discussion_id),
+                    );
+                } else if !sent.ask {
+                    pins = sent.comments(conn)?;
+                }
+            }
+            let awaiting_answer =
+                message.state != Some(AgentRequestState::Answered) && message.version.is_none();
+            open_messages += usize::from(plain && awaiting_answer);
             let asked_open = message
                 .question
                 .as_ref()
@@ -409,7 +422,7 @@ impl Workspace {
             );
             let open = asked_open
                 || if pins.is_empty() {
-                    message.state != Some(AgentRequestState::Answered) && message.version.is_none()
+                    awaiting_answer
                 } else {
                     pins.iter().any(|(comment, _)| {
                         !resolved
@@ -418,6 +431,15 @@ impl Workspace {
                             .unwrap_or(false)
                     })
                 };
+            let has_resolved_pin = pins
+                .iter()
+                .any(|(comment, _)| resolved.get(comment.discussion_id.as_str()) == Some(&true));
+            let resolved = !open
+                || has_resolved_pin
+                || message
+                    .question
+                    .as_ref()
+                    .is_some_and(|question| !question.open);
             let looked_at = message.sent.as_ref().map(|sent| sent.version_id.as_str());
             // Work that still goes on, or waits, has no chapter yet.
             let version = message
@@ -434,7 +456,7 @@ impl Workspace {
                 ),
                 what: What::Message(index),
                 open,
-                talk: true,
+                resolved,
             });
         }
         for discussion in &discussions {
@@ -459,35 +481,21 @@ impl Workspace {
                 ),
                 what: What::Comment(discussion.id.clone()),
                 open: !discussion.resolved,
-                talk: true,
+                resolved: discussion.resolved,
             });
         }
 
-        let loose = said
-            .iter()
-            .enumerate()
-            .filter(|(_, message)| {
-                message
-                    .sent
-                    .as_ref()
-                    .is_none_or(|sent| sent.ask || message.mention)
-            })
-            .map(|(index, _)| index)
-            .collect::<HashSet<_>>();
-        let open = discussions.iter().filter(|d| !d.resolved).count()
-            + items
+        let open = open_messages
+            + discussions
                 .iter()
-                .filter(|item| match item.what {
-                    What::Message(index) => item.open && loose.contains(&index),
-                    What::Chapter | What::Comment(_) | What::Approved(_) | What::Restored(..) => {
-                        false
-                    }
+                .filter(|discussion| {
+                    !discussion.resolved && !typed_discussions.contains(&discussion.id)
                 })
                 .count();
         items.retain(|item| match query.filter {
             DesignTalkFilter::All => true,
-            DesignTalkFilter::Open => item.talk && item.open,
-            DesignTalkFilter::Resolved => item.talk && !item.open,
+            DesignTalkFilter::Open => item.open,
+            DesignTalkFilter::Resolved => item.resolved,
         });
         items.sort_by(|a, b| a.place.cmp(&b.place));
 
@@ -551,6 +559,7 @@ impl Workspace {
                         chats.get(&said[*index].chat_id),
                         &by_id,
                         &last_place,
+                        query.filter,
                     )?),
                 },
             };
@@ -734,6 +743,7 @@ impl Workspace {
         chat: Option<&Chat>,
         versions: &HashMap<&str, &Version>,
         last_place: &HashMap<&str, &str>,
+        filter: DesignTalkFilter,
     ) -> Result<DesignTalkMessage, Error> {
         let conn = &self.connection;
         let trashed = chat.is_none_or(|chat| chat.trashed);
@@ -754,8 +764,8 @@ impl Workspace {
                 words = comments.first().map(|(_, words)| words.clone());
             }
             Some(sent) if sent.ask => {
-                if let Some((comment, _)) = comments.first() {
-                    about = self.talk_pinned(&sent.request_id, &comment.discussion_id)?;
+                if !sent.new {
+                    about = Some(self.ask_looked(sent)?.pinned);
                 }
             }
             Some(sent) => {
@@ -781,6 +791,12 @@ impl Workspace {
             None => {}
         }
 
+        let includes = |resolved: bool| match filter {
+            DesignTalkFilter::All => true,
+            DesignTalkFilter::Open => !resolved,
+            DesignTalkFilter::Resolved => resolved,
+        };
+        pins.retain(|pin| includes(pin.resolved));
         let turn = said.turn.as_ref();
         let settled = turn.is_some_and(|(_, state)| *state == ChatTurnState::Completed);
         let waits = matches!(
@@ -813,6 +829,19 @@ impl Workspace {
                 let at = conn
                     .prepare_cached("SELECT ended_at FROM chat_turns WHERE id = ?1")?
                     .query_row([turn], |row| row.get(0))?;
+                let kept = if said.state == Some(AgentRequestState::Stopped) {
+                    change.is_some()
+                        || conn
+                            .prepare_cached(
+                                "SELECT EXISTS(SELECT 1 FROM artifact_attempts a
+                                 JOIN artifact_attempt_parts p ON p.attempt_id = a.id
+                                 WHERE a.artifact_id = ?1 AND a.chat_id = ?2
+                                   AND a.stopped_turn = ?3)",
+                            )?
+                            .query_row(params![artifact_id, said.chat_id, turn], |row| row.get(0))?
+                } else {
+                    false
+                };
                 Some(DesignTalkAnswer {
                     by,
                     at,
@@ -820,7 +849,11 @@ impl Workspace {
                     harness,
                     text: text.filter(|_| !trashed),
                     change,
-                    question: said.question.clone(),
+                    kept,
+                    question: said
+                        .question
+                        .clone()
+                        .filter(|question| includes(!question.open)),
                 })
             }
             None => None,

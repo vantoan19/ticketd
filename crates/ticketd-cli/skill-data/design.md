@@ -147,8 +147,9 @@ For a request from the Design itself, go through the running app, in order. A `t
 3. Save one version: `ticketd design save ARTIFACT_ID --note "What changed"`.
    A Design that is still an imported design-tool ZIP fills the folder with ordinary
    files; `missing` names what the ZIP lacks.
-4. Reply to each comment `open` listed:
+4. Reply to the comments in `asked`:
    `ticketd design reply ARTIFACT_ID --comment ID --text "Done"`.
+   When `answer_note` appears, follow its instructions for that request.
 
 ## Ask back
 
@@ -159,7 +160,10 @@ a new one.
 `ticketd design ask ARTIFACT_ID --question "Keep the address after a decline?" --screen pay --part "Pay button" --answer "Keep it" --answer "Clear it"`
 
 The ready answers, at most three, are real alternatives, the recommended one
-first.
+first. On the turn that carries an answer, `ticketd design open ARTIFACT_ID`
+puts the question, the person's answer, and its location when there is one in
+`answered_questions`. Act on the answer and end your turn with a short response
+in the Chat.
 
 ## Look
 

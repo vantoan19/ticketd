@@ -158,6 +158,7 @@ export function useWorkLine() {
       return (
         <NeedsYou>
           <FieldLine
+            wrap
             mark={mark}
             actions={
               <>
@@ -172,7 +173,10 @@ export function useWorkLine() {
               </>
             }
           >
-            {name} stopped.{job.handed.length > 0 && " What it made is kept."}
+            You stopped {name}.{" "}
+            {job.handed.length > 0
+              ? "What it made is kept."
+              : "Nothing was changed."}
             {failed}
           </FieldLine>
         </NeedsYou>

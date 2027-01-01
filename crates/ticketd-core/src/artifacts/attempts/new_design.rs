@@ -218,6 +218,7 @@ impl Workspace {
                 })
                 .collect(),
             asked: Vec::new(),
+            answered_questions: Vec::new(),
             answer_note: None,
             missing: Vec::new(),
             folder_note: Some(copy.note).filter(|note| !note.is_empty()),

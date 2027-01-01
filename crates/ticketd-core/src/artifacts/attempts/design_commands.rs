@@ -196,6 +196,15 @@ pub struct DesignComment {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignQuestionExchange {
+    pub question: String,
+    pub answer: String,
+    /// The screen or part, absent for a question about the whole Design.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesignOpened {
     pub artifact_id: String,
     pub title: String,
@@ -209,6 +218,9 @@ pub struct DesignOpened {
     pub current: Option<DesignVersion>,
     pub screens: Vec<DesignScreenFile>,
     pub asked: Vec<DesignComment>,
+    /// The person's answers to the Agent's questions, separate from comments to reply to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answered_questions: Vec<DesignQuestionExchange>,
     /// How what was asked is answered, when `design reply` is not the way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer_note: Option<String>,
@@ -862,6 +874,7 @@ impl Workspace {
             }
         };
         let mut asked = Vec::new();
+        let mut answered_questions = Vec::new();
         let numbers = crate::design_waiting::numbers(&self.connection, artifact_id)?;
         for &at in mine {
             match &requests[at] {
@@ -871,6 +884,24 @@ impl Workspace {
                     &design,
                     &numbers,
                 )?),
+                Asking::Send(sent) if sent.answer => {
+                    for (comment, answer) in sent.comments(&self.connection)? {
+                        let Some(question) = crate::design_questions::question(
+                            &self.connection,
+                            &comment.discussion_id,
+                        )?
+                        else {
+                            continue;
+                        };
+                        answered_questions.push(DesignQuestionExchange {
+                            location: question.pinned.as_ref().and_then(|pinned| {
+                                crate::design_messages::place(&design.screens, pinned)
+                            }),
+                            question: question.question,
+                            answer,
+                        });
+                    }
+                }
                 Asking::Send(sent) => {
                     for (comment, words) in sent.comments(&self.connection)? {
                         let id = &comment.discussion_id;
@@ -927,6 +958,7 @@ impl Workspace {
                 })
                 .collect(),
             asked,
+            answered_questions,
             folder_note,
             may_save: why_not.is_none(),
             why_not,
@@ -971,7 +1003,7 @@ impl Workspace {
                     (
                         Some(screen),
                         Some(if words.is_empty() { title } else { words }),
-                        Some(place),
+                        place,
                     )
                 }
                 FileLocator::HtmlPassage { page, quote, .. } => (on_page(&page), Some(quote), None),

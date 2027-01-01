@@ -1,16 +1,20 @@
 // @vitest-environment jsdom
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { artifactDesign } from "@/lib/api/artifact-design";
 import { ChatClientContext, type ChatClient } from "@/features/chats/client";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { useSend } from "../comments/use-send";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { DesignTalk } from "./DesignTalk";
 
@@ -83,6 +87,7 @@ const message = entry("m:1", "v2", {
       text: "Done.",
       change: null,
       question: null,
+      kept: false,
     },
   },
 });
@@ -104,6 +109,7 @@ const working = entry("m:2", null, {
       text: null,
       change: null,
       question: null,
+      kept: false,
     },
   },
 });
@@ -136,9 +142,13 @@ const asks = entry("c:2", null, {
   },
 });
 
-function backend(more: ReturnType<typeof entry>[] = []) {
+function backend(more: ReturnType<typeof entry>[] = [], send?: () => void) {
   const queries: Record<string, unknown>[] = [];
   mockIPC((command, payload) => {
+    if (command === "design_send") {
+      send?.();
+      return { chat_id: "chat" };
+    }
     if (command !== "design_conversation") return null;
     const { query } = payload as { query: Record<string, unknown> };
     queries.push(query);
@@ -161,7 +171,10 @@ function backend(more: ReturnType<typeof entry>[] = []) {
   return { queries };
 }
 
-function open(extra: Partial<ComponentProps<typeof DesignTalk>> = {}) {
+function open(
+  extra: Partial<ComponentProps<typeof DesignTalk>> = {},
+  signal = fakeChangeSignal(),
+) {
   const actions = {
     showVersion: vi.fn(),
     goTo: vi.fn(),
@@ -183,7 +196,7 @@ function open(extra: Partial<ComponentProps<typeof DesignTalk>> = {}) {
     },
   ) as unknown as ChatClient;
   render(
-    <TestReads>
+    <TestReads signal={signal}>
       <ChatClientContext value={client}>
         <DesignTalk artifactId="a" versionId="v2" {...actions} {...extra} />
       </ChatClientContext>
@@ -193,6 +206,38 @@ function open(extra: Partial<ComponentProps<typeof DesignTalk>> = {}) {
 }
 
 describe("the conversation about a Design", () => {
+  it("says what was kept when the Agent was stopped", async () => {
+    backend(
+      [false, true].map((kept) =>
+        entry(`stopped:${kept}`, null, {
+          kind: "message",
+          message: {
+            ...(working.body.message as Record<string, unknown>),
+            message_id: `stopped:${kept}`,
+            state: "stopped",
+            answer: {
+              by: "Codex",
+              at,
+              agent_id: null,
+              harness: "codex",
+              text: null,
+              change: null,
+              question: null,
+              kept,
+            },
+          },
+        }),
+      ),
+    );
+    open();
+    expect(
+      await screen.findByText("You stopped Codex. What it made is kept."),
+    ).toBeVisible();
+    expect(
+      screen.getByText("You stopped Codex. Nothing was changed."),
+    ).toBeVisible();
+  });
+
   it("darkens a version's head only while that version is looked back at", async () => {
     backend();
     open();
@@ -299,6 +344,7 @@ describe("the conversation about a Design", () => {
             harness: "codex",
             text: `I also looked at the screens after it. ${question}`,
             change: null,
+            kept: false,
             question: {
               ...(asks.body.comment as { question: object }).question,
               question,
@@ -316,6 +362,70 @@ describe("the conversation about a Design", () => {
     expect(actions.showScreen).toHaveBeenCalledWith("declined");
     expect(screen.getAllByText(/show the total too\?/)).toHaveLength(1);
     screen.getByRole("button", { name: "Yes, add it" });
+  });
+
+  it("keeps the reading position for incoming words and follows a local Send", async () => {
+    const signal = fakeChangeSignal();
+    const latest: ReturnType<typeof entry>[] = [];
+    const say = (id: string, words: string) =>
+      entry(`m:${id}`, null, {
+        kind: "message",
+        message: {
+          ...(working.body.message as Record<string, unknown>),
+          words,
+          message_id: id,
+        },
+      });
+    backend(latest, () => latest.push(say("4", "My new words.")));
+    function Footer() {
+      const send = useSend("a", "v2");
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            void send.send([], "My new words.", undefined, {
+              ...(
+                asks.body.comment as {
+                  question: NonNullable<Parameters<typeof send.send>[3]>;
+                }
+              ).question,
+            });
+          }}
+        >
+          Send
+        </button>
+      );
+    }
+    open({ footer: <Footer /> }, signal);
+
+    const older = await screen.findByText("Both on Payment.");
+    const scroll = older.closest<HTMLElement>(".discussion-scroll")!;
+    Object.defineProperties(scroll, {
+      scrollHeight: { get: () => 400 + latest.length * 50 },
+      clientHeight: { value: 100 },
+    });
+    scroll.scrollTop = 200;
+    fireEvent.scroll(scroll);
+    expect(
+      screen.getByRole("button", { name: "Jump to latest" }),
+    ).toBeVisible();
+
+    latest.push(say("3", "Somebody else's words."));
+    act(() => signal.change());
+    await screen.findByText("Somebody else's words.");
+    expect(scroll.scrollTop).toBe(200);
+    expect(
+      screen.getByRole("button", { name: "Jump to latest" }),
+    ).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByText("My new words.");
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Jump to latest" }),
+      ).toBeNull(),
+    );
+    expect(scroll.scrollTop).toBeGreaterThan(200);
   });
 
   it("shows only what is open or resolved when asked", async () => {

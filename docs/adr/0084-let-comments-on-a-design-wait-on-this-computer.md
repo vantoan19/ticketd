@@ -20,4 +20,4 @@ A comment that only waits is not on the person's other computers, and nothing of
 
 ## Amendment, 2027-01-01
 
-Each comment has one number, and the Workspace gives it: comments in the order they were made, then those that wait, in the order written. The canvas, the conversation, the list behind a pin, the Send's message and `design open` all show that number. An Agent's question takes none, and resolving a comment moves none. The numbers are worked out when read and not stored, so a note kept while a sent comment still waits can still move that comment's number.
+Each comment has one number, and the Workspace gives it: comments in the order they were made, then those that wait, in the order written. The canvas, the conversation, the list behind a pin, the Send's message and `design open` all show that number. An Agent's question and a plain message typed into the field take no number. Resolving a comment moves none. The numbers are worked out when read and not stored, so a note kept while a sent comment still waits can still move that comment's number.

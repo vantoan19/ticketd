@@ -13,7 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
-import { Tooltip } from "@/components/ui/tooltip";
+import { Time } from "@/components/ui/time";
 import { AgentFace } from "@/features/agents/AgentFace";
 import { useAgents } from "@/features/discussions/use-agents";
 import { readReferences } from "@/features/discussions/references";
@@ -25,7 +25,6 @@ import {
   type Discussion,
   type DiscussionEntry,
 } from "@/lib/api/discussions";
-import { formatDateTime, formatTime } from "@/lib/format";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { PreviewDiscussionContext } from "../../preview-discussion";
 import type { DesignQuestion } from "@/lib/api/design-questions";
@@ -71,15 +70,6 @@ function useThread(id: string) {
   return { read, reload: () => setAsked((n) => n + 1) };
 }
 
-/** Today by the clock, else by the day. */
-function when(value: string) {
-  const at = new Date(value);
-  if (Number.isNaN(at.getTime())) return value;
-  return at.toDateString() === new Date().toDateString()
-    ? formatTime(at)
-    : at.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
-
 function Voice({
   entry,
   words,
@@ -120,9 +110,7 @@ function Voice({
           />
         )}
         <strong>{name}</strong>
-        <Tooltip content={formatDateTime(entry.created_at)}>
-          <time dateTime={entry.created_at}>{when(entry.created_at)}</time>
-        </Tooltip>
+        <Time value={entry.created_at} format="compact" />
       </div>
       <p>{body}</p>
       {children}
@@ -172,7 +160,7 @@ export function ThreadBox({
   onAnswer: (question: DesignQuestion, words: string) => Promise<boolean>;
 }) {
   const { read, reload } = useThread(id);
-  const moveTo = useContext(PreviewDiscussionContext)?.moveTo;
+  const { moveTo, fieldPlace } = useContext(PreviewDiscussionContext) ?? {};
   const [failed, setFailed] = useState(false);
   const box = useRef<HTMLDivElement | null>(null);
   const thread = useRef<HTMLUListElement>(null);
@@ -204,6 +192,25 @@ export function ThreadBox({
   const empty = !draft.words.trim();
   const [begunNewest] = useState(() => !old);
   const asking = !old && !resolved && question?.open ? question : null;
+  const answer = async (question: DesignQuestion, words: string) => {
+    const sent = await onAnswer(question, words);
+    const element = box.current;
+    const focused = document.activeElement;
+    if (
+      sent &&
+      element &&
+      (element.contains(focused) || focused === document.body)
+    ) {
+      const field = (
+        fieldPlace ?? element.closest(".design-viewer")
+      )?.querySelector<HTMLTextAreaElement>('textarea[aria-label="Ask"]');
+      (
+        field ??
+        element.querySelector<HTMLButtonElement>('button[aria-label="Close"]')
+      )?.focus({ preventScroll: true });
+    }
+    return sent;
+  };
   const status = sending
     ? sendingWords(sending)
     : replying
@@ -254,7 +261,7 @@ export function ThreadBox({
                 <ReadyAnswers
                   question={asking}
                   disabled={send.busy}
-                  onAnswer={(words) => void onAnswer(asking, words)}
+                  onAnswer={(words) => void answer(asking, words)}
                 />
               )}
             </Voice>
@@ -319,7 +326,7 @@ export function ThreadBox({
               question={asking}
               disabled={send.busy}
               focus
-              onAnswer={(words) => onAnswer(asking, words)}
+              onAnswer={(words) => answer(asking, words)}
             />
           </div>
         )

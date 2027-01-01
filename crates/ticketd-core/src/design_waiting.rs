@@ -210,6 +210,11 @@ pub(crate) fn numbers(conn: &Connection, artifact_id: &str) -> Result<HashMap<St
              WHERE d.source_kind = 'artifact' AND d.source_id = ?1
                AND json_extract(a.pinned, '$.locator.kind') <> 'whole'
                AND NOT EXISTS (SELECT 1 FROM design_questions q WHERE q.discussion_id = d.id)
+               AND NOT EXISTS (
+                   SELECT 1 FROM design_message_comments c
+                   JOIN design_messages m ON m.request_id = c.request_id
+                   WHERE c.discussion_id = d.id AND m.purpose = 'ask'
+               )
              UNION ALL
              SELECT discussion_id, 1, '', rowid FROM design_waiting_comments
              WHERE artifact_id = ?1 AND reply = 0

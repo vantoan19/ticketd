@@ -170,7 +170,7 @@ pub struct DesignLooking {
     pub all: bool,
 }
 
-/// A record's `looking`: where the Ask's comment is pinned, and what was in sight.
+/// A record's `looking`: what was selected and what was in sight.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Looked {
     pinned: FileRevisionRef,
@@ -338,7 +338,7 @@ pub(crate) struct Sent {
     /// Words typed on the canvas, an answer to a design question, and New Design: the
     /// result is an ordinary version, nothing is linked.
     pub(crate) ask: bool,
-    answer: bool,
+    pub(crate) answer: bool,
     /// New Design: its Design is made by its first save.
     pub(crate) new: bool,
     has_result: bool,
@@ -1018,12 +1018,13 @@ fn share_ask(conn: &Connection, request_id: &str) -> Result<(), Error> {
         return Ok(());
     };
     if !crate::discussions::exists(conn, &discussion_id)? {
-        let looked: Looked = serde_json::from_str(&looking)?;
+        let Looked { mut pinned, .. } = serde_json::from_str(&looking)?;
+        pinned.locator = FileLocator::Whole;
         crate::discussions::artifacts::publish_comment(
             conn,
             &discussion_id,
             &artifact_id,
-            Some(&looked.pinned),
+            Some(&pinned),
             &words,
         )?;
     }
@@ -1183,8 +1184,11 @@ pub(crate) fn area(
     screens: &[DesignScreen],
     screen: &str,
     [x, y, width, height]: [u32; 4],
-) -> String {
-    match screens.iter().find(|each| each.id == screen) {
+) -> Option<String> {
+    if width == 0 && height == 0 {
+        return None;
+    }
+    Some(match screens.iter().find(|each| each.id == screen) {
         Some(screen) => {
             let across = |at: u32| (at * screen.width + 5_000) / 10_000;
             let down = |at: u32| (at * screen.height + 5_000) / 10_000;
@@ -1206,11 +1210,11 @@ pub(crate) fn area(
                 share(height)
             )
         }
-    }
+    })
 }
 
 /// Where on the Design a comment sits, in words.
-fn place(screens: &[DesignScreen], pinned: &FileRevisionRef) -> Option<String> {
+pub(crate) fn place(screens: &[DesignScreen], pinned: &FileRevisionRef) -> Option<String> {
     Some(match &pinned.locator {
         FileLocator::Design {
             screen,
@@ -1230,8 +1234,10 @@ fn place(screens: &[DesignScreen], pinned: &FileRevisionRef) -> Option<String> {
             if !words.is_empty() {
                 place.push_str(&format!(", part {words:?}"));
             }
-            let area = area(screens, screen, [*x, *y, *width, *height]);
-            format!("{place}, {area}")
+            if let Some(area) = area(screens, screen, [*x, *y, *width, *height]) {
+                place.push_str(&format!(", {area}"));
+            }
+            place
         }
         FileLocator::HtmlPassage { page, quote, .. } => {
             format!("page {page:?}, part {quote:?}")
@@ -2160,14 +2166,18 @@ impl Workspace {
         })
     }
 
-    /// What an Ask says about what the person had in front of them, and how to answer.
-    fn ask_context(&self, sent: &Sent) -> Result<String, Error> {
+    fn ask_looked(&self, sent: &Sent) -> Result<Looked, Error> {
         let looking: String = self.connection.query_row(
             "SELECT looking FROM design_messages WHERE request_id = ?1 AND artifact_id = ?2",
             [&sent.request_id, &sent.artifact_id],
             |row| row.get(0),
         )?;
-        let looked: Looked = serde_json::from_str(&looking)?;
+        Ok(serde_json::from_str(&looking)?)
+    }
+
+    /// What an Ask says about what the person had in front of them, and how to answer.
+    fn ask_context(&self, sent: &Sent) -> Result<String, Error> {
+        let looked = self.ask_looked(sent)?;
         let id = &sent.artifact_id;
         let mut text = format!("\nIn sight: {}.", looked.line());
         if matches!(looked.pinned.locator, FileLocator::Design { .. })

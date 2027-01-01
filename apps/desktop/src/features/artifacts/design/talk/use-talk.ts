@@ -20,6 +20,7 @@ export function useTalk(
   filter: TalkFilter,
   /** Changes when a comment is written from here. */
   changed = "",
+  sent = 0,
 ) {
   const key = `${artifactId}/${filter}`;
   const { revision } = useChatFeature();
@@ -51,7 +52,7 @@ export function useTalk(
             setFailure(describeFailure(error, "read the Discussion"));
         },
       );
-  }, [artifactId, filter, key, revision, changes, changed, asked]);
+  }, [artifactId, filter, key, revision, changes, changed, asked, sent]);
 
   const before = page?.before ?? null;
   const loadOlder = useCallback(() => {

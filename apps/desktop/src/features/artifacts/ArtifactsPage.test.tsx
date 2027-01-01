@@ -10,6 +10,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
+import userEvent from "@testing-library/user-event";
 import type { ArtifactLibraryEntry } from "@/lib/api/artifacts";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -426,6 +427,89 @@ test("a Design with screens left keeps its canvas and names the one whose File w
   );
   expect(screen.queryByText("This File was removed")).toBeNull();
   expect(screen.queryByRole("button", { name: /Retry/ })).toBeNull();
+});
+
+test("closing Design Discussion with its close button puts typing back on the canvas", async () => {
+  const view = {
+    ...artifactView,
+    artifact_type: "design",
+    title: "Checkout",
+    files: [
+      {
+        name: "pay.html",
+        role: "primary",
+        primary: true,
+        file_id: "file-pay",
+        filename: "pay.html",
+        size_bytes: 1,
+        locator: "file-pay/pay.html",
+        target: null,
+        missing: null,
+      },
+    ],
+  };
+  const secret = "a".repeat(64);
+  mockIPC((command) => {
+    if (command === "artifact_open") return view;
+    if (command === "artifact_library") return { entries: [], total: 0 };
+    if (command === "artifact_design")
+      return {
+        status: "ready",
+        design: {
+          screens: [
+            {
+              id: "pay",
+              title: "Payment",
+              width: 390,
+              height: 844,
+              destination: { file: "pay.html", query: "", hash: "" },
+            },
+          ],
+          states: [],
+          flows: [],
+        },
+      };
+    if (command === "design_conversation")
+      return { entries: [], chapters: [], before: null, open: 0 };
+    if (command === "open_artifact_preview")
+      return {
+        url: `http://127.0.0.1:4000/p/${secret}/pay.html`,
+        origin: "http://127.0.0.1:4000",
+        token: secret,
+        nonce: secret,
+        linkNonce: secret,
+        pages: ["pay.html"],
+      };
+    return undefined;
+  });
+  render(
+    <TestReads>
+      <ArtifactsPage
+        places={{
+          recall: <T,>() =>
+            ({
+              ...freshArtifactsPlace,
+              expanded: true,
+              open: { id: view.id, version: null },
+            }) as T,
+          remember: () => {},
+        }}
+        onOpenChat={() => {}}
+        links={{ ticket: () => {}, plan: () => {}, document: () => {} }}
+      />
+    </TestReads>,
+  );
+
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: /^Discussion/ }));
+  const talk = screen.getByRole("complementary", { name: "Discussion" });
+  const field = await within(talk).findByRole("textbox", { name: "Ask" });
+  await user.click(
+    within(talk).getByRole("button", { name: "Close Discussion" }),
+  );
+  expect(field).toHaveFocus();
+  await user.keyboard("A");
+  expect(field).toHaveValue("A");
 });
 
 // A released version refuses its preview, so a canvas could show nothing.

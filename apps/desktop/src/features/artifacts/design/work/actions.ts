@@ -2,6 +2,7 @@
 import { useRef, useState } from "react";
 import { designRequests } from "@/lib/api/design-requests";
 import { describeFailure } from "@/lib/api/describe-failure";
+import { sentHere } from "../comments/on-the-way";
 import { addressed } from "../comments/use-send";
 import type { Work, WorkJob } from "./context";
 
@@ -64,6 +65,7 @@ export function useActions(work: Work | null) {
             ...addressed(target, continues),
           });
           request.current.delete(key);
+          sentHere(work!.artifactId);
         }
       }),
   };

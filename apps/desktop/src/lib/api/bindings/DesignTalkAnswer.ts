@@ -20,6 +20,10 @@ harness: string,
  */
 text: string | null, change: DesignTalkChange | null, 
 /**
+ * The stopped turn left unfinished work behind.
+ */
+kept: boolean,
+/**
  * A question the Agent asked on the way.
  */
 question: DesignQuestion | null, };

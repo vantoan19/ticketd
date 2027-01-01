@@ -10,7 +10,7 @@ use ticketd_core::{
     DesignTalkPage, DesignTalkQuery, FileLocator, Workspace,
 };
 
-use super::design_messages::{Sent, sent};
+use super::design_messages::{Sent, sent, sent_with_two_comments};
 use super::new_design::{draw, start};
 use ticketd_core::ChatTurnState;
 
@@ -72,6 +72,35 @@ fn comments(entries: &[DesignTalkEntry]) -> Vec<&str> {
 }
 
 #[test]
+fn a_stopped_message_says_whether_the_turn_kept_any_work() {
+    for changed in [false, true] {
+        let mut sent = sent();
+        if changed {
+            let opened = sent.open("1");
+            std::fs::write(opened.folder.join("bag.html"), "<p>bigger</p>").unwrap();
+            sent.desk
+                .workspace
+                .take_over_design_copies(&sent.scratchpad);
+        }
+        sent.desk
+            .workspace
+            .stop_chat_attempts(&sent.desk.chat, "1")
+            .unwrap();
+        sent.say_and_end("1", "Stopping", ChatTurnState::Interrupted);
+
+        let page = sent.talk(DesignTalkQuery::default());
+        let [(_, message)] = messages(&page.entries)[..] else {
+            panic!("expected one message");
+        };
+        assert_eq!(
+            message.state,
+            Some(ticketd_core::AgentRequestState::Stopped)
+        );
+        assert_eq!(message.answer.as_ref().unwrap().kept, changed);
+    }
+}
+
+#[test]
 fn a_send_moves_from_the_work_in_progress_to_the_chapter_of_what_it_made() {
     let mut sent = sent();
 
@@ -127,6 +156,30 @@ fn a_send_moves_from_the_work_in_progress_to_the_chapter_of_what_it_made() {
         messages(&sent.filtered(DesignTalkFilter::Resolved)).len(),
         1
     );
+}
+
+#[test]
+fn a_message_with_a_mix_of_comments_appears_in_both_filters() {
+    let mut sent = sent_with_two_comments();
+    sent.say_and_end("1", "I made both changes.", ChatTurnState::Completed);
+    sent.desk
+        .workspace
+        .set_discussion_resolved(&sent.comment, true)
+        .unwrap();
+
+    for (filter, words) in [
+        (DesignTalkFilter::Open, "Show tax separately"),
+        (DesignTalkFilter::Resolved, "Make the total bigger"),
+    ] {
+        let entries = sent.filtered(filter);
+        let [(_, message)] = messages(&entries)[..] else {
+            panic!("expected the message in {filter:?}");
+        };
+        let [pin] = message.pins.as_slice() else {
+            panic!("expected only the matching comment in {filter:?}");
+        };
+        assert_eq!(pin.words, words);
+    }
 }
 
 #[test]

@@ -13,9 +13,9 @@ use ticketd_core::{
     ArtifactAttemptState, ArtifactPin, ArtifactRevision, ArtifactSource, ArtifactType,
     ChatAttachmentContent, ChatObservation, ChatOwner, ChatSubmissionIntent, ChatTurnOrigin,
     ChatTurnStarter, ChatTurnState, DesignAnswer, DesignChanges, DesignCommand, DesignDraft,
-    DesignLookPages, DesignOpened, DesignOutcome, DesignRequest, DesignSpot, DesignWorkJob,
-    DiscussionSource, Error, FileLocator, NewArtifact, NewArtifactMember, NewChat, RunsWith,
-    Workspace,
+    DesignLookPages, DesignLooking, DesignOpened, DesignOutcome, DesignRequest, DesignSpot,
+    DesignWorkJob, DiscussionSource, Error, FileLocator, NewArtifact, NewArtifactMember, NewChat,
+    RunsWith, Workspace,
 };
 use zip::{ZipWriter, write::SimpleFileOptions};
 
@@ -306,12 +306,30 @@ pub(crate) fn sent() -> Sent {
     delivered(None, false)
 }
 
+pub(crate) fn sent_with_two_comments() -> Sent {
+    delivered_with_comments(
+        None,
+        false,
+        &FileLocator::Whole,
+        &["Make the total bigger", "Show tax separately"],
+    )
+}
+
 /// One message from the Design: a comment sent, or words typed with nothing waiting.
 fn delivered(typed: Option<&str>, home: bool) -> Sent {
     delivered_at(typed, home, &FileLocator::Whole)
 }
 
 fn delivered_at(typed: Option<&str>, home: bool, at: &FileLocator) -> Sent {
+    delivered_with_comments(typed, home, at, &["Make the total bigger"])
+}
+
+fn delivered_with_comments(
+    typed: Option<&str>,
+    home: bool,
+    at: &FileLocator,
+    comments: &[&str],
+) -> Sent {
     let mut desk = desk();
     let participant = home.then(|| {
         let agent = desk
@@ -367,34 +385,47 @@ fn delivered_at(typed: Option<&str>, home: bool, at: &FileLocator) -> Sent {
         .unwrap();
     let comments = typed.map_or_else(
         || {
-            vec![
-                desk.workspace
-                    .start_artifact_discussion(
-                        &design.id,
-                        &design.version.id,
-                        "bag.html",
-                        at,
-                        "Make the total bigger",
-                        None,
-                    )
-                    .unwrap()
-                    .id,
-            ]
+            comments
+                .iter()
+                .map(|words| {
+                    desk.workspace
+                        .start_artifact_discussion(
+                            &design.id,
+                            &design.version.id,
+                            "bag.html",
+                            at,
+                            words,
+                            None,
+                        )
+                        .unwrap()
+                        .id
+                })
+                .collect::<Vec<_>>()
         },
         |_| Vec::new(),
     );
+    let count = comments.len();
     let changes = DesignChanges {
         artifact_id: design.id.clone(),
         version_id: design.version.id.clone(),
         discussion_ids: comments,
         words: typed.map(str::to_owned),
+        looking: typed
+            .filter(|_| *at != FileLocator::Whole)
+            .map(|_| DesignLooking {
+                spot: Some(DesignSpot {
+                    member: "bag.html".into(),
+                    locator: at.clone(),
+                }),
+                ..DesignLooking::default()
+            }),
         ..DesignChanges::default()
     };
     desk.workspace
         .prepare_design_changes("send", &desk.chat, &changes)
         .unwrap();
     // Without its message nothing is made.
-    assert_eq!(desk.open_comments(&design), usize::from(typed.is_none()));
+    assert_eq!(desk.open_comments(&design), count);
     let text = desk
         .workspace
         .design_changes_message("send", &changes)
@@ -885,6 +916,67 @@ fn words_typed_on_the_canvas_are_a_comment_that_closes_with_the_answer() {
     assert_eq!(request.state, AgentRequestState::Answered);
     assert_eq!(request.result.unwrap().number, Some(2));
     assert_eq!(sent.desk.open_comments(&sent.design), 0);
+}
+
+#[test]
+fn words_about_a_selected_part_keep_the_context_without_taking_a_pin_number() {
+    let at = on_a_part("bag");
+    let mut sent = delivered_at(Some("Let people pay later"), false, &at);
+    let workspace = &mut sent.desk.workspace;
+    let discussion = workspace
+        .discussion(&sent.comment, 10, 0)
+        .unwrap()
+        .discussion;
+    assert_eq!(discussion.file.unwrap().pinned.locator, FileLocator::Whole);
+
+    let context = workspace
+        .design_message_context(&sent.desk.chat, &sent.message)
+        .unwrap()
+        .unwrap();
+    assert!(context.contains("at 39,422 px"), "{context}");
+
+    let real_comment = workspace
+        .start_artifact_discussion(
+            &sent.design.id,
+            &sent.design.version.id,
+            "bag.html",
+            &at,
+            "Make the button larger",
+            None,
+        )
+        .unwrap();
+    let numbers = workspace.design_comment_numbers(&sent.design.id).unwrap();
+    assert!(!numbers.contains_key(&sent.comment));
+    assert_eq!(numbers[&real_comment.id], 1);
+}
+
+#[test]
+fn plain_words_count_once_beside_the_open_comments_in_discussion() {
+    let mut sent = delivered(Some("Let people pay later"), false);
+    sent.desk
+        .workspace
+        .start_artifact_discussion(
+            &sent.design.id,
+            &sent.design.version.id,
+            "bag.html",
+            &on_a_part("bag"),
+            "Make the button larger",
+            None,
+        )
+        .unwrap();
+    let open = |sent: &Sent| {
+        sent.desk
+            .workspace
+            .design_conversation(&ticketd_core::DesignTalkQuery {
+                artifact_id: sent.design.id.clone(),
+                ..Default::default()
+            })
+            .unwrap()
+            .open
+    };
+    assert_eq!(open(&sent), 2);
+    sent.say_and_end("1", "It is possible.", ChatTurnState::Completed);
+    assert_eq!(open(&sent), 1);
 }
 
 #[test]

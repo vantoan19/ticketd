@@ -253,9 +253,12 @@ function Message({
           current={current}
         />
       )}
-      {message.state === "stopped" && !message.answer?.change && (
+      {message.state === "stopped" && (
         <TalkEvent icon="Square">
-          You stopped {message.answer?.by ?? "the Agent"}. Nothing was changed.
+          You stopped {message.answer?.by ?? "the Agent"}.{" "}
+          {message.answer?.kept
+            ? "What it made is kept."
+            : "Nothing was changed."}
         </TalkEvent>
       )}
       {message.state === "unanswered" && (
