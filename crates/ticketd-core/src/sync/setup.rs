@@ -38,7 +38,7 @@ use super::{
 use crate::{
     Error, RestoreOutcome, SettledChatJournalCutoff, SyncKind, Workspace,
     s3::{S3Target, checked_prefix},
-    sync_files::MAX_FILE_BYTES,
+    sync_files::{LATEST_FILE_FORMAT, MAX_FILE_BYTES},
 };
 
 /// The shortest time between two polls of the storage.
@@ -548,6 +548,9 @@ struct RegisteredDevice {
     /// wrote is a copy of the Workspace that did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     run: Option<String>,
+    /// Missing on devices that read format 24 or earlier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reads: Option<i64>,
     /// What a newer ticketd keeps here, written back as it was read.
     #[serde(flatten)]
     other: BTreeMap<String, serde_json::Value>,
@@ -2341,11 +2344,15 @@ impl Workspace {
                     devices, retired, ..
                 } = registry;
                 let device = devices.entry(id.clone()).or_default();
-                if device.name == name && device.code == code && device.run.as_ref() == Some(&token)
+                if device.name == name
+                    && device.code == code
+                    && device.run.as_ref() == Some(&token)
+                    && device.reads == Some(LATEST_FILE_FORMAT)
                 {
                     return false;
                 }
                 device.run = Some(token.clone());
+                device.reads = Some(LATEST_FILE_FORMAT);
                 device.name.clone_from(&name);
                 let before = std::mem::replace(&mut device.code, code.clone());
                 if !before.is_empty() && before != code {

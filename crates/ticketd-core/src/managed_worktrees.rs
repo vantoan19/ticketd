@@ -19,14 +19,17 @@ use std::{
     fs::{self, File},
     io::Read,
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::Output,
 };
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Chat, Error, Project, Workspace};
+use crate::{
+    Chat, Error, Project, Workspace,
+    git::{Hooks, command},
+};
 
 #[cfg(target_os = "linux")]
 mod linux_mounts;
@@ -187,40 +190,8 @@ fn path_text(path: &Path) -> Result<&str, Error> {
         .ok_or_else(|| error("choose a folder whose path is valid Unicode"))
 }
 
-pub(super) fn git_command(path: &Path) -> Command {
-    let mut command = Command::new("git");
-    command.current_dir(path).env("GIT_TERMINAL_PROMPT", "0");
-    // These repository-local Git variables can be inherited when ticketd is
-    // launched from a hook. The selected checkout always supplies Git context.
-    for name in [
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_CONFIG",
-        "GIT_CONFIG_PARAMETERS",
-        "GIT_CONFIG_COUNT",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_IMPLICIT_WORK_TREE",
-        "GIT_GRAFT_FILE",
-        "GIT_INDEX_FILE",
-        "GIT_NO_REPLACE_OBJECTS",
-        "GIT_REPLACE_REF_BASE",
-        "GIT_PREFIX",
-        "GIT_SHALLOW_FILE",
-        "GIT_COMMON_DIR",
-    ] {
-        command.env_remove(name);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
-    }
-    command
-}
-
 fn git(path: &Path, arguments: &[&str]) -> Result<Output, Error> {
-    git_command(path).args(arguments).output().map_err(|cause| {
+    command(path, Hooks::On).and_then(|mut git| git.args(arguments).output()).map_err(|cause| {
         error(format!(
             "could not run Git in {}. Install Git or make the folder available, then retry: {cause}",
             path.display()

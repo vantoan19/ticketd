@@ -213,6 +213,9 @@ pub use retry::{WriteRequest, WriteResult};
 mod graph;
 mod hierarchy;
 pub use graph::{DependencyGraph, GraphEdge, GraphNode};
+mod git;
+#[doc(hidden)]
+pub use git::{Hooks, command as git_command};
 mod managed_worktrees;
 mod worktree_storage;
 pub use managed_worktrees::{
@@ -956,6 +959,8 @@ pub enum Error {
     Remote(#[from] sync::remote::RemoteError),
     #[error("unreadable sync file: {0}")]
     SyncFile(String),
+    #[error("{0}; update ticketd on this desktop to read it")]
+    SyncFileFromNewer(String),
     #[error("the legacy issue identifier is already used by an issue at a different site")]
     SyncFileIdentityCollision,
     #[error("sync: {0}")]

@@ -333,6 +333,11 @@ struct Stored {
     steps: Vec<Step>,
 }
 
+#[derive(Deserialize)]
+struct StoredVersion {
+    schema_version: u32,
+}
+
 /// `trashed` is the delete, as for agents: a record that will synchronize is hidden
 /// rather than removed. `automation_device_state` is this device's part and will
 /// not synchronize: a row means the Automation is on here, reading the Workspace
@@ -781,6 +786,14 @@ pub(crate) fn has_newer_shape(body: &str) -> bool {
         .is_some_and(|stored| stored.schema_version > FIRST_SCHEMA_VERSION)
 }
 
+pub(crate) fn requires_workflow_format(body: &str) -> bool {
+    body.trim()
+        .strip_prefix("```json")
+        .and_then(|json| json.strip_suffix(FENCE))
+        .and_then(|json| serde_json::from_str::<StoredVersion>(json).ok())
+        .is_some_and(|stored| stored.schema_version >= 3)
+}
+
 /// Decoded definition of one non-trashed Automation without loading validation tables.
 pub(crate) fn load_definition(
     connection: &Connection,
@@ -878,12 +891,16 @@ pub(crate) fn from_file_body(body: &str) -> Result<String, Error> {
         .strip_prefix("```json")
         .and_then(|rest| rest.strip_suffix(FENCE))
         .ok_or_else(|| bad("they must be one ```json block".into()))?;
-    let stored: Stored = serde_json::from_str(json).map_err(|error| bad(error.to_string()))?;
-    if stored.schema_version > SCHEMA_VERSION {
-        return Err(bad(
-            "a newer ticketd wrote them; update ticketd on this desktop to read them".into(),
+    // Read the version before decoding a trigger, condition or step that did not
+    // exist in this build. The sync engine protects a newer definition from uploads.
+    let version: StoredVersion =
+        serde_json::from_str(json).map_err(|error| bad(error.to_string()))?;
+    if version.schema_version > SCHEMA_VERSION {
+        return Err(Error::SyncFileFromNewer(
+            "a newer ticketd wrote the steps of this Automation".into(),
         ));
     }
+    let stored: Stored = serde_json::from_str(json).map_err(|error| bad(error.to_string()))?;
     let definition = AutomationDefinition {
         name: String::new(),
         trigger: stored.trigger,
