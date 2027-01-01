@@ -230,11 +230,36 @@ impl HostLifecycle {
     }
 }
 
+/// A process-local identity shown in the destination preview.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct HandoverAccountReview {
+    pub harness: String,
+    pub identity: String,
+}
+
+impl std::fmt::Debug for HandoverAccountReview {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("HandoverAccountReview")
+            .finish_non_exhaustive()
+    }
+}
+
 impl ChatHost {
     /// Saves the message with the hold: from here nothing starts or feeds a Turn in
     /// the Chat, and the host sends it once the work there has ended. The caller going
     /// away does not stop it half way.
     pub async fn send_handover(&self, request: SendHandover) -> Result<ChatHandover, HostError> {
+        self.send_handover_with_account_review(request, None).await
+    }
+
+    pub async fn send_handover_with_account_review(
+        &self,
+        request: SendHandover,
+        _account_review: Option<HandoverAccountReview>,
+    ) -> Result<ChatHandover, HostError> {
         self.serving()?;
         let host = self.clone();
         tokio::spawn(async move {
