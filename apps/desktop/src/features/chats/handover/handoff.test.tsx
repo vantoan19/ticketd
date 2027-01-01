@@ -308,9 +308,10 @@ test("Full access names the chosen Agent and stays with them when the next pick 
     .toBeTruthy();
   write(WORDS);
   await waitFor(() =>
-    expect(
-      screen.getByRole("button", { name: "Send", exact: true }),
-    ).toHaveProperty("disabled", false),
+    expect(screen.getByRole("button", { name: "Send" })).toHaveProperty(
+      "disabled",
+      false,
+    ),
   );
   enter();
   await waitFor(() => expect(sendHandover).toHaveBeenCalledOnce());
@@ -521,7 +522,7 @@ test.each([
 );
 
 test("a pending handoff leaves the outgoing question's answer prompt available", async () => {
-  const question: TranscriptItem = {
+  const question = {
     id: "retry-question",
     at: "2027-01-01T10:48:00Z",
     kind: "request",
@@ -531,7 +532,7 @@ test("a pending handoff leaves the outgoing question's answer prompt available",
     options: [],
     free_text: true,
     state: "pending",
-  };
+  } satisfies TranscriptItem;
   const { box, enter, ordinary, sendHandover, write } = await open({
     handover: handoverSituation("queued"),
     question,
