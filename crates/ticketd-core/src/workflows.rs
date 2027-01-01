@@ -13,9 +13,10 @@ use crate::format::{
     ChangeToken::{Moves, Unchanged},
     Storage, Table,
 };
+use crate::sync::SyncDevice;
 use crate::{
     Error, Ticket, TicketPatch, TicketTagColor, Workspace, events, history, read_scope,
-    sync::SyncDevice, ticket_change, write_scope,
+    ticket_change, write_scope,
 };
 
 pub(crate) const STORAGE: Storage = Storage {
@@ -102,10 +103,20 @@ pub struct TicketType {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TypeEntries {
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<TicketTagColor>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub about: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(
@@ -114,6 +125,8 @@ pub struct TypeEntries {
         deserialize_with = "crate::deserialize_project_patch"
     )]
     pub agent_id: Option<Option<String>>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
 }
 
@@ -139,6 +152,10 @@ pub enum SetupChange {
     },
     DeleteType {
         id: String,
+    },
+    SetTypeFields {
+        id: String,
+        field_ids: Vec<String>,
     },
 }
 
@@ -309,7 +326,7 @@ pub(crate) fn instructions_sql(row: &str) -> String {
     )
 }
 
-fn setup(connection: &Connection) -> Result<WorkflowSetup, Error> {
+pub(crate) fn setup(connection: &Connection) -> Result<WorkflowSetup, Error> {
     Ok(WorkflowSetup {
         ticket_types: read_types(connection)?
             .into_iter()
@@ -492,6 +509,14 @@ struct SetupPlan {
     preview: SetupPreview,
     types: Vec<TypeWrite>,
     tickets: Vec<Assignment>,
+    fields: Vec<FieldPlacement>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct FieldPlacement {
+    id: String,
+    before: Vec<String>,
+    after: Vec<String>,
 }
 
 fn plan_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupPlan, Error> {
@@ -504,6 +529,7 @@ fn plan_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupPl
         .collect();
     let mut after = before.clone();
     let mut changed = HashSet::new();
+    let mut field_requests = BTreeMap::new();
     for change in &request.changes {
         let id = match change {
             SetupChange::SaveType { id, entries } => {
@@ -517,11 +543,20 @@ fn plan_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupPl
                 stored.trashed = true;
                 id.clone()
             }
+            SetupChange::SetTypeFields { id, field_ids } => {
+                if field_requests.insert(id, field_ids).is_some() {
+                    return Err(validation(
+                        "change each type's fields once per setup request",
+                    ));
+                }
+                continue;
+            }
         };
         if !changed.insert(id) {
             return Err(validation("change each ticket type once per setup request"));
         }
     }
+    let fields = plan_fields(connection, &after, field_requests)?;
     let mut types = Vec::new();
     let mut tickets = Vec::new();
     for (id, next) in after {
@@ -547,7 +582,8 @@ fn plan_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupPl
     } else {
         (Vec::new(), Vec::new())
     };
-    let reviewed = serde_json::to_vec(&(&types, &tickets, &older_devices, &inactive_devices))?;
+    let reviewed =
+        serde_json::to_vec(&(&types, &tickets, &fields, &older_devices, &inactive_devices))?;
     Ok(SetupPlan {
         preview: SetupPreview {
             basis: format!("{:x}", Sha256::digest(reviewed)),
@@ -557,7 +593,55 @@ fn plan_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupPl
         },
         types,
         tickets,
+        fields,
     })
+}
+
+fn plan_fields(
+    connection: &Connection,
+    types: &BTreeMap<String, StoredType>,
+    requests: BTreeMap<&String, &Vec<String>>,
+) -> Result<Vec<FieldPlacement>, Error> {
+    if requests.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut placements = crate::fields::workspace_type_placements(connection)?
+        .into_iter()
+        .map(|(id, types)| {
+            (
+                id.clone(),
+                FieldPlacement {
+                    id,
+                    before: types.clone(),
+                    after: types,
+                },
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    for (type_id, fields) in requests {
+        if types.get(type_id).is_none_or(|stored| stored.trashed) {
+            return Err(validation("that ticket type has been removed"));
+        }
+        if fields.iter().any(|id| !placements.contains_key(id)) {
+            return Err(validation(
+                "one of the selected Workspace fields is no longer available",
+            ));
+        }
+        let fields: HashSet<_> = fields.iter().collect();
+        for (id, placement) in &mut placements {
+            let currently_has = placement.after.contains(type_id);
+            match (currently_has, fields.contains(id)) {
+                (false, true) => placement.after.push(type_id.clone()),
+                (true, false) => placement.after.retain(|value| value != type_id),
+                _ => continue,
+            }
+            placement.after.sort();
+        }
+    }
+    Ok(placements
+        .into_values()
+        .filter(|placement| placement.before != placement.after)
+        .collect())
 }
 
 fn count(len: usize) -> u32 {
@@ -663,6 +747,7 @@ enum Undo {
     Setup {
         types: Vec<TypeWrite>,
         tickets: Vec<AssignmentWrite>,
+        fields: Vec<FieldPlacement>,
     },
     Tickets {
         tickets: Vec<AssignmentWrite>,
@@ -703,6 +788,7 @@ fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupA
         preview,
         types,
         tickets,
+        fields,
     } = plan_setup(connection, request)?;
     let delete = types.iter().any(|change| change.after.trashed);
     let warn = !preview.older_devices.is_empty() || !preview.inactive_devices.is_empty();
@@ -713,6 +799,17 @@ fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupA
     with_setup_actor(connection, || {
         for change in &types {
             store_type(connection, &change.after)?;
+            let was_live = change.before.as_ref().is_some_and(|kind| !kind.trashed);
+            if !was_live && !change.after.trashed {
+                refresh_effective_type(connection, &change.after.ticket_type.id, true)?;
+            }
+        }
+        for placement in &fields {
+            crate::fields::set_workspace_type_placement(
+                connection,
+                &placement.id,
+                &placement.after,
+            )?;
         }
         let mut assignments = Vec::with_capacity(tickets.len());
         for before in tickets {
@@ -725,6 +822,7 @@ fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupA
             &Undo::Setup {
                 types,
                 tickets: assignments,
+                fields,
             },
         )?;
         Ok(SetupAnswer::Applied(AppliedSetup {
@@ -772,7 +870,12 @@ fn undo_assignments(
 }
 
 fn undo_setup(connection: &Connection, change: &str) -> Result<SetupUndone, Error> {
-    let Undo::Setup { types, mut tickets } = take_undo(connection, change)? else {
+    let Undo::Setup {
+        types,
+        tickets,
+        fields,
+    } = take_undo(connection, change)?
+    else {
         return Err(validation("this is a ticket change, not a setup change"));
     };
     with_setup_actor(connection, || {
@@ -807,21 +910,33 @@ fn undo_setup(connection: &Connection, change: &str) -> Result<SetupUndone, Erro
                 live.push(previous.clone());
             }
         }
-        for written in types {
-            if let Some(previous) = written.before {
-                let clears = previous.trashed && !written.after.trashed;
-                store_type(connection, &previous)?;
-                if clears {
-                    clear_later_assignments(connection, &previous.ticket_type.id)?;
+        if !fields.is_empty() {
+            let current = crate::fields::workspace_type_placements(connection)?;
+            for placement in &fields {
+                if current.get(&placement.id) != Some(&placement.after) {
+                    return Err(validation(
+                        "a Workspace field placement changed since this edit",
+                    ));
                 }
-            } else {
-                let mut trashed = written.after;
-                trashed.trashed = true;
-                store_type(connection, &trashed)?;
-                clear_later_assignments(connection, &trashed.ticket_type.id)?;
+                crate::fields::set_workspace_type_placement(
+                    connection,
+                    &placement.id,
+                    &placement.before,
+                )?;
             }
         }
-        let (restored, skipped) = undo_assignments(connection, std::mem::take(&mut tickets))?;
+        for written in types {
+            let after = written.after;
+            let before = written.before.unwrap_or_else(|| StoredType {
+                trashed: true,
+                ..after.clone()
+            });
+            store_type(connection, &before)?;
+            if before.trashed != after.trashed {
+                refresh_effective_type(connection, &before.ticket_type.id, !before.trashed)?;
+            }
+        }
+        let (restored, skipped) = undo_assignments(connection, tickets)?;
         Ok(SetupUndone {
             setup: setup(connection)?,
             restored_tickets: count(restored.len()),
@@ -830,15 +945,20 @@ fn undo_setup(connection: &Connection, change: &str) -> Result<SetupUndone, Erro
     })
 }
 
-fn clear_later_assignments(connection: &Connection, id: &str) -> Result<(), Error> {
-    for ticket in assigned(connection, id)? {
-        set_assignment(connection, &ticket.id, Some(id), None, None)?;
-    }
+// Assignments from sync may reference a definition that is absent or deleted. Restoring
+// the definition recovers their meaning locally, without changing their synced choice.
+fn refresh_effective_type(connection: &Connection, id: &str, live: bool) -> Result<(), Error> {
+    let effective = live.then_some(id);
+    connection
+        .prepare_cached(
+            "UPDATE tickets SET type_id = ?2 WHERE chosen_type = ?1 AND type_id IS NOT ?2",
+        )?
+        .execute(params![id, effective])?;
     Ok(())
 }
 
 fn change_tickets(
-    connection: &Connection,
+    connection: &write_scope::WriteScope<'_>,
     request: &ChangeTicketsRequest,
 ) -> Result<ChangedTickets, Error> {
     if request.tickets.is_empty() || request.tickets.len() > 100 {
@@ -849,27 +969,29 @@ fn change_tickets(
         .as_deref()
         .map(|name| resolve(connection, name))
         .transpose()?;
+    let patch = TicketPatch {
+        ticket_type: Some(choice.map(|kind| kind.id)),
+        ..TicketPatch::default()
+    };
     let mut unique = HashSet::new();
     let mut tickets = Vec::with_capacity(request.tickets.len());
     let mut written = Vec::with_capacity(request.tickets.len());
+    let deadline = ticket_change::Deadline::from_now();
     for reference in &request.tickets {
-        let ticket = crate::read_ticket(connection, reference)?;
-        ticket_change::ensure_editable(connection, &ticket.id)?;
-        if !unique.insert(ticket.id.clone()) {
+        deadline.check()?;
+        let id = crate::relationships::id(connection, reference)?;
+        if !unique.insert(id.clone()) {
             continue;
         }
-        let before = ticket_assignment(connection, &ticket.id)?;
-        if set_assignment(
-            connection,
-            &before.id,
-            before.chosen.as_deref(),
-            choice.as_ref().map(|kind| kind.id.as_str()),
-            None,
-        )? {
-            let after = ticket_assignment(connection, &before.id)?;
+        let before = ticket_assignment(connection, &id)?;
+        let delta = ticket_change::edit(connection, reference, &patch, ticket_change::Mode::Bulk)?;
+        let after = ticket_assignment(connection, &id)?;
+        if before.type_history != after.type_history {
             written.push(AssignmentWrite { before, after });
         }
-        tickets.push(crate::read_ticket(connection, &ticket.reference)?);
+        let ticket = crate::read_ticket(connection, reference)?;
+        ticket_change::record_patch_auto_link(connection, &ticket, &delta, false, false)?;
+        tickets.push(ticket);
     }
     let change = remember(connection, &Undo::Tickets { tickets: written })?;
     Ok(ChangedTickets { change, tickets })
@@ -897,7 +1019,7 @@ fn replayable<T: DeserializeOwned + Serialize>(
     request_id: &str,
     operation: &str,
     request: &impl Serialize,
-    apply: impl FnOnce(&Connection) -> Result<T, Error>,
+    apply: impl FnOnce(&write_scope::WriteScope<'_>) -> Result<T, Error>,
 ) -> Result<T, Error> {
     if request_id.trim().is_empty() {
         return Err(Error::EmptyRequestId);

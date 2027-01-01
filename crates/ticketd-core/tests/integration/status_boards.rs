@@ -677,8 +677,8 @@ fn a_new_ticket_can_start_in_a_status_and_an_unchanged_request_reads_as_before()
     let mut world = world();
     let scheduled = world.add("Scheduled", Status::InProgress);
     let request = |project_status: Option<String>| WriteRequest::CreateTicketWithContent {
-    ticket_type: None,
-    fields: Default::default(),
+        ticket_type: None,
+        fields: Default::default(),
         title: "Plan the sale".into(),
         body: String::new(),
         status: Status::InProgress,
