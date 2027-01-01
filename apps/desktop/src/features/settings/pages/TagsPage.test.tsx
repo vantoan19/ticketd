@@ -1181,8 +1181,20 @@ test("Tags keeps converted definitions for Documents and Files while hiding tick
     ...empty,
     groups: [{ id: "type", name: "Type", scope: ["tickets"] }],
     tags: [
-      { id: "a", name: "ticket-only", group_id: "type", converted_to_type: true },
-      { id: "b", name: "shared", group_id: "type", converted_to_type: true, document_usage_count: 1, file_usage_count: 2 },
+      {
+        id: "a",
+        name: "ticket-only",
+        group_id: "type",
+        converted_to_type: true,
+      },
+      {
+        id: "b",
+        name: "shared",
+        group_id: "type",
+        converted_to_type: true,
+        document_usage_count: 1,
+        file_usage_count: 2,
+      },
       { id: "c", name: "ordinary", group_id: "type", usage_count: 3 },
     ],
   });

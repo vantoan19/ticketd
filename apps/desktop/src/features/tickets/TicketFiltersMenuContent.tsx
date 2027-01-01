@@ -370,11 +370,12 @@ export function TicketFiltersMenuContent(
         const selected = p.tagGroups.find(
           ({ group_id }) => group_id === group.id,
         );
-        const tags = p.tagVocabulary?.tags.filter(
-          (tag) =>
-            tag.group_id === group.id &&
-            (!tag.converted_to_type || selected?.tag_ids.includes(tag.id)),
-        ) ?? [];
+        const tags =
+          p.tagVocabulary?.tags.filter(
+            (tag) =>
+              tag.group_id === group.id &&
+              (!tag.converted_to_type || selected?.tag_ids.includes(tag.id)),
+          ) ?? [];
         const count =
           (selected?.tag_ids.length ?? 0) +
           Number(selected?.include_empty ?? false);

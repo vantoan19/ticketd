@@ -241,10 +241,15 @@ export function TicketTypesPage({
   const submit = () => {
     if (!review) return;
     if (review.kind !== "create") {
-      void apply(review, [{
-        kind: review.kind === "turn_back" ? "turn_type_back_into_tag" : "delete_type",
-        id: review.type.id,
-      }]);
+      void apply(review, [
+        {
+          kind:
+            review.kind === "turn_back"
+              ? "turn_type_back_into_tag"
+              : "delete_type",
+          id: review.type.id,
+        },
+      ]);
       return;
     }
     const typeName = name.trim();
@@ -312,7 +317,9 @@ export function TicketTypesPage({
           onTurnBack={() => {
             const next = { kind: "turn_back", type } as const;
             openReview(next);
-            void apply(next, [{ kind: "turn_type_back_into_tag", id: type.id }]);
+            void apply(next, [
+              { kind: "turn_type_back_into_tag", id: type.id },
+            ]);
           }}
           workflows={workflows}
           onFollow={(workflow, workflowName) =>
@@ -367,7 +374,9 @@ export function TicketTypesPage({
             onApplied={(answer, count) => {
               void refresh(answer.setup);
               report(
-                count === 1 ? "Turned 1 tag into a ticket type" : `Turned ${count} tags into ticket types`,
+                count === 1
+                  ? "Turned 1 tag into a ticket type"
+                  : `Turned ${count} tags into ticket types`,
                 answer.change,
               );
             }}
@@ -474,7 +483,9 @@ export function TicketTypesPage({
           }
           primaryVariant={removing ? "destructive" : "default"}
           {...(!removing && { initialFocus: nameInput })}
-          resolveReturnFocus={() => (removing ? moreButton.current : null) ?? newButton.current}
+          resolveReturnFocus={() =>
+            (removing ? moreButton.current : null) ?? newButton.current
+          }
           blockedReason={
             removing
               ? hasPreview || failure

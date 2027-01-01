@@ -134,8 +134,9 @@ export function BulkActions({
   );
   const otherTags = [
     ...new Set([
-      ...(vocabulary?.tags.filter((tag) => !tag.group_id && !tag.converted_to_type).map((t) => t.name) ??
-        []),
+      ...(vocabulary?.tags
+        .filter((tag) => !tag.group_id && !tag.converted_to_type)
+        .map((t) => t.name) ?? []),
       ...details.flatMap((ticket) => ticket.tags),
     ]),
   ]

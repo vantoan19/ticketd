@@ -98,7 +98,11 @@ export function isConvertedTicketTag(
   tag: string,
 ) {
   const name = tag.trim().toLowerCase();
-  return vocabulary?.tags.some((item) => item.converted_to_type && item.name === name) ?? false;
+  return (
+    vocabulary?.tags.some(
+      (item) => item.converted_to_type && item.name === name,
+    ) ?? false
+  );
 }
 
 export const ticketTagGroupsClient = {

@@ -105,7 +105,11 @@ export function ticketTagChoices(
   const hasGroups = (vocabulary?.groups.length ?? 0) > 0;
   const definitions = new Map(vocabulary?.tags.map((tag) => [tag.name, tag]));
   for (const tag of new Set([...suggestions, ...assigned])) {
-    if (grouped.has(tag) || (hideConverted && definitions.get(tag)?.converted_to_type)) continue;
+    if (
+      grouped.has(tag) ||
+      (hideConverted && definitions.get(tag)?.converted_to_type)
+    )
+      continue;
     options.push({
       ...ordinaryTagChoice(tag, assigned, false, definitions.get(tag)),
       ...(hasGroups && { group: "Tags", groupId: "ordinary-tags" }),

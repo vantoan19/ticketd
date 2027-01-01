@@ -27,7 +27,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip } from "@/components/ui/tooltip";
 import { agentsRead } from "@/features/agents/reads";
 import { LazyMarkdownEditor } from "@/features/markdown/LazyMarkdownEditor";
-import { Ellipsis, Shapes, Tag, Trash2, Workflow } from "@/features/settings/icons";
+import {
+  Ellipsis,
+  Shapes,
+  Tag,
+  Trash2,
+  Workflow,
+} from "@/features/settings/icons";
 import { SettingsDrillIn } from "@/features/settings/layout/SettingsDrillIn";
 import {
   SettingsList,
@@ -237,7 +243,11 @@ export function TicketTypeDetails({
       endSlot={
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <IconButton ref={moreButton} label={`More for ${type.name}`} size="sm">
+            <IconButton
+              ref={moreButton}
+              label={`More for ${type.name}`}
+              size="sm"
+            >
               <Ellipsis />
             </IconButton>
           </DropdownMenuTrigger>

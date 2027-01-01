@@ -3,7 +3,11 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { useLayoutEffect } from "react";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { TicketTypesPage } from "@/features/settings/pages/TicketTypesPage";
-import type { SetupPreview, SetupRequest, TicketType } from "@/lib/api/ticket-types";
+import type {
+  SetupPreview,
+  SetupRequest,
+  TicketType,
+} from "@/lib/api/ticket-types";
 import { installWidthQueries } from "@/lib/width-queries";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { bridgeDefault } from "@/test/bridge-defaults";
@@ -95,13 +99,22 @@ const sampleFields = ["Severity", "Environment", "Build"].map((name) => ({
 const conversionOffer = { group_name: "Type", ticket_count: 8, tag_count: 2 };
 const conversionRows: NonNullable<SetupPreview["tag_conversion"]>["tags"] = [
   {
-    tag_id: "bug-tag", name: "bug", ticket_count: 5, field_count: 1,
-    automation_count: 1, keeps_chosen_type_count: 0,
+    tag_id: "bug-tag",
+    name: "bug",
+    ticket_count: 5,
+    field_count: 1,
+    automation_count: 1,
+    keeps_chosen_type_count: 0,
     decision: { kind: "existing_type", type_id: "bug" },
   },
   {
-    tag_id: "test-tag", name: "test", ticket_count: 3, field_count: 0,
-    automation_count: 0, keeps_chosen_type_count: 1, decision: null,
+    tag_id: "test-tag",
+    name: "test",
+    ticket_count: 3,
+    field_count: 0,
+    automation_count: 0,
+    keeps_chosen_type_count: 1,
+    decision: null,
   },
 ];
 
@@ -144,10 +157,12 @@ function Settings({
         case "workflow_counts":
           return {
             ticket_types: counts,
-            ...(offerConversion && !converted && { tag_conversion_offer: conversionOffer }),
+            ...(offerConversion &&
+              !converted && { tag_conversion_offer: conversionOffer }),
           };
         case "preview_setup": {
-          const choices = operation?.kind === "take_tags" ? operation.choices : null;
+          const choices =
+            operation?.kind === "take_tags" ? operation.choices : null;
           return {
             basis: "preview",
             affected_tickets:
@@ -172,7 +187,9 @@ function Settings({
                 ready: choices.length === conversionRows.length,
                 tags: conversionRows.map((row) => ({
                   ...row,
-                  decision: choices.find(({ tag_id }) => tag_id === row.tag_id)?.decision ?? row.decision,
+                  decision:
+                    choices.find(({ tag_id }) => tag_id === row.tag_id)
+                      ?.decision ?? row.decision,
                 })),
               },
             }),
@@ -182,7 +199,10 @@ function Settings({
           if (!operation) throw new Error("Choose a ticket type.");
           const id = crypto.randomUUID();
           undo.set(id, { types, fields, converted });
-          if (operation.kind === "delete_type" || operation.kind === "turn_type_back_into_tag") {
+          if (
+            operation.kind === "delete_type" ||
+            operation.kind === "turn_type_back_into_tag"
+          ) {
             types = types.filter((type) => type.id !== operation.id);
           } else if (operation.kind === "save_type") {
             if (
@@ -217,7 +237,7 @@ function Settings({
                   description: "",
                   instructions: "",
                   agent_id: null,
-    workflow_id: null,
+                  workflow_id: null,
                 },
               ];
             }
@@ -226,15 +246,30 @@ function Settings({
               const row = conversionRows.find((row) => row.tag_id === tag_id);
               if (!row) continue;
               if (decision.kind === "new_type") {
-                types = [...types, {
-                  id: tag_id, name: decision.name, color: "neutral", icon: "",
-                  about: "", description: "", instructions: "", agent_id: null,
-                  workflow_id: null, took_tags: [row.name],
-                }];
+                types = [
+                  ...types,
+                  {
+                    id: tag_id,
+                    name: decision.name,
+                    color: "neutral",
+                    icon: "",
+                    about: "",
+                    description: "",
+                    instructions: "",
+                    agent_id: null,
+                    workflow_id: null,
+                    took_tags: [row.name],
+                  },
+                ];
               } else if (decision.kind === "existing_type") {
-                types = types.map((type) => type.id === decision.type_id
-                  ? { ...type, took_tags: [...(type.took_tags ?? []), row.name] }
-                  : type);
+                types = types.map((type) =>
+                  type.id === decision.type_id
+                    ? {
+                        ...type,
+                        took_tags: [...(type.took_tags ?? []), row.name],
+                      }
+                    : type,
+                );
               }
             }
             converted = true;
@@ -338,7 +373,6 @@ export const FirstTicketType: Story = {
     },
   },
 };
-
 
 export const ConvertTypeTags: Story = {
   args: { offerConversion: true },

@@ -43,11 +43,15 @@ function classificationText(
   if (!value) return "No type";
   try {
     const { chosen, alias } = classificationSchema.parse(JSON.parse(value));
-    const type = chosen && (
-      setup?.ticket_types.find(({ id }) => id === chosen) ??
-      setup?.deleted_ticket_types?.find(({ id }) => id === chosen)
+    const type =
+      chosen &&
+      (setup?.ticket_types.find(({ id }) => id === chosen) ??
+        setup?.deleted_ticket_types?.find(({ id }) => id === chosen));
+    return (
+      (type && type.name) ||
+      alias?.[1] ||
+      (chosen ? "Unavailable ticket type" : "No type")
     );
-    return (type && type.name) || alias?.[1] || (chosen ? "Unavailable ticket type" : "No type");
   } catch {
     return "Unavailable ticket type";
   }
@@ -254,7 +258,9 @@ export function ConflictReview({
       return { ...entry, body, foldable };
     });
   }, [conflict, withdrawn]);
-  const hasClassification = fields.some(({ field }) => field === "ticket_classification");
+  const hasClassification = fields.some(
+    ({ field }) => field === "ticket_classification",
+  );
   const setup = useWorkflowSetup(hasClassification).value;
   const devices = [...new Set(fields.map((field) => field.remote_device))];
   // With three fields or more, one press picks a whole column.
@@ -379,12 +385,14 @@ export function ConflictReview({
           </div>
           {fields.map((entry) => {
             const { field, remote_device, body, foldable } = entry;
-            const local = field === "ticket_classification"
-              ? classificationText(entry.local, setup)
-              : entry.local;
-            const remote = field === "ticket_classification"
-              ? classificationText(entry.remote, setup)
-              : entry.remote;
+            const local =
+              field === "ticket_classification"
+                ? classificationText(entry.local, setup)
+                : entry.local;
+            const remote =
+              field === "ticket_classification"
+                ? classificationText(entry.remote, setup)
+                : entry.remote;
             const label = conflictLabel(kind, entry, now);
             const choice = choiceOf(field);
             const key = `${record}:${field}`;

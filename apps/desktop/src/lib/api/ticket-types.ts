@@ -1,4 +1,4 @@
-import { g, type Infer } from "@/lib/wire-guard";
+import { g } from "@/lib/wire-guard";
 import { syncDeviceSchema } from "@/lib/sync-api";
 import { invoke } from "./bridge-failure";
 import { ticketSchema } from "./client";
@@ -13,6 +13,8 @@ import {
 } from "./workflow-contract";
 import type { SetupChange as WireSetupChange } from "./bindings/SetupChange";
 import type { ChangeTicketsRequest } from "./bindings/ChangeTicketsRequest";
+import type { TagConversionDecision as WireTagConversionDecision } from "./bindings/TagConversionDecision";
+import type { TagConversionOffer as WireTagConversionOffer } from "./bindings/TagConversionOffer";
 import type { SetupAnswer as WireSetupAnswer } from "./bindings/SetupAnswer";
 import type { SetupPreview as WireSetupPreview } from "./bindings/SetupPreview";
 import type { SetupRequest as WireSetupRequest } from "./bindings/SetupRequest";
@@ -44,14 +46,12 @@ const tagConversionDecisionSchema = g.discriminatedUnion("kind", [
   g.object({ kind: g.literal("keep_tag") }),
 ]);
 
-export type TagConversionDecision = Infer<typeof tagConversionDecisionSchema>;
+export type TagConversionDecision = ValidatedWire<
+  typeof tagConversionDecisionSchema,
+  WireTagConversionDecision
+>;
 
-type TagConversionChoice = { tag_id: string; decision: TagConversionDecision };
-export type SetupChange =
-  | WireSetupChange
-  | WorkflowChange
-  | { kind: "take_tags"; choices: TagConversionChoice[] }
-  | { kind: "turn_type_back_into_tag"; id: string };
+export type SetupChange = WireSetupChange | WorkflowChange;
 
 // Rust also accepts an omitted Option at this boundary.
 export type SetupRequest = Omit<WireSetupRequest, "basis" | "changes"> & {
@@ -79,7 +79,10 @@ const tagConversionOfferSchema = g.object({
   ticket_count: g.number().int().nonnegative(),
   tag_count: g.number().int().nonnegative(),
 });
-export type TagConversionOffer = Infer<typeof tagConversionOfferSchema>;
+export type TagConversionOffer = ValidatedWire<
+  typeof tagConversionOfferSchema,
+  WireTagConversionOffer
+>;
 
 const tagConversionPreviewSchema = g.object({
   offer: tagConversionOfferSchema,

@@ -69,7 +69,10 @@ export function TagConversionOffer({
   types: readonly TicketType[];
   workflows: readonly Workflow[];
   changeSetup: (request: SetupRequest) => Promise<SetupAnswer>;
-  onApplied: (result: Extract<SetupAnswer, { kind: "applied" }>, count: number) => void;
+  onApplied: (
+    result: Extract<SetupAnswer, { kind: "applied" }>,
+    count: number,
+  ) => void;
   fallbackFocus: () => HTMLElement | null;
 }) {
   const reviewButton = useRef<HTMLButtonElement>(null);
@@ -89,15 +92,22 @@ export function TagConversionOffer({
     const decision = decisions[index];
     if (!decision || (decision.kind === "new_type" && !decision.name.trim()))
       return [];
-    return [{
-      tag_id: row.tag_id,
-      decision: decision.kind === "new_type"
-        ? { ...decision, name: decision.name.trim() }
-        : decision,
-    }];
+    return [
+      {
+        tag_id: row.tag_id,
+        decision:
+          decision.kind === "new_type"
+            ? { ...decision, name: decision.name.trim() }
+            : decision,
+      },
+    ];
   });
-  const incomplete = rows.find((row) => !choices.some(({ tag_id }) => tag_id === row.tag_id));
-  const count = choices.filter(({ decision }) => decision.kind !== "keep_tag").length;
+  const incomplete = rows.find(
+    (row) => !choices.some(({ tag_id }) => tag_id === row.tag_id),
+  );
+  const count = choices.filter(
+    ({ decision }) => decision.kind !== "keep_tag",
+  ).length;
 
   function showReview(next: SetupPreview, changed: boolean) {
     setPreview(next);
@@ -127,9 +137,12 @@ export function TagConversionOffer({
     setPreview(null);
     setChanged(false);
     return run("review the Type tags", async () => {
-      showReview(await ticketTypesClient.preview({
-        changes: [{ kind: "take_tags", choices: [] }],
-      }), false);
+      showReview(
+        await ticketTypesClient.preview({
+          changes: [{ kind: "take_tags", choices: [] }],
+        }),
+        false,
+      );
     });
   }
 
@@ -140,25 +153,42 @@ export function TagConversionOffer({
     }
     if (incomplete || !count) return;
     void run("turn the tags into ticket types", async () => {
-      const request: SetupRequest = { changes: [{ kind: "take_tags", choices }] };
+      const request: SetupRequest = {
+        changes: [{ kind: "take_tags", choices }],
+      };
       let reviewed = preview;
       if (!reviewed.tag_conversion?.ready || Object.keys(edits).length > 0) {
         reviewed = await ticketTypesClient.preview(request);
-        const oldImpact = rows.map(({ decision: _decision, ...impact }) => impact);
-        const newImpact = reviewed.tag_conversion?.tags.map(({ decision: _decision, ...impact }) => impact);
+        const oldImpact = rows.map(
+          ({ decision: _decision, ...impact }) => impact,
+        );
+        const newImpact = reviewed.tag_conversion?.tags.map(
+          ({ decision: _decision, ...impact }) => impact,
+        );
         const impactChanged =
           JSON.stringify(oldImpact) !== JSON.stringify(newImpact) ||
-          JSON.stringify(preview.older_devices) !== JSON.stringify(reviewed.older_devices) ||
-          JSON.stringify(preview.inactive_devices) !== JSON.stringify(reviewed.inactive_devices);
+          JSON.stringify(preview.older_devices) !==
+            JSON.stringify(reviewed.older_devices) ||
+          JSON.stringify(preview.inactive_devices) !==
+            JSON.stringify(reviewed.inactive_devices);
         showReview(reviewed, impactChanged);
-        if (impactChanged || reviewed.mappings.length || !reviewed.tag_conversion?.ready) return;
+        if (
+          impactChanged ||
+          reviewed.mappings.length ||
+          !reviewed.tag_conversion?.ready
+        )
+          return;
       }
-      const overrides = Object.fromEntries(reviewed.mappings.flatMap(({ key, suggested, choices }) => {
-        const move = moves[key];
-        return move && move !== suggested.id && choices.some(({ id }) => id === move)
-          ? [[key, move]]
-          : [];
-      }));
+      const overrides = Object.fromEntries(
+        reviewed.mappings.flatMap(({ key, suggested, choices }) => {
+          const move = moves[key];
+          return move &&
+            move !== suggested.id &&
+            choices.some(({ id }) => id === move)
+            ? [[key, move]]
+            : [];
+        }),
+      );
       const answer = await changeSetup({
         ...request,
         basis: reviewed.basis,
@@ -173,7 +203,8 @@ export function TagConversionOffer({
     });
   }
 
-  const incompleteDecision = incomplete && (edits[incomplete.tag_id] ?? incomplete.decision);
+  const incompleteDecision =
+    incomplete && (edits[incomplete.tag_id] ?? incomplete.decision);
   const blockedReason = incomplete
     ? incompleteDecision?.kind === "new_type"
       ? `Enter a name for the new type for “${incomplete.name}”`
@@ -181,12 +212,17 @@ export function TagConversionOffer({
     : preview && !count
       ? "Choose at least one tag to turn into a type."
       : null;
-  const submitLabel = count === 1 ? "Turn 1 tag into a type" : `Turn ${count} tags into types`;
+  const submitLabel =
+    count === 1 ? "Turn 1 tag into a type" : `Turn ${count} tags into types`;
 
   return (
     <>
       {offer && (
-        <Alert presentation="callout" role="status" className="tag-conversion-offer">
+        <Alert
+          presentation="callout"
+          role="status"
+          className="tag-conversion-offer"
+        >
           <div className="tag-conversion-offer-layout">
             <Tag size={16} />
             <p className="tag-conversion-offer-text">
@@ -196,7 +232,13 @@ export function TagConversionOffer({
                 ? "Its tag can become a ticket type."
                 : `Its ${offer.tag_count} tags can become ticket types.`}
             </p>
-            <Button ref={reviewButton} data-focus-target="" size="sm" variant="outline" onClick={() => void loadReview(offer.group_name)}>
+            <Button
+              ref={reviewButton}
+              data-focus-target=""
+              size="sm"
+              variant="outline"
+              onClick={() => void loadReview(offer.group_name)}
+            >
               Review…
             </Button>
           </div>
@@ -208,7 +250,15 @@ export function TagConversionOffer({
           onOpenChange={setOpen}
           resolveReturnFocus={() => reviewButton.current ?? fallbackFocus()}
           title={`Turn your ${group} tags into ticket types?`}
-          primaryLabel={preview ? (rows.length ? submitLabel : null) : failure ? "Retry review" : "Review…"}
+          primaryLabel={
+            preview
+              ? rows.length
+                ? submitLabel
+                : null
+              : failure
+                ? "Retry review"
+                : "Review…"
+          }
           blockedReason={blockedReason}
           busy={busy}
           onSubmit={submit}
@@ -217,7 +267,9 @@ export function TagConversionOffer({
           {!preview && busy && <p role="status">Reviewing tags…</p>}
           {changed && (
             <Alert tone="attention" size="compact">
-              <AlertDescription>The impact changed. Review these choices again.</AlertDescription>
+              <AlertDescription>
+                The impact changed. Review these choices again.
+              </AlertDescription>
             </Alert>
           )}
           {preview && !rows.length && (
@@ -226,10 +278,17 @@ export function TagConversionOffer({
           {rows.length > 0 && (
             <>
               <section className="grid gap-2">
-                <h3 className="text-sm text-muted-foreground">What each tag becomes</h3>
-                <ul className="settings-list" aria-label="What each tag becomes">
+                <h3 className="text-sm text-muted-foreground">
+                  What each tag becomes
+                </h3>
+                <ul
+                  className="settings-list"
+                  aria-label="What each tag becomes"
+                >
                   {rows.map((row, index) => {
-                    const appearance = vocabulary?.tags.find(({ id }) => id === row.tag_id);
+                    const appearance = vocabulary?.tags.find(
+                      ({ id }) => id === row.tag_id,
+                    );
                     return (
                       <ConversionRow
                         key={row.tag_id}
@@ -239,7 +298,10 @@ export function TagConversionOffer({
                         appearance={appearance}
                         busy={busy}
                         onChange={(decision) => {
-                          setEdits((previous) => ({ ...previous, [row.tag_id]: decision }));
+                          setEdits((previous) => ({
+                            ...previous,
+                            [row.tag_id]: decision,
+                          }));
                           setFailure(null);
                         }}
                       />
@@ -248,26 +310,44 @@ export function TagConversionOffer({
                 </ul>
               </section>
               <div className="grid gap-2 text-sm">
-                <p>A ticket keeps its status when its new workflow has it, and otherwise goes to the closest step.</p>
-                <p>Commands, filters, fields and Automations that use these tags use the types from now on.</p>
-                <p>A restore point is saved first. Your other tags stay as they are. Documents and Files keep their tags.</p>
-                <p>Projects with their own statuses keep them until you choose the Workspace’s workflows there.</p>
+                <p>
+                  A ticket keeps its status when its new workflow has it, and
+                  otherwise goes to the closest step.
+                </p>
+                <p>
+                  Commands, filters, fields and Automations that use these tags
+                  use the types from now on.
+                </p>
+                <p>
+                  A restore point is saved first. Your other tags stay as they
+                  are. Documents and Files keep their tags.
+                </p>
+                <p>
+                  Projects with their own statuses keep them until you choose
+                  the Workspace’s workflows there.
+                </p>
               </div>
-              {preview && preview.mappings.length > 0 && Object.keys(edits).length === 0 && (
-                <section className="grid gap-2">
-                  <h3 className="text-sm text-muted-foreground">Where tickets go</h3>
-                  <StatusMappingRows
-                    mappings={preview.mappings}
-                    moves={moves}
-                    disabled={busy}
-                    onChange={(key, status) => {
-                      setMoves((current) => ({ ...current, [key]: status }));
-                      setFailure(null);
-                    }}
-                    workflowName={(id) => workflows.find((workflow) => workflow.id === id)?.name}
-                  />
-                </section>
-              )}
+              {preview &&
+                preview.mappings.length > 0 &&
+                Object.keys(edits).length === 0 && (
+                  <section className="grid gap-2">
+                    <h3 className="text-sm text-muted-foreground">
+                      Where tickets go
+                    </h3>
+                    <StatusMappingRows
+                      mappings={preview.mappings}
+                      moves={moves}
+                      disabled={busy}
+                      onChange={(key, status) => {
+                        setMoves((current) => ({ ...current, [key]: status }));
+                        setFailure(null);
+                      }}
+                      workflowName={(id) =>
+                        workflows.find((workflow) => workflow.id === id)?.name
+                      }
+                    />
+                  </section>
+                )}
               {preview && <CompatibilityWarning preview={preview} />}
             </>
           )}
@@ -288,24 +368,31 @@ function ConversionRow({
   row: Row;
   decision: TagConversionDecision | null;
   types: readonly TicketType[];
-  appearance: Pick<React.ComponentProps<typeof TagChoiceIcon>, "color" | "icon"> | undefined;
+  appearance:
+    | Pick<React.ComponentProps<typeof TagChoiceIcon>, "color" | "icon">
+    | undefined;
   busy: boolean;
   onChange: (decision: TagConversionDecision) => void;
 }) {
-  const key = decision?.kind === "existing_type"
-    ? `type:${decision.type_id}`
-    : decision?.kind ?? "";
+  const key =
+    decision?.kind === "existing_type"
+      ? `type:${decision.type_id}`
+      : (decision?.kind ?? "");
   const counts = [
     row.field_count > 0 && plural(row.field_count, "field"),
     row.automation_count > 0 && plural(row.automation_count, "Automation"),
-  ].filter(Boolean).join(" · ");
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const keeps = row.keeps_chosen_type_count;
   return (
     <li className="tag-conversion-row">
       <div className="tag-conversion-source">
         <TagChoiceIcon {...appearance} />
         <span className="tag-conversion-name">{row.name}</span>
-        <small className="tag-conversion-count">{plural(row.ticket_count, "ticket")}</small>
+        <small className="tag-conversion-count">
+          {plural(row.ticket_count, "ticket")}
+        </small>
       </div>
       <ArrowRight size={14} className="text-muted-foreground" />
       <div className="grid min-w-0 gap-1">
@@ -316,7 +403,10 @@ function ConversionRow({
             if (value === "new_type") {
               onChange({
                 kind: "new_type",
-                name: row.decision?.kind === "new_type" ? row.decision.name : row.name,
+                name:
+                  row.decision?.kind === "new_type"
+                    ? row.decision.name
+                    : row.name,
               });
             } else if (value === "keep_tag") {
               onChange({ kind: "keep_tag" });
@@ -325,14 +415,31 @@ function ConversionRow({
             }
           }}
         >
-          <SelectTrigger size="compact" className="w-full" aria-label={`${row.name} becomes`}>
-            <SelectValue placeholder={<><TagChoiceIcon size="small" color="orange" />Choose…</>} />
+          <SelectTrigger
+            size="compact"
+            className="w-full"
+            aria-label={`${row.name} becomes`}
+          >
+            <SelectValue
+              placeholder={
+                <>
+                  <TagChoiceIcon size="small" color="orange" />
+                  Choose…
+                </>
+              }
+            />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="new_type">New ticket type</SelectItem>
             {types.map((type) => (
               <SelectItem key={type.id} value={`type:${type.id}`}>
-                <TagChoiceIcon size="small" color={type.color} icon={type.icon ? { kind: "builtin", glyph: type.icon } : null} />
+                <TagChoiceIcon
+                  size="small"
+                  color={type.color}
+                  icon={
+                    type.icon ? { kind: "builtin", glyph: type.icon } : null
+                  }
+                />
                 {type.name}
               </SelectItem>
             ))}
@@ -344,7 +451,9 @@ function ConversionRow({
             aria-label={`New type name for ${row.name}`}
             value={decision.name}
             readOnly={busy}
-            onChange={(event) => onChange({ kind: "new_type", name: event.target.value })}
+            onChange={(event) =>
+              onChange({ kind: "new_type", name: event.target.value })
+            }
           />
         )}
       </div>
@@ -352,7 +461,10 @@ function ConversionRow({
         <div className="tag-conversion-details text-xs text-muted-foreground">
           {counts && <p>{counts}</p>}
           {keeps > 0 && (
-            <p>{plural(keeps, "ticket")} {keeps === 1 ? "keeps its type" : "keep their types"}</p>
+            <p>
+              {plural(keeps, "ticket")}{" "}
+              {keeps === 1 ? "keeps its type" : "keep their types"}
+            </p>
           )}
         </div>
       )}

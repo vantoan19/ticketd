@@ -95,7 +95,11 @@ export function TagsPage() {
       tag.document_usage_count > 0 ||
       tag.file_usage_count > 0 ||
       tag.note_usage_count > 0 ||
-      groups.some((group) => group.id === tag.group_id && group.scope.some((collection) => collection !== "tickets")),
+      groups.some(
+        (group) =>
+          group.id === tag.group_id &&
+          group.scope.some((collection) => collection !== "tickets"),
+      ),
   );
   const other = visibleTags.filter((tag) => tag.group_id === null);
   const empty = emptyCopy("ticket-tag-groups");
@@ -162,7 +166,9 @@ export function TagsPage() {
                   <span className="tags-unused">Not used</span>
                 ) : (
                   <>
-                    {!tag.converted_to_type && <span>Tickets {tag.usage_count.toLocaleString()}</span>}
+                    {!tag.converted_to_type && (
+                      <span>Tickets {tag.usage_count.toLocaleString()}</span>
+                    )}
                     <span>
                       Documents {tag.document_usage_count.toLocaleString()}
                     </span>

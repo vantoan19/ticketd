@@ -113,11 +113,16 @@ export function BulkTagDialog({
           query={query}
           onQueryChange={setQuery}
           groups={[
-            ...suggestions.filter((tag) =>
-              !isConvertedTicketTag(vocabulary, tag) && tag.toLowerCase().includes(name.toLowerCase()),
+            ...suggestions.filter(
+              (tag) =>
+                !isConvertedTicketTag(vocabulary, tag) &&
+                tag.toLowerCase().includes(name.toLowerCase()),
             ),
             // A tag may be removed by name even when suggestions miss it.
-            ...(mode === "remove" && name && !convertedName && !suggestions.includes(name)
+            ...(mode === "remove" &&
+            name &&
+            !convertedName &&
+            !suggestions.includes(name)
               ? [name]
               : []),
           ].map((tag) => ({ value: tag, label: tag, icon }))}

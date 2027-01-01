@@ -479,7 +479,8 @@ test("the selected color stays named and checked after choosing another color an
 });
 
 test("only a used Type tag group offers a conversion review without writing", async () => {
-  let offer: { group_name: string; ticket_count: number; tag_count: number } | undefined;
+  let offer:
+    { group_name: string; ticket_count: number; tag_count: number } | undefined;
   invoke.mockImplementation(async (command) => {
     switch (command) {
       case "ticket_tag_vocabulary":
@@ -537,12 +538,20 @@ test("only a used Type tag group offers a conversion review without writing", as
   const dialog = await screen.findByRole("dialog", {
     name: "Turn your Type tags into ticket types?",
   });
-  expect(await within(dialog).findByText("Choose what “test” becomes")).toBeTruthy();
-  expect(within(dialog).getByRole("button", { name: "Turn 0 tags into types" }).hasAttribute("disabled")).toBe(true);
+  expect(
+    await within(dialog).findByText("Choose what “test” becomes"),
+  ).toBeTruthy();
+  expect(
+    within(dialog)
+      .getByRole("button", { name: "Turn 0 tags into types" })
+      .hasAttribute("disabled"),
+  ).toBe(true);
   expect(invoke).toHaveBeenCalledWith("preview_setup", {
     request: { changes: [{ kind: "take_tags", choices: [] }] },
   });
-  expect(invoke.mock.calls.some(([command]) => command === "change_setup")).toBe(false);
+  expect(
+    invoke.mock.calls.some(([command]) => command === "change_setup"),
+  ).toBe(false);
 });
 
 test("converting Type tags reviews complete decisions and restores the offer on Undo", async () => {
@@ -564,7 +573,13 @@ test("converting Type tags reviews complete decisions and restores the offer on 
   let setup = initial;
   let convertedTags = false;
   let attempts = 0;
-  const older = { id: "mini", name: "Mac mini", code: "MM", last_synced_at: null, this: false };
+  const older = {
+    id: "mini",
+    name: "Mac mini",
+    code: "MM",
+    last_synced_at: null,
+    this: false,
+  };
   const inactive = { ...older, id: "studio", name: "Mac Studio" };
   const defect = {
     tag_id: "defect",
@@ -595,20 +610,27 @@ test("converting Type tags reviews complete decisions and restores the offer on 
     inactive_devices: [inactive],
     tag_conversion: { offer, tags: [defect, testing], ready: false },
   };
-  const doing = { id: "doing", name: "Doing", kind: "In progress", color: "neutral" };
+  const doing = {
+    id: "doing",
+    name: "Doing",
+    kind: "In progress",
+    color: "neutral",
+  };
   const testingStatus = { ...doing, id: "verify", name: "Verifying" };
   const reviewed = {
     ...preview,
     basis: "reviewed",
     affected_tickets: 5,
-    mappings: [{
-      key: "doing-fixing",
-      source: doing,
-      workflow_id: "fixing",
-      count: 2,
-      suggested: doing,
-      choices: [doing, testingStatus],
-    }],
+    mappings: [
+      {
+        key: "doing-fixing",
+        source: doing,
+        workflow_id: "fixing",
+        count: 2,
+        suggested: doing,
+        choices: [doing, testingStatus],
+      },
+    ],
     tag_conversion: {
       ...preview.tag_conversion,
       ready: true,
@@ -622,7 +644,10 @@ test("converting Type tags reviews complete decisions and restores the offer on 
       case "workflow_setup":
         return setup;
       case "workflow_counts":
-        return { ticket_types: {}, ...(!convertedTags && { tag_conversion_offer: offer }) };
+        return {
+          ticket_types: {},
+          ...(!convertedTags && { tag_conversion_offer: offer }),
+        };
       case "preview_setup":
         if (args?.request.changes[0].choices.length === 0) return preview;
         expect(args?.request.changes).toEqual([{ kind: "take_tags", choices }]);
@@ -640,7 +665,10 @@ test("converting Type tags reviews complete decisions and restores the offer on 
             affected_tickets: 6,
             tag_conversion: {
               ...reviewed.tag_conversion,
-              tags: [{ ...defect, ticket_count: 6 }, reviewed.tag_conversion.tags[1]],
+              tags: [
+                { ...defect, ticket_count: 6 },
+                reviewed.tag_conversion.tags[1],
+              ],
             },
           };
         }
@@ -649,7 +677,12 @@ test("converting Type tags reviews complete decisions and restores the offer on 
         if (attempts === 2) throw new Error("Restore point could not be saved");
         setup = converted;
         convertedTags = true;
-        return { kind: "applied", setup, change: "converted", affected_tickets: 6 };
+        return {
+          kind: "applied",
+          setup,
+          change: "converted",
+          affected_tickets: 6,
+        };
       case "undo_setup":
         expect(args?.change).toBe("converted");
         setup = initial;
@@ -673,11 +706,19 @@ test("converting Type tags reviews complete decisions and restores the offer on 
   expect(within(dialog).getByText(/Mac Studio.*30 days/)).toBeTruthy();
   expect(within(dialog).getByText(/1 field.*2 Automations/)).toBeTruthy();
   expect(within(dialog).getByText(/1 ticket keeps its type/)).toBeTruthy();
-  fireEvent.keyDown(within(dialog).getByRole("combobox", { name: "test becomes" }), { key: "Enter" });
+  fireEvent.keyDown(
+    within(dialog).getByRole("combobox", { name: "test becomes" }),
+    { key: "Enter" },
+  );
   fireEvent.click(await screen.findByRole("option", { name: "Stays a tag" }));
-  const apply = () => fireEvent.click(within(dialog).getByRole("button", { name: "Turn 1 tag into a type" }));
+  const apply = () =>
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Turn 1 tag into a type" }),
+    );
   apply();
-  const status = await within(dialog).findByRole("combobox", { name: "New status for Doing" });
+  const status = await within(dialog).findByRole("combobox", {
+    name: "New status for Doing",
+  });
   expect(attempts).toBe(0);
   fireEvent.keyDown(status, { key: "Enter" });
   fireEvent.click(await screen.findByRole("option", { name: "Verifying" }));
@@ -685,11 +726,15 @@ test("converting Type tags reviews complete decisions and restores the offer on 
   expect(await within(dialog).findByText("6 tickets")).toBeTruthy();
   expect(attempts).toBe(1);
   apply();
-  expect(await within(dialog).findByText(/turn the tags into ticket types/i)).toBeTruthy();
+  expect(
+    await within(dialog).findByText(/turn the tags into ticket types/i),
+  ).toBeTruthy();
   apply();
   fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
   await screen.findByRole("button", { name: "Review…" });
-  const writeIds = invoke.mock.calls.filter(([command]) => command === "change_setup").map(([, args]) => args?.requestId);
+  const writeIds = invoke.mock.calls
+    .filter(([command]) => command === "change_setup")
+    .map(([, args]) => args?.requestId);
   expect(writeIds[1]).toBe(writeIds[2]);
 });
 
@@ -716,11 +761,20 @@ test("a type that took a tag can be turned back through a reviewed change", asyn
       case "workspace_fields":
         return [];
       case "preview_setup":
-        expect(args?.request.changes).toEqual([{ kind: "turn_type_back_into_tag", id: bug.id }]);
-        return { basis: "back", affected_tickets: 3, older_devices: [], inactive_devices: [] };
+        expect(args?.request.changes).toEqual([
+          { kind: "turn_type_back_into_tag", id: bug.id },
+        ]);
+        return {
+          basis: "back",
+          affected_tickets: 3,
+          older_devices: [],
+          inactive_devices: [],
+        };
       case "change_setup":
         expect(args?.request.basis).toBe("back");
-        expect(args?.request.changes).toEqual([{ kind: "turn_type_back_into_tag", id: bug.id }]);
+        expect(args?.request.changes).toEqual([
+          { kind: "turn_type_back_into_tag", id: bug.id },
+        ]);
         setup = { ticket_types: [] };
         return { kind: "applied", change: "back", setup, affected_tickets: 3 };
       default:
@@ -735,12 +789,25 @@ test("a type that took a tag can be turned back through a reviewed change", asyn
     </TestReads>,
   );
   fireEvent.click(await screen.findByRole("button", { name: "Open Bug" }));
-  fireEvent.keyDown(await screen.findByRole("button", { name: "More for Bug" }), { key: "Enter" });
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Turn back into a tag…" }));
-  const dialog = await screen.findByRole("dialog", { name: "Turn Bug back into a tag?" });
-  expect(await within(dialog).findByText(/3 tickets.*original tags/)).toBeTruthy();
-  expect(invoke.mock.calls.some(([command]) => command === "change_setup")).toBe(false);
-  fireEvent.click(within(dialog).getByRole("button", { name: "Turn back into a tag" }));
+  fireEvent.keyDown(
+    await screen.findByRole("button", { name: "More for Bug" }),
+    { key: "Enter" },
+  );
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Turn back into a tag…" }),
+  );
+  const dialog = await screen.findByRole("dialog", {
+    name: "Turn Bug back into a tag?",
+  });
+  expect(
+    await within(dialog).findByText(/3 tickets.*original tags/),
+  ).toBeTruthy();
+  expect(
+    invoke.mock.calls.some(([command]) => command === "change_setup"),
+  ).toBe(false);
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Turn back into a tag" }),
+  );
   await screen.findByText("No ticket types yet.");
   expect(await screen.findByRole("button", { name: "Undo" })).toBeTruthy();
 });

@@ -23,7 +23,10 @@ export function ticketTagLabel(tag: TicketTagDisplay) {
 }
 
 /** One vocabulary index per surface. The ticket record still carries names. */
-export function ticketTagDisplay(vocabulary?: TicketTagVocabulary, hideConverted = false) {
+export function ticketTagDisplay(
+  vocabulary?: TicketTagVocabulary,
+  hideConverted = false,
+) {
   const groups = new Map(
     vocabulary?.groups.map((group, index) => [group.id, { ...group, index }]),
   );
@@ -32,7 +35,9 @@ export function ticketTagDisplay(vocabulary?: TicketTagVocabulary, hideConverted
   );
   const tagsFor = (names: readonly string[]): TicketTagDisplay[] =>
     names
-      .filter((name) => !hideConverted || !definitions.get(name)?.converted_to_type)
+      .filter(
+        (name) => !hideConverted || !definitions.get(name)?.converted_to_type,
+      )
       .map((name, index) => {
         const tag = definitions.get(name);
         const group = groups.get(tag?.group_id ?? "");
@@ -58,7 +63,12 @@ export function ticketTagDisplay(vocabulary?: TicketTagVocabulary, hideConverted
     tagsFor,
     primaryHasIcons:
       !!primary &&
-      !!vocabulary?.tags.some((tag) => tag.group_id === primary.id && tag.icon && (!hideConverted || !tag.converted_to_type)),
+      !!vocabulary?.tags.some(
+        (tag) =>
+          tag.group_id === primary.id &&
+          tag.icon &&
+          (!hideConverted || !tag.converted_to_type),
+      ),
   };
 }
 
