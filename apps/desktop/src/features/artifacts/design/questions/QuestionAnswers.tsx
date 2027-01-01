@@ -35,6 +35,25 @@ export function ReadyAnswers({
   );
 }
 
+/**
+ * What is typed for one question. Kept on this computer, so that an answer that
+ * did not leave is still there after its box was closed.
+ */
+function useKeptWords(discussionId: string) {
+  const key = `ticketd.design-answer.${discussionId}`;
+  const [words, setWords] = useState(() => localStorage.getItem(key) ?? "");
+  const keep = (next: string) => {
+    setWords(next);
+    try {
+      if (next) localStorage.setItem(key, next);
+      else localStorage.removeItem(key);
+    } catch {
+      // Full or shut: the words stand in the field as long as it does.
+    }
+  };
+  return [words, keep] as const;
+}
+
 /** Your own words always work too. */
 export function OwnWords({
   question,
@@ -49,7 +68,7 @@ export function OwnWords({
   /** True once the words are away; else they stay. */
   onAnswer: (words: string) => Promise<boolean>;
 }) {
-  const [words, setWords] = useState("");
+  const [words, setWords] = useKeptWords(question.discussion_id);
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (focus) field.current?.focus({ preventScroll: true });
