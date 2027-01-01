@@ -488,6 +488,45 @@ async fn restarting_a_full_access_handoff_requires_the_approved_login() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn sign_in_start_cannot_rebind_full_access_after_the_first_probe() {
+    use ticketd_chat_host::{Problem, ProblemKind};
+
+    let h = Three::new("claude-code");
+    h.codex.set_usage_identity(Some("approved-account"));
+    h.codex.fail_next_open(Problem {
+        kind: ProblemKind::LoginRequired,
+        message: "Sign in again.".to_owned(),
+        detail: None,
+        resets_at: None,
+    });
+    let mut request = codex_switch(&h);
+    request.begin.to.permission = Some("full-access".into());
+    let row = h.f.host.send_handover(request).await.unwrap();
+    h.codex.wait_for_open_attempts(1).await;
+    settle(&h.f.host).await;
+    h.f.host.check_handover(&h.f.chat).await.unwrap();
+    let shown = h.f.core().chat_handover(&row.id).unwrap();
+    assert_eq!(shown.waits, Some(HandoverWait::SignIn));
+
+    // The first Start probe still sees the original login. Everything after it
+    // sees a different one, including the probe before opening the destination.
+    h.codex
+        .change_identity_after_handover_probe("different-account");
+    h.f.host
+        .start_handover_with_access(&row.id, shown.wait_revision, Default::default())
+        .await
+        .unwrap();
+    h.f.host.check_handover(&h.f.chat).await.unwrap();
+    settle(&h.f.host).await;
+
+    assert!(h.codex.opens().is_empty());
+    assert!(submissions(&h.codex).is_empty());
+    let held = h.f.core().chat_handover(&row.id).unwrap();
+    assert_eq!(held.waits, Some(HandoverWait::AccountReview));
+    assert_eq!(held.draft, "Review the change.");
+}
+
+#[tokio::test(start_paused = true)]
 async fn handoff_login_proof_stays_out_of_the_backup() {
     let h = Three::new("claude-code");
     let identity = "synthetic-system-codex-signed-in-person";
