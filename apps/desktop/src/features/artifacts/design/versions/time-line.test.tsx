@@ -175,9 +175,9 @@ const openScreens = () =>
   [...document.querySelectorAll("[data-screen][data-here]")].map((each) =>
     each.getAttribute("data-screen"),
   );
-const openLine = async (number = 3) => {
+const openLine = async () => {
   await screen.findByRole("button", { name: "Bag" });
-  fireEvent.click(screen.getByRole("button", { name: `Version ${number}` }));
+  fireEvent.click(screen.getByRole("button", { name: "Version 3" }));
   return screen.findByRole("slider", { name: "Version" });
 };
 const said = () =>
@@ -302,9 +302,12 @@ describe("the time line of a Design", () => {
     await choose();
 
     await waitFor(() => expect(left()).toBe("v3"));
+    // The old version's actions stand until the newest one is on the canvas.
+    const old = () => screen.queryByRole("button", { name: "Restore v2" });
+    await waitFor(() => expect(old()).toBeNull());
     await settle();
     expect(left()).toBe("v3");
-    expect(screen.queryByRole("button", { name: "Restore v2" })).toBeNull();
+    expect(old()).toBeNull();
   });
 
   it("opens again on the version it was left on", async () => {
@@ -319,8 +322,9 @@ describe("the time line of a Design", () => {
     page();
 
     await screen.findByRole("button", { name: "Version 2" });
-    // Back on the newest one, and left there without a move.
-    await openLine(2);
+    // Back on the newest one, and left there without a move. On an earlier
+    // version the line is open by itself.
+    await screen.findByRole("slider", { name: "Version" });
     press("End");
     await arrived("Approve v3");
     await waitFor(() => expect(left()).toBe("v3"));
