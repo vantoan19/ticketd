@@ -47,7 +47,7 @@ export function PlayStage({
   onReached,
   onStop,
 }: {
-  session: HtmlPreviewSession;
+  session: HtmlPreviewSession | null;
   picture: ScreenSource | null;
   earlier: ScreenSource | undefined;
   unfinished: boolean;
@@ -76,6 +76,15 @@ export function PlayStage({
   useEffect(() => {
     root?.focus({ preventScroll: true });
   }, [root]);
+  const cover = (
+    <Picture
+      key={destination.id}
+      picture={picture}
+      earlier={earlier}
+      unfinished={unfinished}
+      screen={destination.id}
+    />
+  );
   return (
     <div
       ref={setRoot}
@@ -85,27 +94,27 @@ export function PlayStage({
       tabIndex={-1}
     >
       <div className="design-play-page">
-        {size.width > 0 && (
-          <PlayFrame
-            key={session.token}
-            session={session}
-            destination={destination}
-            scale={scale}
-            command={command}
-            unfinished={unfinished}
-            onReached={onReached}
-            onEscape={onStop}
-            cover={
-              <Picture
-                key={destination.id}
-                picture={picture}
-                earlier={earlier}
-                unfinished={unfinished}
-                screen={destination.id}
-              />
-            }
-          />
-        )}
+        {size.width > 0 &&
+          (session ? (
+            <PlayFrame
+              key={session.token}
+              session={session}
+              destination={destination}
+              scale={scale}
+              command={command}
+              unfinished={unfinished}
+              onReached={onReached}
+              onEscape={onStop}
+              cover={cover}
+            />
+          ) : (
+            <span
+              className="design-frame"
+              style={{ width: width * scale, height: height * scale }}
+            >
+              <span className="design-play-cover">{cover}</span>
+            </span>
+          ))}
       </div>
       <div
         className="wb-float design-play-bar"

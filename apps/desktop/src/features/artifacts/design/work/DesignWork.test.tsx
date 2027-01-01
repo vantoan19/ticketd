@@ -31,6 +31,7 @@ function ReviewableDesign({ solo }: { solo?: string | undefined }) {
         Versions
       </button>
       {canvas.state}
+      {canvas.actions}
       <CanvasHeaderContext.Provider value={canvas.header}>
         <TimeLineContext.Provider
           value={{ open, close: () => setOpen(false), setPlace: () => {} }}
@@ -74,6 +75,7 @@ afterEach(() => {
 });
 
 const secret = "a".repeat(64);
+const workToken = "b".repeat(64);
 const design = {
   screens: [
     {
@@ -211,17 +213,14 @@ function backend(
       return picture(command, (payload as { screen: string }).screen);
     if (command === "open_artifact_attempt_preview")
       return {
-        url: `http://127.0.0.1:4000/p/${secret}/index.html`,
+        url: `http://127.0.0.1:4000/p/${workToken}/index.html`,
         origin: "http://127.0.0.1:4000",
-        token: secret,
-        nonce: secret,
-        linkNonce: secret,
+        token: workToken,
+        nonce: workToken,
+        linkNonce: workToken,
         pages: ["index.html"],
       };
     if (command === "artifact_attempt" && attempt) return attempt;
-    // Its preview is still on the way.
-    if (command === "open_artifact_attempt_preview")
-      return new Promise(() => {});
     if (command === "design_waiting") return [];
     if (command === "design_answerers")
       return {
@@ -446,6 +445,14 @@ describe("following an Agent on the canvas", () => {
         fireEvent.click(screen.getByRole("button", { name: "Versions" }));
         await waitFor(() =>
           expect(image()).toBe("data:image/png;base64,d29yaw=="),
+        );
+        // Playing this screen must show the same work as the canvas.
+        fireEvent.click(await screen.findByRole("button", { name: "Play" }));
+        const player = await screen.findByRole("dialog", { name: "Play" });
+        await waitFor(() =>
+          expect(player.querySelector("iframe")?.src).toContain(
+            `/p/${workToken}/index.html`,
+          ),
         );
       }
     },

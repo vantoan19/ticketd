@@ -785,7 +785,8 @@ export function DesignBoard({
   );
 
   const playing = play && destinations.get(play.id);
-  const playingPicture = playing && pictureOf?.(playing.id);
+  const playingPicture = playing && standsFor(playing.id);
+  const playingWork = playing && handed?.stateOf(playing.id);
   return (
     <div
       ref={setRoot}
@@ -869,10 +870,12 @@ export function DesignBoard({
         </CanvasContext.Provider>
         {play && playing && session && (
           <PlayStage
-            session={session}
-            picture={playingPicture ? playingPicture.source : pictures}
-            earlier={playingPicture ? playingPicture.earlier : undefined}
-            unfinished={!!pictureOf}
+            session={playingWork ? handed!.session : session}
+            picture={playingPicture?.source ?? null}
+            earlier={
+              playingWork ? (earlier ?? undefined) : playingPicture?.earlier
+            }
+            unfinished={!!playingWork || !!pictureOf}
             destination={playing}
             step={play.at}
             steps={stepsOf(design, play.flow, reading).length}
