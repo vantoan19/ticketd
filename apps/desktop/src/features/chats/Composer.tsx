@@ -328,10 +328,7 @@ export function Composer({
       receivingClipboardFiles ||
       current.items.length !== selected.length ||
       (answeringQuestion && (action !== onSend || current.items.length > 0)) ||
-      (!allowEmptySubmit &&
-        !(comments && take) &&
-        !message &&
-        !selected.length)
+      (!allowEmptySubmit && !(comments && take) && !message && !selected.length)
     )
       return;
     const links = linksOf(
