@@ -1,5 +1,5 @@
 /** Where the work changed hands, between the last answer and the next request. */
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import type { ItemOf } from "@/features/chats/client";
 import type { RanOn } from "@/features/chats/handover/chat-context";
 import type { HandoverParty } from "@/features/chats/handover/party";
@@ -34,11 +34,16 @@ function words(from: HandoverParty, to: HandoverParty) {
 }
 
 export function HandoverDivider({ item }: { item: ItemOf<"handover"> }) {
+  const id = useId();
   return (
-    <div className="chat-divider handover-divider" role="separator">
+    <div
+      className="chat-divider handover-divider"
+      role="separator"
+      aria-labelledby={`${id}-transition ${id}-time`}
+    >
       <span>
-        <span>{words(item.from, item.to)}</span>
-        <span>{formatTime(new Date(item.at))}</span>
+        <span id={`${id}-transition`}>{words(item.from, item.to)}</span>
+        <span id={`${id}-time`}>{formatTime(new Date(item.at))}</span>
       </span>
     </div>
   );
