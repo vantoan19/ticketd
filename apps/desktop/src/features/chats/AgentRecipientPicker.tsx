@@ -10,11 +10,15 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Tooltip } from "@/components/ui/tooltip";
 import { AgentFace } from "@/features/agents/AgentFace";
 import { useAgentProfile } from "@/features/chats/agent-chat-context";
+import { HandOffMenu } from "@/features/chats/handover/HandoverMenu";
 import type { AgentChoice } from "@/features/chats/recipient";
 import "./agent-chat.css";
 
@@ -117,6 +121,15 @@ export function AgentRecipientPicker({
             />
           </DropdownMenuItem>
         ))}
+        <HandOffMenu
+          parts={{
+            Separator: DropdownMenuSeparator,
+            Sub: DropdownMenuSub,
+            SubTrigger: DropdownMenuSubTrigger,
+            SubContent: DropdownMenuSubContent,
+            Item: DropdownMenuItem,
+          }}
+        />
         {chosen && (
           <>
             <DropdownMenuSeparator />

@@ -17,6 +17,8 @@ import type { HandoverParty } from "@/features/chats/handover/party";
 export interface HandoverPick {
   /** Who goes on, as offered: its name, face and Harness. */
   to: HandoverParty;
+  /** Who has the Chat, as the choices said. */
+  from: HandoverParty;
   /** What preview and send ask for, with the model and permission chosen for it. */
   choice: HandoverTo;
   /** Records and memory left out, by section ID. */
@@ -82,6 +84,7 @@ export function picked(
   const { model, effort, permission = to.permission?.id } = kept;
   return {
     to,
+    from,
     choice: {
       ...choiceFor(to, from),
       ...(model && { model }),
@@ -105,7 +108,10 @@ export function pickHandover(
   from: HandoverParty,
   settings?: HandoverSettings,
 ) {
-  const store = storeOf(draftOf(client, chatId));
+  const draft = draftOf(client, chatId);
+  const store = storeOf(draft);
+  // The pick says who the message is for; an earlier address no longer does.
+  draft.setRecipient(null);
   store.set(picked(store.snapshot(), to, from, settings));
 }
 
@@ -142,6 +148,14 @@ export function useHandoverPick(chatId: string) {
   const edit = useCallback(
     (change: BriefEdit) =>
       store.update((last) => {
+        // Ticking a part back takes its removal away; Add has none to take.
+        const removal = (each: BriefEdit) =>
+          each.id === change.id && each.action === "remove";
+        if (change.action === "include" && last.edits.some(removal))
+          return {
+            ...last,
+            edits: last.edits.filter((each) => !removal(each)),
+          };
         // Typing replaces the last change of the same text; Undo drops them all.
         const others = last.edits.filter(
           (each) =>
@@ -187,7 +201,7 @@ export function useHandoverPick(chatId: string) {
 
   /** Edit: words, files and choices are back in the box, ahead of what is there. */
   const takeBack = useCallback(
-    async (handoverId: string, to: HandoverParty) => {
+    async (handoverId: string, to: HandoverParty, from: HandoverParty) => {
       if (!client.takeBackHandover) return;
       const taken = await client.takeBackHandover(handoverId);
       const { text, tokens } = draft.snapshot();
@@ -204,6 +218,7 @@ export function useHandoverPick(chatId: string) {
         draft.attachments.addCaptured(taken.attachments);
       store.set({
         to,
+        from,
         choice: taken.to,
         leftOut: taken.left_out,
         edits: taken.edits,
@@ -271,18 +286,24 @@ export function useHandoverPreview(
     ];
     const key = JSON.stringify(to);
     let current = true;
-    // The words are read as they are now; typing them asks nothing.
-    const { text } = draftOf(client, chat_id).snapshot();
-    void client.previewHandover({ chat_id, to, edits, text }).then(
-      (preview) => {
-        if (current) setRead({ chatId: chat_id, to: key, preview });
-      },
-      (failure: unknown) => {
-        if (current) setRead({ chatId: chat_id, to: key, failure });
-      },
-    );
+    const ask = () => {
+      // The words are read as they are now; typing them asks nothing.
+      const { text } = draftOf(client, chat_id).snapshot();
+      void client.previewHandover?.({ chat_id, to, edits, text }).then(
+        (preview) => {
+          if (current) setRead({ chatId: chat_id, to: key, preview });
+        },
+        (failure: unknown) => {
+          if (current) setRead({ chatId: chat_id, to: key, failure });
+        },
+      );
+    };
+    // Somebody new is read at once; typing into a part waits for a pause.
+    const typing = edits.some((each) => each.action === "text");
+    const later = window.setTimeout(ask, typing ? 300 : 0);
     return () => {
       current = false;
+      window.clearTimeout(later);
     };
   }, [client, asked, signal]);
   // What was read for somebody else is never shown as this one's.

@@ -1,0 +1,368 @@
+/** Everything an open Chat shows and does while its next message changes hands. */
+import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { ChevronDown } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { ChatFolderChoices } from "@/features/chats/ChatFolderChoices";
+import {
+  useChatClient,
+  type ChatState,
+  type LinkRef,
+} from "@/features/chats/client";
+import type { ChatAttachmentInput } from "@/features/chats/composer-attachments";
+import type { ComposerDraft } from "@/features/chats/drafts";
+import type { HandoverPreviewSection } from "@/features/chats/handover/commands";
+import { destinationChat } from "@/features/chats/handover/destination-chat";
+import { Gets } from "@/features/chats/handover/Gets";
+import type { HandoverParty } from "@/features/chats/handover/party";
+import {
+  lineWords,
+  nameOf,
+  nextName,
+  sameAgent,
+  waitingWords,
+  type Waiting,
+} from "@/features/chats/handover/takes-over";
+import {
+  OnHold,
+  TakesOverLine,
+  TakesOverQueue,
+  type WaitingMessage,
+} from "@/features/chats/handover/TakesOver";
+import { SignInButton } from "@/features/chats/handover/SignInButton";
+import {
+  useHandoverPick,
+  useHandoverPreview,
+} from "@/features/chats/handover/use-handover";
+import { useHarnessModels } from "@/features/chats/handover/use-harness-models";
+import { turnRuns, type ComposerControls } from "@/features/chats/model";
+import type { AgentChoice } from "@/features/chats/recipient";
+import { describeFailure } from "@/lib/api/describe-failure";
+import { useWorkspaceChange } from "@/lib/workspace-change";
+
+export function useChatHandover({
+  chat,
+  draft,
+  agents,
+  answering,
+  messageBox,
+  editing,
+  run,
+  quietly,
+  onEditQueued,
+  onRemoveQueued,
+  onShow,
+  onFolderFailure,
+}: {
+  chat: ChatState;
+  draft: ComposerDraft;
+  /** The Agents this Chat can address, for their handles. */
+  agents: readonly AgentChoice[] | undefined;
+  /** Who is answering now, when somebody is. */
+  answering: { id: string } | null | undefined;
+  messageBox: RefObject<HTMLTextAreaElement | null>;
+  /** A new Chat is being drafted from an earlier message: no handoff there. */
+  editing: boolean;
+  /** Runs a command; a refusal is said once and thrown on. */
+  run: <T>(action: Promise<T>, name: string) => Promise<T>;
+  quietly: (action: Promise<unknown>, name: string) => void;
+  onEditQueued: (queuedId: string) => void;
+  onRemoveQueued: (queuedId: string) => void;
+  onShow: (source: NonNullable<HandoverPreviewSection["source"]>) => void;
+  onFolderFailure: (reason: unknown) => void;
+}) {
+  const client = useChatClient();
+  const id = chat.id;
+  const held = editing ? undefined : chat.handover;
+  const destination = useHandoverPick(id);
+  const pick = editing || held ? null : destination.pick;
+  const running = turnRuns(chat);
+
+  // Choosing somebody puts the cursor in the box; changing their settings does not.
+  const pickedTo = pick?.to;
+  const lastPickedTo = useRef(pickedTo);
+  useEffect(() => {
+    if (pickedTo === lastPickedTo.current) return;
+    lastPickedTo.current = pickedTo;
+    if (!pickedTo) return;
+    // After the menu that chose has given the focus back.
+    const focus = window.setTimeout(() => messageBox.current?.focus());
+    return () => window.clearTimeout(focus);
+  }, [pickedTo, messageBox]);
+
+  const workspace = useWorkspaceChange();
+  const { preview, failure } = useHandoverPreview(
+    id,
+    pick,
+    `${workspace} ${running} ${JSON.stringify(chat.links)}`,
+  );
+
+  const to: HandoverParty | undefined = held?.to ?? pick?.to;
+  const options = useHarnessModels(to ? [to.harness.id] : []);
+
+  const edit = (handoverId: string) => {
+    if (!held) return;
+    void run(
+      destination.takeBack(handoverId, held.to, held.from),
+      "edit your message",
+    ).then(
+      () => messageBox.current?.focus(),
+      () => {},
+    );
+  };
+
+  let line: ReactNode = null;
+  if (pick) {
+    const { needs, blocker, over = 0 } = preview ?? {};
+    const stuck = Boolean(needs || blocker || over || failure);
+    const name = nextName(pick.from, pick.to);
+    const sentence = failure
+      ? describeFailure(failure, `hand off to ${name}`).sentence
+      : (needs?.title ??
+        blocker?.sentence ??
+        lineWords({
+          from: pick.from,
+          to: pick.to,
+          running,
+          guest:
+            running &&
+            Boolean(
+              answering &&
+              pick.from.agent &&
+              answering.id !== pick.from.agent.id,
+            ),
+          restartAt: chat.continue_at,
+          over,
+        }));
+    const notes = preview?.notes.length
+      ? preview.notes
+      : preview?.returning
+        ? [
+            `${pick.to.harness.name} starts fresh, and gets what happened since.`,
+          ]
+        : [];
+    line = (
+      <TakesOverLine
+        from={pick.from}
+        to={pick.to}
+        sentence={sentence}
+        notes={notes}
+        stuck={stuck}
+        fix={
+          needs ? (
+            <SignInButton chatId={id} harnessId={pick.to.harness.id} />
+          ) : undefined
+        }
+        gets={
+          <Gets
+            chat={chat}
+            name={name}
+            preview={preview}
+            pick={pick}
+            onKeep={destination.keep}
+            onEdit={destination.edit}
+            onShow={onShow}
+          />
+        }
+        onCancel={() => {
+          destination.clear();
+          messageBox.current?.focus();
+        }}
+      />
+    );
+  }
+
+  let queue: ReactNode;
+  if (held) {
+    const words = waitingWords(held, {
+      folder: chat.folder.name,
+      guest: Boolean(
+        answering && held.from.agent && answering.id !== held.from.agent.id,
+      ),
+    });
+    const message = (queued: ChatState["queue"][number]): WaitingMessage => ({
+      id: queued.id,
+      text: queued.text,
+      files: queued.attachments ?? [],
+    });
+    const start = () =>
+      quietly(
+        client.startHandover?.(held.id) ?? Promise.resolve(),
+        `start ${nextName(held.from, held.to)}`,
+      );
+    const act = (action: NonNullable<Waiting["act"]>) => {
+      if (action === "check")
+        quietly(client.checkHandover?.(id) ?? Promise.resolve(), "check again");
+      else if (action === "now")
+        quietly(
+          client.takeOverNow?.(held.id) ?? Promise.resolve(),
+          "take over now",
+        );
+      else if (action === "stop_work")
+        for (const work of held.outstanding) {
+          if (work.kind === "turn" || !work.stoppable || work.stopping)
+            continue;
+          quietly(
+            client.stopHandoverWork?.(id, work.id) ?? Promise.resolve(),
+            `stop ${work.title}`,
+          );
+        }
+      else start();
+    };
+    const fix =
+      words.act === "sign_in" ? (
+        <SignInButton
+          chatId={id}
+          harnessId={held.to.harness.id}
+          handoverId={held.id}
+        />
+      ) : words.act === "folder" ? (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="secondary" size="compact">
+              {words.label}
+              <ChevronDown aria-hidden />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-72">
+            <ChatFolderChoices
+              unavailableFolder={chat.folder.path}
+              onPick={(path) =>
+                quietly(
+                  client.setFolder(id, path).then(start),
+                  "change the folder",
+                )
+              }
+              onBrowseError={onFolderFailure}
+            />
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : undefined;
+    const behind = chat.queue.filter((one) => held.behind.includes(one.id));
+    queue = (
+      <>
+        <TakesOverQueue
+          state={held}
+          words={words}
+          fix={fix}
+          behind={behind.map(message)}
+          onAct={act}
+          onEdit={() => edit(held.id)}
+          onCancel={() => {
+            quietly(
+              client.cancelHandover?.(held.id) ?? Promise.resolve(),
+              "remove your message",
+            );
+            messageBox.current?.focus();
+          }}
+          onSetAside={() =>
+            quietly(
+              client.setAsideHandover?.(held.id) ?? Promise.resolve(),
+              "stop waiting",
+            )
+          }
+          onEditBehind={onEditQueued}
+          onRemoveBehind={onRemoveQueued}
+        />
+        <OnHold
+          name={nameOf(held.from)}
+          messages={chat.queue
+            .filter((one) => !held.behind.includes(one.id))
+            .map(message)}
+        />
+      </>
+    );
+  }
+
+  /** The controls show the next one: to change before sending, to read after. */
+  const shownChat =
+    to &&
+    destinationChat(
+      chat,
+      to,
+      pick?.choice ?? {},
+      options.get(to.harness.id),
+      held && `Sent with your message to ${nameOf(to)}`,
+    );
+
+  /** Who the recipient control shows, and what choosing there does. */
+  const addressed =
+    pick || held
+      ? {
+          agent: recipientOf(to!, agents),
+          picked: Boolean(pick),
+          onPick: (agent: AgentChoice | null) => {
+            destination.clear();
+            draft.setRecipient(agent);
+          },
+        }
+      : undefined;
+
+  const controls = (
+    text: string,
+    hasAttachments: boolean,
+  ): ComposerControls | undefined => {
+    const typed = text.trim() !== "" || hasAttachments;
+    if (pick) {
+      const stuck = Boolean(
+        preview?.needs || preview?.blocker || preview?.over || failure,
+      );
+      const enabled = typed && !stuck;
+      return running
+        ? { send: "queue", enabled, queues: enabled }
+        : { send: "send", enabled };
+    }
+    // Anything more waits behind the message that takes over.
+    if (held)
+      return running
+        ? { send: "queue", enabled: typed, queues: typed }
+        : { send: "send", enabled: typed };
+    return undefined;
+  };
+
+  /** Sends the picked handoff; undefined when nobody is picked. */
+  const send = pick
+    ? async (
+        text: string,
+        links: LinkRef[],
+        attachments: ChatAttachmentInput[] = [],
+      ) => {
+        for (const link of links) await client.addLink(id, link);
+        await destination.send(text, attachments, chat.continue_at);
+      }
+    : undefined;
+
+  return {
+    picking: Boolean(pick),
+    held: Boolean(held),
+    addressed,
+    line,
+    queue,
+    shownChat,
+    controls,
+    send,
+    onSetting: destination.settle,
+    /** The question the box asks while another Agent is picked. */
+    placeholder:
+      pick && !sameAgent(pick.from, pick.to)
+        ? `What should ${nameOf(pick.to)} do?`
+        : undefined,
+  };
+}
+
+function recipientOf(
+  to: HandoverParty,
+  agents: readonly AgentChoice[] | undefined,
+): AgentChoice | null {
+  if (!to.agent) return null;
+  return (
+    agents?.find((one) => one.id === to.agent!.id) ?? {
+      ...to.agent,
+      handle: "",
+    }
+  );
+}
