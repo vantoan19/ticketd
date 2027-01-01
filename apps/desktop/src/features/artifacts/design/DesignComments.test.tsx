@@ -1300,6 +1300,37 @@ describe("comments on a Design", () => {
     });
   });
 
+  it("draws the pin of a comment that came back as one that waits", async () => {
+    mocked = true;
+    backend([], { held: [{ discussion_id: "d1", words: "Make it wider" }] });
+    open(marks({ pins: [sentPin("d1", "Make it wider")] }));
+
+    const pin = await screen.findByRole("button", {
+      name: "Comment 1 on Pay $54.00 button. Waits for Send",
+    });
+    expect(pin.hasAttribute("data-waits")).toBe(true);
+  });
+
+  it("takes a comment that came back along also while a note waits on it", async () => {
+    mocked = true;
+    const at = backend(
+      [waits({ discussion_id: "d1", reply: true, note: true })],
+      { held: [{ discussion_id: "d1", words: "Make it wider" }] },
+    );
+    open(marks({ pins: [sentPin("d1", "Make it wider")] }));
+    const field = (await screen.findByRole("textbox", { name: "Ask" })).closest(
+      "form",
+    )!;
+    const send = within(field).getByRole("button", { name: "Send" });
+    await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(send);
+
+    await waitFor(() => expect(at.sent("design_send")).toHaveLength(1));
+    expect(at.sent("design_send")[0]).toMatchObject({
+      send: { discussion_ids: ["d1"] },
+    });
+  });
+
   it("shows no waiting pin on an earlier version", async () => {
     mocked = true;
     const at = backend([waits({})]);

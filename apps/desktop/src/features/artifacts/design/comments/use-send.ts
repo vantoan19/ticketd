@@ -31,13 +31,16 @@ export const toSend = (waiting: DesignWaiting[]) =>
 
 const NONE: DesignHeldComment[] = [];
 
-/** The held comments that do not wait themselves. */
+/** The held comments that do not wait themselves. A note on one says nothing to an Agent. */
 export const heldBeside = (
   waiting: DesignWaiting[],
   held: DesignHeldComment[],
 ) =>
   held.filter(
-    (each) => !waiting.some((one) => one.discussion_id === each.discussion_id),
+    (each) =>
+      !waiting.some(
+        (one) => one.discussion_id === each.discussion_id && !one.note,
+      ),
   );
 
 /** Every comment the next Send takes along. */

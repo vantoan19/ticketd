@@ -141,7 +141,7 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
           </div>
         ))}
         {held.map((each) => (
-          <div key={each.discussion_id} className="chat-notes-row">
+          <div key={`held-${each.discussion_id}`} className="chat-notes-row">
             <span className="chat-note-pin">
               <DesktopIcon name="MessageSquare" size={14} />
             </span>
