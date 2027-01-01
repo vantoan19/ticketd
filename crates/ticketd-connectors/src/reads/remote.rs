@@ -1,6 +1,7 @@
 //! Reviewed MCP providers behind the broker.
 
 mod checks;
+mod fit;
 pub(crate) mod mcp;
 mod program;
 pub(super) mod sessions;
@@ -95,6 +96,31 @@ pub trait RemoteConnector: Send + Sync {
     /// Require provider-specific fields in the reviewed and live wire schema.
     fn supports(&self, _tool: &str, _input_schema: &Value) -> bool {
         true
+    }
+
+    /// Every request ticketd can send to this service tool, when ticketd
+    /// writes the whole request itself. A saved tool whose definition changed
+    /// then stays on if the change cannot affect any of these requests.
+    /// `None` keeps the exact match, as for every tool the agent shapes.
+    /// The requests must carry every input ticketd can ever fill in, and at
+    /// least one of them must leave out each input it does not always send.
+    fn sent_requests(&self, _wire_tool: &str) -> Option<Vec<Input>> {
+        None
+    }
+
+    /// Whether `supports` accepts this live schema for every reviewed tool
+    /// that is sent through the service tool.
+    fn supports_wire_tool(&self, wire_tool: &str, input_schema: &Value) -> bool {
+        let mut any = false;
+        for tool in self.read_tools().iter().chain(self.change_tools().iter()) {
+            if self.wire_tool(&tool.tool) == wire_tool {
+                any = true;
+                if !self.supports(&tool.tool, input_schema) {
+                    return false;
+                }
+            }
+        }
+        any
     }
 
     /// Guidance when a saved connection no longer offers any public tools.
@@ -508,7 +534,7 @@ impl RemoteRead {
     }
 
     fn current_shape(&self, saved: &ToolShape, inventory: &[Tool]) -> bool {
-        verified_tool(&saved.name, saved, inventory)
+        verified_tool(self.adapter.as_ref(), &saved.name, saved, inventory)
             && inventory
                 .iter()
                 .find(|actual| actual.name == saved.name.as_str())
@@ -545,6 +571,7 @@ impl RemoteRead {
         let deadline = tokio::time::Instant::now() + PROBE_TIMEOUT;
         let probe = async {
             check_input(schema.input.clone(), args.clone()).await?;
+            check_live_input(inventory, tool, &args).await?;
             if let Some(write) = authority.write {
                 write.allow_status(tool, args.clone(), deadline)?;
             }
@@ -599,7 +626,7 @@ impl RemoteRead {
         let shape = saved.next().ok_or_else(changed_tool)?;
         if saved.next().is_some()
             || shape.kind != ToolKind::Read
-            || !verified_tool(tool, shape, inventory)
+            || !verified_tool(self.adapter.as_ref(), tool, shape, inventory)
             || !self.adapter.supports(tool, &shape.input)
         {
             return Err(changed_tool());
@@ -697,6 +724,9 @@ impl RemoteRead {
         {
             return Delivery::Unsent(changed_tool());
         }
+        if let Err(error) = check_live_input(&inventory, wire_tool, &call.input).await {
+            return Delivery::Unsent(error);
+        }
         if let Err(error) = self
             .probe(
                 line,
@@ -760,6 +790,7 @@ impl RemoteRead {
             }
             let next = async {
                 check_input(schema.input.clone(), poll.input.clone()).await?;
+                check_live_input(&inventory, poll.tool, &poll.input).await?;
                 tokio::time::sleep(poll.delay.max(Duration::from_secs(1))).await;
                 write.allow_status(poll.tool, poll.input.clone(), deadline)?;
                 call_once(line, poll.tool, poll.input, authority).await
@@ -862,6 +893,7 @@ impl RemoteRead {
             return Err(withheld().into());
         }
         check_input(schema.input, input.clone()).await?;
+        check_live_input(&inventory, self.adapter.wire_tool(&call.tool), &input).await?;
         let request = CallToolRequestParams::new(self.adapter.wire_tool(&call.tool).to_owned())
             .with_arguments(input);
         let response = tokio::select! {
@@ -1083,15 +1115,48 @@ enum ResultOfRead {
     Tools(Vec<ReadTool>),
 }
 
-fn verified_tool(tool: &str, saved: &ToolShape, live: &[Tool]) -> bool {
+pub(crate) fn verified_tool(
+    adapter: &dyn RemoteConnector,
+    tool: &str,
+    saved: &ToolShape,
+    live: &[Tool],
+) -> bool {
     let mut matches = live.iter().filter(|actual| actual.name == tool);
     let Some(actual) = matches.next() else {
         return false;
     };
     matches.next().is_none()
         && crate::setup_mcp::compatible_read_hint(actual, saved.kind)
-        && saved.input.as_object() == Some(actual.input_schema.as_ref())
-        && saved.output.as_ref().and_then(Value::as_object) == actual.output_schema.as_deref()
+        && (same_definition(saved, actual) || unaffected(adapter, tool, saved, actual))
+}
+
+fn same_definition(saved: &ToolShape, live: &Tool) -> bool {
+    saved.input.as_object() == Some(live.input_schema.as_ref())
+        && saved.output.as_ref().and_then(Value::as_object) == live.output_schema.as_deref()
+}
+
+/// A changed definition that cannot affect a request ticketd writes itself.
+fn unaffected(adapter: &dyn RemoteConnector, tool: &str, saved: &ToolShape, live: &Tool) -> bool {
+    let Some(sent) = adapter.sent_requests(tool) else {
+        return false;
+    };
+    let input = Value::Object(live.input_schema.as_ref().clone());
+    adapter.supports_wire_tool(tool, &input)
+        && fit::input_fits(&saved.input, &input, &sent)
+        && fit::output_fits(saved.output.as_ref(), live.output_schema.as_deref())
+}
+
+/// A request goes out only if the live definition takes it, too.
+async fn check_live_input(inventory: &[Tool], tool: &str, input: &Input) -> Result<(), ReadError> {
+    let live = inventory
+        .iter()
+        .find(|actual| actual.name == tool)
+        .ok_or_else(changed_tool)?;
+    check_input(
+        Value::Object(live.input_schema.as_ref().clone()),
+        input.clone(),
+    )
+    .await
 }
 
 fn validate_input(schema: &Value, input: &Input) -> Result<(), ReadError> {

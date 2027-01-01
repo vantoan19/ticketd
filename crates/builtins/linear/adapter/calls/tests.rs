@@ -576,3 +576,133 @@ fn renamed_tools_are_offered_only_with_the_reviewed_input_shape() {
     let undescribed = changed("CreateIssue", &|schema| *schema = json!({"type": "object"}));
     assert_eq!(offered(&undescribed), all_but("CreateIssue"));
 }
+
+fn recorded(name: &str) -> rmcp::model::Tool {
+    let shape = current_tools()
+        .into_iter()
+        .find(|tool| tool.name == name)
+        .unwrap();
+    serde_json::from_value(json!({"name": name, "inputSchema": shape.input})).unwrap()
+}
+
+fn reworked(tool: &rmcp::model::Tool, change: impl FnOnce(&mut Value)) -> rmcp::model::Tool {
+    let mut value = serde_json::to_value(tool).unwrap();
+    change(&mut value);
+    serde_json::from_value(value).unwrap()
+}
+
+fn still_on(saved: &rmcp::model::Tool, live: &rmcp::model::Tool) -> bool {
+    let connector = LinearTools::default();
+    let shape = ToolShape {
+        name: saved.name.to_string(),
+        kind: connector.kind(&saved.name),
+        input: Value::Object((*saved.input_schema).clone()),
+        output: None,
+    };
+    crate::reads::remote::verified_tool(&connector, &saved.name, &shape, std::slice::from_ref(live))
+}
+
+#[test]
+fn the_sample_inputs_name_every_input_a_change_declares() {
+    let connector = LinearTools::default();
+    for tool in connector.change_tools() {
+        let action = linear_change_tool(&tool.tool).unwrap().action;
+        let mut sampled: Vec<String> = sample_inputs(action)
+            .iter()
+            .flat_map(|input| input.keys().cloned())
+            .collect();
+        sampled.sort();
+        sampled.dedup();
+        let mut declared: Vec<String> = tool.input["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        declared.sort();
+        assert_eq!(sampled, declared, "{}", tool.tool);
+    }
+}
+
+#[test]
+fn every_request_ticketd_sends_is_in_the_samples_of_its_service_tool() {
+    let connector = LinearTools::default();
+    for tool in LINEAR_CHANGES {
+        let samples = connector.sent_requests(tool.wire).unwrap();
+        assert!(!samples.is_empty(), "{}", tool.name);
+        for fields in sample_inputs(tool.action) {
+            let sent = connector.prepare_change(tool.name, fields).unwrap().input;
+            assert!(samples.contains(&sent), "{}", tool.name);
+        }
+    }
+    let reads = connector.sent_requests(LINEAR_RETRIEVE).unwrap();
+    assert_eq!(reads.len(), LINEAR_ISSUE_READS.len());
+    for read in LINEAR_ISSUE_READS {
+        let sent = connector
+            .read_arguments(
+                read.name,
+                &Value::Null,
+                input(json!({(read.issue): ISSUE_ID})),
+            )
+            .unwrap();
+        // Only the issue differs between requests for the same read.
+        assert!(reads.iter().any(|sample| sample.keys().eq(sent.keys())));
+    }
+    // Reads that hand the service's own schema to the agent keep the exact match.
+    for name in ["get_issue", "list_issues", "ListIssues", "search_issues"] {
+        assert!(connector.sent_requests(name).is_none(), "{name}");
+    }
+}
+
+#[test]
+fn a_reworded_linear_change_stays_on() {
+    for name in ["UpdateIssue", "CreateIssue", "PostComment"] {
+        let saved = recorded(name);
+        let live = reworked(&saved, |tool| {
+            tool["description"] = json!("Now described differently.");
+            tool["inputSchema"]["properties"]["brandNewOption"] = json!({"type": "boolean"});
+        });
+        assert!(still_on(&saved, &live), "{name}");
+    }
+}
+
+#[test]
+fn a_linear_change_to_an_input_ticketd_sends_turns_it_off() {
+    let saved = recorded("UpdateIssue");
+    assert!(!still_on(
+        &saved,
+        &reworked(&saved, |tool| {
+            tool["inputSchema"]["properties"]["brandNewOption"] = json!({"type": "boolean"});
+            tool["inputSchema"]["required"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("brandNewOption"));
+        })
+    ));
+    assert!(!still_on(
+        &saved,
+        &reworked(&saved, |tool| {
+            tool["inputSchema"]["properties"]["issue"]["required"] = json!(["id", "key"]);
+        })
+    ));
+    assert!(!still_on(
+        &saved,
+        &reworked(&saved, |tool| {
+            tool["inputSchema"]["properties"]["title"]["maxLength"] = json!(3);
+        })
+    ));
+}
+
+#[test]
+fn a_reworded_issue_read_stays_on_and_a_changed_selection_goes_off() {
+    let saved = recorded(LINEAR_RETRIEVE);
+    let live = reworked(&saved, |tool| {
+        tool["description"] = json!("Retrieve records.");
+        tool["inputSchema"]["properties"]["entities"]["description"] = json!("Which.");
+    });
+    assert!(still_on(&saved, &live));
+    let live = reworked(&saved, |tool| {
+        tool["inputSchema"]["properties"]["entities"]["maxItems"] = json!(1);
+    });
+    assert!(!still_on(&saved, &live));
+}

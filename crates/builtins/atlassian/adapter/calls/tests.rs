@@ -614,3 +614,229 @@ fn a_change_names_the_page_by_its_title_and_the_issue_by_the_key_it_was_asked_wi
     assert_eq!(named.title, "Keyboard draft");
     assert_eq!(named.target, None);
 }
+
+fn recorded_tool(name: &str) -> rmcp::model::Tool {
+    let [tool] = &atlassian_tools(&[name])[..] else {
+        panic!("{name} was not recorded")
+    };
+    serde_json::from_value(tool.clone()).unwrap()
+}
+
+/// What a person reviewed: the tool as it was before the service changed it.
+fn saved_shape(tool: &rmcp::model::Tool) -> ticketd_core::connector_setup::ToolShape {
+    ticketd_core::connector_setup::ToolShape {
+        name: tool.name.to_string(),
+        kind: Atlassian.kind(&tool.name),
+        input: Value::Object((*tool.input_schema).clone()),
+        output: tool
+            .output_schema
+            .as_ref()
+            .map(|schema| Value::Object((**schema).clone())),
+    }
+}
+
+fn changed(tool: &rmcp::model::Tool, change: impl FnOnce(&mut Value)) -> rmcp::model::Tool {
+    let mut value = serde_json::to_value(tool).unwrap();
+    change(&mut value);
+    serde_json::from_value(value).unwrap()
+}
+
+fn still_on(saved: &rmcp::model::Tool, live: &rmcp::model::Tool) -> bool {
+    crate::reads::remote::verified_tool(
+        &Atlassian,
+        &saved.name,
+        &saved_shape(saved),
+        std::slice::from_ref(live),
+    )
+}
+
+#[test]
+fn the_sample_requests_carry_every_input_ticketd_can_send() {
+    for entry in ATLASSIAN_TOOLS {
+        let samples = Atlassian.sent_requests(entry.name).unwrap();
+        let [full, bare] = &samples[..] else {
+            panic!("{} has {} samples", entry.name, samples.len())
+        };
+        assert!(
+            bare.keys().all(|key| full.contains_key(key)),
+            "{}",
+            entry.name
+        );
+        // An agent may fill in every input the tool declares.
+        let mut fields = sample_fields(entry.name).unwrap();
+        for (name, rule) in schema(entry.name)["properties"].as_object().unwrap() {
+            fields
+                .as_object_mut()
+                .unwrap()
+                .entry(name.clone())
+                .or_insert_with(|| {
+                    rule["enum"]
+                        .as_array()
+                        .map_or(json!("x"), |all| all[all.len() - 1].clone())
+                });
+        }
+        let every = prepared(entry.name, fields).unwrap();
+        for key in every.keys() {
+            assert!(full.contains_key(key), "{} sends {key}", entry.name);
+        }
+    }
+    assert!(Atlassian.sent_requests(RESOURCES).is_none());
+    assert!(Atlassian.sent_requests("someNewTool").is_none());
+}
+
+#[test]
+fn a_renamed_input_ticketd_never_fills_in_leaves_the_tool_on() {
+    // Atlassian renamed createJiraIssue's optional assignToSprint to sprint.
+    let live = recorded_tool(JIRA_CREATE);
+    let saved = changed(&live, |tool| {
+        let fields = tool["inputSchema"]["properties"].as_object_mut().unwrap();
+        let sprint = fields.remove("sprint").unwrap();
+        fields.insert("assignToSprint".into(), sprint);
+    });
+    assert_ne!(saved.input_schema, live.input_schema);
+    assert!(still_on(&saved, &live));
+}
+
+#[test]
+fn new_wording_and_an_added_optional_input_leave_the_tool_on() {
+    let saved = recorded_tool(JIRA_EDIT);
+    let live = changed(&saved, |tool| {
+        tool["description"] = json!("Now with more words.");
+        tool["inputSchema"]["properties"]["issueIdOrKey"]["description"] = json!("The key.");
+        tool["inputSchema"]["properties"]["watchers"] = json!({"type": "array", "items": {}});
+    });
+    assert!(still_on(&saved, &live));
+}
+
+#[test]
+fn a_change_to_what_ticketd_sends_turns_the_tool_off() {
+    let saved = recorded_tool(JIRA_CREATE);
+    let off = |change: fn(&mut Value)| !still_on(&saved, &changed(&saved, change));
+    assert!(off(
+        |tool| tool["inputSchema"]["properties"]["summary"]["type"] = json!("integer")
+    ));
+    assert!(off(
+        |tool| tool["inputSchema"]["properties"]["summary"]["maxLength"] = json!(10)
+    ));
+    assert!(off(|tool| {
+        tool["inputSchema"]["properties"]["projectKey"]["enum"] = json!(["TEAM"]);
+    }));
+    assert!(off(|tool| {
+        tool["inputSchema"]["properties"]
+            .as_object_mut()
+            .unwrap()
+            .remove("issueType");
+    }));
+}
+
+#[test]
+fn a_new_required_input_turns_the_tool_off() {
+    let saved = recorded_tool(JIRA_CREATE);
+    let live = changed(&saved, |tool| {
+        tool["inputSchema"]["properties"]["workspace"] = json!({"type": "string"});
+        tool["inputSchema"]["required"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("workspace"));
+    });
+    assert!(!still_on(&saved, &live));
+    // Optional for ticketd, so required now changes what it must send.
+    let live = changed(&saved, |tool| {
+        tool["inputSchema"]["required"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("description"));
+    });
+    assert!(!still_on(&saved, &live));
+}
+
+#[test]
+fn any_other_rule_of_the_whole_input_turns_the_tool_off() {
+    let saved = recorded_tool(JIRA_CREATE);
+    assert!(!still_on(
+        &saved,
+        &changed(&saved, |tool| tool["inputSchema"]["additionalProperties"] =
+            json!(true))
+    ));
+    assert!(!still_on(
+        &saved,
+        &changed(&saved, |tool| tool["inputSchema"]["anyOf"] =
+            json!([{"required": ["summary"]}]))
+    ));
+}
+
+#[test]
+fn a_read_that_no_longer_says_it_only_reads_turns_the_tool_off() {
+    let saved = recorded_tool(JIRA_ISSUE);
+    assert_eq!(Atlassian.kind(JIRA_ISSUE), ToolKind::Read);
+    assert!(still_on(&saved, &saved));
+    let live = changed(&saved, |tool| {
+        tool["annotations"]["readOnlyHint"] = json!(false)
+    });
+    assert!(!still_on(&saved, &live));
+}
+
+#[test]
+fn a_tool_the_service_lists_twice_or_not_at_all_is_off() {
+    let saved = recorded_tool(JIRA_CREATE);
+    let other = recorded_tool(JIRA_EDIT);
+    assert!(!crate::reads::remote::verified_tool(
+        &Atlassian,
+        &saved.name,
+        &saved_shape(&saved),
+        &[other]
+    ));
+    let twice = [
+        saved.clone(),
+        changed(&saved, |tool| tool["description"] = json!("Again")),
+    ];
+    assert!(!crate::reads::remote::verified_tool(
+        &Atlassian,
+        &saved.name,
+        &saved_shape(&saved),
+        &twice
+    ));
+}
+
+#[test]
+fn a_live_schema_the_adapter_cannot_use_turns_the_tool_off() {
+    // Renaming an input ticketd sends fails `supports`, which a loose match cannot skip.
+    let saved = recorded_tool(JIRA_CREATE);
+    let live = changed(&saved, |tool| {
+        let fields = tool["inputSchema"]["properties"].as_object_mut().unwrap();
+        let summary = fields.remove("summary").unwrap();
+        fields.insert("title".into(), summary);
+        tool["inputSchema"]["required"] = json!(["cloudId", "projectKey", "title", "issueType"]);
+    });
+    assert!(!still_on(&saved, &live));
+}
+
+#[test]
+fn a_changed_output_keeps_the_tool_on_only_while_its_fields_stay() {
+    let live = recorded_tool(JIRA_ISSUE);
+    let with_output = changed(&live, |tool| {
+        tool["outputSchema"] = json!({
+            "type": "object", "required": ["key"],
+            "properties": {"key": {"type": "string"}, "self": {"type": "string"}}
+        });
+    });
+    // No output before, one now: fine. The other way round: not.
+    assert!(still_on(&live, &with_output));
+    assert!(!still_on(&with_output, &live));
+    let wider = changed(&with_output, |tool| {
+        tool["outputSchema"]["properties"]["id"] = json!({"type": "string"});
+        tool["outputSchema"]["properties"]["key"]["description"] = json!("The key.");
+    });
+    assert!(still_on(&with_output, &wider));
+    let smaller = changed(&with_output, |tool| {
+        tool["outputSchema"]["properties"]
+            .as_object_mut()
+            .unwrap()
+            .remove("self");
+    });
+    assert!(!still_on(&with_output, &smaller));
+    let retyped = changed(&with_output, |tool| {
+        tool["outputSchema"]["properties"]["key"]["type"] = json!("integer");
+    });
+    assert!(!still_on(&with_output, &retyped));
+}

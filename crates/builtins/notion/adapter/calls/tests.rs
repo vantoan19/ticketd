@@ -774,3 +774,78 @@ fn a_new_page_is_named_by_its_title_and_an_edit_by_the_page_read_back() {
     assert_eq!(named.title, "Keyboard launch");
     assert_eq!(named.target.as_deref(), Some("“Keyboard launch”"));
 }
+
+fn comment_tool(change: impl FnOnce(&mut Value)) -> rmcp::model::Tool {
+    let mut tool = json!({
+        "name": COMMENT,
+        "inputSchema": {
+            "type": "object", "additionalProperties": false,
+            "required": ["page_id", "markdown"],
+            "properties": {"page_id": {"type": "string"}, "markdown": {"type": "string"}}
+        }
+    });
+    change(&mut tool);
+    serde_json::from_value(tool).unwrap()
+}
+
+fn comment_stays_on(change: impl FnOnce(&mut Value)) -> bool {
+    let saved = comment_tool(|_| {});
+    let shape = ticketd_core::connector_setup::ToolShape {
+        name: COMMENT.into(),
+        kind: Notion.kind(COMMENT),
+        input: Value::Object((*saved.input_schema).clone()),
+        output: None,
+    };
+    crate::reads::remote::verified_tool(&Notion, COMMENT, &shape, &[comment_tool(change)])
+}
+
+#[test]
+fn notions_page_tools_send_only_the_inputs_their_samples_carry() {
+    let union = |tool: &str| {
+        let mut keys: Vec<String> = Notion
+            .sent_requests(tool)
+            .unwrap()
+            .iter()
+            .flat_map(|request| request.keys().cloned())
+            .collect();
+        keys.sort();
+        keys.dedup();
+        keys
+    };
+    assert_eq!(union(SEARCH), ["query", "query_type"]);
+    assert_eq!(union(FETCH), ["id"]);
+    assert_eq!(union(COMMENTS), ["page_id"]);
+    assert_eq!(union(CREATE), ["creation_mode", "pages", "parent"]);
+    assert_eq!(
+        union(UPDATE),
+        [
+            "allow_deleting_content",
+            "command",
+            "content_updates",
+            "page_id"
+        ]
+    );
+    assert_eq!(union(COMMENT), ["markdown", "page_id"]);
+    // A database query takes the shape its live schema asks for, so it stays exact.
+    assert!(Notion.sent_requests(DATABASE).is_none());
+    assert!(Notion.sent_requests(Notion::ASYNC_TASK_TOOL).is_none());
+}
+
+#[test]
+fn a_reworded_notion_tool_stays_on_and_a_stricter_one_goes_off() {
+    assert!(comment_stays_on(|_| {}));
+    assert!(comment_stays_on(|tool| {
+        tool["description"] = json!("Adds a comment.");
+        tool["inputSchema"]["properties"]["markdown"]["description"] = json!("The text.");
+    }));
+    assert!(comment_stays_on(|tool| {
+        tool["inputSchema"]["properties"]["discussion_id"] = json!({"type": "string"});
+    }));
+    assert!(!comment_stays_on(|tool| {
+        tool["inputSchema"]["properties"]["markdown"]["maxLength"] = json!(10);
+    }));
+    assert!(!comment_stays_on(|tool| {
+        tool["inputSchema"]["properties"]["discussion_id"] = json!({"type": "string"});
+        tool["inputSchema"]["required"] = json!(["page_id", "markdown", "discussion_id"]);
+    }));
+}
