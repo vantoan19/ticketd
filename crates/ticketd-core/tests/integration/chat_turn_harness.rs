@@ -543,3 +543,152 @@ fn recent_service_activity_names_the_harness_that_asked() {
         .collect();
     assert_eq!(asked, ["claude-code", "codex"]);
 }
+
+fn with_named_codex() -> (Fixture, CodexAccount) {
+    let mut f = Fixture::new();
+    let account = CodexAccount {
+        id: Uuid::new_v4(),
+        name: "Synthetic work profile".into(),
+        recovery: None,
+    };
+    f.chat = f
+        .workspace
+        .create_chat_for_first_message(
+            "named-start",
+            NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: f.dir.path().to_string_lossy().into_owned(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+            ticketd_core::ChatStartPicks {
+                codex_account: Some(&account),
+                ..ticketd_core::ChatStartPicks::default()
+            },
+            "Start here.",
+            &[],
+        )
+        .unwrap()
+        .id;
+    (f, account)
+}
+
+fn switch_for_edit(f: &mut Fixture, harness: &str) {
+    use crate::chat_handover_continue::{acknowledged, claim_of};
+
+    let opening = format!("switch-to-{harness}");
+    let handover = f
+        .workspace
+        .begin_chat_handover(&ticketd_core::BeginHandover {
+            cancel_restart: None,
+            request_id: opening.clone(),
+            chat_id: f.chat.clone(),
+            to: ticketd_core::HandoverTo {
+                harness: Some(harness.into()),
+                ..ticketd_core::HandoverTo::default()
+            },
+            timing: ticketd_core::HandoverTiming::Now,
+        })
+        .unwrap();
+    f.workspace.record_chat_release(&handover.id).unwrap();
+    let database = Connection::open(path(f.dir.path())).unwrap();
+    let request = claim_of(
+        &mut f.workspace,
+        &database,
+        &handover.id,
+        &opening,
+        "Go on.",
+    );
+    let message = f
+        .workspace
+        .claim_chat_handover(&request)
+        .unwrap()
+        .message_id
+        .unwrap();
+    f.workspace
+        .record_chat_dispatch(
+            &f.chat,
+            &message,
+            &opening,
+            ticketd_core::ChatDispatch::Direct(ChatSubmissionIntent::NewTurn),
+            None,
+        )
+        .unwrap();
+    f.observe(vec![acknowledged(&opening)]);
+}
+
+#[test]
+fn editing_legacy_codex_turns_never_uses_a_later_system_login() {
+    let (mut f, account) = with_named_codex();
+    let first = f.exchange("first", "codex", "work-thread");
+    let second = f.exchange("second", "codex", "work-thread");
+
+    // This is how these Turns appear after upgrading from before Turns stored sessions.
+    Connection::open(path(f.dir.path()))
+        .unwrap()
+        .execute(
+            "UPDATE chat_turns SET native_session_id = NULL WHERE chat_id = ?1",
+            [&f.chat],
+        )
+        .unwrap();
+    let targets = |f: &Fixture| f.workspace.chat_branch_targets(&f.chat).unwrap();
+    let work = ChatBranchHome {
+        harness: "codex".into(),
+        codex_account: Some(account),
+    };
+    assert_eq!(
+        targets(&f).get(&first),
+        Some(&ChatBranchTarget::NewSession { on: work.clone() })
+    );
+    assert_eq!(
+        targets(&f).get(&second),
+        Some(&ChatBranchTarget::Fork {
+            session: "work-thread".into(),
+            up_to: "native-first".into(),
+            on: work.clone(),
+        })
+    );
+
+    switch_for_edit(&mut f, "claude-code");
+    switch_for_edit(&mut f, "codex");
+    f.exchange("system-first", "codex", "system-thread");
+    let system = f.exchange("system-second", "codex", "system-thread");
+    let targets = targets(&f);
+    assert!(
+        targets.get(&first).is_none()
+            || targets.get(&first) == Some(&ChatBranchTarget::NewSession { on: work })
+    );
+    assert!(!targets.contains_key(&second));
+    assert_eq!(
+        targets.get(&system),
+        Some(&ChatBranchTarget::Fork {
+            session: "system-thread".into(),
+            up_to: "native-system-first".into(),
+            on: on("codex"),
+        })
+    );
+}
+
+#[test]
+fn editing_a_codex_turn_with_a_reused_native_id_never_forks_under_the_other_account() {
+    let (mut f, account) = with_named_codex();
+    f.exchange("first", "codex", "reused-id");
+    let second = f.exchange("second", "codex", "reused-id");
+    switch_for_edit(&mut f, "claude-code");
+    switch_for_edit(&mut f, "codex");
+    f.exchange("system-first", "codex", "reused-id");
+    let targets = f.workspace.chat_branch_targets(&f.chat).unwrap();
+    assert!(
+        targets.get(&second).is_none()
+            || targets.get(&second)
+                == Some(&ChatBranchTarget::Fork {
+                    session: "reused-id".into(),
+                    up_to: "native-first".into(),
+                    on: ChatBranchHome {
+                        harness: "codex".into(),
+                        codex_account: Some(account),
+                    },
+                })
+    );
+}
