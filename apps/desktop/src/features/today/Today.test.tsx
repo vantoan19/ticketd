@@ -1545,6 +1545,7 @@ test("a design question is one row under What needs you, and opens its Design at
   expect(open).toHaveBeenCalledWith({
     id: "checkout",
     version: null,
+    expanded: true,
     entry: { kind: "screen", id: "pay", focus: true },
   });
 });
