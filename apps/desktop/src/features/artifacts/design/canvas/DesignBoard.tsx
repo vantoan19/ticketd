@@ -243,7 +243,7 @@ export function DesignBoard({
   const [entries, setEntries] = useState(false);
   // An imported canvas's missing files are said once the entries are.
   const [missingSaid, setMissingSaid] = useState(!design.missing?.length);
-  const lacking = !leftOut && !missingSaid;
+  const lacking = !leftOut && !missingSaid && !!design.missing?.length;
   /** What the camera frames the Design in: a notice takes the top of it. */
   const framed = useMemo(
     () => ({ ...size, noticed: leftOut || lacking }),
@@ -401,6 +401,19 @@ export function DesignBoard({
     },
     [version],
   );
+  // Said once, until closed.
+  const [warning, setWarning] = useState<{
+    words: string;
+    closed: boolean;
+  } | null>(null);
+  const warn = useCallback(
+    (words: string) =>
+      setWarning((now) =>
+        now?.words === words ? now : { words, closed: false },
+      ),
+    [setWarning],
+  );
+  const warned = !!warning && !warning.closed;
   const unpictured =
     !pictures || Object.values(arrived).includes("unsupported");
 
@@ -536,6 +549,7 @@ export function DesignBoard({
     pictures,
     slots,
     report: reportPicture,
+    warn,
     open: (id) => open(id),
     play: playable ? startPlay : undefined,
     move: arranging.move,
@@ -585,7 +599,9 @@ export function DesignBoard({
       slots,
       missing,
       report: reportPicture,
+      warn,
       words,
+      watch: camera.watch,
       open: (id) => latest.current.open(id),
       play: can.play ? (id) => latest.current.play?.(id) : undefined,
       move: can.move ? (id) => latest.current.move?.(id) : undefined,
@@ -602,10 +618,12 @@ export function DesignBoard({
       slots,
       missing,
       reportPicture,
+      warn,
       can.play,
       can.comment,
       can.move,
       words,
+      camera.watch,
     ],
   );
 
@@ -858,9 +876,16 @@ export function DesignBoard({
             onClose={() => setMissingSaid(true)}
           />
         )}
+        {warned && !leftOut && !lacking && !play && (
+          <CanvasNotice
+            sentence={warning.words}
+            onClose={() => setWarning({ ...warning, closed: true })}
+          />
+        )}
         {!leftOut &&
           !reserve &&
           !lacking &&
+          !warned &&
           !picture &&
           slow &&
           waiting &&
@@ -881,9 +906,8 @@ export function DesignBoard({
       {picking && (
         <p className="design-hint" role="status">
           {marks?.relocating
-            ? "Choose a new location"
-            : "Select a spot to comment"}{" "}
-          · Esc to cancel
+            ? "Select a spot on this version. Esc cancels."
+            : "Select a spot to comment · Esc to cancel"}
         </p>
       )}
       {arranging.menu}

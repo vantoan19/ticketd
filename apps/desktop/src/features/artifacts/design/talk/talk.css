@@ -1,18 +1,13 @@
 /* Discussion of a Design: a conversation, version by version. The column is the one
    Discussion has everywhere; these are its words. */
 
-.artifacts-page > .artifact-discussions.design-talk {
-  width: 380px;
-}
-.artifacts-page[data-discussion-covers] > .artifact-discussions.design-talk {
-  width: 100%;
-}
+/* Beside a Chat it is as wide as on the full page, and what lies under it gives way. */
 .artifact-tab[data-discussion-beside] > .artifact-tab-under {
-  margin-right: 380px;
+  margin-right: var(--discussion-width);
 }
 .artifact-tab[data-discussion-beside] > .artifact-discussions.design-talk {
   left: auto;
-  width: 380px;
+  width: var(--discussion-width);
   border-left: 1px solid var(--border);
 }
 
@@ -110,7 +105,7 @@
   flex: none;
   color: var(--muted-foreground);
 }
-button.talk-chapter:is(:hover, [aria-current]) {
+button.talk-chapter:is(:hover, [data-marked]) {
   background: var(--accent);
 }
 .talk-part {
@@ -329,6 +324,11 @@ button.talk-chapter:is(:hover, [aria-current]) {
   overflow-wrap: anywhere;
   scroll-margin: 56px 0 16px;
 }
+/* A long quoted part gives way inside the bubble instead of widening it. */
+.talk-pinned,
+.talk-pinned > span:last-child {
+  min-width: 0;
+}
 .talk-pinned:is(:hover, [aria-current]) {
   background: color-mix(in srgb, var(--foreground) 7%, transparent);
 }
@@ -352,6 +352,22 @@ button.talk-chapter:is(:hover, [aria-current]) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* A screen named in the words. */
+.talk-screen {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--link-foreground);
+  text-underline-offset: 2px;
+}
+.talk-move {
+  align-self: flex-start;
+  margin: 4px 0 2px 28px;
 }
 /* Resolve and Reopen stand beside the words, and show when you come to them. */
 .talk-pin-row > .talk-resolve {

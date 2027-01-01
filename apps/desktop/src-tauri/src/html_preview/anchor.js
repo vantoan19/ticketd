@@ -116,9 +116,13 @@ function previewAnchors(doc) {
     } catch {
       // A selector from another version of the report may not parse.
     }
-    if (named && (!quote || read(named).includes(quote))) return named;
+    // Spaces are not compared: parts on separate lines were once read together,
+    // and a text selection still reads them so.
+    const bare = (text) => text.replace(/\s+/g, "");
+    const holds = (element) => bare(read(element)).includes(bare(quote));
+    if (named && (!quote || holds(named))) return named;
     if (!quote) return null;
-    const holders = blocks().filter((block) => read(block).includes(quote));
+    const holders = blocks().filter(holds);
     const inner = holders.filter(
       (block) =>
         !holders.some((other) => other !== block && block.contains(other)),

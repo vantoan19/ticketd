@@ -176,13 +176,16 @@ pub struct DesignScreenFile {
 pub struct DesignComment {
     /// The comment's discussion.
     pub id: String,
+    /// The number the person sees it by; none for one without a pin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
     pub words: String,
     pub screen: Option<String>,
     /// The part of the screen it points at, in that part's own words.
     pub part: Option<String>,
-    /// Where on the screen it points: x, y, width and height.
+    /// Where on the screen it points, in pixels of the screen or as a share of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub place: Option<[u32; 4]>,
+    pub place: Option<String>,
     /// What was said in the comment after its first words, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub earlier: Vec<String>,
@@ -780,10 +783,10 @@ impl Workspace {
         // other reads what there is and changes nothing about it.
         let permitted = matches!(may, Ok(MaySave::Save(_)));
         let onlooker = matches!(may, Err(Refused::Run | Refused::Adviser | Refused::Trashed));
-        let known = if onlooker {
-            None
-        } else {
-            self.working_attempt(artifact_id, &caller.chat_id, asked_base.as_deref())?
+        let known = match asked_base.as_deref() {
+            _ if onlooker => None,
+            Some(base) => self.working_attempt(artifact_id, &caller.chat_id, Some(base))?,
+            None => self.read_attempt(artifact_id, &caller.chat_id, scratchpad)?,
         };
         let attempt = match known {
             Some(attempt) if permitted && attempt.state != ArtifactAttemptState::Writing => {
@@ -836,8 +839,13 @@ impl Workspace {
                 )
             }
             None => {
+                let left = self.left_with_the_person(artifact_id, scratchpad)?;
                 let (folder, note) =
                     self.view_design_copy(artifact_id, &artifact.version, scratchpad)?;
+                let note = left
+                    .into_iter()
+                    .chain(note)
+                    .reduce(|all, next| all + " " + &next);
                 let design = self.base_design(Some(&artifact.version))?;
                 (
                     None,
@@ -850,18 +858,20 @@ impl Workspace {
             }
         };
         let mut asked = Vec::new();
+        let numbers = crate::design_waiting::numbers(&self.connection, artifact_id)?;
         for &at in mine {
             match &requests[at] {
                 Asking::Request(request) => asked.push(self.design_comment(
                     request.asked.discussion_id(),
                     request.question.clone(),
                     &design,
+                    &numbers,
                 )?),
                 Asking::Send(sent) => {
                     for (comment, words) in sent.comments(&self.connection)? {
                         let id = &comment.discussion_id;
                         if crate::discussions::exists(&self.connection, id)? {
-                            asked.push(self.design_comment(id, words, &design)?);
+                            asked.push(self.design_comment(id, words, &design, &numbers)?);
                         }
                     }
                 }
@@ -925,6 +935,7 @@ impl Workspace {
         id: &str,
         words: String,
         design: &ArtifactDesign,
+        numbers: &HashMap<String, u32>,
     ) -> Result<DesignComment, Error> {
         let thread = self.discussion(id, 20, 0)?;
         let pinned = thread.discussion.file.map(|file| file.pinned);
@@ -947,11 +958,18 @@ impl Workspace {
                     width,
                     height,
                     ..
-                } => (
-                    Some(screen),
-                    Some(if words.is_empty() { title } else { words }),
-                    Some([x, y, width, height]),
-                ),
+                } => {
+                    let place = crate::design_messages::area(
+                        &design.screens,
+                        &screen,
+                        [x, y, width, height],
+                    );
+                    (
+                        Some(screen),
+                        Some(if words.is_empty() { title } else { words }),
+                        Some(place),
+                    )
+                }
                 FileLocator::HtmlPassage { page, quote, .. } => (on_page(&page), Some(quote), None),
                 _ => (
                     pinned.artifact.and_then(|spot| on_page(&spot.member)),
@@ -962,6 +980,7 @@ impl Workspace {
         };
         Ok(DesignComment {
             id: id.to_owned(),
+            number: numbers.get(id).copied(),
             words,
             screen,
             part,

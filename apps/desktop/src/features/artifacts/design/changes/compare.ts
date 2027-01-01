@@ -65,16 +65,41 @@ export function framed(
   };
 }
 
+const nameOf = (part: HtmlPreviewElement) => part.name ?? part.words;
+
+/** The sort of part a name says it is, as the page's script words it. */
+const kindOf = (name: string) =>
+  /^(Button|Field|Option|Picture|Box)$| (button|field|option|link|card)$|^Title “|^“/.exec(
+    name,
+  )?.[0] ?? "";
+
+/** Whether only the address says that `part` is the one the pin was made on. */
+export const reworded = (place: DesignPlace, part: HtmlPreviewElement) =>
+  nameOf(part) !== place.words;
+
 /**
- * The one part on this page that a pin's address and words fit, or none when there
- * is no such part or more than one.
+ * Where a pin's part is on this page: the only part of its kind with its words, else
+ * the part of its kind at its address while no other has those words. Else none.
+ * `was` is the page the pin was made on: words that stood there belong to their own
+ * part, so a neighbour that moved up does not take the pin.
  */
-export function partFor(place: DesignPlace, parts: HtmlPreviewElement[]) {
+export function partFor(
+  place: DesignPlace,
+  parts: HtmlPreviewElement[],
+  was: HtmlPreviewElement[] = [],
+) {
   if (!place.selector || !place.words) return null;
   const named = parts.filter(
-    (part) => (part.name ?? part.words) === place.words,
+    (part) => nameOf(part) === place.words && part.control === place.control,
   );
-  const there = named.find((part) => part.selector === place.selector);
-  if (there) return there;
-  return named.length === 1 ? named[0]! : null;
+  if (named.length === 1) return named[0]!;
+  const there = parts.find((part) => part.selector === place.selector);
+  if (!there || there.control !== place.control) return null;
+  if (kindOf(nameOf(there)) !== kindOf(place.words)) return null;
+  if (!reworded(place, there)) return there;
+  // Several with the same words: only the one at the address can be told apart.
+  const taken = was.some(
+    (part) => nameOf(part) === nameOf(there) && part.control === there.control,
+  );
+  return named.length || taken ? null : there;
 }

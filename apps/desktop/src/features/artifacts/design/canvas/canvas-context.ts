@@ -5,6 +5,7 @@ import type { Target } from "../CommentSurface";
 import type { WordsBoard } from "../hand/ScreenWords";
 import type { Destination } from "../design-model";
 import type { PlacedScreen } from "./arrange";
+import type { Watcher } from "./use-camera";
 import type { PictureSource } from "./use-screen-picture";
 
 /** Named places for later parts of the canvas. */
@@ -39,7 +40,11 @@ export type CanvasActions = {
   /** What screens of an imported canvas lack, by the screen's ID. */
   missing?: ReadonlyMap<string, DesignMissing> | undefined;
   report: (id: string, picture: PictureReport) => void;
+  /** Says why pictures are not written to disk. */
+  warn?: ((warning: string) => void) | undefined;
   open: (id: string) => void;
+  /** Told of every move of the view and of its coming to rest. */
+  watch?: ((watcher: Watcher) => () => void) | undefined;
   play?: ((id: string) => void) | undefined;
   /** Writing words on a live screen; absent where nothing is edited by hand. */
   words?: WordsBoard | undefined;

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
+import { Tooltip } from "@/components/ui/tooltip";
 import type { ComposerDraft } from "@/features/chats/drafts";
 import { designHand } from "@/lib/api/design-hand";
 import { designWaiting, type DesignWaiting } from "@/lib/api/design-waiting";
@@ -10,10 +11,12 @@ import { useWorkspaceChange } from "@/lib/workspace-change";
 import "@/features/chats/shared-notes.css";
 import { ChatQuestionCard } from "../questions/ChatQuestionCard";
 import { spokenQuestion, useDesignQuestions } from "../questions/use-questions";
+import { useLeaves } from "./use-leaves";
 import { BesideChatContext, takeWithWords, type BesideDesign } from "./beside";
+import { keepFocusInField } from "./focus";
 import { sendingWords } from "./part";
 import { savesFirst } from "./saves-first";
-import { toSend, useSend } from "./use-send";
+import { heldBeside, toCarry, useSend, whatWaits } from "./use-send";
 import { useWaiting } from "./use-waiting";
 
 /** The edits by hand a Send would save first. */
@@ -37,7 +40,9 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
   const { waiting, reload } = useWaiting(design.artifactId);
   const send = useSend(design.artifactId, design.versionId);
   const [removed, setRemoved] = useState<DesignWaiting | null>(null);
-  const count = toSend(waiting).length;
+  const hold = useLeaves(removed, () => setRemoved(null));
+  const held = heldBeside(waiting, send.held);
+  const count = toCarry(waiting, send.held).length;
   // What this Chat asked about the Design beside it.
   const question = spokenQuestion(
     useDesignQuestions(design.artifactId),
@@ -67,11 +72,9 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
     reload();
   };
   const sendAll = async (words?: string) => {
-    const now = await designWaiting.list(design.artifactId);
-    const sent = await send.send(
-      toSend(now).map((each) => each.discussion_id),
-      words,
-    );
+    const now = await whatWaits(design.artifactId);
+    if (!now) return false;
+    const sent = await send.send(toCarry(now, send.held), words);
     reload();
     return sent;
   };
@@ -86,19 +89,26 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
   const takes = (count > 0 || !!asked) && !!send.chosen;
   useEffect(() => {
     if (!takes) return;
-    return takeWithWords(box, async (words) => {
-      if (!(await taker.current(words))) throw new Error("not sent");
-    });
-  }, [box, takes]);
+    return takeWithWords(
+      box,
+      async (words) => {
+        if (!(await taker.current(words))) throw new Error("not sent");
+      },
+      count > 0,
+    );
+  }, [box, takes, count]);
 
   const card = asked && (
     <ChatQuestionCard
       question={asked}
       disabled={send.busy}
-      onAnswer={(words) => void answer(words)}
+      onAnswer={(words) => {
+        keepFocusInField();
+        void answer(words);
+      }}
     />
   );
-  if (!waiting.length && !removed)
+  if (!waiting.length && !held.length && !removed)
     return (
       <>
         {card}
@@ -112,71 +122,69 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
   return (
     <>
       {card}
-      <div
-        className="chat-notes-tray"
-        role="group"
-        aria-label={`Comments on ${design.title}`}
-      >
-        {waiting.map((each) => (
-          <div key={each.discussion_id} className="chat-notes-row">
-            <span className="chat-note-pin">
-              <DesktopIcon name="MessageSquare" size={14} />
-            </span>
-            <span className="chat-notes-text">
-              {each.locator.kind === "design" && `${each.locator.words}: `}
-              {each.words}
-              {each.note && " · note"}
-            </span>
-            {!each.sending && (
-              <IconButton
+      <Tooltip content={savesFirst(unsaved, send.requests)}>
+        <div
+          className="chat-notes-tray"
+          role="group"
+          aria-label={`Comments on ${design.title}`}
+        >
+          {waiting.map((each) => (
+            <div key={each.discussion_id} className="chat-notes-row">
+              <span className="chat-note-pin" data-color="purple">
+                <DesktopIcon name="MessageSquare" size={14} />
+              </span>
+              <span className="chat-notes-text">
+                {each.words}{" "}
+                <span className="design-tray-part">
+                  {each.locator.kind === "design" && each.locator.words}
+                  {each.note && " · note"}
+                </span>
+              </span>
+              {!each.sending && (
+                <IconButton
+                  type="button"
+                  size="icon-row-action"
+                  label="Delete comment"
+                  onClick={() => void remove(each.discussion_id)}
+                >
+                  <DesktopIcon name="X" />
+                </IconButton>
+              )}
+            </div>
+          ))}
+          {held.map((each) => (
+            <div key={`held-${each.discussion_id}`} className="chat-notes-row">
+              <span className="chat-note-pin" data-color="purple">
+                <DesktopIcon name="MessageSquare" size={14} />
+              </span>
+              <span className="chat-notes-text">{each.words}</span>
+            </div>
+          ))}
+          {removed && (
+            <p role="status" className="chat-notes-row" {...hold}>
+              Deleted a comment.
+              <Button
                 type="button"
-                size="icon-row-action"
-                label="Delete comment"
-                onClick={() => void remove(each.discussion_id)}
+                variant="ghost"
+                size="control"
+                onClick={() => void undo()}
               >
-                <DesktopIcon name="X" />
-              </IconButton>
-            )}
-          </div>
-        ))}
-        {removed && (
-          <p role="status" className="chat-notes-row">
-            Deleted a comment.
-            <Button
-              type="button"
-              variant="ghost"
-              size="control"
-              onClick={() => void undo()}
-            >
-              Undo
-            </Button>
-          </p>
-        )}
-        {waiting.some((each) => each.sending) && (
-          <p role="status" className="chat-notes-row">
-            {sendingWords(waiting.find((each) => each.sending)!.sending!)}
-          </p>
-        )}
-        {send.failed && (
-          <p role="alert" className="chat-notes-row">
-            Not sent. {send.why} Your comments still wait.
-          </p>
-        )}
-        {count > 0 && (
-          <div className="chat-notes-row">
-            <span className="chat-notes-text">Comments on {design.title}</span>
-            <Button
-              type="button"
-              size="control"
-              disabled={!send.chosen || send.busy}
-              title={savesFirst(unsaved, send.requests)}
-              onClick={() => void sendAll()}
-            >
-              {count > 1 ? `Send ${count} comments` : "Send comment"}
-            </Button>
-          </div>
-        )}
-      </div>
+                Undo
+              </Button>
+            </p>
+          )}
+          {waiting.some((each) => each.sending) && (
+            <p role="status" className="chat-notes-row">
+              {sendingWords(waiting.find((each) => each.sending)!.sending!)}
+            </p>
+          )}
+          {send.failed && (
+            <p role="alert" className="chat-notes-row">
+              Not sent. {send.why} Your comments still wait.
+            </p>
+          )}
+        </div>
+      </Tooltip>
     </>
   );
 }

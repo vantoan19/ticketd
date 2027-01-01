@@ -156,7 +156,9 @@ export function AttemptStage({
           view={view}
           onLater={() => setLater(true)}
           onSaved={actions.onSaved}
-        />
+        >
+          {children}
+        </NewerDesign>
       ) : design ? (
         <Places
           key={attempt.id}

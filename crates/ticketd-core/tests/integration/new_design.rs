@@ -25,6 +25,15 @@ pub(super) struct Start {
     turns: u32,
 }
 
+fn start_named(title: &str) -> Start {
+    let mut start = start();
+    start
+        .workspace
+        .set_chat_title(&start.chat, Some(title))
+        .unwrap();
+    start
+}
+
 /// A Chat about a ticket, opened by New Design, with nothing said yet.
 pub(super) fn start() -> Start {
     let dir = tempfile::tempdir().unwrap();
@@ -236,6 +245,21 @@ fn the_first_save_makes_the_design_with_the_records_of_the_chat() {
 }
 
 #[test]
+fn a_chat_started_with_new_design_takes_its_name() {
+    let mut start = start();
+    let turn = start.says("I want people to buy gift cards");
+    start.open_new(&turn).unwrap();
+    let title = |start: &Start| start.workspace.chat(&start.chat).unwrap().title;
+    assert_eq!(title(&start).as_deref(), Some("Gift cards"));
+
+    // A title the person gave stays.
+    let mut start = start_named("Presents");
+    let turn = start.says("I want people to buy gift cards");
+    start.open_new(&turn).unwrap();
+    assert_eq!(title(&start).as_deref(), Some("Presents"));
+}
+
+#[test]
 fn closing_before_the_first_screen_leaves_nothing() {
     let mut start = start();
     let turn = start.says("A gift card");
@@ -297,4 +321,29 @@ fn only_a_chat_that_started_new_design_can_make_one() {
 
     assert!(refused.contains("New Design"), "{refused}");
     assert_eq!(start.library(), (0, 0));
+}
+
+#[test]
+fn pages_written_before_a_turn_ends_are_there_for_the_next_one() {
+    let mut start = start();
+    let turn = start.says("A gift card");
+    let opened = start.open_new(&turn).unwrap();
+    // The page is not listed yet.
+    fs::write(opened.folder.join("card.html"), "<p>half</p>").unwrap();
+
+    start.ends(&turn);
+
+    assert_eq!(start.library(), (0, 0));
+    assert!(
+        start
+            .workspace
+            .design_copies_hold_unsaved_work(&start.scratchpad)
+    );
+    let turn = start.says("Go on");
+    let again = start.open_new(&turn).unwrap();
+    assert_eq!(again.artifact_id, opened.artifact_id);
+    assert_eq!(
+        fs::read_to_string(again.folder.join("card.html")).unwrap(),
+        "<p>half</p>"
+    );
 }

@@ -2,17 +2,23 @@
 import { memo, useRef, useContext, useEffect, useState } from "react";
 import { useBackLayer } from "@/lib/back-layers";
 import { designWaiting } from "@/lib/api/design-waiting";
+import type { CommentState } from "../../discussion/design-states";
 import type { PlacedScreen } from "../canvas/arrange";
 import { CanvasContext } from "../canvas/canvas-context";
 import { CommentBox } from "./CommentBox";
 import { CommentsContext, type CanvasComments, type OpenBox } from "./context";
 import { PartOutline } from "./PartOutline";
+import { registerBox } from "./open-boxes";
 import { boxOf, nameSide, resizable, union } from "./part";
 import { useDraft } from "./use-draft";
 import { useSeat } from "./use-seat";
 import { toSend } from "./use-send";
 import { ThreadBox } from "./ThreadBox";
 import { travel } from "./travel";
+
+/** What to say over a comment; the version on screen goes without saying. */
+const said = (state: CommentState | undefined, versionId: string) =>
+  state && state.answeredIn !== versionId ? state.words : null;
 
 function Box({
   comments,
@@ -24,8 +30,25 @@ function Box({
   screen: PlacedScreen;
 }) {
   const draft = useDraft(open.start, comments.reload);
-  const { close, send } = comments;
+  const { close, send, artifactId } = comments;
   useBackLayer(true, close);
+  const handle = useRef(draft);
+  useEffect(() => {
+    handle.current = draft;
+  });
+  const thread = open.thread;
+  useEffect(
+    () =>
+      registerBox({
+        artifactId,
+        keep: () => handle.current.keep(),
+        left: (ids) => {
+          const id = thread ?? handle.current.keptId();
+          if (id && ids.includes(id)) void handle.current.close().then(close);
+        },
+      }),
+    [artifactId, thread, close],
+  );
   // A box opened from the line takes the canvas to its screen.
   const goTo = useRef(useContext(CanvasContext)?.open);
   const target = open.travel ? open.destination.id : null;
@@ -114,7 +137,7 @@ function Box({
       waiting={others}
       replying={!!held}
       sending={held?.sending ?? null}
-      state={comments.states?.get(open.thread)?.words ?? null}
+      state={said(comments.states?.get(open.thread), comments.versionId)}
       old={comments.old}
       onAdd={() => void add()}
       onSend={() => void sendNow()}

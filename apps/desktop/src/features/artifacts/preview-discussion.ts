@@ -22,17 +22,22 @@ export type PlaceMark = {
   waits?: boolean;
   /** An Agent answered there and you have not read it. */
   fresh?: boolean;
+  /** A turn works on a comment there now. */
+  working?: boolean;
   /** An Agent asks there; its mark stands in place of the number. */
   asker?: string;
   /** Each comment there, for a list when there are several. */
-  items?: { id: string; words: string }[];
+  items?: { id: string; words: string; number?: number }[];
 };
 
 /** An open comment made on an earlier version of the member on screen. */
 export type OlderPin = PlaceMark & {
+  /** The version it was made on. */
+  versionId: string;
   versionNumber: number;
   /** The comments there. */
   ids: string[];
+  items: { id: string; words: string }[];
 };
 
 /** Comments on exact places, for a Design, a deck or a workbook. */
@@ -82,7 +87,18 @@ export type PreviewDiscussion = {
   /** Where the canvas's field stands while a Design's conversation is open. */
   fieldPlace?: HTMLElement | null;
   /** A comment the conversation asks the canvas to open; `n` tells asks apart. */
-  ask?: { id: string; n: number } | null;
+  ask?: {
+    id: string;
+    n: number;
+    /** The version to open it on, and where it was made. */
+    at?: { on: string; versionId: string; locator: FileLocator };
+  } | null;
+  /** Told that its part is not on that version. */
+  onMissing?: (n: number) => void;
+  /** Shows a comment on the version it was made on, open at its pin. */
+  showOriginal?: (discussionId: string) => void;
+  /** Moves a comment by hand to a part of the newest version. */
+  moveTo?: { number: number; run: (discussionId: string) => void } | undefined;
   /** Told that it is open. */
   onAsked?: () => void;
   /** Told which comment the canvas has open. */

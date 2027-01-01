@@ -2,6 +2,7 @@
  * Comments on the canvas of one Design: the box beside a part, the pins of those that
  * wait, and what the field sends.
  */
+import type { FileLocator } from "@/lib/api/discussions";
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import { designWaiting, type DesignWaiting } from "@/lib/api/design-waiting";
@@ -15,7 +16,7 @@ import {
   useDesignRequests,
 } from "../../discussion/design-states";
 import type { PinItem } from "./pins";
-import { toSend, useSend } from "./use-send";
+import { heldBeside, leaving, toCarry, useSend, whatWaits } from "./use-send";
 import { takePictures } from "./pictures";
 import { useDesignQuestions } from "../questions/use-questions";
 import type { DesignQuestion } from "@/lib/api/design-questions";
@@ -27,19 +28,36 @@ function pinsWith(
   waiting: DesignWaiting[],
   current: string | null,
   writing: DesignPlace | null,
+  numbers: ReadonlyMap<string, number>,
+  /** Comments that came back into the field. */
+  held: ReadonlySet<string>,
 ): PlaceMark[] {
   const pins = new Map<string, PlaceMark>();
   for (const pin of shared) {
     const key = isDesignPlace(pin.locator) ? partKey(pin.locator) : pin.id;
-    pins.set(key, {
-      ...pin,
-      current:
-        pin.current ||
-        pin.id === current ||
-        !!pin.items?.some((item) => item.id === current),
-    });
+    // Threads of two versions can stand on one part: one pin that counts both.
+    const there = pins.get(key);
+    const also =
+      pin.current ||
+      pin.id === current ||
+      !!pin.items?.some((item) => item.id === current);
+    pins.set(
+      key,
+      there
+        ? {
+            ...there,
+            count: there.count + pin.count,
+            items: [...(there.items ?? []), ...(pin.items ?? [])],
+            current: there.current || also,
+          }
+        : { ...pin, current: also },
+    );
   }
-  let number = Math.max(0, ...shared.map((pin) => pin.number));
+  // For what is not numbered yet: the next one.
+  let last = Math.max(
+    0,
+    ...(numbers.size ? numbers.values() : shared.map((pin) => pin.number)),
+  );
   for (const each of waiting) {
     if (!isDesignPlace(each.locator) || each.gone) continue;
     // A reply belongs to the pin of its thread, which now waits.
@@ -56,7 +74,7 @@ function pinsWith(
     pins.set(key, {
       // A shared pin still leads to its Discussion.
       id: there ? there.id : each.discussion_id,
-      number: there?.number ?? ++number,
+      number: there?.number ?? numbers.get(item.id) ?? ++last,
       locator: each.locator,
       count: (there?.count ?? 0) + 1,
       current: !!there?.current || each.discussion_id === current,
@@ -74,7 +92,7 @@ function pinsWith(
         ? { ...there, current: true }
         : {
             id: "next",
-            number: number + 1,
+            number: last + 1,
             locator: writing,
             // Not a comment yet, so no screen counts it.
             count: 0,
@@ -82,30 +100,36 @@ function pinsWith(
           },
     );
   }
-  return [...pins.values()];
+  return [...pins.values()].map((pin) => {
+    const items = pin.items?.map((item) => {
+      const number = numbers.get(item.id);
+      return number ? { ...item, number } : item;
+    });
+    // A pin of several comments is named by its first.
+    const first = Math.min(
+      ...(items ?? []).flatMap((item) => item.number ?? []),
+    );
+    // What came back waits again, until the next Send takes it.
+    const back = !!items?.length && items.every((item) => held.has(item.id));
+    return {
+      ...pin,
+      ...(back && { waits: true }),
+      ...(items && { items }),
+      number: Number.isFinite(first) ? first : pin.number,
+    };
+  });
 }
 
-/**
- * A pin that holds only a question carries its asker's mark. It takes no number,
- * so yours count on without a gap.
- */
+/** A pin that holds only a question carries its asker's mark, also once answered. */
 function askedPins(pins: PlaceMark[], questions: DesignQuestion[]) {
-  const asked = (pin: PlaceMark) =>
-    (pin.items?.length ?? 0) <= 1 && !pin.waits
-      ? questions.find(
-          (each) =>
-            each.open && each.discussion_id === (pin.items?.[0]?.id ?? pin.id),
-        )
-      : undefined;
-  const theirs = pins.filter(asked).map((pin) => pin.number);
   return pins.map((pin) => {
-    const question = asked(pin);
-    return question
-      ? { ...pin, asker: question.asked_by }
-      : {
-          ...pin,
-          number: pin.number - theirs.filter((n) => n < pin.number).length,
-        };
+    const question =
+      (pin.items?.length ?? 0) <= 1
+        ? questions.find(
+            (each) => each.discussion_id === (pin.items?.[0]?.id ?? pin.id),
+          )
+        : undefined;
+    return question ? { ...pin, asker: question.asked_by } : pin;
   });
 }
 
@@ -163,8 +187,10 @@ export function useCanvasComments({
   design,
   marks,
   old,
+  name,
 }: {
   artifactId: string;
+  name?: string | undefined;
   versionId: string;
   member: string | undefined;
   design: ArtifactDesign | null;
@@ -174,8 +200,8 @@ export function useCanvasComments({
 }): { context: CanvasComments; marks: PlaceMarks | undefined } {
   // Read only where comments are, and only for a Design that has a canvas.
   const read = marks && design ? artifactId : null;
-  const { waiting, reload } = useWaiting(read);
-  const send = useSend(read, versionId);
+  const { waiting, numbers, reload } = useWaiting(read);
+  const send = useSend(read, versionId, name);
   const questions = useDesignQuestions(read);
   const [open, setOpen] = useState<OpenBox | null>(null);
   const [removed, setRemoved] = useState<DesignWaiting | null>(null);
@@ -229,13 +255,13 @@ export function useCanvasComments({
   );
   const close = useCallback(() => setOpen(null), []);
   const unlist = useCallback(() => setListing(null), []);
-  const openPin = (id: string, travel?: boolean) => {
+  const openPin = (id: string, travel?: boolean, at?: FileLocator) => {
     const mine = waiting.find((each) => each.discussion_id === id);
     if (mine && !mine.reply) return show(mine);
     const pin = marks?.pins.find(
       (each) => each.id === id || each.items?.some((item) => item.id === id),
     );
-    const locator = mine?.locator ?? pin?.locator;
+    const locator = at ?? mine?.locator ?? pin?.locator;
     if (!locator || !isDesignPlace(locator)) return false;
     const opened = openAt(
       locator,
@@ -310,11 +336,12 @@ export function useCanvasComments({
   };
   // Read afresh: what was typed a moment ago goes along.
   const sendAll = async (words?: string) => {
-    const now = await designWaiting.list(artifactId);
+    const now = await whatWaits(artifactId);
+    if (!now) return false;
     const pictures = takePictures(artifactId);
     if (!pictures) return false;
     const sent = await send.send(
-      toSend(now).map((each) => each.discussion_id),
+      toCarry(now, send.held),
       words,
       undefined,
       undefined,
@@ -339,21 +366,54 @@ export function useCanvasComments({
             partKey(each.locator) === partKey(open.place),
         )?.discussion_id ??
       null);
+  // A sent comment stops waiting before its Discussion is listed: it stands until then.
+  const [stood, setStood] = useState<DesignWaiting[]>([]);
+  // On a newer version it is listed with the older ones.
+  const listed = new Set(
+    [...(marks?.pins ?? []), ...(marks?.older ?? [])].flatMap((pin) => [
+      pin.id,
+      ...(pin.items ?? []).map((item) => item.id),
+    ]),
+  );
+  const onPins = [
+    ...waiting,
+    ...stood.filter(
+      (each) =>
+        leaving.has(each.discussion_id) &&
+        !waiting.some((one) => one.discussion_id === each.discussion_id),
+    ),
+  ].filter((each) => each.reply || !listed.has(each.discussion_id));
+  // A reply's pin is its thread's, which is listed already.
+  const kept = onPins.filter((each) => !each.reply);
+  if (
+    kept.length !== stood.length ||
+    kept.some((each, index) => each !== stood[index])
+  )
+    setStood(kept);
   const merged: PlaceMarks | undefined = marks && {
     ...marks,
     // An earlier version takes no words, so nothing waits on it.
     pins: askedPins(
       pinsWith(
         marks.pins,
-        old ? [] : waiting,
+        old ? [] : onPins,
         current,
         open && !current ? open.place : null,
+        numbers,
+        new Set(send.held.map((each) => each.discussion_id)),
       ),
       questions,
-    ).map((pin) => ({
-      ...pin,
-      fresh: !!pin.items?.some((item) => fresh.isFresh(item.id)),
-    })),
+    ).map((pin) => {
+      const working = !!pin.items?.some(
+        (item) => fresh.states?.get(item.id)?.working,
+      );
+      return {
+        ...pin,
+        working,
+        // A reply shows as unread with the version, or when the turn is over.
+        fresh: !working && !!pin.items?.some((item) => fresh.isFresh(item.id)),
+      };
+    }),
     open: openPin,
     pick: (locator) => {
       if (marks.relocating || !member || !isDesignPlace(locator))
@@ -385,14 +445,17 @@ export function useCanvasComments({
 
   const context: CanvasComments = {
     artifactId,
+    versionId,
     design,
     writable: !!marks && !old,
     waiting,
+    held: heldBeside(waiting, send.held),
     open,
     send,
     questions,
     answer: (question, words) => send.send([], words, undefined, question),
     removed,
+    forget: () => setRemoved(null),
     reload,
     openPin,
     listing,

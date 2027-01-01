@@ -8,10 +8,11 @@ import {
   designRequests,
   type Answerer,
   type DesignAnswerers,
+  type DesignHeldComment,
   type DesignLooking,
 } from "@/lib/api/design-requests";
 import { describeFailure } from "@/lib/api/describe-failure";
-import type { DesignWaiting } from "@/lib/api/design-waiting";
+import { designWaiting, type DesignWaiting } from "@/lib/api/design-waiting";
 import {
   designQuestions,
   type DesignQuestion,
@@ -22,10 +23,37 @@ import type { ChatAttachmentInput } from "@/features/chats/composer-attachments"
 import { WorkContext, type WorkJob } from "../work/context";
 import { busy as atWork, phaseOf, shownJob } from "../work/phase";
 import { BesideChatContext } from "./beside";
+import { keepOpenBoxes, leftWith } from "./open-boxes";
 
 /** What a Send takes: not notes, and nothing gone or already on its way. */
 export const toSend = (waiting: DesignWaiting[]) =>
   waiting.filter((each) => !each.note && !each.gone && !each.sending);
+
+const NONE: DesignHeldComment[] = [];
+
+/** The held comments that do not wait themselves. A note on one says nothing to an Agent. */
+export const heldBeside = (
+  waiting: DesignWaiting[],
+  held: DesignHeldComment[],
+) =>
+  held.filter(
+    (each) =>
+      !waiting.some(
+        (one) => one.discussion_id === each.discussion_id && !one.note,
+      ),
+  );
+
+/** Every comment the next Send takes along. */
+export const toCarry = (waiting: DesignWaiting[], held: DesignHeldComment[]) =>
+  [...toSend(waiting), ...heldBeside(waiting, held)].map(
+    (each) => each.discussion_id,
+  );
+
+/** What waits now, with what was typed a moment ago; none where that was not kept. */
+export const whatWaits = async (artifactId: string) =>
+  (await keepOpenBoxes(artifactId))
+    ? await designWaiting.list(artifactId)
+    : null;
 
 const CHAT = "chat:";
 const key = (artifactId: string) => `ticketd.design-who.${artifactId}`;
@@ -73,6 +101,9 @@ const closed = (question: DesignQuestion) =>
     () => false,
   );
 
+/** The comments a Send from this window carries or carried. */
+export const leaving = new Set<string>();
+
 /** How a chosen row is written into a Send: a Chat as it is, else a new one. */
 export function addressed(value: string, continues: string | null) {
   const [kind, id] = value.split(/:(.*)/s) as [string, string];
@@ -109,16 +140,21 @@ function workingRow(job: WorkJob, list: Answerer[]): Answerer {
 function usual(found: DesignAnswerers): Answerer | null {
   if (found.default)
     return found.list.find((row) => row.value === found.default) ?? null;
-  // The person chooses where the Chat that made it cannot be asked.
-  if (found.away) return null;
   const usable = found.list.filter((row) => row.kind === "harness" && !row.off);
   const last = rememberedHarness();
   return usable.find((row) => row.harness === last) ?? usable[0] ?? null;
 }
 
-export function useSend(artifactId: string | null, versionId: string) {
+export function useSend(
+  artifactId: string | null,
+  versionId: string,
+  /** The Design's name. */
+  name?: string,
+) {
+  // The field's list and a box's list open apart, never together.
   const [menu, setMenu] = useState(false);
-  const found = useAnswerers(artifactId, menu);
+  const [boxMenu, setBoxMenu] = useState(false);
+  const found = useAnswerers(artifactId, menu || boxMenu);
   const { found: sent } = useDesignRequests(artifactId, !!artifactId);
   const [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -128,11 +164,17 @@ export function useSend(artifactId: string | null, versionId: string) {
   const beside = useContext(BesideChatContext)?.chatId;
   const list = found?.list ?? [];
   const stored = kept(artifactId);
+  /** The new Chat a Send made, until the list of who answers holds it. */
+  const [made, setMade] = useState<Answerer | null>(null);
   // A choice made just now holds even when it is gone: nothing goes elsewhere unsaid.
+  // A Chat kept from before that is gone with the Design's own is not held to.
+  const remembered = list.find(
+    (each) => each.value === stored && !(found?.away && each.off),
+  );
   const asked = picked
-    ? (list.find((each) => each.value === picked) ?? null)
-    : (list.find((each) => each.value === stored) ??
-      (found ? usual(found) : null));
+    ? (list.find((each) => each.value === picked) ??
+      (made?.value === picked ? made : null))
+    : (remembered ?? (found ? usual(found) : null));
   // While an Agent works it cannot change hands: what is sent waits for that Chat.
   const jobs = useContext(WorkContext)?.jobs ?? [];
   const working = shownJob(
@@ -188,6 +230,7 @@ export function useSend(artifactId: string | null, versionId: string) {
       request.current = { key: same, files, id: crypto.randomUUID() };
     sending.current = true;
     setBusy(true);
+    for (const id of ids) leaving.add(id);
     try {
       const done = await designRequests.send({
         request_id: request.current!.id,
@@ -202,8 +245,12 @@ export function useSend(artifactId: string | null, versionId: string) {
       });
       request.current = null;
       setWhy(null);
+      leftWith(artifactId, ids);
       // The new Chat answers from now on, not one more new one.
-      if (!beside && !to.startsWith(CHAT)) choose(CHAT + done.chat_id);
+      if (!beside && !to.startsWith(CHAT)) {
+        if (row) setMade({ ...row, value: CHAT + done.chat_id, kind: "chat" });
+        choose(CHAT + done.chat_id);
+      }
       return true;
     } catch (error) {
       // Answered elsewhere meanwhile: these words are kept under the question.
@@ -214,6 +261,7 @@ export function useSend(artifactId: string | null, versionId: string) {
         return true;
       }
       setWhy(describeFailure(error, "send this", { readable: true }).sentence);
+      for (const id of ids) leaving.delete(id);
       return false;
     } finally {
       sending.current = false;
@@ -222,6 +270,7 @@ export function useSend(artifactId: string | null, versionId: string) {
   };
 
   return {
+    name,
     found,
     /** The row on the chooser, also one that cannot answer now. */
     row,
@@ -232,7 +281,11 @@ export function useSend(artifactId: string | null, versionId: string) {
     choose,
     menu,
     setMenu,
+    boxMenu,
+    setBoxMenu,
     requests: sent?.requests ?? [],
+    /** Comments of a request that ended without a result. */
+    held: sent?.held ?? NONE,
     send,
     busy,
     failed: why !== null,

@@ -195,7 +195,7 @@ impl Workspace {
                 }
                 let attempt = match version {
                     None if !self.only_looks(caller, &artifact_id)? => {
-                        self.working_attempt(&artifact_id, &caller.chat_id, None)?
+                        self.read_attempt(&artifact_id, &caller.chat_id, scratchpad)?
                     }
                     _ => None,
                 };
@@ -243,7 +243,7 @@ impl Workspace {
                 let Some(artifact) = artifact else {
                     return Err(invalid("there is nothing to look at yet"));
                 };
-                let design = match self.artifact_design_check(&artifact) {
+                let design = match self.design_or_page(&artifact.version) {
                     ArtifactDesignStatus::Ready { design } => design,
                     ArtifactDesignStatus::Invalid { problem } => {
                         look.list.push(problem);

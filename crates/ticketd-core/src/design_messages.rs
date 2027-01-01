@@ -33,8 +33,8 @@ use crate::harnesses::{HARNESS_DESCRIPTORS, find_descriptor};
 use crate::participation::answered_by;
 use crate::{
     AgentRequestState, ArtifactDesignStatus, ArtifactOriginChat, ArtifactType, ChatSettledResult,
-    ChatTurnState, DiscussionEntry, DiscussionThread, Error, FileLocator, FileRevisionRef,
-    Workspace, artifact_links, write_scope,
+    ChatTurnState, DesignScreen, DiscussionEntry, DiscussionThread, Error, FileLocator,
+    FileRevisionRef, Workspace, artifact_links, write_scope,
 };
 
 /// The entry of a turn that answered a comment with its last words is cut here.
@@ -277,6 +277,8 @@ pub struct DesignRequest {
     pub agent_id: Option<String>,
     /// The note of the version it led to.
     pub note: Option<String>,
+    /// What was said to typed words that led to no version.
+    pub answer: Option<String>,
     /// The screens that version added or changed.
     pub changed: Vec<DesignChangedScreen>,
 }
@@ -290,12 +292,22 @@ pub struct DesignChangedScreen {
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+/// A comment of a request that ended without a result: it goes with the next Send.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DesignHeldComment {
+    pub discussion_id: String,
+    pub words: String,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The Sends of one Design, oldest first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DesignRequests {
     pub requests: Vec<DesignRequest>,
     /// The Chat that made the current version, while it is on this computer.
     pub maker: Option<ArtifactOriginChat>,
+    /// Oldest first.
+    pub held: Vec<DesignHeldComment>,
 }
 
 /// A message that links to a Design, and the version it meant.
@@ -418,21 +430,67 @@ pub(crate) fn sends_of_turn(
 }
 
 impl Sent {
-    /// The version a turn answering this message works on: the one the person looked
-    /// at. What an Ask leads to is not linked, so its turn goes on from the version it
-    /// has saved itself. Somebody else's newer version still leaves the choice to the
-    /// person.
+    /// The version a turn answering this message works on. That is the one the person
+    /// looked at, or the newest one where every version since is this Chat's own answer
+    /// to their requests (ADR 0064): a request queued behind another goes on from what
+    /// the other saved. Anything saved by somebody else, or by the person's own hands,
+    /// leaves the choice to the person. An Ask also goes on from what its turn has saved
+    /// itself.
     pub(crate) fn base(&self, conn: &Connection, turn_id: Option<&str>) -> Result<String, Error> {
-        let saved = match turn_id.filter(|_| self.ask) {
-            Some(turn) => saved_in_turns(
-                conn,
-                &self.artifact_id,
-                &self.chat_id,
-                &turns_answering(conn, &self.chat_id, turn)?,
-            )?,
-            None => None,
+        let Some(turn) = turn_id else {
+            return Ok(self.version_id.clone());
         };
-        Ok(saved.unwrap_or_else(|| self.version_id.clone()))
+        let turns = turns_answering(conn, &self.chat_id, turn)?;
+        let saved = if self.ask {
+            saved_in_turns(conn, &self.artifact_id, &self.chat_id, &turns)?
+        } else {
+            None
+        };
+        Ok(match saved {
+            Some(saved) => saved,
+            None => self.followed(conn, &turns)?,
+        })
+    }
+
+    /// The last of the Chat's own answers that follow the version looked at, as they
+    /// stood when the turn began (now, before there is one); the version looked at where
+    /// another one is among them.
+    /// What others save while the turn runs does not move it: the save meets that.
+    fn followed(&self, conn: &Connection, turns: &[String]) -> Result<String, Error> {
+        let began: Option<String> = conn
+            .prepare_cached(
+                "SELECT min(started_at) FROM chat_turns
+                 WHERE id IN (SELECT value FROM json_each(?1))",
+            )?
+            .query_row([serde_json::to_string(turns)?], |row| row.get(0))?;
+        let later: Vec<(String, Option<String>, bool)> = conn
+            .prepare_cached(
+                "SELECT v.id, c.turn_id,
+                        ?3 IS NULL OR json_extract(v.origin, '$.created_at') <= ?3
+                 FROM artifact_versions v
+                 LEFT JOIN chat_artifact_versions c ON c.version_id = v.id AND c.chat_id = ?4
+                 WHERE v.artifact_id = ?1 AND v.number >
+                     (SELECT number FROM artifact_versions WHERE id = ?2)
+                 ORDER BY v.number",
+            )?
+            .query_map(
+                params![self.artifact_id, self.version_id, began, self.chat_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?
+            .collect::<Result<_, _>>()?;
+        let mut newest = self.version_id.clone();
+        for (version, turn, was_there) in later {
+            let own = match turn {
+                Some(turn) => answers_a_request(conn, &self.chat_id, &turn, &self.artifact_id)?,
+                None => false,
+            };
+            if own {
+                newest = version;
+            } else if was_there {
+                return Ok(self.version_id.clone());
+            }
+        }
+        Ok(newest)
     }
 
     /// It came back from a backup, so it gives no right any more.
@@ -520,6 +578,19 @@ impl Sent {
         }
         Ok(())
     }
+}
+
+/// Whether this turn of the Chat answers a request of the person about the Design.
+fn answers_a_request(
+    conn: &Connection,
+    chat_id: &str,
+    turn_id: &str,
+    artifact_id: &str,
+) -> Result<bool, Error> {
+    Ok(
+        !sends_of_turn(conn, chat_id, turn_id, artifact_id)?.is_empty()
+            || !revisions::requests_of_turn(conn, chat_id, turn_id, artifact_id)?.is_empty(),
+    )
 }
 
 /// The newest version of the Design that one of these turns of the Chat saved.
@@ -731,6 +802,17 @@ pub(crate) fn latest_new(conn: &Connection, chat_id: &str) -> Result<Option<Stri
         .optional()?)
 }
 
+/// Whether the Chat's first message is the one that asked for its New Design.
+pub(crate) fn began_with_new(conn: &Connection, chat_id: &str) -> Result<bool, Error> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM design_messages
+             WHERE purpose = 'new' AND chat_id = ?1 AND message_id =
+                (SELECT id FROM chat_messages WHERE chat_id = ?1 ORDER BY position LIMIT 1))",
+        )?
+        .query_row([chat_id], |row| row.get(0))?)
+}
+
 /// Point the New Design of a Chat at the unfinished version it is drawn in.
 pub(crate) fn draw_new(conn: &Connection, chat_id: &str, attempt_id: &str) -> Result<(), Error> {
     conn.execute(
@@ -921,19 +1003,25 @@ fn share_answer(conn: &Connection, request_id: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// The person took an answer back before it was sent: its question stands again.
+/// The person took their words back before they were sent: an answer's question stands
+/// again, and the comment made of typed words goes with its message.
 pub(crate) fn taken_back(conn: &Connection, message_id: &str) -> Result<(), Error> {
-    let questions: Vec<String> = conn
+    let comments: Vec<(String, String)> = conn
         .prepare_cached(
-            "SELECT c.discussion_id FROM design_messages m
+            "SELECT c.discussion_id, m.purpose FROM design_messages m
              JOIN design_message_comments c ON c.request_id = m.request_id
-             WHERE m.message_id = ?1 AND m.purpose = 'answer'",
+             WHERE m.message_id = ?1 AND m.purpose IN ('answer', 'ask')",
         )?
-        .query_map([message_id], |row| row.get(0))?
+        .query_map([message_id], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<Result<_, _>>()?;
-    for discussion_id in questions {
-        if crate::discussions::exists(conn, &discussion_id)? {
+    for (discussion_id, purpose) in comments {
+        if !crate::discussions::exists(conn, &discussion_id)? {
+            continue;
+        }
+        if purpose == "answer" {
             crate::discussions::set_resolved(conn, &discussion_id, false)?;
+        } else {
+            crate::discussions::take_away(conn, &discussion_id)?;
         }
     }
     Ok(())
@@ -954,8 +1042,40 @@ fn by(entry: &DiscussionEntry) -> &str {
     entry.editing_agent.as_deref().unwrap_or("The person")
 }
 
+/// A place of a Design in words an Agent can use: pixels of the screen where the list
+/// says its size, else the share of it. A locator counts in ten-thousandths.
+pub(crate) fn area(
+    screens: &[DesignScreen],
+    screen: &str,
+    [x, y, width, height]: [u32; 4],
+) -> String {
+    match screens.iter().find(|each| each.id == screen) {
+        Some(screen) => {
+            let across = |at: u32| (at * screen.width + 5_000) / 10_000;
+            let down = |at: u32| (at * screen.height + 5_000) / 10_000;
+            format!(
+                "at {},{} px, size {} × {} px",
+                across(x),
+                down(y),
+                across(width),
+                down(height)
+            )
+        }
+        None => {
+            let share = |at: u32| (at + 50) / 100;
+            format!(
+                "at {}%,{}% of the screen, size {}% × {}% of it",
+                share(x),
+                share(y),
+                share(width),
+                share(height)
+            )
+        }
+    }
+}
+
 /// Where on the Design a comment sits, in words.
-fn place(pinned: &FileRevisionRef) -> Option<String> {
+fn place(screens: &[DesignScreen], pinned: &FileRevisionRef) -> Option<String> {
     Some(match &pinned.locator {
         FileLocator::Design {
             screen,
@@ -975,7 +1095,8 @@ fn place(pinned: &FileRevisionRef) -> Option<String> {
             if !words.is_empty() {
                 place.push_str(&format!(", part {words:?}"));
             }
-            format!("{place}, at {x},{y}, size {width} × {height}")
+            let area = area(screens, screen, [*x, *y, *width, *height]);
+            format!("{place}, {area}")
         }
         FileLocator::HtmlPassage { page, quote, .. } => {
             format!("page {page:?}, part {quote:?}")
@@ -1394,8 +1515,12 @@ impl Workspace {
             "Make {count} to {} v{}:",
             artifact.title, artifact.version.number
         ));
-        for (position, (_, words)) in comments.iter().enumerate() {
-            text.push_str(&format!("\n{}. {words}", position + 1));
+        let numbers = crate::design_waiting::numbers(&self.connection, &changes.artifact_id)?;
+        for (id, words) in &comments {
+            match numbers.get(id) {
+                Some(number) => text.push_str(&format!("\n{number}. {words}")),
+                None => text.push_str(&format!("\n- {words}")),
+            }
         }
         Ok(text)
     }
@@ -1470,6 +1595,7 @@ impl Workspace {
                     harness: workspace.chat(&sent.chat_id)?.harness,
                     agent_id: sent.sent_to.clone(),
                     note: None,
+                    answer: None,
                     changed: Vec::new(),
                 });
                 let Some(request) = requests.last_mut() else {
@@ -1477,6 +1603,12 @@ impl Workspace {
                 };
                 if sent.ask && request.state == AgentRequestState::Answered {
                     let version = workspace.saved_by_answer(sent)?;
+                    if version.is_none()
+                        && let ChatSettledResult::Answered { text, .. } =
+                            workspace.chat_settled_result(&sent.chat_id, &sent.message_id)?
+                    {
+                        request.answer = Some(text);
+                    }
                     request.result = Some(DesignRequestResult {
                         number: version.as_ref().and_then(|id| versions.get(id).copied()),
                         version_id: version,
@@ -1490,11 +1622,57 @@ impl Workspace {
                     request.changed = workspace.changed_screens(artifact_id, &version)?;
                 }
             }
+            let held = workspace.held_comments(&sent, &requests)?;
             Ok(DesignRequests {
+                held,
                 requests,
                 maker: workspace.artifact_origin_chat(&artifact.current_version_id)?,
             })
         })
+    }
+
+    /// The comments still open whose latest request ended without a result and
+    /// without a reply of their own.
+    fn held_comments(
+        &self,
+        sent: &[Sent],
+        requests: &[DesignRequest],
+    ) -> Result<Vec<DesignHeldComment>, Error> {
+        let conn = &self.connection;
+        let mut held: Vec<DesignHeldComment> = Vec::new();
+        for request in requests {
+            let Some(sent) = sent
+                .iter()
+                .find(|each| each.request_id == request.request_id)
+            else {
+                continue;
+            };
+            // What was typed has its own way to be asked again.
+            if sent.ask {
+                continue;
+            }
+            let ended = matches!(
+                request.state,
+                AgentRequestState::Unanswered | AgentRequestState::Stopped
+            ) && request.result.is_none()
+                && request.waiting_version.is_none();
+            for (comment, words) in sent.comments(conn)? {
+                let id = comment.discussion_id;
+                held.retain(|each| each.discussion_id != id);
+                let replied = comment.reply_entry_id.is_some() && !comment.general;
+                if ended
+                    && !replied
+                    && crate::discussions::exists(conn, &id)?
+                    && self.discussion(&id, 1, 0)?.discussion.resolved_at.is_none()
+                {
+                    held.push(DesignHeldComment {
+                        discussion_id: id,
+                        words,
+                    });
+                }
+            }
+        }
+        Ok(held)
     }
 
     /// The messages that link to a Design and are still there, oldest first.
@@ -1564,6 +1742,14 @@ impl Workspace {
                  {} ({}).",
                 version.title, version.version.number, sent.version_id
             );
+            // Queued behind another request of this Chat, it goes on from that answer.
+            let from = sent.followed(&self.connection, &[])?;
+            if from != sent.version_id {
+                text.push_str(&format!(
+                    " You have saved version {} since, and this goes on from it.",
+                    self.artifact(id, Some(&from))?.version.number
+                ));
+            }
             if sent.answer {
                 text.push_str(&self.answer_context(&sent)?);
                 told.push(text);
@@ -1574,13 +1760,18 @@ impl Workspace {
                 told.push(text);
                 continue;
             }
+            let screens = self.listed_screens(id, &sent.version_id)?;
             text.push_str("\nThey ask for these changes:");
+            let numbers = crate::design_waiting::numbers(&self.connection, id)?;
             for (comment, words) in sent.comments(&self.connection)? {
                 let discussion = &comment.discussion_id;
                 let (pinned, thread) = self.carried_comment(&sent.request_id, discussion)?;
                 let Some(pinned) = pinned else { continue };
                 text.push_str(&format!("\n\nComment {discussion}"));
-                if let Some(place) = place(&pinned) {
+                if let Some(number) = numbers.get(discussion) {
+                    text.push_str(&format!(" (number {number})"));
+                }
+                if let Some(place) = place(&screens, &pinned) {
                     text.push_str(&format!(" on {place}"));
                 }
                 text.push_str(&format!(":\n{words}"));
@@ -1601,6 +1792,19 @@ impl Workspace {
         Ok((!told.is_empty()).then(|| told.join("\n\n")))
     }
 
+    /// The screens the version's list names, with their sizes. Empty without a list.
+    fn listed_screens(
+        &self,
+        artifact_id: &str,
+        version_id: &str,
+    ) -> Result<Vec<DesignScreen>, Error> {
+        let version = self.artifact(artifact_id, Some(version_id))?.version;
+        Ok(match self.design_or_page(&version) {
+            ArtifactDesignStatus::Ready { design } => design.screens,
+            _ => Vec::new(),
+        })
+    }
+
     /// What an Ask says about what the person had in front of them, and how to answer.
     fn ask_context(&self, sent: &Sent) -> Result<String, Error> {
         let looking: String = self.connection.query_row(
@@ -1612,7 +1816,10 @@ impl Workspace {
         let id = &sent.artifact_id;
         let mut text = format!("\nIn sight: {}.", looked.line());
         if matches!(looked.pinned.locator, FileLocator::Design { .. })
-            && let Some(place) = place(&looked.pinned)
+            && let Some(place) = place(
+                &self.listed_screens(&sent.artifact_id, &sent.version_id)?,
+                &looked.pinned,
+            )
         {
             text.push_str(&format!("\n\"This\" is {place}."));
         }
@@ -1645,7 +1852,8 @@ impl Workspace {
                     question.answers.join("; ")
                 ));
             }
-            if let Some(place) = question.pinned.as_ref().and_then(place) {
+            let screens = self.listed_screens(&sent.artifact_id, &sent.version_id)?;
+            if let Some(place) = question.pinned.as_ref().and_then(|at| place(&screens, at)) {
                 text.push_str(&format!("\nIt is about {place}."));
             }
             text.push_str(&format!("\nThe answer: {words}"));

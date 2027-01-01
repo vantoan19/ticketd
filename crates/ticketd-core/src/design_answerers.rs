@@ -180,21 +180,26 @@ impl Workspace {
         })
     }
 
-    /// The newest version an Agent made: the Chat it came from, where that is on this
-    /// computer. `None` where no Agent made one.
+    /// The newest version an Agent made in a Chat: that Chat, or nothing where it was
+    /// made on another computer. `None` where no Chat is known to have made one, such
+    /// as after a save from the command line here.
     fn newest_agent_version(&self, artifact_id: &str) -> Result<Option<Option<String>>, Error> {
         let mut statement = self.connection.prepare_cached(
             "SELECT v.origin, c.chat_id FROM artifact_versions v
              LEFT JOIN chat_artifact_versions c ON c.version_id = v.id
              WHERE v.artifact_id = ?1 ORDER BY v.number DESC, v.rowid DESC",
         )?;
+        let here = crate::sync::known_desktop_name(&self.connection)?
+            .as_deref()
+            .and_then(crate::provenance::label);
         let mut rows = statement.query(params![artifact_id])?;
         while let Some(row) = rows.next()? {
             let chat: Option<String> = row.get(1)?;
             let origin: RecordOrigin = serde_json::from_str(&row.get::<_, String>(0)?)?;
             let by_agent =
                 origin.channel == Some(OriginChannel::CommandLine) && origin.actor.is_some();
-            if chat.is_some() || by_agent {
+            let elsewhere = origin.device_label.is_some() && origin.device_label != here;
+            if chat.is_some() || (by_agent && elsewhere) {
                 return Ok(Some(chat));
             }
         }

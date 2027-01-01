@@ -21,6 +21,8 @@ export type Changes = {
   } | null;
   session: HtmlPreviewSession | null;
   by: string;
+  /** A later request has ended without a version: this one's line is past. */
+  over: boolean;
   /** Comments the version answered that are still open. */
   answered: string[];
   before: boolean;

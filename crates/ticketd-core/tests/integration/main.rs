@@ -69,6 +69,7 @@ mod chat_guests;
 mod chats;
 mod context_graph;
 mod current_work;
+mod design_canvas;
 mod design_controls;
 mod design_conversation;
 mod design_hand;

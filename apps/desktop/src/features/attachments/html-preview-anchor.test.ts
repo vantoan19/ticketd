@@ -69,6 +69,14 @@ test("the words of parts on their own lines are read apart", () => {
   expect(place.quote).toBe("Expires 08 / 28");
 });
 
+test("a place kept when separate lines were read together is still found", () => {
+  document.body.innerHTML = `<table><tr><td>A4</td><td>matte</td></tr></table>`;
+  const row = document.querySelector("tr")!;
+  expect(
+    previewAnchors(document).find({ selector: "nav", quote: "A4matte" }),
+  ).toBe(row);
+});
+
 test("a text selection keeps the selected words with the block around them", () => {
   const range = document.createRange();
   range.selectNodeContents(document.querySelector("em")!);

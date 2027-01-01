@@ -1,10 +1,11 @@
-/** The comments that wait on a Design, the same in every window. */
+/** The comments that wait on a Design and what each comment is numbered, the same in every window. */
 import { useCallback, useEffect, useState } from "react";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { designWaiting, type DesignWaiting } from "@/lib/api/design-waiting";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 
 const NONE: DesignWaiting[] = [];
+const UNNUMBERED: ReadonlyMap<string, number> = new Map();
 
 export function useWaiting(artifactId: string | null) {
   // A Chat decides whether a comment is on its way.
@@ -15,12 +16,21 @@ export function useWaiting(artifactId: string | null) {
   const [read, setRead] = useState<{
     artifactId: string;
     waiting: DesignWaiting[];
+    numbers: ReadonlyMap<string, number>;
   } | null>(null);
   useEffect(() => {
     if (!artifactId) return;
     let current = true;
-    designWaiting.list(artifactId).then(
-      (waiting) => current && setRead({ artifactId, waiting }),
+    // Read together, so that no comment is ever drawn without its number.
+    Promise.all([
+      designWaiting.list(artifactId),
+      designWaiting.numbers(artifactId).then(
+        (found) => new Map(Object.entries(found)),
+        () => UNNUMBERED,
+      ),
+    ]).then(
+      ([waiting, numbers]) =>
+        current && setRead({ artifactId, waiting, numbers }),
       // The Design reads without them.
       () => {},
     );
@@ -38,8 +48,10 @@ export function useWaiting(artifactId: string | null) {
       void listening.then((stop) => stop()).catch(() => {});
     };
   }, [artifactId, reload]);
+  const here = read?.artifactId === artifactId ? read : null;
   return {
-    waiting: read?.artifactId === artifactId ? read.waiting : NONE,
+    waiting: here?.waiting ?? NONE,
+    numbers: here?.numbers ?? UNNUMBERED,
     reload,
   };
 }

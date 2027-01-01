@@ -104,3 +104,9 @@ export function lastDesignPlace(
 export function keepDesignPlace(artifactId: string, place: DesignLastPlace) {
   keep(artifactId, place);
 }
+
+/** The next opening shows the newest version, at the place left before. */
+export function followNewest(artifactId: string) {
+  const left = lastDesignPlace(artifactId);
+  if (left && !left.latest) keep(artifactId, { ...left, latest: true });
+}

@@ -55,13 +55,6 @@
 .design-queue p > span {
   color: var(--muted-foreground);
 }
-.design-answer {
-  display: inline-block;
-  max-width: 28em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: bottom;
-}
 .design-asks {
   width: min(620px, calc(100vw - 48px));
   max-width: 100%;

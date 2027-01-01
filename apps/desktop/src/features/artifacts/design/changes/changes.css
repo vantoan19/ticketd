@@ -94,6 +94,29 @@
     display: none;
   }
 }
+/* Beside a Chat the line is as wide as what it says. */
+.design-field:has([data-short]) {
+  justify-self: center;
+}
+/* A line measured for its container has no width of its own. */
+.design-line[data-short] {
+  container-type: normal;
+}
+.design-line[data-short] .design-brought-words {
+  max-width: 220px;
+}
+/* Alone on the canvas the controls are as wide as they are, in its middle. */
+.design-field:has(> .design-line[data-bare]) {
+  grid-column: 1 / -1;
+  justify-self: center;
+}
+.design-line[data-bare] {
+  /* A line measured for its container has no width of its own. */
+  container-type: normal;
+  min-height: 44px;
+  padding: 4px 8px 4px 14px;
+  gap: 6px;
+}
 /* A page read for its parts only. */
 .design-probe {
   position: fixed;

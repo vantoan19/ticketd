@@ -70,4 +70,6 @@ A folder filled from one unfinished version is not saved or looked at as another
 `design open` switches, saving the other's changes first. A file ticketd saw before but
 this unfinished version does not hold counts as new when a screen or page names it. An
 unfinished version that waits for the person's decision is theirs: an Agent is neither
-reminded to continue it nor able to.
+reminded to continue it nor able to. A version
+that waits takes nothing more from the folder: later changes stay there as unsaved
+work, and the Agent is told.

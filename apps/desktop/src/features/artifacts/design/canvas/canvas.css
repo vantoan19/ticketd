@@ -885,17 +885,19 @@
 }
 
 /*
- * The path in a header keeps every step: the Design's name gives way first, since
- * the tab or the list beside it says it too, and words turn into marks.
+ * The path in a header keeps every step, and words turn into marks. On the full page
+ * both names give way evenly; beside a Chat the Design's name goes first, since the
+ * tab over it says it too.
  */
 .ui-pane-header-title:has(> .design-path) > [data-control],
-.artifact-tab-bar:has(> .design-path) > .artifact-tab-title {
-  flex: 0 1000 auto;
-  min-width: 0;
-}
 .ui-pane-header-title > .design-path,
 .artifact-tab-bar > .design-path {
   flex: 0 1 auto;
+  min-width: 0;
+}
+.artifact-tab-bar:has(> .design-path) > .artifact-tab-title {
+  flex: 0 1000 auto;
+  min-width: 0;
 }
 /*
  * The path beside a Chat (canvas v9): the Design's name is strong while all its
@@ -944,6 +946,19 @@
 }
 .artifact-tab-bar .design-header-actions {
   flex: none;
+}
+/* Beside a Chat, Play is a plain icon among the others. */
+.artifact-tab [data-play-button] {
+  width: 28px;
+  min-width: 28px;
+  padding: 0;
+  color: var(--icon-foreground);
+  background: transparent;
+  box-shadow: none;
+}
+.artifact-tab [data-play-button]:hover {
+  color: var(--foreground);
+  background: var(--ghost-hover);
 }
 @container artifact-main (width < 600px) {
   .artifacts-viewer [data-play-button],

@@ -452,17 +452,11 @@ impl Merge<'_> {
     }
 
     fn hunk(&mut self, name: &str, was: &str, yours: &str, theirs: &str) -> CombineSide {
-        let (mut a, mut b) = (visible(yours), visible(theirs));
-        let mut subject = "text";
-        // A style sheet is read as it is written; so is a change that leaves the words.
-        if extension(name) == "css" || a == b {
-            (a, b) = (plain(yours), plain(theirs));
-            subject = if extension(name) == "css" {
-                "style"
-            } else {
-                "code"
-            };
+        // Two sides that read the same are nothing to choose from.
+        if collapsed(yours) == collapsed(theirs) {
+            return CombineSide::Theirs;
         }
+        let (subject, a, b) = difference(&extension(name), yours, theirs);
         let screens = self.shown_on(name);
         let title = match self.titles(&screens) {
             titles if titles.is_empty() => name.to_owned(),
@@ -920,7 +914,136 @@ fn visible(text: &str) -> String {
             _ => {}
         }
     }
-    shortened(&collapsed(&words))
+    collapsed(&words)
+}
+
+/// Words, runs of space, and every other character on its own.
+fn tokens(text: &str) -> Vec<&str> {
+    let kind = |c: char| match c {
+        c if c.is_alphanumeric() => Some(false),
+        c if c.is_whitespace() => Some(true),
+        _ => None,
+    };
+    let mut found = Vec::new();
+    let (mut from, mut last) = (0, None);
+    for (at, c) in text.char_indices() {
+        let this = kind(c);
+        if at > from && (this.is_none() || this != last) {
+            found.push(&text[from..at]);
+            from = at;
+        }
+        last = this;
+    }
+    if from < text.len() {
+        found.push(&text[from..]);
+    }
+    found
+}
+
+/// Whether `at` is inside a tag of `text`.
+fn in_tag(text: &str, at: usize) -> bool {
+    text[..at].rfind('<') > text[..at].rfind('>')
+}
+
+/// Whether `at` is inside the contents of that element, whose text no person reads.
+fn inside(element: &str, text: &str, at: usize) -> bool {
+    let before = text[..at].to_ascii_lowercase();
+    before.rfind(&format!("<{element}")) > before.rfind(&format!("</{element}"))
+}
+
+/// The bytes that both texts have in common at the start and at the end, by whole words.
+fn common(a: &str, b: &str) -> (usize, usize) {
+    let (a, b) = (tokens(a), tokens(b));
+    let head = a.iter().zip(&b).take_while(|(a, b)| a == b).count();
+    let tail = a[head..]
+        .iter()
+        .rev()
+        .zip(b[head..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let bytes = |tokens: &[&str]| tokens.iter().map(|token| token.len()).sum();
+    (bytes(&a[..head]), bytes(&a[a.len() - tail..]))
+}
+
+/// What two differing pieces of a text are, and what each says there. A page is cut to
+/// what differs: words between tags are shown as the words of their part, and anything
+/// else as it is written, with "…" for what both sides have around it.
+fn difference(extension: &str, yours: &str, theirs: &str) -> (&'static str, String, String) {
+    let page = matches!(extension, "html" | "htm");
+    let (mut head, mut tail) = common(yours, theirs);
+    let style = extension == "css" || (page && inside("style", yours, head));
+    let raw = style || (page && inside("script", yours, head));
+    // A change within a tag is the whole tag.
+    if page && !raw && in_tag(yours, head) {
+        head = yours[..head].rfind('<').unwrap_or(head);
+    }
+    let rest = |text: &str, tail: usize| text[head..text.len() - tail].to_owned();
+    if page && !raw {
+        for text in [yours, theirs] {
+            let end = text.len() - tail;
+            if in_tag(text, end)
+                && let Some(close) = text[end..].find('>')
+            {
+                tail = tail.min(text.len() - end - close - 1);
+            }
+        }
+        let between = |text: &str| !rest(text, tail).contains(['<', '>']) && !in_tag(text, head);
+        if between(yours) && between(theirs) {
+            let from = yours[..head].rfind('>').map_or(0, |at| at + 1);
+            let after = yours[yours.len() - tail..].find('<').unwrap_or(tail);
+            let whole = |text: &str| plain(&text[from..text.len() - tail + after]);
+            let (a, b) = (whole(yours), whole(theirs));
+            if a != b {
+                let open = yours[..from].rfind('<').map_or("", |at| &yours[at..from]);
+                return (
+                    if is_button(open) {
+                        "button text"
+                    } else {
+                        "text"
+                    },
+                    a,
+                    b,
+                );
+            }
+        }
+    }
+    let cut = |words: String| {
+        let before = if yours[..head].trim().is_empty() {
+            ""
+        } else {
+            "…"
+        };
+        let after = if yours[yours.len() - tail..].trim().is_empty() {
+            ""
+        } else {
+            "…"
+        };
+        match words.as_str() {
+            "" => "Nothing".to_owned(),
+            _ => format!("{before}{}{after}", shortened(&words)),
+        }
+    };
+    let (a, b) = (rest(yours, tail), rest(theirs, tail));
+    if page && !raw {
+        let (a, b) = (visible(&a), visible(&b));
+        if shortened(&a) != shortened(&b) {
+            return ("text", cut(a), cut(b));
+        }
+    }
+    let subject = if style {
+        "style"
+    } else if page {
+        "code"
+    } else {
+        "text"
+    };
+    (subject, cut(collapsed(&a)), cut(collapsed(&b)))
+}
+
+/// Whether a start tag is a button's, by its name or what it is called.
+fn is_button(tag: &str) -> bool {
+    let tag = tag.to_ascii_lowercase();
+    tag.starts_with("<button") || tag.contains("btn") || tag.contains("button")
 }
 
 #[cfg(test)]

@@ -5119,6 +5119,22 @@ impl Workspace {
         })
     }
 
+    /// Gives a Chat the name of what it turned out to be about, unless the person named it.
+    pub(crate) fn name_chat_after(&mut self, id: &str, title: &str) -> Result<(), Error> {
+        self.chat_write(|connection| {
+            let renamed = connection.execute(
+                "UPDATE chats SET title = ?2
+                 WHERE id = ?1 AND title_is_custom = 0 AND title IS NOT ?2",
+                params![id, title.trim()],
+            )?;
+            if renamed > 0 {
+                log(connection, id, "chat", id)?;
+                trim(connection, id)?;
+            }
+            Ok(())
+        })
+    }
+
     /// Point the Chat at another folder, for example when its folder is missing after a restore.
     pub fn set_chat_execution_folder(
         &mut self,

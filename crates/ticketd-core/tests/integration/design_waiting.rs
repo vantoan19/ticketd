@@ -6,8 +6,8 @@ use std::fs;
 
 use ticketd_core::{
     Artifact, ArtifactSource, ArtifactType, ChatObservation, ChatSubmissionIntent, DesignChanges,
-    DesignDraft, DesignSpot, DesignWaiting, FileLocator, NewArtifact, NewArtifactMember, NewChat,
-    WishedSize, Workspace,
+    DesignDraft, DesignSpot, DesignWaiting, DiscussionSource, FileLocator, NewArtifact,
+    NewArtifactMember, NewChat, WishedSize, Workspace,
 };
 
 struct Desk {
@@ -199,6 +199,111 @@ fn a_waiting_comment_is_shared_once_when_the_harness_confirms_the_send() {
         .unwrap();
     assert_eq!(desk.said(&kept.discussion_id).unwrap(), ["Ask finance"]);
     assert_eq!(desk.words(), Vec::<String>::new());
+}
+
+/// A pin is numbered by its comment's place in the list, so Send keeps that order.
+#[test]
+fn comments_shared_by_one_send_are_listed_in_the_order_they_waited() {
+    let mut desk = desk();
+    let words: Vec<String> = (1..=8).map(|number| format!("Change {number}")).collect();
+    let ids: Vec<String> = words
+        .iter()
+        .map(|words| desk.keep(words).discussion_id)
+        .collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+
+    let message = desk.send("send", &ids);
+    desk.submit(&message, "attempt");
+    desk.acknowledge("attempt");
+
+    let listed: Vec<String> = desk
+        .workspace
+        .discussions(&DiscussionSource::artifact(&desk.design.id), true, 20, 0)
+        .unwrap()
+        .discussions
+        .into_iter()
+        .map(|discussion| discussion.id)
+        .collect();
+    assert_eq!(listed, ids);
+}
+
+#[test]
+fn a_comment_keeps_one_number_and_the_agent_reads_that_one() {
+    let mut desk = desk();
+    let ids: Vec<String> = ["Bigger", "Say the total", "Green"]
+        .into_iter()
+        .map(|words| {
+            let mut draft = desk.draft(words);
+            let spot = draft.spot.as_mut().unwrap();
+            spot.locator = part(words);
+            desk.workspace
+                .keep_design_comment(&draft)
+                .unwrap()
+                .discussion_id
+        })
+        .collect();
+    let numbered = |desk: &Desk| {
+        let numbers = desk
+            .workspace
+            .design_comment_numbers(&desk.design.id)
+            .unwrap();
+        ids.iter().map(|id| numbers[id]).collect::<Vec<_>>()
+    };
+    assert_eq!(numbered(&desk), [1, 2, 3]);
+    let message = desk.send("first", &[&ids[0]]);
+    desk.submit(&message, "one");
+    desk.acknowledge("one");
+
+    // Sent after the first, the others are still the second and the third.
+    let later = [ids[1].as_str(), ids[2].as_str()];
+    let changes = desk.changes(&later);
+    desk.workspace
+        .prepare_design_changes("second", &desk.chat, &changes)
+        .unwrap();
+    let words = desk
+        .workspace
+        .design_changes_message("second", &changes)
+        .unwrap();
+    assert!(words.ends_with("\n2. Say the total\n3. Green"), "{words}");
+    let message = desk
+        .workspace
+        .save_chat_input(Some("second"), &desk.chat, &words)
+        .unwrap()
+        .id;
+    let told = desk
+        .workspace
+        .design_message_context(&desk.chat, &message)
+        .unwrap()
+        .unwrap();
+    assert!(
+        told.contains(&format!("Comment {} (number 2)", ids[1])),
+        "{told}"
+    );
+    desk.submit(&message, "two");
+    desk.acknowledge("two");
+    desk.workspace
+        .set_discussion_resolved(&ids[0], true)
+        .unwrap();
+
+    assert_eq!(numbered(&desk), [1, 2, 3]);
+}
+
+fn part(words: &str) -> FileLocator {
+    FileLocator::Design {
+        screen: "bag".into(),
+        state: None,
+        flow: None,
+        step: None,
+        title: "Bag".into(),
+        selector: Some("p".into()),
+        words: words.into(),
+        control: false,
+        x: 0,
+        y: 0,
+        width: 5000,
+        height: 1000,
+        wish: None,
+    }
 }
 
 #[test]

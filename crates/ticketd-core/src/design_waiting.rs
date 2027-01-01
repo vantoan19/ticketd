@@ -6,6 +6,8 @@
 //! ID from the start. It becomes shared in the write that records that the harness
 //! confirmed that message, and never before (ADR 0084).
 
+use std::collections::HashMap;
+
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -195,6 +197,31 @@ impl Row {
     }
 }
 
+/// The number of each comment on a Design, by its Discussion's ID: the one place that gives
+/// it. Pins, the conversation and the words an Agent reads all say what this says.
+/// Comments count in the order they were made, then those that still wait, so a Send moves
+/// none; neither does resolving one. An Agent's question takes no number, and neither does a
+/// comment on the Design as a whole, which has no pin.
+pub(crate) fn numbers(conn: &Connection, artifact_id: &str) -> Result<HashMap<String, u32>, Error> {
+    let mut statement = conn.prepare_cached(
+        "SELECT id FROM (
+             SELECT d.id AS id, 0 AS waiting, d.created_at AS made, d.rowid AS written
+             FROM discussions d JOIN discussion_file_anchors a ON a.discussion_id = d.id
+             WHERE d.source_kind = 'artifact' AND d.source_id = ?1
+               AND json_extract(a.pinned, '$.locator.kind') <> 'whole'
+               AND NOT EXISTS (SELECT 1 FROM design_questions q WHERE q.discussion_id = d.id)
+             UNION ALL
+             SELECT discussion_id, 1, '', rowid FROM design_waiting_comments
+             WHERE artifact_id = ?1 AND reply = 0
+         ) ORDER BY waiting, made, written",
+    )?;
+    let ids = statement.query_map([artifact_id], |row| row.get::<_, String>(0))?;
+    (1..)
+        .zip(ids)
+        .map(|(number, id)| Ok((id?, number)))
+        .collect()
+}
+
 /// Keep both texts where two windows wrote the same comment.
 fn merged(theirs: &str, mine: &str) -> String {
     if mine.contains(theirs) {
@@ -262,7 +289,8 @@ pub(crate) fn confirmed(conn: &Connection, attempt_id: Option<&str>) -> Result<V
                  SELECT 1 FROM chat_submission_attempts a
                  WHERE a.message_id = m.message_id AND (?1 IS NULL OR a.id = ?1)
                    AND (a.delivery = 'acknowledged' OR a.turn_id IS NOT NULL)
-                   AND a.delivery NOT IN ('not_delivered', 'rejected'))",
+                   AND a.delivery NOT IN ('not_delivered', 'rejected'))
+             ORDER BY w.rowid",
         )?
         .query_map(params![attempt_id, workspace_generation(conn)?], |row| {
             row.get(0)
@@ -312,6 +340,11 @@ impl Workspace {
                 .map(|row| row.view(workspace))
                 .collect()
         })
+    }
+
+    /// The number of each comment on a Design.
+    pub fn design_comment_numbers(&self, artifact_id: &str) -> Result<HashMap<String, u32>, Error> {
+        self.read(|workspace| numbers(&workspace.connection, artifact_id))
     }
 
     /// Keep what a window holds of a comment. The answer carries the ID and revision the
