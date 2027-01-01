@@ -790,6 +790,7 @@ export function DesignBoard({
           />
         )}
         {!leftOut &&
+          !reserve &&
           !lacking &&
           !picture &&
           slow &&

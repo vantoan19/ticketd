@@ -4,14 +4,34 @@ import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import type { ComposerDraft } from "@/features/chats/drafts";
+import { designHand } from "@/lib/api/design-hand";
 import { designWaiting, type DesignWaiting } from "@/lib/api/design-waiting";
+import { useWorkspaceChange } from "@/lib/workspace-change";
 import "@/features/chats/shared-notes.css";
 import { ChatQuestionCard } from "../questions/ChatQuestionCard";
 import { spokenQuestion, useDesignQuestions } from "../questions/use-questions";
 import { BesideChatContext, takeWithWords, type BesideDesign } from "./beside";
 import { sendingWords } from "./part";
+import { savesFirst } from "./saves-first";
 import { toSend, useSend } from "./use-send";
 import { useWaiting } from "./use-waiting";
+
+/** The edits by hand a Send would save first. */
+function useUnsaved(artifactId: string) {
+  const change = useWorkspaceChange();
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    let stale = false;
+    designHand.get(artifactId).then(
+      (hand) => !stale && setCount(hand?.steps.length ?? 0),
+      () => {},
+    );
+    return () => {
+      stale = true;
+    };
+  }, [artifactId, change]);
+  return count;
+}
 
 function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
   const { waiting, reload } = useWaiting(design.artifactId);
@@ -24,6 +44,7 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
     `chat:${design.chatId}`,
   );
   const asked = question?.chat_id === design.chatId ? question : null;
+  const unsaved = useUnsaved(design.artifactId);
 
   const remove = async (id: string) => {
     setRemoved(await designWaiting.remove(id));
@@ -83,7 +104,7 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
         {card}
         {asked && send.failed && (
           <p role="alert" className="chat-notes-row">
-            Not sent. Try again.
+            Not sent. {send.why}
           </p>
         )}
       </>
@@ -138,7 +159,7 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
         )}
         {send.failed && (
           <p role="alert" className="chat-notes-row">
-            Not sent. Your comments still wait.
+            Not sent. {send.why} Your comments still wait.
           </p>
         )}
         {count > 0 && (
@@ -148,6 +169,7 @@ function Tray({ design, box }: { design: BesideDesign; box: ComposerDraft }) {
               type="button"
               size="control"
               disabled={!send.chosen || send.busy}
+              title={savesFirst(unsaved, send.requests)}
               onClick={() => void sendAll()}
             >
               {count > 1 ? `Send ${count} comments` : "Send comment"}

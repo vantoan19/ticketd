@@ -10,6 +10,7 @@ import {
   type DesignAnswerers,
   type DesignLooking,
 } from "@/lib/api/design-requests";
+import { describeFailure } from "@/lib/api/describe-failure";
 import type { DesignWaiting } from "@/lib/api/design-waiting";
 import {
   designQuestions,
@@ -120,7 +121,8 @@ export function useSend(artifactId: string | null, versionId: string) {
   const { found: sent } = useDesignRequests(artifactId, !!artifactId);
   const [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  /** Why the last Send did not leave. */
+  const [why, setWhy] = useState<string | null>(null);
   // Beside a Chat, its own box is the field, and it answers.
   const beside = useContext(BesideChatContext)?.chatId;
   const list = found?.list ?? [];
@@ -150,7 +152,7 @@ export function useSend(artifactId: string | null, versionId: string) {
 
   const choose = (value: string) => {
     setPicked(value);
-    setFailed(false);
+    setWhy(null);
     if (artifactId) keep(artifactId, value);
   };
 
@@ -187,17 +189,18 @@ export function useSend(artifactId: string | null, versionId: string) {
         ...(looking && { looking }),
       });
       request.current = null;
-      setFailed(false);
+      setWhy(null);
       // The new Chat answers from now on, not one more new one.
       if (!beside && !to.startsWith(CHAT)) choose(CHAT + done.chat_id);
       return true;
-    } catch {
+    } catch (error) {
       // Answered elsewhere meanwhile: these words are kept under the question.
       if (answers && (await closed(answers))) {
         request.current = null;
+        setWhy(null);
         return true;
       }
-      setFailed(true);
+      setWhy(describeFailure(error, "send this", { readable: true }).sentence);
       return false;
     } finally {
       sending.current = false;
@@ -219,7 +222,8 @@ export function useSend(artifactId: string | null, versionId: string) {
     requests: sent?.requests ?? [],
     send,
     busy,
-    failed,
+    failed: why !== null,
+    why,
   };
 }
 

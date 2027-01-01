@@ -464,6 +464,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.design-line[data-wrap] > p {
+  white-space: normal;
+}
 .design-line > svg {
   flex: none;
   color: var(--icon-foreground);

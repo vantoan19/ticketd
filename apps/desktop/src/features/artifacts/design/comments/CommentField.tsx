@@ -8,10 +8,12 @@ import { IconButton } from "@/components/ui/icon-button";
 import { ArrowUp } from "@/lib/icons";
 import { destinationsOf } from "../design-model";
 import { questionOfChosen } from "../questions/use-questions";
+import { HandContext } from "../hand/context";
 import { useActions } from "../work/actions";
 import { WorkContext } from "../work/context";
 import type { CanvasComments } from "./context";
 import { lookingAt } from "./looking";
+import { savesFirst } from "./saves-first";
 import { toSend } from "./use-send";
 import { WhoAnswers } from "./WhoAnswers";
 
@@ -53,6 +55,7 @@ export function CommentField({
     [],
   );
   const here = useHere(viewer);
+  const unsaved = useContext(HandContext)?.unsaved ?? 0;
   const { waiting, send, design, artifactId } = comments;
   const actions = useActions(useContext(WorkContext));
   const { working } = send;
@@ -175,6 +178,7 @@ export function CommentField({
             size="control"
             variant={ready && !working ? "default" : "secondary"}
             data-field-send=""
+            title={working ? undefined : savesFirst(unsaved, send.requests)}
             disabled={!ready}
           >
             {working ? "Queue" : "Send"}
