@@ -179,6 +179,41 @@ describe("a Design on its canvas", () => {
     ).toBe(before);
   });
 
+  it("returns to where you were after zooming into a screen", async () => {
+    // So many screens that all of them fitted are too small to be at one.
+    backend({
+      flows: [],
+      states: [],
+      screens: Array.from({ length: 12 }, (_, at) => ({
+        id: `s${at}`,
+        title: `Screen ${at}`,
+        width: 340,
+        height: 648,
+        destination: at_(`s${at}`),
+      })),
+    });
+    render(viewer());
+    await screen.findByRole("button", { name: "Screen 0" });
+    const view = () =>
+      document.querySelector<HTMLElement>(".react-flow__viewport")!.style
+        .transform;
+    fireEvent.wheel(canvas(), { deltaX: 40, deltaY: 30 });
+    const before = { view: view(), zoom: zoom() };
+    // One zoom in several steps, as fingers or a wheel make it.
+    for (let step = 0; step < 8; step++)
+      fireEvent.wheel(canvas(), {
+        deltaY: -100,
+        ctrlKey: true,
+        clientX: 500,
+        clientY: 400,
+      });
+    // From too far out to be at a screen to close enough.
+    expect(before.zoom).toBeLessThan(50);
+    expect(zoom()).toBeGreaterThanOrEqual(50);
+    fireEvent.keyDown(canvas(), { key: "Escape" });
+    expect(view()).toBe(before.view);
+  });
+
   it("zooms with Ctrl and wheel, moves with the wheel, and fits again with 0", async () => {
     backend();
     render(viewer());
