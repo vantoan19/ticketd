@@ -417,10 +417,14 @@ describe("asking in the field on a Design", () => {
           words: "Make the total bigger",
           chat_id: "maker",
           agent_id: null,
-          // A Design of one screen is open at that screen.
+          // A Design of one screen is at that screen, so the words are about it.
           looking: expect.objectContaining({
             spot: expect.objectContaining({
-              locator: expect.objectContaining({ screen: "payment" }),
+              member: "index.html",
+              locator: expect.objectContaining({
+                screen: "payment",
+                selector: null,
+              }),
             }),
           }),
         }),

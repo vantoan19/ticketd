@@ -306,6 +306,7 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
             onFrame={setFrame}
           />
         )}
+        {changing && <i className="design-screen-sheen" aria-hidden="true" />}
         <button
           type="button"
           className="design-screen-pick"
