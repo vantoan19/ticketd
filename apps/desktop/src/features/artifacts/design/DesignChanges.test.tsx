@@ -18,7 +18,10 @@ import { TestReads } from "@/lib/workspace-reads/testing";
 import { ChatClientContext } from "@/features/chats/client";
 import { createHostChatClient } from "@/features/chats/host-client";
 import { discussions } from "@/lib/api/discussions";
+import { NO_ATTACHMENTS } from "@/features/chats/composer-attachments";
+import { ComposerDraft } from "@/features/chats/drafts";
 import { DesignViewer } from "./DesignViewer";
+import { BesideChatContext } from "./comments/beside";
 
 window.ResizeObserver = class {
   observe() {}
@@ -116,20 +119,26 @@ const harnesses = {
     Promise.resolve([{ id: "codex", name: "Codex", mark_id: "openai" }]),
 } as never;
 
-function open(given = marks(), at?: string) {
+function open(
+  given = marks(),
+  at?: string,
+  chat: { chatId: string; box: ComposerDraft } | null = null,
+) {
   render(
     <ChatClientContext value={harnesses}>
       <TestReads>
-        <PreviewDiscussionContext.Provider
-          value={{ onFacts: vi.fn(), marks: given }}
-        >
-          <DesignViewer
-            artifactId="a"
-            versionId="v2"
-            member="index.html"
-            screen={at}
-          />
-        </PreviewDiscussionContext.Provider>
+        <BesideChatContext value={chat}>
+          <PreviewDiscussionContext.Provider
+            value={{ onFacts: vi.fn(), marks: given }}
+          >
+            <DesignViewer
+              artifactId="a"
+              versionId="v2"
+              member="index.html"
+              screen={at}
+            />
+          </PreviewDiscussionContext.Provider>
+        </BesideChatContext>
       </TestReads>
     </ChatClientContext>,
   );
@@ -216,6 +225,20 @@ describe("what a new version changed", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Now" }));
     expect(screen.getByLabelText("Payment, before")).toBe(before);
     expect(before.hasAttribute("data-shown")).toBe(false);
+  });
+
+  it("offers no Resolve beside a Chat, where the line is short", async () => {
+    backend();
+    open(marks(), undefined, {
+      chatId: "chat",
+      box: new ComposerDraft(NO_ATTACHMENTS),
+    });
+    const said = await line(changes.note);
+    await waitFor(() =>
+      expect(screen.getByRole("radio", { name: "Before" })).not.toBeNull(),
+    );
+    expect(said.hasAttribute("data-short")).toBe(true);
+    expect(screen.queryByRole("button", { name: /^Resolve/ })).toBeNull();
   });
 
   it("outlines the new parts of the open screen until something is done", async () => {

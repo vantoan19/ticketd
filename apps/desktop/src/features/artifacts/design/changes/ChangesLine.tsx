@@ -12,6 +12,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { discussions } from "@/lib/api/discussions";
 import { CanvasContext } from "../canvas/canvas-context";
+import { BesideChatContext } from "../comments/beside";
 import { BroughtLine } from "./BroughtLine";
 import type { Changes } from "./context";
 import { changeWords } from "./words";
@@ -131,10 +132,13 @@ function Resolve({
 }
 
 export function ChangesLine({ changes }: { changes: Changes }) {
+  // Beside a Chat the canvas is narrow: comments are resolved at their pins.
+  const beside = !!useContext(BesideChatContext);
   const comparable = changes.old && changes.different.length > 0;
   const [failed, setFailed] = useState(false);
   return (
     <BroughtLine
+      short={beside}
       by={changes.by}
       // No count and no list before every screen is compared.
       words={
@@ -157,7 +161,7 @@ export function ChangesLine({ changes }: { changes: Changes }) {
       actions={
         <>
           {comparable && <BeforeNow changes={changes} />}
-          <Resolve changes={changes} onFailed={setFailed} />
+          {!beside && <Resolve changes={changes} onFailed={setFailed} />}
           <IconButton label="Hide" onClick={changes.hide}>
             <DesktopIcon name="X" />
           </IconButton>

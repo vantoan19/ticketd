@@ -9,6 +9,7 @@ export function FieldLine({
   children,
   actions,
   wrap,
+  short,
 }: {
   /** A harness's mark, an Agent's face or an icon. */
   mark?: ReactNode;
@@ -18,9 +19,16 @@ export function FieldLine({
   actions?: ReactNode;
   /** The words may take a second line: they say what to do. */
   wrap?: boolean;
+  /** Only as wide as what it says, with its words cut short. */
+  short?: boolean;
 }) {
   return (
-    <div role="status" className="design-line" data-wrap={wrap || undefined}>
+    <div
+      role="status"
+      className="design-line"
+      data-wrap={wrap || undefined}
+      data-short={short || undefined}
+    >
       {mark}
       <p>{children}</p>
       {actions && <span>{actions}</span>}

@@ -86,6 +86,13 @@
     display: none;
   }
 }
+/* Beside a Chat the line is as wide as what it says. */
+.design-field:has([data-short]) {
+  justify-self: center;
+}
+.design-line[data-short] .design-brought-words {
+  max-width: 220px;
+}
 /* A page read for its parts only. */
 .design-probe {
   position: fixed;
