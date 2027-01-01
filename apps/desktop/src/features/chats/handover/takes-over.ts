@@ -199,8 +199,8 @@ export function waitingWords(
   };
 }
 
-const counted = (count: number, one: string) =>
-  count === 1 ? `a ${one}` : `${count} ${one}s`;
+const counted = (count: number, one: string, article: "a" | "an" = "a") =>
+  count === 1 ? `${article} ${one}` : `${count} ${one}s`;
 
 const list = (parts: string[]) =>
   parts.length < 2
@@ -219,7 +219,7 @@ export function stopsWords({ from, would_stop }: HandoverState) {
       )
     : "";
   const advice = would_stop?.advice
-    ? ` Withdraws ${counted(would_stop.advice, "unanswered Advice question")}.`
+    ? ` Withdraws ${counted(would_stop.advice, "unanswered Advice question", "an")}.`
     : "";
   return `Stops ${nameOf(from)}${also ? `, ${also}` : ""} first.${advice} Edits and changes already made in outside services stay.`;
 }
