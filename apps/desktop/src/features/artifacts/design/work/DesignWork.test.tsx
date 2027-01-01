@@ -455,17 +455,13 @@ describe("following an Agent on the canvas", () => {
   });
 
   it("offers nothing to send where every comment of it is closed", async () => {
-    backend([
-      job({ state: "unanswered", turn_state: "failed", again: false }),
-    ]);
+    backend([job({ state: "unanswered", turn_state: "failed", again: false })]);
     const { client } = chats({ activity: "failed" });
     open(client);
 
     expect(await screen.findByText("Couldn’t finish Payment")).toBeDefined();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: "Choose another" }),
-    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Choose another" })).toBeNull();
   });
 
   it("says that nothing changed, with the Agent's words", async () => {

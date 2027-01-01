@@ -38,4 +38,3 @@ A queued message that a Design sent is not edited in its Chat: core refuses to h
 "Try again" and "Choose another" send a request again from what is stored: its message and files, its answer, what was in sight and its comments, under a new request ID, to the same or another Agent. Comments closed since stay out. A message that still waits in a held queue leaves it in the write that saves the new one, so it is neither lost nor delivered twice. A comment that goes with a fresh Send and has nothing waiting takes the words of its latest request that got no answer, else the newest the person wrote there.
 
 Taking back the words of a New Design leaves it started and not yet said: the next words carry it.
-
