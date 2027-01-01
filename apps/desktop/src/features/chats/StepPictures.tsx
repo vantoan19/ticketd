@@ -1,6 +1,5 @@
 import {
   useContext,
-  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -13,9 +12,9 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { ImageStage } from "@/features/attachments/ImageStage";
 import { useNearViewport } from "@/features/attachments/use-near-viewport";
 import { Image } from "@/lib/icons";
-import { useChatClient, type StepPicture } from "./client";
+import type { StepPicture } from "./client";
 import { ChatFilesContext } from "./files";
-import { watchStepPictures } from "./step-picture-availability";
+import { usePictureSource } from "./step-picture-availability";
 
 const names = {
   screenshot: "Screenshot",
@@ -44,62 +43,6 @@ function firstVisible(
   return first;
 }
 
-function usePictureSource(
-  chatId: string,
-  picture: StepPicture,
-  original: boolean,
-) {
-  const client = useChatClient();
-  const [source, setSource] = useState<string>();
-  const [problem, setProblem] = useState<string>();
-  useEffect(() => {
-    if (!picture.width || !picture.height) return;
-    let current = true;
-    const unavailable = (problem: string) => {
-      if (!current) return;
-      current = false;
-      stop();
-      setSource(undefined);
-      setProblem(problem);
-    };
-    const stop = watchStepPictures(client, chatId, (ids) => {
-      if (!ids) unavailable("Preview unavailable");
-      else if (!ids.has(picture.id)) unavailable("Preview expired");
-    });
-    void client.readStepPicture(chatId, picture.id, original).then(
-      (bytes) => {
-        if (!current) return;
-        if (!bytes.length) {
-          unavailable("Preview expired");
-          return;
-        }
-        // Data URLs keep previews in the document without a browser Blob backing file.
-        let binary = "";
-        for (let offset = 0; offset < bytes.length; offset += 8192)
-          binary += String.fromCharCode(
-            ...bytes.subarray(offset, offset + 8192),
-          );
-        setSource(`data:image/png;base64,${btoa(binary)}`);
-      },
-      () => {
-        unavailable("Preview unavailable");
-      },
-    );
-    return () => {
-      current = false;
-      stop();
-    };
-  }, [client, chatId, picture.id, picture.width, picture.height, original]);
-  return {
-    source,
-    problem: picture.width && picture.height ? problem : "Preview unavailable",
-    failed: () => {
-      setSource(undefined);
-      setProblem("Preview unavailable");
-    },
-  };
-}
-
 function Thumbnail({
   chatId,
   picture,
@@ -117,7 +60,7 @@ function Thumbnail({
       </span>
     );
   return source ? (
-    <img src={source} alt="" draggable={false} onError={failed} />
+    <img src={source} alt="" draggable={false} onError={() => failed()} />
   ) : null;
 }
 
@@ -170,7 +113,7 @@ export function StepPictures({
 }: {
   pictures: readonly StepPicture[];
 }) {
-  const { chatId } = useContext(ChatFilesContext);
+  const { chatId, preview } = useContext(ChatFilesContext);
   const [ref, near] = useNearViewport<HTMLDivElement>("pane");
   const [width, setWidth] = useState(600);
   const [activeId, setActiveId] = useState<string>();
@@ -195,6 +138,14 @@ export function StepPictures({
   const height = width < 500 ? 140 : 200;
   const first = firstVisible(pictures, width, height);
   const open = (index: number, from: HTMLButtonElement) => {
+    const picture = pictures[index];
+    if (picture?.kind === "screenshot" && preview) {
+      preview(
+        { kind: "pictures", pictureId: picture.id, title: "Screenshots" },
+        from,
+      );
+      return;
+    }
     opener.current = from;
     setActiveId(pictures[index]?.id);
   };

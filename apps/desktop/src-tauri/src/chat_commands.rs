@@ -56,6 +56,12 @@ pub struct ChatBridge {
     notifications: Mutex<HashMap<String, i32>>,
 }
 
+impl ChatBridge {
+    pub(crate) fn step_picture_original(&self, chat_id: &str, id: &str) -> Outcome<Vec<u8>> {
+        self.chats.read_step_picture(chat_id, id, true)
+    }
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 struct OpenRequest {
     chat_id: String,

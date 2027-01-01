@@ -3614,6 +3614,7 @@ export const Transcript = memo(function Transcript({
   alwaysOpenTurns = false,
   partsId,
   onEditMessage,
+  revealStep,
 }: {
   /** A view that only reads (a sub-agent's): nothing in it saves or sends. */
   readOnly?: boolean;
@@ -3623,6 +3624,7 @@ export const Transcript = memo(function Transcript({
   partsId?: string | undefined;
   /** Opens a new branched Chat draft from an eligible turn-starting user message. */
   onEditMessage?: (item: ItemOf<"user">) => void;
+  revealStep?: { step: string } | undefined;
   chat: ChatState;
   items: TranscriptItem[];
   parts: TranscriptPart[];
@@ -3663,6 +3665,45 @@ export const Transcript = memo(function Transcript({
   );
   const { jump } = useReading();
   const selectedMatch = useChatSearchMarks(searchable, parts, jump);
+  const stepAnchor = revealStep?.step;
+  const revealed = (() => {
+    if (!stepAnchor) return;
+    for (const part of parts) {
+      if (part.kind !== "turn") continue;
+      for (const block of part.turn.blocks) {
+        if (block.kind !== "stretch") continue;
+        const row = block.rows.find(
+          (row) =>
+            row.kind === "step" && row.step.sourceKeys?.includes(stepAnchor),
+        );
+        if (row)
+          return {
+            anchor: row.key,
+            occurrence: 0,
+            turn: part.turn.key,
+            stretch: block.key,
+          };
+      }
+    }
+    return { anchor: stepAnchor, occurrence: 0 };
+  })();
+  const revealedAnchor = revealed?.anchor;
+  const jumpedStep = useRef<typeof revealStep>(undefined);
+  useLayoutEffect(() => {
+    if (!revealStep || !revealedAnchor || jumpedStep.current === revealStep)
+      return;
+    const row = Array.from(
+      searchable.current?.querySelectorAll<HTMLElement>("[data-chat-search]") ??
+        [],
+    ).find((element) => element.dataset.chatSearch === revealedAnchor);
+    if (!row) return;
+    jumpedStep.current = revealStep;
+    row.tabIndex = -1;
+    row.focus({ preventScroll: true });
+    if (jump) jump(row);
+    else row.scrollIntoView?.({ block: "center" });
+  }, [revealStep, revealedAnchor, jump]);
+  const revealedMatch = selectedMatch ?? revealed;
   const chatId = chat.id;
   const gitChat = useMemo<Pick<ChatState, "id" | "folder" | "activity">>(
     () => ({ id: chat.id, folder: chat.folder, activity: chat.activity }),
@@ -4034,8 +4075,8 @@ export const Transcript = memo(function Transcript({
                                 part.turn.final.id === latestAnswerId
                               }
                               searched={
-                                selectedMatch?.turn === part.turn.key
-                                  ? selectedMatch
+                                revealedMatch?.turn === part.turn.key
+                                  ? revealedMatch
                                   : undefined
                               }
                             />

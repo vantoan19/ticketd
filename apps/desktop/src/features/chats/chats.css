@@ -1389,6 +1389,43 @@
 .chat-picture-original > [data-slot="empty-state"] {
   padding-inline: 16px;
 }
+
+.chat-picture-gallery {
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.chat-gallery-tools,
+.chat-gallery-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+}
+
+.chat-gallery-tools {
+  flex-wrap: wrap;
+}
+
+.chat-gallery-name {
+  overflow-wrap: anywhere;
+}
+
+.chat-gallery-strip {
+  overflow-x: auto;
+}
+
+.chat-gallery-strip > button {
+  flex: 0 0 72px;
+  height: 48px;
+}
+
+.chat-gallery-strip > button[aria-pressed="true"] {
+  outline: var(--focus-outline-width) solid var(--ring);
+}
 .chat-stretch-steps {
   padding-left: 16px;
 }

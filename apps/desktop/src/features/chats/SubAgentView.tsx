@@ -109,12 +109,14 @@ export function SubAgentView({
   actions,
   historyControl,
   historyStart,
+  revealStep,
   tray,
 }: {
   view: SubAgentViewData;
   actions: TranscriptActions;
   historyControl?: ReactNode;
   historyStart: number | null;
+  revealStep?: { step: string } | undefined;
   tray: Omit<ComponentProps<typeof SubAgentTray>, "view" | "focusConversation">;
 }) {
   const { chat, agent, endedSummary } = view;
@@ -140,7 +142,7 @@ export function SubAgentView({
     search.active.anchor !== endedSummary.failureMarkerId &&
     view.items.some((item) => item.id === search.active?.anchor),
   );
-  const showSteps = stepsOpen || hasSearchMatch;
+  const showSteps = stepsOpen || hasSearchMatch || Boolean(revealStep);
   const ending =
     !endedSummary && view.ending
       ? endingWords(view.ending, chat.harness.name)
@@ -239,6 +241,7 @@ export function SubAgentView({
                   alwaysOpenTurns={Boolean(endedSummary)}
                   partsId={endedSummary && showSteps ? stepsBodyId : undefined}
                   actions={actions}
+                  revealStep={revealStep}
                   readOnly
                   markerRef={marker}
                   contentRef={content}

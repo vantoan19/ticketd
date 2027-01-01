@@ -1,6 +1,7 @@
 //! Artifacts: deliverables saved as complete versions of exact Files.
 
 use crate::artifact_organize_commands::ArtifactOwnerInput;
+use crate::chat_commands::ChatBridge;
 use crate::{BridgeFailure, open_workspace};
 use serde::{Deserialize, Serialize};
 use ticketd_core::{
@@ -27,6 +28,10 @@ pub(crate) enum ArtifactSourceInput {
         chat_id: String,
         file: ChatArtifactFile,
     },
+    StepPicture {
+        chat_id: String,
+        id: String,
+    },
 }
 
 impl ArtifactSourceInput {
@@ -34,12 +39,23 @@ impl ArtifactSourceInput {
     fn resolve(
         self,
         workspace: &Workspace,
+        bridge: &ChatBridge,
     ) -> Result<(ArtifactSource, Option<ChatFileCopy>), ticketd_core::Error> {
         Ok(match self {
             Self::File { id } => (ArtifactSource::File { id, revision: None }, None),
             Self::Path { path } => (ArtifactSource::Path(path.into()), None),
             Self::ChatFile { chat_id, file } => {
                 let copy = workspace.chat_file_copy(&chat_id, &file)?;
+                (copy.source.clone(), Some(copy))
+            }
+            Self::StepPicture { chat_id, id } => {
+                let bytes = bridge
+                    .step_picture_original(&chat_id, &id)
+                    .map_err(|failure| ticketd_core::Error::Artifact(failure.message))?;
+                if bytes.is_empty() {
+                    return Err(ticketd_core::Error::Artifact("Preview expired".into()));
+                }
+                let copy = workspace.chat_step_picture_copy(&chat_id, &id, &bytes)?;
                 (copy.source.clone(), Some(copy))
             }
         })
@@ -150,6 +166,9 @@ fn artifact_save_options(
         ArtifactSourceInput::ChatFile { chat_id, file } => open_workspace()
             .and_then(|w| w.chat_artifact_save_options(&chat_id, &file))
             .map_err(BridgeFailure::from),
+        ArtifactSourceInput::StepPicture { chat_id, .. } => open_workspace()
+            .and_then(|w| w.chat_artifact_save_options_for_name(&chat_id, "screenshot.png".into()))
+            .map_err(BridgeFailure::from),
         ArtifactSourceInput::Path { path } => {
             let filename = std::path::Path::new(&path)
                 .file_name()
@@ -168,12 +187,13 @@ fn artifact_save_options(
 
 #[tauri::command]
 fn save_artifact(
+    bridge: tauri::State<'_, ChatBridge>,
     request_id: String,
     input: ArtifactSaveInput,
 ) -> Result<ArtifactView, BridgeFailure> {
     open_workspace()
         .and_then(|mut w| {
-            let (source, _copy) = input.source.resolve(&w)?;
+            let (source, _copy) = input.source.resolve(&w, &bridge)?;
             let saved = w.save_artifact(
                 &request_id,
                 NewArtifact {
@@ -202,6 +222,7 @@ fn save_artifact(
 
 #[tauri::command]
 fn add_artifact_version(
+    bridge: tauri::State<'_, ChatBridge>,
     request_id: String,
     id: String,
     expected_version_id: String,
@@ -209,7 +230,7 @@ fn add_artifact_version(
 ) -> Result<ArtifactVersionSave, BridgeFailure> {
     open_workspace()
         .and_then(|mut w| {
-            let (source, _copy) = source.resolve(&w)?;
+            let (source, _copy) = source.resolve(&w, &bridge)?;
             let save =
                 w.replace_artifact_primary(&request_id, &id, &expected_version_id, source, None)?;
             Ok(ArtifactVersionSave {

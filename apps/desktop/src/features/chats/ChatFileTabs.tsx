@@ -35,6 +35,7 @@ const icons = {
   diff: FileDiff,
   "turn-changes": FileDiff,
   image: Image,
+  pictures: Image,
   output: Terminal,
   "background-task": Terminal,
   document: FileText,
