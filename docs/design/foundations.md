@@ -27,7 +27,7 @@ Canonical hex, pixel, shadow, and spring definitions live in [`apps/desktop/src/
 - **Status dots (one meaning everywhere, never shown without words):**
   - **Green (`--status-ready`):** Ready, synced, open external source.
   - **Orange (`--status-blocked`):** Needs you, Source unavailable, unrecognized tracker state, unresolved publication: a person is needed.
-  - **Red (`--error-foreground`):** Blocked and failed, as a small dot with gray words.
+  - **Red (`--error-foreground`):** Blocked and failed, as a small dot with gray words. Also the dot beside **Recording** while the screen is recorded.
   - **Blue (`--status-unread`):** Unread item or unseen finished Chat.
   - **Teal (`--teal`):** Monitoring (Chat waiting on finite background tasks).
   - Transient or settled states (`Refreshing GitHub…`, `Closed on GitHub`) use words without a dot. Current PR check failures use a red cross + word; historical check failures use a neutral cross.

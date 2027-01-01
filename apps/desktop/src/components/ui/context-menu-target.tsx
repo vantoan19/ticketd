@@ -76,6 +76,14 @@ function trackPendingLoad(): () => void {
 const fromKeyboard = new WeakSet<Event>();
 /** Synthetic contextmenu events forwarded to the hidden Radix trigger (ignored by ancestor targets). */
 const internalTriggerEvents = new WeakSet<Event>();
+
+/**
+ * A dialog opened from inside a record is drawn elsewhere, but React still
+ * passes its events up through the record, whose menu it is not.
+ */
+const drawnElsewhere = (event: React.SyntheticEvent<Element>) =>
+  !event.currentTarget.contains(event.target as Node);
+
 /** A native contextmenu this soon after a keyboard open is the same gesture's echo. */
 const KEY_ECHO_MS = 400;
 /** Every right-click menu's width (context-menu.css) and its window clearance. */
@@ -357,7 +365,8 @@ export function ContextMenuTarget({
     onContextMenuCapture: (event) => {
       if (internalTriggerEvents.has(event.nativeEvent)) return;
       childProps.onContextMenuCapture?.(event);
-      if (disabled || fromKeyboard.has(event.nativeEvent)) return;
+      if (disabled || drawnElsewhere(event)) return;
+      if (fromKeyboard.has(event.nativeEvent)) return;
       if (performance.now() - keyOpenedAt.current < KEY_ECHO_MS) {
         event.preventDefault();
         event.stopPropagation();
@@ -386,7 +395,7 @@ export function ContextMenuTarget({
     onContextMenu: (event) => {
       if (internalTriggerEvents.has(event.nativeEvent)) return;
       childProps.onContextMenu?.(event);
-      if (disabled || event.defaultPrevented) return;
+      if (disabled || event.defaultPrevented || drawnElsewhere(event)) return;
       event.preventDefault();
       openAt(event.clientX, event.clientY);
     },
@@ -394,6 +403,7 @@ export function ContextMenuTarget({
       childProps.onKeyDown?.(event);
       if (event.defaultPrevented || disabled || !isContextMenuKey(event))
         return;
+      if (drawnElsewhere(event)) return;
       // Focus may sit on a control inside the record (a card's Open
       // button): the record's menu opens under that control. Text fields
       // keep the key; a nested record has already answered and stopped it.

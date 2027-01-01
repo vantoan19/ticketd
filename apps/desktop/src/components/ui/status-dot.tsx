@@ -11,7 +11,8 @@ export type StatusDotTone =
   | "neutral"
   | "positive"
   | "attention"
-  | "monitoring";
+  | "monitoring"
+  | "recording";
 
 const TONE_COLOR: Record<StatusDotTone, string> = {
   ready: "bg-status-ready",
@@ -24,6 +25,8 @@ const TONE_COLOR: Record<StatusDotTone, string> = {
   attention: "bg-status-blocked",
   /** Background tasks keep running: the existing --teal token, as a quiet dot. */
   monitoring: "bg-(--teal)",
+  /** The screen is being recorded: red, as on every recorder. */
+  recording: "bg-(--error-foreground)",
 };
 
 /** A small colored dot. Always place it beside a word; color alone carries no meaning. */
