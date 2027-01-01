@@ -1256,19 +1256,24 @@ impl Workspace {
             // The adviser recalls its own memories, in the scope of the lead's work.
             let lead_chat = &request.advice.lead_chat_id;
             let project = workspace.advice_project(lead_chat)?;
-            sections.extend(workspace.memory_sections(
+            let excluded = crate::chats::handover::not_passed_on(
+                &workspace.connection,
+                chat_id,
+                Some(&adviser.id),
+            )?;
+            sections.extend(workspace.home_memory_sections(
                 &adviser.id,
                 project.as_deref(),
                 harness.as_str(),
                 &request.advice.question,
-                None,
+                &excluded,
             )?);
             sections.extend(workspace.advice_excerpts(&request.advice.id)?);
             let retire_session = workspace.session_holds_withdrawn_memory(
                 chat_id,
                 &adviser.id,
                 project.as_deref(),
-                &[],
+                &excluded,
             )?;
             Ok(Some(Addressing::Addressed(AddressedInput {
                 participant: Some(adviser.id),

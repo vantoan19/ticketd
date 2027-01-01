@@ -2057,6 +2057,15 @@ impl Workspace {
         if !is_own {
             excluded = follow_up_exclusions(excluded, workspace.left_out(chat_id, message_id)?);
         }
+        excluded.extend(
+            crate::chats::handover::not_passed_on(
+                &workspace.connection,
+                chat_id,
+                Some(&request.agent_id),
+            )?
+            .into_iter()
+            .filter(|id| id.starts_with(MEMORY_SECTION)),
+        );
         let question = workspace.chat_input_text(message_id)?;
         let chat = workspace.chat(chat_id)?;
         let harness = chat.harness.clone();
