@@ -1,5 +1,8 @@
 //! Takes a picture of a Browser tab's page from the web engine itself.
 //!
+//! The crate also owns the unseen window that pictures a Design's screens
+//! (`picture`, ADR 0080).
+//!
 //! The picture stands in for the live page while a menu or dialog covers it. Asking
 //! the engine (WKWebView on macOS, WebView2 on Windows) needs no Screen Recording
 //! permission and never includes other apps' windows, unlike capturing the screen.
