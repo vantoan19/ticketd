@@ -2,7 +2,13 @@
  * A Design's unfinished work met a newer version (T-AX744): say so over the canvas,
  * then show what both make together and ask only where both changed the same thing.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import {
@@ -21,8 +27,8 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { useWrote } from "@/lib/workspace-reads";
-import { DesignBoard } from "../design/canvas/DesignBoard";
 import { CanvasNotice, CanvasPanel } from "../design/canvas/floats";
+import { ProposalContext, type Proposal } from "../design/canvas/proposal";
 import { destinationsOf, frameSource } from "../design/design-model";
 import { useDesignPreview } from "../design/use-design";
 import { useAttemptPreview } from "./use-attempt-preview";
@@ -37,7 +43,10 @@ export function NewerDesign({
   view,
   onLater,
   onSaved,
+  children,
 }: {
+  /** The viewer of the version that is current. */
+  children: ReactNode;
   detail: ArtifactAttemptDetail;
   /** The Artifact at its current version. */
   view: ArtifactView;
@@ -111,8 +120,6 @@ export function NewerDesign({
     setBusy(false);
   }
 
-  const design = combining && combined ? combined.design : detail.design!;
-  const session = combining ? result.session : work.session;
   const current = view.current_number;
   const who = detail.agent ?? "this work";
   const problem = failed ?? failure;
@@ -194,31 +201,29 @@ export function NewerDesign({
     </CanvasPanel>
   );
 
+  const proposal: Proposal = {
+    over: panel || notice,
+    ...(combining &&
+      combined && {
+        shown: {
+          design: combined.design,
+          session: result.session,
+          screen: combined.choices.find((each) => each.screens.length)
+            ?.screens[0],
+        },
+      }),
+  };
   return (
     <>
       {!combining && problem && (
         <FailureAlert size="compact" failure={problem} />
       )}
-      <DesignBoard
-        // Coming to the result, stand at the first screen that asks something.
-        key={combining && combined ? "combined" : "work"}
-        design={design}
-        session={session}
-        pictures={null}
-        screen={
-          combining
-            ? combined?.choices.find((each) => each.screens.length)?.screens[0]
-            : undefined
-        }
-        frameStateOf={() => (session ? "ready" : "loading")}
-        incomplete={!session}
-        reserve={!!panel}
-        slots={{ overRight: panel || notice }}
-      />
+      <ProposalContext.Provider value={proposal}>
+        <div className="artifact-stage">{children}</div>
+      </ProposalContext.Provider>
     </>
   );
 }
-
 function combineSentence(combined: ArtifactCombined, current: number) {
   const { length } = combined.choices;
   if (!length) return `Your changes and v${current} fit together.`;

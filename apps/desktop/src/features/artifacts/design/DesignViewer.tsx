@@ -11,6 +11,7 @@ import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
 import { keepDesignPlace, type DesignLastPlace } from "../last-place";
 import { PreviewDiscussionContext } from "../preview-discussion";
+import { ProposalContext } from "./canvas/proposal";
 import { DesignBoard, type DesignBoardProps } from "./canvas/DesignBoard";
 import { PicturePaneContext } from "./canvas/picture-pane";
 import { CommentsContext } from "./comments/context";
@@ -139,6 +140,8 @@ function Viewed({
   ReturnType<typeof useDesignPreview> & { settled: string }) {
   const discussion = useContext(PreviewDiscussionContext);
   const picture = useContext(PicturePaneContext);
+  const proposal = useContext(ProposalContext);
+  const over = proposal?.over;
   const alone =
     solo !== undefined &&
     preview.state === "open" &&
@@ -241,6 +244,7 @@ function Viewed({
       overRight: (
         <>
           {DESIGN_SLOTS.overRight}
+          {over}
           <ReviewPanel
             onComment={
               member && design && commentable
@@ -300,6 +304,7 @@ function Viewed({
       values,
       keep,
       drop,
+      over,
     ],
   );
   // A box opened on one version does not follow to another.
@@ -323,7 +328,13 @@ function Viewed({
     );
   const { status } = preview;
   const listed = status.status === "ready" && status.design.screens.length > 0;
-  if (!listed && !alone) return <>{fallback}</>;
+  if (!listed && !alone)
+    return (
+      <>
+        {over}
+        {fallback}
+      </>
+    );
   const shown = listed
     ? (hand.design ?? (status as { design: ArtifactDesign }).design)
     : soloDesign;
@@ -334,7 +345,21 @@ function Viewed({
         {probe}
       </div>
     );
-  const canvas = (
+  const proposed = proposal?.shown;
+  const canvas = proposed ? (
+    // What would be saved is looked at; nothing is pinned or edited on it.
+    <DesignBoard
+      key="proposed"
+      design={proposed.design}
+      session={proposed.session}
+      pictures={null}
+      screen={proposed.screen}
+      frameStateOf={() => (proposed.session ? "ready" : "loading")}
+      incomplete={!proposed.session}
+      reserve
+      slots={slots}
+    />
+  ) : (
     <WorkBoard
       // An earlier version shows what it had, not what is being written.
       current={!old && listed}
@@ -369,7 +394,9 @@ function Viewed({
       // The field stands for your unsaved edits too.
       slots={slots}
       // In a narrow window the controls are a sheet along the bottom.
-      reserve={reviewed || (tweaking !== null && window.innerWidth > 640)}
+      reserve={
+        !!proposal || reviewed || (tweaking !== null && window.innerWidth > 640)
+      }
     />
   );
   return (
