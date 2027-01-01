@@ -1164,8 +1164,11 @@ test("a waiting edit approval shows the first changed lines and opens the full p
     chat: chatState({ id: "c1", title: "Demo Chat", activity: "waiting" }),
     items: [proposed],
   });
-  expect(screen.getByText("Proposed line 1")).toBeTruthy();
-  expect(screen.queryByText("Proposed line 10")).toBeNull();
+  const preview = screen.getByRole("region", { name: "Proposed edit preview" });
+  expect(within(preview).getByText(/Proposed line 1$/)).toBeTruthy();
+  expect(within(preview).getByText("1", { exact: true })).toBeTruthy();
+  expect(screen.getByText("10 lines to add, 0 to remove")).toBeTruthy();
+  expect(screen.queryByText(/Proposed line 10$/)).toBeNull();
   expect(screen.getByText("2 more changed lines")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Open in tab" }));
   expect(await screen.findByText(/Proposed line 10/)).toBeTruthy();

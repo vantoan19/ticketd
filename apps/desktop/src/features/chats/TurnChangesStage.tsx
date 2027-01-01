@@ -29,6 +29,7 @@ export function TurnChangesStage({
   onShowUncommitted,
   allowCurrentFile = true,
   proposed = false,
+  showLineNumbers = true,
   comparisonControls,
 }: {
   changes: TurnChanges;
@@ -37,6 +38,7 @@ export function TurnChangesStage({
   onShowUncommitted?: (() => void) | undefined;
   allowCurrentFile?: boolean;
   proposed?: boolean;
+  showLineNumbers?: boolean;
   comparisonControls?: ReactNode;
 }) {
   const target = useRef<HTMLHeadingElement>(null);
@@ -270,7 +272,7 @@ export function TurnChangesStage({
                             key={hunkIndex}
                             hunk={hunk}
                             columns={columns && !change && !diff.change}
-                            showLineNumbers={!proposed}
+                            showLineNumbers={showLineNumbers}
                           />
                         ))
                       )}

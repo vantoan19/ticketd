@@ -1237,6 +1237,7 @@ function OutputStage({
 
 export const ChatFileStage = memo(function ChatFileStage({
   chatId,
+  harnessId,
   tab,
   active = true,
   working = false,
@@ -1247,6 +1248,7 @@ export const ChatFileStage = memo(function ChatFileStage({
   readingPosition,
 }: {
   chatId: string;
+  harnessId?: string;
   tab: OwnerTab;
   active?: boolean;
   working?: boolean;
@@ -1305,6 +1307,7 @@ export const ChatFileStage = memo(function ChatFileStage({
           <TurnChangesStage
             key={tab.key}
             proposed
+            showLineNumbers={harnessId === "codex"}
             changes={{
               files: edits.map((diff, index) => ({
                 anchor: String(index),

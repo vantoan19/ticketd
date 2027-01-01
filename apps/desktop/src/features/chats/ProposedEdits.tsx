@@ -5,15 +5,18 @@ import { PanelTopOpen } from "@/lib/icons";
 import { CurrentFileOpener } from "./chat-file-tabs";
 import type { ChatFileDiff } from "./client";
 import { PathText } from "./FileName";
+import { TurnChangeLines } from "./TurnChangeLines";
 
 const PREVIEW_LINES = 8;
 
 export function ProposedEditPreview({
   requestId,
   edits,
+  showLineNumbers,
 }: {
   requestId: string;
   edits: ChatFileDiff[];
+  showLineNumbers: boolean;
 }) {
   const open = useContext(CurrentFileOpener);
   if (!edits.length)
@@ -24,26 +27,53 @@ export function ProposedEditPreview({
     );
 
   const files = [];
-  let total = 0;
+  let added = 0;
+  let removed = 0;
   for (const edit of edits) {
-    const lines = edit.hunks.flatMap((hunk) =>
-      hunk.lines.filter((line) => line.kind !== "context"),
-    );
-    if (total < PREVIEW_LINES) {
-      files.push({ edit, lines: lines.slice(0, PREVIEW_LINES - total) });
+    const visible = added + removed < PREVIEW_LINES;
+    const hunks = [];
+    for (const hunk of edit.hunks) {
+      const lines = [];
+      for (const line of hunk.lines) {
+        if (added + removed < PREVIEW_LINES) lines.push(line);
+        if (line.kind === "add") added++;
+        if (line.kind === "remove") removed++;
+      }
+      if (lines.length) hunks.push({ ...hunk, lines });
     }
-    total += lines.length;
+    if (visible) files.push({ edit, hunks });
   }
+  const hidden = added + removed - PREVIEW_LINES;
   return (
     <section
       aria-label="Proposed file changes"
       className="min-w-0 rounded-md border"
     >
       <div className="flex items-center justify-between gap-2 border-b px-2 py-1">
-        <span>
-          {plural(new Set(edits.map((edit) => edit.path)).size, "file")} to
-          change
-        </span>
+        <div className="flex items-center gap-2">
+          <span>
+            {plural(new Set(edits.map((edit) => edit.path)).size, "file")} to
+            change
+          </span>
+          {added + removed > 0 &&
+            edits.every((edit) => !edit.baseline_missing) && (
+              <span className="flex gap-1 tabular-nums">
+                <span className="sr-only">
+                  {added} lines to add, {removed} to remove
+                </span>
+                {added > 0 && (
+                  <span aria-hidden className="text-icon-positive">
+                    +{added.toLocaleString()}
+                  </span>
+                )}
+                {removed > 0 && (
+                  <span aria-hidden className="text-(--error-foreground)">
+                    −{removed.toLocaleString()}
+                  </span>
+                )}
+              </span>
+            )}
+        </div>
         {open && (
           <Button
             type="button"
@@ -66,40 +96,36 @@ export function ProposedEditPreview({
         )}
       </div>
       <div
-        className="q-scroll overflow-x-auto"
+        className="diff-review-scroller q-scroll max-h-40 overflow-auto"
+        data-variant="chat"
         role="region"
         aria-label="Proposed edit preview"
         tabIndex={0}
       >
-        {files.map(({ edit, lines }, index) => (
-          <div key={index} className="px-2 py-1">
-            <div className="font-mono wrap-anywhere">
+        {files.map(({ edit, hunks }, index) => (
+          <div key={index}>
+            <div className="px-2 py-1 font-mono wrap-anywhere">
               <PathText path={edit.path} />
             </div>
             {edit.baseline_missing && (
-              <p className="text-muted-foreground">
+              <p className="px-2 text-muted-foreground">
                 Only the proposed contents are available.
               </p>
             )}
-            {lines.map((line, lineIndex) => (
-              <code
-                key={lineIndex}
-                data-kind={line.kind}
-                className="block whitespace-pre data-[kind=add]:text-icon-positive data-[kind=remove]:text-(--error-foreground)"
-              >
-                <span aria-hidden>{line.kind === "add" ? "+ " : "− "}</span>
-                <span className="sr-only">
-                  {line.kind === "add" ? "Added " : "Removed "}
-                </span>
-                {line.text}
-              </code>
+            {hunks.map((hunk, hunkIndex) => (
+              <TurnChangeLines
+                key={hunkIndex}
+                hunk={hunk}
+                columns={false}
+                showLineNumbers={showLineNumbers}
+              />
             ))}
           </div>
         ))}
       </div>
-      {total > PREVIEW_LINES && (
+      {hidden > 0 && (
         <p className="border-t px-2 py-1 text-muted-foreground">
-          {plural(total - PREVIEW_LINES, "more changed line")}
+          {plural(hidden, "more changed line")}
         </p>
       )}
     </section>
