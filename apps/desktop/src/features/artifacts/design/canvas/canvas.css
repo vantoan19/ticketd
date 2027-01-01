@@ -836,3 +836,8 @@
 .design-canvas[data-picture] .design-screen .design-screen-name {
   padding-right: 2px;
 }
+
+/* The count of pictures never lies over a notice that says something. */
+.design-viewer:has(.canvas-notice:not([data-count])) .canvas-notice[data-count] {
+  display: none;
+}

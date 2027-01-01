@@ -601,17 +601,24 @@ export function DesignBoard({
     })),
   );
   // Pictures that take long are counted, so an empty frame is not a mystery.
-  // Only the screens in sight: far ones are not asked for.
+  // Only the screens in sight: far ones are not asked for. A screen an Agent
+  // writes is drawn live, so no picture of it is on the way.
   const counted = laid.screens.filter(
     (each) =>
       shown?.has(each.id) &&
       ready(each.id) &&
+      !handed?.stateOf(each.id) &&
       arrived[each.id] !== "unavailable",
   );
   const pictured = counted.filter(
     (each) => arrived[each.id] === "ready",
   ).length;
-  const waiting = !!pictures && !unpictured && pictured < counted.length;
+  // Walking past a version asks for no new picture, so none is waited for.
+  const waiting =
+    !!pictures &&
+    !pictures.stored &&
+    !unpictured &&
+    pictured < counted.length;
   const [slow, setSlow] = useState(false);
   const [quiet, setQuiet] = useState(false);
   useEffect(() => {
@@ -837,6 +844,7 @@ export function DesignBoard({
           !quiet &&
           !play && (
             <CanvasNotice
+              count
               sentence={`${pictured} of ${counted.length} pictures ready`}
               actions={
                 shown!.size < laid.screens.length
