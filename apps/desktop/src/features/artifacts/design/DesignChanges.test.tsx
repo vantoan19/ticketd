@@ -283,7 +283,9 @@ describe("what a new version changed", () => {
     open();
     const said = await line(changes.note);
     within(said as HTMLElement).getByText("Comparing…");
-    expect(screen.queryByRole("button", { name: /screens|^Show/ })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /^\d+ screens|^Show/ }),
+    ).toBeNull();
     drawn = true;
     await screen.findByRole("button", { name: "2 screens" }, { timeout: 5000 });
     expect(screen.queryByText("Comparing…")).toBeNull();
@@ -297,20 +299,39 @@ describe("what a new version changed", () => {
       if (command === "design_changes")
         return { ...changes, changed: [], maybe: ["bag", "payment"] };
       if (command === "design_picture") {
-        const { width, screen: id } = payload as {
-          width: number;
+        const { versionId, screen: id } = payload as {
+          versionId: string;
           screen: string;
         };
-        // The width the comparison asks for.
-        if (width === 400) asked.push(id);
+        // Only the comparison asks for pictures of the version before.
+        if (versionId === "v1") asked.push(id);
         return { status: "ready", url: "data:image/png;base64,AAAA" };
       }
       if (command === "design_requests")
         return {
           requests: [
             {
+              request_id: "r1",
+              chat_id: "chat",
+              message_id: "m1",
+              version_id: "v1",
+              state: "answered",
+              paused: false,
               result: { version_id: "v2", number: 2 },
-              comments: [{ discussion_id: "one" }],
+              waiting_version: null,
+              comments: [
+                {
+                  discussion_id: "one",
+                  reply_entry_id: null,
+                  general: false,
+                },
+              ],
+              ask: false,
+              answered_by: "codex",
+              harness: "codex",
+              agent_id: null,
+              note: null,
+              changed: [],
             },
           ],
           maker: null,
