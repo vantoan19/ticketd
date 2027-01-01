@@ -146,3 +146,33 @@ it("keeps the open screen out from under a panel", () => {
   expect(right(plain)).toBeGreaterThan(size.width - PANEL_ROOM);
   expect(right(beside)).toBeLessThanOrEqual(size.width - PANEL_ROOM);
 });
+
+describe("the open screen in a small window (canvas v9 at 480 by 600)", () => {
+  const window = { width: 480, height: 520 };
+  const row = [0, 1, 2].map((at) => ({
+    id: `s${at}`,
+    x: at * 470,
+    y: 0,
+    width: 390,
+    height: 720,
+  }));
+
+  it("stands whole above the field and its line, at 47%", () => {
+    const view = openView(row[1]!, window, row);
+    expect(Math.round(view.z * 100)).toBe(47);
+    // The field and its line take the lower 129 px.
+    expect(view.y + row[1]!.height * view.z).toBeLessThanOrEqual(520 - 129);
+  });
+
+  it("stands at 97% with the conversation open, which holds the field", () => {
+    const canvas = { width: 780, height: 820, talking: true };
+    const view = openView(row[1]!, canvas, row);
+    expect(Math.round(view.z * 100)).toBe(97);
+    expect(view.x + (row[1]!.x + 195) * view.z).toBeCloseTo(390);
+  });
+
+  it("takes the room of the field beside a Chat, which has only the line", () => {
+    const view = openView(row[1]!, { ...window, besideChat: true }, row);
+    expect(Math.round(view.z * 100)).toBe(56);
+  });
+});

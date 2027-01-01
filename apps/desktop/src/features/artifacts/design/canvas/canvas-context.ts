@@ -52,7 +52,8 @@ export type CanvasActions = {
     | {
         start: (id: string) => void;
         pick: (destination: Destination, target: Target) => void;
-        leave: () => void;
+        /** Closes what is open over the screen; false when nothing was. */
+        leave: () => boolean;
       }
     | undefined;
 };

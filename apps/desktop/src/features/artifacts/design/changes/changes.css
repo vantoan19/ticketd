@@ -32,6 +32,14 @@
 .design-change-blank > span {
   scale: var(--k);
 }
+/* Beside the name, while the screen shows that version. */
+.design-change-was {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--radius-segment);
+  background: var(--foreground);
+  color: var(--background);
+}
 /* Blue is what you have not seen yet. */
 .design-change-new {
   position: absolute;

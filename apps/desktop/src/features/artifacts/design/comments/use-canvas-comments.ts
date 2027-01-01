@@ -26,6 +26,7 @@ function pinsWith(
   shared: PlaceMark[],
   waiting: DesignWaiting[],
   current: string | null,
+  writing: DesignPlace | null,
   /** The places that have a number already. */
   places: number,
 ): PlaceMark[] {
@@ -35,7 +36,9 @@ function pinsWith(
     // Threads of two versions can stand on one part: one pin that counts both.
     const there = pins.get(key);
     const also =
-      pin.current || !!pin.items?.some((item) => item.id === current);
+      pin.current ||
+      pin.id === current ||
+      !!pin.items?.some((item) => item.id === current);
     pins.set(
       key,
       there
@@ -72,6 +75,24 @@ function pinsWith(
       waits: !there || there.waits === true,
       items: [...(there?.items ?? []), item],
     });
+  }
+  // The part written about has its pin already, with the number to come.
+  if (writing) {
+    const key = partKey(writing);
+    const there = pins.get(key);
+    pins.set(
+      key,
+      there
+        ? { ...there, current: true }
+        : {
+            id: "next",
+            number: number + 1,
+            locator: writing,
+            // Not a comment yet, so no screen counts it.
+            count: 0,
+            current: true,
+          },
+    );
   }
   return [...pins.values()];
 }
@@ -172,7 +193,6 @@ export function useCanvasComments({
   const questions = useDesignQuestions(read);
   const [open, setOpen] = useState<OpenBox | null>(null);
   const [removed, setRemoved] = useState<DesignWaiting | null>(null);
-  const [sheet, setSheet] = useState<HTMLElement | null>(null);
   const [listing, setListing] = useState<CanvasComments["listing"]>(null);
   const fresh = useFresh(read);
   const opening = useRef(0);
@@ -322,7 +342,8 @@ export function useCanvasComments({
   // A new comment has its pin once its first words are kept, and it is this box's.
   const current = !open
     ? null
-    : (open.start.discussion_id ??
+    : (open.thread ??
+      open.start.discussion_id ??
       [...waiting]
         .reverse()
         .find(
@@ -336,7 +357,13 @@ export function useCanvasComments({
     ...marks,
     // An earlier version takes no words, so nothing waits on it.
     pins: askedPins(
-      pinsWith(marks.pins, old ? [] : waiting, current, marks.places ?? 0),
+      pinsWith(
+        marks.pins,
+        old ? [] : waiting,
+        current,
+        open && !current ? open.place : null,
+        marks.places ?? 0,
+      ),
       questions,
     ).map((pin) => {
       const working = !!pin.items?.some(
@@ -396,8 +423,6 @@ export function useCanvasComments({
     unlist,
     old,
     states: fresh.states,
-    sheet,
-    setSheet,
     show,
     close,
     reword,
