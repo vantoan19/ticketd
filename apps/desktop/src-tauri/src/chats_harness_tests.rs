@@ -410,6 +410,10 @@ async fn the_planning_turn_of_a_handoff_is_followed_through_a_busy_workspace() {
     })
     .await;
     assert_eq!(planning().id, claim);
+    wait_until("the finished claim no longer has a watcher", || {
+        !lock(&f.chats.followed_openings).contains(&claim)
+    })
+    .await;
     let submitted = claude
         .written()
         .iter()

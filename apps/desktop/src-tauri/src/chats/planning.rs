@@ -356,14 +356,25 @@ impl Chats {
                 "could not carry out the planning requests"
             );
         }
-        if let Ok(mut workspace) = self.workspace()
-            && let Err(error) = workspace.finish_planning_turn(claim, state)
-        {
-            tracing::warn!(%error, "could not save the planning outcome");
+        // Retrying the final write must not carry out the Turn's requests again.
+        for attempt in 1..=5 {
+            let saved = self
+                .workspace()
+                .and_then(|mut workspace| Ok(workspace.finish_planning_turn(claim, state)?));
+            #[cfg(test)]
+            self.planning_finish_attempts
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            match saved {
+                Ok(()) => break,
+                Err(error) if attempt == 5 => {
+                    tracing::warn!(
+                        error_kind = error.code,
+                        "could not save the planning outcome"
+                    );
+                }
+                Err(_) => tokio::time::sleep(Duration::from_millis(500)).await,
+            }
         }
-        #[cfg(test)]
-        self.planning_finish_attempts
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         crate::wake::CHANGED.notify();
     }
 
@@ -469,18 +480,21 @@ impl Chats {
     fn follow_planning_opening(self: &Arc<Self>, opening: HandoverPlanningOpening) {
         let service = self.clone();
         tauri::async_runtime::spawn(async move {
-            let Ok(host) = service.host() else { return };
-            let result = service
-                .planning_turn_end(
-                    &host,
-                    &opening.chat_id,
-                    &opening.claim,
-                    opening.earlier_turn,
-                )
-                .await;
-            service
-                .settle_planning(&opening.chat_id, &opening.claim, result)
-                .await;
+            if let Ok(host) = service.host() {
+                let result = service
+                    .planning_turn_end(
+                        &host,
+                        &opening.chat_id,
+                        &opening.claim,
+                        opening.earlier_turn,
+                    )
+                    .await;
+                service
+                    .settle_planning(&opening.chat_id, &opening.claim, result)
+                    .await;
+            }
+            // A later scan can recover a claim if this watcher could not save it.
+            lock(&service.followed_openings).remove(&opening.claim);
         });
     }
 
@@ -569,6 +583,9 @@ pub(crate) async fn tend_planning(chats: Arc<Chats>) {
             workspace.archive_planning_chats(day)?;
             Ok(workspace.planning_weekday_due(now)?)
         })();
+        if recovered {
+            chats.follow_planning_openings();
+        }
         if matches!(due, Ok(true))
             && let Err(error) = chats.start_today_planning(None, true).await
         {
