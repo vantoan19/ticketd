@@ -5,6 +5,7 @@
 //! Windows it stands far off the screen. Neither takes the focus. The pages come
 //! from a loopback preview and reach no other address and no part of ticketd.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -86,10 +87,20 @@ pub struct PictureWindow<R: Runtime> {
     window: WebviewWindow<R>,
     /// The only address prefix the window may go to: the current page's origin.
     allowed: Arc<Mutex<String>>,
+    /// The last thing asked of the page went unanswered.
+    silent: AtomicBool,
 }
 
 impl<R: Runtime> Drop for PictureWindow<R> {
     fn drop(&mut self) {
+        // WebKit keeps the process of a closed page running while a question to it
+        // waits for an answer, so a page that hangs would heat the computer until
+        // ticketd quits.
+        if self.silent.load(Ordering::Relaxed)
+            && let Err(error) = platform::end_page_process(&self.window)
+        {
+            tracing::debug!(%error, "could not end the picture window's page");
+        }
         if let Err(error) = self.window.destroy() {
             tracing::debug!(%error, "could not close the picture window");
         }
@@ -138,7 +149,11 @@ impl<R: Runtime> PictureWindow<R> {
                 )
         };
         let window = builder.build().map_err(|error| error.to_string())?;
-        let picture = Self { window, allowed };
+        let picture = Self {
+            window,
+            allowed,
+            silent: AtomicBool::new(false),
+        };
         platform::prepare(&picture.window)?;
         Ok(picture)
     }
@@ -195,7 +210,10 @@ impl<R: Runtime> PictureWindow<R> {
         platform::snapshot(&self.window, shot, reply).map_err(Missed::Failed)?;
         match tokio::time::timeout(SNAPSHOT_TIMEOUT, receiver).await {
             Ok(Ok(result)) => result.map_err(Missed::Failed),
-            Ok(Err(_)) | Err(_) => Err(Missed::NotDrawn("no snapshot")),
+            Ok(Err(_)) | Err(_) => {
+                self.silent.store(true, Ordering::Relaxed);
+                Err(Missed::NotDrawn("no snapshot"))
+            }
         }
     }
 
@@ -219,10 +237,12 @@ impl<R: Runtime> PictureWindow<R> {
                 }
             })
             .map_err(|error| Missed::Failed(error.to_string()))?;
-        Ok(tokio::time::timeout(patience, receiver)
+        let answer = tokio::time::timeout(patience, receiver)
             .await
             .ok()
-            .and_then(Result::ok))
+            .and_then(Result::ok);
+        self.silent.store(answer.is_none(), Ordering::Relaxed);
+        Ok(answer)
     }
 
     /// Asks the page until it answers `wanted`, or the time is up. An empty answer
@@ -295,7 +315,8 @@ mod platform {
     use std::sync::Arc;
 
     use block2::RcBlock;
-    use objc2::MainThreadMarker;
+    use objc2::runtime::NSObjectProtocol;
+    use objc2::{MainThreadMarker, msg_send, sel};
     use objc2_app_kit::{
         NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
         NSFloatingWindowLevel, NSImage, NSWindow, NSWindowCollectionBehavior,
@@ -306,6 +327,25 @@ mod platform {
 
     use super::Shot;
     use crate::{Reply, png_from_image, send};
+
+    /// Ends the process that runs the page, which the window takes with it no other
+    /// way when the page hangs. WebKit has no public call for this; where the private
+    /// one is gone, the process stays until ticketd quits.
+    pub(super) fn end_page_process<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
+        window
+            .with_webview(|platform| {
+                // SAFETY: `inner()` is this live window's WKWebView, used on the main
+                // thread. The selector takes and returns nothing, and is sent only
+                // to a view that answers to it.
+                unsafe {
+                    let view: &WKWebView = &*platform.inner().cast::<WKWebView>();
+                    if view.respondsToSelector(sel!(_killWebContentProcessAndResetState)) {
+                        let () = msg_send![view, _killWebContentProcessAndResetState];
+                    }
+                }
+            })
+            .map_err(|error| error.to_string())
+    }
 
     /// Makes the window fully transparent, lets the mouse through, and orders it in
     /// without activating ticketd.
@@ -409,6 +449,11 @@ mod platform {
     use super::Shot;
     use crate::{Reply, send};
 
+    /// Closing a WebView2 ends a renderer that does not answer.
+    pub(super) fn end_page_process<R: Runtime>(_window: &WebviewWindow<R>) -> Result<(), String> {
+        Ok(())
+    }
+
     /// Mutes the view and stops the engine from showing its own dialogs.
     pub(super) fn prepare<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
         window
@@ -492,6 +537,10 @@ mod platform {
 
     pub(super) fn prepare<R: Runtime>(_window: &WebviewWindow<R>) -> Result<(), String> {
         Err(UNAVAILABLE.to_owned())
+    }
+
+    pub(super) fn end_page_process<R: Runtime>(_window: &WebviewWindow<R>) -> Result<(), String> {
+        Ok(())
     }
 
     pub(super) fn frame<R: Runtime>(

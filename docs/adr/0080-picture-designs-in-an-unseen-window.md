@@ -67,6 +67,11 @@ arrived on this computer is not kept. A window that missed a picture is closed, 
 page that gave no answer twice is not drawn again until its version changes or ticketd
 restarts. The canvas does not run such a page by itself either.
 
+On macOS closing the window does not stop such a page: WebKit keeps its process running
+while a question to it is unanswered. The window of a silent page therefore ends the
+process with a private WebKit call, made only if the view answers to it; there is no
+public one.
+
 A File removed from a Design clears the pictures of the versions that held it, and the
 rest of the Design is drawn again. The name of a kept picture also carries which Files
 were removed, so one taken before a removal nobody announced here is never served.
