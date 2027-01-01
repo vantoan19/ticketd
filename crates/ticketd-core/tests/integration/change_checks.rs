@@ -73,6 +73,8 @@ fn a_document_in_trash_cannot_be_verified() {
 fn git(folder: &Path, arguments: &[&str]) {
     let status = Command::new("git")
         .current_dir(folder)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", folder.join(".test-global-git-config"))
         .args([
             "-c",
             "user.name=Test",
@@ -89,7 +91,7 @@ fn git(folder: &Path, arguments: &[&str]) {
 
 fn repository() -> (tempfile::TempDir, ChangeTarget) {
     let folder = tempfile::tempdir().unwrap();
-    git(folder.path(), &["init", "-q"]);
+    git(folder.path(), &["init", "--template=", "-q"]);
     std::fs::write(folder.path().join("retry.rs"), "once").unwrap();
     git(folder.path(), &["add", "retry.rs"]);
     git(folder.path(), &["commit", "-qm", "start"]);
@@ -174,4 +176,32 @@ fn a_folder_that_cannot_be_compared_is_not_reported_as_changed() {
         workspace.check_change(&baseline).unwrap(),
         ChangeCheck::Unverifiable { .. }
     ));
+}
+
+#[test]
+fn unreadable_git_settings_are_reported_for_new_and_existing_change_checks() {
+    let (_dir, workspace) = workspace();
+    let (folder, target) = repository();
+    let before = workspace.capture_change_baseline(&target).unwrap();
+    let config = folder.path().join(".git/config");
+    let valid = std::fs::read(&config).unwrap();
+    std::fs::write(&config, "[broken section\n").unwrap();
+
+    let ChangeCheck::Unverifiable { reason } = workspace.check_change(&before).unwrap() else {
+        panic!("a folder with invalid Git settings cannot be checked");
+    };
+    assert!(
+        reason.contains("could not read Git hook settings"),
+        "{reason}"
+    );
+    let failed = workspace.capture_change_baseline(&target).unwrap();
+    std::fs::write(config, valid).unwrap();
+    let ChangeCheck::Unverifiable { reason } = workspace.check_change(&failed).unwrap() else {
+        panic!("repairing Git cannot recover the original baseline");
+    };
+    assert!(reason.contains("request the change again"), "{reason}");
+    assert!(
+        reason.contains("could not read Git hook settings"),
+        "{reason}"
+    );
 }
