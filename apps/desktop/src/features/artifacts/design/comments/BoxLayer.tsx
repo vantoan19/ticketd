@@ -1,11 +1,5 @@
 /** The open box and the outline of its part, on the canvas in canvas units. */
-import {
-  memo,
-  useRef,
-  useContext,
-  useEffect,
-  useState,
-} from "react";
+import { memo, useRef, useContext, useEffect, useState } from "react";
 import { useBackLayer } from "@/lib/back-layers";
 import { designWaiting } from "@/lib/api/design-waiting";
 import type { PlacedScreen } from "../canvas/arrange";

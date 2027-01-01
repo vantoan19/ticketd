@@ -159,7 +159,9 @@
   pointer-events: none;
   animation: design-screen-sheen var(--dur-shimmer) linear infinite;
 }
-.design-canvas[data-moving] .design-screen[data-busy] .design-screen-page::after {
+.design-canvas[data-moving]
+  .design-screen[data-busy]
+  .design-screen-page::after {
   animation-play-state: paused;
 }
 @keyframes design-screen-sheen {
@@ -290,7 +292,8 @@
 .design-screen-name[data-counted] {
   padding-right: 40px;
 }
-.design-screen:is([data-here], [data-hover], :focus-within) .design-screen-name {
+.design-screen:is([data-here], [data-hover], :focus-within)
+  .design-screen-name {
   padding-right: 32px;
 }
 .design-screen:is([data-here], [data-hover], :focus-within)
@@ -877,7 +880,8 @@
 }
 
 /* The count of pictures never lies over a notice that says something. */
-.design-viewer:has(.canvas-notice:not([data-count])) .canvas-notice[data-count] {
+.design-viewer:has(.canvas-notice:not([data-count]))
+  .canvas-notice[data-count] {
   display: none;
 }
 
@@ -890,11 +894,15 @@
 }
 
 /* At one screen the Design's name is the way back, so it steps back (canvas v9). */
-.artifacts-viewer:has(.design-canvas[data-open]) > .ui-pane-header .design-title {
+.artifacts-viewer:has(.design-canvas[data-open])
+  > .ui-pane-header
+  .design-title {
   color: var(--muted-foreground);
   font-weight: 400;
 }
-.artifacts-viewer:has(.design-canvas[data-open]) > .ui-pane-header .design-title:hover {
+.artifacts-viewer:has(.design-canvas[data-open])
+  > .ui-pane-header
+  .design-title:hover {
   color: var(--foreground);
 }
 /* In a narrow window the slash keeps its room before the title. */

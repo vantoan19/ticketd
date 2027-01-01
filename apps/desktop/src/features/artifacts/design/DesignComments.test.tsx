@@ -642,7 +642,9 @@ describe("the field of a narrow canvas", () => {
       await comment();
       const ask = await field();
 
-      await waitFor(() => expect(ask.placeholder).toBe("Click a part, or ask…"));
+      await waitFor(() =>
+        expect(ask.placeholder).toBe("Click a part, or ask…"),
+      );
     } finally {
       width.mockRestore();
     }

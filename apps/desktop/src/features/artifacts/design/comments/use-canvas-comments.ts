@@ -74,7 +74,7 @@ function pinsWith(
         ? { ...there, current: true }
         : {
             id: "next",
-            number: ++number,
+            number: number + 1,
             locator: writing,
             // Not a comment yet, so no screen counts it.
             count: 0,

@@ -178,8 +178,8 @@ export function CommentField({
                     ? `Answer ${asked.asked_by}, or ask for something else…`
                     : at
                       ? tight
-                          ? "Click a part, or ask…"
-                          : `Click a part to comment, or ask about ${at}…`
+                        ? "Click a part, or ask…"
+                        : `Click a part to comment, or ask about ${at}…`
                       : "Ask for a change or a new screen…"
           }
           value={words}

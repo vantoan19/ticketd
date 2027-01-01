@@ -185,21 +185,20 @@ describe("the arrangement of a Design's screens", () => {
     const laid = arrange(
       of({
         screens: [at("below", 0, 400), at("beside", 500, 0)],
-        notes: [{ ...note("n", null, { x: 0, y: 0 }), text: words, width: 800 }],
+        notes: [
+          { ...note("n", null, { x: 0, y: 0 }), text: words, width: 800 },
+        ],
       }),
     );
     const [placed] = laid.notes;
-    for (const each of laid.screens)
-      expect(overlap(placed!, each)).toBe(false);
+    for (const each of laid.screens) expect(overlap(placed!, each)).toBe(false);
     // The letters shrink so that the words still fit that box.
     expect(placed!.fit).toBeLessThan(2.77);
     expect(placed!.fit).toBeGreaterThan(0);
   });
 
   it("lets a note with room of its own keep its largest letters", () => {
-    const laid = arrange(
-      of({ notes: [note("n", null, { x: 0, y: 0 })] }),
-    );
+    const laid = arrange(of({ notes: [note("n", null, { x: 0, y: 0 })] }));
     expect(laid.notes[0]!.fit).toBe(2.77);
   });
 

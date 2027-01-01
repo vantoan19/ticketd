@@ -533,9 +533,7 @@ export function useHandCanvas({
             </DropdownMenuItem>
           ))}
           <DropdownMenuItem
-            onSelect={() =>
-              camera.here ? camera.allScreens() : camera.fit()
-            }
+            onSelect={() => (camera.here ? camera.allScreens() : camera.fit())}
           >
             All screens
           </DropdownMenuItem>

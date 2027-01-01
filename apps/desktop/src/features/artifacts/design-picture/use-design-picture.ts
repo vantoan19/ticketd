@@ -46,8 +46,7 @@ export function useDesignPicture(
   // Who asks only for what is drawn does not wait for the rest.
   // A File that cannot be read here may come back, so it is asked for again.
   const later =
-    (picture.value?.status === "later" ||
-      picture.value?.status === "absent") &&
+    (picture.value?.status === "later" || picture.value?.status === "absent") &&
     !of?.stored;
   const [asked, setAsked] = useState(0);
   const retry = picture.retry;

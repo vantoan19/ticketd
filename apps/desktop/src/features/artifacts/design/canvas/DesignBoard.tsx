@@ -204,9 +204,7 @@ export function DesignBoard({
   const [left] = useState(() => (screen || picture ? undefined : resume));
   // A list of one screen has nothing to choose from, so you stand at it.
   const only =
-    !picture && destinations.size === 1
-      ? [...destinations.keys()][0]!
-      : null;
+    !picture && destinations.size === 1 ? [...destinations.keys()][0]! : null;
   const start =
     linked ??
     (left?.screen && destinations.has(left.screen) ? left.screen : only);
@@ -641,10 +639,7 @@ export function DesignBoard({
   ).length;
   // Walking past a version asks for no new picture, so none is waited for.
   const waiting =
-    !!pictures &&
-    !pictures.stored &&
-    !unpictured &&
-    pictured < counted.length;
+    !!pictures && !pictures.stored && !unpictured && pictured < counted.length;
   const [slow, setSlow] = useState(false);
   const [quiet, setQuiet] = useState(false);
   useEffect(() => {

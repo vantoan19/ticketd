@@ -144,17 +144,19 @@ export function ArtifactViewer({
                 ),
               }
             : narrow
-            ? {
-                leading: (
-                  <IconButton label="Back to library" onClick={onBack}>
-                    <DesktopIcon name="ChevronLeft" />
-                  </IconButton>
-                ),
-              }
-            : // Beside the list a Design's header is its name alone (canvas v9).
-              picture
-              ? {}
-              : { icon: <DesktopIcon name={typeIcons[view.artifact_type]} /> })}
+              ? {
+                  leading: (
+                    <IconButton label="Back to library" onClick={onBack}>
+                      <DesktopIcon name="ChevronLeft" />
+                    </IconButton>
+                  ),
+                }
+              : // Beside the list a Design's header is its name alone (canvas v9).
+                picture
+                ? {}
+                : {
+                    icon: <DesktopIcon name={typeIcons[view.artifact_type]} />,
+                  })}
         actions={
           <>
             {!full && !picture && (
