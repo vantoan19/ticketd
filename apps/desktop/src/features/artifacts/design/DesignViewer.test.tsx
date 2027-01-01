@@ -1043,6 +1043,70 @@ describe("a Design with one page and no list", () => {
     vi.useRealTimers();
   });
 
+  it("measures each version anew and keeps the canvas up meanwhile", async () => {
+    const versions: Record<string, [string, string]> = {
+      v: ["b".repeat(64), "index.html"],
+      v2: ["c".repeat(64), "home.html"],
+    };
+    mockIPC((command, input) => {
+      if (command === "artifact_design") return { status: "none" };
+      if (command === "open_artifact_preview") {
+        const [token, page] =
+          versions[(input as { versionId: string }).versionId]!;
+        return { ...session, token, pages: [page] };
+      }
+      return null;
+    });
+    const version = (versionId: string) => (
+      <TestReads>
+        <DesignViewer artifactId="a" versionId={versionId} solo="Gift card" />
+      </TestReads>
+    );
+    /** The page measured unseen says how long it is. */
+    const says = async (file: string, height: number) => {
+      const probe = await waitFor(() => {
+        const found = document.querySelector<HTMLIFrameElement>(
+          `.design-solo-probe[src*="${file}"]`,
+        );
+        expect(found).not.toBeNull();
+        return found!;
+      });
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            source: probe.contentWindow,
+            origin: session.origin,
+            data: {
+              type: "metrics",
+              nonce: session.nonce,
+              width: 900,
+              height,
+              viewportWidth: 900,
+              clientWidth: 900,
+            },
+          }),
+        );
+      });
+    };
+    const tall = () =>
+      document.querySelector<HTMLElement>(".react-flow__node")!.style.height;
+    const { rerender } = render(version("v"));
+    await says("index.html", 900);
+    await waitFor(() => expect(tall()).toBe("900px"));
+    const board = canvas();
+
+    rerender(version("v2"));
+    expect(canvas()).toBe(board);
+    await says("home.html", 1500);
+    await waitFor(() => expect(tall()).toBe("1500px"));
+    expect(canvas()).toBe(board);
+    await waitFor(() =>
+      expect(
+        document.querySelector('iframe:not(.design-solo-probe)[src*="home"]'),
+      ).not.toBeNull(),
+    );
+  });
+
   it("stays the ordinary preview with several pages", async () => {
     listless(["index.html", "other.html"]);
     render(alone());

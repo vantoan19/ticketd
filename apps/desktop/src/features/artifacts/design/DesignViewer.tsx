@@ -171,6 +171,7 @@ function Viewed({
     setRoom: setSoloRoom,
   } = useSoloDesign(
     alone && preview.state === "open" ? preview.session : null,
+    preview.state === "open" ? preview.versionId : versionId,
     solo ?? "",
   );
   const ready =
@@ -464,6 +465,8 @@ function Viewed({
       <HandContext.Provider value={hand.actions}>
         <ChangesContext.Provider value={comments.marks ? changes : null}>
           <TweakContext.Provider value={tweaks}>{canvas}</TweakContext.Provider>
+          {/* The page of another version says its size before it is shown. */}
+          {probe}
           {discussion?.onDoing && <ReportWork report={discussion.onDoing} />}
           {session && listed && (
             <PinProbe
