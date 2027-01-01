@@ -113,7 +113,9 @@ async fn nothing_but_the_person_sends_a_held_message() {
     h.assert_still_held("Resend").await;
     h.f.resume_queue().await;
 
-    h.f.host.continue_after_limit(&chat).await.unwrap();
+    ticketd_chat_host::test_hooks::restart_after_limit(&h.f.host, &chat)
+        .await
+        .unwrap();
     h.assert_still_held("a usage-limit restart").await;
     h.end_destination_turn().await;
 

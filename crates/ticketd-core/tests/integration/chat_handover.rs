@@ -397,9 +397,7 @@ fn a_restart_that_falls_due_during_the_hold_runs_nothing() -> Result<(), Box<dyn
     workspace.begin_chat_handover(&to_codex_cancelling("first", &chat, &restart))?;
 
     let later = Utc::now() + Duration::hours(4);
-    assert_eq!(
-        workspace.take_due_chat_continues_at(later)?,
-        Vec::<String>::new()
-    );
+    assert!(workspace.chat_continues_due_at(later)?.is_empty());
+    assert!(!workspace.take_due_chat_continue_at(&chat, later)?);
     Ok(())
 }

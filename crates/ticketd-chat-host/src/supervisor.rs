@@ -30,7 +30,7 @@ use std::future::{Future, pending};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use ticketd_core::{
     AddressedInput, Addressing, Chat, ChatAttachmentContent, ChatBackgroundTaskRuns,
@@ -198,7 +198,7 @@ pub(crate) enum Command {
         reply: Reply<()>,
     },
     /// Continues a Chat after a claimed usage-limit reset.
-    ContinueAfterLimit(Reply<()>),
+    ContinueAfterLimit(SystemTime, Reply<()>),
     ContinueInterrupted {
         turn_id: String,
         reply: Reply<()>,
@@ -410,6 +410,8 @@ struct ContinueState {
     prompt_epoch: Option<u64>,
     origin_pending: bool,
     sent: bool,
+    /// A hold began while the prompt was being written.
+    held_while_sent: bool,
     count: u32,
 }
 
@@ -426,6 +428,7 @@ impl ContinueState {
         self.prompt_epoch = None;
         self.origin_pending = false;
         self.sent = false;
+        self.held_while_sent = false;
     }
 
     fn take_origin(&mut self) -> Option<TurnOrigin> {
@@ -1470,7 +1473,7 @@ impl Supervisor {
             }
             Command::ScheduleSaved { reply, .. }
             | Command::ScheduleReviewHandoff(reply)
-            | Command::ContinueAfterLimit(reply)
+            | Command::ContinueAfterLimit(_, reply)
             | Command::SendReleased { reply, .. } => {
                 // Their input was already saved. The newer Stop holds it in the queue.
                 let _ = reply.send(Ok(()));
@@ -1518,7 +1521,7 @@ impl Supervisor {
             | Command::ConfirmQueueEdit { .. }
             | Command::Respond { .. }
             | Command::Resume { .. }
-            | Command::ContinueAfterLimit(_)
+            | Command::ContinueAfterLimit(..)
             | Command::ContinueInterrupted { .. }
             | Command::Resend { .. }
             | Command::StartWith(_)
@@ -1743,8 +1746,8 @@ impl Supervisor {
             Command::ResumeQueue(admission, reply) => {
                 let _ = reply.send(self.resume_queue(admission).await);
             }
-            Command::ContinueAfterLimit(reply) => {
-                let _ = reply.send(self.continue_after_limit().await);
+            Command::ContinueAfterLimit(now, reply) => {
+                let _ = reply.send(self.continue_after_limit(now).await);
             }
             Command::ContinueInterrupted { turn_id, reply } => {
                 let _ = reply.send(self.continue_interrupted(turn_id).await);
@@ -2445,7 +2448,7 @@ impl Supervisor {
         Ok(())
     }
 
-    async fn continue_after_limit(&mut self) -> Result<(), HostError> {
+    async fn continue_after_limit(&mut self, now: SystemTime) -> Result<(), HostError> {
         self.queue_probe_needed = true;
         if self.shutting_down || self.unattended.is_some() || self.lifecycle.serving().is_err() {
             return Ok(());
@@ -2463,7 +2466,15 @@ impl Supervisor {
                 Ok((chat, queue))
             })
             .await?;
-        if chat.trashed
+        // Taken here and nowhere else, so that what can't run it now still has it.
+        let chat_id = self.chat_id.clone();
+        let taken = self
+            .write_workspace_command(move |core| {
+                core.take_due_chat_continue_at(&chat_id, now.into())
+            })
+            .await?;
+        if !taken
+            || chat.trashed
             || self.active.is_some()
             || self.dispatching.is_some()
             || self.unconfirmed_start.is_some()
@@ -2545,7 +2556,9 @@ impl Supervisor {
         let Some(epoch) = self.continue_state.prompt_epoch else {
             return false;
         };
+        // A hold may be a `begin` that is still being saved and may be refused.
         if chat.trashed
+            || self.held()
             || self.unattended.is_some()
             || self.shutting_down
             || self.active.is_some()
@@ -2588,6 +2601,7 @@ impl Supervisor {
         self.chat_admission = Some(admission.clone());
         self.continue_state.prompt_epoch = None;
         self.continue_state.sent = true;
+        self.continue_state.held_while_sent = false;
         self.continue_state.count += 1;
         let attempt = format!("continue-{}", self.continue_state.count);
         self.dispatching = Some(Dispatch {
@@ -2630,7 +2644,18 @@ impl Supervisor {
 
     fn on_continue_dispatched(&mut self, attempt: String, current: bool, outcome: DispatchOutcome) {
         match outcome {
-            DispatchOutcome::NotSent(Refusal::Held) => self.continue_state.cancel(),
+            // Nothing went out. A hold that has since begun for good ends the prompt;
+            // before that, its `begin` may still be refused.
+            DispatchOutcome::NotSent(Refusal::Held) => {
+                if self.continue_state.sent && !(self.continue_state.held_while_sent && self.held())
+                {
+                    self.continue_state.sent = false;
+                    self.continue_state.prompt_epoch =
+                        Some(self.lifecycle.advice_stops().epoch(&self.chat_id));
+                } else {
+                    self.continue_state.cancel();
+                }
+            }
             DispatchOutcome::NotSent(refusal) => self.continue_failed(refusal.reason()),
             DispatchOutcome::Rejected { reason } => self.continue_failed(&reason),
             DispatchOutcome::Written => {
@@ -10458,7 +10483,9 @@ mod tests {
             None
         );
 
-        host.continue_after_limit(&chat.id).await.unwrap();
+        crate::test_hooks::restart_after_limit(&host, &chat.id)
+            .await
+            .unwrap();
         timeout(Duration::from_secs(5), fake.wait_for_submissions(1))
             .await
             .unwrap();

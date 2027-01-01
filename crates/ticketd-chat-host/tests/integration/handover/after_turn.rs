@@ -247,7 +247,11 @@ async fn a_turn_that_fails_at_a_limit_still_reaches_review_and_schedules_nothing
 
     assert_eq!(f.row(&handover.id).phase, HandoverPhase::Review);
     assert_eq!(f.outgoing_end(), Some(OutgoingEnd::Limit));
-    assert!(held_error(f.host.continue_after_limit(&f.chat).await));
+    assert!(held_error(
+        f.host
+            .continue_after_limit(&f.chat, std::time::SystemTime::now())
+            .await,
+    ));
     assert_eq!(f.core().chat(&f.chat).unwrap().continue_at, None);
     assert_eq!(f.sent(), ["first"]);
 }

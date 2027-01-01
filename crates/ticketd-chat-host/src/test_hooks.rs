@@ -112,3 +112,14 @@ impl std::fmt::Debug for FakeProgram {
         formatter.write_str("FakeProgram")
     }
 }
+
+/// Plans a usage-limit restart that has come due and runs it, as the desktop's timer does.
+pub async fn restart_after_limit(
+    host: &crate::ChatHost,
+    chat_id: &str,
+) -> Result<(), crate::HostError> {
+    host.workspace()?
+        .set_chat_continue_at(chat_id, Some("2020-01-01T00:00:00Z"))?;
+    host.continue_after_limit(chat_id, std::time::SystemTime::now())
+        .await
+}

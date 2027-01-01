@@ -7381,12 +7381,14 @@ impl Chats {
         Ok(self.workspace()?.next_chat_continue_due_in()?)
     }
 
-    /// Atomically claims and starts every scheduled continuation due now.
+    /// Starts every scheduled continuation due now.
     pub async fn continue_due(self: &Arc<Self>) -> Outcome<usize> {
         self.continue_due_at(chrono::Utc::now()).await
     }
 
-    /// Atomically claims and starts every scheduled continuation due at or before `now`.
+    /// Asks each Chat with a continuation due at or before `now` to run it, and answers
+    /// with how many were asked. Nothing is claimed here: a Chat handed over while an
+    /// earlier one was being asked no longer has it.
     pub async fn continue_due_at(
         self: &Arc<Self>,
         now: chrono::DateTime<chrono::Utc>,
@@ -7411,7 +7413,7 @@ impl Chats {
                     host
                 }
             };
-            let ids = workspace.take_due_chat_continues_at(now)?;
+            let ids = workspace.chat_continues_due_at(now)?;
             Ok(Some((host, ids)))
         })
         .await
@@ -7420,7 +7422,7 @@ impl Chats {
             return Ok(0);
         };
         for chat_id in &ids {
-            if let Err(error) = host.continue_after_limit(chat_id).await {
+            if let Err(error) = host.continue_after_limit(chat_id, now.into()).await {
                 tracing::warn!(
                     chat_id = chat_id.as_str(),
                     error = %error,

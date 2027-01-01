@@ -5652,49 +5652,47 @@ impl Workspace {
         Ok(seconds.map(|seconds| std::time::Duration::from_secs_f64(seconds.max(0.0))))
     }
 
-    /// Atomically claims and clears every scheduled continuation due at or before `now`,
-    /// guaranteeing each scheduled continuation fires at most once.
-    pub fn take_due_chat_continues(&mut self) -> Result<Vec<String>, Error> {
-        self.take_due_chat_continues_at(chrono::Utc::now())
-    }
-
-    pub fn take_due_chat_continues_at(
-        &mut self,
+    /// The Chats whose scheduled continuation is due at or before `now`, earliest
+    /// first. Nothing is taken: each Chat's owner takes its own.
+    pub fn chat_continues_due_at(
+        &self,
         now: chrono::DateTime<chrono::Utc>,
     ) -> Result<Vec<String>, Error> {
         let now_str = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        let due: bool = self
-            .connection
-            .prepare_cached(
-                "SELECT EXISTS(
-                    SELECT 1 FROM chats
-                    WHERE trashed = 0 AND automation_run_id IS NULL
-                      AND continue_at IS NOT NULL
-                      AND julianday(continue_at) <= julianday(?1)
-                 )",
-            )?
-            .query_row([&now_str], |row| row.get(0))?;
-        if !due {
-            return Ok(Vec::new());
-        }
+        let mut statement = self.connection.prepare_cached(
+            "SELECT id FROM chats
+             WHERE trashed = 0 AND automation_run_id IS NULL
+               AND continue_at IS NOT NULL
+               AND julianday(continue_at) <= julianday(?1)
+             ORDER BY julianday(continue_at), id",
+        )?;
+        let ids = statement
+            .query_map([&now_str], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        Ok(ids)
+    }
+
+    /// Claims and clears one Chat's continuation if it is due at or before `now`.
+    /// `true` at most once for each time that was scheduled.
+    pub fn take_due_chat_continue_at(
+        &mut self,
+        id: &str,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<bool, Error> {
+        let now_str = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         self.chat_write(|connection| {
-            let mut statement = connection.prepare(
-                "SELECT id FROM chats
-                 WHERE trashed = 0 AND automation_run_id IS NULL
+            let taken = connection.execute(
+                "UPDATE chats SET continue_at = NULL
+                 WHERE id = ?1 AND trashed = 0 AND automation_run_id IS NULL
                    AND continue_at IS NOT NULL
-                   AND julianday(continue_at) <= julianday(?1)
-                 ORDER BY julianday(continue_at), id",
-            )?;
-            let ids: Vec<String> = statement
-                .query_map([&now_str], |row| row.get(0))?
-                .collect::<Result<_, _>>()?;
-            drop(statement);
-            for id in &ids {
-                connection.execute("UPDATE chats SET continue_at = NULL WHERE id = ?1", [id])?;
+                   AND julianday(continue_at) <= julianday(?2)",
+                params![id, now_str],
+            )? > 0;
+            if taken {
                 log(connection, id, "chat", id)?;
                 trim(connection, id)?;
             }
-            Ok(ids)
+            Ok(taken)
         })
     }
 

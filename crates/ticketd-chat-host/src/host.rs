@@ -1673,10 +1673,17 @@ impl ChatHost {
         .await
     }
 
-    /// Continues a Chat after a claimed usage-limit reset: dispatches queued messages if
-    /// any wait, or sends one short continuation prompt without saving a user message.
-    pub async fn continue_after_limit(&self, chat_id: &str) -> Result<(), HostError> {
-        self.ask(chat_id, Command::ContinueAfterLimit).await
+    /// Runs the Chat's usage-limit restart that is due at `now`: dispatches queued
+    /// messages if any wait, or sends one short continuation prompt without saving a
+    /// user message. The Chat takes the restart itself, so one held by a handoff keeps
+    /// it and one with nothing due does nothing.
+    pub async fn continue_after_limit(
+        &self,
+        chat_id: &str,
+        now: std::time::SystemTime,
+    ) -> Result<(), HostError> {
+        self.ask(chat_id, |reply| Command::ContinueAfterLimit(now, reply))
+            .await
     }
 
     /// Continue an interrupted turn once, if it is still the Chat's current work.

@@ -248,7 +248,11 @@ async fn a_held_chat_saves_what_the_person_sends_and_gives_the_harness_nothing()
     assert!(held_error(f.host.send_queued_now(&f.chat, &new.id).await));
     assert!(held_error(f.host.resend(&f.chat, &new.id).await));
     assert!(held_error(f.host.resume_queue(&f.chat).await));
-    assert!(held_error(f.host.continue_after_limit(&f.chat).await));
+    assert!(held_error(
+        f.host
+            .continue_after_limit(&f.chat, std::time::SystemTime::now())
+            .await,
+    ));
     assert!(held_error(
         f.host.continue_interrupted(&f.chat, "turn").await
     ));
@@ -441,7 +445,9 @@ async fn a_restart_prompt_refused_at_the_write_is_dropped_quietly() {
     f.send("first").await;
     f.end_turn().await;
     let (boundary, release) = f.fake.hold_next_submit_write();
-    f.host.continue_after_limit(&f.chat).await.unwrap();
+    ticketd_chat_host::test_hooks::restart_after_limit(&f.host, &f.chat)
+        .await
+        .unwrap();
     boundary.await.unwrap();
 
     f.begin().await;

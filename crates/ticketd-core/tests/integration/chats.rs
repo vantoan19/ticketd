@@ -7902,31 +7902,36 @@ fn a_scheduled_continue_survives_reopen_fires_once_and_respects_all_cancel_rules
         wait >= Duration::from_secs(1859) && wait <= Duration::from_secs(1861),
         "{wait:?}"
     );
-    assert!(
-        workspace
-            .take_due_chat_continues_at(base)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(workspace.chat_continues_due_at(base).unwrap().is_empty());
+    assert!(!workspace.take_due_chat_continue_at(&chat.id, base).unwrap());
 
-    // Fires atomically once when due (and immediately if overdue).
+    // Listing takes nothing; each due time is taken once, also by two windows.
     let overdue = base + ChronoDuration::minutes(35);
     assert_eq!(
         workspace.next_chat_continue_due_in_at(overdue).unwrap(),
         Some(Duration::ZERO)
     );
-    assert_eq!(
-        workspace.take_due_chat_continues_at(overdue).unwrap(),
-        vec![chat.id.clone()]
-    );
-    assert_eq!(workspace.chat(&chat.id).unwrap().continue_at, None);
-    assert!(!workspace.any_chat_continue_scheduled().unwrap());
+    let mut other_window = Workspace::open(&path).unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            workspace.chat_continues_due_at(overdue).unwrap(),
+            std::slice::from_ref(&chat.id)
+        );
+    }
     assert!(
         workspace
-            .take_due_chat_continues_at(overdue)
+            .take_due_chat_continue_at(&chat.id, overdue)
             .unwrap()
-            .is_empty()
     );
+    assert!(
+        !other_window
+            .take_due_chat_continue_at(&chat.id, overdue)
+            .unwrap()
+    );
+    drop(other_window);
+    assert_eq!(workspace.chat(&chat.id).unwrap().continue_at, None);
+    assert!(!workspace.any_chat_continue_scheduled().unwrap());
+    assert!(workspace.chat_continues_due_at(overdue).unwrap().is_empty());
 
     // Cancel rule 1: explicit cancel.
     workspace

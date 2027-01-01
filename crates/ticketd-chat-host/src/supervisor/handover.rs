@@ -265,6 +265,7 @@ impl Supervisor {
             self.resend = None;
             self.queue_start = None;
             self.continue_state.cancel_unsent();
+            self.continue_state.held_while_sent = self.continue_state.sent;
             self.queue_paused = true;
         }
         self.views.invalidate_live();
@@ -278,7 +279,7 @@ impl Supervisor {
         };
         match command {
             Command::ResumeQueue(_, reply)
-            | Command::ContinueAfterLimit(reply)
+            | Command::ContinueAfterLimit(_, reply)
             | Command::ContinueInterrupted { reply, .. }
             | Command::SendQueuedNow { reply, .. }
             | Command::Resend { reply, .. }
