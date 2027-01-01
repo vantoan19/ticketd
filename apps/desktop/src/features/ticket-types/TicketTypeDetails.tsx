@@ -195,7 +195,15 @@ export function TicketTypeDetails({
       parent="ticket-types"
       icon={Layers}
       label={type.name}
-      compactHeader
+      lede={type.about}
+      iconContent={
+        <TagChoiceIcon
+          color={type.color}
+          icon={icon}
+          size="tile"
+          glyphSize={20}
+        />
+      }
       scrollTitleIntoView
       onBack={onBack}
       endSlot={
@@ -206,7 +214,7 @@ export function TicketTypeDetails({
             </IconButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={onDelete}>
+            <DropdownMenuItem variant="destructive" onSelect={onDelete}>
               <Trash2 />
               Delete type…
             </DropdownMenuItem>
@@ -214,23 +222,6 @@ export function TicketTypeDetails({
         </DropdownMenu>
       }
     >
-      <div className="mb-4 flex items-center gap-3">
-        <TagChoiceIcon
-          color={type.color}
-          icon={icon}
-          size="tile"
-          glyphSize={20}
-        />
-        <div className="min-w-0">
-          <div className="break-words text-lg font-medium">{type.name}</div>
-          {type.about && (
-            <p className="break-words text-sm text-muted-foreground">
-              {type.about}
-            </p>
-          )}
-        </div>
-      </div>
-
       <SettingsSection title="Workflow">
         <SettingsList>
           <SettingsRow
