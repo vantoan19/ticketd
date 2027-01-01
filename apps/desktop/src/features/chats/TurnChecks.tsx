@@ -20,7 +20,7 @@ export function TurnChecks({
   const id = useId();
   const reading = useReading();
   if (!turn.checks) return null;
-  const { checks, changedCode } = turn.checks;
+  const { checks, changedCode, unclassifiedCommand } = turn.checks;
   const latest = checks.at(-1);
   if (!latest)
     return changedCode ? (
@@ -28,7 +28,9 @@ export function TurnChecks({
         <span className="chat-row-icon" aria-hidden>
           <CircleDashed size={16} />
         </span>
-        <span className="chat-step-words">No checks ran</span>
+        <span className="chat-step-words">
+          {unclassifiedCommand ? "No check results recorded" : "No checks ran"}
+        </span>
       </div>
     ) : null;
 

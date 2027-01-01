@@ -192,7 +192,7 @@ test.each([true, false])(
         },
       ],
     });
-    fireEvent.click(screen.getByRole("button", { name: "Stop", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     await screen.findByText(
       "You stopped this turn. Edits already made are kept.",
     );
@@ -210,6 +210,32 @@ test.each([true, false])(
     }
   },
 );
+
+test("an unclassified command leaves the checks outcome uncertain", async () => {
+  await open({
+    chat: chatState({ id: "unclassified-check", title: "Check the output" }),
+    items: [
+      you,
+      {
+        id: "unclassified-work",
+        at,
+        kind: "steps",
+        steps: [
+          { kind: "edit", target: "dates.ts", targets: [{ text: "dates.ts" }] },
+          {
+            kind: "run",
+            target: "./verify.sh",
+            command: "./verify.sh",
+            state: "failed",
+          },
+        ],
+      },
+    ],
+  });
+  const results = within(screen.getByRole("group", { name: "Turn results" }));
+  expect(results.getByText("No check results recorded")).toBeTruthy();
+  expect(results.queryByText("No checks ran")).toBeNull();
+});
 
 test("reasoning reads how long it took and opens its text; one without text leaves", async () => {
   await open({
