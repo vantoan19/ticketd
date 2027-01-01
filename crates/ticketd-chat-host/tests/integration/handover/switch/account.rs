@@ -301,3 +301,73 @@ async fn send_holds_the_draft_when_the_previewed_login_changes() {
         }
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn restarting_a_full_access_handoff_requires_the_approved_login() {
+    for (from, to, full_access) in [
+        ("claude-code", "codex", "full-access"),
+        ("codex", "claude-code", "bypassPermissions"),
+    ] {
+        for (restart, current) in [
+            (true, Some("account-a")),
+            (true, Some("account-b")),
+            (true, None),
+            (false, Some("account-b")),
+        ] {
+            let mut h = Three::new(from);
+            let destination = h.fake(to);
+            destination.set_usage_identity(Some("account-a"));
+            h.f.send("Finish the current task.").await;
+            let running = h.takes(from).await;
+            let request = opening(
+                &h,
+                HandoverTo {
+                    harness: Some(to.into()),
+                    permission: Some(full_access.into()),
+                    ..HandoverTo::default()
+                },
+                HandoverTiming::AfterTurn,
+            );
+            let row = h.f.host.send_handover(request).await.unwrap();
+            assert_eq!(row.phase, HandoverPhase::Waiting);
+            assert_eq!(row.to.permission.as_deref(), Some(full_access));
+
+            if restart {
+                h.f.host.quit().await;
+                h.fake(to).set_usage_identity(current);
+                h.restart();
+                h.f.host.check_handover(&h.f.chat).await.unwrap();
+                assert_eq!(
+                    h.f.core().chat_handover(&row.id).unwrap().waits,
+                    Some(HandoverWait::Reopened)
+                );
+            } else {
+                h.fake(to).set_usage_identity(current);
+                h.ends(from, running).await;
+            }
+            assert!(h.fake(to).opens().is_empty());
+
+            // Another Start on an account-related wait must not carry over Full access.
+            for _ in 0..2 {
+                let _ = h.f.host.start_handover(&row.id).await;
+                h.f.host.check_handover(&h.f.chat).await.unwrap();
+                settle(&h.f.host).await;
+
+                if current == Some("account-a") {
+                    assert_eq!(h.phase(&row.id), HandoverPhase::Accepted, "{to}");
+                    let opens = h.fake(to).opens();
+                    assert_eq!(opens.len(), 1, "{to}");
+                    assert_eq!(opens[0].settings.permission.as_deref(), Some(full_access));
+                    assert_eq!(submissions(h.fake(to))[0].text, "Review the change.");
+                    break;
+                }
+
+                assert!(h.fake(to).opens().is_empty(), "{to}, {restart}, {current:?}");
+                assert!(submissions(h.fake(to)).is_empty(), "{to}");
+                let held = h.f.core().chat_handover(&row.id).unwrap();
+                assert_eq!(held.waits, Some(HandoverWait::Changed), "{to}");
+                assert_eq!(held.draft, "Review the change.");
+            }
+        }
+    }
+}
