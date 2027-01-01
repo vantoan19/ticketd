@@ -937,6 +937,7 @@ fn stopping_only_the_unfinished_version_also_stops_the_turn_that_writes_it() {
 fn an_older_unfinished_version_is_not_read_after_a_later_save() {
     let mut sent = sent();
     let opened = sent.open("1");
+    let older = opened.attempt_id.unwrap();
     fs::write(opened.folder.join("bag.html"), "<p>first try</p>").unwrap();
     sent.say_and_end("1", "Stopping", ChatTurnState::Interrupted);
     sent.desk
@@ -984,14 +985,12 @@ fn an_older_unfinished_version_is_not_read_after_a_later_save() {
         "<p>bigger</p>"
     );
     // The older work is kept where it is.
-    assert_eq!(
-        sent.desk
-            .workspace
-            .artifact_attempts(Some(&sent.design.id))
-            .unwrap()
-            .len(),
-        1
-    );
+    let kept = sent
+        .desk
+        .workspace
+        .artifact_attempts(Some(&sent.design.id))
+        .unwrap();
+    assert!(kept.iter().any(|attempt| attempt.id == older), "{kept:?}");
 }
 
 #[test]
