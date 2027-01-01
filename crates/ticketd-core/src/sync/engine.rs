@@ -2307,23 +2307,23 @@ fn settle_statuses_many(
         let owner = crate::statuses::owner_sql_for_type("t.project_id", "t.type_id");
         format!(
             "WITH
-                projects(id) AS (SELECT value FROM json_each(?1)),
-                statuses(id) AS (SELECT value FROM json_each(?2)),
-                types(id) AS (SELECT value FROM json_each(?3)),
-                workflows(id) AS (SELECT value FROM json_each(?4)),
+                changed_projects(id) AS (SELECT value FROM json_each(?1)),
+                changed_statuses(id) AS (SELECT value FROM json_each(?2)),
+                changed_types(id) AS (SELECT value FROM json_each(?3)),
+                changed_workflows(id) AS (SELECT value FROM json_each(?4)),
                 candidates(id) AS (
-                    SELECT t.id FROM tickets t JOIN projects p ON t.project_id = p.id
+                    SELECT t.id FROM tickets t JOIN changed_projects p ON t.project_id = p.id
                     UNION
-                    SELECT t.id FROM tickets t JOIN types k ON t.type_id = k.id
+                    SELECT t.id FROM tickets t JOIN changed_types k ON t.type_id = k.id
                     UNION
                     SELECT t.id FROM tickets t
                       JOIN ticket_types k ON k.id = t.type_id
-                      JOIN workflows w ON k.workflow_id = w.id
+                      JOIN changed_workflows w ON k.workflow_id = w.id
                     UNION
-                    SELECT t.id FROM tickets t JOIN statuses s ON t.project_status_id = s.id
+                    SELECT t.id FROM tickets t JOIN changed_statuses s ON t.project_status_id = s.id
                     UNION
                     SELECT t.id FROM tickets t JOIN project_statuses ps ON ps.project_id = t.project_id
-                      JOIN statuses s ON ps.id = s.id
+                      JOIN changed_statuses s ON ps.id = s.id
                 )
             SELECT t.id FROM candidates c JOIN tickets t ON t.id = c.id
             WHERE t.project_status_id IS NOT NULL

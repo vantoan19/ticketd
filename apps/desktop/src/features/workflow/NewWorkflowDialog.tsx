@@ -10,6 +10,8 @@ import type { Workflow } from "@/lib/api/workflow-contract";
 export function NewWorkflowDialog({
   open,
   workflows,
+  initialSource,
+  resolveReturnFocus,
   failure,
   busy,
   onClose,
@@ -17,13 +19,15 @@ export function NewWorkflowDialog({
 }: {
   open: boolean;
   workflows: readonly Workflow[];
+  initialSource?: string | undefined;
+  resolveReturnFocus?: (() => HTMLElement | null) | undefined;
   failure: FailureDescription | null;
   busy: boolean;
   onClose: () => void;
   onCreate: (name: string, from: string | null) => void;
 }) {
   const [name, setName] = useState("");
-  const [source, setSource] = useState("empty");
+  const [source, setSource] = useState(initialSource ?? "empty");
   return (
     <DialogShell
       open={open}
@@ -31,6 +35,7 @@ export function NewWorkflowDialog({
         if (!next) onClose();
       }}
       title="New workflow"
+      {...(resolveReturnFocus && { resolveReturnFocus })}
       primaryLabel="Create workflow"
       blockedReason={name.trim() ? null : "Enter a workflow name."}
       onSubmit={() => onCreate(name.trim(), source === "empty" ? null : source)}

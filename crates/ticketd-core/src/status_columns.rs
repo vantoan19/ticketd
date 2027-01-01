@@ -192,18 +192,12 @@ pub(crate) fn owner_filter_sql(
     }
     match owner_project_id {
         Some(pid) => {
-            if owner_of(connection, Some(pid))?.as_deref() == Some(pid) {
-                values.push(pid.to_owned().into());
-                Ok(format!("{alias}.project_id = ?"))
-            } else {
-                let is_workflow: bool = connection
-                    .prepare_cached(
-                        "SELECT EXISTS(SELECT 1 FROM workflows WHERE id = ?1 AND trashed = 0)",
-                    )?
-                    .query_row([pid], |row| row.get(0))?;
-                if !is_workflow {
-                    return Ok("0".into());
-                }
+            let is_workflow: bool = connection
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM workflows WHERE id = ?1 AND trashed = 0)",
+                )?
+                .query_row([pid], |row| row.get(0))?;
+            if is_workflow {
                 let project = workspace_project_filter(connection, alias, values)?;
                 values.push(pid.to_owned().into());
                 Ok(format!(
@@ -211,6 +205,11 @@ pub(crate) fn owner_filter_sql(
                         SELECT id FROM ticket_types WHERE workflow_id = ? AND trashed = 0
                     ))"
                 ))
+            } else if owner_of(connection, Some(pid))?.as_deref() == Some(pid) {
+                values.push(pid.to_owned().into());
+                Ok(format!("{alias}.project_id = ?"))
+            } else {
+                Ok("0".into())
             }
         }
         None => {

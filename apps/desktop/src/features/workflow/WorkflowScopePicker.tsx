@@ -109,7 +109,10 @@ export function WorkflowScopePicker({
 
   if (projects.length === 0)
     return (
-      <span className="flex min-w-0 items-center gap-2 text-sm">
+      <span
+        data-wf-scope-trigger=""
+        className="flex min-w-0 items-center gap-2 text-sm"
+      >
         {currentLabel}
       </span>
     );
