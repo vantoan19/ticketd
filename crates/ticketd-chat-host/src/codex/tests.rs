@@ -208,6 +208,34 @@ fn a_bounded_patch_keeps_the_actions_for_files_it_could_not_keep() {
 }
 
 #[test]
+fn a_move_without_recorded_text_is_distinct_from_an_explicitly_empty_diff() {
+    let mut item = json!({
+        "type": "fileChange",
+        "changes": [{
+            "path": "old.ts",
+            "kind": {"type": "update", "move_path": "new.ts"},
+            "ticketd_lines": {"added": 1, "removed": 1}
+        }]
+    });
+    for expected_missing in [true, false] {
+        if !expected_missing {
+            item["changes"][0]["diff"] = json!("");
+        }
+        let patches = super::steps::read_patches(&item.to_string());
+        let [patch] = patches.as_slice() else {
+            panic!("expected the move to be preserved");
+        };
+        assert!(
+            matches!(&patch.change, ticketd_core::ChatPatch::Renamed { to, .. } if to == "new.ts")
+        );
+        let (views, incomplete) =
+            ticketd_core::recorded_diffs("new.ts", std::slice::from_ref(&patch.change));
+        assert_eq!(incomplete, expected_missing);
+        assert_eq!(views.is_empty(), expected_missing);
+    }
+}
+
+#[test]
 fn a_completed_codex_edit_retains_its_patch_beyond_the_step_detail_budget() {
     let patch = format!(
         "@@ -1 +1 @@\n-before\n+{}\n\\ No newline at end of file\n",

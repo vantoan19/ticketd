@@ -26,19 +26,16 @@ pub(crate) fn read_patches(input: &str) -> Vec<ChatFilePatch> {
         .filter_map(|change| {
             let path = change["path"].as_str()?.to_owned();
             let move_to = change["kind"]["move_path"].as_str();
-            let diff = change["diff"]
-                .as_str()
-                .or_else(|| move_to.map(|_| ""))?
-                .to_owned();
+            let diff = change["diff"].as_str().map(str::to_owned);
             let change = match file_kind(change) {
-                FileChangeKind::Added => ChatPatch::Added(diff),
-                FileChangeKind::Deleted => ChatPatch::Deleted(diff),
+                FileChangeKind::Added => ChatPatch::Added(diff?),
+                FileChangeKind::Deleted => ChatPatch::Deleted(diff?),
                 _ => match move_to {
                     Some(to) => ChatPatch::Renamed {
                         to: to.to_owned(),
                         diff,
                     },
-                    None => ChatPatch::Unified(diff),
+                    None => ChatPatch::Unified(diff?),
                 },
             };
             Some(ChatFilePatch { path, change })

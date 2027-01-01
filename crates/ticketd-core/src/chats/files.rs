@@ -510,8 +510,15 @@ pub struct ChatFilePatch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatPatch {
     Unified(String),
-    Renamed { to: String, diff: String },
-    Snapshot { before: String, after: String },
+    /// A compacted record can retain the move after dropping the edit text.
+    Renamed {
+        to: String,
+        diff: Option<String>,
+    },
+    Snapshot {
+        before: String,
+        after: String,
+    },
     Added(String),
     Deleted(String),
 }
@@ -595,7 +602,19 @@ impl Workspace {
             && matching.all(|other| other.change == patch.change)
         {
             match &patch.change {
-                ChatPatch::Unified(patch) | ChatPatch::Renamed { diff: patch, .. } => {
+                ChatPatch::Renamed { diff: None, .. } => {
+                    return Ok(ChatFileDiff {
+                        path: name,
+                        binary: false,
+                        baseline_missing: true,
+                        change: None,
+                        hunks: Vec::new(),
+                    });
+                }
+                ChatPatch::Unified(patch)
+                | ChatPatch::Renamed {
+                    diff: Some(patch), ..
+                } => {
                     let diff = read_patch(&name, patch)?;
                     if diff.binary || !diff.hunks.is_empty() {
                         return Ok(diff);
