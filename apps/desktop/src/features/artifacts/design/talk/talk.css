@@ -41,7 +41,7 @@
   flex: 1 0 100%;
   order: -1;
 }
-.design-talk .design-field-row > [data-field-send] {
+.design-talk .design-field-row > [data-attach] {
   margin-left: auto;
 }
 .design-talk

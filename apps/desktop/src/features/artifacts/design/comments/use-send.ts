@@ -18,6 +18,7 @@ import {
 } from "@/lib/api/design-questions";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { useDesignRequests } from "../../discussion/design-states";
+import type { ChatAttachmentInput } from "@/features/chats/composer-attachments";
 import { WorkContext, type WorkJob } from "../work/context";
 import { busy as atWork, phaseOf, shownJob } from "../work/phase";
 import { BesideChatContext } from "./beside";
@@ -147,7 +148,11 @@ export function useSend(artifactId: string | null, versionId: string) {
         ? row.value
         : null;
   // A retry of the same Send keeps its request, so it is not sent twice.
-  const request = useRef<{ key: string; id: string } | null>(null);
+  const request = useRef<{
+    key: string;
+    files: ChatAttachmentInput[];
+    id: string;
+  } | null>(null);
   const sending = useRef(false);
 
   const choose = (value: string) => {
@@ -161,6 +166,7 @@ export function useSend(artifactId: string | null, versionId: string) {
     words?: string,
     looking?: DesignLooking,
     answers?: DesignQuestion,
+    files: ChatAttachmentInput[] = [],
   ) => {
     // An answer goes to the Chat that asked, while that one can be reached.
     const to = answers?.chat_id ? CHAT + answers.chat_id : chosen;
@@ -173,13 +179,18 @@ export function useSend(artifactId: string | null, versionId: string) {
       words ?? null,
       answers?.discussion_id ?? null,
     ]);
-    if (request.current?.key !== same)
-      request.current = { key: same, id: crypto.randomUUID() };
+    const last = request.current;
+    if (
+      last?.key !== same ||
+      last.files.length !== files.length ||
+      files.some((file, index) => file !== last.files[index])
+    )
+      request.current = { key: same, files, id: crypto.randomUUID() };
     sending.current = true;
     setBusy(true);
     try {
       const done = await designRequests.send({
-        request_id: request.current.id,
+        request_id: request.current!.id,
         artifact_id: artifactId,
         version_id: versionId,
         discussion_ids: ids,
@@ -187,6 +198,7 @@ export function useSend(artifactId: string | null, versionId: string) {
         ...(answers && { answers: answers.discussion_id }),
         ...(words && { words }),
         ...(looking && { looking }),
+        ...(files.length && { attachments: files }),
       });
       request.current = null;
       setWhy(null);
@@ -195,7 +207,8 @@ export function useSend(artifactId: string | null, versionId: string) {
       return true;
     } catch (error) {
       // Answered elsewhere meanwhile: these words are kept under the question.
-      if (answers && (await closed(answers))) {
+      // With pictures, that would lose them: the field keeps everything instead.
+      if (answers && !files.length && (await closed(answers))) {
         request.current = null;
         setWhy(null);
         return true;
