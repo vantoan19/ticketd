@@ -576,6 +576,7 @@ fn type_automation_matches_assignment_and_undo_restores_its_switch_without_a_run
     let mut delete = SetupRequest {
         changes: vec![SetupChange::DeleteType { id: bug }],
         basis: None,
+        moves: Default::default(),
     };
     let preview = workspace.preview_setup(&delete).unwrap();
     assert_eq!(preview.affected_automations, Some(1));

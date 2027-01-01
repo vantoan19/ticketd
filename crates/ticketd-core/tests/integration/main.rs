@@ -74,6 +74,7 @@ mod discussion_continuation;
 mod discussion_outcomes;
 mod discussion_sync;
 mod discussions;
+mod disk_storage;
 mod document_link_parity;
 mod document_row_context;
 mod documents;

@@ -31,7 +31,7 @@ import {
   clearWorkspaceFailure,
   reportWorkspaceFailure,
 } from "@/lib/workspace-state";
-import type { StorageWorktree } from "@/lib/api/worktree-storage";
+import type { StorageSnapshot } from "@/lib/api/worktree-storage";
 import { chooseFilter } from "@/test/filters";
 import {
   act,
@@ -175,11 +175,14 @@ test("Files opens from the command palette without replacing ticket views", asyn
 });
 
 test("Storage settings opens worktrees and the upload settings", async () => {
-  const worktrees: StorageWorktree[] = [];
+  const storage: StorageSnapshot = {
+    rows: [],
+    bytes: 0,
+    reclaimable_bytes: 0,
+    unmeasured: 0,
+  };
   bridge.invoke.mockImplementation((command, args) =>
-    command === "worktree_storage_list"
-      ? worktrees
-      : bridgeDefault(command, args),
+    command === "storage_snapshot" ? storage : bridgeDefault(command, args),
   );
   render(<App />);
   await openFiles();
@@ -196,11 +199,10 @@ test("Storage settings opens worktrees and the upload settings", async () => {
   expect(nav.querySelector("[aria-current=page]")?.textContent).toContain(
     "Storage",
   );
-  expect(await screen.findByText("No worktrees yet.")).toBeTruthy();
-  expect(bridge.invoke).toHaveBeenCalledWith(
-    "worktree_storage_list",
-    undefined,
-  );
+  expect(
+    await screen.findByText("No worktrees or Chat folders yet."),
+  ).toBeTruthy();
+  expect(bridge.invoke).toHaveBeenCalledWith("storage_snapshot", undefined);
   const uploads = screen.getByRole("radiogroup", { name: "New attachments" });
   expect(
     await within(uploads).findByRole("radio", {
