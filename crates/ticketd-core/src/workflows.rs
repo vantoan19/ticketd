@@ -1691,6 +1691,24 @@ fn undo_setup(connection: &Connection, change: &str) -> Result<SetupUndone, Erro
                     .map(|before| (before.id.clone(), before))
             })
             .collect::<Result<BTreeMap<_, _>, _>>()?;
+        let mut aliases_restored = 0;
+        let mut aliases_skipped = Vec::new();
+        for id in converted_tickets
+            .iter()
+            .filter(|id| !before_reprojecting.contains_key(*id))
+        {
+            let raw = connection
+                .prepare_cached("SELECT reference, type_tag FROM tickets WHERE id = ?1")?
+                .query_row([id], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+                })
+                .optional()?;
+            match raw {
+                Some((_, Some(_))) => aliases_restored += 1,
+                Some((reference, None)) => aliases_skipped.push(reference),
+                None => {}
+            }
+        }
         if !workflows.is_empty() {
             let current = definitions::read(connection)?;
             for written in &workflows {
@@ -1797,7 +1815,8 @@ fn undo_setup(connection: &Connection, change: &str) -> Result<SetupUndone, Erro
                 .prepare_cached("DELETE FROM kept_type_tags WHERE tag_id = ?1")?
                 .execute([id])?;
         }
-        let (restored, skipped) = undo_assignments(connection, tickets, &before_reprojecting)?;
+        let (restored, mut skipped) = undo_assignments(connection, tickets, &before_reprojecting)?;
+        skipped.extend(aliases_skipped);
         for (id, tag) in turned_back {
             if restored.contains(&ticket_assignment(connection, &id)?.reference) {
                 tag_conversion::remove_restored_tag(connection, &id, &tag)?;
@@ -1814,7 +1833,7 @@ fn undo_setup(connection: &Connection, change: &str) -> Result<SetupUndone, Erro
         }
         Ok(SetupUndone {
             setup: setup(connection)?,
-            restored_tickets: count(restored.len() + converted_tickets.len()),
+            restored_tickets: count(restored.len() + aliases_restored),
             skipped_tickets: skipped,
         })
     })

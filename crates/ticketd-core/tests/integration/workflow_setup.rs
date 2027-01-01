@@ -1334,3 +1334,60 @@ fn a_failure_during_projection_rolls_back_definitions_and_every_ticket() {
     assert_eq!(workspace.dirty_records().unwrap(), dirty);
     assert_eq!(workspace.workspace_event_head().unwrap(), head);
 }
+
+#[test]
+fn turning_a_type_back_restores_legacy_tags_and_rewrites_only_explicit_assignments() {
+    use ticketd_core::sync::RecordKind;
+
+    let (_dir, mut workspace) = work();
+    workspace
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let old = workspace.create_ticket("Original bug").unwrap();
+    let new = workspace.create_ticket("New bug").unwrap();
+    workspace.add_tag(&old.reference, "bug").unwrap();
+    let tag = workspace.ticket_tag_vocabulary().unwrap().tags.remove(0);
+    let mut request = setup_request(serde_json::json!([
+        {"kind":"take_tags","choices":[{
+            "tag_id":tag.id, "decision":{"kind":"new_type","name":"Bug"}
+        }]}
+    ]));
+    request.basis = Some(workspace.preview_setup(&request).unwrap().basis);
+    workspace
+        .change_setup("convert-before-return", &request)
+        .unwrap();
+    workspace
+        .change_ticket(&new.reference, patch(Some(&tag.id)))
+        .unwrap();
+    for dirty in workspace.dirty_records().unwrap() {
+        assert!(workspace.clear_dirty(&dirty).unwrap());
+    }
+
+    let mut turn_back = setup_request(serde_json::json!([
+        {"kind":"turn_type_back_into_tag","id":tag.id}
+    ]));
+    turn_back.basis = Some(workspace.preview_setup(&turn_back).unwrap().basis);
+    let returned = applied(workspace.change_setup("return-to-tag", &turn_back).unwrap());
+    for ticket in [&old, &new] {
+        let current = workspace.show_ticket(&ticket.reference).unwrap();
+        assert!(current.ticket_type.is_none());
+        assert_eq!(current.tags, ["bug"]);
+    }
+    let tickets = workspace
+        .dirty_records()
+        .unwrap()
+        .into_iter()
+        .filter(|dirty| dirty.kind == RecordKind::Ticket)
+        .map(|dirty| dirty.id)
+        .collect::<Vec<_>>();
+    assert_eq!(tickets, [new.id]);
+
+    workspace
+        .undo_setup("undo-return", &returned.change)
+        .unwrap();
+    for ticket in [old, new] {
+        let current = workspace.show_ticket(&ticket.reference).unwrap();
+        assert_eq!(current.ticket_type.unwrap().id, tag.id);
+        assert!(current.tags.is_empty());
+    }
+}
