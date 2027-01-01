@@ -31,10 +31,19 @@ pub fn chat_host_with_memory(
     open: crate::WorkspaceOpener,
     adapters: Vec<Arc<dyn HarnessAdapter>>,
 ) -> Result<crate::ChatHost, crate::HostError> {
+    chat_host_with_memory_and_context(open, adapters, None)
+}
+
+/// As `chat_host_with_memory`, giving each new session the ticketd context from `context`.
+pub fn chat_host_with_memory_and_context(
+    open: crate::WorkspaceOpener,
+    adapters: Vec<Arc<dyn HarnessAdapter>>,
+    context: Option<crate::ContextSource>,
+) -> Result<crate::ChatHost, crate::HostError> {
     crate::ChatHost::with_observation_store(
         open,
         adapters,
-        None,
+        context,
         Box::new(crate::persistence::MemoryStore::default()),
     )
 }

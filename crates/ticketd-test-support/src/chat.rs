@@ -988,5 +988,5 @@ impl HarnessRuntime for FakeRuntime {
 #[cfg(not(test))]
 pub use ticketd_chat_host::test_hooks::{
     chat_host_before_journal_cleanup, chat_host_with_durable_pending_bytes, chat_host_with_memory,
-    chat_host_with_pending_bytes,
+    chat_host_with_memory_and_context, chat_host_with_pending_bytes,
 };

@@ -4,14 +4,14 @@
 use std::sync::Arc;
 
 use ticketd_chat_host::{
-    ChatHost, EventKind, HostError, NativeItemId, NativeSessionId, Problem, ProblemKind,
-    ResumeMode, SendMode, SettingKey, SettingOutcome, Submission, TurnOutcome, context,
+    EventKind, HostError, NativeItemId, NativeSessionId, Problem, ProblemKind, ResumeMode,
+    SendMode, SettingKey, SettingOutcome, Submission, TurnOutcome, context,
 };
 use ticketd_core::{
     BriefEdit, ChatLink, ChatLinkKind, Error, HandoverPhase, HandoverReview, PartVersion,
     harnesses::ANTIGRAVITY,
 };
-use ticketd_test_support::chat::Written;
+use ticketd_test_support::chat::{Written, chat_host_with_memory_and_context};
 
 use super::super::{address_as_the_desktop_does, opener, recorded, settings, settle, turn};
 use super::Handoff;
@@ -22,10 +22,10 @@ const GONE: [&str; 3] = ["LEFT-TICKET", "REMOVED-EXCERPT", "ORIGINAL-WORDS"];
 
 impl Handoff {
     /// The host as the app builds it: it says which records a Chat links to and who is
-    /// addressed.
+    /// addressed. Called again, it stands for a restart.
     pub(super) fn as_the_app(&mut self) {
         let session = opener(&self.f.path);
-        self.f.host = ChatHost::with_context(
+        self.f.host = chat_host_with_memory_and_context(
             opener(&self.f.path),
             vec![Arc::new(self.f.fake.clone()), Arc::new(self.to.clone())],
             Some(Arc::new(move |chat: &str| {
