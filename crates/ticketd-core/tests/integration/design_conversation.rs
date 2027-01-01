@@ -3,6 +3,8 @@
 
 #![allow(clippy::panic, clippy::unwrap_used)] // Test setup and assertions.
 
+use ticketd_core::sync::AttachmentDownload;
+use ticketd_core::sync::remote::*;
 use ticketd_core::{
     DesignCommand, DesignTalkBody, DesignTalkEntry, DesignTalkFilter, DesignTalkMessage,
     DesignTalkPage, DesignTalkQuery, FileLocator, Workspace,
@@ -10,7 +12,6 @@ use ticketd_core::{
 
 use super::design_messages::{Sent, sent};
 use super::new_design::{draw, start};
-use super::sync_files::{export_all, import_all};
 use ticketd_core::ChatTurnState;
 
 impl Sent {
@@ -240,9 +241,26 @@ fn another_computer_without_the_chat_reads_each_version_its_note_and_the_synced_
     .unwrap();
     sent.say_and_end("1", "It is bigger now.", ChatTurnState::Completed);
     sent.note("A first note");
+    // One sync through storage, which carries the Design's files as well as the records.
+    let remote = FakeRemote::new();
+    let connect = |workspace: &mut Workspace, name: &str| {
+        workspace
+            .set_sync_settings(name, 60, AttachmentDownload::Automatic)
+            .unwrap();
+        workspace
+            .sync_connect("connection-1", "person@example.com")
+            .unwrap();
+    };
+    connect(&mut sent.desk.workspace, "Studio desktop");
+    sent.desk
+        .workspace
+        .sync_upload_workspace(&remote, "Designs")
+        .unwrap();
+    let folder = remote.folders().unwrap().remove(0).id;
     let there = tempfile::tempdir().unwrap();
-    let mut other = Workspace::open(there.path().join("workspace.sqlite3")).unwrap();
-    import_all(&mut other, &export_all(&sent.desk.workspace));
+    let mut reader = Workspace::open(there.path().join("workspace.sqlite3")).unwrap();
+    connect(&mut reader, "Reader desktop");
+    let (other, _) = reader.sync_download_workspace(&remote, &folder).unwrap();
 
     let query = DesignTalkQuery {
         artifact_id: sent.design.id.clone(),
