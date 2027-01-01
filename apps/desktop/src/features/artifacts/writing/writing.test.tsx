@@ -189,10 +189,12 @@ describe("a Design that was stopped", () => {
         <p>Current</p>
       </AttemptStage>,
     );
+    // Each is said once more, hidden, to a screen reader: count what is drawn.
+    const drawn = { selector: ".design-screen-words" };
     await waitFor(() =>
-      expect(screen.getAllByText("Not changed")).toHaveLength(2),
+      expect(screen.getAllByText("Not changed", drawn)).toHaveLength(2),
     );
-    expect(screen.getAllByText("Not written")).toHaveLength(1);
+    expect(screen.getAllByText("Not written", drawn)).toHaveLength(1);
   });
 });
 
