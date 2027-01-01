@@ -8,9 +8,13 @@ import {
   type ChatClient,
   type ChatState,
 } from "@/features/chats/client";
-import type { HeldMessage } from "@/features/chats/handover/held";
+import {
+  heldMessageGroups,
+  type HeldMessage,
+} from "@/features/chats/handover/held";
 import type { HandoverParty } from "@/features/chats/handover/party";
 import { nameOf } from "@/features/chats/handover/takes-over";
+import { HeldMessageText } from "@/features/chats/handover/TakesOver";
 import { formatTime } from "@/lib/format";
 import "./handover.css";
 
@@ -35,15 +39,10 @@ export function HeldMessages({
   onEdit: (messageId: string) => void;
   onRemove: (messageId: string) => void;
 }) {
-  const byName = new Map<string, HeldMessage[]>();
-  for (const message of chat.held ?? []) {
-    const name = nameOf(message.to);
-    byName.set(name, [...(byName.get(name) ?? []), message]);
-  }
-  return [...byName].map(([name, messages]) => (
+  return heldMessageGroups(chat.held ?? []).map(({ id, to, messages }) => (
     <Held
-      key={name}
-      name={name}
+      key={id}
+      name={nameOf(to)}
       chat={chat}
       messages={messages}
       run={run}
@@ -126,10 +125,12 @@ function Held({
               (message.attachments ?? []).map((file) => file.name).join(", ");
             return (
               <li key={message.id} className="handover-held-row">
-                <span className="chat-queue-text">
-                  {words}
+                <HeldMessageText
+                  text={message.text}
+                  files={message.attachments ?? []}
+                >
                   {message.cannot_send && <small>{message.cannot_send}</small>}
-                </span>
+                </HeldMessageText>
                 <Button
                   type="button"
                   variant="ghost"

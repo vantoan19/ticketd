@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
@@ -125,6 +126,87 @@ test("a held message is sent once, by hand, to whoever is responsible now", asyn
   );
   // The button leaves with its row, so the next key goes into the message box.
   expect(document.activeElement).toBe(screen.getByRole("textbox"));
+});
+
+const FILE_WITH_TEXT = {
+  id: "receipt",
+  name: "receipt.txt",
+  media_type: "text/plain",
+};
+const FILE_ALONE = {
+  id: "log",
+  name: "bank.log",
+  media_type: "text/plain",
+};
+
+test("held messages keep queue order, original recipients and files when one is released", async () => {
+  const sendHeld = vi.fn<NonNullable<ChatClient["sendHeld"]>>(async (input) => {
+    await mock.sendHeld?.(input);
+  });
+  const { user, mock } = await open(
+    {
+      agent_name: "Reviewer",
+      held: [
+        {
+          id: "q1",
+          text: "Publish the branch.",
+          attachments: [FILE_WITH_TEXT],
+          editing: false,
+          to: BUILDER,
+          kind: "message",
+        },
+        {
+          id: "q2",
+          text: "Inspect the receipt.",
+          editing: false,
+          to: party("security", "Security Expert"),
+          kind: "message",
+        },
+        {
+          id: "q3",
+          text: "Update the rules.",
+          editing: false,
+          to: BUILDER,
+          kind: "message",
+        },
+        {
+          id: "q4",
+          text: "",
+          attachments: [FILE_ALONE],
+          editing: false,
+          to: party("other-builder", "Builder"),
+          kind: "message",
+        },
+      ],
+    },
+    { client: { sendHeld } },
+  );
+
+  const held = () => screen.getAllByRole("region", { name: /^Held for / });
+  expect(held().map((one) => one.getAttribute("aria-label"))).toEqual([
+    "Held for Builder",
+    "Held for Security Expert",
+    "Held for Builder",
+    "Held for Builder",
+  ]);
+  for (const group of held())
+    await user.click(within(group).getByRole("button"));
+  expect(within(held()[0]!).getByText("Publish the branch.")).toBeTruthy();
+  expect(within(held()[0]!).getByText(FILE_WITH_TEXT.name)).toBeTruthy();
+  expect(within(held()[1]!).getByText("Inspect the receipt.")).toBeTruthy();
+  expect(within(held()[2]!).getByText("Update the rules.")).toBeTruthy();
+  expect(within(held()[3]!).getByText(FILE_ALONE.name)).toBeTruthy();
+
+  await user.click(
+    screen.getByRole("button", { name: "Send “bank.log” to Reviewer" }),
+  );
+  expect(sendHeld).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ chat_id: "c1", message_id: "q4" }),
+  );
+  await waitFor(() => expect(held()).toHaveLength(3));
+  expect(within(held()[0]!).getByText("Publish the branch.")).toBeTruthy();
+  expect(within(held()[1]!).getByText("Inspect the receipt.")).toBeTruthy();
+  expect(within(held()[2]!).getByText("Update the rules.")).toBeTruthy();
 });
 
 test("a reply the next Agent may not read is read by the person only, and stays until closed", async () => {
@@ -250,6 +332,53 @@ const WAITING_HANDOFF = {
   behind: [],
   since: "2027-01-01T10:48:00Z",
 } satisfies HandoverState;
+
+test("waiting messages show their original recipients and files in queue order", async () => {
+  const { user } = await open(
+    {
+      handover: WAITING_HANDOFF,
+      queue: [
+        {
+          id: "q1",
+          text: "Publish the branch.",
+          attachments: [FILE_WITH_TEXT],
+        },
+        { id: "q2", text: "", attachments: [FILE_ALONE] },
+        { id: "q3", text: "Update the rules." },
+      ],
+    },
+    {
+      client: {
+        agents: async () => ({
+          choices: [],
+          answering: { id: "mock-builder", name: "Builder", handle: "builder" },
+          inputs: [
+            {
+              message_id: "q2",
+              agent_id: "security",
+              agent_name: "Security Expert",
+            },
+          ],
+        }),
+      },
+    },
+  );
+
+  expect(
+    await screen.findByRole("region", { name: "Held for Security Expert" }),
+  ).toBeTruthy();
+  const held = screen.getAllByRole("region", { name: /^Held for / });
+  expect(held.map((one) => one.getAttribute("aria-label"))).toEqual([
+    "Held for Builder",
+    "Held for Security Expert",
+    "Held for Builder",
+  ]);
+  for (const group of held) await user.click(within(group).getByRole("button"));
+  expect(within(held[0]!).getByText("Publish the branch.")).toBeTruthy();
+  expect(within(held[0]!).getByText(FILE_WITH_TEXT.name)).toBeTruthy();
+  expect(within(held[1]!).getByText(FILE_ALONE.name)).toBeTruthy();
+  expect(within(held[2]!).getByText("Update the rules.")).toBeTruthy();
+});
 
 test("a private reply arriving while a handoff waits is announced without identifying the sender", async () => {
   const handover: HandoverState = {
