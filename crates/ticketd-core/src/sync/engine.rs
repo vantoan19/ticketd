@@ -3046,11 +3046,21 @@ impl Workspace {
                 &mut Cursor::new(recovery.root.as_bytes()),
             ) {
                 Ok(restored) => restored,
-                Err(RemoteError::PreconditionFailed { .. }) => {
+                Err(RemoteError::PreconditionFailed {
+                    current: Some(head),
+                }) if head.version != recovery.expected => {
                     // A different head took over. Leave the prior merge base and
                     // pending local edit intact for an ordinary pull next pass.
                     clear_displaced_record(&self.connection, kind, &key.id)?;
                     return Ok(DisplacedMerge::HoldForNextListing);
+                }
+                Err(RemoteError::PreconditionFailed { .. }) => {
+                    // Drive can return no head after a failed update while the
+                    // upload that was meant to be replaced is still current.
+                    return Err(RemoteError::Other(
+                        "could not confirm the current version while restoring a record".into(),
+                    )
+                    .into());
                 }
                 Err(error) => return Err(error.into()),
             };

@@ -1285,6 +1285,18 @@ fn an_unseen_newer_definition_displaced_during_a_write_is_restored() {
 
 #[test]
 fn restoring_an_unseen_newer_definition_on_retry_keeps_local_edits_pending() {
+    check_displaced_definition_retry(RemoteError::Offline, SyncRecovery::Offline);
+}
+
+#[test]
+fn unconfirmed_drive_head_keeps_the_displaced_definition_receipt() {
+    check_displaced_definition_retry(
+        RemoteError::PreconditionFailed { current: None },
+        SyncRecovery::Error,
+    );
+}
+
+fn check_displaced_definition_retry(fault: RemoteError, recovery: SyncRecovery) {
     let mut devices = Devices::with_rollback_journal(&NAMES);
     let (id, agent) = devices.shared_automation();
     let key = RemoteKey::new(RemoteKind::Automation, &id);
@@ -1293,18 +1305,13 @@ fn restoring_an_unseen_newer_definition_on_retry_keeps_local_edits_pending() {
     devices
         .remote
         .write_unseen_before_next_update(&key, future.as_bytes());
-    devices
-        .remote
-        .fail(RemoteOp::Write, 2, RemoteError::Offline);
+    devices.remote.fail(RemoteOp::Write, 2, fault);
     let mut changed = triage(&agent);
     changed.name = "Rename while syncing".into();
     devices.workspaces[1]
         .update_automation(&id, changed)
         .unwrap();
-    assert_eq!(
-        devices.try_sync(1).status.recovery,
-        Some(SyncRecovery::Offline)
-    );
+    assert_eq!(devices.try_sync(1).status.recovery, Some(recovery));
 
     devices.workspaces[1] = devices.desks.launched_again(NAMES[1]);
     devices.sync(1);
