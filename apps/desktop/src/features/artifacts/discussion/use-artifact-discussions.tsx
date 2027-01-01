@@ -114,6 +114,7 @@ export function useArtifactDiscussions({
   onReviewDraft = () => {},
   cover = null,
   narrow: oneAtATime = false,
+  timeLine = false,
   tab,
 }: {
   /** Null while no Artifact is open. */
@@ -130,6 +131,8 @@ export function useArtifactDiscussions({
   cover?: ThumbSource;
   /** The panel covers the preview, so a place is picked with it away. */
   narrow?: boolean;
+  /** The person opened the time line of a Design. */
+  timeLine?: boolean;
   /** Set in a tab, which can be kept mounted out of view. The panel covers its preview,
       the button is an icon, and the way back from a Chat is left to the page. */
   tab?: { active: boolean; beside?: boolean };
@@ -771,6 +774,7 @@ export function useArtifactDiscussions({
       versionId={view.version_id}
       current={onCanvas}
       open={openCount}
+      looking={closed || timeLine}
       changed={list.reloadKey}
       onClose={found.close}
       showVersion={(toVersion) => {

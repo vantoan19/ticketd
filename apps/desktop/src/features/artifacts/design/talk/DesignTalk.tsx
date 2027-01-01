@@ -94,6 +94,8 @@ export type DesignTalkProps = Omit<
   current?: string | null;
   /** What the Discussion button counts: "Open" says the same. */
   open?: number;
+  /** An earlier version is looked at, or the time line is open: its chapter stands out. */
+  looking?: boolean;
   changed?: string;
   doing?: Doing;
   onClose: () => void;
@@ -105,6 +107,7 @@ export function DesignTalk({
   versionId,
   current = null,
   open,
+  looking = false,
   changed,
   doing = () => undefined,
   onClose,
@@ -168,6 +171,7 @@ export function DesignTalk({
         actions={actions}
         versionId={versionId}
         current={current}
+        looking={looking}
         doing={doing}
         loadOlder={loadOlder}
       />
@@ -182,6 +186,7 @@ function Conversation({
   actions,
   versionId,
   current,
+  looking,
   doing,
   loadOlder,
 }: {
@@ -190,6 +195,7 @@ function Conversation({
   actions: Omit<TalkActions, "versionNumber">;
   versionId: string;
   current: string | null;
+  looking: boolean;
   doing: Doing;
   loadOlder: () => void;
 }) {
@@ -304,6 +310,10 @@ function Conversation({
                         aria-label={`Show ${heading}`}
                         aria-current={
                           version.version_id === versionId || undefined
+                        }
+                        data-marked={
+                          (looking && version.version_id === versionId) ||
+                          undefined
                         }
                         onClick={() => actions.showVersion(version.version_id)}
                       >

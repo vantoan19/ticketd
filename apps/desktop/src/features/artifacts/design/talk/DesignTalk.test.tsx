@@ -193,6 +193,22 @@ function open(extra: Partial<ComponentProps<typeof DesignTalk>> = {}) {
 }
 
 describe("the conversation about a Design", () => {
+  it("darkens a version's head only while that version is looked back at", async () => {
+    backend();
+    open();
+    const head = await screen.findByRole("button", {
+      name: /^Show Version 2/,
+    });
+    expect(head.getAttribute("data-marked")).toBeNull();
+
+    cleanup();
+    open({ looking: true });
+    const marked = await screen.findByRole("button", {
+      name: /^Show Version 2/,
+    });
+    expect(marked.getAttribute("data-marked")).toBe("true");
+  });
+
   it("tells it version by version, each comment with its answer", async () => {
     backend();
     const actions = open();
