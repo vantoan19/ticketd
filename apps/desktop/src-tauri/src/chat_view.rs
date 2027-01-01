@@ -5496,7 +5496,7 @@ mod tests {
         let recorded = |state| {
             ChatItem::Tool(tool(
                 "playwright.browser_click",
-                r#"{"arguments":{"element":"Pay €98.00"}}"#,
+                r#"{"type":"mcpToolCall","arguments":{"element":"Pay €98.00"}}"#,
                 state,
                 None,
             ))

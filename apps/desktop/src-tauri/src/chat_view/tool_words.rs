@@ -8,42 +8,35 @@ pub(super) struct ToolWords {
 }
 
 pub(super) fn tool_words(tool: &ChatTool, harness: &str, state: &str) -> Option<ToolWords> {
-    if harness != "antigravity" && !tool.name.starts_with("mcp__") && !tool.name.contains('.') {
+    if (harness == "claude-code" && !tool.name.starts_with("mcp__"))
+        || (harness == "codex" && !tool.name.contains('.'))
+    {
         return None;
     }
     let saved = serde_json::from_str::<Value>(&tool.input).unwrap_or(Value::Null);
-    let native = saved["name"].as_str().unwrap_or(&tool.name);
-    let qualified = native
-        .strip_prefix("mcp__")
-        .and_then(|name| name.split_once("__"))
-        .or_else(|| {
-            (saved["type"] == "mcpToolCall" || harness == "codex")
-                .then(|| native.split_once('.'))
-                .flatten()
-        })
-        .filter(|(app, action)| identifier(app) && identifier(action));
+    let (native, args) = match harness {
+        "claude-code" if tool.name.starts_with("mcp__") => (tool.name.as_str(), &saved),
+        "codex" if saved["type"] == "mcpToolCall" => (tool.name.as_str(), &saved["arguments"]),
+        "antigravity" => (saved["name"].as_str()?, &saved["rawInput"]),
+        _ => return None,
+    };
+    let qualified = if harness == "codex" {
+        native.split_once('.')
+    } else {
+        native
+            .strip_prefix("mcp__")
+            .and_then(|name| name.split_once("__"))
+    }
+    .filter(|(app, action)| identifier(app) && identifier(action));
     let (app, action) = qualified.unwrap_or((harness, native));
-    let browser = matches!(
-        app,
-        "playwright" | "chrome-devtools" | "browser-use" | "browser_use" | "browser"
-    ) || (qualified.is_none()
-        && harness == "antigravity"
-        && matches!(
-            action,
-            "browser_click"
-                | "browser_navigate"
-                | "open_browser"
-                | "browser_resize"
-                | "browser_take_screenshot"
-        ));
-    if qualified.is_none() && !browser {
+    let browser = ticketd_chat_host::browser_tool_action(native);
+    if qualified.is_none() && browser.is_none() {
         return None;
     }
-    let args = saved
-        .get("arguments")
-        .or_else(|| saved.get("rawInput"))
-        .unwrap_or(&saved);
     let answer = tool.output.clone().or_else(|| {
+        if harness != "codex" {
+            return None;
+        }
         let text = saved["result"]["content"]
             .as_array()?
             .iter()
@@ -68,7 +61,7 @@ pub(super) fn tool_words(tool: &ChatTool, harness: &str, state: &str) -> Option<
         "done" => done,
         _ => otherwise,
     };
-    let label = if browser {
+    let label = if let Some(action) = browser {
         match action {
             "browser_click" | "click" => {
                 let verb = tense("Clicking", "Clicked", "Click");
@@ -163,7 +156,7 @@ mod tests {
             (
                 "claude-code",
                 "mcp__playwright__browser_click",
-                r#"{"element":"Pay €98.00","ref":"e45"}"#,
+                r#"{"element":"Pay €98.00","ref":"e45","name":"mcp__figma__get_variables"}"#,
                 "mcp__playwright__browser_click",
             ),
             (
@@ -210,14 +203,20 @@ mod tests {
                 .as_deref(),
             Some("Opened Invoice 1043")
         );
-        let figma = historical_tool("figma.get_variables", "{}", Some("3 variables"));
+        let figma = historical_tool(
+            "figma.get_variables",
+            r#"{"type":"mcpToolCall"}"#,
+            Some("3 variables"),
+        );
         assert_eq!(
             tool_words(&figma, "codex", "done")
                 .map(|words| words.label)
                 .as_deref(),
             Some("Used Figma: get variables")
         );
-        let shell = historical_tool("cat README.md", "{}", None);
+        let shell = historical_tool("build.cmd", r#"{"type":"commandExecution"}"#, None);
         assert!(tool_words(&shell, "codex", "done").is_none());
+        let read = historical_tool("Read", r#"{"name":"mcp__figma__get_variables"}"#, None);
+        assert!(tool_words(&read, "claude-code", "done").is_none());
     }
 }

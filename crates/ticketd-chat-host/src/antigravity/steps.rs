@@ -24,6 +24,9 @@ const FILE_PATH: &[&str] = &[
 const QUERY: &[&str] = &["Query", "Pattern", "query"];
 const SEARCH_PATH: &[&str] = &["SearchPath", "DirectoryPath", "path"];
 const URL: &[&str] = &["Url", "URL", "url"];
+const BROWSER_LABELS: &[&str] = &["element", "label", "selector", "ref", "uid"];
+const BROWSER_DIMENSIONS: &[&str] = &["width", "height"];
+const MAX_BROWSER_LABEL_BYTES: usize = 256;
 const LAUNCH_ROLE: &[&str] = &["Role", "role"];
 const LAUNCH_TYPE: &[&str] = &["TypeName", "typeName", "type_name"];
 const LAUNCH_PROMPT: &[&str] = &["Prompt", "prompt"];
@@ -384,7 +387,13 @@ impl Tool {
         }
         if let Some(input) = update.raw_input.take() {
             let before = self.native.raw_input.clone();
-            self.merge_input(input);
+            let browser = update
+                .name
+                .as_deref()
+                .or(self.native.name.as_deref())
+                .and_then(crate::browser_tool_action)
+                .is_some();
+            self.merge_input(input, browser);
             if self.native.raw_input != before {
                 non_output_changed = true;
             }
@@ -516,7 +525,7 @@ impl Tool {
             coalesced_output: false,
         };
         if !args.is_null() {
-            tool.merge_input(args.clone());
+            tool.merge_input(args.clone(), crate::browser_tool_action(name).is_some());
         }
         tool
     }
@@ -571,25 +580,42 @@ impl Tool {
         (lower, arg_fp)
     }
 
-    fn merge_input(&mut self, input: Value) {
+    fn merge_input(&mut self, input: Value, browser: bool) {
         let Value::Object(fields) = input else {
             self.native.raw_input = None;
             return;
         };
         let known = self.native.raw_input.get_or_insert_with(|| json!({}));
         if let Value::Object(known) = known {
-            for (key, value) in fields
-                .into_iter()
-                .filter(|(key, _)| INPUT_FIELDS.iter().any(|keys| keys.contains(&key.as_str())))
-            {
+            for (key, value) in fields.into_iter().filter(|(key, _)| {
+                INPUT_FIELDS.iter().any(|keys| keys.contains(&key.as_str()))
+                    || (browser
+                        && (BROWSER_LABELS.contains(&key.as_str())
+                            || BROWSER_DIMENSIONS.contains(&key.as_str())))
+            }) {
                 match value {
+                    Value::String(text) if BROWSER_LABELS.contains(&key.as_str()) => {
+                        let label = text.lines().next().unwrap_or_default().trim();
+                        known.insert(
+                            key,
+                            Value::String(truncate_utf8(label, MAX_BROWSER_LABEL_BYTES).to_owned()),
+                        );
+                    }
+                    Value::Number(number)
+                        if BROWSER_DIMENSIONS.contains(&key.as_str()) && number.is_u64() =>
+                    {
+                        known.insert(key, Value::Number(number));
+                    }
                     Value::String(text) if LAUNCH_PROMPT.contains(&key.as_str()) => {
                         known.insert(
                             key,
                             Value::String(truncate_utf8(&text, MAX_LAUNCH_PROMPT_BYTES).to_owned()),
                         );
                     }
-                    Value::String(text) if text.len() <= MAX_PROVIDER_DETAIL_BYTES => {
+                    Value::String(text)
+                        if text.len() <= MAX_PROVIDER_DETAIL_BYTES
+                            && !BROWSER_DIMENSIONS.contains(&key.as_str()) =>
+                    {
                         known.insert(key, Value::String(text));
                     }
                     Value::String(text) if COMMAND.contains(&key.as_str()) => {
@@ -912,4 +938,51 @@ fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
         end = end.saturating_sub(1);
     }
     &text[..end]
+}
+
+#[cfg(test)]
+mod browser_tests {
+    use super::*;
+
+    #[test]
+    fn browser_arguments_survive_acp_capture_with_only_bounded_display_fields() {
+        let capture = |name| {
+            let call = serde_json::from_value(json!({
+                "toolCallId": "browser-call",
+                "title": "Use the browser",
+                "name": name,
+                "status": "in_progress",
+                "rawInput": {
+                    "element": "Pay €98.00\nAgent context",
+                    "selector": "é".repeat(MAX_BROWSER_LABEL_BYTES),
+                    "ref": "e45",
+                    "width": 390,
+                    "height": 844,
+                    "text": "private typed text"
+                }
+            }))
+            .expect("ACP tool call");
+            let (detail, _) = Tool::from_call(call).detail(false);
+            serde_json::from_str::<Value>(detail.payload()).expect("stored tool details")
+        };
+        let saved = capture("mcp__playwright__browser_click");
+        assert_eq!(saved["name"], "mcp__playwright__browser_click");
+        let input = &saved["rawInput"];
+        assert_eq!(input["element"], "Pay €98.00");
+        assert_eq!(
+            input["selector"].as_str().map(str::len),
+            Some(MAX_BROWSER_LABEL_BYTES)
+        );
+        assert_eq!(input["ref"], "e45");
+        assert_eq!(
+            (input["width"].as_u64(), input["height"].as_u64()),
+            (Some(390), Some(844))
+        );
+        assert!(input.get("text").is_none());
+        assert!(
+            capture("mcp__figma__get_variables")["rawInput"]
+                .get("element")
+                .is_none()
+        );
+    }
 }
