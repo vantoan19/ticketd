@@ -307,6 +307,8 @@ fn published_write_examples_support_retries_guards_and_atomic_dependencies() {
     let guide = run(dir.path(), &["skills", "get", "writes"]);
     let mut ticket = Value::Null;
     let mut review_update_id = Value::Null;
+    let mut another_ticket = Value::Null;
+    let mut type_change = Value::Null;
 
     for mut request in json_examples(&guide) {
         match request["operation"].as_str().unwrap() {
@@ -355,6 +357,7 @@ fn published_write_examples_support_retries_guards_and_atomic_dependencies() {
                 }
                 let result = write_request(dir.path(), &request, "example-batch");
                 assert_eq!(result, write_request(dir.path(), &request, "example-batch"));
+                another_ticket = result["value"][0]["reference"].clone();
                 assert_eq!(data(dir.path(), &["list"]).as_array().unwrap().len(), 3);
                 let last = result["value"].as_array().unwrap().last().unwrap();
                 let second = data(dir.path(), &["show", last["reference"].as_str().unwrap()]);
@@ -363,6 +366,35 @@ fn published_write_examples_support_retries_guards_and_atomic_dependencies() {
                 assert_eq!(
                     second["prerequisites"][0]["reference"],
                     result["value"][0]["reference"]
+                );
+            }
+            "change_tickets" => {
+                let mut workspace =
+                    ticketd_core::Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+                crate::json_output::save_type(
+                    &mut workspace,
+                    "example-add-bug",
+                    None,
+                    ticketd_core::TypeEntries {
+                        name: Some("Bug".into()),
+                        ..Default::default()
+                    },
+                );
+                request["tickets"] = json!([ticket["reference"], another_ticket]);
+                let result = write_request(dir.path(), &request, "example-change-types");
+                assert_eq!(result["value"]["tickets"][0]["ticket_type"]["name"], "Bug");
+                assert_eq!(result["value"]["tickets"][1]["ticket_type"]["name"], "Bug");
+                type_change = result["value"]["change"].clone();
+            }
+            "undo_change_tickets" => {
+                request["change"] = type_change.clone();
+                let result = write_request(dir.path(), &request, "example-undo-types");
+                let tickets = result["value"]["tickets"].as_array().unwrap();
+                assert_eq!(tickets.len(), 2);
+                assert!(
+                    tickets
+                        .iter()
+                        .all(|ticket| ticket.get("ticket_type").is_none())
                 );
             }
             "send_back" => {

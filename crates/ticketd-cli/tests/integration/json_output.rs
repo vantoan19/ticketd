@@ -36,7 +36,7 @@ fn json(dir: &Path, args: &[&str]) -> serde_json::Value {
 }
 
 #[allow(clippy::unwrap_used)]
-fn save_type(
+pub(super) fn save_type(
     workspace: &mut ticketd_core::Workspace,
     request_id: &str,
     id: Option<String>,
