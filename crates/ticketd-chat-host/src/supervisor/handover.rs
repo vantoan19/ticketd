@@ -649,6 +649,9 @@ impl Supervisor {
             .read_workspace_command(move |core| core.chat_release_records(&chat))
             .await?;
         let mut found = self.outstanding_from(&records);
+        if records.planning {
+            found.push(crate::handover::planning_outstanding());
+        }
         let unconfirmed = closed
             && (records.program
                 || lost.is_some()

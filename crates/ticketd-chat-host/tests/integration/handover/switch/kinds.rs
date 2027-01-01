@@ -423,3 +423,77 @@ async fn a_chat_started_for_an_agent_can_be_handed_over_but_not_only_switched() 
         .await;
     assert_eq!(submissions(h.fake("claude-code")).len(), 1);
 }
+
+#[tokio::test(start_paused = true)]
+async fn an_active_planning_chat_can_hand_off_after_its_planning_result_settles() {
+    let h = Three::new("codex");
+    h.sql(
+        "INSERT INTO today_planning_chats (chat_id, day, helper)
+         VALUES ('{chat}', '2999-01-01', '{\"kind\":\"app\",\"id\":\"codex\"}')",
+    );
+    let mut core = h.f.core();
+    let claim = core.begin_planning_turn(&h.f.chat).unwrap();
+    let mut running = tokio::spawn({
+        let (host, chat, claim) = (h.f.host.clone(), h.f.chat.clone(), claim.clone());
+        async move {
+            host.run_unattended(
+                &chat,
+                "Plan my week.",
+                planning(claim),
+                Duration::from_secs(600),
+            )
+            .await
+        }
+    });
+    tokio::select! {
+        () = h.codex.wait_for_submissions(1) => {}
+        ended = &mut running => panic!("the helper ended early: {ended:?}"),
+    }
+    let number = h.takes("codex").await;
+    let waiting =
+        h.f.host
+            .send_handover(sent_with(
+                BeginHandover {
+                    request_id: "planning-handoff".into(),
+                    chat_id: h.f.chat.clone(),
+                    to: HandoverTo {
+                        harness: Some("claude-code".into()),
+                        ..HandoverTo::default()
+                    },
+                    timing: HandoverTiming::AfterTurn,
+                    cancel_restart: None,
+                },
+                "Plan tomorrow too.",
+            ))
+            .await
+            .unwrap();
+    assert_eq!(h.phase(&waiting.id), HandoverPhase::Waiting);
+    assert!(h.claude.opens().is_empty());
+
+    h.ends("codex", number).await;
+    assert_eq!(running.await.unwrap().unwrap(), TurnEnd::Finished);
+    h.f.host.check_handover(&h.f.chat).await.unwrap();
+    assert!(h.claude.opens().is_empty());
+
+    core.finish_planning_turn(&claim, "finished").unwrap();
+    h.f.host.check_handover(&h.f.chat).await.unwrap();
+    settle(&h.f.host).await;
+    assert_eq!(
+        submissions(&h.claude).len(),
+        1,
+        "{:?}",
+        h.f.core().chat_handover(&waiting.id).unwrap()
+    );
+    h.works("claude-code", "Tomorrow is planned.").await;
+    assert_eq!(h.phase(&waiting.id), HandoverPhase::Accepted);
+    assert_eq!(submissions(&h.claude).len(), 1);
+    assert_eq!(
+        h.claude.opens()[0].settings.permission.as_deref(),
+        Some("default")
+    );
+    assert_ne!(
+        core.handover_planning_turn(&h.f.chat).unwrap().as_deref(),
+        Some(claim.as_str())
+    );
+    assert!(core.handover_planning_turn(&h.f.chat).unwrap().is_some());
+}

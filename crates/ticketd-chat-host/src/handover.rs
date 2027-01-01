@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use ticketd_core::today::is_planning_claim;
 use ticketd_core::{
     ChatHandover, CodexAccount, ContinueHandover, Error, HandoverPhase, HandoverTarget,
     HandoverTiming, HandoverWait, SendHandover, TakenBack, Workspace,
@@ -68,6 +69,16 @@ pub struct OutstandingWork {
     /// The Harness can be asked to stop this one.
     pub stoppable: bool,
     pub stopping: bool,
+}
+
+pub(crate) fn planning_outstanding() -> OutstandingWork {
+    OutstandingWork {
+        id: "planning".to_owned(),
+        kind: OutstandingKind::Saving,
+        title: "Today planning is still finishing".to_owned(),
+        stoppable: false,
+        stopping: false,
+    }
 }
 
 /// Why a message waits, and the words for it where the window has none.
@@ -222,8 +233,10 @@ impl ChatHost {
         tokio::spawn(async move {
             let chat = request.begin.chat_id.clone();
             let _turn = host.handover_turns().take(&chat).await;
-            if host.is_unattended(&chat) {
-                // A planning Turn runs unattended too, and core words why.
+            if host
+                .settings(&chat)
+                .is_some_and(|owner| !is_planning_claim(&owner.settings.run_id))
+            {
                 let (id, to) = (chat.clone(), request.begin.to.clone());
                 let refusal = host
                     .route_io(move |host| Ok(host.workspace()?.chat_handover_blocker(&id, &to)?))
@@ -363,6 +376,21 @@ impl ChatHost {
     pub async fn release(&self, chat_id: &str) -> Result<Release, HostError> {
         self.serving()?;
         let _turn = self.handover_turns().take(chat_id).await;
+        self.release_handover_source(chat_id).await
+    }
+
+    async fn release_handover_source(&self, chat_id: &str) -> Result<Release, HostError> {
+        // Today owns the unattended supervisor until its planning Turn and cleanup
+        // finish. A command sent to that supervisor could race its shutdown.
+        if self
+            .settings(chat_id)
+            .is_some_and(|owner| is_planning_claim(&owner.settings.run_id))
+        {
+            return Ok(Release {
+                outstanding: vec![planning_outstanding()],
+                lost_turn: None,
+            });
+        }
         self.ask(chat_id, Command::Release).await
     }
 
@@ -599,7 +627,7 @@ impl ChatHost {
             // A message that already waits for the person in review is left alone.
             HandoverPhase::Review if handover.waits.is_some() => Ok(Release::default()),
             HandoverPhase::Waiting | HandoverPhase::Review => {
-                let found = self.ask(chat_id, Command::Release).await?;
+                let found = self.release_handover_source(chat_id).await?;
                 if found.outstanding.is_empty() {
                     self.send_saved(&handover, stop_epoch).await?;
                 }

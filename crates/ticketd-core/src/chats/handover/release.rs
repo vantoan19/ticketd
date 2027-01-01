@@ -20,6 +20,8 @@ pub struct ChatReleaseRecords {
     pub messages: Vec<(String, String)>,
     /// Call ID and target of a change that is being sent to a service.
     pub changes: Vec<(String, String)>,
+    /// The outgoing planning Turn still has results or actions to settle.
+    pub planning: bool,
     /// A program marked for the Chat may still be running.
     pub program: bool,
     /// The newest Turn, if it ended without a recorded result. It blocks nothing.
@@ -34,6 +36,7 @@ impl ChatReleaseRecords {
             && self.background_tasks.is_empty()
             && self.messages.is_empty()
             && self.changes.is_empty()
+            && !self.planning
             && !self.program
     }
 }
@@ -152,6 +155,15 @@ fn saved(connection: &Connection, chat_id: &str) -> Result<ChatReleaseRecords, E
             "SELECT id, target FROM connector_calls
              WHERE chat_id = ?1 AND state = 'sending' ORDER BY rowid",
             chat_id,
+        )?,
+        planning: connection.query_row(
+            "SELECT EXISTS (
+                SELECT 1 FROM today_planning_turns t JOIN chat_handovers h ON h.chat_id = t.chat_id
+                WHERE t.chat_id = ?1 AND t.state = 'working'
+                    AND h.settled_at IS NULL AND h.phase IN ('waiting', 'review')
+            )",
+            [chat_id],
+            |row| row.get(0),
         )?,
         program: false,
         lost_turn: turns
