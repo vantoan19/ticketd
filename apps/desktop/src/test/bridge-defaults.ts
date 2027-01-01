@@ -310,6 +310,8 @@ export function bridgeDefault(
       return { groups: [], tags: [], read_only: false };
     case "search_files":
       return { names: [], homes: [], names_count: 0, work_count: 0 };
+    case "record_ticket_opened":
+      return null;
     case "record_attachment_open":
       return "2026-11-28T00:00:00.000Z";
     case "attachment_browse_counts":
