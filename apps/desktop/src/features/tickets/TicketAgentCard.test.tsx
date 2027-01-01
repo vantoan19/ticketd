@@ -582,6 +582,57 @@ test("working ticket names the Agent responsible after a handoff", async () => {
   );
 });
 
+test("an interrupted attempt keeps its original Harness after a different Agent takes over", async () => {
+  const current = {
+    ...main,
+    agent_id: "reviewer",
+    agent_name: "Reviewer",
+    work: {
+      id: "review-attempt",
+      task: "Check the fix",
+      state: "working" as const,
+      unidentified_sub_agent: false,
+    },
+  };
+  agents = [
+    {
+      ...current,
+      id: "build-attempt",
+      harness_id: "codex",
+      harness_name: "Codex",
+      work: {
+        ...current.work,
+        id: "build-attempt",
+        task: "Fix the timeout",
+        state: "interrupted",
+      },
+    },
+    current,
+  ];
+  linked = [summary("working", { tracked_main_turn: true })];
+  open({ ...ticket, status: "In progress" });
+
+  const card = within(await screen.findByRole("region", { name: "Working" }));
+  expect(
+    card.getByRole("button", { name: "Dismiss interrupted work by Codex" }),
+  ).toBeTruthy();
+  expect(card.getByText("Reviewer")).toBeTruthy();
+  expect(card.getByText("Interrupted · Fix the timeout")).toBeTruthy();
+});
+
+test("a guest's live work uses the reported model when the Chat has another responsible Agent", async () => {
+  linked = [summary("working", { started_agent_name: "Reviewer" })];
+  agents = [{ ...main, agent_id: null, agent_name: null }];
+  open({ ...ticket, status: "In progress" });
+
+  const card = within(
+    await screen.findByRole("region", { name: "Agents on this ticket" }),
+  );
+  expect(card.getByRole("status").textContent).toContain(
+    "Claude Opus 5.5 is working on this ticket",
+  );
+});
+
 test("a stopped agent takes precedence over working and keeps a path to its Chat", async () => {
   linked = [
     summary("working"),
